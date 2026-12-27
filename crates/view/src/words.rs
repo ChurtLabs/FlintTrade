@@ -3102,8 +3102,6 @@ pub mod automation {
     pub const LATER_REPORT: &str = "The post-market report";
     /// Later: strategy schedules.
     pub const LATER_SCHEDULES: &str = "Start and stop a strategy on a schedule";
-    /// Later: the overnight optimisation job.
-    pub const LATER_OVERNIGHT: &str = "Overnight strategy optimisation";
 
     // The widget.
     /// The widget's part read from the engine.
@@ -3269,7 +3267,6 @@ pub mod automation {
             "mcx_close_check" => Some("MCX closing position check"),
             "db_optimise_job" => Some("Database optimisation"),
             "tick_retention_job" => Some("Tick data clean-up"),
-            "overnight_optimise_job" => Some("Overnight strategy optimisation"),
             "eod_sync_job" => Some("End-of-day data sync"),
             "webhook_nonce_gc_job" => Some("Webhook replay protection clean-up"),
             "scan_alert_job" => Some("Scan alerts"),

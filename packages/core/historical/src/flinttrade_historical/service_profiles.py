@@ -32,17 +32,6 @@ NATIVE_BROKER_PROFILE = HistoricalProviderProfile(
     activation_blockers=("A configured native broker client is required.",),
 )
 
-OPENCHART_PROFILE = HistoricalProviderProfile(
-    runtime_name="openchart",
-    provider_id="market-data:openchart",
-    display_name="OpenChart historical data",
-    exchanges=("NSE", "NFO"),
-    pricing_class="free",
-    requires_configured_client=False,
-    provenance=("OpenChart free historical NSE and NFO data.",),
-    activation_blockers=(),
-)
-
 YFINANCE_PROFILE = HistoricalProviderProfile(
     runtime_name="yfinance",
     provider_id="market-data:yfinance",
@@ -58,7 +47,6 @@ YFINANCE_PROFILE = HistoricalProviderProfile(
 
 HISTORICAL_PROVIDER_PROFILES: tuple[HistoricalProviderProfile, ...] = (
     NATIVE_BROKER_PROFILE,
-    OPENCHART_PROFILE,
     YFINANCE_PROFILE,
 )
 

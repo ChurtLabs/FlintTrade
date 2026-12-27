@@ -1,4 +1,4 @@
-"""FlintTrade data package — tick capture, audit logs, storage, QuestDB, and sandbox state."""
+"""FlintTrade data package — tick capture, audit logs, storage, and sandbox state."""
 
 from importlib import import_module
 
@@ -13,9 +13,6 @@ from .orderflow_aggregator import (
     FootprintBucket as FootprintBucketV2,
     OrderFlowAggregator as OrderFlowAggregatorV2,
 )
-from .questdb_bridge import QuestDBBridge, QuestDBBridgeError
-from .questdb_client import OHLCV, MarketStats, QuestDBClient, QuestDBClientError
-from .questdb_config import QuestDBWritesDisabledError
 from .security_tracker import SecurityTracker
 from .storage import StorageManager
 from .tick_recorder import TickRecorder
@@ -57,15 +54,6 @@ __all__ = [
     "JournalEntry",
     "JournalFilters",
     "JournalStats",
-    # QuestDB — ILP bridge (existing)
-    "QuestDBBridge",
-    "QuestDBBridgeError",
-    # QuestDB — PostgreSQL wire client (new)
-    "QuestDBClient",
-    "QuestDBClientError",
-    "QuestDBWritesDisabledError",
-    "OHLCV",
-    "MarketStats",
     # OrderFlow — per-symbol aggregator with IST bins (new)
     "OrderFlowAggregatorV2",
     "FootprintBucketV2",

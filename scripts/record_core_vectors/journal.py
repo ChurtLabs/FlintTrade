@@ -29,7 +29,7 @@ and a case they touch holds the Rust answer as ``rust`` beside ``register``:
   places is worked in floats as before.
 - ``journal-analytics-naive-ist``: order analytics read a time without a zone
   as the IST wall clock, where Python read it in the computer's own zone. The
-  analytics cases are recorded with ``TZ=UTC`` (as in the Docker image), and
+  analytics cases are recorded with ``TZ=UTC``, and
   ``rust`` is the same Python run with ``TZ=Asia/Kolkata``.
 
 The routes file is a sequence of requests against the Flask blueprints with an

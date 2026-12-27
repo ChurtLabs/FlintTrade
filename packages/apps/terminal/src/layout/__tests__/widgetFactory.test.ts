@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { ICON_MAP } from "@/chrome/WidgetPicker";
-import { widgetCatalog, widgetComponents, RETIRED_WIDGET_IDS, isMovedWidget } from "../widgetFactory";
+import { widgetCatalog, widgetComponents, RETIRED_WIDGET_IDS, isMovedWidget, isRemovedWidget } from "../widgetFactory";
 
 // ---------------------------------------------------------------------------
 // Catalogue-truth guard — helpers
@@ -182,7 +182,10 @@ describe("widgetFactory catalogue wiring", () => {
     // would wipe the whole workspace tab (TerminalRoute's fromJSON catch).
     for (const [retiredId, spec] of Object.entries(RETIRED_WIDGET_IDS)) {
       expect(widgetComponents[retiredId], `${retiredId} must stay resolvable`).toBeTruthy();
-      if (isMovedWidget(spec)) {
+      if (isRemovedWidget(spec)) {
+        // Dropped outright: the panel names the widget, with nowhere to point.
+        expect(spec.name.length).toBeGreaterThan(0);
+      } else if (isMovedWidget(spec)) {
         // Tool/route-absorbed retirement: it renders a pointer panel, so the
         // requirement is a named destination, not a canonical widget.
         expect(spec.movedTo.destination.length).toBeGreaterThan(0);
@@ -235,7 +238,7 @@ describe("widgetFactory catalogue wiring", () => {
     };
 
     for (const [retiredId, spec] of Object.entries(RETIRED_WIDGET_IDS)) {
-      if (isMovedWidget(spec)) continue; // pointer panels take no params
+      if (isMovedWidget(spec) || isRemovedWidget(spec)) continue; // pointer panels take no params
       const accepted = ACCEPTED[spec.component];
       // An unlisted canonical used to `continue` silently, which is how seven
       // Market Overview retirements and both P&L Monitor ones skipped the very
@@ -268,10 +271,10 @@ describe("widgetFactory catalogue wiring", () => {
     // Counts drop as widgets merge. docs/ARCHITECTURE.md, docs/USER_GUIDE.md
     // and the site's capabilities test pin these same numbers — update all
     // four together.
-    expect(widgetCatalog).toHaveLength(71);
+    expect(widgetCatalog).toHaveLength(69);
     expect(counts).toEqual({
-      Analysis: 31,
-      Trading: 18,
+      Analysis: 30,
+      Trading: 17,
       Utility: 22,
     });
   });

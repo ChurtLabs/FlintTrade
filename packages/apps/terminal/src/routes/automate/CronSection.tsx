@@ -54,7 +54,6 @@ const JOB_LABELS: Record<string, string> = {
   mcx_close_check: "MCX closing position check",
   db_optimise_job: "Database optimisation",
   tick_retention_job: "Tick data cleanup",
-  overnight_optimise_job: "Overnight strategy optimisation",
   eod_sync_job: "End-of-day data sync",
   webhook_nonce_gc_job: "Webhook replay protection cleanup",
   "pre-market-screener": "Pre-market screener",

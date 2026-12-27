@@ -2,7 +2,7 @@
 
 These fields ride the existing place/modify path (Dhan forever OCO, Kotak Neo
 validity pass-through). They MUST stay optional so every existing constructor
-call and serialised payload (sandbox, journal, ditto mirrors) keeps working,
+call and serialised payload (sandbox, journal) keeps working,
 and they MUST appear in the instance ``__dict__`` so the SafetyContext
 canonical hash covers them (the engine-side mutation test pins that property).
 """

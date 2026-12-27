@@ -1,28 +1,22 @@
 /**
  * FROZEN: this panel takes fixes only. Tick capture and the local price
  * store moved to the native desk's Settings > Data (apps/desk), read only.
- * The Bhavcopy fetch is cut (free price downloads are cut). See
- * docs/desk-data.md.
+ * See docs/desk-data.md.
  *
- * LocalDataPanel — local data-store status + full-market downloads.
+ * LocalDataPanel — local data-store status.
  *
- * Three cards inside Settings → Data:
+ * Two cards inside Settings → Data:
  *   1. Tick capture — recorder status (enabled/running/count) + capture
  *      watchlist from /api/v1/data/ticks/status. Native capture is unavailable
  *      until a source is supported; retained local stores remain queryable.
  *   2. Local OHLCV store — per-interval row/symbol counts from
  *      /v1/historify/bars/summary (what the downloader has actually saved).
- *   3. Bhavcopy download — fetch NSE full-market EOD archives (equity/F&O/
- *      index/full) for a date range into local storage.
  */
 
-import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { Activity, Database, Download, Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { get, getV1, postV1 } from "@/services/ftApi.helpers";
+import { Activity, Database, Loader2, AlertTriangle } from "lucide-react";
+import { get, getV1 } from "@/services/ftApi.helpers";
 import { SectionTitle } from "./shared";
 
 // --- Tick capture status -----------------------------------------------------
@@ -96,35 +90,9 @@ async function fetchStoreSummary(): Promise<Record<string, StoreTable>> {
   return result.data.tables;
 }
 
-// --- Bhavcopy download --------------------------------------------------------
-
-const bhavcopyResultSchema = z.object({
-  saved_count: z.number().int().nonnegative(),
-  error_count: z.number().int().nonnegative(),
-  dest_dir: z.string().min(1),
-});
-
-type BhavcopyResult = z.infer<typeof bhavcopyResultSchema>;
-
-async function startBhavcopyDownload(start: string, end: string): Promise<BhavcopyResult> {
-  const payload = await postV1<unknown>("historify/bhavcopy/download", { start, end });
-  const result = bhavcopyResultSchema.safeParse(payload);
-  if (!result.success) throw new Error("Bhavcopy response was malformed.");
-  return result.data;
-}
-
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
 // --- Panel --------------------------------------------------------------------
 
 export function LocalDataPanel() {
-  const [start, setStart] = useState(() => isoDaysAgo(5));
-  const [end, setEnd] = useState(() => isoDaysAgo(0));
-
   const tickQuery = useQuery({
     queryKey: ["tick-capture-status"],
     queryFn: fetchTickStatus,
@@ -138,8 +106,6 @@ export function LocalDataPanel() {
     staleTime: 60_000,
     retry: false,
   });
-
-  const bhavcopy = useMutation({ mutationFn: () => startBhavcopyDownload(start, end) });
 
   const tick = tickQuery.data;
   const captureWatchlist = getCaptureWatchlist(tick?.watchlist);
@@ -226,7 +192,7 @@ export function LocalDataPanel() {
           </div>
         ) : nonEmptyTables.length === 0 ? (
           <div className="text-xs text-text-muted">
-            Nothing downloaded yet — use the download button above or the bhavcopy fetch below.
+            Nothing downloaded yet — use the download button above.
           </div>
         ) : (
           <table className="w-full text-xs">
@@ -249,64 +215,6 @@ export function LocalDataPanel() {
               ))}
             </tbody>
           </table>
-        )}
-      </div>
-
-      {/* Bhavcopy download */}
-      <div className="p-3 rounded bg-surface-card border border-border-default space-y-2">
-        <div className="flex items-center gap-2 text-xs font-semibold text-text-primary">
-          <Download size={13} /> NSE bhavcopy archive
-        </div>
-        <p className="text-xs text-text-muted">
-          Downloads the full-market EOD bhavcopies (equity, F&amp;O, index, full incl. delivery)
-          for the date range into local storage. Weekends are skipped; holidays report per-day
-          errors. Max 31 days per fetch.
-        </p>
-        <div className="flex items-center gap-2">
-          <Input
-            type="date"
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-            aria-label="Bhavcopy start date"
-            className="h-7 w-36 text-xs"
-          />
-          <span className="text-xs text-text-muted">to</span>
-          <Input
-            type="date"
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-            aria-label="Bhavcopy end date"
-            className="h-7 w-36 text-xs"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={bhavcopy.isPending}
-            onClick={() => bhavcopy.mutate()}
-            className="h-7 text-xs"
-          >
-            {bhavcopy.isPending ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Download size={12} />
-            )}
-            Fetch bhavcopies
-          </Button>
-        </div>
-        {bhavcopy.isSuccess && (
-          <div className="text-xs text-green-500 flex items-center gap-1">
-            <CheckCircle2 size={12} />
-            Saved {bhavcopy.data.saved_count} file(s)
-            {bhavcopy.data.error_count > 0 && (
-              <span className="text-amber-500">· {bhavcopy.data.error_count} day-error(s) (holidays?)</span>
-            )}
-            <span className="text-text-muted">→ {bhavcopy.data.dest_dir}</span>
-          </div>
-        )}
-        {bhavcopy.isError && (
-          <div className="text-xs text-loss flex items-center gap-1">
-            <AlertTriangle size={12} /> {(bhavcopy.error as Error).message}
-          </div>
         )}
       </div>
     </div>

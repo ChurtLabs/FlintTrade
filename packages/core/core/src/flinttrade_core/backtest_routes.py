@@ -788,11 +788,8 @@ def backtest_run() -> tuple[Any, int]:
     except Exception:
         return jsonify(status="unavailable", code="backtest_run_scope_unavailable"), 503
 
-    # Persist this run's metrics keyed by strategy so the overnight optimiser can
-    # refine on real performance instead of an empty dict. Best-effort:
-    # persistence must never fail the backtest response. The metrics dict already
-    # uses the refiner's ``sharpe_ratio``/``sortino_ratio`` keys (its rule-based
-    # path reads those plus ``max_drawdown``/``win_rate``), so no aliasing needed.
+    # Persist this run's metrics keyed by strategy. Best-effort: persistence
+    # must never fail the backtest response.
     _bt_store = current_app.config.get("BACKTEST_RESULT_STORE")
     if _bt_store is not None:
         try:

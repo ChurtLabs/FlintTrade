@@ -6,7 +6,7 @@
  * AccountStatusPanel — the Account Manager's connected-brokers + daily-reauth
  * surface.
  *
- * Polls GET /ft-api/api/v1/accounts/status, which merges broker/Ditto rows
+ * Polls GET /ft-api/api/v1/accounts/status, which merges broker rows
  * with native FlintTrade broker rows and reports connection state + whether the
  * broker session is authenticated today / needs re-authentication. Drives the
  * operator to act on any broker that has dropped or needs a daily re-login.

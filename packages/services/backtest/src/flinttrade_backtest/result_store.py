@@ -1,15 +1,9 @@
 """Per-strategy backtest-results store.
 
-The overnight optimiser
-(:class:`~flinttrade_ai.overnight_optimiser.OvernightOptimiser`) refines each
-strategy from its *recent performance metrics*, but nothing persisted those
-metrics — every backtest run returned them to the caller and discarded them, so
-the optimiser only ever saw an empty dict and produced generic rule-based output.
-
-This store is the missing link: ``backtest_routes.backtest_run`` writes each
-run's metrics here keyed by strategy name (latest wins), and the optimiser reads
-``latest(name)`` back so it refines on real numbers. It is plain JSON file I/O —
-no DB, no DEK — so it degrades gracefully and unit-tests with ``tmp_path``.
+``backtest_routes.backtest_run`` writes each run's metrics here keyed by
+strategy name (latest wins), and ``latest(name)`` reads them back. It is plain
+JSON file I/O — no DB, no DEK — so it degrades gracefully and unit-tests with
+``tmp_path``.
 """
 
 from __future__ import annotations
@@ -27,8 +21,7 @@ class BacktestResultStore:
     """Read/write the latest backtest metrics per strategy as JSON files.
 
     One file per strategy holds that strategy's most recent run (latest wins),
-    so ``latest(name)`` answers "how did this strategy last perform?" — exactly
-    what the overnight refiner needs.
+    so ``latest(name)`` answers "how did this strategy last perform?".
 
     Args:
         base_dir: Directory the result files live in (created on first write).

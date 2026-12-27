@@ -56,6 +56,15 @@ describe("purpose-safe presets", () => {
     const model = Model.fromJson(json);
     expect(model.getActiveTabset()?.getSelectedNode()?.getName()).toBe("Chart");
   });
+  it.each([["brokers", "tradecopier"], ["portfolio", "portfoliooptimiser"]] as const)(
+    "still opens a saved %s layout that holds the removed %s widget",
+    (app, id) => {
+      const json = buildAppPreset(app, "default");
+      const saved = JSON.parse(JSON.stringify(json).replace(/"component":"[^"]+"/, `"component":"${id}"`));
+      expect(widgetAllowed(app, id)).toBe(false);
+      expect(validateAppLayout(app, saved)).toBe(true);
+    },
+  );
   it("does not rewrite a saved Current or named layout when building the fresh default", () => {
     localStorage.clear();
     const saved = buildAppPreset("terminal", "overview");

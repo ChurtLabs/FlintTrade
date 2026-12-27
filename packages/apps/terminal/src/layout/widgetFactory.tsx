@@ -63,14 +63,8 @@ const lazyWidgets = {
 
   // OI Signals (OI-action classification + unusual OI)
 
-  // Portfolio Optimiser (mean-variance weights)
-  portfoliooptimiser: lazy(() => import("@/widgets/analysis/PortfolioOptimiser/PortfolioOptimiserWidget")),
-
   // Condition Scanner (declarative prebuilt scans over /v1/scanner)
   conditionscanner: lazy(() => import("@/widgets/analysis/ConditionScanner/ConditionScannerWidget")),
-
-  // Trade Copier (Ditto route)
-  tradecopier: lazy(() => import("@/widgets/trading/TradeCopier/TradeCopierWidget")),
 
   // Smart Order (liquidity-aware slicing through the gated path)
   smartorder: lazy(() => import("@/widgets/trading/SmartOrder/SmartOrderWidget")),
@@ -187,14 +181,41 @@ export interface RetiredMovedWidget {
   readonly note: string;
 }
 
-export type RetiredWidget = RetiredMergedWidget | RetiredMovedWidget;
+/**
+ * A widget whose feature was dropped, so there is no replacement to point at.
+ * The panel says so; the rest of the saved layout is untouched.
+ */
+export interface RetiredRemovedWidget {
+  readonly removed: true;
+  /** The name the widget had in the picker. */
+  readonly name: string;
+  /** Why it was retired — shown to nobody, read by the next maintainer. */
+  readonly note: string;
+}
+
+export type RetiredWidget = RetiredMergedWidget | RetiredMovedWidget | RetiredRemovedWidget;
 
 /** Narrowing helper shared with the guard tests. */
 export function isMovedWidget(spec: RetiredWidget): spec is RetiredMovedWidget {
   return "movedTo" in spec;
 }
 
+/** Narrowing helper shared with the guard tests. */
+export function isRemovedWidget(spec: RetiredWidget): spec is RetiredRemovedWidget {
+  return "removed" in spec;
+}
+
 export const RETIRED_WIDGET_IDS: Readonly<Record<string, RetiredWidget>> = {
+  portfoliooptimiser: {
+    removed: true,
+    name: "Portfolio Optimiser",
+    note: "The portfolio optimiser was dropped from FlintTrade.",
+  },
+  tradecopier: {
+    removed: true,
+    name: "Trade Copier",
+    note: "Order copying between accounts was dropped from FlintTrade; the widget never placed an order.",
+  },
   sessionstats: {
     movedTo: { destination: "Trade Review (Tools menu)" },
     note:
@@ -550,7 +571,6 @@ export const widgetCatalog: WidgetMeta[] = [
   { id: "holdings", name: "Holdings", icon: "Wallet", category: "Trading", description: "Long-term equity and mutual fund holdings with current value" , surface: "shared", availability: "live-or-sample"},
   { id: "orderpad", name: "Order Pad", icon: "FileEdit", category: "Trading", description: "Full-featured order entry form with limit, market, and bracket orders" , surface: "trade", availability: "live-or-sample"},
   { id: "actioncenter", name: "Action Centre", icon: "ShieldCheck", category: "Trading", description: "Approval queue for orders the safety system has held back — review each pending intent and approve or reject it before it reaches a broker" , surface: "trade", availability: "live-only"},
-  { id: "tradecopier", name: "Trade Copier", icon: "Copy", category: "Trading", description: "Trade copying is unavailable pending native account ownership and safety integration" , surface: "trade", availability: "live-only"},
   { id: "smartorder", name: "Smart Order", icon: "GitFork", category: "Trading", description: "Liquidity-aware order slicing (market / depth chunks / TWAP) — every child order passes the full safety gate" , surface: "trade", availability: "live-only"},
   { id: "portfolioallocation", name: "Portfolio Allocation", icon: "PieChart", category: "Trading", description: "Pie chart breakdown of portfolio allocation by sector and instrument" , surface: "trade", availability: "live-or-sample"},
   { id: "quicktrade", name: "Quick Trade", icon: "Zap", category: "Trading", description: "Minimal order ticket for fast order placement without leaving the chart" , surface: "trade", availability: "live-or-sample"},
@@ -577,7 +597,6 @@ export const widgetCatalog: WidgetMeta[] = [
   { id: "ivsmile", name: "IV Smile & Skew", icon: "TrendingUp", category: "Analysis", description: "Implied volatility across strikes for the nearest expiries, as the call/put smile curves or the 25-delta put-minus-call skew" , surface: "trade", availability: "live-or-sample"},
   { id: "straddlepnl", name: "Straddle P&L", icon: "ArrowLeftRight", category: "Analysis", description: "Payoff diagram for straddle positions with breakeven markers" , surface: "trade", availability: "live-or-sample"},
   { id: "orderflow", name: "Order Flow", icon: "BarChart2", category: "Analysis", description: "Real-time buy/sell order flow footprint for active F&O contracts" , surface: "trade", availability: "live-or-sample"},
-  { id: "portfoliooptimiser", name: "Portfolio Optimiser", icon: "PieChart", category: "Analysis", description: "Mean-variance (Markowitz) optimal weights for a basket, with expected return / volatility / Sharpe" , surface: "trade", availability: "live-or-sample"},
   { id: "conditionscanner", name: "Condition Scanner", icon: "Radar", category: "Analysis", description: "Run the backend's prebuilt indicator condition scans (RSI extremes, volume breakout, pre-market movers, 52-week breakouts) across a symbol universe — sortable matches with their matched conditions and one-click watchlist adds, plus live NIFTY 50 sector movers" , surface: "trade", availability: "live-or-sample"},
   { id: "pivotpoints", name: "Pivot Points", icon: "GitFork", category: "Analysis", description: "Standard, Fibonacci, Woodie, Camarilla and DeMark pivots — the pivot with R1–R4 and S1–S4 from the previous session's OHLC, plus where the price currently sits between them" , surface: "trade", availability: "live-or-sample"},
   { id: "volatilitycone", name: "Volatility Cone", icon: "Triangle", category: "Analysis", description: "Volatility cone comparing current IV against historical percentiles" , surface: "trade", availability: "live-or-sample"},
@@ -757,6 +776,21 @@ function MovedWidgetNotice({ retiredId, movedTo }: {
   );
 }
 
+/** Notice for a widget whose feature FlintTrade no longer has. */
+export function RemovedWidgetNotice({ retiredId, name }: { retiredId: string; name: string }) {
+  return (
+    <div
+      className="h-full flex flex-col items-center justify-center gap-2 px-4 text-center bg-surface-base"
+      data-testid={`removed-widget-${retiredId}`}
+    >
+      <span className="text-sm font-medium text-text-primary">{name} was removed from FlintTrade</span>
+      <span className="text-xs text-text-muted max-w-72">
+        You can close this panel. The rest of this layout has not changed.
+      </span>
+    </div>
+  );
+}
+
 function createRetiredWidgetPanel(
   retiredId: string,
   spec: RetiredWidget,
@@ -767,6 +801,13 @@ function createRetiredWidgetPanel(
       <MovedWidgetNotice retiredId={retiredId} movedTo={spec.movedTo} />
     );
     PanelComponent.displayName = `Retired(${retiredId}→${spec.movedTo.destination})`;
+    return PanelComponent;
+  }
+  if (isRemovedWidget(spec)) {
+    const PanelComponent: React.FC<WidgetProps> = () => (
+      <RemovedWidgetNotice retiredId={retiredId} name={spec.name} />
+    );
+    PanelComponent.displayName = `Retired(${retiredId})`;
     return PanelComponent;
   }
   const { component, params } = spec;

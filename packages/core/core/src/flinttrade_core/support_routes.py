@@ -28,7 +28,6 @@ _FRONTEND_ROUTES = frozenset(
         "admin",
         "ai",
         "automate",
-        "ditto",
         "explore",
         "home",
         "invest",

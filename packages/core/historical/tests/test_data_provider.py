@@ -1,6 +1,6 @@
 """Tests for packages/core/historical/src/data_provider.py.
 
-All external libraries (openchart, yfinance, native_broker) are mocked so these
+All external libraries (yfinance, native_broker) are mocked so these
 tests run without any network access or broker API key.
 """
 
@@ -179,80 +179,6 @@ class TestNativeBrokerProvider:
 
 
 # ---------------------------------------------------------------------------
-# OpenChartProvider
-# ---------------------------------------------------------------------------
-
-
-class TestOpenChartProvider:
-    """Test OpenChartProvider with mocked free_data.NSEData."""
-
-    def test_supports_nse_nfo(self):
-        from flinttrade_historical.data_provider import OpenChartProvider
-
-        p = OpenChartProvider()
-        assert p.supports("NSE")
-        assert p.supports("NFO")
-
-    def test_does_not_support_mcx(self):
-        from flinttrade_historical.data_provider import OpenChartProvider
-
-        assert not OpenChartProvider().supports("MCX")
-
-    def test_name(self):
-        from flinttrade_historical.data_provider import OpenChartProvider
-
-        assert OpenChartProvider().name == "openchart"
-
-    def test_fetch_success(self):
-        from flinttrade_historical.data_provider import OpenChartProvider
-        from flinttrade_historical.free_data import FreeDataResult, FreeBar
-        import flinttrade_historical.free_data as fd_mod
-
-        mock_result = FreeDataResult(symbol="RELIANCE", exchange="NSE", source="openchart")
-        mock_result.bars = [
-            FreeBar(
-                timestamp="2026-03-16T09:15:00", open=100, high=101, low=99, close=100.5, volume=500, source="openchart"
-            ),
-        ]
-
-        original = fd_mod.NSEData
-
-        class MockNSE:
-            def historical(self, *a, **kw):
-                return mock_result
-
-        fd_mod.NSEData = MockNSE
-        try:
-            provider = OpenChartProvider()
-            result = provider.fetch("RELIANCE", "NSE", "5m", "2026-03-01", "2026-03-16")
-        finally:
-            fd_mod.NSEData = original
-
-        assert result.success
-        assert result.provider == "openchart"
-        assert result.bars[0].close == 100.5
-
-    def test_fetch_import_error(self):
-        from flinttrade_historical.data_provider import OpenChartProvider
-        import flinttrade_historical.free_data as fd_mod
-
-        original = fd_mod.NSEData
-
-        def raising(*a, **kw):
-            raise ImportError("no openchart")
-
-        fd_mod.NSEData = raising
-        try:
-            provider = OpenChartProvider()
-            result = provider.fetch("X", "NSE", "5m", "2026-03-01", "2026-03-16")
-        finally:
-            fd_mod.NSEData = original
-
-        assert not result.success
-        assert "openchart" in result.error.lower() or result.error
-
-
-# ---------------------------------------------------------------------------
 # YFinanceProvider
 # ---------------------------------------------------------------------------
 
@@ -347,13 +273,13 @@ class TestProviderRegistry:
 
         return ProviderRegistry(broker_client)
 
-    def test_no_client_still_has_free_providers(self):
+    def test_no_client_still_has_the_free_provider(self):
         registry = self._make_registry()
-        assert len(registry.providers) >= 2
+        assert [provider.name for provider in registry.providers] == ["yfinance"]
 
-    def test_with_client_has_three_providers(self):
+    def test_with_client_has_both_providers(self):
         registry = self._make_registry(broker_client=MagicMock())
-        assert len(registry.providers) >= 3
+        assert [provider.name for provider in registry.providers] == ["native", "yfinance"]
 
     def test_fetch_uses_first_supporting_provider(self):
         from flinttrade_historical.data_provider import ProviderRegistry, ProviderBar, ProviderResult
@@ -528,10 +454,8 @@ class TestProviderRegistry:
         from flinttrade_historical.data_provider import (
             DataProvider,
             NativeBrokerProvider,
-            OpenChartProvider,
             YFinanceProvider,
         )
 
         assert isinstance(NativeBrokerProvider(MagicMock()), DataProvider)
-        assert isinstance(OpenChartProvider(), DataProvider)
         assert isinstance(YFinanceProvider(), DataProvider)

@@ -11,18 +11,12 @@
  *
  * PROVENANCE — this widget is SAMPLE-ONLY and says so unconditionally.
  *
- * The figures come from the NSE full bhavcopy (the "full" variant the local
- * data pipeline already downloads — see
- * `packages/core/historical/src/flinttrade_historical/bhavcopy.py`, whose
- * header calls it "the full bhavcopy incl. delivery data", and Settings →
- * Local Data, which offers the download). What does NOT exist yet is a read
- * route over it: `local_data_routes.py` registers `/v1/historify/bars`,
- * `/v1/historify/bars/summary` and `/v1/historify/bhavcopy/download`, and
- * none of them serves per-symbol delivery. So there is no live path to fail
+ * The figures would come from the NSE full bhavcopy, which FlintTrade does not
+ * download, and no route serves per-symbol delivery. So there is no live path to fail
  * closed on, the Example data badge is unconditional outside Explore (where
  * the Mode line already says it), exactly as it is for the other
  * sample-only widgets in the catalogue (Heat Calendar, Gap Analysis, PCR
- * Trend), and the empty-source note names the missing route rather than
+ * Trend), and the empty-source note names the missing source rather than
  * implying the data merely has not arrived today.
  */
 
@@ -218,8 +212,7 @@ function DeliveryDataWidget() {
         </div>
         <p className="text-xxs text-text-muted">
           Source would be the NSE full bhavcopy, published after 18:00 IST on trading
-          days. The download exists under Settings → Local Data; no read route serves
-          per-symbol delivery yet, so these rows stay illustrative.
+          days. FlintTrade does not download it, so these rows stay illustrative.
         </p>
       </div>
     </div>

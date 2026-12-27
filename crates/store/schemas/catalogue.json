@@ -761,35 +761,6 @@
    ]
   },
   {
-   "path": "data/ditto_accounts.sqlite",
-   "sample": "data/ditto_accounts.sqlite",
-   "engine": "sqlite",
-   "owner": "flinttrade_ditto.account_manager.AccountManager",
-   "opener": "plain_sqlite",
-   "pragmas": {
-    "journal_mode": null,
-    "synchronous": null,
-    "foreign_keys": null,
-    "busy_timeout": 5000
-   },
-   "markers": [],
-   "user_version": 0,
-   "schema": [
-    [
-     "table",
-     "native_copy_accounts",
-     "native_copy_accounts",
-     "CREATE TABLE native_copy_accounts (\n            account_id TEXT NOT NULL, adapter_id TEXT NOT NULL,\n            name TEXT NOT NULL, enabled INTEGER NOT NULL,\n            allocation_weight REAL NOT NULL, account_group TEXT NOT NULL,\n            max_loss_daily REAL NOT NULL, is_master INTEGER NOT NULL,\n            PRIMARY KEY(adapter_id, account_id))"
-    ],
-    [
-     "index",
-     "sqlite_autoindex_native_copy_accounts_1",
-     "native_copy_accounts",
-     null
-    ]
-   ]
-  },
-  {
    "path": "data/expiry_tracker.duckdb",
    "sample": "data/expiry_tracker.duckdb",
    "engine": "duckdb",

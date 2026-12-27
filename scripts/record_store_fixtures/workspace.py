@@ -95,7 +95,6 @@ ENV_OVERRIDES = (
     "SANDBOX_STATE_PATH",
     "SANDBOX_DB_PATH",
     "HISTORIFY_QUEUE_DB",
-    "DATA_DIR",
     "FLINTTRADE_JOURNAL_DB",
     "FLINTTRADE_HOME",
     "SANDBOX_ENGINE_DB_PATH",
@@ -119,8 +118,6 @@ AGENT_RUNS = {"journal_mode": "WAL", "synchronous": "FULL", "foreign_keys": "ON"
 VECTORS = {"journal_mode": "WAL", "synchronous": "NORMAL", "foreign_keys": "ON", "busy_timeout": 5000}
 # flinttrade_engine/safety.py:_OrderExposureReservationStore._connect.
 EXPOSURE = {"journal_mode": "WAL", "synchronous": "FULL", "foreign_keys": None, "busy_timeout": 5000}
-# flinttrade_ditto/account_manager.py:AccountManager.__init__ (default timeout).
-DITTO = {"journal_mode": None, "synchronous": None, "foreign_keys": None, "busy_timeout": 5000}
 
 
 @dataclass(frozen=True)
@@ -897,7 +894,7 @@ def build_engine(ws: Path) -> list[Store]:
 
 
 # ---------------------------------------------------------------------------
-# Journal, contracts, ditto, historify, watchlist
+# Journal, contracts, historify, watchlist
 # ---------------------------------------------------------------------------
 
 # A 1x1 transparent PNG.
@@ -918,8 +915,7 @@ def scan_alert_definition(body: dict[str, Any]) -> str:
 
 def build_journal_and_data(ws: Path) -> list[Store]:
     from flinttrade_automation.scan_alerts import ScanAlertStore
-    from flinttrade_core.workspace import ditto_accounts_path, historify_queue_path
-    from flinttrade_ditto.account_manager import AccountManager, BrokerAccount
+    from flinttrade_core.workspace import historify_queue_path
     from flinttrade_gateway.contracts import ContractManager
     from flinttrade_historical.historify import _JobQueue
     from flinttrade_historical.watchlist import DownloadWatchlist
@@ -1007,14 +1003,6 @@ def build_journal_and_data(ws: Path) -> list[Store]:
         ],
     )
 
-    ditto_path = ditto_accounts_path()
-    accounts = AccountManager(str(ditto_path))
-    try:
-        accounts.add_account(BrokerAccount("1100223344", "dhan", "Dhan main", allocation_weight=2.0, is_master=True))
-        accounts.add_account(BrokerAccount("UP7781", "upstox", "Upstox family", group="family", max_loss_daily=20000.0))
-    finally:
-        accounts.close()
-
     queue_path = historify_queue_path()
     queue = _JobQueue(queue_path)
     try:
@@ -1063,13 +1051,6 @@ def build_journal_and_data(ws: Path) -> list[Store]:
             "flinttrade_gateway.contracts.ContractManager",
             "open_sqlite",
             OPEN_SQLITE_NORMAL,
-        ),
-        Store(
-            ditto_path.relative_to(ws).as_posix(),
-            "sqlite",
-            "flinttrade_ditto.account_manager.AccountManager",
-            "plain_sqlite",
-            DITTO,
         ),
         Store(
             queue_path.relative_to(ws).as_posix(),

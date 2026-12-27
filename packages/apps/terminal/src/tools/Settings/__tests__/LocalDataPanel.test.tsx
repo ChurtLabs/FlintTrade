@@ -63,10 +63,6 @@ describe("LocalDataPanel", () => {
           },
         },
       },
-      "/v1/historify/bhavcopy/download": {
-        status: "success",
-        data: { saved_count: 1, error_count: 0, dest_dir: "/tmp/bhavcopy" },
-      },
     }));
     useAuthStore.setState({ token: null });
     useConnectionStore.setState({ apiKey: "" });
@@ -101,25 +97,17 @@ describe("LocalDataPanel", () => {
     expect(screen.getByText("5,000")).toBeInTheDocument();
   });
 
-  it("uses authenticated helpers for tick, OHLCV, and bhavcopy requests", async () => {
+  it("uses authenticated helpers for tick and OHLCV requests", async () => {
     useAuthStore.setState({ token: "terminal-jwt" });
     useConnectionStore.setState({ apiKey: "terminal-api-key" });
     render(<LocalDataPanel />, { wrapper });
 
     await screen.findByText("ohlcv_1d");
-    fireEvent.click(screen.getByRole("button", { name: /Fetch bhavcopies/i }));
-
     const activeFetch = vi.mocked(globalThis.fetch);
-    await waitFor(() => {
-      expect(activeFetch.mock.calls.some(([url]) => (
-        String(url).includes("/v1/historify/bhavcopy/download")
-      ))).toBe(true);
-    });
 
     for (const path of [
       "/api/v1/data/ticks/status",
       "/v1/historify/bars/summary",
-      "/v1/historify/bhavcopy/download",
     ]) {
       const call = activeFetch.mock.calls.find(([url]) => String(url).includes(path));
       expect(call?.[1]?.headers).toEqual(expect.objectContaining({
@@ -234,9 +222,6 @@ describe("LocalDataPanel", () => {
           ohlcv_1d: { rows: 5000, symbols: 12, first: "2025-01-01 00:00:00", last: "2026-07-04 00:00:00" },
         } },
       },
-      "/v1/historify/bhavcopy/download": {
-        status: "success", data: { saved_count: 1, error_count: 0, dest_dir: "/tmp/bhavcopy" },
-      },
     });
     vi.stubGlobal("fetch", fetch);
     render(<LocalDataPanel />, { wrapper });
@@ -246,9 +231,6 @@ describe("LocalDataPanel", () => {
     expect(screen.queryByText(/FLINTTRADE_TICK_CAPTURE=1|restart.*record.*ticks/i)).not.toBeInTheDocument();
     expect(screen.getByText("ohlcv_1d")).toBeInTheDocument();
     expect(screen.getByText("5,000")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Fetch bhavcopies/i }));
-    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("/v1/historify/bhavcopy/download"))).toBe(true));
-    expect(await screen.findByText(/Saved 1/)).toBeInTheDocument();
   });
 
   it("retains local tick counters and watchlist while native capture remains unavailable", async () => {
@@ -462,39 +444,5 @@ describe("LocalDataPanel", () => {
     expect(await screen.findByText("unavailable")).toBeInTheDocument();
     expect(screen.getByText("Tick capture status unavailable.")).toBeInTheDocument();
     expect(screen.queryByText("off")).not.toBeInTheDocument();
-  });
-
-  it("surfaces a malformed successful bhavcopy envelope instead of claiming success", async () => {
-    vi.stubGlobal("fetch", mockFetch({
-      "/api/v1/data/ticks/status": {
-        status: "success",
-        data: {
-          enabled: false,
-          running: false,
-          connected: false,
-          tick_count: 0,
-          watchlist: {},
-        },
-      },
-      "/v1/historify/bars/summary": { status: "success", data: { tables: {} } },
-      "/v1/historify/bhavcopy/download": {
-        status: "success",
-        data: { saved_count: "1", error_count: 0, dest_dir: "/tmp/bhavcopy" },
-      },
-    }));
-
-    render(<LocalDataPanel />, { wrapper });
-    fireEvent.click(screen.getByRole("button", { name: /Fetch bhavcopies/i }));
-
-    expect(await screen.findByText("Bhavcopy response was malformed.")).toBeInTheDocument();
-    expect(screen.queryByText(/Saved 1 file/)).not.toBeInTheDocument();
-  });
-
-  it("renders the bhavcopy fetch controls", () => {
-    render(<LocalDataPanel />, { wrapper });
-
-    expect(screen.getByLabelText("Bhavcopy start date")).toBeInTheDocument();
-    expect(screen.getByLabelText("Bhavcopy end date")).toBeInTheDocument();
-    expect(screen.getByText(/Fetch bhavcopies/)).toBeInTheDocument();
   });
 });

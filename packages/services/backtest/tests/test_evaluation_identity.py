@@ -58,12 +58,3 @@ def test_missing_candidate_is_refused_at_http_seam():
     app.register_blueprint(permutation_bp)
     response = app.test_client().post("/v1/backtest/walkforward", json={"bars": bars()})
     assert response.status_code == 400
-
-
-def test_exported_result_types_keep_both_capabilities():
-    import flinttrade_backtest as package
-    from flinttrade_backtest.optimizer import WalkForwardResult as OptimizerResult
-    from flinttrade_backtest.walk_forward import WalkForwardResult as AnalysisResult
-    assert package.OptimizerWalkForwardResult is OptimizerResult
-    assert package.WalkForwardResult is AnalysisResult
-    assert package.WFResult is AnalysisResult

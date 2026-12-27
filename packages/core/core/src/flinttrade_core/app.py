@@ -70,7 +70,6 @@ for _package_src in [
     "packages/services/screener/src",
     "packages/services/backtest/src",
     "packages/services/ai/src",
-    "packages/services/ditto/src",
     "packages/services/automation/src",
     "packages/services/journal/src",
     "packages/integrations/gateway/src",
@@ -1958,13 +1957,6 @@ def _current_reconcile_targets(app: Flask) -> list[tuple[Any, Any]]:
     """Resolve targets from the currently published router generation."""
     provider = app.config.get("RECONCILE_TARGETS")
     targets = list(provider()) if callable(provider) else []
-    ditto = app.config.get("DITTO_RUNTIME")
-    ditto_provider = getattr(ditto, "reconciliation_targets", None)
-    if callable(ditto_provider):
-        try:
-            targets.extend(ditto_provider())
-        except Exception as exc:  # noqa: BLE001 - one optional owner must not hide main targets
-            logger.warning("Ditto reconciliation target lookup failed (%s)", type(exc).__name__)
     return targets
 
 
@@ -3373,22 +3365,6 @@ def _wire_ml_signal_runtime(
     return True
 
 
-def _configure_ditto_runtime(app: Flask, safety: Any) -> None:
-    """Native copy trading awaits its approved session-ownership design."""
-    app.config["DITTO_RUNTIME"] = None
-
-
-def shutdown_ditto_runtime(app: Flask, *, timeout: float = 5.0) -> bool:
-    """Stop Ditto's watcher and drain its dedicated gated router generation."""
-    runtime = app.config.get("DITTO_RUNTIME")
-    if runtime is None:
-        return True
-    shutdown = getattr(runtime, "shutdown", None)
-    if not callable(shutdown):
-        return False
-    return shutdown(timeout=max(0.0, timeout)) is True
-
-
 _LOG_FILE_SENTINEL = "_flinttrade_log_file_handler"
 # Streams whose descriptors this process no longer owns. Their destructors
 # would close that number: EBADF when it is already gone, or someone else's
@@ -4255,9 +4231,6 @@ def create_flask_app(
         app.config["SMART_ROUTING"] = {}
         logger.warning("Smart-routing settings unavailable (%s); feature remains disabled", type(exc).__name__)
 
-    # Native copy trading remains explicitly unavailable.
-    _configure_ditto_runtime(app, safety)
-
     # --- Broker router (selector-bound principal; contract §13 / §11.4) ---
     # Best-effort like the other startup steps: a malformed brokers block must
     # NOT brick the app — the operator needs the UI up to fix it. On failure we
@@ -5002,8 +4975,8 @@ def create_flask_app(
 
     app.register_blueprint(intervals_bp)
 
-    # Register Local Data Store blueprint (/v1/historify/bars*, bhavcopy download)
-    # — browse locally-downloaded OHLCV and fetch full-market NSE bhavcopies.
+    # Register Local Data Store blueprint (/v1/historify/bars*)
+    # — browse locally-downloaded OHLCV.
     from flinttrade_historical.local_data_routes import local_data_bp  # noqa: PLC0415
 
     app.register_blueprint(local_data_bp)
@@ -5078,11 +5051,6 @@ def create_flask_app(
 
     app.register_blueprint(position_bp)
 
-    # Register QuestDB bridge blueprint (/api/v1/data/questdb/*)
-    from flinttrade_data.questdb_routes import questdb_bp  # noqa: PLC0415
-
-    app.register_blueprint(questdb_bp)
-
     # ------------------------------------------------------------------
     # Blueprints discovered as defined-but-not-registered during the
     # 2026-05-19 multi-agent audit (Python audit, API contract audit).
@@ -5099,7 +5067,6 @@ def create_flask_app(
     #                               surface; /healthz, /readyz, and /api/v1/ping are
     #                               public and status-only. /health, /health/detail,
     #                               and /api/v1/health stay behind a session.)
-    #   optimiser_bp              — /v1/portfolio/{optimise,frontier}
     #   permutation_bp            — /v1/backtest/{permutation,walkforward}
     #   admin_action_center_bp    — /admin/action-center/{pending,approve,reject,history}
     #                               (separate from `action_center_bp` which lives
@@ -5143,9 +5110,6 @@ def create_flask_app(
 
     # Backtest route blueprints — imported from the installed flinttrade_backtest
     # package (no sys.path injection: the workspace package is installed editable).
-    from flinttrade_backtest.optimiser_routes import optimiser_bp  # noqa: PLC0415
-
-    app.register_blueprint(optimiser_bp)
     from flinttrade_backtest.permutation_routes import permutation_bp  # noqa: PLC0415
 
     app.register_blueprint(permutation_bp)
@@ -5337,7 +5301,6 @@ def create_flask_app(
                     request.blueprint == "native_accounts"
                     and request.endpoint != "native_accounts.native_broker_postback"
                 )
-                or request.endpoint in {"operations.ditto_account_create", "operations.ditto_account_delete"}
             ):
                 return None
             content_type = request.content_type or ""
@@ -6663,13 +6626,6 @@ class FlintTradeApp:
                 lambda: _shutdown_rotation_scheduler(flask_app, timeout=deadline.remaining()),
             ):
                 return False
-            if not await stop_sync(
-                "startup-ditto",
-                "ditto runtime",
-                lambda: shutdown_ditto_runtime(flask_app, timeout=deadline.remaining(5.0)),
-                require_truthy=True,
-            ):
-                return False
             if self.scheduler is not None and not await stop_async(
                 "startup-scheduler", "scheduler", self.scheduler.stop_all,
             ):
@@ -7024,58 +6980,6 @@ class FlintTradeApp:
             lambda: flask_app.config.get("DATA_SANDBOX_ENGINE"),
             lambda: self.time_scheduler.is_trading_day,
         )
-
-        # Wire the "optimise overnight" feature to a real engine. The cron slot
-        # (make_overnight_optimise_job) existed but nothing injected an optimiser,
-        # so the nightly job never ran. Build an OvernightOptimiser over the
-        # registered strategies + a rule-based StrategyRefiner and inject its
-        # run() as the job. Best-effort: a missing runner/refiner just leaves the
-        # job unregistered (as before) rather than failing boot.
-        try:
-            from flinttrade_ai.optimiser_report_store import OptimiserReportStore  # noqa: PLC0415
-            from flinttrade_ai.overnight_optimiser import (  # noqa: PLC0415
-                OvernightOptimiser,
-                enrich_strategies,
-            )
-            from flinttrade_ai.strategy_refiner import StrategyRefiner  # noqa: PLC0415
-
-            # The report store is created unconditionally so the Lab UI can read
-            # past reports even when the optimiser isn't wired this boot.
-            _report_store = OptimiserReportStore(_workspace_dir() / "optimiser-reports")
-            flask_app.config["OPTIMISER_REPORT_STORE"] = _report_store
-
-            # Per-strategy backtest-results store: written on every backtest run
-            # (backtest_routes), read here so the optimiser refines on REAL
-            # metrics instead of an empty dict. Before this the refiner only ever
-            # saw {} and produced generic rule-based output (R16).
-            # Reuse the normal factory's exact index/evidence authority.
-            _bt_result_store = flask_app.config["BACKTEST_RESULT_STORE"]
-
-            _runner = flask_app.config.get("STRATEGY_RUNNER")
-
-            def _strategy_provider() -> list[dict[str, Any]]:
-                """Live roster joined to each strategy's latest backtest metrics."""
-                roster: list[dict[str, Any]] = []
-                if _runner is not None and hasattr(_runner, "list_strategies"):
-                    try:
-                        roster = _runner.list_strategies()
-                    except Exception:  # noqa: BLE001 - a broken runner falls back to stored-only
-                        roster = []
-                return enrich_strategies(roster, _bt_result_store)
-
-            # Wired unconditionally now: even with no uploaded strategies, any
-            # strategy that has been backtested gets refined overnight.
-            _optimiser = OvernightOptimiser(
-                strategy_provider=_strategy_provider,
-                refiner=StrategyRefiner(),  # rule-based by default (no LLM required)
-                report_sink=_report_store.write,  # persist each night's report
-            )
-            self.cron.overnight_optimiser = _optimiser.run
-        except Exception as exc:
-            logger.warning(
-                "Overnight optimiser not wired (%s); nightly optimisation will not run",
-                type(exc).__name__,
-            )
 
         # EOD historical-data auto-sync (opt-in via workspace.json
         # data.auto_sync.enabled). Reuses the SAME start_watchlist_download core
@@ -7543,17 +7447,6 @@ class FlintTradeApp:
             )
             live_write_owners_stopped = live_write_owners_stopped and rotation_stopped
 
-            ditto_stopped = await stop_sync(
-                "ditto-quiesce",
-                "ditto runtime",
-                lambda: shutdown_ditto_runtime(
-                    flask_app,
-                    timeout=configured_budget("DITTO_SHUTDOWN_TIMEOUT_SECONDS", 5.0),
-                ),
-                require_truthy=True,
-            )
-            live_write_owners_stopped = live_write_owners_stopped and ditto_stopped
-
             # Shared source/model borrowers must survive until admitted requests
             # and their actual background workers have drained below.
             if live_write_owners_stopped and all(
@@ -7692,23 +7585,14 @@ class FlintTradeApp:
                 "scheduler after request drain",
                 self.scheduler.stop_all,
             )
-            ditto_stopped = await stop_sync(
-                "ditto-drained",
-                "ditto runtime after request drain",
-                lambda: shutdown_ditto_runtime(
-                    flask_app,
-                    timeout=configured_budget("DITTO_SHUTDOWN_TIMEOUT_SECONDS", 5.0),
-                ),
-                require_truthy=True,
-            )
             shared_borrowers_stopped = False
-            if uploaded_stopped and registered_stopped and ditto_stopped:
+            if uploaded_stopped and registered_stopped:
                 shared_borrowers_stopped = await self._close_shared_service_dependencies(
                     flask_app, deadline, prefix="", keys=("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME"),
                 )
                 if not shared_borrowers_stopped:
                     errors.append(("data/model dependencies", "RuntimeError"))
-            if uploaded_stopped and registered_stopped and ditto_stopped and shared_borrowers_stopped:
+            if uploaded_stopped and registered_stopped and shared_borrowers_stopped:
                 await stop_sync(
                     "broker-router-drained",
                     "broker router after request drain",

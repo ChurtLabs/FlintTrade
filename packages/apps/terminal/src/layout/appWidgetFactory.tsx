@@ -6,7 +6,7 @@ import type { TabNode } from "flexlayout-react";
 import { flexLayoutFactory } from "./widgetFactory";
 import { HOME_WIDGET_COMPONENTS } from "@/routes/home/homeWidgetRegistry";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { widgetAllowed, type AppId } from "./appCatalog";
+import { widgetAllowed, widgetRemoved, type AppId } from "./appCatalog";
 import { EmbeddedPage } from "@/components/layout/Page";
 import { Callout } from "@/components/ui/Callout";
 import { LoadingState } from "@/components/ui/states";
@@ -25,7 +25,7 @@ const AIWorkspace = lazy(() => import("@/routes/AIRoute"));
 const TradeReview = lazy(() => import("@/tools/TradeJournal/TradeJournalTool"));
 const Learning = lazy(() => import("@/routes/LearnRoute"));
 const BrokerConnections = lazy(() => import("@/components/account/BrokerConnect").then(m => ({ default: m.BrokerConnect })));
-const BrokerRoles = lazy(() => import("@/routes/DittoRoute"));
+const BrokerRoles = lazy(() => import("@/routes/AccountsRoute"));
 const Preferences = lazy(() => import("@/routes/SettingsRoute"));
 const Monitoring = lazy(() => import("@/tools/Settings/MonitoringSection").then(m => ({ default: m.MonitoringSection })));
 const SystemConsole = lazy(() => import("@/routes/AdminRoute"));
@@ -39,6 +39,7 @@ function PanelBody({ children }: { children: ReactNode }) {
 
 export function appWidgetFactory(app: AppId, node: TabNode): ReactNode {
   const id = node.getComponent() ?? "";
+  if (widgetRemoved(id)) return flexLayoutFactory(node);
   if (!widgetAllowed(app, id)) return <div className="p-4"><Callout tone="warning" role="alert">This widget is not compatible with {app}. No execution scope was changed.</Callout></div>;
   if (isPublicDemoBuild() && ["broker-connections", "broker-roles", "preferences", "aibackends", "obsidian", "system-console", "model-routing", "learning-permissions", "knowledge-library", "experiment-evidence", "observability", "skill-drafts"].includes(id)) return <section className="mx-auto max-w-2xl space-y-3 p-6"><h2 className="ft-text-section-title text-text-primary">{node.getName()}</h2><p className="text-sm text-text-secondary">This public preview has no accounts, credentials or connected services. Install FlintTrade to use these controls against your own backend.</p><p className="text-sm text-text-muted">The frozen preview cannot configure providers, change security or grant Live authority.</p></section>;
   if (["system-console", "observability"].includes(id) && !developerEnabled()) return <div className="p-4"><Callout tone="neutral">Enable Developer features in Settings → General to open the experimental system console. Monitoring remains available without Developer.</Callout></div>;

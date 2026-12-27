@@ -269,138 +269,6 @@ class TestMetrics:
 
 
 # ======================================================================
-# Walk-Forward — split logic
-# ======================================================================
-
-
-class TestWalkForward:
-    """Test walk-forward optimization split logic."""
-
-    def test_split_basic(self):
-        from flinttrade_backtest.optimizer import walk_forward_splits
-
-        windows = walk_forward_splits(total_bars=1000, in_sample_pct=0.7, num_windows=3)
-        assert len(windows) > 0
-        for w in windows:
-            assert w.in_sample_end < w.out_sample_start
-            assert w.out_sample_end >= w.out_sample_start
-
-    def test_split_too_few_bars(self):
-        from flinttrade_backtest.optimizer import walk_forward_splits
-        windows = walk_forward_splits(total_bars=5, in_sample_pct=0.7, num_windows=3)
-        assert len(windows) == 0
-
-    def test_split_single_window(self):
-        from flinttrade_backtest.optimizer import walk_forward_splits
-        windows = walk_forward_splits(total_bars=100, in_sample_pct=0.7, num_windows=1)
-        assert len(windows) >= 0  # May produce 1 or 0 depending on rounding
-
-    def test_param_grid_combinations(self):
-        from flinttrade_backtest.optimizer import ParamGrid
-        grid = ParamGrid()
-        grid.add("fast", [5, 10, 15])
-        grid.add("slow", [20, 50])
-        combos = grid.combinations()
-        assert len(combos) == 6
-        assert grid.total_combinations == 6
-        assert {"fast": 5, "slow": 20} in combos
-
-    def test_param_grid_empty(self):
-        from flinttrade_backtest.optimizer import ParamGrid
-        grid = ParamGrid()
-        assert grid.combinations() == [{}]
-
-    def test_optimizer_runs(self):
-        from flinttrade_backtest.optimizer import ParamGrid, WalkForwardOptimizer
-        from flinttrade_backtest.simulator import BacktestConfig
-        from flinttrade_backtest.strategies import EMACrossover
-
-        bars = _make_bars(200, trend=0.2)
-        config = BacktestConfig(symbol="TEST", initial_capital=100000)
-        grid = ParamGrid()
-        grid.add("fast_period", [5, 10])
-        grid.add("slow_period", [20, 30])
-
-        optimizer = WalkForwardOptimizer()
-        result = optimizer.optimize(
-            strategy_factory=lambda params: EMACrossover(name="OPT", symbol="TEST", **params),
-            bars=bars,
-            config=config,
-            grid=grid,
-            in_sample_pct=0.7,
-        )
-        assert result.best_params is not None
-        assert "fast_period" in result.best_params
-        assert len(result.in_sample_results) == 4  # 2x2 grid
-
-    def test_optimizer_robustness_score(self):
-        from flinttrade_backtest.optimizer import ParamGrid, WalkForwardOptimizer
-        from flinttrade_backtest.simulator import BacktestConfig
-        from flinttrade_backtest.strategies import EMACrossover
-
-        bars = _make_uptrend_bars(200)
-        config = BacktestConfig(symbol="TEST", initial_capital=100000)
-        grid = ParamGrid()
-        grid.add("fast_period", [5])
-        grid.add("slow_period", [20])
-
-        result = WalkForwardOptimizer().optimize(
-            strategy_factory=lambda params: EMACrossover(name="OPT", symbol="TEST", **params),
-            bars=bars, config=config, grid=grid,
-        )
-        assert isinstance(result.robustness_score, float)
-
-
-# ======================================================================
-# Monte Carlo — confidence intervals
-# ======================================================================
-
-
-class TestMonteCarlo:
-    """Test Monte Carlo simulation."""
-
-    def test_monte_carlo_basic(self):
-        from flinttrade_backtest.optimizer import WalkForwardOptimizer
-        from flinttrade_backtest.simulator import SimTrade
-
-        trades = [
-            SimTrade(entry_timestamp="t1", exit_timestamp="t2", symbol="X", side="BUY",
-                     quantity=1, entry_price=100, exit_price=110, pnl=10, commission=1, net_pnl=9),
-            SimTrade(entry_timestamp="t3", exit_timestamp="t4", symbol="X", side="BUY",
-                     quantity=1, entry_price=100, exit_price=95, pnl=-5, commission=1, net_pnl=-6),
-            SimTrade(entry_timestamp="t5", exit_timestamp="t6", symbol="X", side="BUY",
-                     quantity=1, entry_price=100, exit_price=115, pnl=15, commission=1, net_pnl=14),
-        ]
-
-        result = WalkForwardOptimizer.monte_carlo(trades, initial_capital=100000, num_simulations=500)
-        assert result.num_simulations == 500
-        assert result.probability_of_profit > 0
-        assert result.percentile_5 <= result.percentile_95
-
-    def test_monte_carlo_empty_trades(self):
-        from flinttrade_backtest.optimizer import WalkForwardOptimizer
-        result = WalkForwardOptimizer.monte_carlo([], initial_capital=100000)
-        assert result.mean_return == 0
-
-    def test_monte_carlo_percentiles_ordered(self):
-        from flinttrade_backtest.optimizer import WalkForwardOptimizer
-        from flinttrade_backtest.simulator import SimTrade
-
-        trades = [
-            SimTrade(entry_timestamp="", exit_timestamp="", symbol="X", side="BUY",
-                     quantity=1, entry_price=100, exit_price=100 + i * 5,
-                     pnl=i * 5, commission=1, net_pnl=i * 5 - 1)
-            for i in range(-5, 6)
-        ]
-
-        result = WalkForwardOptimizer.monte_carlo(trades, 100000, num_simulations=1000)
-        assert result.percentile_5 <= result.percentile_25
-        assert result.percentile_25 <= result.median_return
-        assert result.median_return <= result.percentile_75
-        assert result.percentile_75 <= result.percentile_95
-
-
-# ======================================================================
 # Data Connector — normalization
 # ======================================================================
 
@@ -614,8 +482,8 @@ class TestPackageExports:
         init_path = os.path.join(os.path.dirname(__file__), '..', 'src', 'flinttrade_backtest', '__init__.py')
         content = open(init_path).read()
         expected = [
-            "BacktestSimulator", "PerformanceMetrics", "WalkForwardOptimizer",
-            "DataConnector", "ParamGrid", "BUILTIN_STRATEGIES",
+            "BacktestSimulator", "PerformanceMetrics",
+            "DataConnector", "BUILTIN_STRATEGIES",
             "EMACrossover", "BacktestConfig", "BacktestResult",
         ]
         for name in expected:

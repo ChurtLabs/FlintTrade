@@ -2,8 +2,7 @@
 
 Defines a Protocol for data providers and a registry with fallback chain:
     1. native broker (primary — broker API via BrokerClient)
-    2. NSEData / OpenChart (free NSE/NFO data, no API key required)
-    3. CommodityData / yfinance (free MCX commodity data)
+    2. CommodityData / yfinance (free MCX commodity data)
 
 Adapted patterns from:
 - historify: native broker integration, rate limiting, interval normalisation
@@ -20,7 +19,6 @@ from typing import Any, Protocol, runtime_checkable
 from .service_profiles import (
     HISTORICAL_PROVIDER_PROFILES,
     NATIVE_BROKER_PROFILE,
-    OPENCHART_PROFILE,
     YFINANCE_PROFILE,
 )
 
@@ -50,9 +48,6 @@ INTRADAY_INTERVALS: frozenset[str] = frozenset({"1m", "2m", "3m", "5m", "10m", "
 
 # Exchanges supported natively via native broker
 NATIVE_BROKER_EXCHANGES: frozenset[str] = frozenset(NATIVE_BROKER_PROFILE.exchanges)
-
-# Exchanges supported via free NSE/NFO data (openchart)
-FREE_NSE_EXCHANGES: frozenset[str] = frozenset(OPENCHART_PROFILE.exchanges)
 
 
 def normalise_interval(interval: str) -> str:
@@ -143,7 +138,7 @@ class DataProvider(Protocol):
 
     @property
     def name(self) -> str:
-        """Short identifier for this provider (e.g. "native", "openchart")."""
+        """Short identifier for this provider (e.g. "native", "yfinance")."""
         ...
 
     def supports(self, exchange: str) -> bool:
@@ -298,104 +293,6 @@ class NativeBrokerProvider:
 
 
 # ---------------------------------------------------------------------------
-# OpenChart (free NSE/NFO) provider
-# ---------------------------------------------------------------------------
-
-
-class OpenChartProvider:
-    """Free NSE/NFO data provider via the openchart library.
-
-    No API key required. Covers NSE equities, indices, futures, and options.
-    MCX and other exchanges are not supported — the registry falls back to
-    native broker for those.
-
-    Adapted from openchart core.py patterns: lazy cookie initialisation,
-    segment-based symbol resolution, intraday cutoff at 15:29:59.
-    """
-
-    @property
-    def name(self) -> str:
-        """Provider identifier."""
-        return OPENCHART_PROFILE.runtime_name
-
-    def supports(self, exchange: str) -> bool:
-        """OpenChart only covers NSE and NFO.
-
-        Args:
-            exchange: Exchange code.
-
-        Returns:
-            True for NSE and NFO only.
-        """
-        return exchange.upper() in OPENCHART_PROFILE.exchanges
-
-    def fetch(
-        self,
-        symbol: str,
-        exchange: str,
-        interval: str,
-        start_date: str,
-        end_date: str,
-    ) -> ProviderResult:
-        """Fetch via the free openchart library.
-
-        Args:
-            symbol: NSE trading symbol.
-            exchange: "NSE" or "NFO".
-            interval: Data interval.
-            start_date: Start date "YYYY-MM-DD".
-            end_date: End date "YYYY-MM-DD".
-
-        Returns:
-            ProviderResult with openchart bars.
-        """
-        canonical = normalise_interval(interval)
-        result = ProviderResult(
-            symbol=symbol,
-            exchange=exchange,
-            interval=canonical,
-            provider=self.name,
-        )
-
-        try:
-            from .free_data import NSEData
-
-            nse = NSEData()
-            free_result = nse.historical(symbol, exchange, start_date, end_date, interval)
-
-            if not free_result.success:
-                result.error = free_result.error or "No data from openchart"
-                return result
-
-            result.bars = [
-                ProviderBar(
-                    timestamp=b.timestamp,
-                    open=b.open,
-                    high=b.high,
-                    low=b.low,
-                    close=b.close,
-                    volume=b.volume,
-                    oi=b.oi,
-                    source=self.name,
-                )
-                for b in free_result.bars
-            ]
-
-        except ImportError:
-            result.error = "openchart not installed — pip install openchart"
-        except Exception as exc:
-            result.error = str(exc)
-            logger.error(
-                "OpenChart provider error for %s %s: %s",
-                symbol,
-                exchange,
-                exc,
-            )
-
-        return result
-
-
-# ---------------------------------------------------------------------------
 # yfinance commodity provider
 # ---------------------------------------------------------------------------
 
@@ -504,17 +401,12 @@ def _native_broker_factory(client: Any | None) -> DataProvider:
     return NativeBrokerProvider(client)
 
 
-def _openchart_factory(_client: Any | None) -> DataProvider:
-    return OpenChartProvider()
-
-
 def _yfinance_factory(_client: Any | None) -> DataProvider:
     return YFinanceProvider()
 
 
 _PROVIDER_FACTORIES: dict[str, ProviderFactory] = {
     NATIVE_BROKER_PROFILE.runtime_name: _native_broker_factory,
-    OPENCHART_PROFILE.runtime_name: _openchart_factory,
     YFINANCE_PROFILE.runtime_name: _yfinance_factory,
 }
 
@@ -524,8 +416,7 @@ class ProviderRegistry:
 
     Default chain (ordered by priority):
         1. NativeBrokerProvider — primary, all exchanges, requires API key
-        2. OpenChartProvider — free fallback for NSE/NFO
-        3. YFinanceProvider — free fallback for MCX commodities
+        2. YFinanceProvider — free fallback for MCX commodities
 
     Usage::
 

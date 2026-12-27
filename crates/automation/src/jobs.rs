@@ -91,10 +91,6 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
         "Prune ticks older than the retention window at 12:45 AM IST",
     ),
     (
-        "overnight_optimise_job",
-        "Overnight strategy optimisation at 2:00 AM IST (after EOD)",
-    ),
-    (
         "eod_sync_job",
         "EOD historical-data delta sync at 6:30 PM IST (after close)",
     ),

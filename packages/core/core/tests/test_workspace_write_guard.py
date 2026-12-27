@@ -338,7 +338,7 @@ def test_nonpython_inventory_detects_core_rust_workspace_writer(tmp_path, monkey
 
 
 def test_nonpython_authority_copy_inventory_has_no_new_unguarded_owner():
-    guarded = {"infra/backup/backup.sh", "infra/backup/restore.sh", "scripts/reset-flinttrade-state.sh"}
+    guarded = {"scripts/reset-flinttrade-state.sh"}
     failures = []
     for root in (ROOT / "infra", ROOT / "scripts", ROOT / "packages"):
         for path in root.rglob("*"):
@@ -357,30 +357,10 @@ def test_nonpython_authority_copy_inventory_has_no_new_unguarded_owner():
     assert not failures, "New out-of-band authority writer requires admission: " + ", ".join(failures)
 
 
-def test_make_and_installer_backup_delegates_reach_guarded_scripts_only():
-    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    for target in ("backup", "restore"):
-        body = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", makefile, re.MULTILINE)
-        assert body is not None
-        assert body.group(1).strip() == f"@bash infra/backup/{target}.sh"
-    for installer in ("install-native.sh", "install-docker.sh"):
-        source = (ROOT / "infra/install" / installer).read_text(encoding="utf-8")
-        schedules = [line for line in source.splitlines() if "0 2 * * *" in line]
-        assert schedules
-        assert all("infra/backup/backup.sh" in line for line in schedules)
-        assert not _nonpython_authority_write(source)
-    docker = (ROOT / "infra/install/install-docker.sh").read_text(encoding="utf-8")
-    wrapper = re.search(r'tee "\$MANAGEMENT_DIR/flinttrade-backup"[^\n]*\n(.*?)\nSCRIPT_EOF', docker, re.DOTALL)
-    assert wrapper is not None
-    assert wrapper.group(1).splitlines() == ["#!/usr/bin/env bash", "/opt/flinttrade/infra/backup/backup.sh"]
-
-
 @pytest.mark.skipif(os.name != "posix" or shutil.which("bash") is None, reason="POSIX guarded command contracts")
 @pytest.mark.parametrize(
     "script,args",
     [
-        ("infra/backup/backup.sh", []),
-        ("infra/backup/restore.sh", ["--target", "unused", "--snapshot", "fixture"]),
         ("scripts/reset-flinttrade-state.sh", ["--restart"]),
     ],
 )

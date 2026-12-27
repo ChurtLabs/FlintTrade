@@ -27,22 +27,7 @@ from .agent_backends import (
     register_backend,
 )
 from .agent_models import AgentAnalysis, AgentRole, AgentRoleType, TeamAnalysis, TeamMode, TradeRecommendation
-from .ensemble_selector import (
-    EnsembleResult,
-    EnsembleSelector,
-    ModelCandidate,
-    calculate_di,
-    compute_dissimilarity_index,
-)
-from .hyperopt_strategy import OptimisationResult, StrategyOptimiser
 from .llm_client import LLMClient, LLMConfig, LLMMessage, LLMProvider, LLMResponse
-from .market_simulator import (
-    DEFAULT_PARTICIPANTS,
-    MarketParticipant,
-    MarketSimulator,
-    ParticipantAction,
-    SimulationResult,
-)
 from .mcp_bridge import MCPBridge, MCPResult, MCPToolCall
 from .memory import (
     CATEGORY_IMPORTANCE,
@@ -60,8 +45,6 @@ from .memory import (
     create_memory_backend,
 )
 from .multi_agent import AgentTeam, AutonomousResearchLoop, ResearchIteration, default_agents
-from .news_scheduler import NewsEvent, NewsScheduler, PollType, ScheduledJob
-from .news_summarizer import MarketNewsSummarizer, NewsSummary
 from .pipeline import SignalPipeline
 from .rag_pipeline import (
     Document,
@@ -197,15 +180,6 @@ __all__ = [
     # News scraper (RSS/httpx)
     "NewsScraper",
     "NewsArticle",
-    # News summarizer
-    "MarketNewsSummarizer",
-    "NewsSummary",
-    # Market simulator
-    "MarketSimulator",
-    "MarketParticipant",
-    "ParticipantAction",
-    "SimulationResult",
-    "DEFAULT_PARTICIPANTS",
     # Agent backends (replaces the removed OpenClaw external-gateway bridge)
     "AGENT_BACKEND_CATALOGUE",
     "AgentAuthMode",
@@ -230,12 +204,6 @@ __all__ = [
     "RiskDebate",
     "DebateResult",
     "DebateRound",
-    # Ensemble selector (from FinRL + FreqAI DI)
-    "EnsembleSelector",
-    "EnsembleResult",
-    "ModelCandidate",
-    "calculate_di",
-    "compute_dissimilarity_index",
     # Regime detector (ADX + BB + ATR)
     "RegimeState",
     "RegimeResult",
@@ -243,9 +211,6 @@ __all__ = [
     "detect_regime_detailed",
     # RAG domain filter
     "DomainFilter",
-    # Hyperopt (from freqtrade)
-    "StrategyOptimiser",
-    "OptimisationResult",
     # Strategy refiner
     "StrategyRefiner",
     "RefinementSuggestion",
@@ -254,9 +219,4 @@ __all__ = [
     "ReflectionConfig",
     "ReflectionResult",
     "TradeOutcome",
-    # News scheduler (FinSights pattern — IST-scheduled RSS polling)
-    "NewsScheduler",
-    "NewsEvent",
-    "PollType",
-    "ScheduledJob",
 ]

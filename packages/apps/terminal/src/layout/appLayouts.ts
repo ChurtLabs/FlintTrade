@@ -1,5 +1,5 @@
 import { Model, type IJsonModel } from "flexlayout-react";
-import { APP_WIDGETS, type AppId, widgetAllowed } from "./appCatalog";
+import { APP_WIDGETS, type AppId, widgetAllowed, widgetRemoved } from "./appCatalog";
 import { rowJson, tabJson, tabsetJson, workspaceJson } from "./flexLayoutAdapter";
 import { buildPresetJsonById } from "./workspacePresets";
 
@@ -60,7 +60,7 @@ export function buildAppPreset(app: AppId, preset: string): IJsonModel {
   }
   const special: Record<string, string[]> = {
     "testing:data": ["historical-downloads", "local-data", "historicalchain"],
-    "portfolio:allocation": ["portfolioallocation", "portfoliooptimiser", "holdings"],
+    "portfolio:allocation": ["portfolioallocation", "holdings"],
     "automation:ai": ["model-routing", "ai-centre", "aiteam", "aibackends", "obsidian"],
     "reports:journal": ["tradejournal", "trade-review", "obsidian"],
     "system:diagnostics": ["core-diagnostics", "monitoring", "system-console", "audittrail"],
@@ -95,7 +95,7 @@ export function validateAppLayout(app: AppId, value: unknown): value is IJsonMod
     const n = node as Record<string, unknown>;
     if (n.type === "tab") {
       count += 1;
-      return typeof n.component === "string" && widgetAllowed(app, n.component) && safeConfig(n.config);
+      return typeof n.component === "string" && (widgetAllowed(app, n.component) || widgetRemoved(n.component)) && safeConfig(n.config);
     }
     return (n.type === "row" || n.type === "tabset") && Array.isArray(n.children) && n.children.every(visit);
   }

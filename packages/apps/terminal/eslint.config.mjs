@@ -26,7 +26,7 @@
 //     and it type-checks perfectly.
 //   * react-hooks/exhaustive-deps catches a dependency missing from a useEffect /
 //     useMemo / useCallback array. The effect then closes over a stale value. In
-//     71 widgets fed by a WebSocket price stream, a stale closure means acting on
+//     69 widgets fed by a WebSocket price stream, a stale closure means acting on
 //     a stale price - which is a trading bug, not a style nit.
 //
 // A previous eslint.config.mjs here referenced four plugins that were never in

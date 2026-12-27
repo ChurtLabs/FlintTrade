@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { killAllArmed } from "@/routes/killAllGate";
-import { mirrorStartArmed } from "@/routes/mirrorStartGate";
 import {
   brokerSessionDarkened,
   classifyObservedFailure,
@@ -319,23 +317,6 @@ describe("operator incident classifier", () => {
     expect(incident?.plainClass).toBe("decision model");
     expect(liveWritesMuted(incident)).toBe(true);
     expect(brokerSessionDarkened(incident)).toBe(false);
-    expect(
-      mirrorStartArmed({
-        mode: "live",
-        sourceAccount: "native:upstox:U1",
-        targetCount: 1,
-        activeAccountCount: 2,
-        accountsLoadState: "ready",
-        liveWriteBlock: incident?.rectify ?? null,
-      }),
-    ).toBe(false);
-    expect(
-      killAllArmed({
-        mode: "live",
-        riskLoadState: "ready",
-        hasManagedAccounts: true,
-      }),
-    ).toBe(true);
     expect(
       honestBrokerStatus({
         connected: true,

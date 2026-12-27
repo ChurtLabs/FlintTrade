@@ -50,7 +50,6 @@ def test_catalogue_route_is_authenticated_read_only_and_generic_forecast_only(mo
     ids = {item["provider_id"] for item in body["data"]["providers"]}
     assert {
         "broker:dhan",
-        "market-data:openchart",
         "news:rss.moneycontrol",
         "llm:grok",
         "agent-runtime:hermes",
@@ -74,7 +73,6 @@ def test_catalogue_composition_preserves_contributor_order_and_static_payload(mo
     assert ids[: len(ai_ids)] == ai_ids
     assert ids[len(ai_ids) : len(ai_ids) + 3] == (
         "market-data:native-history",
-        "market-data:openchart",
         "market-data:yfinance",
     )
     assert set(ids[-6:]) == {
@@ -149,7 +147,6 @@ def test_historical_contribution_reads_static_profiles_without_runtime_io() -> N
     with (
         patch.object(data_provider, "ProviderRegistry", side_effect=AssertionError("registry")),
         patch.object(data_provider, "NativeBrokerProvider", side_effect=AssertionError("dhan")),
-        patch.object(data_provider, "OpenChartProvider", side_effect=AssertionError("openchart")),
         patch.object(data_provider, "YFinanceProvider", side_effect=AssertionError("yfinance")),
         patch.object(httpx, "get", side_effect=AssertionError("module HTTP")),
         patch.object(httpx.Client, "get", side_effect=AssertionError("client HTTP")),
@@ -159,7 +156,6 @@ def test_historical_contribution_reads_static_profiles_without_runtime_io() -> N
 
     assert tuple(descriptor.provider_id for descriptor in descriptors) == (
         "market-data:native-history",
-        "market-data:openchart",
         "market-data:yfinance",
     )
 

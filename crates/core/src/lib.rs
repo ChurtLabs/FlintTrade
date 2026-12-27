@@ -26,7 +26,6 @@
 #[macro_use]
 pub mod contract;
 
-pub mod accounts;
 pub mod ai_orders;
 pub mod brokers;
 pub mod calculator;

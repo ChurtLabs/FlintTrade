@@ -1,6 +1,6 @@
 # Historical
 
-> Synchronous OHLCV helpers, local DuckDB storage and independent OpenChart/yfinance downloads. Native broker history remains unavailable under the read freeze.
+> Synchronous OHLCV helpers, local DuckDB storage and independent yfinance downloads. Native broker history remains unavailable under the read freeze.
 
 **Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
@@ -9,7 +9,7 @@
 ## Public surface
 
 - `src/flinttrade_historical/downloader.py`: synchronous date chunking; default native broker history unavailable
-- `src/flinttrade_historical/free_data.py`: independent OpenChart + yfinance free-data downloads
+- `src/flinttrade_historical/free_data.py`: independent yfinance commodity downloads
 - `src/flinttrade_historical/pipeline.py`: local DuckDB storage for supplied and free-data bars
 - `src/flinttrade_historical/expiry_manager.py`: weekly and monthly expiries for NSE, BSE, currency and MCX derivatives, and continuous futures
 - `src/flinttrade_historical/expiry_tracker.py`: stored snapshots of option chains that have expired

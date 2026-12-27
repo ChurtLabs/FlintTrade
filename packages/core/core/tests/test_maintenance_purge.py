@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib
+import os
+from pathlib import Path
 
 import pytest
 
@@ -133,3 +135,14 @@ def test_complete_plan_includes_proven_web_launcher_custom_source_and_receipt(tm
         plan.execute()
         assert not launcher.exists() and not source.exists() and not receipt_dir.exists()
         assert plan.receipt()["phase"] == "complete"
+
+
+def test_pytest_installation_state_is_isolated_outside_workspace():
+    installation = Path(os.environ["FLINTTRADE_INSTALLATION_STATE_DIR"])
+    workspace = Path(os.environ["FLINTTRADE_WORKSPACE_DIR"])
+
+    assert installation != workspace
+    assert installation not in workspace.parents
+    assert workspace not in installation.parents
+    assert installation.name == "installation-state"
+    assert "flinttrade-pytest-installation-" in installation.parent.name

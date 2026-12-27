@@ -8,7 +8,7 @@ the desktop parent terminates it.
 Design goals (distinct from :func:`flinttrade_core.app.FlintTradeApp.run`):
 
 * **Lean and resilient.** The heavy automation loops (cron scheduler,
-  Telegram bot, overnight optimiser) are deliberately *not* started here, so
+  Telegram bot) are deliberately *not* started here, so
   the daily-driver backend never fails to boot because an optional ML
   dependency is unavailable. Those features remain reachable
   per-request through their blueprints, which lazy-import their own deps and
@@ -66,7 +66,6 @@ from .app import (
     _workspace_dir,
     create_flask_app,
     retire_broker_dependencies,
-    shutdown_ditto_runtime,
 )
 from .backend_instance import (
     BackendInstanceAlreadyRunning,
@@ -1025,16 +1024,6 @@ def _rollback_desktop_build(
             complete = False
             logger.warning("Desktop startup smart-order rollback failed (%s)", type(exc).__name__)
 
-    try:
-        if not shutdown_ditto_runtime(flask_app, timeout=5.0):
-            live_writers_stopped = False
-            complete = False
-            logger.warning("Desktop startup Ditto rollback timed out")
-    except Exception as exc:  # noqa: BLE001 - retain routing dependencies for recovery
-        live_writers_stopped = False
-        complete = False
-        logger.warning("Desktop startup Ditto rollback failed (%s)", type(exc).__name__)
-
     if live_writers_stopped:
         try:
             if not retire_broker_dependencies(flask_app):
@@ -1759,15 +1748,6 @@ class _DesktopShutdownRecoveryOwner:
             failure_message="Desktop session rotation shutdown failed (%s)",
             timeout_message="Desktop session rotation shutdown timed out",
         )
-        ditto_stopped = self._run_native(
-            "ditto-runtime",
-            lambda timeout: shutdown_ditto_runtime(app, timeout=timeout),
-            deadline=deadline,
-            failure_message="Desktop Ditto shutdown failed (%s)",
-            timeout_message="Desktop Ditto shutdown timed out",
-            require_truthy=True,
-        )
-
         live_writers_stopped = all(
             (
                 local_ai_stopped,
@@ -1777,7 +1757,6 @@ class _DesktopShutdownRecoveryOwner:
                 strategies_stopped,
                 registered_stopped,
                 rotation_stopped,
-                ditto_stopped,
             )
         )
         shared_borrowers_present = any(
@@ -1876,7 +1855,6 @@ class _DesktopShutdownRecoveryOwner:
         )
 
         post_strategies_stopped = False
-        post_ditto_stopped = False
         post_router_retired = False
         if requests_drained and dispatcher_stopped and owner_quiesced:
             post_strategies_stopped = self._run_worker(
@@ -1886,20 +1864,12 @@ class _DesktopShutdownRecoveryOwner:
                 failure_message="Desktop post-drain uploaded-strategy shutdown failed (%s)",
                 timeout_message="Desktop post-drain uploaded-strategy shutdown timed out",
             )
-            post_ditto_stopped = self._run_native(
-                "post-drain-ditto",
-                lambda timeout: shutdown_ditto_runtime(app, timeout=timeout),
-                deadline=deadline,
-                failure_message="Desktop post-drain Ditto shutdown failed (%s)",
-                timeout_message="Desktop post-drain Ditto shutdown timed out",
-                require_truthy=True,
-            )
             post_registered_stopped = self._run_worker(
                 "post-drain-registered-strategies", stop_registered_strategies, deadline=deadline,
                 failure_message="Desktop post-drain registered strategy shutdown failed (%s)",
                 timeout_message="Desktop post-drain registered strategy shutdown timed out",
             )
-            if post_strategies_stopped and post_ditto_stopped and post_registered_stopped and self._close_shared_owners(
+            if post_strategies_stopped and post_registered_stopped and self._close_shared_owners(
                 ("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME"), deadline=deadline,
             ):
                 post_router_retired = self._run_worker(
@@ -1911,7 +1881,7 @@ class _DesktopShutdownRecoveryOwner:
                     require_truthy=True,
                 )
 
-        post_drain_quiesced = all((post_strategies_stopped, post_ditto_stopped, post_router_retired))
+        post_drain_quiesced = all((post_strategies_stopped, post_router_retired))
         if requests_drained and owner_quiesced and post_drain_quiesced:
             if self._deferred_capture_storage is None:
                 capture_storage_closed = self._complete_without_work("tick-storage")

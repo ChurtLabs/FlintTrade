@@ -720,7 +720,6 @@ _STATE_PROVIDERS_BY_FILE: dict[str, frozenset[str]] = {
         }
     ),
     "packages/core/core/src/flinttrade_core/order_routes.py": frozenset({"_gather_safety_state"}),
-    "packages/services/ditto/src/flinttrade_ditto/runtime.py": frozenset({"gather_safety_state"}),
     "packages/services/engine/src/flinttrade_engine/bracket_order.py": frozenset({"gather_safety_state"}),
     "packages/services/engine/src/flinttrade_engine/strategy_execution.py": frozenset(
         {
@@ -730,7 +729,6 @@ _STATE_PROVIDERS_BY_FILE: dict[str, frozenset[str]] = {
 }
 _STATE_WRAPPERS_BY_FILE: dict[str, frozenset[str]] = {
     "packages/core/core/src/flinttrade_core/smart_order_routes.py": frozenset({"_run_on_client_loop"}),
-    "packages/services/ditto/src/flinttrade_ditto/runtime.py": frozenset({"self.run_router_call"}),
     "packages/services/engine/src/flinttrade_engine/bracket_order.py": frozenset({"_call_on_owner_loop"}),
 }
 
@@ -3590,9 +3588,6 @@ _WRITE_METHODS = (
 )
 
 _CANONICAL_GATED_WRITE_CONTEXTS: dict[str, dict[str, frozenset[str]]] = {
-    "packages/services/ditto/src/flinttrade_ditto/mirror.py": {
-        "_place_via_router": frozenset({"place_order"}),
-    },
     "packages/services/engine/src/flinttrade_engine/bracket_order.py": {
         "place_leg": frozenset({"place_order"}),
         "cancel_leg": frozenset({"cancel_order"}),
@@ -5024,64 +5019,6 @@ def test_bracket_module_is_not_on_any_raw_debt_allowlist():
         )
 
 
-def test_ditto_mirror_admits_complete_target_state_before_gate_and_router():
-    """Ditto must run target-account SafetySystem admission before every mint."""
-    mirror_path = _REPO_ROOT / "packages/services/ditto/src/flinttrade_ditto/mirror.py"
-    runtime_path = _REPO_ROOT / "packages/services/ditto/src/flinttrade_ditto/runtime.py"
-    mirror_tree = ast.parse(mirror_path.read_text(encoding="utf-8"), filename=str(mirror_path))
-    runtime_tree = ast.parse(runtime_path.read_text(encoding="utf-8"), filename=str(runtime_path))
-
-    mirror_class = next(
-        node for node in mirror_tree.body if isinstance(node, ast.ClassDef) and node.name == "PositionMirror"
-    )
-    dispatch = next(
-        node for node in mirror_class.body if isinstance(node, ast.FunctionDef) and node.name == "_place_via_router"
-    )
-    call_lines: dict[str, list[int]] = {"admit": [], "gate": [], "router": []}
-    for node in ast.walk(dispatch):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "_admit_order":
-            call_lines["admit"].append(node.lineno)
-        elif isinstance(node.func, ast.Name) and node.func.id == "gate_order":
-            call_lines["gate"].append(node.lineno)
-        elif isinstance(node.func, ast.Attribute) and node.func.attr == "place_order":
-            call_lines["router"].append(node.lineno)
-    assert all(len(lines) == 1 for lines in call_lines.values()), (
-        f"Ditto must have exactly one admission, gate mint, and router dispatch per target: {call_lines}"
-    )
-    assert call_lines["admit"][0] < call_lines["gate"][0] < call_lines["router"][0], (
-        "Ditto order sequence regressed: target admission must precede gate_order, "
-        f"which must precede BrokerRouter.place_order ({call_lines})"
-    )
-
-    owner_class = next(
-        node for node in runtime_tree.body if isinstance(node, ast.ClassDef) and node.name == "DittoRouterOwner"
-    )
-    assert not any(isinstance(node, ast.FunctionDef) and node.name == "admit_order" for node in owner_class.body)
-    from flinttrade_ditto.runtime import DittoCapabilityUnavailable, DittoRouterOwner
-    with pytest.raises(DittoCapabilityUnavailable, match="Native copy-trading"):
-        DittoRouterOwner()
-
-    runtime_class = next(
-        node for node in runtime_tree.body if isinstance(node, ast.ClassDef) and node.name == "DittoRuntime"
-    )
-    start = next(node for node in runtime_class.body if isinstance(node, ast.FunctionDef) and node.name == "start")
-    mirror_build = next(
-        node
-        for node in ast.walk(start)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "PositionMirror"
-    )
-    keywords = {keyword.arg: keyword.value for keyword in mirror_build.keywords}
-    injected = keywords.get("admit_order")
-    assert (
-        isinstance(injected, ast.Attribute)
-        and isinstance(injected.value, ast.Name)
-        and injected.value.id == "owner"
-        and injected.attr == "admit_order"
-    ), "DittoRuntime must inject DittoRouterOwner.admit_order into PositionMirror"
-
-
 def test_raw_client_modify_cancel_allowlist_has_no_stale_entries():
     """Every raw client modify/cancel debt entry must stay justified by code."""
     stale: list[str] = []
@@ -5128,7 +5065,7 @@ def test_only_gate_order_mints_safety_context():
 
 # Retired protocol order-write ENDPOINT strings (URL builds POSTed via httpx/requests
 # rather than attribute calls) — the G12 blind spot the attribute-call regex
-# above cannot see. The ditto mirror's retired ungated fallback built exactly
+# above cannot see. A retired ungated mirror fallback built exactly
 # such a URL (f"{host}/api/v1/placeorder") and passed the guard for months.
 _ORDER_WRITE_URL_RE = re.compile(
     r"api/v1/(placeorder|placesmartorder|basketorder|splitorder"

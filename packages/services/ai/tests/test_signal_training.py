@@ -137,16 +137,3 @@ def test_a_model_saved_by_a_removed_trainer_asks_for_retraining(tmp_path: Path) 
     Path(f"{path}.sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest(), encoding="ascii")
     with pytest.raises(ValueError, match="no longer uses; train the signal model again"):
         SignalGenerator().load(str(path))
-
-
-def test_strategy_optimiser_trial_trains_a_real_perpetual_model() -> None:
-    from flinttrade_ai.hyperopt_strategy import StrategyOptimiser, _accuracy_loss
-
-    optimiser = StrategyOptimiser(_random_walk_bars(240), lookahead=5)
-
-    loss = optimiser._evaluate({"budget": 0.3}, _accuracy_loss)
-
-    # Accuracy loss is negative accuracy, so lower is better.
-    assert -1.0 <= loss <= 0.0
-    with pytest.raises(ValueError, match="not num_leaves"):
-        optimiser._evaluate({"num_leaves": 15}, _accuracy_loss)

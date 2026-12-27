@@ -1,7 +1,7 @@
 //! `flinttrade-remote`: remote access to FlintTrade, Tailscale first.
 //!
 //! Phones, the web client and other devices reach the user's own computer
-//! (or, later, a headless server) through one gateway:
+//! through one gateway:
 //!
 //! - [`listen`]: nothing is reachable from another device until the user
 //!   turns remote access on, and then only on the computer's Tailscale

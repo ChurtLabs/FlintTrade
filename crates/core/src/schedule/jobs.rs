@@ -44,7 +44,6 @@ pub const BUILTIN_JOBS: &[(&str, JobTrigger)] = &[
     ("mcx_close_check", cron(23, 55, false)),
     ("db_optimise_job", cron(0, 30, false)),
     ("tick_retention_job", cron(0, 45, false)),
-    ("overnight_optimise_job", cron(2, 0, true)),
     ("eod_sync_job", cron(18, 30, true)),
     ("webhook_nonce_gc_job", cron(3, 0, false)),
 ];

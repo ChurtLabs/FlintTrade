@@ -63,8 +63,6 @@ def guarded_app(monkeypatch):
     forbidden = Forbidden()
     app.config.update(REGISTRY=forbidden, CREDENTIAL_STORE=forbidden, NATIVE_ADAPTERS=forbidden)
     monkeypatch.setattr(native_account_routes, "_pop_pending_oauth_callback", forbidden)
-    monkeypatch.setattr(operations_routes, "_ditto_manager", forbidden)
-    monkeypatch.setattr(operations_routes, "_quiesce_ditto_account_generation", forbidden)
     monkeypatch.setattr(Request, "get_json", forbidden)
 
     class AuthorityConfig(Config):
@@ -359,8 +357,6 @@ def test_real_factory_rejection_precedes_body_validation_and_observability(
 
     monkeypatch.setattr(app, "config", AuthorityConfig(app.root_path, defaults=app.config))
     monkeypatch.setattr(native_account_routes, "_pop_pending_oauth_callback", forbidden)
-    monkeypatch.setattr(operations_routes, "_ditto_manager", forbidden)
-    monkeypatch.setattr(operations_routes, "_quiesce_ditto_account_generation", forbidden)
     for method in ("get_json", "get_data", "_load_form_data"):
         monkeypatch.setattr(Request, method, body_reads)
     observed = []
@@ -433,8 +429,6 @@ def test_real_factory_rejection_precedes_body_validation_and_observability(
     [
         "/v1/config/telegram",
         "/api/v1/native/postbacks/upstox",
-        "/api/v1/ditto/accounts/synthetic/enable",
-        "/api/v1/ditto/accounts/synthetic/disable",
         "/v1/accounts-extra",
         "/v1/rate-limits-extra",
         "/admin/credentials/rotation/upstox/schedule-extra",
@@ -487,42 +481,3 @@ def test_published_native_read_refuses_until_verified_read_port_cutover(tmp_path
     assert fixture.registry.list_exact_states() == before
     assert forbidden.calls == calls == []
     fixture.close()
-
-
-def test_ditto_default_manager_retains_reads_and_fenced_metadata_only_changes(tmp_path, monkeypatch):
-    from flinttrade_ditto.account_manager import AccountManager, BrokerAccount
-    from flinttrade_gateway.credentials import CredentialStore
-    from flinttrade_core.broker_identity import BrokerSelector
-    from flinttrade_core.secure_file import harden_directory
-
-    harden_directory(tmp_path)
-    store = CredentialStore(tmp_path / "vault.db", "synthetic-password")
-    selector = BrokerSelector("dhan", "synthetic")
-    store.put_credentials(
-        selector, "dhan", "Synthetic", {"token": "synthetic-key"}, expected=store.selector_state(selector).version
-    )
-    kwargs = {
-        "db_path": str(tmp_path / "metadata.db"),
-    }
-    with AccountManager(**kwargs) as seed:
-        seed.add_account(BrokerAccount("synthetic", "dhan", "Synthetic"))
-    credentials_before = store.retrieve_for("dhan", "synthetic")
-    with AccountManager(**kwargs) as manager:
-        assert len(manager.list_accounts()) == 1
-        manager.disable_account("synthetic")
-        assert manager.get_account("synthetic").enabled is False
-        manager.enable_account("synthetic")
-        assert manager.get_account("synthetic").enabled is True
-        app = Flask(__name__)
-        app.register_blueprint(operations_routes.operations_bp)
-        monkeypatch.setattr(operations_routes, "_ditto_manager", lambda: manager)
-        monkeypatch.setattr(operations_routes, "_quiesce_ditto_account_generation", lambda _account, **_selector: None)
-        with app.app_context():
-            headers = {"Authorization": f"Bearer {auth_routes._create_token('synthetic', mode='explore')}"}
-        client = app.test_client()
-        assert client.get("/api/v1/ditto/accounts").status_code == 200
-        for action, expected in (("disable", False), ("enable", True)):
-            response = client.post(f"/api/v1/ditto/accounts/synthetic/{action}", headers=headers)
-            assert response.status_code == 200, response.json
-            assert manager.get_account("synthetic").enabled is expected
-    assert store.retrieve_for("dhan", "synthetic") == credentials_before

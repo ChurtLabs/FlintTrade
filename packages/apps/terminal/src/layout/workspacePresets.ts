@@ -417,7 +417,7 @@ function buildEverything(): IJsonModel {
             tabJson("indexstrip", "Indices"),
             ...tabs([
               "positions", "orders", "holdings", "fills", "pnlmonitor", "portfolioallocation",
-              "riskdashboard", "actioncenter", "strategymonitor", "tradecopier",
+              "riskdashboard", "actioncenter", "strategymonitor",
             ]),
           ]),
           tabsetJson(32, [

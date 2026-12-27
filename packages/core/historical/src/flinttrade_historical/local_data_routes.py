@@ -1,22 +1,18 @@
-"""Local data-store Flask endpoints — browse downloaded bars, bhavcopy fetch.
+"""Local data-store Flask endpoints — browse downloaded bars.
 
-Registered as a Blueprint in ``create_flask_app()``. These are the read/fetch
-surfaces over the LOCAL historical store: until now downloaded OHLCV lived in
-DuckDB reachable only in-process (the backtest connector), and no full-market
-EOD (bhavcopy) download existed at all.
+Registered as a Blueprint in ``create_flask_app()``. These are the read
+surfaces over the LOCAL historical store, whose downloaded OHLCV lives in
+DuckDB.
 
 Endpoints
 ---------
 GET  /v1/historify/bars           — query locally-downloaded OHLCV bars.
 GET  /v1/historify/bars/summary   — per-interval row/symbol counts of the local store.
-POST /v1/historify/bhavcopy/download — fetch NSE bhavcopy archives for a date range.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date
-from pathlib import Path
 from typing import Any
 
 from flask import Blueprint, jsonify, request
@@ -33,20 +29,14 @@ _MAX_LIMIT = 10_000
 # Module-level pipeline singleton (injected in tests via init_local_data_routes).
 _pipeline: DataPipeline | None = None
 
-# Bhavcopy destination directory override (tests inject a tmp dir).
-_bhavcopy_dir: Path | None = None
-
 
 def init_local_data_routes(
     pipeline: DataPipeline | None = None,
-    bhavcopy_dir: Path | None = None,
 ) -> None:
-    """Inject the pipeline/bhavcopy-dir singletons (tests and app factory)."""
-    global _pipeline, _bhavcopy_dir  # noqa: PLW0603
+    """Inject the pipeline singleton (tests and app factory)."""
+    global _pipeline  # noqa: PLW0603
     if pipeline is not None:
         _pipeline = pipeline
-    if bhavcopy_dir is not None:
-        _bhavcopy_dir = bhavcopy_dir
 
 
 def _get_pipeline() -> DataPipeline:
@@ -59,15 +49,6 @@ def _get_pipeline() -> DataPipeline:
         _pipeline = DataPipeline()
         _pipeline.initialise()
     return _pipeline
-
-
-def _get_bhavcopy_dir() -> Path:
-    global _bhavcopy_dir  # noqa: PLW0603
-    if _bhavcopy_dir is None:
-        from flinttrade_core.workspace import bhavcopy_dir  # noqa: PLC0415
-
-        _bhavcopy_dir = bhavcopy_dir()
-    return _bhavcopy_dir
 
 
 @local_data_bp.route("/v1/historify/bars", methods=["GET"])
@@ -258,61 +239,3 @@ def local_bars_summary() -> tuple[Any, int]:
         logger.warning("Local store summary failed: %s", exc)
         return jsonify({"status": "error", "message": "Local store summary failed"}), 500
     return jsonify({"status": "success", "data": {"tables": summary}}), 200
-
-
-@local_data_bp.route("/v1/historify/bhavcopy/download", methods=["POST"])
-def download_bhavcopy() -> tuple[Any, int]:
-    """Download NSE bhavcopy archives for a date range to local storage.
-
-    Request JSON:
-        start (str, required): YYYY-MM-DD.
-        end (str, required): YYYY-MM-DD (inclusive; max 31 calendar days per call).
-        segments (list, optional): subset of ``equity``/``fo``/``index``/``full``
-            (default: all four).
-
-    Weekends are skipped; NSE holidays surface as per-day errors rather than
-    failing the batch. Re-runs skip files already on disk.
-    """
-    from .bhavcopy import SEGMENTS, BhavcopyDownloader  # noqa: PLC0415
-
-    body = request.get_json(silent=True) or {}
-    try:
-        start = date.fromisoformat(str(body.get("start", "")))
-        end = date.fromisoformat(str(body.get("end", "")))
-    except ValueError:
-        return jsonify({"status": "error", "message": "start and end must be YYYY-MM-DD"}), 400
-
-    raw_segments = body.get("segments") or list(SEGMENTS)
-    segments = [str(s).strip().lower() for s in raw_segments if str(s).strip().lower() in SEGMENTS]
-    if not segments:
-        return jsonify(
-            {
-                "status": "error",
-                "message": f"segments must be a subset of {list(SEGMENTS)}",
-            }
-        ), 400
-
-    downloader = BhavcopyDownloader(_get_bhavcopy_dir())
-    try:
-        result = downloader.download_range(start, end, segments)
-    except ValueError as exc:
-        logger.info("Bhavcopy range rejected: %s", exc)
-        return jsonify(
-            {
-                "status": "error",
-                "message": "Invalid range: end must not precede start and the span is capped at 31 days per call",
-            }
-        ), 400
-    except Exception as exc:
-        logger.warning("Bhavcopy download failed: %s", exc)
-        return jsonify({"status": "error", "message": "Bhavcopy download failed"}), 500
-
-    return jsonify(
-        {
-            "status": "success",
-            "data": {
-                "dest_dir": str(_get_bhavcopy_dir()),
-                **result.to_dict(),
-            },
-        }
-    ), 200

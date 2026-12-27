@@ -623,13 +623,12 @@ def test_desktop_does_not_start_an_already_running_rotation_scheduler_twice(
 
 
 @pytest.mark.unit
-def test_desktop_quiesces_ditto_before_each_router_retirement(
+def test_desktop_retires_router_after_server_close_and_after_drain(
     monkeypatch: pytest.MonkeyPatch,
     backend_lease_proof,
 ) -> None:
     events: list[str] = []
-    flask_app = Flask("desktop-ditto-shutdown")
-    flask_app.config["DITTO_RUNTIME"] = object()
+    flask_app = Flask("desktop-router-shutdown")
     server = SimpleNamespace(
         effective_port=5100,
         run=lambda: events.append("serve"),
@@ -638,11 +637,6 @@ def test_desktop_quiesces_ditto_before_each_router_retirement(
     _stub_desktop_shutdown_dependencies(monkeypatch)
     monkeypatch.setattr(desktop, "_build_app", lambda proof: flask_app)
     monkeypatch.setattr("waitress.server.create_server", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(
-        desktop,
-        "shutdown_ditto_runtime",
-        lambda _app, **_kwargs: events.append("ditto") or True,
-    )
     monkeypatch.setattr(
         desktop,
         "retire_broker_dependencies",
@@ -657,9 +651,7 @@ def test_desktop_quiesces_ditto_before_each_router_retirement(
         "ready",
         "serve",
         "server-close",
-        "ditto",
         "router",
-        "ditto",
         "router",
     ]
 
@@ -708,11 +700,6 @@ def test_desktop_shutdown_passes_only_one_absolute_deadline_remaining_budget(
         "flinttrade_engine.strategy_routes.shutdown_strategy_runtime",
         lambda _app: None,
     )
-    monkeypatch.setattr(
-        desktop,
-        "shutdown_ditto_runtime",
-        lambda _app, *, timeout: record_timeout("ditto", timeout),
-    )
     monkeypatch.setattr(desktop, "retire_broker_dependencies", lambda _app: True)
     monkeypatch.setattr(
         "flinttrade_core.local_ai_routes.shutdown_local_ai_runtime",
@@ -730,10 +717,8 @@ def test_desktop_shutdown_passes_only_one_absolute_deadline_remaining_budget(
         "local-ai",
         "smart",
         "agent",
-        "ditto",
         "tick-stop",
         "requests",
-        "ditto",
         "tick-storage",
     ]
 
@@ -775,7 +760,6 @@ def test_desktop_stops_local_ai_before_and_independently_of_a_later_failure(
         fail_strategy,
     )
     monkeypatch.setattr(desktop, "_shutdown_rotation_scheduler", lambda _app: None)
-    monkeypatch.setattr(desktop, "shutdown_ditto_runtime", lambda _app, **_kwargs: True)
     monkeypatch.setattr(desktop, "retire_broker_dependencies", lambda _app: True)
 
     assert owner._shutdown(time.monotonic() + 0.5) is False
@@ -918,7 +902,6 @@ def test_desktop_shutdown_timeout_retains_exact_owner_and_rejoins_one_worker(
         shutdown_strategy,
     )
     monkeypatch.setattr(desktop, "_shutdown_rotation_scheduler", lambda _app: None)
-    monkeypatch.setattr(desktop, "shutdown_ditto_runtime", lambda _app, **_kwargs: True)
     monkeypatch.setattr(desktop, "retire_broker_dependencies", lambda _app: True)
     monkeypatch.setattr(
         "flinttrade_core.local_ai_routes.shutdown_local_ai_runtime",
@@ -1072,7 +1055,6 @@ def test_desktop_startup_rollback_stops_local_ai_before_a_blocking_admission_own
 
     monkeypatch.setattr(local_ai_routes, "shutdown_local_ai_runtime", stop_local_ai)
     monkeypatch.setattr(desktop, "_close_runtime_request_admission", block_admission)
-    monkeypatch.setattr(desktop, "shutdown_ditto_runtime", lambda _app, **_kwargs: True)
     monkeypatch.setattr(desktop, "retire_broker_dependencies", lambda _app: True)
     result: list[bool] = []
     rollback_thread = threading.Thread(
@@ -1149,11 +1131,6 @@ def test_desktop_startup_local_ai_retry_does_not_repeat_proved_other_teardown(
     )
     monkeypatch.setattr(
         desktop,
-        "shutdown_ditto_runtime",
-        lambda _app, **_kwargs: events.append("ditto-stop") or True,
-    )
-    monkeypatch.setattr(
-        desktop,
         "retire_broker_dependencies",
         lambda _app: events.append("router-retire") or True,
     )
@@ -1163,7 +1140,6 @@ def test_desktop_startup_local_ai_retry_does_not_repeat_proved_other_teardown(
     assert events == [
         "local-ai",
         "admission-close",
-        "ditto-stop",
         "router-retire",
         "audit-close",
         "local-ai",

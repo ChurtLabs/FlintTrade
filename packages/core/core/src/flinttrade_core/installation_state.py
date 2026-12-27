@@ -1,4 +1,4 @@
-"""Stable, owner-only installation identity and cross-process Ditto fence."""
+"""Stable, owner-only installation identity."""
 
 from __future__ import annotations
 
@@ -10,9 +10,7 @@ import stat
 import threading
 import time
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 from .owner_file_lock import OwnerSafeFileLock
 from .secure_file import (
@@ -27,19 +25,16 @@ from .secure_file import (
 _IDENTITY_NAME = "installation_id"
 _IDENTITY_BINDING_NAME = ".installation-id-binding"
 _IDENTITY_LOCK_NAME = ".installation-id.lock"
-DITTO_FENCE_NAME = ".ditto-legacy-source.lock"
 _PROCESS_LOCK_GUARD = threading.Lock()
 _PROCESS_LOCKS: dict[tuple[object, ...], threading.RLock] = {}
-_PROCESS_DITTO_LOCKS: dict[tuple[object, ...], OwnerSafeFileLock] = {}
 
 
 def _reset_process_lock_registries_after_fork() -> None:
     """Drop inherited thread/file-lock objects in a forked child."""
-    global _PROCESS_LOCK_GUARD, _PROCESS_LOCKS, _PROCESS_DITTO_LOCKS
+    global _PROCESS_LOCK_GUARD, _PROCESS_LOCKS
 
     _PROCESS_LOCK_GUARD = threading.Lock()
     _PROCESS_LOCKS = {}
-    _PROCESS_DITTO_LOCKS = {}
 
 
 if hasattr(os, "register_at_fork"):
@@ -332,7 +327,7 @@ def _assert_parent_generation(path: Path, expected: os.stat_result) -> None:
 
 
 class InstallationState:
-    """Pinned installation identity plus the one shared Ditto mutation fence."""
+    """Pinned installation identity."""
 
     def __init__(self, root: str | Path | None = None) -> None:
         selected_root = Path(root).expanduser() if root is not None else stable_application_state_root()
@@ -340,7 +335,6 @@ class InstallationState:
         _assert_static_topology(self.root)
         self.identity_path = self.root / _IDENTITY_NAME
         self._binding_path = self.root / _IDENTITY_BINDING_NAME
-        self._process_id = os.getpid()
         self._lock_key: tuple[object, ...] = (
             "path",
             _canonical_path_through_existing_ancestor(self.root),
@@ -367,24 +361,6 @@ class InstallationState:
             raise InstallationStateError("installation identity is not owner-safe") from exc
         self._identity_stat = self.identity_path.lstat()
         self._binding_stat = self._binding_path.lstat()
-        self._bind_ditto_process_locks()
-
-    def _bind_ditto_process_locks(self) -> None:
-        """Bind this handle to this process's canonical per-root lock pair."""
-        self._process_id = os.getpid()
-        root_stat = _assert_owned_directory(self.root, expected=self._root_stat)
-        self._lock_key = ("inode", root_stat.st_dev, root_stat.st_ino)
-        with _PROCESS_LOCK_GUARD:
-            self._thread_lock = _PROCESS_LOCKS.setdefault(self._lock_key, threading.RLock())
-            self._ditto_lock = _PROCESS_DITTO_LOCKS.setdefault(
-                self._lock_key,
-                OwnerSafeFileLock(
-                    self.root / DITTO_FENCE_NAME,
-                    timeout=30,
-                    mode=0o600,
-                    thread_local=False,
-                ),
-            )
 
     @property
     def installation_id(self) -> uuid.UUID:
@@ -566,22 +542,3 @@ class InstallationState:
             current_stat.st_ino,
         ):
             raise InstallationStateError("installation identity binding mismatch")
-
-    @contextmanager
-    def ditto_fence(self) -> Iterator[None]:
-        """Hold the installation-wide legacy-source/writer fence."""
-        if self._process_id != os.getpid():
-            self._bind_ditto_process_locks()
-        self.assert_mutation_ready()
-        try:
-            with self._thread_lock, self._ditto_lock:
-                lock_stat = Path(self._ditto_lock.lock_file).lstat()
-                if _uses_posix_mode_bits() and lock_stat.st_mode & 0o077:
-                    raise InstallationStateError("Ditto fence is not owner-only")
-                self.assert_mutation_ready()
-                yield
-                self.assert_mutation_ready()
-        except InstallationStateError:
-            raise
-        except Exception:
-            raise

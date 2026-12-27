@@ -292,10 +292,6 @@ automation
   +-- engine (scheduler)
   +-- integration (webhooks)
 
-ditto
-  +-- core (Broker models)
-  +-- engine (safety system)
-
 data
   +-- core (config, models)
 

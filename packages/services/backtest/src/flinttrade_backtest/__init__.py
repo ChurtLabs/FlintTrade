@@ -1,4 +1,4 @@
-"""FlintTrade backtest-engine package — simulation, metrics, optimization, strategies."""
+"""FlintTrade backtest-engine package — simulation, metrics, strategies."""
 
 import importlib
 
@@ -58,16 +58,6 @@ globals().update(_try_import(".metrics", "metrics", [
     "PerformanceReport", "RiskMetrics", "TradeStats",
 ]))
 
-# --- Optimizer ---
-globals().update(_try_import(".optimizer", "optimizer", [
-    "MonteCarloResult", "ParamGrid", "WalkForwardOptimizer", "WalkForwardResult",
-]))
-
-# Preserve the optimiser result under an unambiguous name; the historical
-# WalkForwardResult / WFResult exports continue to denote the analyser result.
-if "WalkForwardResult" in globals():
-    OptimizerWalkForwardResult = globals()["WalkForwardResult"]
-
 # --- Data connectors ---
 globals().update(_try_import(".data_connector", "data_connector", [
     "CSVConnector", "DataConnector", "DataResult",
@@ -81,25 +71,6 @@ globals().update(_try_import(".strategies", "strategies", [
     "MomentumBreakout", "OpeningRangeBreakout", "StraddleSell",
     "StrangleSell", "SupertrendStrategy", "VWAPDeviation",
 ]))
-
-# --- RL environment ---
-globals().update(_try_import(".rl_environment", "rl_environment", [
-    "EnvironmentConfig", "TradingEnvironment",
-]))
-globals().update(_try_import(".rl_features", "rl_features", [
-    "DEFAULT_FEATURES", "MINIMAL_FEATURES", "RewardState", "RewardType",
-    "compute_features", "compute_reward", "normalise_features",
-]))
-globals().update(_try_import(".rl_trainer", "rl_trainer", [
-    "DEFAULT_PARAMS", "RLAlgorithm", "RLTrainer",
-    "TrainingJob", "TrainingResult", "register_rl_endpoints",
-]))
-
-# --- Portfolio optimiser ---
-globals().update(_try_import(".portfolio_optimiser", "portfolio_optimiser", [
-    "OptimiserConfig", "PortfolioOptimiser", "PortfolioResult",
-]))
-globals().update(_try_import(".optimiser_routes", "optimiser_routes", ["optimiser_bp"]))
 
 # --- Permutation testing ---
 globals().update(_try_import(".permutation_test", "permutation_test", [
@@ -161,19 +132,13 @@ __all__ = [
     "SimOrder", "SimTrade", "EquityPoint",
     "PerformanceMetrics", "PerformanceReport", "TradeStats",
     "DrawdownInfo", "RiskMetrics", "MonthlyReturn",
-    "WalkForwardOptimizer", "WalkForwardResult", "OptimizerWalkForwardResult", "MonteCarloResult", "ParamGrid",
+    "WalkForwardResult",
     "DataConnector", "DataResult", "DuckDBConnector", "CSVConnector",
     "JSONConnector", "YFinanceConnector",
     "BUILTIN_STRATEGIES", "EMACrossover", "SupertrendStrategy",
     "MACDRSIStrategy", "BollingerMeanReversion", "VWAPDeviation",
     "StraddleSell", "StrangleSell", "IronCondor",
     "BullPutSpread", "BearCallSpread", "MomentumBreakout", "OpeningRangeBreakout",
-    "TradingEnvironment", "EnvironmentConfig",
-    "DEFAULT_FEATURES", "MINIMAL_FEATURES", "RewardType", "RewardState",
-    "compute_features", "compute_reward", "normalise_features",
-    "RLTrainer", "RLAlgorithm", "TrainingResult", "TrainingJob",
-    "DEFAULT_PARAMS", "register_rl_endpoints",
-    "OptimiserConfig", "PortfolioOptimiser", "PortfolioResult", "optimiser_bp",
     "PermutationConfig", "PermutationResult", "PermutationTester",
     "WFConfig", "WFResult", "WalkForwardAnalyser", "SplitDetail",
     "permutation_bp",

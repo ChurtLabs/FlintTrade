@@ -1,7 +1,7 @@
 [project]
 name = "flinttrade-ai"
 version = "0.0.1"
-description = "LLM client (multi-provider), optional RAG, signals, sentiment, MCP bridge, swarm executor"
+description = "LLM client (multi-provider), optional RAG, signals, sentiment, MCP bridge"
 requires-python = ">=3.14"
 dependencies = [
     "flinttrade-core",
@@ -21,8 +21,6 @@ dependencies = [
 ml = [
     "scikit-learn==1.10.0",
     "scipy==1.18.1",
-    # Hyper-parameter optimisation for the strategy tuner (hyperopt_strategy.py).
-    "optuna==5.1.0",
     # ONNX copies of saved tabular models, for the Rust scorer (model_export.py).
     "onnx==1.22.0",
     "onnxmltools==1.17.0",

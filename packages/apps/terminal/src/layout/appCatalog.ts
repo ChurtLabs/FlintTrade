@@ -31,8 +31,8 @@ export interface AppWidget {
 // Every existing active widget has an explicit home. Testing is deliberately an
 // allowlist: the account-wide order renderers have no independent Paper scope.
 const HOMES: Record<string, readonly AppId[]> = {
-  holdings: ["portfolio", "terminal"], portfolioallocation: ["portfolio"], portfoliooptimiser: ["portfolio"], portfoliopivot: ["portfolio", "reports"],
-  tradecopier: ["brokers"], reconciliation: ["brokers", "terminal"],
+  holdings: ["portfolio", "terminal"], portfolioallocation: ["portfolio"], portfoliopivot: ["portfolio", "reports"],
+  reconciliation: ["brokers", "terminal"],
   strategymonitor: ["automation"], actioncenter: ["automation", "terminal"],
   aibackends: ["automation", "settings"], aiteam: ["automation", "terminal"], aiadvisor: ["automation", "terminal"], obsidian: ["automation", "reports"],
   tradejournal: ["reports"], audittrail: ["reports", "system"], tradeidea: ["reports", "terminal"],
@@ -54,12 +54,12 @@ const surfaces: Array<Pick<AppWidget, "id" | "name" | "description" | "apps">> =
   { id: "trade-review", name: "Trade review", description: "Log, Session, Performance, Calendar, Deep Analytics, Notes and Coach", apps: ["reports"] },
   { id: "learning", name: "Learning library", description: "Market basics, glossary, strategy library, Practice guidance and resources", apps: ["learn"] },
   { id: "broker-connections", name: "Broker connections", description: "Native connection setup and exact account lifecycle", apps: ["brokers"] },
-  { id: "broker-roles", name: "Account roles and copying", description: "Execution/data roles, copying controls and qualification restrictions", apps: ["brokers"] },
+  { id: "broker-roles", name: "Accounts", description: "Which broker accounts are connected, which need signing in again, and their rate limits", apps: ["brokers"] },
   { id: "preferences", name: "Preferences and security", description: "Shared settings, support, providers and help", apps: ["settings"] },
   { id: "monitoring", name: "Monitoring", description: "Host health, traffic, connection and order latency", apps: ["system"] },
   { id: "system-console", name: "System console", description: "Logs, metrics and diagnostics tools", apps: ["system"] },
   { id: "historical-downloads", name: "Historical downloads", description: "Download jobs and coverage progress", apps: ["testing"] },
-  { id: "local-data", name: "Local datasets", description: "Local OHLCV, tick capture and bhavcopy", apps: ["testing"] },
+  { id: "local-data", name: "Local datasets", description: "Local OHLCV and tick capture", apps: ["testing"] },
 ];
 export const APP_WIDGETS: readonly AppWidget[] = [
   ...widgetCatalog.map(widget => ({ ...widget, description: widget.description ?? widget.name, apps: HOMES[widget.id] ?? ["terminal"] as const, minWidth: 280, minHeight: 200 })),
@@ -67,6 +67,10 @@ export const APP_WIDGETS: readonly AppWidget[] = [
   ...surfaces.map(widget => ({ ...widget, minWidth: 400, minHeight: 260 })),
 ];
 export function widgetsForApp(app: AppId): readonly AppWidget[] { return APP_WIDGETS.filter(widget => widget.apps.includes(app)); }
+/** Widgets FlintTrade has dropped. They cannot be added, but a layout saved with
+ * one still opens: its panel says the widget was removed. */
+const REMOVED_WIDGETS: ReadonlySet<string> = new Set(["portfoliooptimiser", "tradecopier"]);
+export function widgetRemoved(id: string): boolean { return REMOVED_WIDGETS.has(id); }
 export function widgetAllowed(app: AppId, id: string): boolean { return APP_WIDGETS.some(widget => widget.id === id && widget.apps.includes(app)); }
 export function homeForWidget(id: string, current?: AppId): AppId | undefined {
   const widget = APP_WIDGETS.find(widget => widget.id === id);

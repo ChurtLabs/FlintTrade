@@ -13,7 +13,6 @@ const SHARED_IDS = [
 
 const LIVE_ONLY_IDS = [
   "actioncenter",
-  "tradecopier",
   "smartorder",
   "foreverorders",
   "superorders",
@@ -33,7 +32,7 @@ const SAMPLE_ONLY_IDS = [
 
 describe("widget taxonomy (Slice 3 contract)", () => {
   it("every widgetCatalog entry declares surface and availability", () => {
-    expect(widgetCatalog.length).toBe(71);
+    expect(widgetCatalog.length).toBe(69);
     for (const entry of widgetCatalog) {
       expect(entry).toHaveProperty("surface");
       expect(["trade", "shared"]).toContain(entry.surface);
@@ -47,14 +46,14 @@ describe("widget taxonomy (Slice 3 contract)", () => {
     expect(homeOnTrade.length).toBe(0);
   });
 
-  it("widgetCatalog length still 71; category split unchanged", () => {
+  it("widgetCatalog length still 69; category split unchanged", () => {
     const trading = widgetCatalog.filter((e) => e.category === "Trading").length;
     const analysis = widgetCatalog.filter((e) => e.category === "Analysis").length;
     const utility = widgetCatalog.filter((e) => e.category === "Utility").length;
-    expect(trading).toBe(18);
-    expect(analysis).toBe(31);
+    expect(trading).toBe(17);
+    expect(analysis).toBe(30);
     expect(utility).toBe(22);
-    expect(widgetCatalog.length).toBe(71);
+    expect(widgetCatalog.length).toBe(69);
   });
 
   it("exact surface:shared set (six cross-surface pairs)", () => {
@@ -116,7 +115,7 @@ describe("widget taxonomy (Slice 3 contract)", () => {
   it("every RETIRED_WIDGET_IDS key still resolvable; none appear in catalogue", () => {
     const retiredKeys = Object.keys(RETIRED_WIDGET_IDS);
     expect(retiredKeys.length).toBeGreaterThan(0);
-    expect(retiredKeys.length).toBe(38);
+    expect(retiredKeys.length).toBe(40);
     for (const id of retiredKeys) {
       const inCatalog = widgetCatalog.some((e) => e.id === id);
       expect(inCatalog).toBe(false);

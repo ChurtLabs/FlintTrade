@@ -847,55 +847,6 @@ async def test_shutdown_quiesces_smart_jobs_before_router_retirement(
 
 
 @pytest.mark.asyncio
-async def test_shutdown_quiesces_ditto_before_router_retirement() -> None:
-    runtime = _runtime_app()
-    flask_app = Flask("shutdown-ditto-owner")
-    events: list[str] = []
-    router = MagicMock()
-
-    class DittoRuntime:
-        def shutdown(self, *, timeout: float) -> bool:
-            assert timeout == 5.0
-            events.append("ditto")
-            return True
-
-    def retire_router(*, timeout: float) -> bool:
-        assert timeout == 0.0
-        assert events == ["ditto"]
-        events.append("router")
-        return True
-
-    router.revoke_and_drain.side_effect = retire_router
-    flask_app.config.update(
-        BROKER_ROUTER=router,
-        DITTO_RUNTIME=DittoRuntime(),
-    )
-    runtime._flask_app = flask_app
-
-    await runtime.stop()
-
-    assert events == ["ditto", "router", "ditto"]
-    router.revoke_and_drain.assert_called_once_with(timeout=0.0)
-
-
-@pytest.mark.asyncio
-async def test_shutdown_retains_router_when_ditto_cannot_drain() -> None:
-    runtime = _runtime_app()
-    flask_app = Flask("shutdown-ditto-timeout")
-    router = MagicMock()
-    ditto = MagicMock()
-    ditto.shutdown.return_value = False
-    flask_app.config.update(BROKER_ROUTER=router, DITTO_RUNTIME=ditto)
-    runtime._flask_app = flask_app
-
-    with pytest.raises(RuntimeError, match="ditto runtime"):
-        await runtime.stop()
-
-    router.revoke_and_drain.assert_not_called()
-    assert flask_app.config["BROKER_ROUTER"] is router
-
-
-@pytest.mark.asyncio
 async def test_shutdown_retires_router_published_by_an_admitted_request() -> None:
     """A request that started before shutdown cannot leave a fresh router live."""
     runtime = _runtime_app()
@@ -2423,11 +2374,6 @@ def test_wsgi_post_factory_failure_cleans_runtime_before_releasing_lease(
         lambda _app, **_kwargs: events.append("local-ai-stop") or True,
     )
     monkeypatch.setattr(
-        __import__("flinttrade_core.desktop", fromlist=["shutdown_ditto_runtime"]),
-        "shutdown_ditto_runtime",
-        lambda _app, **_kwargs: events.append("ditto-stop") or True,
-    )
-    monkeypatch.setattr(
         app_module,
         "retain_backend_instance_lease",
         lambda retained: events.append("lease-retained") if retained is lease else None,
@@ -2455,8 +2401,6 @@ def test_wsgi_post_factory_failure_cleans_runtime_before_releasing_lease(
         "local-ai-start",
         "lease-retained",
         "local-ai-stop",
-        "ditto-stop",
-        "ditto-stop",
         "lease-released",
     ]
 
@@ -2473,7 +2417,7 @@ def test_wsgi_post_factory_cleanup_failure_retains_exact_recovery_authority(
     events: list[str] = []
     flask_app = Flask("wsgi-post-factory-recovery")
     lease = MagicMock(proof=backend_lease_proof)
-    ditto_results = iter((False, True, True))
+    router_results = iter((False, True))
     monkeypatch.setattr(app_module, "_APP_CACHE", None)
     monkeypatch.setattr(app_module, "_APP_CACHE_PID", None)
     monkeypatch.setattr(app_module, "_WSGI_BACKEND_LEASE", None)
@@ -2487,9 +2431,9 @@ def test_wsgi_post_factory_cleanup_failure_retains_exact_recovery_authority(
         lambda _app, **_kwargs: events.append("local-ai-stop") or True,
     )
     monkeypatch.setattr(
-        __import__("flinttrade_core.desktop", fromlist=["shutdown_ditto_runtime"]),
-        "shutdown_ditto_runtime",
-        lambda _app, **_kwargs: events.append("ditto-stop") or next(ditto_results),
+        __import__("flinttrade_core.desktop", fromlist=["retire_broker_dependencies"]),
+        "retire_broker_dependencies",
+        lambda _app, **_kwargs: events.append("router-retire") or next(router_results),
     )
     retained: list[object] = []
     monkeypatch.setattr(app_module, "retain_backend_instance_lease", retained.append)
@@ -2512,7 +2456,7 @@ def test_wsgi_post_factory_cleanup_failure_retains_exact_recovery_authority(
     assert retained == [lease]
     lease.retain_recovery_owner.assert_called_once_with(recovery)
     lease.release.assert_not_called()
-    assert events == ["local-ai-stop", "ditto-stop"]
+    assert events == ["local-ai-stop", "router-retire"]
 
     recovery.retry_recovery()
 
@@ -2520,9 +2464,8 @@ def test_wsgi_post_factory_cleanup_failure_retains_exact_recovery_authority(
     lease.release.assert_called_once_with()
     assert events == [
         "local-ai-stop",
-        "ditto-stop",
-        "ditto-stop",
-        "ditto-stop",
+        "router-retire",
+        "router-retire",
         "lease-released",
     ]
 

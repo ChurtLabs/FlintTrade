@@ -453,26 +453,6 @@ def _stored_trade(trade_entry: Callable[..., Any], row: Any) -> Any:
     )
 
 
-def make_overnight_optimise_job(optimiser: Callable[[], Any]) -> Callable[[], None]:
-    """Create the overnight strategy-optimisation handler.
-
-    Runs the injected ``optimiser`` callable (e.g. a hyperopt / auto-retrain
-    sweep) once overnight, so "optimise overnight" is an actual scheduled trigger
-    rather than a library that is never invoked. Errors are logged, never raised
-    (a failed optimisation must not crash the scheduler).
-    """
-
-    def overnight_optimise_job() -> None:
-        try:
-            logger.info("overnight_optimise_job: starting overnight strategy optimisation")
-            optimiser()
-            logger.info("overnight_optimise_job: optimisation complete")
-        except Exception as exc:  # noqa: BLE001 - never crash the scheduler
-            logger.error("overnight_optimise_job: optimisation failed — %s", exc)
-
-    return overnight_optimise_job
-
-
 async def load_holidays_from_client(
     broker_client: Any,
     *,
@@ -590,9 +570,6 @@ class CronManager:
         # connection per DuckDB file). Set after construction; None keeps the
         # report log-and-Telegram only.
         self.post_market_report_db: str | None = None
-        # Injected overnight strategy optimiser (a zero-arg callable). When set,
-        # register_builtin_jobs schedules the "optimise overnight" trigger.
-        self.overnight_optimiser: Callable[[], Any] | None = None
         # Injected EOD data-sync starter (zero-arg; the shared
         # start_watchlist_download core). Opt-in — set by the app factory only
         # when workspace.json data.auto_sync.enabled is true.
@@ -759,14 +736,6 @@ class CronManager:
             ),
             **DEFAULT_JOBS["post_market_analysis"],
         )
-
-        # Overnight strategy optimisation — only when an optimiser is injected.
-        if self.overnight_optimiser is not None:
-            self.register(
-                "overnight_optimise_job",
-                handler=make_overnight_optimise_job(self.overnight_optimiser),
-                **DEFAULT_JOBS["overnight_optimise_job"],
-            )
 
         # Scan alerts: saved scans that notify on new matches during market
         # hours. Registered always; each tick resolves the store, the live

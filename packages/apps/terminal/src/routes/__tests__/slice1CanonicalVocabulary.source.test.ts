@@ -161,13 +161,6 @@ describe("Slice 1 canonical vocabulary — rendered source guard", () => {
     expect(src).not.toMatch(/\/settings#brokers/);
   });
 
-  it("PortfolioOptimiser Practice title uses the Practice basket history (not sandbox data scope)", () => {
-    const path = join(srcRoot, "widgets/analysis/PortfolioOptimiser/PortfolioOptimiserWidget.tsx");
-    const src = stripComments(read(path));
-    expect(src).toMatch(/Practice\. Read-only weights from the Practice basket history\./);
-    expect(src).not.toMatch(/sandbox data scope/i);
-  });
-
   it("OrderLadder Explore a11y says sample data (not demo data)", () => {
     const src = stripComments(read(orderLadderPath));
     expect(src).toMatch(/Showing Example/);
@@ -193,7 +186,7 @@ describe("Slice 1 canonical vocabulary — rendered source guard", () => {
     // Deterministic full-tree scan of production .tsx (not tests), comment-stripped.
     // Forbidden rendered / a11y copy only:
     //   - badge/text "Demo data", titles "Demo data —", aria "(demo data)" / Showing demo data
-    //   - "sandbox data scope" (PortfolioOptimiser title)
+    //   - "sandbox data scope"
     //   - Learn nav/heading "Paper Trading" / "What is Paper Trading?"
     // Comments and internal identifiers (demoSession, DemoBadge, DEMO_*, id:"paper") may remain.
     const forbidden: RegExp[] = [

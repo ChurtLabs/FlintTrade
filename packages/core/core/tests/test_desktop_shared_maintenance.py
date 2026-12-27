@@ -18,7 +18,6 @@ KEYS = ("MODEL_RUN_SERVICES", "DATA_RUNTIME", "LEARNING_CONSENT_LEDGER", "KNOWLE
 def quiet_external_owners(monkeypatch, events):
     monkeypatch.setattr(desktop, "_stop_backend_lease_watch", lambda *a, **k: True)
     monkeypatch.setattr(desktop, "_shutdown_rotation_scheduler", lambda app: None)
-    monkeypatch.setattr(desktop, "shutdown_ditto_runtime", lambda *a, **k: True)
     monkeypatch.setattr("flinttrade_core.local_ai_routes.shutdown_local_ai_runtime", lambda *a, **k: True)
     monkeypatch.setattr("flinttrade_core.smart_order_routes.shutdown_smart_order_jobs", lambda **k: True)
     monkeypatch.setattr("flinttrade_core.agent_routes.shutdown_agent_runtime", lambda *a, **k: True)

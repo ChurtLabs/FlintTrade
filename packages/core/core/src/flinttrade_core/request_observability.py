@@ -54,12 +54,6 @@ def classify_secret_envelope(method: object, path: object) -> str | None:
     # Cutover rejection must not parse envelopes in after-request/error sinks.
     # Keep ordinary metadata reads and neighbouring enable/disable routes useful.
     match (method, clean.split("/")):
-        case ("POST", ["", "api", "v1", "ditto", "accounts"]):
-            return "/api/v1/ditto/accounts"
-        case ("DELETE", ["", "api", "v1", "ditto", "accounts", account_id]) if account_id:
-            return "/api/v1/ditto/accounts/{account_id}"
-        case ("DELETE", ["", "api", "v1", "ditto", "accounts", adapter_id, account_id]) if adapter_id and account_id:
-            return "/api/v1/ditto/accounts/{adapter_id}/{account_id}"
         case ("POST", ["", "api", "v1", "native", "postbacks", adapter_id]) if adapter_id:
             return "/api/v1/native/postbacks/{adapter_id}"
         case ("POST", ["", "admin", "credentials", "rotation", broker, action]) if broker and action in {

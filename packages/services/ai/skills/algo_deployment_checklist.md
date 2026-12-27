@@ -55,7 +55,6 @@ Run these checks at 09:00 IST, 15 minutes before market open:
 3. No open positions from yesterday (flat start)
 4. Explicit Layer 5 control reachable; account-MTM breaker monitoring checked separately
 5. Telegram alerts active (if configured): send a test message
-6. Position mirror disabled (ditto) on day 1 — single account only
 
 ## Phase 4 — First Hour Monitoring (09:15–10:30 IST)
 

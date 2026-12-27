@@ -246,9 +246,9 @@ describe("post — HTTP error handling", () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       makeJsonResponse({ data: null }),
     );
-    await post("ditto/risk", {});
+    await post("accounts/status", {});
     const [url] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string];
-    expect(url).toBe("/ft-api/api/v1/ditto/risk");
+    expect(url).toBe("/ft-api/api/v1/accounts/status");
   });
 
   it("forwards an AbortSignal to fetch", async () => {
@@ -273,14 +273,14 @@ describe("get — HTTP error handling", () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       new Response("", { status: 404 }),
     );
-    await expect(get("ditto/accounts")).rejects.toThrow("FT API ditto/accounts: HTTP 404");
+    await expect(get("accounts/status")).rejects.toThrow("FT API accounts/status: HTTP 404");
   });
 
   it("returns unwrapped data on success", async () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       makeJsonResponse({ data: { accounts: [] } }),
     );
-    const result = await get<{ accounts: unknown[] }>("ditto/accounts");
+    const result = await get<{ accounts: unknown[] }>("accounts/status");
     expect(result).toStrictEqual({ accounts: [] });
   });
 });

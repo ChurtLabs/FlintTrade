@@ -1934,23 +1934,21 @@ def test_current_reconcile_helpers_follow_router_rebuilds(backend_lease_factory)
     app.config["BACKEND_LEASE_PROOF"] = backend_lease_factory()
     first_targets = [(object(), object())]
     second_targets = [(object(), object())]
-    ditto_targets = [(object(), object())]
     first_recorder = MagicMock()
     second_recorder = MagicMock()
     app.config.update(
         RECONCILE_TARGETS=lambda: first_targets,
         ORDER_LIFECYCLE_LEDGER=SimpleNamespace(record_broker_snapshot=first_recorder),
-        DITTO_RUNTIME=SimpleNamespace(reconciliation_targets=lambda: ditto_targets),
     )
 
-    assert _current_reconcile_targets(app) == [*first_targets, *ditto_targets]
+    assert _current_reconcile_targets(app) == first_targets
     _record_current_reconcile_snapshot(app, adapter_id="dhan", account_id="a", orders=(), positions=(), holdings=())
 
     app.config.update(
         RECONCILE_TARGETS=lambda: second_targets,
         ORDER_LIFECYCLE_LEDGER=SimpleNamespace(record_broker_snapshot=second_recorder),
     )
-    assert _current_reconcile_targets(app) == [*second_targets, *ditto_targets]
+    assert _current_reconcile_targets(app) == second_targets
     _record_current_reconcile_snapshot(app, adapter_id="upstox", account_id="b", orders=(), positions=(), holdings=())
 
     first_recorder.assert_called_once()
@@ -1975,7 +1973,6 @@ def test_create_flask_app_defaults_reconcile_config_keys(backend_lease_factory) 
     assert app.config["DAILY_PNL_STATE_READY"] is True
     assert app.config["RECONCILE_TARGETS"] is None
     assert app.config.get("BROKER_ROUTER") is None
-    assert app.config["DITTO_RUNTIME"] is None
 
 
 @pytest.mark.unit
@@ -2018,28 +2015,6 @@ def test_create_flask_app_keeps_routing_disabled_for_invalid_safety_config(
 
     assert app.config["SAFETY_CONFIG_READY"] is False
     assert app.config.get("BROKER_ROUTER") is None
-    assert app.config["DITTO_RUNTIME"] is None
-
-
-@pytest.mark.unit
-def test_copy_runtime_remains_unavailable_even_with_ready_safety_dependencies(monkeypatch, backend_lease_factory):
-    import flinttrade_core.app as app_module
-    import flinttrade_ditto.runtime as runtime_module
-
-    factory = MagicMock(side_effect=AssertionError("Retired copy runtime must not be constructed"))
-    monkeypatch.setattr(runtime_module, "DittoRouterOwner", factory)
-    app = Flask("copy-runtime-retirement")
-    app.config.update(
-        BACKEND_LEASE_PROOF=backend_lease_factory(),
-        RUNTIME_ACCEPTING_REQUESTS=True,
-        EMERGENCY_INTENT_JOURNAL_READY=True,
-        DAILY_PNL_STATE_READY=True,
-        SAFETY_CONFIG_READY=True,
-        EMERGENCY_RUNTIME_READY=True,
-    )
-    app_module._configure_ditto_runtime(app, SimpleNamespace(broker_write_admission=MagicMock()))
-    assert app.config["DITTO_RUNTIME"] is None
-    factory.assert_not_called()
 
 
 def test_authorise_default_actor_trust_on_first_use(tmp_path, *, backend_lease_factory) -> None:

@@ -129,8 +129,6 @@ def test_service_connection_imports_are_inert_under_transport_and_credential_poi
         ("POST", "/v1/auth/reset-password-otp", "/v1/auth/reset-password-otp"),
         ("POST", "/v1/config/llm", "/v1/config/llm"),
         ("POST", "/v1/test-connection", "/v1/test-connection"),
-        ("POST", "/api/v1/ditto/accounts", "/api/v1/ditto/accounts"),
-        ("DELETE", "/ft-api/api/v1/ditto/accounts/private?key=private", "/api/v1/ditto/accounts/{account_id}"),
         ("POST", "/admin/credentials/rotation/private/schedule", "/admin/credentials/rotation/{broker}/schedule"),
         ("POST", "/admin/credentials/rotation/private/rotate-now", "/admin/credentials/rotation/{broker}/rotate-now"),
         ("PUT", "/ft-api/v1/rate-limits?private=value", "/v1/rate-limits"),
@@ -156,9 +154,6 @@ def test_secret_envelope_classifier_returns_fixed_templates_for_untrusted_paths(
         "/v1/config/llm-extra",
         "/api/v1/native/account",
         "/api/v1/native/postbacks/upstox/extra",
-        "/api/v1/ditto/accounts-extra",
-        "/api/v1/ditto/accounts/private/enable",
-        "/api/v1/ditto/accounts/private/disable",
         "/admin/credentials/rotation/status",
         "/admin/credentials/rotation/private/schedule-extra",
         "/v1/rate-limits-extra",
@@ -178,7 +173,6 @@ def test_secret_envelope_classifier_leaves_lookalike_non_secret_routes_useful(pa
 @pytest.mark.parametrize(
     "path",
     [
-        "/api/v1/ditto/accounts",
         "/api/v1/native/postbacks/upstox",
         "/admin/credentials/rotation/status",
         "/v1/rate-limits",

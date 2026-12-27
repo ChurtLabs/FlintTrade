@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 from datetime import date
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 
 # ======================================================================
@@ -698,62 +698,6 @@ class TestExpiryManager:
 class TestFreeDataSource:
     """Test FreeDataSource interface (mocked external libs)."""
 
-    def test_nse_data_import_error(self):
-        from flinttrade_historical.free_data import NSEData
-
-        nse = NSEData()
-        # Without openchart installed, should get ImportError
-        with patch.dict("sys.modules", {"openchart": None}):
-            result = nse.historical("RELIANCE", "NSE", "2026-01-01", "2026-03-16")
-            # Either ImportError or graceful error
-            assert not result.success or result.error
-
-    def test_nse_data_uses_openchart_segment_and_datetime_contract(self):
-        from flinttrade_historical.free_data import NSEData
-
-        captured = {}
-
-        class _Row(dict):
-            @property
-            def index(self):
-                return list(self.keys())
-
-        class _Frame:
-            empty = False
-
-            @staticmethod
-            def iterrows():
-                yield (
-                    0,
-                    _Row(
-                        {
-                            "datetime": "2026-01-01T09:15:00",
-                            "open": 100,
-                            "high": 101,
-                            "low": 99,
-                            "close": 100.5,
-                            "volume": 1000,
-                        }
-                    ),
-                )
-
-        class _Chart:
-            @staticmethod
-            def historical(**kwargs):
-                captured.update(kwargs)
-                return _Frame()
-
-        nse = NSEData()
-        nse._chart = _Chart()
-
-        result = nse.historical("NIFTY", "NSE_INDEX", "2026-01-01", "2026-01-02", "D")
-
-        assert result.success
-        assert captured["segment"] == "IDX"
-        assert captured["interval"] == "1d"
-        assert captured["start"].timestamp() > 0
-        assert captured["end"].timestamp() > 0
-
     def test_commodity_data_unknown_commodity(self):
         from flinttrade_historical.free_data import CommodityData
 
@@ -787,9 +731,7 @@ class TestFreeDataSource:
         from flinttrade_historical.free_data import FreeDataSource
 
         free = FreeDataSource()
-        assert hasattr(free, "nse_historical")
         assert hasattr(free, "commodity_historical")
-        assert hasattr(free, "search")
         assert hasattr(free, "get_holidays")
         assert hasattr(free, "is_trading_day")
 
@@ -803,10 +745,10 @@ class TestFreeDataSource:
             low=90,
             close=105,
             volume=1000,
-            source="openchart",
+            source="yfinance",
         )
         assert bar.close == 105
-        assert bar.source == "openchart"
+        assert bar.source == "yfinance"
 
 
 # ======================================================================

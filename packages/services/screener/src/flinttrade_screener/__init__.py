@@ -1,4 +1,4 @@
-"""FlintTrade screener package — OI analysis, Greeks, futures quadrant, IV analysis, RRG, scanner, fundamentals, ETF screener, shareholding."""
+"""FlintTrade screener package — OI analysis, Greeks, futures quadrant, IV analysis, RRG, scanner, fundamentals, shareholding."""
 
 from flinttrade_core.version import APP_VERSION
 
@@ -7,16 +7,6 @@ __version__ = APP_VERSION
 from .correlation import CorrelationEngine, CorrelationMatrix, make_sample_returns
 from .earnings_calendar import EarningsCalendar, EarningsEvent
 from .economic_calendar import EconomicCalendarProvider, EconomicEvent
-from .etf_screener import (
-    ETF_CATALOGUE,
-    ETFRecord,
-    ETFScreenResult,
-    calculate_asset_quilt,
-    calculate_momentum_score,
-    get_52w_high_low,
-    get_sparkline,
-    screen_etfs,
-)
 from .fii_dii import FiiDiiSnapshot, FiiDiiTracker, FiiDiiTrend
 from .fundamental_screener import FundamentalData, FundamentalScreener, SearchResult
 from .futures_quadrant import FuturesQuadrant, FuturesSnapshot, Quadrant, QuadrantResult
@@ -71,7 +61,6 @@ from .options_payoff import (
     PayoffAnalysis,
     PayoffPoint,
 )
-from .orderflow_inference import FlowBucket, OrderFlowInference, PriceLevel
 from .pair_correlation import PairCorrelationEngine, PairSignal, make_sample_pair_data
 from .pivot_calculator import PivotCalculator, PivotLevels, PivotMethod
 from .regime_detector import RegimeDetector, RegimeSignal, RegimeType
@@ -191,10 +180,6 @@ __all__ = [
     # Economic calendar
     "EconomicCalendarProvider",
     "EconomicEvent",
-    # Order flow inference
-    "OrderFlowInference",
-    "FlowBucket",
-    "PriceLevel",
     # Market breadth
     "BreadthData",
     "MarketBreadthCalculator",
@@ -210,15 +195,6 @@ __all__ = [
     "MTFAnalysis",
     "TimeframeSignal",
     "make_sample_mtf_data",
-    # ETF screener
-    "ETF_CATALOGUE",
-    "ETFRecord",
-    "ETFScreenResult",
-    "calculate_momentum_score",
-    "calculate_asset_quilt",
-    "get_52w_high_low",
-    "get_sparkline",
-    "screen_etfs",
     # Shareholding + fundamentals
     "Announcement",
     "AnnualFinancial",

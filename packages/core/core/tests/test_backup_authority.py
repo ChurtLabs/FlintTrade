@@ -288,29 +288,6 @@ def test_duplicate_archive_members_refused_before_restore(tmp_path):
     assert not target.exists()
 
 
-@pytest.mark.parametrize(
-    "script,args",
-    [("backup.sh", []), ("restore.sh", []), ("restore.sh", ["--target", "unused", "--snapshot", "fixture"])],
-)
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="POSIX deployment scripts require Bash")
-def test_restic_authority_entrypoints_refuse_before_external_actions(tmp_path, script, args):
-    # An empty PATH makes any command before the refusal fail observably; bash
-    # builtins still work. There is no real restic, service or credential access.
-    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), "RESTIC_PASSWORD_FILE": str(tmp_path / "absent-key")}
-    result = subprocess.run(
-        [shutil.which("bash"), str(_ROOT / "infra/backup" / script), *args],
-        env=env,
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-        timeout=5,
-    )
-    assert result.returncode != 0
-    assert "coordinated_restore_unavailable" in result.stderr
-    assert "command not found" not in result.stderr
-    assert not (tmp_path / "unused").exists()
-
-
 @pytest.mark.parametrize("args", [[], ["--restart"]])
 @pytest.mark.skipif(os.name != "posix" or shutil.which("bash") is None, reason="POSIX script requires Bash")
 def test_reset_refuses_before_path_resolution_or_external_actions(tmp_path, args):

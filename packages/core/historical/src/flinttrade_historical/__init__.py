@@ -8,7 +8,6 @@ from .cache import CacheEntry, CacheResult, OHLCVCache
 from .data_provider import (
     DataProvider,
     NativeBrokerProvider,
-    OpenChartProvider,
     ProviderBar,
     ProviderRegistry,
     ProviderResult,
@@ -16,12 +15,10 @@ from .data_provider import (
     normalise_interval,
 )
 from .downloader import DownloadResult, HistoricalDownloader
-from .expiry_collector import ExpiryDataCollector, ExpiryDataRecord, ExpiryDataResult
 from .expiry_manager import ContinuousFuturesBar, ExpiryInfo, ExpiryManager
 from .expiry_tracker import ExpiryTracker
 from .free_data import FreeDataSource
 from .normaliser import NormalisedBar, NormaliseResult, OHLCVNormaliser, normalise
-from .nse_session import NSEBar, NSEDataResult, NSESession
 from .pipeline import DataPipeline
 
 __all__ = [
@@ -36,18 +33,10 @@ __all__ = [
     "ExpiryManager",
     "ExpiryInfo",
     "ContinuousFuturesBar",
-    "ExpiryDataCollector",
-    "ExpiryDataRecord",
-    "ExpiryDataResult",
     "ExpiryTracker",
-    # NSE session
-    "NSESession",
-    "NSEBar",
-    "NSEDataResult",
     # Data provider abstraction (new)
     "DataProvider",
     "NativeBrokerProvider",
-    "OpenChartProvider",
     "YFinanceProvider",
     "ProviderBar",
     "ProviderResult",
