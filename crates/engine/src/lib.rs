@@ -32,6 +32,10 @@
 //!   ([`Held::unlocked`]), so a slow model never holds up the kill switch.
 //! - [`limits`]: the per-user and per-process request budgets, smart orders
 //!   at 2 and 20 a second (row 101).
+//! - [`signin`]: sign-in, first-run setup, the PIN, the authenticator, the
+//!   mode change behind the screen-only guard and signing out, on the account
+//!   files the Python engine keeps. The host serves it behind a switch of its
+//!   own.
 //! - [`practice`]: the Practice book behind the routes. LIMIT and stop
 //!   orders rest and fill from live ticks ([`Engine::on_tick`]); the MIS
 //!   square-off prices every open MIS position from its latest tick, no
@@ -57,6 +61,7 @@ pub mod gtt;
 pub mod http;
 pub mod jwt;
 pub mod kill;
+pub mod ledger;
 pub mod limits;
 pub mod live;
 pub mod market;
@@ -64,6 +69,7 @@ pub mod mode_switch;
 pub mod orders;
 pub mod practice;
 pub mod session;
+pub mod signin;
 pub mod words;
 
 use std::collections::BTreeMap;

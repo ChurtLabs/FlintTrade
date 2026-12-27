@@ -49,6 +49,14 @@ pub fn sample() -> Sample {
     }
 }
 
+/// The password every recorder uses for its account and its vault.
+pub fn recorded_password() -> String {
+    let expected = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vault/expected.json");
+    let expected: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(expected).expect("read")).expect("json");
+    expected["password"].as_str().expect("password").to_owned()
+}
+
 /// The row count of every table of every database in the sample, as
 /// recorded.
 pub fn recorded_counts() -> BTreeMap<String, BTreeMap<String, usize>> {

@@ -18,13 +18,15 @@
 //!
 //! Behind a switch that is off by default it also serves the engine's Rust
 //! order routes ([`engine`]); with it off every order request still goes
-//! to Flask.
+//! to Flask. A second switch, also off by default, serves setup, sign-in,
+//! the PIN and sign-out ([`signin`]).
 
 pub mod child;
 pub mod engine;
 pub mod link;
 pub mod prices;
 pub mod proxy;
+pub mod signin;
 pub mod terminal;
 
 use std::convert::Infallible;
@@ -44,6 +46,7 @@ use crate::engine::EngineRoutes;
 use crate::link::{LINK_HEADER, is_private_path};
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
+use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
 
 /// What the host answers with.
@@ -53,6 +56,7 @@ pub struct Host {
     upstream: Upstream,
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
+    sign_in: Option<Arc<SignInRoutes>>,
 }
 
 impl Host {
@@ -63,6 +67,7 @@ impl Host {
             upstream: Upstream::new(upstream),
             prices: None,
             engine: None,
+            sign_in: None,
         }
     }
 
@@ -70,6 +75,13 @@ impl Host {
     #[must_use]
     pub fn with_engine(mut self, engine: EngineRoutes) -> Self {
         self.engine = Some(Arc::new(engine));
+        self
+    }
+
+    /// Answers the sign-in routes with `routes` instead of Flask.
+    #[must_use]
+    pub fn with_sign_in(mut self, routes: SignInRoutes) -> Self {
+        self.sign_in = Some(Arc::new(routes));
         self
     }
 
@@ -103,6 +115,12 @@ impl Host {
             return proxy::json_error(http::StatusCode::NOT_FOUND, "Not found");
         }
         request.headers_mut().remove(LINK_HEADER);
+        // Before the engine, which would hand a mode change on to Flask.
+        if let Some(sign_in) = &self.sign_in
+            && SignInRoutes::serves(request.method(), request.uri().path())
+        {
+            return sign_in.handle(request, peer).await;
+        }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
         {
