@@ -41,7 +41,7 @@ describe("DeliveryDataWidget", () => {
 
   it("names the missing source rather than implying the data is merely late", () => {
     render(<DeliveryDataWidget />);
-    expect(screen.getByText(/no read route serves\s+per-symbol delivery yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/FlintTrade does not download it/i)).toBeInTheDocument();
   });
 
   it("sorts by delivery percentage, descending, by default", () => {
