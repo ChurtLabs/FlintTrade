@@ -28,7 +28,6 @@ members = [
     "packages/services/screener",
     "packages/services/backtest",
     "packages/services/ai",
-    "packages/services/ditto",
     "packages/services/automation",
     "packages/services/journal",
     "packages/integrations/gateway",
@@ -61,7 +60,6 @@ flinttrade-automation = { workspace = true }
 flinttrade-backtest = { workspace = true }
 flinttrade-core = { workspace = true }
 flinttrade-data = { workspace = true }
-flinttrade-ditto = { workspace = true }
 flinttrade-engine = { workspace = true }
 flinttrade-gateway = { workspace = true }
 flinttrade-historical = { workspace = true }
@@ -297,7 +295,6 @@ known-first-party = [
     "flinttrade_backtest",
     "flinttrade_core",
     "flinttrade_data",
-    "flinttrade_ditto",
     "flinttrade_engine",
     "flinttrade_gateway",
     "flinttrade_historical",

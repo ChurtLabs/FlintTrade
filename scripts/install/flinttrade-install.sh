@@ -1380,8 +1380,8 @@ build_from_source() {
   fi
 
   cd "$SRC_DIR"
-  # shellcheck source=../../infra/scripts/production-contract.sh
-  source "$SRC_DIR/infra/scripts/production-contract.sh"
+  # shellcheck source=../../infra/scripts/pnpm-pin.sh
+  source "$SRC_DIR/infra/scripts/pnpm-pin.sh"
   PINNED_PNPM_VERSION="$(flinttrade_pinned_pnpm_version "$SRC_DIR")"
   say "Installing the frozen JavaScript workspace with pnpm $PINNED_PNPM_VERSION..."
   pnpm_run install --frozen-lockfile

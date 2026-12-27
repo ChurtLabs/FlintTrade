@@ -11,7 +11,6 @@
 - [Electron installer status](#electron-installer-status)
 - [Manual `.dmg` download (after release availability)](#manual-dmg-download-after-release-availability)
 - [Source development](#source-development)
-- [Docker/server deployment (advanced)](#dockerserver-deployment-advanced)
 
 ## One-line install (recommended, no prerequisites)
 
@@ -196,14 +195,3 @@ python scripts/ft.py dev
 
 Then open http://localhost:5173. `python scripts/ft.py <target>` works on
 every OS; `make <target>` is the POSIX alias for the same targets.
-
-## Docker/server deployment (advanced)
-
-Docker is retained for advanced self-hosting and contributor testing, not for
-the normal desktop app.
-
-```bash
-git clone https://github.com/ChurtLabs/FlintTrade.git
-cd FlintTrade
-docker compose up
-```

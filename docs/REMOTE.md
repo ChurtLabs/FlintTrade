@@ -1,9 +1,9 @@
 # Remote access
 
 FlintTrade is self-hosted. A phone, the web client or another computer
-reaches the user's own computer (or, later, a headless server) through one
-gateway, over Tailscale first. The gateway is the Rust crate
-`crates/remote` (`flinttrade-remote`); the host starts it.
+reaches the user's own computer through one gateway, over Tailscale first.
+The gateway is the Rust crate `crates/remote` (`flinttrade-remote`); the host
+starts it.
 
 Remote Live trading stays off until an outside security review. From any
 remote device, every Live write is refused, whatever the request says.
@@ -134,47 +134,3 @@ the vault's setup route is local only.
   mark the client sent itself.
 - The gateway writes no log, and no credential, pairing code or session token
   is printed or kept beyond the request.
-
-## Later: a headless server, and how its vault unlocks
-
-Not built. The owner picks one of these first.
-
-On the desktop the vault's master key is the machine-generated key the backend
-keeps in `<workspace>/master_password` (owner-only), or one read from a
-descriptor (`FLINTTRADE_MASTER_PASSWORD_FD`) or typed at start. A headless
-server has no screen and no desktop keychain, and it may restart unattended.
-The broker sessions, and with them exits and the kill switch's flatten, need
-the vault open.
-
-1. **The key in an owner-only file (today's model).** A service user owns the
-   workspace; the key file is 0600 on a disk encrypted at rest.
-   - For: restarts unattended; exits and the kill switch work after a crash;
-     no new code.
-   - Against: anyone with root on the server, or a copy of its disk or
-     backups while unlocked, has the vault.
-2. **Unlocked by the owner after each start, from a paired device.** The
-   server starts with the vault shut; the owner signs in on a paired device
-   and sends the passphrase over Tailscale; the key lives in memory only.
-   - For: nothing on disk opens the vault; a stolen disk or backup is
-     useless.
-   - Against: after any restart, broker sessions, exits and the kill
-     switch's flatten wait for the owner; the unlock route becomes the most
-     valuable target on the network side and a new way in to review.
-3. **Sealed to the machine (recommended).** The key is stored as an
-   encrypted credential bound to the server's TPM: `systemd-creds` with
-   `LoadCredentialEncrypted=` on Linux, DPAPI (machine scope) on a Windows
-   server. The service gets it in memory at start; the sealed file opens on
-   that machine only.
-   - For: restarts unattended, so exits and the kill switch keep working; a
-     copied disk or backup cannot open it; nothing new is exposed to the
-     network.
-   - Against: platform-specific; root on the running server can still read
-     it; a TPM reset or new hardware needs the key again from an offline
-     recovery copy; a VPS without a TPM falls back to a host key file, no
-     better than option 1.
-
-Recommendation: option 3, because a trading server must keep its exits and
-kill switch working after an unattended restart, which rules out option 2,
-and it keeps the key off any copy of the disk, which option 1 does not.
-Where the machine has no TPM, use option 1 only with the owner's explicit
-say-so, on an encrypted disk.

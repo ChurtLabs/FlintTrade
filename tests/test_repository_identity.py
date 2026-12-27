@@ -132,9 +132,6 @@ _IDENTITY_TESTS = (
 
 # These pin the owner and are tested against core by test_installer_owner_fields_match_the_canonical_owner.
 _OWNER_PINS = (
-    "infra/install/install-docker.sh",
-    "infra/install/install-native.sh",
-    "infra/scripts/setup-production.sh",
     "scripts/install/flinttrade-install.sh",
     "scripts/install/flinttrade-install.ps1",
     "scripts/install/flinttrade-web-install.sh",

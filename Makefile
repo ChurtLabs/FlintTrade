@@ -43,11 +43,7 @@ SHELL := /usr/bin/env bash
 #
 # 2. POSIX only (the recipe body itself needs bash and GNU coreutils)
 #      health, ticks-test, sync-check,
-#      logs-clear, install-docker, install-server-native, install-native,
-#      backup, restore
-#
-# 3. Needs Docker
-#      docker-up, docker-up-monitoring, docker-down, docker-build
+#      logs-clear
 # ============================================================================
 
 # uv creates .venv/Scripts/python.exe on Windows and .venv/bin/python on POSIX.
@@ -82,7 +78,7 @@ endif
 FLINTTRADE_BACKEND_PORT ?= 5100
 FLINTTRADE_BACKEND_HOST ?= 127.0.0.1
 
-.PHONY: setup check-python start start-gateway stop restart status test test-fast check ticks-test lint clean update dev docker-up docker-up-monitoring docker-down docker-build version version-check site-url-check health help audit sync-check broker-sdk-sync broker-reference-check full-check install-docker install-native install-server-native backup restore logs-clear desktop-icons desktop-test desktop-build desktop-package desktop-dev
+.PHONY: setup check-python start start-gateway stop restart status test test-fast check ticks-test lint clean update dev version version-check site-url-check health help audit sync-check broker-sdk-sync broker-reference-check full-check logs-clear desktop-icons desktop-test desktop-build desktop-package desktop-dev
 
 # ======================================================================
 # Setup
@@ -196,22 +192,6 @@ clean: ## Remove build artifacts (with confirmation)
 	@"$(PYTHON)" scripts/ft.py clean
 
 # ======================================================================
-# Docker
-# ======================================================================
-
-docker-up: ## Start the Docker app stack (backend + terminal build + Nginx UI origin)
-	docker compose up
-
-docker-up-monitoring: ## Start the app stack plus the observability profile (needs real GlitchTip secrets in .env)
-	docker compose --profile monitoring up
-
-docker-down: ## Stop Docker services (all profiles)
-	docker compose --profile monitoring down
-
-docker-build: ## Rebuild Docker images
-	docker compose build
-
-# ======================================================================
 # Management
 # ======================================================================
 
@@ -255,24 +235,6 @@ logs-clear: ## Truncate runtime .log files under .local/dev-logs/
 	done
 	@touch .local/dev-logs/.gitkeep
 	@echo -e "$(GREEN)=== Logs cleared ===$(RESET)"
-
-# ======================================================================
-# Installation and backup
-# ======================================================================
-
-install-docker: ## Install FlintTrade with Docker (production)
-	@bash infra/install/install-docker.sh
-
-install-server-native: ## Advanced: install FlintTrade as bare-metal Ubuntu/Debian server services
-	@bash infra/install/install-native.sh
-
-install-native: install-server-native ## Deprecated alias for install-server-native; desktop app users want desktop-build
-
-backup: ## Run restic backup of FlintTrade data
-	@bash infra/backup/backup.sh
-
-restore: ## Restore FlintTrade data from restic backup
-	@bash infra/backup/restore.sh
 
 # ======================================================================
 # Info

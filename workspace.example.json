@@ -61,12 +61,11 @@
   },
   "markets": [],
   "modules": {
-    "_comment": "Toggle optional subsystems. terminal/dashboard/screener/backtest are on by default; ai/ditto/automation are off until you opt in.",
+    "_comment": "Toggle optional subsystems. terminal/dashboard/screener/backtest are on by default; ai/automation are off until you opt in.",
     "ai": false,
     "automation": false,
     "backtest": true,
     "dashboard": true,
-    "ditto": false,
     "screener": true,
     "terminal": true
   },

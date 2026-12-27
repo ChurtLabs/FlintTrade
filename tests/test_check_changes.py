@@ -25,7 +25,7 @@ def test_docs_keep_invariants_without_package_suites(path: str) -> None:
 
 @pytest.mark.parametrize("path", [
     ".local/example", "notice", "LICENSE", ".gitignore", ".gitattributes", ".editorconfig",
-    ".github/workflows/status-report.yml", ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/ISSUE_TEMPLATE/config.yml",
 ])
 def test_previous_inert_paths_stay_non_code_but_licence_checks_run(path: str) -> None:
     result = classify_paths([path])

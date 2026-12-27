@@ -1,6 +1,6 @@
 """The pnpm version has one home: the root package.json ``packageManager`` field.
 
-CI's pnpm/action-setup reads that field. Install, setup and compose files read
+CI's pnpm/action-setup reads that field. Install and setup files read
 it at run time instead of carrying a second copy of the version, which goes
 stale when the pin moves.
 """
@@ -18,8 +18,6 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _SHELL_SCRIPTS = (
-    "infra/install/install-native.sh",
-    "infra/install/update.sh",
     "infra/scripts/setup.sh",
     "scripts/install/flinttrade-install.sh",
     "scripts/install/flinttrade-web-install.sh",
@@ -31,13 +29,12 @@ _POWERSHELL_SCRIPTS = (
 _PYTHON_SCRIPTS = (
     "scripts/ft.py",
 )
-_COMPOSE_FILES = ("docker-compose.yml",)
 _BOOTSTRAP_FILES = (
     "packages/apps/desktop/resources/bootstrap/flinttrade-bootstrap.sh",
     "packages/apps/desktop/resources/bootstrap/flinttrade-bootstrap.ps1",
     "packages/apps/desktop/scripts/generate-bootstrap-tool-manifest.mjs",
 )
-_ALL_FILES = _SHELL_SCRIPTS + _POWERSHELL_SCRIPTS + _PYTHON_SCRIPTS + _COMPOSE_FILES + _BOOTSTRAP_FILES
+_ALL_FILES = _SHELL_SCRIPTS + _POWERSHELL_SCRIPTS + _PYTHON_SCRIPTS + _BOOTSTRAP_FILES
 
 # A literal pnpm version written into a file: ``pnpm@10.34.5``, ``pnpm 10.34.5``,
 # or an assignment such as ``PINNED_PNPM_VERSION="10.34.5"``.
@@ -119,7 +116,7 @@ def _minimal_path(tmp_path: Path) -> str:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("rel", ("infra/scripts/production-contract.sh",))
+@pytest.mark.parametrize("rel", ("infra/scripts/pnpm-pin.sh",))
 def test_shell_reader_returns_checkout_package_manager(rel: str, tmp_path: Path) -> None:
     """The reader works with neither node nor python3 on PATH, as on a fresh machine."""
     checkout = _checkout(tmp_path)
@@ -137,9 +134,9 @@ def test_shell_reader_returns_checkout_package_manager(rel: str, tmp_path: Path)
 def test_shell_scripts_use_the_shared_reader(rel: str) -> None:
     text = _read(rel)
     defines_own = re.search(r"^flinttrade_pinned_pnpm_version\(\)", text, re.MULTILINE) is not None
-    sources_contract = "production-contract.sh" in text
-    assert defines_own or sources_contract, f"{rel} neither defines nor sources the pnpm reader"
-    assert not (defines_own and sources_contract), f"{rel} has two pnpm readers"
+    sources_shared = "pnpm-pin.sh" in text
+    assert defines_own or sources_shared, f"{rel} neither defines nor sources the pnpm reader"
+    assert not (defines_own and sources_shared), f"{rel} has two pnpm readers"
 
 
 def _load(rel: str, name: str):

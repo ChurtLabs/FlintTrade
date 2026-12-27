@@ -195,7 +195,6 @@ _KNOWN_DEBT: frozenset[str] = frozenset()
 # would in a file that was never listed. Excusing them outright — which is what
 # folding them into `_EXCUSED` did — regressed coverage they already had.
 #
-#   expiry_collector.py     live default argument (`data_dir`).
 #   memory.py               live `_DEFAULT_PERSIST_DIR` + a docstring example.
 #   position_tracker.py     docstring examples only; the real default is ":memory:".
 #   state_manager.py        docstring example only; the real default is ":memory:".
@@ -203,7 +202,6 @@ _KNOWN_DEBT: frozenset[str] = frozenset()
 # ---------------------------------------------------------------------------
 _STRING_LITERAL_DEBT: frozenset[str] = frozenset(
     {
-        "packages/core/historical/src/flinttrade_historical/expiry_collector.py",
         "packages/services/ai/src/flinttrade_ai/memory.py",
         "packages/services/engine/src/flinttrade_engine/position_tracker.py",
         "packages/services/engine/src/flinttrade_engine/state_manager.py",

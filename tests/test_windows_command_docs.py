@@ -100,12 +100,6 @@ _WINDOWS_DOC_GLOBS: tuple[tuple[str, str], ...] = (
 # whose audience is provably a POSIX shell.
 # ---------------------------------------------------------------------------
 _AMPERSAND_ALLOWLIST: tuple[tuple[str, str], ...] = (
-    (
-        "flinttrade-design/baselines/*.md",
-        # Dated rollback runbooks. They record verbatim what was executed on the Linux
-        # release host on a specific day; rewriting them would falsify the record.
-        "dated rollback runbooks recording verbatim Linux release-host commands; immutable by design",
-    ),
 )
 
 # Intentionally empty. `make` inside a ```powershell (or ```cmd / ```bat) fence is the

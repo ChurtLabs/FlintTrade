@@ -29,7 +29,6 @@ DOCS = (
     "docs/setup/QUICKSTART.md",
     "docs/setup/linux.md",
     "docs/setup/macos.md",
-    "docs/setup/raspberry-pi.md",
     "docs/setup/windows.md",
 )
 

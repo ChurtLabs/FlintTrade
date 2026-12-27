@@ -21,8 +21,7 @@ terminal's built files and the two [live price routes](#live-prices-apiv1prices-
 and passes every other request to Flask on a private loopback port, so the
 routes below are the same either way. Flask answers the port itself when
 `FLINTTRADE_RUST_HOST=0` is set, when the address is not loopback, when there
-is no host to run, and wherever `flinttrade_core.app` is started directly, as
-Docker and the systemd service do. The live price routes don't exist then.
+is no host to run, and wherever `flinttrade_core.app` is started directly. The live price routes don't exist then.
 
 ---
 
@@ -127,9 +126,7 @@ row, tagged **Unexpected**, and the Positions book shows
 until dismissed.
 
 Layer 5 (`POST /api/v1/safety/kill-switch`) cancels resting orders and then
-flattens through the emergency `exit_all_positions` verb. Ditto execution
-endpoints, including `/api/v1/ditto/kill-all`, remain unavailable until
-native cutover.
+flattens through the emergency `exit_all_positions` verb.
 
 ### Analysis (`/api/v1/*`; Vite proxy `/ft-api/api/v1/*`)
 
@@ -470,36 +467,6 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | Endpoint | Purpose |
 |---|---|
 | `telegram` (**POST**) | Send a Telegram test message. Body requires `message`. Optional one-shot `bot_token` and `chat_id` are accepted together and are never persisted. Otherwise the route uses env/workspace bot config; disabled config → 400. Send failure → 502. Sample-data sends (JWT `mode` claim or `X-FlintTrade-Mode: explore`) return HTTP 403 with `code: "mode_blocked"`. The desk helper is `Telegram tests are blocked for Example. Switch to Practice or Live with Telegram configured to send a real test.` |
-
-### Ditto (`/api/v1/ditto/*`)
-
-Source: `packages/core/core/src/flinttrade_core/operations_routes.py`.
-The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
-`/ft-api/api/v1/ditto/…` and a direct backend call is
-`http://<host>:5100/api/v1/ditto/…`.
-
-Native copy trading is unavailable pending its native safety design. Linking
-returns 501; the default factory creates no copy runtime. Runtime operations
-return 503 after their authentication, body and mode checks. These routes do
-not enable a broker bridge or Live mirroring.
-
-| Endpoint | Contract |
-|---|---|
-| `ditto/accounts` (**GET**) | Read non-secret native copy-account references, including both `adapter_id` and `account_id`. |
-| `ditto/accounts` (**POST**) | Account linking unavailable (501). |
-| `ditto/accounts/<adapter_id>/<account_id>/enable` · `…/disable` (**POST**) | Session-authenticated account metadata only. Select the exact native broker/account pair. Disable drains any participating runtime generation before changing metadata; a failed drain returns 503. These routes do not start copying or place orders. |
-| `ditto/accounts/<adapter_id>/<account_id>` (**DELETE**) | Requires a session; native account HTTP mutations remain unavailable (503) by default. |
-| `ditto/mirror/status` (**GET**) | Runtime unavailable (503). |
-| `ditto/mirror/start` (**POST**) | Requires a complete body, Live session and PIN; runtime unavailable (503). Example is refused (403). |
-| `ditto/mirror/stop` (**POST**) | Requires a session; runtime unavailable (503). |
-| `ditto/risk` (**GET**) | Runtime unavailable (503). |
-| `ditto/kill-all` (**POST**) | Requires a Live session; runtime unavailable (503). Example is refused (403). |
-
-Legacy account-only metadata routes accept only an unambiguous account ID.
-If two native brokers share that ID, they return HTTP 400
-`account_selector_required` and change neither account. An explicit adapter never
-falls back to an account at another broker; malformed selectors return HTTP 400
-`account_selector_invalid`.
 
 ### Auth (`/ft-api/v1/auth/*`)
 
@@ -1264,9 +1231,7 @@ can stay Ready, is HTTP 409 `decision_model_unverified`.
 on that same proxy is still message-only: HTTP 403 with "Live mode not unlocked.
 Verify PIN first". A `code` field is also emitted on
 `mode_guard`-decorated engine routes (brackets and other
-executor-direct paths), on `POST /api/v1/telegram` sample-data refusals,
-on `POST /api/v1/ditto/mirror/start` and
-`POST /api/v1/ditto/kill-all` sample-data refusals, and on
+executor-direct paths), on `POST /api/v1/telegram` sample-data refusals, and on
 `POST /api/v1/cron/jobs/<name>/pause` and `…/resume` sample-data refusals.
 Not every endpoint emits `code`:
 
@@ -1276,7 +1241,7 @@ Not every endpoint emits `code`:
 | `lot_size_unknown` | `POST /api/v1/orders/options-strategy`, after the Live unlock check, when the instrument master has no lot for the underlying. HTTP 422. `message` is `Not placed. The lot size for <name> isn't verified.` |
 | `lot_size_mismatch` | `POST /api/v1/orders/options-strategy`, when the body's `lot_size` differs from the instrument master. HTTP 422. `message` is `Lot size <N> doesn't match <UNDERLYING>. Use <lot>.`, for example `Lot size 50 doesn't match NIFTY. Use 65.` |
 | Mode header mismatch | `X-FlintTrade-Mode` is present and differs from the JWT `mode` claim — HTTP 403. Body is `{"status":"error","message":"X-FlintTrade-Mode does not match the authenticated mode"}` and has no `code` field. |
-| `mode_blocked` | A sample-data session (or another blocked session) tried a blocked action — HTTP 403. Covers the core `/api/v1/orders/*` proxy refusals, `mode_guard` order-capable engine routes, FlintTrade `POST /api/v1/telegram` when JWT `mode` or `X-FlintTrade-Mode` is `explore`, `POST /api/v1/ditto/mirror/start` and `POST /api/v1/ditto/kill-all` sample-data refusals, and `POST /api/v1/cron/jobs/<name>/pause` plus `…/resume` sample-data refusals (same header/claim gate). Example-data place stays on this code, with message `Orders are not available for Example. Switch to Practice or Live to trade.` |
+| `mode_blocked` | A sample-data session (or another blocked session) tried a blocked action — HTTP 403. Covers the core `/api/v1/orders/*` proxy refusals, `mode_guard` order-capable engine routes, FlintTrade `POST /api/v1/telegram` when JWT `mode` or `X-FlintTrade-Mode` is `explore`, and `POST /api/v1/cron/jobs/<name>/pause` plus `…/resume` sample-data refusals (same header/claim gate). Example-data place stays on this code, with message `Orders are not available for Example. Switch to Practice or Live to trade.` |
 | `decision_model_denied` | Operator place was refused by `Laya.admit` before SafetySystem or the Practice sandbox, HTTP 403. Body: `status: "error"`, `code: "decision_model_denied"`, `message` and `reason` (the same server text). Order Pad, Positions and Quick Trade show that `reason` as one line inside one alert (`role="alert"`), the only live region, then ` Max quantity N.` when the body includes a quantity limit. When no reason comes back, the line is `Not placed. Decision model denied this order.` There is no headline. Down is "Not placed. Decision model is down. Start it from Status." and omits `limits`. Unqualified Live, while Ready or Degraded, is "Decision model not qualified for Live. Use Practice." An empty Live note is "Decision model uncertain. Live stays closed." Other denials include `limits.max_quantity`. There is no `applied_quantity`. |
 | `decision_model_unverified` | One decision carried no proof. The chip can stay Ready. This is not a chip reason, HTTP 409. Body: `status: "error"`, `code: "decision_model_unverified"`, `message` and `reason` both "Not placed. Decision model not verified. Try again." The decision log records `identity_absent` and does not store `proof`. There is no `limits` field. |
 | `decision_model_clamp` | Operator place was not placed, HTTP 409. The requested quantity is greater than the allowed quantity. Body: `status: "error"`, `code: "decision_model_clamp"`, `message` (`Not placed. Decision model allows up to <applied_quantity>.`), `reason`, `limits.max_quantity`, and `applied_quantity`. An empty Practice note that reduces the quantity sets `reason` to "Decision model uncertain. Quantity held to the tighter limit." A ceiling clamp can leave `reason` empty. Nothing is placed until the desk sends that quantity through admit again. Place 1 on "Not placed. Decision model allows up to 1." is admitted, because that request is already at the allowed quantity. An allow then continues into SafetySystem and gate_order. A request already at the allowed quantity is an allow, including when an uncertain note tightened the ceiling without shrinking the number. Live uncertain, including an empty note, is `decision_model_denied`, not this code. |

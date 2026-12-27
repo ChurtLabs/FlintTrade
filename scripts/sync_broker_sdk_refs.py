@@ -175,7 +175,7 @@ def sync_git_mirror(source: BrokerSdkSource, audit_root: Path) -> dict[str, str]
     # HEAD: `git fetch` only updates remote-tracking refs, so rev-parse HEAD is
     # frozen at clone time and would report `git-current` forever even after
     # upstream moves — silently defeating the drift gate for the one SDK whose
-    # only distribution channel is git (Renovate cannot watch git-pinned uv
+    # only distribution channel is git (Dependabot cannot watch git-pinned uv
     # sources either).
     remote_head = _run(["git", "-C", str(repo), "ls-remote", "origin", "HEAD"]).split()[0]
     result = {

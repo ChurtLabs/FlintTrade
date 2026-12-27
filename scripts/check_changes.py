@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SURFACES = ("code", "python", "terminal", "desktop", "rust", "docs", "dependencies")
-_INERT = {".gitignore", ".gitattributes", ".editorconfig", ".github/workflows/status-report.yml"}
+_INERT = {".gitignore", ".gitattributes", ".editorconfig"}
 _DEPENDENCY_NAMES = {
     "pyproject.toml", "package.json", "Cargo.toml", "Cargo.lock", "uv.lock", "pnpm-lock.yaml",
     "pnpm-workspace.yaml", "requirements.lock", "requirements.txt", "brokers.lock",
@@ -20,7 +20,7 @@ _DEPENDENCY_NAMES = {
 }
 _PYTHON_PACKAGES = {
     "core/core", "core/data", "core/historical", "core/indicators", "core/native", "core/ticks",
-    "services/ai", "services/automation", "services/backtest", "services/ditto", "services/engine",
+    "services/ai", "services/automation", "services/backtest", "services/engine",
     "services/journal", "services/screener", "integrations/gateway", "integrations/webhooks",
 }
 _DOCUMENTATION_PACKAGES = _PYTHON_PACKAGES | {"apps/terminal", "apps/desktop", "core/design-system"}
@@ -118,7 +118,7 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             len(parts) == 4 and parts[-1] == "README.md"
             and "/".join(parts[1:3]) in _DOCUMENTATION_PACKAGES
         )
-        if path.startswith(("docs/", "flinttrade-design/")) or (
+        if path.startswith("docs/") or (
             path.endswith(".md") and (parts[0] != "packages" or package_readme)
         ):
             select("docs")

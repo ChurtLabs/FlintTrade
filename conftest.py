@@ -97,7 +97,6 @@ _PY_PACKAGE_SRCS = [
     "packages/services/screener/src",
     "packages/services/journal/src",
     "packages/services/ai/src",
-    "packages/services/ditto/src",
     "packages/services/automation/src",
     "packages/integrations/gateway/src",
     "packages/integrations/webhooks/src",

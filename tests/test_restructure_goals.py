@@ -142,22 +142,14 @@ def test_make_dev_starts_flinttrade_backend() -> None:
 
 
 def test_runtime_entrypoints_manage_native_backend() -> None:
-    """Ops helpers manage the native backend."""
-    deploy = (ROOT / "infra" / "scripts" / "deploy.sh").read_text(encoding="utf-8")
-    rollback = (ROOT / "infra" / "scripts" / "rollback.sh").read_text(encoding="utf-8")
+    """The health helper and docs describe the native backend."""
     health = (ROOT / "infra" / "scripts" / "health-check.sh").read_text(encoding="utf-8")
-    status = (ROOT / "infra" / "scripts" / "status.sh").read_text(encoding="utf-8")
-    cron_readme = (ROOT / "infra" / "cron" / "README.md").read_text(encoding="utf-8")
     docs_readme = (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
 
-    assert "systemctl restart flinttrade" in deploy
-    assert "systemctl restart flinttrade" in rollback
     assert "FlintTrade backend responding" in health
-    assert "FlintTrade backend:" in status
     assert "built\non top of" not in docs_readme
     assert "local Practice sandbox" in docs_readme
     assert re.search(r"evidence-gated\s+native\s+broker contracts", docs_readme)
-    assert "Ping FlintTrade backend health" in cron_readme
 
 
 def test_terminal_key_primitives_delegate_to_design_system() -> None:
@@ -191,6 +183,14 @@ def test_terminal_custom_overlays_use_design_system_layer_contract() -> None:
         assert "layerClassNames" in text
 
 
+def test_requirements_lock_pins_waitress_not_gunicorn() -> None:
+    """``python -m flinttrade_core.app`` serves with Waitress, so the hashed lock must provide it."""
+    lock = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+
+    assert re.search(r"(?m)^waitress==", lock)
+    assert not re.search(r"(?m)^(?:gunicorn|eventlet)==", lock)
+
+
 def test_reset_state_restart_uses_flinttrade_backend_module() -> None:
     """The fresh-install helper should restart the same backend module as make start."""
     script = (ROOT / "scripts" / "reset-flinttrade-state.sh").read_text(encoding="utf-8")
@@ -205,36 +205,6 @@ def test_native_setup_does_not_create_env_for_normal_source_setup() -> None:
 
     assert "cp \"$FLINTTRADE_DIR/.env.example\" \"$FLINTTRADE_DIR/.env\"" not in script
     assert "No .env required for native/source setup" in script
-
-
-def test_server_installer_keeps_broker_config_in_ui() -> None:
-    """The server installer delegates broker configuration to the UI."""
-    installer = (ROOT / "infra" / "install" / "install-native.sh").read_text(encoding="utf-8")
-    docker_installer = (ROOT / "infra" / "install" / "install-docker.sh").read_text(encoding="utf-8")
-
-    assert "cp \"$INSTALL_DIR/.env.example\" \"$INSTALL_DIR/.env\"" not in installer
-    assert "Settings -> Brokers" in installer
-    assert "cp \"$INSTALL_DIR/.env.example\" \"$INSTALL_DIR/.env\"" not in docker_installer
-    assert "Settings -> Brokers" in docker_installer
-
-
-def test_server_installers_use_native_backend_entrypoint() -> None:
-    """Server installers use the native backend entrypoint."""
-    installer = (ROOT / "infra" / "install" / "install-native.sh").read_text(encoding="utf-8")
-    systemd_unit = (ROOT / "infra" / "systemd" / "flinttrade.service").read_text(encoding="utf-8")
-    docker_installer = (ROOT / "infra" / "install" / "install-docker.sh").read_text(encoding="utf-8")
-
-    assert "-m flinttrade_core.app" in installer
-    assert "packages.core.src.app" not in installer
-    assert "-m flinttrade_core.app" in systemd_unit
-    assert "packages.core.src.app:app" not in systemd_unit
-    assert "Environment=FLINTTRADE_HOME=$INSTALL_DIR" in installer
-    assert "Environment=FLINTTRADE_HOME=/opt/flinttrade" in systemd_unit
-    assert 'FLINTTRADE_HOME="/home/$FLINTTRADE_USER"' not in installer
-    assert "After=flinttrade-backend.service" in installer
-    assert "Requires=flinttrade-backend.service" in installer
-    assert "ps --format '{{.Status}}' flinttrade " in docker_installer
-    assert "ps --format '{{.Status}}' flinttrade-backend" not in docker_installer
 
 
 def test_desktop_release_workflow_is_manual_and_fail_closed() -> None:
@@ -902,19 +872,8 @@ def test_dependency_provenance_gate_accepts_repo_local_cargo_patches() -> None:
 
 def test_desktop_release_does_not_require_numba_stack() -> None:
     """Native desktop packaging must not force llvmlite builds on macOS Intel."""
-    ditto_manifest = tomllib.loads(
-        (ROOT / "packages" / "services" / "ditto" / "pyproject.toml").read_text(encoding="utf-8")
-    )
-    from packaging.requirements import Requirement
-
-    project = ditto_manifest["project"]
-    default_deps = {Requirement(item).name.lower() for item in project["dependencies"]}
-    optional_numba = [Requirement(item) for item in project["optional-dependencies"]["numba"]]
     requirements = (ROOT / "requirements.lock").read_text(encoding="utf-8")
 
-    assert not {"numba", "llvmlite"} & default_deps
-    assert len(optional_numba) == 1 and optional_numba[0].name == "numba"
-    assert optional_numba[0].specifier
     assert "llvmlite==" not in requirements
     assert "numba==" not in requirements
 

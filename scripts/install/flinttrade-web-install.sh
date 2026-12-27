@@ -1361,8 +1361,8 @@ main() {
   pinned_uv="$(manifest_value "uv.version")"
   pinned_node="$(manifest_value "node.version")"
   pinned_pnpm="$(manifest_value "pnpm.version")"
-  # shellcheck source=../../infra/scripts/production-contract.sh
-  source "$SRC_DIR/infra/scripts/production-contract.sh"
+  # shellcheck source=../../infra/scripts/pnpm-pin.sh
+  source "$SRC_DIR/infra/scripts/pnpm-pin.sh"
   PINNED_PNPM_VERSION="$(flinttrade_pinned_pnpm_version "$SRC_DIR")"
   if [ "$pinned_pnpm" != "$PINNED_PNPM_VERSION" ]; then
     die "The checkout pins pnpm $pinned_pnpm; this installer only supports the $PINNED_PNPM_VERSION bootstrap entrypoint."

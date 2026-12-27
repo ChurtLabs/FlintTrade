@@ -32,7 +32,7 @@ in the repository notice and source headers.
 | [RUST.md](RUST.md) | Contributor | The Rust workspace: crates, rules, checks, and what has moved from Python so far. |
 | [Native desk](../apps/desk/README.md) | Contributor | The Rust desk in development: how to run it from source, its widgets and windows. |
 | [desk-settings.md](desk-settings.md), [desk-data.md](desk-data.md), [desk-brokers.md](desk-brokers.md), [desk-journal.md](desk-journal.md), [desk-automation.md](desk-automation.md), [desk-studio.md](desk-studio.md) | Contributor | What each React screen became on the native desk: kept, merged, cut, or left for later. |
-| [REMOTE.md](REMOTE.md) | Operator / Contributor | Remote access over Tailscale: pairing devices, what a remote device may do (Live refused), limits, and the later headless server's vault. |
+| [REMOTE.md](REMOTE.md) | Operator / Contributor | Remote access over Tailscale: pairing devices, what a remote device may do (Live refused), and limits. |
 | [API.md](API.md) | Integrator | FlintTrade `/ft-api/v1/*` reference, native broker contracts, auth model. |
 | [WEBHOOKS.md](WEBHOOKS.md) | Integrator | Signed webhook endpoints: URL, signature, body, and responses. |
 | [SYMBOLS.md](SYMBOLS.md) | Integrator / User | Index, equity, futures, and option symbol format. |
@@ -87,7 +87,7 @@ in the repository notice and source headers.
 
 ## Where the source code lives
 
-The repository is a monorepo with 18 package surfaces: 13 Python packages,
+The repository is a monorepo with 17 package surfaces: 12 Python packages,
 2 applications (`packages/apps/terminal` and `packages/apps/desktop`), 1 shared
 TypeScript design-system package, and 2 Rust/PyO3 packages
 (`packages/core/ticks`, built from `crates/backtest-py`, and

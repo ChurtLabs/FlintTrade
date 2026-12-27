@@ -1,6 +1,6 @@
 """SC-07 / supply-chain §2.3 gate: every FlintTrade install path is hash-verified.
 
-Scans CI workflows, the Dockerfile, and infra shell scripts for dependency
+Scans CI workflows and infra shell scripts for dependency
 installs that pull an unhashed ``requirements.txt`` or run ``pip install`` /
 ``uv pip install`` without ``--require-hashes``. The only blessed forms are:
 
@@ -23,7 +23,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_GLOBS = (
     ".github/workflows/*.yml",
     ".github/workflows/*.yaml",
-    "Dockerfile",
     "Makefile",
     "infra/**/*.sh",
     "scripts/**/*.sh",
@@ -129,7 +128,7 @@ def test_quoted_pip_executable_cannot_hide_a_floating_toolchain_install(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A quoted venv pip path must still be treated as an executable command."""
-    installer = tmp_path / "infra" / "install" / "install-native.sh"
+    installer = tmp_path / "infra" / "scripts" / "setup.sh"
     installer.parent.mkdir(parents=True)
     installer.write_text(
         '"$VENV_DIR/bin/pip" install --upgrade pip setuptools wheel -q\n',
@@ -167,8 +166,6 @@ def test_install_paths_sync_uv_for_repo_local_broker_sdk_pins() -> None:
     """Install scripts must sync uv.lock so git-pinned broker SDKs reach .venv."""
     expected = {
         "infra/scripts/setup.sh": "uv sync --frozen --all-packages",
-        "infra/install/update.sh": "uv sync --frozen --all-packages --no-dev",
-        "infra/install/install-native.sh": "uv sync --frozen --all-packages --no-dev",
     }
     missing = [
         f"{path}: missing {snippet!r}"
@@ -189,12 +186,7 @@ def test_supported_install_paths_repair_and_attest_repo_local_broker_sdk_pins() 
     PEP 610 provenance plus exclusive namespace ownership.
     """
     paths = (
-        "Dockerfile",
         "infra/scripts/setup.sh",
-        "infra/scripts/setup-production.sh",
-        "infra/scripts/deploy.sh",
-        "infra/install/install-native.sh",
-        "infra/install/update.sh",
     )
     missing = []
     for path in paths:
@@ -207,21 +199,6 @@ def test_supported_install_paths_repair_and_attest_repo_local_broker_sdk_pins() 
         missing.append("scripts/ft.py")
 
     assert not missing, "Install paths omit exact broker SDK repair/attestation: " + ", ".join(missing)
-
-
-@pytest.mark.unit
-def test_docker_repairs_broker_sdk_before_copying_builder_environment() -> None:
-    """The runtime image must inherit the attested Git-pinned SDK from its builder."""
-    dockerfile = (_REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-
-    assert "COPY requirements.lock broker-sdk-build.lock broker-sdk-git-requirements.txt brokers.lock ./" in dockerfile
-    assert "COPY scripts/broker_sdk_environment.py scripts/broker_sdk_environment.py" in dockerfile
-    assert "apt-get install -y --no-install-recommends git" in dockerfile
-    assert dockerfile.index("python scripts/broker_sdk_environment.py repair") < dockerfile.index(
-        "FROM python:3.14-slim-trixie AS runtime"
-    )
-    runtime = dockerfile.split("FROM python:3.14-slim-trixie AS runtime", 1)[1]
-    assert "COPY VERSION pyproject.toml pnpm-workspace.yaml brokers.lock ./" in runtime
 
 
 @pytest.mark.unit

@@ -635,7 +635,7 @@ def _ollama_pin(report: Report) -> str | None:
             "fail",
             "ollama_runtime.py",
             'could not find a literal `_OLLAMA_VERSION = "vX.Y.Z"` assignment. '
-            "Renovate's regex manager and this check both read that constant, so keep it a plain string literal.",
+            "This check reads that constant, so keep it a plain string literal.",
         )
         return None
     return match.group("version")

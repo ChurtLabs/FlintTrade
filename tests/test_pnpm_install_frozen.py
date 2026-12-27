@@ -1,6 +1,6 @@
 """Node install-path gate (sub-spec §5.2 / §13.6): every CI/infra node install is frozen.
 
-Companion to test_no_unhashed_pip_install.py. Scans CI workflows, the Dockerfile,
+Companion to test_no_unhashed_pip_install.py. Scans CI workflows,
 infra/scripts shell, the web installers and the desktop bootstrap resources for node
 dependency installs and asserts:
 
@@ -29,7 +29,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_GLOBS = (
     ".github/workflows/*.yml",
     ".github/workflows/*.yaml",
-    "Dockerfile",
     "infra/**/*.sh",
     "scripts/**/*.sh",
     # PowerShell installers are a first-class install path (the Windows one-liner is

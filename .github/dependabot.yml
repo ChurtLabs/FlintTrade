@@ -31,7 +31,7 @@ updates:
       js-minor-patch:
         update-types: ["minor", "patch"]
 
-  # Python uv workspace (13 packages via the root uv.lock).
+  # Python uv workspace (12 packages via the root uv.lock).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:

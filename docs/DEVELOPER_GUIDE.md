@@ -29,7 +29,7 @@ contract, see [API.md](API.md). For CI behaviour, see [CI.md](CI.md).
 
 ## 1. Repository layout
 
-FlintTrade is a monorepo with 18 package surfaces under `packages/`: 13 Python
+FlintTrade is a monorepo with 17 package surfaces under `packages/`: 12 Python
 packages, 2 applications (React terminal and Electron desktop shell), 1 shared
 TypeScript design-system package, and 2 Rust packages with Python bindings. The
 Rust workspace and the native desk sit beside them; see
@@ -43,7 +43,7 @@ website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://gith
 | `design-system` | TypeScript / React | Shared brand tokens, layers, motion, primitives, and FlintTrade UI contracts | type-checked by app builds |
 | `core` | Python | Flask app entry point, native broker reads, config, workspace, models, exceptions, service-provider catalogue, inert service connections, and the `BrokerReadPort` contract | `packages/core/core/tests/` |
 | `data` | Python | Tick recorder, audit logger, trade logger, SQLite sandbox state, DuckDB analytics storage | `packages/core/data/tests/` |
-| `historical` | Python | OHLCV downloader (OpenChart, yfinance), DuckDB pipeline, expiry manager, instrument metadata | `packages/core/historical/tests/` |
+| `historical` | Python | OHLCV downloader (yfinance), DuckDB pipeline, expiry manager, instrument metadata | `packages/core/historical/tests/` |
 | `indicators` | Python | Seasonality, signal and statistics helpers, and Pine Script conversion. The technical indicators are in the Rust core, called through `flinttrade_native` | `packages/core/indicators/tests/` |
 | `native` | Rust + PyO3 | Python package `flinttrade_native`: the Rust core (`crates/core`) and the SQLite stores and automation rules the backend uses, bound by `crates/py` | `packages/core/native/tests/`, `cargo test -p flinttrade-core` |
 | `ticks` | Rust + PyO3 | Python package for the tick engine; the engine is `crates/backtest` and its bindings `crates/backtest-py` | `packages/core/ticks/tests/`, `cargo test -p flinttrade-backtest` |
@@ -52,7 +52,6 @@ website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://gith
 | `ai` | Python | LLM client (multi-provider), optional RAG/vector store, signals, sentiment, MCP bridge, advisor | `packages/services/ai/tests/` |
 | `automation` | Python | Cron manager, Telegram bot with kill-switch, post-market analysis | `packages/services/automation/tests/` |
 | `backtest` | Python | Simulator, metrics (Sharpe, Sortino, drawdown), walk-forward, Monte Carlo, 94 strategy template modules | `packages/services/backtest/tests/` |
-| `ditto` | Python | Multi-account manager, position mirror, margin calculator, trailing SL, risk manager | `packages/services/ditto/tests/` |
 | `engine` | Python | 5-layer safety system, overtrading guard, Rust safety shadow, smart order router, scheduler, base strategy, strategy registry, mode guard | `packages/services/engine/tests/` |
 | `journal` | Python | Journal entries, trade logging, execution-quality analytics, and realised P&L tracking | `packages/services/journal/tests/` |
 | `screener` | Python | Option chain, OI analysis, PCR, max pain, futures quadrant, IV smile, payoff engine | `packages/services/screener/tests/` |
@@ -71,7 +70,6 @@ under `packages/` stays the one users run until each part has a replacement.
 | `crates/` | The Rust crates: the core rules and maths, storage, broker writes, price feed, tick engine, the host on port 5100, view models and more. [RUST.md](RUST.md) lists each one, its rules and how Python logic moves into it. |
 | `xtask/` | `cargo xtask`: the Rust checks CI runs. |
 | `apps/desk/` | The native desk, on NSH, with its own `Cargo.lock`. In development, run from source. See [its README](../apps/desk/README.md). |
-| `apps/web-spike/` | A finished web-client toolkit trial, outside the workspace. |
 
 The React Settings, Monitoring and Trade Journal screens, among others, are
 frozen (fixes only) because the desk has replaced them; the `desk-*.md` files
@@ -87,14 +85,13 @@ Pick the guide for your platform and follow it end-to-end:
 - [Windows setup](setup/windows.md)
 - [macOS setup](setup/macos.md)
 - [Linux setup](setup/linux.md)
-- [Raspberry Pi setup](setup/raspberry-pi.md)
 - [Quick start (cross-platform)](setup/QUICKSTART.md)
 
 Every `uv sync` compiles the two Rust extensions, so a source checkout needs
 the Rust release pinned in `rust-toolchain.toml`, installed through rustup.
 
 For the FULL Python stack — every workspace member plus the ML/AI extras
-(vectorbt portfolio runs, scikit-learn/optuna budget tuning and ONNX export,
+(vectorbt portfolio runs, scikit-learn and ONNX export,
 PDF ingestion for the local sqlite RAG, reportlab PDF export) — sync all
 packages and extras:
 

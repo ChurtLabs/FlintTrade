@@ -7,7 +7,6 @@
 - [Electron installer status](#electron-installer-status)
 - [Manual `.AppImage` download](#manual-appimage-download)
 - [Source development](#source-development)
-- [Server services (advanced)](#server-services-advanced)
 
 ## One-line install (recommended, no prerequisites)
 
@@ -164,40 +163,3 @@ python scripts/ft.py dev
 
 Then open http://localhost:5173. `python scripts/ft.py <target>` works on
 every OS; `make <target>` is the POSIX alias for the same targets.
-
-## Server services (advanced)
-
-`infra/scripts/setup-production.sh` is the Ubuntu 26.04 LTS production installer
-(Python >= 3.14). A checkout of this repository is only the *script* source;
-the installer provisions `/opt/flinttrade` itself. The unit is hardcoded to
-that prefix (`ProtectHome=true`). There is no directory override.
-
-The installer creates `/opt/flinttrade/.venv`, installs the hashed
-`requirements.lock` into it, builds `packages/apps/terminal/dist` with the
-pinned pnpm, and provisions the credential-vault `master_password` as
-`www-data` so a non-interactive `python -m flinttrade_core.app` can start
-and serve the UI. It chowns only the runtime workspace, data and log paths
-to `www-data`. The git checkout and `.venv` stay root-owned so
-`infra/scripts/deploy.sh` can update them. See
-[the systemd notes](../../infra/systemd/README.md).
-
-The backend does not start without the `flinttrade_native` Rust extension, and
-`requirements.lock` carries neither it nor `tick_engine`. The installer adds both
-only through `uv sync`, which it runs when `uv` is on `PATH`. Install `uv` and
-Rust 1.100.1 where `sudo` can find them before you run it.
-
-```bash
-sudo bash infra/scripts/setup-production.sh
-sudoedit /opt/flinttrade/.env
-sudo systemctl start flinttrade
-```
-
-Edit `/opt/flinttrade/.env` with `sudoedit` only for server-only fallback
-values that cannot be supplied through the app UI. Then complete Setup in
-the app at http://127.0.0.1:5100. The installer builds the terminal; the
-backend serves that UI only when `packages/apps/terminal/dist/index.html`
-exists.
-
-Raspberry Pi OS Bookworm (system Python 3.11) is not this path — use the
-one-line installer above. `infra/install/install-native.sh` also stops when the
-system Python is older than 3.14.

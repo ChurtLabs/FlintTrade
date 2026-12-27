@@ -132,12 +132,10 @@ core/core:
     - "`src/flinttrade_core/config.py` / `src/flinttrade_core/workspace.py` | env + workspace.json loaders"
 core/data:
   language: Python
-  purpose: "Tick recorder, append-only hash-chained audit logger, trade logger, DuckDB storage, and an optional QuestDB client (writes off by default)."
+  purpose: "Tick recorder, append-only hash-chained audit logger, trade logger, and DuckDB storage."
   entry_points:
     - "src/flinttrade_data/tick_recorder.py | local tick buffering/storage; native capture unavailable"
     - "src/flinttrade_data/audit_logger.py | append-only audit trail"
-    - "src/flinttrade_data/questdb_bridge.py | ILP-based ingestion (writes require QUESTDB_WRITE_ENABLED=true or allow_writes=True)"
-    - "src/flinttrade_data/questdb_client.py | PostgreSQL-wire client (same write default)"
 core/design-system:
   language: TypeScript + React 19
   purpose: "Shared FlintTrade design tokens, brand primitives, layer scale, motion contracts, and React UI components."
@@ -148,10 +146,10 @@ core/design-system:
     - "src/tokens.css | Tailwind v4 design tokens"
 core/historical:
   language: Python
-  purpose: "Synchronous OHLCV helpers, local DuckDB storage and independent OpenChart/yfinance downloads. Native broker history remains unavailable under the read freeze."
+  purpose: "Synchronous OHLCV helpers, local DuckDB storage and independent yfinance downloads. Native broker history remains unavailable under the read freeze."
   entry_points:
     - "src/flinttrade_historical/downloader.py | synchronous date chunking; default native broker history unavailable"
-    - "src/flinttrade_historical/free_data.py | independent OpenChart + yfinance free-data downloads"
+    - "src/flinttrade_historical/free_data.py | independent yfinance commodity downloads"
     - "src/flinttrade_historical/pipeline.py | local DuckDB storage for supplied and free-data bars"
     - "src/flinttrade_historical/expiry_manager.py | weekly and monthly expiries for NSE, BSE, currency and MCX derivatives, and continuous futures"
     - "src/flinttrade_historical/expiry_tracker.py | stored snapshots of option chains that have expired"
@@ -219,15 +217,6 @@ services/backtest:
     - "src/flinttrade_backtest/engine.py | entry point used by the Lab route and CLI"
     - "src/flinttrade_backtest/portfolio_backtest.py | multi-strategy portfolio runs via VectorBT"
     - "src/flinttrade_backtest/strategies/ | 94 ready-to-run template modules (`_indicators.py` and `_mixin.py` are helpers, not templates)"
-services/ditto:
-  language: Python
-  purpose: "Native account metadata, analytics, and position and stop monitors. Broker execution remains unavailable."
-  entry_points:
-    - "src/flinttrade_ditto/account_manager.py | non-secret native account metadata; sessions remain gateway-owned"
-    - "src/flinttrade_ditto/mirror.py | allocation and position-monitor primitives; native copy execution unavailable"
-    - "src/flinttrade_ditto/margin_calculator.py | margin calculations and estimates"
-    - "src/flinttrade_ditto/trailing_sl.py | trailing-stop calculations and monitor state"
-    - "src/flinttrade_ditto/risk_manager.py | exposure and drawdown checks"
 services/engine:
   language: Python
   purpose: "Five-layer order admission with an overtrading guard, gated scheduled strategies, a scheduler, a base strategy class, an AST-guarded sandbox, bracket orders, a mode guard, and reconciliation."

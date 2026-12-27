@@ -58,8 +58,8 @@ depends = [
 ]
 
 [macos]
-# Same floor as the Electron app's DMG.
-minimum-system-version = "13.0"
+# NSH packages its own Mac apps for macOS 14 and later.
+minimum-system-version = "14.0"
 
 [windows]
 # Installing an older version over a newer one must work: that is how a

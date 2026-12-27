@@ -26,7 +26,6 @@ PACKAGES = [
     "services/screener",
     "services/backtest",
     "services/ai",
-    "services/ditto",
     "services/automation",
     "services/journal",
     "integrations/gateway",

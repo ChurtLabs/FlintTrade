@@ -3,7 +3,7 @@
 ``git fetch`` only updates remote-tracking refs — it never moves the local
 checkout's HEAD — so measuring drift with ``rev-parse HEAD`` reports
 ``git-current`` forever after the first sync, silently defeating the gate for
-the one SDK whose only distribution channel is git (Renovate cannot watch
+the one SDK whose only distribution channel is git (Dependabot cannot watch
 git-pinned uv sources either).
 """
 

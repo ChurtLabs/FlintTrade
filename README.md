@@ -59,7 +59,7 @@ Example runs on sample data without a broker. Practice fills market orders on st
 2. Open <http://127.0.0.1:5100> and finish Setup. No `.env` file is required.
 3. Pick Example for sample data without a broker, or Practice with a connected broker.
 
-Desktop, source, Docker, uninstall and the site-unreachable fallback: [Install options](docs/setup/install-options.md).
+Desktop, source, uninstall and the site-unreachable fallback: [Install options](docs/setup/install-options.md).
 
 > [!WARNING]
 > v0.0.1 is pre-release and not production ready. Trading involves the risk of loss, and nothing here is financial advice. Read the [disclaimer](DISCLAIMER.md) before enabling Live mode.
@@ -71,7 +71,7 @@ Practice and Live are the session Modes. Connected (read) is a broker status. In
 | Area | Fact |
 |---|---|
 | **9 workspaces** | Terminal, Testing, Portfolio, Automation, Reports, Learn, Brokers, Settings, System |
-| **71 widgets** | Chart, option chain, OI, Greeks, IV smile, order pad, positions, orders, scanners |
+| **69 widgets** | Chart, option chain, OI, Greeks, IV smile, order pad, positions, orders, scanners |
 | **9 chart timeframes** | 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D and 1W, with indicators and replay |
 | **1 Decision model** | Checks orders before they reach a broker. Starts Down; shows Ready, Degraded or Down. |
 | **Brokers** | Supported brokers, status and limits: [Compatibility](docs/COMPATIBILITY.md#brokers). |

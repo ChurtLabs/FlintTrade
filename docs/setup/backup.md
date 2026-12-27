@@ -1,7 +1,8 @@
 # Backup and Restore
 
 Ordinary backups are **bhavcopy CSV archives**, not full workspace or
-credential snapshots.
+credential snapshots. FlintTrade no longer downloads bhavcopies, so a backup
+holds only the CSVs an earlier version saved.
 
 The remaining portable path is the Python CLI. It creates a local `.tar.gz`
 of the composition-registered bhavcopy family under the workspace
@@ -82,12 +83,6 @@ python -m scripts.backup list --dir ~/flint-backups/
 - It is not a full workspace backup.
 - It is not a credential or installation-security backup.
 - It is not the former restic authority snapshot.
-
-`make backup` and `make restore` call `infra/backup/backup.sh` and
-`infra/backup/restore.sh`. Those scripts are the coordinated/authority path
-and currently fail closed with `coordinated_restore_unavailable` (`backup.sh`
-always; `restore.sh` before any write). They need make and bash, so they are
-POSIX-only; they are not a working substitute for the Python CLI.
 
 The HTTP admin routes under `/v1/admin/backup/*` use the same
 `WorkspaceBackup` rules: ordinary bhavcopy archives only, credential opt-in

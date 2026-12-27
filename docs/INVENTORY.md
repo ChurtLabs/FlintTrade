@@ -82,7 +82,6 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 | Obsidian vault | ✅ | Read-only browser widget + agent vault context |
 | Create strategies | ✅ | StrategyBuilder (legs / payoff / margin / Pine) — Lab "Options Builder" tab; loads templates from the StrategyTemplates widget via explicit strike offsets |
 | Backtest strategies (single + portfolio) | ✅ | Lab Backtest + Portfolio tabs (132 runnable by name; 41 selectable in the Lab picker) |
-| Optimise overnight + reports + suggestions | ✅ | OvernightOptimiser + report store + Lab Optimise section |
 | Pick strategy per market regime | 🟡 | `regime_detector` `_REGIME_STRATEGY` answers over HTTP (`/ai/regime`). The panel that showed it is no longer mounted. |
 
 ## Manual Trading Terminal
@@ -91,8 +90,8 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 |---|---|---|
 | Preset layouts (17) | ✅ | FlexLayout workspace presets |
 | Options-scalper 4-chart layout | ✅ | Index+Futures (centre) / CE+PE (sides) / option chain — per-panel pinned charts; tested |
-| Trading + dashboard widgets (71 registered; see `widgetFactory.tsx` for the count of record) | ✅ | Registered in `widgetFactory`, co-located tests |
-| Operating modes: Practice and Live | ✅ | Connected (read) is a broker status, not a Mode. Example is sample data, not a Mode. The public web demo is Demo (example data). Practice places a simulated order. Widget catalogue count remains 71. The old sample-data URL is not a first-class installed screen. |
+| Trading + dashboard widgets (69 registered; see `widgetFactory.tsx` for the count of record) | ✅ | Registered in `widgetFactory`, co-located tests |
+| Operating modes: Practice and Live | ✅ | Connected (read) is a broker status, not a Mode. Example is sample data, not a Mode. The public web demo is Demo (example data). Practice places a simulated order. Widget catalogue count is 69. The old sample-data URL is not a first-class installed screen. |
 | Professional charts + indicators | ✅ | `widgets/analysis/Chart/` on the lightweight-charts library |
 | Practice mode | 🟡 | Practice controls (capital + place simulated order). Market orders on stocks and futures fill; MIS positions close at the square-off time when a price is available. LIMIT and stop orders, and so every option order, are refused with HTTP 503 because native tick capture is unavailable. |
 | Overtrading guard | ✅ | On for new Live and Practice entries: cooldown, daily limit per symbol, and a pause after three losing closes (counted from Practice fills only) |
@@ -130,7 +129,6 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 |---|---|---|
 | Automate pillar (webhooks / schedules / monitors / Telegram) | ✅ | Automation (`/automation`; a bookmark of `/automate` opens it) → run control (generic HMAC-signed custom webhooks, scheduler, kill-switch indicator), backed by the webhooks + automation packages |
 | Scan alerts | 🟡 | Saved scans that run while the exchange is open and send a desktop notification, over HTTP (`/v1/scan-alerts`). The React terminal has no screen for them; the desk lists them, read only. |
-| Native copy trading | Unavailable | Account metadata is retained; mirroring, risk execution and linking remain unavailable pending a native safety design. |
 | Invest & Learn routes | ✅ | Portfolio (`/portfolio`; a bookmark of `/invest` opens it and keeps the hash) and `/learn` (guided learning) |
 
 ## Known backlog (built-but-unreachable / referenced-not-built / blocked)
@@ -145,7 +143,7 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 | Stock / fundamentals screener | ✅ | `StocksTab` (Invest route) → `useStockScan` → `/v1/stocks/scan`; curated large-cap fundamentals (disclosed as a fixed point-in-time snapshot). The separate `/screener/fundamental/*` clients are a dead duplicate (no consumers) |
 | Credential rotation (`rotation/status|schedule|rotate-now`) | ✅ | **Mounted (Phase 1 G5)** behind the G9 operator-session write guard. `CredentialsRotator` runs over `flinttrade_core.native_rotation.NativeSessionRefresher` — a real per-selector `refresh_token` hook (Dhan renew-in-place via `RenewToken`, vault-credential replay for the rest, raises on failure so `rotate-now` reports honestly). Active registered native adapters get the daily 08:05 IST refresh job (armed on the serve path); selectors that are not offered in the UI (Groww, INDmoney, and Delta Exchange) and any selector without a published connected session do not schedule false refresh work. |
 | Native-SDK **order execution** (R13/R14) | 🟡 | Dhan and Upstox SDK-backed native paths plus INDmoney, Kotak Neo, Groww, and Delta Exchange native writes are mapped and gated. Kotak Neo can be connected for Connected (read) / API smoke only (runtime `kotakneoapi` 3.0.13; release baseline 3.0.13 at `62cf511106a0810b9ee9afb011230a34f3a12fcc`). Earlier read-smoke evidence remains historical, not validation of this selected SDK revision; funded Live place stays blocked. INDmoney, Groww, and Delta Exchange remain not connectable. INDmoney's emergency planner, which refuses when unsure, is locally verified, but restart-time regular/smart-parent discrimination, a broker-atomic reduce-only close primitive, and funded/live-market order-safety proof remain. Groww now has approved-key login/account-read proof but still needs market-data/API permission, static-IP, and order-safety proof before promotion. Delta Exchange remains disabled until Live order safety and unattended deadman flattening are proven, and its configured authentication method uses an API key and secret for one venue (India or Global, production or testnet). Funded live order placement remains unproven until market/funds conditions allow a live broker write probe. |
-| Overscoped / dead frontend clients | — | Admin user-CRUD (single-principal app → out of scope), QuestDB browser-REST, OTP pair — removal candidates |
+| Overscoped / dead frontend clients | — | Admin user-CRUD (single-principal app → out of scope), OTP pair — removal candidates |
 
 ---
 

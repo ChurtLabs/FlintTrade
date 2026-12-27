@@ -483,7 +483,6 @@ cryptography==50.0.2 \
     --hash=sha256:fdd28f912fccfec1846a94e2e1e8f9b0012f557f0c46fe4f3eb0d7a87afcf90b
     # via
     #   flinttrade-core
-    #   flinttrade-ditto
     #   flinttrade-gateway
     #   pyopenssl
 curl-cffi==0.16.3 \
@@ -674,8 +673,6 @@ httpx==0.28.1 \
     #   flinttrade-ai
     #   flinttrade-automation
     #   flinttrade-core
-    #   flinttrade-data
-    #   flinttrade-ditto
     #   flinttrade-gateway
     #   flinttrade-screener
     #   flinttrade-webhooks
@@ -959,10 +956,7 @@ matplotlib==3.11.2 \
     --hash=sha256:f25446b2981717dca9786bac841cb3fd7efb568e3e3c755dd980481c5cb9228d \
     --hash=sha256:f2ac30cf5eb5dff1b584627ae0b0e1186551a4f69ae3c75073911da497a29170 \
     --hash=sha256:fea03cf56568cc1cba08b470be6a0559e71c3a5b688d54b7179bb35ba23d0821
-    # via
-    #   catboost
-    #   quantstats
-    #   seaborn
+    # via catboost
 multidict==7.1.0 \
     --hash=sha256:0631eb5f49f67de10bbdc3f64141326dbc62e8d319900966648381ce0845d8ca \
     --hash=sha256:08834fb8b20e1a985c70e8380a10940234b4162de62694458727330376e58b33 \
@@ -1122,20 +1116,13 @@ numpy==2.5.4 \
     #   flinttrade-backtest
     #   flinttrade-core
     #   flinttrade-data
-    #   flinttrade-ditto
     #   flinttrade-indicators
     #   flinttrade-screener
     #   kotakneoapi
     #   matplotlib
     #   pandas
-    #   quantstats
     #   scipy
-    #   seaborn
     #   yfinance
-openchart==0.2.0 \
-    --hash=sha256:8b276f5aed238c7c3d5c9c4bb44e0b070f31453882ee1e4f217fcc9fba9a842d \
-    --hash=sha256:8e65a451dbe46c9fa7848a80f4de1804fd32d4621db78b02fd75f780325cc1ed
-    # via flinttrade-historical
 ordered-set==4.1.0 \
     --hash=sha256:046e1132c71fcf3330438a539928932caf51ddbc582496833e23de611de14562 \
     --hash=sha256:694a8e44c87657c59292ede72891eb91d34131f6531463aab3009191c77364a8
@@ -1171,9 +1158,6 @@ pandas==2.3.3 \
     #   flinttrade-backtest
     #   growwapi
     #   kotakneoapi
-    #   openchart
-    #   quantstats
-    #   seaborn
     #   yfinance
 peewee==4.5.3 \
     --hash=sha256:434576afaf806428a01f84af74c42fde59372c4f6a6eba26d9b5372113344a8a \
@@ -1347,7 +1331,6 @@ pydantic==2.14.1 \
     #   flinttrade-backtest
     #   flinttrade-core
     #   flinttrade-data
-    #   flinttrade-ditto
     #   flinttrade-engine
     #   flinttrade-gateway
     #   flinttrade-journal
@@ -1482,7 +1465,6 @@ python-dateutil==2.9.0.post0 \
     # via
     #   matplotlib
     #   pandas
-    #   quantstats
     #   upstox-python-sdk
 python-decouple==3.8 \
     --hash=sha256:ba6e2657d4f376ecc46f77a3a615e058d93ba5e465c01bbe57289bfb7cce680f \
@@ -1523,10 +1505,6 @@ qrcode==8.2 \
     --hash=sha256:16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f \
     --hash=sha256:35c3f2a4172b33136ab9f6b3ef1c00260dd2f66f858f24d88418a015f446506c
     # via flinttrade-core
-quantstats==0.0.86 \
-    --hash=sha256:4cfb157c8228cbb47681d6a81767d465fbc2bdf529643dd7e836479d2165efd6 \
-    --hash=sha256:eb348e342410f0abb9b7a457f524df703dc337ed075303b842eaba220a11c7e1
-    # via flinttrade-backtest
 requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
@@ -1534,7 +1512,6 @@ requests==2.34.2 \
     #   dhanhq
     #   growwapi
     #   jugaad-data
-    #   openchart
     #   yfinance
 scipy==1.18.1 \
     --hash=sha256:011413b7426b75012840e35649e00fe0a2c3bae89fed433876e3a99251572efc \
@@ -1581,11 +1558,6 @@ scipy==1.18.1 \
     # via
     #   catboost
     #   flinttrade-backtest
-    #   quantstats
-seaborn==0.13.2 \
-    --hash=sha256:636f8336facf092165e27924f223d3c62ca560b1f2bb5dff7ab7fad265361987 \
-    --hash=sha256:93e60a40988f4d65e9f4885df477e2fdaff6b73a9ded434c1ab356dd57eefff7
-    # via quantstats
 sentry-sdk==2.71.0 \
     --hash=sha256:7beb27a22f06396f3a05510c3da6ea10e1c79e02e859993c27ce4ff074e296d6 \
     --hash=sha256:9ed36b4c206048aa67b5ddba0a6e28d59fc55cf10d60f5f7aea2c3917184bf4a
@@ -1611,10 +1583,6 @@ structlog==26.1.0 \
     # via
     #   flinttrade-core
     #   kotakneoapi
-tabulate==0.10.0 \
-    --hash=sha256:e2cfde8f79420f6deeffdeda9aaec3b6bc5abce947655d17ac662b126e48a60d \
-    --hash=sha256:f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3
-    # via quantstats
 tenacity==9.2.1 \
     --hash=sha256:9e56f17539296baab7beabb08b92f6ee3d7be92d8be72d763360677c2ad6580e \
     --hash=sha256:a606b5c808d0cded4a359d5b9932d867ff2a6a6b64d37350260fd01bbdf83839
@@ -1898,9 +1866,7 @@ yarl==1.25.1 \
 yfinance==1.7.0 \
     --hash=sha256:442f780d13d3e52fefa6c721c2c9bfee321078c1987d6585ec193b5c24382f8a \
     --hash=sha256:91281ecd1f71069a37155ff8653aff2d3085f3492bd8721f18b70955da62911a
-    # via
-    #   flinttrade-historical
-    #   quantstats
+    # via flinttrade-historical
 zstandard==0.25.0 \
     --hash=sha256:05df5136bc5a011f33cd25bc9f506e7426c0c9b3f9954f056831ce68f3b6689f \
     --hash=sha256:223415140608d0f0da010499eaa8ccdb9af210a543fac54bce15babbcfc78439 \

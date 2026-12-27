@@ -182,5 +182,4 @@ python scripts/ft.py dev
 
 Then open http://localhost:5173.
 
-Note: systemd is not available on Windows.
 Use Task Scheduler or NSSM to run as a Windows service.

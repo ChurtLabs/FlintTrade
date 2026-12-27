@@ -144,23 +144,6 @@ jobs:
       # SC-07: hash-verified install only. uv sync --frozen installs the locked
       # workspace + dev group from uv.lock — never an unhashed requirements.txt.
       - run: uv sync --frozen
-      - name: Verify pre-restructure baseline artefacts
-        run: |
-          uv run python - <<'PY'
-          import json
-          import pathlib
-          import sys
-
-          manifest = json.loads(pathlib.Path("flinttrade-design/baselines/MANIFEST.json").read_text())
-          missing = []
-          for artefact in manifest["artefacts"]:
-              if not any(pathlib.Path(path).exists() for path in artefact["paths"]):
-                  missing.append(artefact["id"])
-          if missing:
-              print("missing baseline artefacts:", ", ".join(missing))
-              sys.exit(1)
-          print("baseline artefacts OK:", ", ".join(a["id"] for a in manifest["artefacts"]))
-          PY
       - name: Workspace migration round-trip test
         run: |
           uv run python -m pytest packages/core/core/tests/test_workspace_migrations.py -v --import-mode=importlib
@@ -187,9 +170,7 @@ jobs:
       # instead of SIGALRM. SIGALRM can't reliably interrupt CPython's
       # thread.join() on Linux (the C wait loop doesn't propagate EINTR), which
       # is how a single bad thread cleanup deadlocks the whole job until the
-      # 6-hour runner timeout. Watchdog method works regardless. See the
-      # PositionWatcher fix in packages/services/ditto/src/mirror.py for the original
-      # hang vector.
+      # 6-hour runner timeout. Watchdog method works regardless.
       # scripts/__tests__ is listed explicitly: it matches neither glob, so its
       # 114 tests ran in no lane at all and one of them had been failing at head.
       - run: uv run python -m pytest tests/ scripts/__tests__/ -n auto -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20

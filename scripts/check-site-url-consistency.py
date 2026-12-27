@@ -51,7 +51,6 @@ SITE_URL_FILES = [
     "docs/setup/install-options.md",
     "docs/setup/linux.md",
     "docs/setup/macos.md",
-    "docs/setup/raspberry-pi.md",
     "docs/setup/windows.md",
     "infra/scripts/setup.sh",
     "README.md",

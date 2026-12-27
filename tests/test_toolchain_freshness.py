@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import datetime as dt
 import importlib.util
-import json
 import pathlib
 import re
 import sys
@@ -169,7 +168,7 @@ def test_the_ollama_pin_is_read_as_it_is_on_the_checkout(module: ModuleType) -> 
 
 @pytest.mark.unit
 def test_an_unreadable_ollama_pin_fails_loudly(module: ModuleType, tmp_path: pathlib.Path) -> None:
-    """A refactor that hides the constant must not silently blind the gate and Renovate."""
+    """A refactor that hides the constant must not silently blind the gate."""
     runtime = tmp_path / "ollama_runtime.py"
     runtime.write_text("_OLLAMA_VERSION = compute_version()\n", encoding="utf-8")
     module._OLLAMA_RUNTIME = runtime
@@ -214,32 +213,6 @@ def test_an_ollama_prerelease_is_never_the_comparison_target(module: ModuleType)
 
 
 @pytest.mark.unit
-def test_renovate_tracks_the_ollama_pin_for_hand_regeneration() -> None:
-    """Renovate must see the real constant, only on stable releases, and never automerge it."""
-    config = json.loads((_REPO / "renovate.json").read_text(encoding="utf-8"))
-    managers = [m for m in config["customManagers"] if m.get("depNameTemplate") == "ollama/ollama"]
-    assert len(managers) == 1
-    manager = managers[0]
-    assert manager["datasourceTemplate"] == "github-releases"
-    assert manager["versioningTemplate"] == "semver"
-
-    target = _REPO / "packages/core/core/src/flinttrade_core/ollama_runtime.py"
-    patterns = [re.compile(p.strip("/")) for p in manager["managerFilePatterns"]]
-    assert any(p.search(target.relative_to(_REPO).as_posix()) for p in patterns)
-    (match_string,) = manager["matchStrings"]
-    # Renovate spells named groups `(?<name>...)`; Python wants `(?P<name>...)`.
-    match = re.search(match_string.replace("(?<", "(?P<"), target.read_text(encoding="utf-8"))
-    assert match is not None
-    assert re.fullmatch(r"v\d+\.\d+\.\d+", match.group("currentValue"))
-
-    rules = [r for r in config["packageRules"] if "ollama/ollama" in r.get("matchDepNames", [])]
-    assert len(rules) == 1
-    assert rules[0]["automerge"] is False
-    assert rules[0]["ignoreUnstable"] is True
-    assert "needs-hash-regeneration" in rules[0]["labels"]
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     ("assignment", "expected_pin"),
     [
@@ -252,7 +225,7 @@ def test_renovate_tracks_the_ollama_pin_for_hand_regeneration() -> None:
     ],
     ids=["plain", "typed", "typed-final", "computed", "typed-computed", "concatenated"],
 )
-def test_ollama_freshness_and_renovate_accept_the_same_pin_syntax(
+def test_ollama_freshness_accepts_only_a_literal_pin(
     module: ModuleType, tmp_path: pathlib.Path, assignment: str, expected_pin: str | None
 ) -> None:
     """A supported literal must remain discoverable; computed values must fail loudly."""
@@ -263,12 +236,6 @@ def test_ollama_freshness_and_renovate_accept_the_same_pin_syntax(
     report = module.Report()
     assert module._ollama_pin(report) == expected_pin
     assert report.failed is (expected_pin is None)
-
-    config = json.loads((_REPO / "renovate.json").read_text(encoding="utf-8"))
-    manager = next(m for m in config["customManagers"] if m.get("depNameTemplate") == "ollama/ollama")
-    (match_string,) = manager["matchStrings"]
-    match = re.search(match_string.replace("(?<", "(?P<"), text)
-    assert (match.group("currentValue") if match else None) == expected_pin
 
 
 @pytest.mark.unit

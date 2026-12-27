@@ -2,9 +2,9 @@
 
 The desktop shell carries prebuilt abi3 wheels for ``flinttrade-ticks`` and
 ``flinttrade-native`` and installs one only when the checkout's Rust inputs give
-the digest recorded at release time (``flinttrade-native-wheels.py``). Docker
-builds both wheels in a Rust stage. CI builds them with ``uv sync`` and the
-tests that cover them fail, rather than skip, when an extension is missing.
+the digest recorded at release time (``flinttrade-native-wheels.py``). CI
+builds them with ``uv sync`` and the tests that cover them fail, rather than
+skip, when an extension is missing.
 """
 
 from __future__ import annotations
@@ -292,27 +292,6 @@ def test_desktop_release_ships_verified_wheels_for_every_installer() -> None:
         assert {"from": source, "to": "native-wheels"} in package[platform]["extraResources"]
 
 
-def test_docker_builds_both_extensions_without_shipping_rust() -> None:
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    native, rest = dockerfile.split("AS native-builder", 1)[1].split("AS builder", 1)
-    assert "uv build --wheel" in native
-    for package in ("packages/core/ticks", "packages/core/native"):
-        assert package in native
-    builder, runtime = rest.split("FROM python:3.14-slim-trixie AS runtime", 1)
-    assert "COPY --from=native-builder /native-wheels /native-wheels" in builder
-    assert "uv pip install --system --no-cache --no-deps --no-index /native-wheels/*.whl" in builder
-    for toolchain in ("rust-toolchain", "native-builder", "rustup", "cargo"):
-        assert toolchain not in runtime
-    assert 'python -c "import tick_engine, flinttrade_native"' in runtime
-
-    channel = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
-    assert f"FROM rust:{channel}-slim-trixie AS rust-toolchain" in dockerfile
-    assert f"RUSTUP_TOOLCHAIN={channel}" in native
-    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
-    for pattern in ("target", "**/target", ".venv", "**/*.so", "**/*.pyd"):
-        assert pattern in ignored
-
-
 def test_one_cargo_lock_and_one_toolchain_build_every_extension() -> None:
     """Both extensions build from the root Cargo workspace, with its one lock and toolchain file."""
     tracked = subprocess.run(
@@ -323,15 +302,13 @@ def test_one_cargo_lock_and_one_toolchain_build_every_extension() -> None:
         check=True,
     ).stdout.split()
     # The desk builds a GPUI app with its own lock and toolchain.
-    # The web spike keeps its own lock for Dioxus and Leptos and uses the root toolchain.
     # The desk's shared app for every NSH platform keeps its own lock too.
     assert sorted(tracked) == [
         "Cargo.lock",
         "apps/desk/Cargo.lock",
         "apps/desk/everywhere/Cargo.lock",
         "apps/desk/rust-toolchain.toml",
-        "apps/web-spike/Cargo.lock",
         "rust-toolchain.toml",
     ]
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
-    assert workspace.get("exclude", []) == ["apps/desk", "apps/web-spike"]
+    assert workspace.get("exclude", []) == ["apps/desk"]

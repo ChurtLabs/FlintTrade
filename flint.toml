@@ -77,7 +77,6 @@ engine = { path = "packages/services/engine", lang = "python", description = "St
 screener = { path = "packages/services/screener", lang = "python", description = "Market scanner, OI spurt, PCR, max pain, portfolio Greeks" }
 backtest = { path = "packages/services/backtest", lang = "python", description = "Event-driven simulation, vectorbt/raptorbt strategies, metrics" }
 ai = { path = "packages/services/ai", lang = "python", description = "LLM chat, RAG, ML signals, autonomous trading, news sentiment" }
-ditto = { path = "packages/services/ditto", lang = "python", description = "Multi-broker, multi-account orchestration, in-process mirroring, sizing rules, and risk manager" }
 automation = { path = "packages/services/automation", lang = "python", description = "Cron jobs, Telegram bot (kill switch), post-market analysis" }
 journal = { path = "packages/services/journal", lang = "python", description = "Trade journal, trade logging, execution analytics, and P&L tracking" }
 gateway = { path = "packages/integrations/gateway", lang = "python", description = "Direct broker connections, adapter pattern, encrypted credentials, WebSocket bridge" }
@@ -87,7 +86,7 @@ desktop = { path = "packages/apps/desktop", lang = "typescript", description = "
 
 [groups]
 core = ["core", "data", "historical", "indicators", "native", "ticks", "design-system"]
-services = ["engine", "screener", "backtest", "ai", "ditto", "automation", "journal"]
+services = ["engine", "screener", "backtest", "ai", "automation", "journal"]
 integrations = ["gateway", "webhooks"]
 apps = ["terminal", "desktop"]
 
@@ -96,11 +95,6 @@ apps = ["terminal", "desktop"]
 # now external services that users install separately. Contributors who
 # want a local copy for testing can clone them under .local/external/
 # as an optional local reference; the directory is gitignored.
-#
-# AlgoMirror is intentionally absent: its multi-account mirroring patterns
-# are fully absorbed into packages/services/ditto/ (PositionMirror, TrailingSLManager,
-# MarginCalculator, RiskManager) and run in-process. There is no live
-# integration; the upstream repo is no longer tracked.
 [infra]
 openclaw = { path = ".local/external/openclaw", type = "external-test-dep", upstream = "https://github.com/openclaw/openclaw.git" }
 

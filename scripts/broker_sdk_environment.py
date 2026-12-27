@@ -1,6 +1,6 @@
 """Repair the two source-pinned broker SDKs before runtime attestation.
 
-Standalone/stdlib-only: Docker and pip-only setup run this before workspace
+Standalone/stdlib-only: pip-only setup runs this before workspace
 packages are importable. The compatibility Kotak entry point stays available.
 """
 

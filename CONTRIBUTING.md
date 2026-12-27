@@ -65,7 +65,7 @@ uv sync
 pnpm install
 ```
 
-Configure brokers, the LLM, notifications and storage in the app's Setup and Settings screens. Copy `.env.example` to `.env` only for Docker or systemd server deployments, or to exercise env fallbacks on purpose.
+Configure brokers, the LLM, notifications and storage in the app's Setup and Settings screens. Copy `.env.example` to `.env` only to exercise env fallbacks on purpose.
 
 `uv sync` compiles the two Rust extensions, `tick_engine` (`packages/core/ticks`, from `crates/backtest-py`) and `flinttrade_native` (`packages/core/native`, from `crates/py`), into the virtual environment, so it needs the toolchain pinned in `rust-toolchain.toml`. Both are required: their tests fail, not skip, when an extension is missing. After changing Rust code, run `uv sync` again to rebuild them.
 
@@ -167,7 +167,7 @@ type(scope): summary
 | `docs` | Documentation only | `docs: correct preset layout count` |
 | `test` | Tests only | `test(screener): cover option chain Greeks edge cases` |
 | `chore` | Tooling, dependencies, housekeeping | `chore: bump vite` |
-| `refactor` | Restructure, no behaviour change | `refactor(ditto): extract margin calculator` |
+| `refactor` | Restructure, no behaviour change | `refactor(screener): extract margin calculator` |
 | `perf` | Performance | `perf(ticks): avoid per-tick allocation` |
 | `ci` | CI configuration | `ci: shard widget tests across four runners` |
 | `revert` | Revert a change | `revert: feat(engine): scheduler rework` |

@@ -64,8 +64,8 @@ their authors is preserved here (see each repository for its licence terms):
 - fluxscan (https://github.com/marketcalls/fluxscan) — screener patterns
 - pandas_signals_library (https://github.com/marketcalls/pandas_signals_library) — indicator-signal patterns
 - raptorbt (https://github.com/marketcalls/raptorbt) — backtest-engine patterns
-- AlgoMirror — multi-account mirror, trailing-SL and risk-event patterns; reimplemented
-  clean-room natively in `packages/services/ditto` (attribution preserved here)
+- AlgoMirror — multi-account mirror, trailing-SL and risk-event patterns; the clean-room
+  reimplementation has been removed (attribution preserved here)
 
 ## Bundled third-party libraries
 

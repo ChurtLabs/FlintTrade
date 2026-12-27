@@ -24,7 +24,7 @@ Every section builds on the one before it. If you already have FlintTrade runnin
 
 ## 1. Installation
 
-FlintTrade runs on Windows, macOS, and Linux (including Raspberry Pi). It is
+FlintTrade runs on Windows, macOS, and Linux. It is
 a **self-hosted web app first**: one backend process serves the full terminal
 UI and API on a single origin (port 5100), usable from any browser. The
 desktop apps are convenience wrappers around that same backend for people who
@@ -129,11 +129,6 @@ way. Python answers the port itself when `FLINTTRADE_RUST_HOST=0` is set, when
 the address is not loopback, or when there is neither cargo nor a built host. If
 cargo is there and the host does not build, the start stops with the error.
 
-Docker (`make docker-up`) is an advanced, POSIX-only path. It needs make and
-Docker, so it is not a zero-prerequisite way in. A `.env` file is optional:
-the default profile starts the backend, the terminal build and nginx, and the
-UI is served at http://localhost:8080 (override with `FLINTTRADE_HTTP_PORT`).
-
 ### Native desktop (Electron convenience shell)
 
 The desktop package is a small Electron shell. It verifies pinned tools and
@@ -209,7 +204,6 @@ For step-by-step instructions tailored to each operating system, see:
 - [Windows setup](setup/windows.md)
 - [macOS setup](setup/macos.md)
 - [Linux setup](setup/linux.md)
-- [Raspberry Pi setup](setup/raspberry-pi.md)
 - [Quick start (cross-platform)](setup/QUICKSTART.md)
 
 ![Welcome screen](screenshots/01-welcome.jpg)
@@ -1268,7 +1262,7 @@ the query string, the hash, and any navigation state.
 | `/learn` | Learning workspace: courses, glossary, examples, and built-in Practice Trading. **Open Trade desk** links to `/trade`, which opens Terminal. Choose Practice in the Mode menu before placing a simulated order. |
 | `/automation` | Schedules, monitors, webhooks, logs, and the AI panels. A bookmark of `/automate` opens run control. A bookmark of `/ai` opens Automation with the **AI in Studio** panel. See [AI Centre walkthrough](#9-ai-centre-walkthrough). Kill-switch activate and reset live under Settings → Risk & Safety. |
 | `/reports` | Journal, performance, notes, and coaching. |
-| `/brokers` | Connect, reconnect and disconnect Dhan and Kotak Neo, and see each account's status. A bookmark of `/ditto` opens Brokers. Mirroring and aggregate broker risk remain unavailable until native cutover. |
+| `/brokers` | Connect, reconnect and disconnect Dhan and Kotak Neo, and see each account's status. A bookmark of `/ditto` opens Brokers. |
 | `/settings` | Security, preferences, and integrations (`workspace.json` editor with a form). |
 | `/system` | Health, network, resources, and operational evidence. A bookmark of `/admin` opens the system console. `/admin/observability` opens operational observability on the same app. The system console needs Developer features turned on in Settings. |
 
@@ -1584,7 +1578,7 @@ margin. Both show full rupees, in Indian grouping, with no paise.
 When the total is approximate, Available Funds shows `≈` as well.
 Cash on the Net Worth view does not.
 
-### The widgets (71)
+### The widgets (69)
 
 Widgets are organised into three categories: Trading, Analysis, and Utility,
 under `packages/apps/terminal/src/widgets/`. The lists below are generated
@@ -1592,13 +1586,13 @@ from the widget registry
 (`packages/apps/terminal/src/layout/widgetFactory.tsx`) and are exhaustive:
 
 - **Trading:** Scalper, Positions, Fills, P&L Monitor, Orders, Holdings,
-  Order Pad, Action Centre, Trade Copier, Smart Order, Portfolio Allocation,
+  Order Pad, Action Centre, Smart Order, Portfolio Allocation,
   Quick Trade, Risk, Strategy Monitor, DOM / Ladder, Forever (GTT) Orders,
   Super Orders, and Conditional Triggers
 - **Analysis:** Chart, Market Overview, Option Chain, Historical Chain, OI
   Analytics, Straddle & Implied Move, Greeks, Dealer Gamma, Arbitrage
   Scanner, Pattern Detection, Tape & Microstructure, Vol Surface, IV Smile &
-  Skew, Straddle P&L, Order Flow, Portfolio Optimiser, Condition Scanner,
+  Skew, Straddle P&L, Order Flow, Condition Scanner,
   Pivot Points, Volatility Cone, VWAP Bands, Correlation Pairs, Multi-
   Timeframe, PCR Trend, Instrument Compare, Greeks Matrix, Gap Analysis,
   Correlation Matrix, Delivery Data, DOM Heatmap, Portfolio Pivot, and
@@ -1751,7 +1745,7 @@ before any Live-mode use.
 ### Optimise
 
 Shows a walk-forward check that compares each training window with the test
-window after it, and the report of the overnight optimisation run (02:00 IST).
+window after it.
 
 ### Options Builder
 
@@ -2035,20 +2029,13 @@ startup.
 
 ## 10. Accounts walkthrough
 
-### Native accounts and copy trading
+### Native accounts
 
 Accounts lists the built-in native broker connections. Credentials belong to the
 native gateway vault, and account selection uses the exact broker and account
 identity. You can connect, reconnect and disconnect Dhan and Kotak Neo here; other
 account changes are not available yet. See
 [First broker connection](#2-first-broker-connection).
-
-Native copy trading has no active runtime. Mirroring, linked-account margin and
-risk execution are unavailable; their controls stay disabled in every mode.
-Account linking returns 501, and operations requiring the missing copy runtime
-return 503 after their authentication and mode checks. No external bridge service
-is started or contacted.
-
 
 ---
 
@@ -2219,7 +2206,7 @@ GitHub Security Advisory form instead of a public issue.
 ### Layer 2: `.env` (advanced dev/server fallback)
 
 Native desktop users do not need `.env`. The repo-root `.env.example` exists
-only for Docker/systemd deployments, CI experiments, and contributor fallback
+only for CI experiments, and contributor fallback
 testing when a setting cannot be supplied through the app UI.
 
 Secrets are stored as `_ref` fields: `secret://` references to hardened

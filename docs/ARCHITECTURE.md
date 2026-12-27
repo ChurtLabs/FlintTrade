@@ -15,7 +15,7 @@ Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Del
 - [9. Infrastructure and deployment](#9-infrastructure-and-deployment)
 - [10. Where to read more](#10-where-to-read-more)
 
-> Reflects `v0.0.1`. 18 package surfaces under `packages/` (13 Python + 2 apps:
+> Reflects `v0.0.1`. 17 package surfaces under `packages/` (12 Python + 2 apps:
 > React terminal and Electron desktop shell + 1 shared TypeScript design-system
 > package + 2 Rust/PyO3 extensions, `tick_engine` and `flinttrade_native`),
 > plus the Rust workspace (`crates/`, `xtask/`) and the native desk
@@ -72,8 +72,8 @@ crate. [RUST.md](RUST.md) describes the crates and
   `/api/v1/prices/stream`, and passes every other request to Flask unchanged.
   Flask runs directly when `FLINTTRADE_RUST_HOST=0` is set, when
   `FLINTTRADE_BACKEND_HOST` is not a loopback address, or when no host is
-  built and `cargo` is missing. The desktop shell, Docker and the `systemd`
-  unit also run Flask directly.
+  built and `cargo` is missing. The desktop shell also runs Flask
+  directly.
 - **The native desk.** `apps/desk` is a native window on NSH, run from source
   and not released. It has Practice and Live only, both behind a connected
   broker, and no Example data. Practice orders and Upstox prices go through
@@ -148,7 +148,6 @@ flowchart TD
     desktop -. "boots managed source" .-> terminal
     desktop -. "starts source guardian" .-> core
     terminal --> core
-    terminal --> ditto
     terminal --> screener
     terminal --> ai
     terminal --> automation
@@ -186,10 +185,6 @@ flowchart TD
     automation --> screener
     automation --> native
 
-    ditto --> core
-    ditto --> engine
-    ditto --> gateway
-    ditto --> screener
 
     historical --> data
     historical --> core
@@ -224,8 +219,8 @@ llms files.
 The terminal is a single React 19 + TypeScript application built with
 Vite 8. Layout is managed by [FlexLayout 0.11](https://github.com/caplin/FlexLayout),
 which provides drag-and-drop panels, tabs, floating windows, and
-serialisable layouts. Users compose their workspace from 71 widgets
-(18 trading + 31 analysis + 22 utility) across nine applications.
+serialisable layouts. Users compose their workspace from 69 widgets
+(17 trading + 30 analysis + 22 utility) across nine applications.
 
 ### Application shell
 
@@ -643,7 +638,7 @@ Lives in a platform-specific workspace directory:
 ### Tier 2: `.env` — advanced dev/server fallback
 
 The backend loads a `.env` file from the source root for contributor dev
-servers and Docker or systemd deployments. Variables already set in the
+servers. Variables already set in the
 environment take precedence (`override=False`), and the desktop app
 (`FLINTTRADE_DESKTOP=1`) skips the file. Start from `.env.example`.
 FlintTrade's own secrets are never read from the environment; they live as
@@ -655,9 +650,7 @@ Feature packages do not read `os.environ` for data paths themselves. They
 use the `Workspace` class, which resolves the platform workspace directory
 (`FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, then the OS default)
 and `storage.fast` / `storage.archive` from `workspace.json`. Those workspace
-paths are distinct from specialised env overrides: `DATA_DIR` only affects
-`ditto_accounts_path()` and does not rewrite `config.workspace.fast_data_dir`;
-`AUDIT_LOG_DIR` is read by `audit_log_dir()`; `DUCKDB_PATH` is read by
+paths are distinct from specialised env overrides: `AUDIT_LOG_DIR` is read by `audit_log_dir()`; `DUCKDB_PATH` is read by
 `duckdb_path()`.
 
 ---
@@ -744,40 +737,13 @@ python scripts/ft.py dev        # start React dev server + FlintTrade backend
 python scripts/ft.py clean      # remove build artefacts
 ```
 
-### External test dependencies
-
-AlgoMirror is intentionally absent — its mirroring patterns are reimplemented
-natively in `packages/services/ditto/` (our own code; the upstream repo is not
-tracked, pulled, or called at runtime).
-
 ### Scripts
 
 | Script | Purpose |
 |---|---|
 | `infra/scripts/setup.sh` | First-time installation. |
-| `infra/scripts/status.sh` | Service status, ports, disk usage. |
 | `infra/scripts/health-check.sh` | Health check (exit 0/1). |
 | `scripts/reset-flinttrade-state.sh` | Wipe the FlintTrade workspace for a fresh-user test. |
-
-### Docker
-
-Docker is an advanced self-hosting path, not the quickstart: these targets need
-make (POSIX only) and Docker. A `.env` file is optional — the default profile
-starts only the app services (backend, terminal build, nginx serving the UI at
-http://localhost:8080); the observability stack sits behind the `monitoring`
-compose profile and does require real GlitchTip secrets in `.env`.
-
-```bash
-make docker-up             # start the app services
-make docker-up-monitoring  # start the app plus the monitoring profile
-make docker-down           # stop (all profiles)
-make docker-build          # rebuild images
-```
-
-### Production
-
-Production deployments use `systemd` units under `infra/systemd/`. See
-[setup/linux.md](setup/linux.md) for the canonical recipe.
 
 ---
 

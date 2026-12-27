@@ -9,7 +9,6 @@ Every way to install, run and remove FlintTrade. The [README](../../README.md#qu
 - [If the site is unreachable](#if-the-site-is-unreachable)
 - [Desktop app](#desktop-app)
 - [Run from source](#run-from-source)
-- [Docker](#docker)
 - [Contributor commands](#contributor-commands)
 - [Supported versions in detail](#supported-versions-in-detail)
 
@@ -155,10 +154,6 @@ The same six lines run unchanged in Windows PowerShell. Run them one per line: W
 - **`python scripts/ft.py <target>` is the cross-platform runner.** It needs no make or bash and behaves the same on Windows, macOS and Linux. `make <target>` is the POSIX alias.
 
 Then open http://127.0.0.1:5100 and complete the in-app Setup flow. No `.env` file is required.
-
-## Docker
-
-`make docker-up` needs make (macOS and Linux only) and Docker. For a first install, use the source checkout. The Docker app stack needs no `.env` file. It needs Docker Compose v2.24 or newer. Nginx serves the UI at http://localhost:8080 and port 5100 serves the API only. The optional observability stack starts with `docker compose --profile monitoring up`.
 
 ## Contributor commands
 

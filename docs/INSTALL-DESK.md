@@ -8,8 +8,8 @@ release at a time, with a `SHA256SUMS.txt` over all five:
 | Windows 10 or 11, x64 | `FlintTrade-Desk-<version>-win-x64-setup.exe` (NSIS) |
 | Linux x64, Ubuntu 26.04 or later (or a Debian as new) | `FlintTrade-Desk-<version>-linux-x64.deb` |
 | Linux x64, any distribution as new as Ubuntu 26.04 | `FlintTrade-Desk-<version>-linux-x64.AppImage` |
-| macOS 13 or later, Apple Silicon | `FlintTrade-Desk-<version>-mac-arm64.dmg` |
-| macOS 13 or later, Intel | `FlintTrade-Desk-<version>-mac-x64.dmg` |
+| macOS 14 or later, Apple Silicon | `FlintTrade-Desk-<version>-mac-arm64.dmg` |
+| macOS 14 or later, Intel | `FlintTrade-Desk-<version>-mac-x64.dmg` |
 
 `<version>` is the release version from the repository's `VERSION` file,
 for example `0.1.0`. The Linux files are built on Ubuntu 26.04, so they need

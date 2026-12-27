@@ -1815,7 +1815,7 @@ def cmd_help(_args: list[str]) -> int:
     targets = _make_targets()
     if targets:
         info("")
-        info("make targets (some are POSIX-only or need Docker - see the Makefile header):")
+        info("make targets (some are POSIX-only - see the Makefile header):")
         for name, description in targets:
             info(f"  {name:<17} {description}")
     return 0
