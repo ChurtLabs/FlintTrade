@@ -1,6 +1,6 @@
 [package]
 name = "flinttrade-engine"
-description = "The engine's order, mode, kill-switch and Practice routes in Rust, behind the same guards as the Python engine; served by the host only behind a switch that is off by default, and Live stays locked"
+description = "The engine's sign-in, order, mode, kill-switch and Practice routes in Rust, behind the same guards as the Python engine; served by the host only behind switches that are off by default, and Live stays locked"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,14 +12,22 @@ base64 = "=0.23.1"
 flinttrade-core = { workspace = true }
 # The decision model's wire types, as data: no connection of its own.
 flinttrade-studio = { workspace = true }
+# The account and the sessions that were ended, for the sign-in routes.
+flinttrade-store = { workspace = true }
+# A new session's id and a new signing secret.
+getrandom = "0.4.4"
 hmac = "=0.13.0"
 http = "=1.6.0"
+# The account files a session is checked against, read-only.
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
 rust_decimal = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "=0.11.3"
 time = { workspace = true }
 
 [dev-dependencies]
+data-encoding = "2.11.1"
+sha1 = "0.11.0"
 tempfile = "3.27.0"
 
 [lints]

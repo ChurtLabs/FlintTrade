@@ -20,9 +20,9 @@
 //! upgrade of an enrolled vault, are refused here until that code moves.
 
 mod ddl;
-mod fernet;
-mod files;
-mod identity;
+pub(crate) mod fernet;
+pub(crate) mod files;
+pub(crate) mod identity;
 mod migrate;
 mod validate;
 

@@ -696,11 +696,34 @@ jobs:
             sleep 1
           done
           uv run python scripts/host_smoke.py --base http://127.0.0.1:5101
+      - name: The same cassette and smoke on the Rust sign-in
+        # The sign-in routes in Rust (off by default) must answer as Flask's
+        # do. Each needs its own fresh workspace: both create the operator.
+        run: |
+          dist="$RUNNER_TEMP/smoke-dist"
+          for port in 5102 5103; do
+            home="$RUNNER_TEMP/sign-in-$port"
+            mkdir -p "$home/workspace"
+            FLINTTRADE_HOME="$home" FLINTTRADE_WORKSPACE_DIR="$home/workspace" \
+              FLINTTRADE_BACKEND_PORT="$port" FLINTTRADE_FRONTEND_DIST="$dist" \
+              FLINTTRADE_RUST_SIGN_IN=true \
+              uv run python scripts/ft.py start > "$RUNNER_TEMP/sign-in-$port.log" 2>&1 &
+            for _ in $(seq 1 120); do
+              curl -fsS -o /dev/null "http://127.0.0.1:$port/v1/auth/status" && break
+              sleep 1
+            done
+            grep -q "FLINTTRADE_HOST_RUST_SIGN_IN on" "$RUNNER_TEMP/sign-in-$port.log"
+          done
+          FLINT_GOLDEN_SECRET_PASSWORD="golden-$(openssl rand -hex 12)" \
+            target/debug/flinttrade-golden replay --target http://127.0.0.1:5102 \
+            crates/golden/cassettes/first-run.jsonl
+          uv run python scripts/host_smoke.py --base http://127.0.0.1:5103
       - name: Backend log
         if: failure()
         run: |
           tail -n 200 "$RUNNER_TEMP/backend.log" || true
           tail -n 200 "$RUNNER_TEMP/smoke-backend.log" || true
+          tail -n 200 "$RUNNER_TEMP"/sign-in-*.log || true
 
   # Electron owns desktop process supervision, renderer isolation and native
   # lifecycle. Exercise the complete Electron suite and a hardened Linux

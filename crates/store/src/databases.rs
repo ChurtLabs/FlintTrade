@@ -34,7 +34,7 @@ const CATALOGUE: &str = include_str!("../schemas/catalogue.json");
 
 /// The marker an authority database (`auth_state.sqlite`,
 /// `webhook_secrets.db`) keeps beside it, as `.<name>.authority`.
-const AUTHORITY_MARKER: &[u8] = b"flinttrade-auth-authority-v1\n";
+pub(crate) const AUTHORITY_MARKER: &[u8] = b"flinttrade-auth-authority-v1\n";
 
 /// Which engine a file belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

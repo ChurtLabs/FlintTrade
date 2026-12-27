@@ -79,6 +79,17 @@ print_stdout = "warn"
 [profile.dev.package.libduckdb-sys]
 debug = false
 
+# Argon2 fills 64 MiB three times for each password and PBKDF2 runs 390,000
+# rounds for each key; unoptimised, one check takes seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
