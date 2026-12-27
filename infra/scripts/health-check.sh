@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FlintTrade health check — exits 0 if healthy, 1 if any check fails
-# Suitable for cron, monitoring, or systemd health checks
+# Suitable for cron or monitoring
 set -euo pipefail
 
 FLINTTRADE_DIR="${FLINTTRADE_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"

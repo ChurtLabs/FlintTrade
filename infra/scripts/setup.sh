@@ -22,8 +22,8 @@ if [ "${1:-}" = "--verify-only" ]; then
     exit $?
 fi
 
-# shellcheck source=production-contract.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/production-contract.sh"
+# shellcheck source=pnpm-pin.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pnpm-pin.sh"
 PINNED_PNPM_VERSION="$(flinttrade_pinned_pnpm_version "$FLINTTRADE_DIR")"
 
 GREEN='\033[32m'
