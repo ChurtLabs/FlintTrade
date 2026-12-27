@@ -42,6 +42,8 @@ pub const EXIT_POSITIONS_PATH: &str = "/v2/order/positions/exit";
 pub const ORDER_DETAILS_PATH: &str = "/v2/order/details";
 /// The day's positions.
 pub const POSITIONS_PATH: &str = "/v2/portfolio/short-term-positions";
+/// The margin-trading positions.
+pub const MTF_POSITIONS_PATH: &str = "/v3/portfolio/mtf-positions";
 
 /// Upstox's GTT ids start with this, in any case.
 const GTT_PREFIX: &str = "GTT-";
@@ -677,6 +679,7 @@ pub fn broker_error(response: &Response) -> WriteError {
     };
     WriteError::Broker {
         kind,
+        status: response.status,
         broker_code,
         message,
     }
@@ -787,6 +790,13 @@ pub const fn positions_request() -> Request {
         query: Vec::new(),
         body: None,
     }
+}
+
+/// The request for the margin-trading (MTF) positions, which Upstox leaves
+/// out of the day's positions.
+#[must_use]
+pub const fn mtf_positions_request() -> Request {
+    read_request(MTF_POSITIONS_PATH)
 }
 
 /// FlintTrade's status for an order-details answer: Upstox's `status`,

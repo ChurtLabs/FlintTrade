@@ -57,6 +57,8 @@ pub enum WriteError {
     Broker {
         /// FlintTrade's class for the refusal.
         kind: BrokerErrorKind,
+        /// The HTTP status it came with.
+        status: u16,
         /// The broker's error code, or the HTTP status when it gave none.
         broker_code: String,
         /// The broker's own message, kept for the audit trail.
@@ -96,6 +98,19 @@ impl WriteError {
             Self::Transport(error) => error.code(),
             Self::UnsupportedVerb => "unsupported_capability",
         }
+    }
+
+    /// Whether the broker answered that it did not take the request: a 4xx,
+    /// other than its own timeout. A 5xx says nothing about the request.
+    #[must_use]
+    pub const fn refused(&self) -> bool {
+        matches!(self, Self::Broker { status: 400..=407 | 409..=499, .. })
+    }
+
+    /// Whether the broker refused the request for coming too fast.
+    #[must_use]
+    pub const fn too_fast(&self) -> bool {
+        matches!(self, Self::Broker { status: 429, .. })
     }
 
     /// Whether this error proves nothing reached the broker: the adapter

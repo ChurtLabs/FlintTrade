@@ -59,7 +59,9 @@ const READ_WAIT: Duration = Duration::from_millis(250);
 const RATE_WAIT: Duration = Duration::from_secs(1);
 const MAX_RATE_WAITS: u32 = 5;
 /// Reads of an account that may fail one after another.
-const MAX_FAILED_READS: u32 = 5;
+const MAX_FAILED_READS: u32 = 20;
+/// Times one cancel may be refused before it is left.
+const MAX_REFUSALS: u32 = 3;
 
 /// What the planner must leave alone: orders and exits already asked for
 /// by an unresolved emergency write.
@@ -69,10 +71,36 @@ pub struct Protections {
     pub order_ids: BTreeSet<String>,
     /// Exit orders an earlier flatten placed.
     pub exit_order_ids: BTreeSet<String>,
-    /// Tags of exits already asked for.
-    pub exit_tags: BTreeSet<String>,
+    /// Exits already asked for, by tag.
+    pub exits: BTreeMap<String, ExitAsked>,
     /// A flatten whose exits carry no tag or id is in flight.
     pub unidentified_exit_inflight: bool,
+}
+
+/// One tagged exit already asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExitAsked {
+    /// The units asked for, when the exit named them.
+    pub units: Option<i64>,
+    /// The broker answered with the orders it made.
+    pub acknowledged: bool,
+    /// Those orders.
+    pub order_ids: Vec<String>,
+    /// The broker answered that it did not take the exit.
+    pub refused: bool,
+    /// It was asked for by the dispatch that is asking now, not by an earlier
+    /// one or by the other of the kill switch and the daily loss limit.
+    pub this_press: bool,
+    /// Looks at the account since.
+    pub looks: u32,
+}
+
+impl ExitAsked {
+    /// Whether nobody knows what became of it.
+    #[must_use]
+    pub const fn unanswered(&self) -> bool {
+        !self.acknowledged && !self.refused
+    }
 }
 
 /// An account the emergency acts on, with the verified Live principal
@@ -132,6 +160,8 @@ pub struct EmergencyEnv<'a> {
 enum IntentState {
     Reserved,
     Acknowledged,
+    /// The broker answered that it did not take it.
+    Refused,
     Unknown,
 }
 
@@ -143,8 +173,35 @@ struct IntentRecord {
     scope: String,
     target_order_id: String,
     exit_tag: String,
+    exit_units: Option<i64>,
     broker_order_ids: Vec<String>,
     state: IntentState,
+    /// Times the broker refused it.
+    refusals: u32,
+    /// The dispatch that asked for it.
+    run: u64,
+    day: Date,
+    /// Looks at the account since.
+    looks: u32,
+}
+
+impl IntentRecord {
+    fn exit(&self, this_press: bool) -> ExitAsked {
+        ExitAsked {
+            units: self.exit_units,
+            acknowledged: self.state == IntentState::Acknowledged,
+            order_ids: self.broker_order_ids.clone(),
+            refused: self.state == IntentState::Refused,
+            this_press,
+            looks: self.looks,
+        }
+    }
+
+    /// Whether the same write may be sent again: the broker refused it, and
+    /// not too often.
+    fn may_repeat(&self) -> bool {
+        self.state == IntentState::Refused && self.refusals < MAX_REFUSALS
+    }
 }
 
 /// The dispatcher: its intent journal and its read-back bounds.
@@ -153,6 +210,7 @@ pub struct EmergencyDispatcher {
     intents: Vec<IntentRecord>,
     readback_attempts: u32,
     quiet_reads: u32,
+    runs: u64,
 }
 
 impl Default for EmergencyDispatcher {
@@ -217,7 +275,12 @@ fn intent_scope(write: &EmergencyWrite) -> Option<String> {
             }
             Some(_) => None,
         },
-        "exit_all_positions" => Some("positions:*".to_owned()),
+        // A tagged exit-all is one of several; the planner says when the next
+        // may go.
+        "exit_all_positions" => Some(format!(
+            "positions:{}",
+            text(fields, "emergency_tag").unwrap_or_else(|| "*".to_owned())
+        )),
         "place_reducing_order" => {
             let part = |key| text(fields, key).filter(|value| !value.trim().is_empty());
             let (symbol, exchange, product) =
@@ -262,6 +325,21 @@ fn refusal_code(refusal: &RouterRefusal) -> &'static str {
     }
 }
 
+/// Whether the write was refused only for coming too fast.
+fn over_rate(refusal: &RouterRefusal) -> bool {
+    match refusal {
+        RouterRefusal::Rate(_) => true,
+        RouterRefusal::Broker(error) => error.too_fast(),
+        _ => false,
+    }
+}
+
+/// Whether the planner can tell this write from the next one like it: a
+/// cancel of one order, or an exit with a tag.
+fn repeatable(intent: &IntentRecord) -> bool {
+    !intent.target_order_id.is_empty() || !intent.exit_tag.is_empty()
+}
+
 fn source_of(policy: EmergencyPolicy) -> &'static str {
     if policy == L5_EMERGENCY_POLICY {
         "l5"
@@ -281,6 +359,7 @@ impl EmergencyDispatcher {
             intents: Vec::new(),
             readback_attempts: readback_attempts.max(quiet_reads),
             quiet_reads,
+            runs: 0,
         }
     }
 
@@ -305,16 +384,21 @@ impl EmergencyDispatcher {
                         .exit_order_ids
                         .extend(intent.broker_order_ids.iter().cloned());
                     if !intent.exit_tag.is_empty() {
-                        protections.exit_tags.insert(intent.exit_tag.clone());
+                        protections
+                            .exits
+                            .insert(intent.exit_tag.clone(), intent.exit(false));
                     }
                 }
                 continue;
             }
-            if !intent.target_order_id.is_empty() {
+            if !intent.target_order_id.is_empty() && !intent.may_repeat() {
                 protections.order_ids.insert(intent.target_order_id.clone());
             }
             if !intent.exit_tag.is_empty() {
-                protections.exit_tags.insert(intent.exit_tag.clone());
+                protections.exits.insert(
+                    intent.exit_tag.clone(),
+                    intent.exit(intent.run == self.runs),
+                );
             }
             let ids = intent.broker_order_ids.iter().cloned();
             if intent.parent_verb == "exit_all_positions" {
@@ -397,6 +481,13 @@ impl EmergencyDispatcher {
         let source = source_of(policy);
         let request = target.emergency_request();
         let reason_hash = hash_of(vec![("reason", Value::Text(reason.to_owned()))]);
+        self.runs += 1;
+        // An order lives one day, so an earlier day's is over. What the
+        // broker refused was never made: a new press may ask again.
+        let today = (env.clock)().0.date();
+        self.intents.retain(|i| {
+            i.day == today && !(i.selector == selector && i.state == IntentState::Refused)
+        });
         let mut attempted = false;
         let mut quiet = 0;
         let mut failed_reads = 0;
@@ -411,6 +502,9 @@ impl EmergencyDispatcher {
             let plan = match broker.plan_emergency_reduction(policy, &protections).await {
                 Ok(Some(plan)) => {
                     failed_reads = 0;
+                    for intent in self.intents.iter_mut().filter(|i| i.selector == selector) {
+                        intent.looks = intent.looks.saturating_add(1);
+                    }
                     plan
                 }
                 Ok(None) => {
@@ -453,15 +547,22 @@ impl EmergencyDispatcher {
                     blocked.push("safety_refused");
                     continue;
                 };
-                if self.intents.iter().any(|i| {
+                let same = self.intents.iter().position(|i| {
                     i.selector == selector
                         && i.source == source
                         && i.parent_verb == write.parent_verb
                         && i.scope == scope
-                }) {
-                    blocked.push("dispatch_uncertain");
-                    continue;
-                }
+                });
+                let refusals = match same {
+                    Some(index) if self.intents[index].may_repeat() => {
+                        self.intents.remove(index).refusals
+                    }
+                    Some(_) => {
+                        blocked.push("dispatch_uncertain");
+                        continue;
+                    }
+                    None => 0,
+                };
                 let target_order_id =
                     if write.verb.starts_with("cancel_") && write.verb != "cancel_all_orders" {
                         scope.trim_start_matches("order:").to_owned()
@@ -480,8 +581,14 @@ impl EmergencyDispatcher {
                     scope,
                     target_order_id,
                     exit_tag,
+                    exit_units: text(write.payload.fields(), "quantity")
+                        .and_then(|units| units.parse().ok()),
                     broker_order_ids: Vec::new(),
                     state: IntentState::Reserved,
+                    refusals,
+                    run: self.runs,
+                    day: today,
+                    looks: 0,
                 });
                 let index = self.intents.len() - 1;
                 let mut waits = 0;
@@ -517,8 +624,9 @@ impl EmergencyDispatcher {
                             .execute_gated(broker, &write.verb, context, payload, &call)
                             .await
                     };
-                    // The second is full: nothing was sent, so wait for room.
-                    if matches!(outcome, Err(RouterRefusal::Rate(_))) && waits < MAX_RATE_WAITS {
+                    // The second is full, here or at the broker: nothing was
+                    // placed, so wait for room.
+                    if outcome.as_ref().is_err_and(over_rate) && waits < MAX_RATE_WAITS {
                         waits += 1;
                         (env.pause)(RATE_WAIT).await;
                         continue;
@@ -542,8 +650,36 @@ impl EmergencyDispatcher {
                             record.broker_order_ids = summary.order_ids;
                             successful += 1;
                         } else {
-                            record.state = IntentState::Unknown;
+                            // A tagged exit-all that closed a part names the
+                            // orders it made.
+                            let known =
+                                write.verb == "exit_all_positions" && !record.exit_tag.is_empty();
+                            record.state = if known {
+                                IntentState::Acknowledged
+                            } else {
+                                IntentState::Unknown
+                            };
+                            if known {
+                                record.broker_order_ids = summary.order_ids;
+                            }
                             terminal.insert(key, failure);
+                        }
+                    }
+                    Err(refusal) if over_rate(&refusal) => {
+                        attempted |= matches!(refusal, RouterRefusal::Broker(_));
+                        self.intents.remove(index);
+                        blocked.push(refusal_code(&refusal));
+                    }
+                    Err(RouterRefusal::Broker(error))
+                        if error.refused() && repeatable(&self.intents[index]) =>
+                    {
+                        attempted = true;
+                        newly_attempted += 1;
+                        let record = &mut self.intents[index];
+                        record.state = IntentState::Refused;
+                        record.refusals += 1;
+                        if !record.may_repeat() || !record.exit_tag.is_empty() {
+                            terminal.insert(key, "broker_refused");
                         }
                     }
                     Err(refusal) => {

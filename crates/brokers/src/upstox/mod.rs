@@ -86,8 +86,13 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
     /// may have been closed by hand since the plan was made.
     async fn reduce(&self, order: &mapping::ReducingOrder) -> Result<WriteSummary, WriteError> {
         let request = mapping::reducing_request(order)?;
+        let request_positions = if order.product == "MTF" {
+            mapping::mtf_positions_request()
+        } else {
+            mapping::positions_request()
+        };
         let positions = self
-            .read(&mapping::positions_request())
+            .read(&request_positions)
             .await
             .map_err(|_| WriteError::PositionUnconfirmed)?;
         let open = flatten::open_units(&positions, &order.token, &order.product)
@@ -104,6 +109,18 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
             success: orders,
             errors: Vec::new(),
         })
+    }
+
+    /// Orders before positions: a fill between the two reads then shows in
+    /// the positions, never in the orders alone.
+    async fn snapshot(&self) -> Result<flatten::Snapshot, WriteError> {
+        let orders = self.read(&mapping::order_book_request()).await?;
+        let gtt = self.read(&mapping::gtt_book_request()).await?;
+        let positions = self.read(&mapping::positions_request()).await?;
+        // An account whose margin-trading positions cannot be read still
+        // closes the others.
+        let mtf = self.read(&mapping::mtf_positions_request()).await.ok();
+        flatten::snapshot(&orders, &gtt, &positions, mtf.as_ref())
     }
 
     async fn write(&self, request: &Request) -> Result<Response, WriteError> {
@@ -206,14 +223,13 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
         policy: EmergencyPolicy,
         protected: &Protections,
     ) -> Result<Option<EmergencyPlan>, WriteError> {
-        // Orders before positions: a fill between the two reads then shows
-        // in the positions, never in the orders alone.
-        let orders = self.read(&mapping::order_book_request()).await?;
-        let gtt = self.read(&mapping::gtt_book_request()).await?;
-        let positions = self.read(&mapping::positions_request()).await?;
-        flatten::snapshot(&orders, &gtt, &positions)?
-            .plan(policy, protected)
-            .map(Some)
+        let plan = self.snapshot().await?.plan(policy, protected)?;
+        // An exit that no longer fits its position may only have filled
+        // between the two reads: look again before it is cancelled.
+        if flatten::cancels_an_exit(&plan) {
+            return self.snapshot().await?.plan(policy, protected).map(Some);
+        }
+        Ok(Some(plan))
     }
 
     async fn net_position(

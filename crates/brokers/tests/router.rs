@@ -516,8 +516,8 @@ fn an_exit_is_cut_to_the_open_position() {
 #[test]
 fn a_protective_stop_placed_as_an_exit_can_be_moved() {
     let mock = Mock::default();
-    mock.answer("/v2/order/place", 200, &ACK());
-    mock.answer("/v2/order/modify", 200, &ACK());
+    mock.answer("/v3/order/place", 200, &ACK());
+    mock.answer("/v3/order/modify", 200, &ACK());
     mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
     let broker = adapter(&mock, false);
     let mut router = router();

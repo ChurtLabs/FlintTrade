@@ -4,7 +4,7 @@
 //! refuse. Nothing reaches a network.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
@@ -77,8 +77,21 @@ enum Fills {
     AtOnce,
     /// Only the first piece fills; the others are cancelled.
     FirstPiece,
+    /// Only the first piece fills; the others are refused.
+    FirstPieceRestRefused,
+    /// The first piece fills; the others rest until `slow` runs out.
+    Slowly,
     /// The exchange refuses it.
     Refused,
+}
+
+/// How the account answers an exit-all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sweep {
+    /// Refused whole: too many positions, or the market is closed.
+    Refused,
+    /// One position is closed and one is not.
+    Partly,
 }
 
 #[derive(Default)]
@@ -98,8 +111,26 @@ struct Account {
     exits_hidden: Cell<bool>,
     /// Reads of the positions that fail.
     failed_reads: Cell<u32>,
-    /// A cancel is refused.
-    cancels_refused: Cell<bool>,
+    /// Cancels that are refused.
+    cancels_refused: Cell<u32>,
+    /// A refused cancel is refused because the order has just filled.
+    fills_on_cancel: Cell<bool>,
+    /// Statuses the next exits are refused with, before one is placed.
+    place_refusals: RefCell<VecDeque<u16>>,
+    /// Looks at the order book that show only the first piece of an exit.
+    pieces_hidden: Cell<u32>,
+    /// Looks at the order book before the resting pieces fill.
+    slow: Cell<u32>,
+    /// The resting pieces fill just after the next look at the order book
+    /// that shows them.
+    fills_between_reads: Cell<bool>,
+    /// How the next exit-alls of the commodity segment go.
+    sweeps: RefCell<VecDeque<Sweep>>,
+    /// Rows nothing can be read from, about orders and positions that are
+    /// finished.
+    junk: Cell<bool>,
+    /// The margin-trading positions cannot be read.
+    mtf_unread: Cell<bool>,
     millis: Cell<u64>,
 }
 
@@ -186,8 +217,12 @@ impl Account {
             let (status, filled) = match fills {
                 Fills::AtOnce => ("complete", quantity),
                 Fills::FirstPiece if ids.is_empty() => ("complete", quantity),
+                Fills::FirstPieceRestRefused | Fills::Slowly if ids.is_empty() => {
+                    ("complete", quantity)
+                }
                 Fills::FirstPiece => ("cancelled", 0),
-                Fills::Refused => ("rejected", 0),
+                Fills::Slowly => ("open", 0),
+                Fills::FirstPieceRestRefused | Fills::Refused => ("rejected", 0),
             };
             self.fill(token, product, buys, filled);
             self.orders.borrow_mut().push(Order {
@@ -205,6 +240,71 @@ impl Account {
         ids
     }
 
+    /// The resting pieces of our exits fill.
+    fn fill_resting(&self) {
+        for order in self.orders.borrow_mut().iter_mut() {
+            if order.status == "open" && !order.tag.is_empty() {
+                self.fill(
+                    &order.token,
+                    &order.product,
+                    order.buys,
+                    order.quantity - order.filled,
+                );
+                order.filled = order.quantity;
+                order.status = "complete";
+            }
+        }
+    }
+
+    fn sweep(&self) -> (u16, Value) {
+        let next = self.sweeps.borrow_mut().pop_front();
+        if next == Some(Sweep::Refused) {
+            return (
+                400,
+                json!({"status": "error", "errors": [{"errorCode": "UDAPI1112"}]}),
+            );
+        }
+        let mut ids = Vec::new();
+        for ((token, product), held) in self.held.borrow_mut().iter_mut() {
+            let net = held.net();
+            if !token.starts_with("MCX_FO|") || net == 0 || (next.is_some() && !ids.is_empty()) {
+                continue;
+            }
+            let id = format!("M{}", self.orders.borrow().len());
+            self.orders.borrow_mut().push(Order {
+                id: id.clone(),
+                token: token.clone(),
+                product: product.clone(),
+                buys: net < 0,
+                quantity: net.abs(),
+                filled: net.abs(),
+                status: "complete",
+                tag: String::new(),
+            });
+            if net < 0 {
+                held.bought -= net;
+            } else {
+                held.sold += net;
+            }
+            ids.push(id);
+        }
+        let (status, failed) = if next.is_some() {
+            ("partial_success", 1)
+        } else {
+            ("success", 0)
+        };
+        let errors: Vec<Value> = (0..failed)
+            .map(|_| json!({"errorCode": "UDAPI1000"}))
+            .collect();
+        (
+            if failed == 0 { 200 } else { 207 },
+            json!({
+                "status": status, "data": {"order_ids": ids}, "errors": errors,
+                "summary": {"total": ids.len() + failed, "success": ids.len(), "error": failed},
+            }),
+        )
+    }
+
     fn answer(&self, request: &Request) -> Result<(u16, Value), TransportError> {
         let success = |data: Value| Ok((200, json!({"status": "success", "data": data})));
         let body = request
@@ -212,23 +312,48 @@ impl Account {
             .as_deref()
             .map(|body| serde_json::from_str::<Value>(body).unwrap());
         match (request.method, request.path) {
-            (Method::Get, "/v2/order/retrieve-all") => success(
-                self.orders
-                    .borrow()
-                    .iter()
-                    .filter(|order| !self.exits_hidden.get() || order.tag.is_empty())
-                    .map(|order| {
-                        json!({
-                            "order_id": order.id, "instrument_token": order.token,
-                            "trading_symbol": "SYMBOL", "product": order.product,
-                            "transaction_type": if order.buys { "BUY" } else { "SELL" },
-                            "order_type": "MARKET", "quantity": order.quantity,
-                            "filled_quantity": order.filled,
-                            "status": order.status, "tag": order.tag,
-                        })
-                    })
-                    .collect(),
-            ),
+            (Method::Get, "/v2/order/retrieve-all") => {
+                match self.slow.get() {
+                    0 => {}
+                    1 => {
+                        self.slow.set(0);
+                        self.fill_resting();
+                    }
+                    looks => self.slow.set(looks - 1),
+                }
+                let hidden = self.pieces_hidden.get();
+                let mut exits = 0;
+                let mut rows: Vec<Value> = Vec::new();
+                for order in self.orders.borrow().iter() {
+                    if !order.tag.is_empty() {
+                        exits += 1;
+                        if self.exits_hidden.get() || (hidden > 0 && exits > 1) {
+                            continue;
+                        }
+                    }
+                    rows.push(json!({
+                        "order_id": order.id, "instrument_token": order.token,
+                        "trading_symbol": "SYMBOL", "product": order.product,
+                        "transaction_type": if order.buys { "BUY" } else { "SELL" },
+                        "order_type": "MARKET", "quantity": order.quantity,
+                        "filled_quantity": order.filled,
+                        "status": order.status, "tag": order.tag,
+                    }));
+                }
+                if exits > 1 && hidden > 0 {
+                    self.pieces_hidden.set(hidden - 1);
+                }
+                if exits > 0 && self.fills_between_reads.replace(false) {
+                    self.fill_resting();
+                }
+                if self.junk.get() {
+                    rows.push(json!({
+                        "order_id": "J1", "status": "rejected", "quantity": 5,
+                        "filled_quantity": 0,
+                    }));
+                }
+                success(rows.into())
+            }
             (Method::Get, "/v3/order/gtt") => success(
                 self.gtt
                     .borrow()
@@ -236,7 +361,14 @@ impl Account {
                     .map(|id| json!({"gtt_order_id": id}))
                     .collect(),
             ),
-            (Method::Get, "/v2/portfolio/short-term-positions") => {
+            (
+                Method::Get,
+                path @ ("/v2/portfolio/short-term-positions" | "/v3/portfolio/mtf-positions"),
+            ) => {
+                let mtf = path.contains("mtf");
+                if mtf && self.mtf_unread.get() {
+                    return Ok((400, json!({"status": "error", "errors": []})));
+                }
                 let failed = self.failed_reads.get();
                 if failed > 0 {
                     self.failed_reads.set(failed - 1);
@@ -250,8 +382,10 @@ impl Account {
                 } else {
                     self.held.borrow().clone()
                 };
+                let junk = (self.junk.get() && !mtf).then(|| json!({"quantity": 0}));
                 success(
                     held.iter()
+                        .filter(|((_, product), _)| (product == "MTF") == mtf)
                         .map(|((token, product), held)| {
                             json!({
                                 "instrument_token": token, "trading_symbol": token,
@@ -261,14 +395,25 @@ impl Account {
                                 "day_sell_quantity": held.sold,
                             })
                         })
+                        .chain(junk)
                         .collect(),
                 )
             }
             (Method::Delete, "/v3/order/cancel") => {
-                if self.cancels_refused.get() {
+                let id = &request.query[0].1;
+                let refused = self.cancels_refused.get();
+                if refused > 0 {
+                    self.cancels_refused.set(refused - 1);
+                    if self.fills_on_cancel.replace(false) {
+                        *self.before.borrow_mut() = Some(self.held.borrow().clone());
+                        let mut orders = self.orders.borrow_mut();
+                        let order = orders.iter_mut().find(|order| order.id == *id).unwrap();
+                        order.filled = order.quantity;
+                        order.status = "complete";
+                        self.fill(&order.token, &order.product, order.buys, order.quantity);
+                    }
                     return Ok((400, json!({"status": "error", "errors": []})));
                 }
-                let id = &request.query[0].1;
                 for order in self.orders.borrow_mut().iter_mut() {
                     if order.id == *id {
                         order.status = "cancelled";
@@ -282,6 +427,9 @@ impl Account {
                 success(json!({"gtt_order_ids": [id]}))
             }
             (Method::Post, "/v3/order/place") => {
+                if let Some(status) = self.place_refusals.borrow_mut().pop_front() {
+                    return Ok((status, json!({"status": "error", "errors": []})));
+                }
                 let ids = self.place(&body.unwrap());
                 if self.lose_next.replace(false) {
                     return Err(TransportError::Failed);
@@ -290,19 +438,7 @@ impl Account {
             }
             (Method::Post, "/v2/order/positions/exit") => {
                 assert_eq!(request.query, [("segment", "MCX_FO".to_owned())]);
-                for ((token, _), held) in self.held.borrow_mut().iter_mut() {
-                    if token.starts_with("MCX_FO|") {
-                        *held = Held::default();
-                    }
-                }
-                Ok((
-                    200,
-                    json!({
-                        "status": "success", "data": {"order_ids": ["M1"]},
-                        "errors": null,
-                        "summary": {"total": 1, "success": 1, "error": 0},
-                    }),
-                ))
+                Ok(self.sweep())
             }
             (method, path) => panic!("{method:?} {path}"),
         }
@@ -332,11 +468,15 @@ impl InstrumentResolver for NoKeys {
 /// Presses the kill switch on the account. The clock moves only when the
 /// dispatch waits.
 fn close_everything(account: &Account) -> DispatchResult {
-    close(account, false)
+    close(account, &mut EmergencyDispatcher::default(), false)
 }
 
 /// The kill switch, after the daily loss limit when `after_loss_limit`.
-fn close(account: &Account, after_loss_limit: bool) -> DispatchResult {
+fn close(
+    account: &Account,
+    dispatcher: &mut EmergencyDispatcher,
+    after_loss_limit: bool,
+) -> DispatchResult {
     let session = UpstoxSession::new(AccessToken::new("made-up-token".to_owned()), false);
     let adapter = UpstoxAdapter::new(account, NoKeys, session);
     let secret = GateSecret::new(&[9; 32]).unwrap();
@@ -386,7 +526,6 @@ fn close(account: &Account, after_loss_limit: bool) -> DispatchResult {
         OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
         LiveBand::l1_default(),
     );
-    let mut dispatcher = EmergencyDispatcher::default();
     if after_loss_limit {
         run(dispatcher.dispatch_target(
             &mut router,
@@ -409,7 +548,7 @@ fn close(account: &Account, after_loss_limit: bool) -> DispatchResult {
             journal_ready: true,
             writes_drained: true,
         },
-        Some(&mut dispatcher),
+        Some(dispatcher),
         &mut router,
         &[(target, &adapter)],
         &mut env,
@@ -506,7 +645,7 @@ fn the_kill_switch_waits_for_an_exit_the_loss_limit_sent() {
     account.lose_next.set(true);
     account.exits_hidden.set(true);
     account.late_reads.set(10_000);
-    let result = close(&account, true);
+    let result = close(&account, &mut EmergencyDispatcher::default(), true);
     assert!(!result.complete());
     assert_eq!(account.placed(), owned(&[(NIFTY_CALL, "SELL", 150)]));
 }
@@ -552,7 +691,7 @@ fn a_cancel_that_is_refused_keeps_only_its_own_contract_open() {
         .holding(NIFTY_CALL, "D", 75)
         .holding(NIFTY_PUT, "D", 75)
         .resting("R1", NIFTY_CALL);
-    account.cancels_refused.set(true);
+    account.cancels_refused.set(u32::MAX);
     let result = close_everything(&account);
     assert!(!result.complete());
     assert_eq!(account.placed(), owned(&[(NIFTY_PUT, "SELL", 75)]));
@@ -593,4 +732,192 @@ fn more_than_ten_writes_wait_for_the_next_second() {
     assert!(result.complete(), "{:?}", result.failure_codes());
     assert_eq!(account.net(NIFTY_CALL), 0);
     assert!(account.millis.get() >= 2_000, "{}", account.millis.get());
+}
+
+fn sweeps(account: &Account) -> usize {
+    let sent = account.sent.borrow();
+    sent.iter()
+        .filter(|request| request.path == "/v2/order/positions/exit")
+        .count()
+}
+
+fn fills(account: &Account, token: &str, how: Fills) {
+    account.fills.borrow_mut().insert(token.to_owned(), how);
+}
+
+#[test]
+fn a_split_exit_waits_until_the_book_shows_every_piece() {
+    for lost in [false, true] {
+        let account = Account::default().holding(NIFTY_CALL, "D", 4_500);
+        fills(&account, NIFTY_CALL, Fills::Slowly);
+        account.pieces_hidden.set(3);
+        account.slow.set(8);
+        account.lose_next.set(lost);
+        let result = close_everything(&account);
+        assert!(result.complete(), "{:?}", result.failure_codes());
+        assert_eq!(account.placed(), owned(&[(NIFTY_CALL, "SELL", 4_500)]));
+        assert_eq!(account.net(NIFTY_CALL), 0);
+    }
+}
+
+#[test]
+fn a_position_from_an_order_that_just_filled_is_closed_too() {
+    let account = Account::default().resting("R1", NIFTY_CALL);
+    account.cancels_refused.set(1);
+    account.fills_on_cancel.set(true);
+    account.late_reads.set(6);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.placed(), owned(&[(NIFTY_CALL, "SELL", 75)]));
+    assert_eq!(account.net(NIFTY_CALL), 0);
+}
+
+#[test]
+fn an_exit_upstox_refuses_outright_is_sent_again_three_times_at_most() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.place_refusals.borrow_mut().push_back(400);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.placed().len(), 2);
+
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.place_refusals.borrow_mut().extend([400; 9]);
+    assert!(!close_everything(&account).complete());
+    assert_eq!(account.placed().len(), 3);
+    // Not all in the same second.
+    assert!(account.millis.get() >= 2_000, "{}", account.millis.get());
+}
+
+#[test]
+fn an_exit_over_upstoxs_rate_waits_and_one_with_no_clear_answer_is_never_repeated() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.place_refusals.borrow_mut().extend([429; 4]);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert!(account.millis.get() >= 4_000, "{}", account.millis.get());
+
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.place_refusals.borrow_mut().push_back(503);
+    assert!(!close_everything(&account).complete());
+    assert_eq!(account.placed().len(), 1);
+}
+
+#[test]
+fn a_cancel_refused_once_is_tried_again() {
+    let account = Account::default()
+        .holding(NIFTY_CALL, "D", 75)
+        .resting("R1", NIFTY_CALL);
+    account.cancels_refused.set(1);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+}
+
+#[test]
+fn yesterdays_unanswered_exit_does_not_hold_todays_position() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.place_refusals.borrow_mut().push_back(503);
+    let mut dispatcher = EmergencyDispatcher::default();
+    assert!(!close(&account, &mut dispatcher, false).complete());
+    assert!(!close(&account, &mut dispatcher, false).complete());
+    assert_eq!(account.placed().len(), 1);
+    account.millis.set(account.millis.get() + 86_400_000);
+    let result = close(&account, &mut dispatcher, false);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+}
+
+#[test]
+fn a_second_press_tries_a_refused_exit_again() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    fills(&account, NIFTY_CALL, Fills::Refused);
+    let mut dispatcher = EmergencyDispatcher::default();
+    assert!(!close(&account, &mut dispatcher, false).complete());
+    fills(&account, NIFTY_CALL, Fills::AtOnce);
+    let result = close(&account, &mut dispatcher, false);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+}
+
+#[test]
+fn an_exit_that_filled_in_part_does_not_count_as_refused() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 8_000);
+    fills(&account, NIFTY_CALL, Fills::FirstPieceRestRefused);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+    assert_eq!(account.placed().len(), 5);
+}
+
+#[test]
+fn a_filling_exit_is_not_cancelled() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 4_500);
+    fills(&account, NIFTY_CALL, Fills::Slowly);
+    account.fills_between_reads.set(true);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.placed(), owned(&[(NIFTY_CALL, "SELL", 4_500)]));
+    let sent = account.sent.borrow();
+    assert!(!sent.iter().any(|request| request.path.contains("cancel")));
+}
+
+#[test]
+fn commodities_are_swept_again_after_a_refusal_or_a_part() {
+    for how in [Sweep::Refused, Sweep::Partly] {
+        let account = Account::default()
+            .holding(CRUDE, "D", 1)
+            .holding("MCX_FO|10", "D", -2);
+        account.sweeps.borrow_mut().push_back(how);
+        let result = close_everything(&account);
+        assert!(result.complete(), "{how:?} {:?}", result.failure_codes());
+        assert_eq!(sweeps(&account), 2);
+    }
+    // More positions than Upstox closes at once: it is said, not hidden.
+    let account = Account::default().holding(CRUDE, "D", 1);
+    account.sweeps.borrow_mut().extend([Sweep::Refused; 9]);
+    assert!(!close_everything(&account).complete());
+    assert_eq!(sweeps(&account), 3);
+}
+
+#[test]
+fn commodities_are_not_swept_while_an_order_rests() {
+    let account = Account::default()
+        .holding(CRUDE, "D", 1)
+        .resting("R1", CRUDE);
+    account.cancels_refused.set(u32::MAX);
+    assert!(!close_everything(&account).complete());
+    assert_eq!(sweeps(&account), 0);
+}
+
+#[test]
+fn margin_trading_positions_are_closed_and_their_sales_are_not_bought_back() {
+    let account = Account::default().holding(SHARE, "MTF", 10);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.placed(), owned(&[(SHARE, "SELL", 10)]));
+
+    let account = Account::default().holding(SHARE, "MTF", -10);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert!(account.placed().is_empty());
+
+    // Unread, they may be open: the rest is closed and it is said.
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.mtf_unread.set(true);
+    assert!(!close_everything(&account).complete());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+}
+
+#[test]
+fn a_row_about_nothing_open_does_not_stop_the_close() {
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.junk.set(true);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.failed_reads.set(12);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
 }

@@ -263,6 +263,7 @@ fn check_error(case: &Value) {
         kind,
         broker_code,
         message,
+        status,
     } = broker_error(&response)
     else {
         panic!("{note}: not a broker error");
@@ -272,6 +273,7 @@ fn check_error(case: &Value) {
         kind_of(expect["error"].as_str().unwrap()),
         "{note}"
     );
+    assert_eq!(status, response.status, "{note}");
     assert_eq!(broker_code, text(expect, "broker_code"), "{note}");
     assert_eq!(message, text(expect, "message"), "{note}");
 }

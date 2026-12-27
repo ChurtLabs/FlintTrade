@@ -9,21 +9,26 @@
 //!   our own exits is cancelled, ten a plan. A contract is not closed while
 //!   an order still rests on it.
 //! - **Shorts first.** Positions sold are bought back before positions
-//!   bought are sold, so a hedge is not lost while the short stands.
+//!   bought are sold. That is the order they are sent in only: a long is
+//!   not held back while a short waits, or is refused.
 //! - **Upstox splits.** An exit asks for the whole open quantity with
 //!   `slice` on, so Upstox cuts it at the exchange's freeze quantity. Every
 //!   piece carries the exit's tag, and what the pieces have not filled is
 //!   asked for again under a new tag.
-//! - **Nothing is closed twice.** A contract waits while an exit tag already
-//!   used for it has not shown in the order book, and while the positions
-//!   have not caught up with the order book's fills for that instrument.
-//! - **Three refusals and stop.** An exit refused by the broker or the
-//!   exchange three times is left, and the account never reads quiet.
+//! - **Nothing is closed twice.** A contract waits until every piece of the
+//!   exits sent for it shows in the order book, and the positions have caught
+//!   up with the order book's fills for that instrument. The account does not
+//!   read quiet before that either.
+//! - **Three refusals and stop.** An exit refused whole by the broker or the
+//!   exchange is sent again a second later. After three in one press it is
+//!   left, and the account never reads quiet.
 //! - **Commodities.** Whether Upstox counts a commodity position in lots or
 //!   in units is not proven, so its own exit-all closes that segment, with
-//!   no quantity from us.
-//! - A delivery holding sold today shows as a sold position. It is not one,
-//!   and is never bought back.
+//!   no quantity from us. It is asked again after a refusal or when it closed
+//!   only a part. Upstox refuses it for more than ten positions and outside
+//!   market hours: they are then left, and the account never reads quiet.
+//! - A delivery or margin-trading holding sold today shows as a sold
+//!   position. It is not one, and is never bought back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,7 +45,7 @@ use rust_decimal::prelude::ToPrimitive;
 use serde_json::Value;
 
 use super::mapping::{is_gtt_order_id, item_text, rows};
-use crate::emergency::{Protections, hash_of};
+use crate::emergency::{ExitAsked, Protections, hash_of};
 use crate::error::WriteError;
 use crate::gated::is_canonical_order_id;
 use crate::number::parse_decimal;
@@ -50,6 +55,14 @@ use crate::router::names_commodity;
 const TAG_PREFIX: &str = "FTE-";
 /// Exits of one contract the broker or exchange may refuse before it is left.
 const MAX_REFUSED: usize = 3;
+/// Looks at the account (four a second) before a refused exit goes again.
+const REFUSED_LOOKS: u32 = 4;
+/// Looks before a commodity segment is swept again after a sweep that was
+/// taken: its orders cannot be compared with its positions.
+const SWEEP_LOOKS: u32 = 8;
+/// Looks for which an exit whose orders are not in the book keeps an account
+/// with nothing open from reading quiet.
+const UNSEEN_LOOKS: u32 = 40;
 
 const CANCEL: &str = "cancel_all_orders";
 const EXIT: &str = "exit_all_positions";
@@ -100,6 +113,8 @@ pub struct Snapshot {
     orders: Vec<BookOrder>,
     gtt: Vec<String>,
     positions: Vec<Position>,
+    /// Whether the margin-trading positions were read.
+    mtf_read: bool,
 }
 
 fn units(dict: &Value, key: &str) -> Result<Option<i64>, WriteError> {
@@ -165,6 +180,19 @@ fn order(row: &Value) -> Result<BookOrder, WriteError> {
     })
 }
 
+/// Whether a row that cannot be read is about an order that is over, filled
+/// nothing and is not ours.
+fn irrelevant_order(row: &Value) -> bool {
+    let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    let unfilled = row
+        .get("filled_quantity")
+        .is_none_or(|filled| filled.is_null() || filled.as_i64() == Some(0));
+    !text("status").is_empty()
+        && !standing(text("status"), 0, 0).0
+        && unfilled
+        && !text("tag").starts_with(TAG_PREFIX)
+}
+
 fn position(row: &Value) -> Result<Position, WriteError> {
     let read = from_upstox_position(row).map_err(|_| WriteError::ReadInvalid)?;
     let day = units(&read, "day_buy_quantity")?.zip(units(&read, "day_sell_quantity")?);
@@ -181,7 +209,7 @@ fn position(row: &Value) -> Result<Position, WriteError> {
 }
 
 fn is_delivery(product: &str, exchange: &str) -> bool {
-    product == "CNC"
+    matches!(product, "CNC" | "MTF")
         && matches!(
             Exchange::from_code(exchange),
             Ok(Exchange::Nse | Exchange::Bse)
@@ -196,16 +224,24 @@ impl Position {
     }
 }
 
-/// Reads the order book, GTT book and positions answers.
+/// Reads the order book, GTT book and positions answers. `mtf` is the
+/// margin-trading positions, `None` when they could not be read.
 ///
 /// # Errors
 ///
-/// [`WriteError::ReadInvalid`] when any row cannot be read: an account that
-/// cannot be read whole is not planned for.
-pub fn snapshot(orders: &Value, gtt: &Value, positions: &Value) -> Result<Snapshot, WriteError> {
+/// [`WriteError::ReadInvalid`] when a row that may matter cannot be read: an
+/// account that cannot be read whole is not planned for.
+pub fn snapshot(
+    orders: &Value,
+    gtt: &Value,
+    positions: &Value,
+    mtf: Option<&Value>,
+) -> Result<Snapshot, WriteError> {
     let orders = rows(orders)?
         .iter()
-        .map(order)
+        .map(|row| (row, order(row)))
+        .filter(|(row, read)| read.is_ok() || !irrelevant_order(row))
+        .map(|(_, read)| read)
         .collect::<Result<Vec<_>, _>>()?;
     let mut seen = BTreeSet::new();
     if !orders
@@ -224,10 +260,18 @@ pub fn snapshot(orders: &Value, gtt: &Value, positions: &Value) -> Result<Snapsh
             _ => Err(WriteError::ReadInvalid),
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut held = positions_of(positions)?;
+    let mtf = mtf.and_then(|answer| positions_of(answer).ok());
+    if let Some(mtf) = &mtf {
+        // One the day's positions show too is the same one.
+        held.retain(|row| !mtf.iter().any(|other| other.contract == row.contract));
+        held.extend(mtf.iter().cloned());
+    }
     Ok(Snapshot {
         orders,
         gtt,
-        positions: positions_of(positions)?,
+        positions: held,
+        mtf_read: mtf.is_some(),
     })
 }
 
@@ -236,7 +280,11 @@ pub fn snapshot(orders: &Value, gtt: &Value, positions: &Value) -> Result<Snapsh
 fn positions_of(answer: &Value) -> Result<Vec<Position>, WriteError> {
     let mut held: Vec<Position> = Vec::new();
     for row in rows(answer)? {
-        let row = position(row)?;
+        let row = match position(row) {
+            // Nothing is open in it, whatever it is.
+            Err(_) if row.get("quantity").and_then(Value::as_i64) == Some(0) => continue,
+            read => read?,
+        };
         let Some(first) = held.iter_mut().find(|held| held.contract == row.contract) else {
             held.push(row);
             continue;
@@ -266,9 +314,28 @@ pub fn open_units(positions: &Value, token: &str, product: &str) -> Result<i64, 
         .map_or(0, |row| row.net))
 }
 
-/// The tag of the exit-all of one commodity segment.
-fn segment_tag(segment: &str) -> String {
-    format!("{TAG_PREFIX}{segment}")
+/// The start of every tag of an exit-all of one commodity segment.
+fn segment_stem(segment: &str) -> String {
+    format!("{TAG_PREFIX}{segment}-")
+}
+
+/// The Upstox segment an instrument key names.
+fn segment_of(token: &str) -> &str {
+    token.split_once('|').map_or("", |(segment, _)| segment)
+}
+
+/// Whether an instrument key is a commodity's, whose orders and positions
+/// may not count in the same unit.
+fn commodity_token(token: &str) -> bool {
+    let segment = segment_of(token);
+    segment.starts_with("MCX") || segment.starts_with("NCDEX") || segment == "NSE_COM"
+}
+
+/// Whether `plan` cancels an exit of ours.
+pub fn cancels_an_exit(plan: &EmergencyPlan) -> bool {
+    plan.writes()
+        .iter()
+        .any(|write| write.parent_verb == EXIT && write.verb == "cancel_order")
 }
 
 fn write(parent_verb: &'static str, verb: &str, fields: &[(&str, String)]) -> EmergencyWrite {
@@ -294,11 +361,57 @@ impl Snapshot {
     fn ours(order: &BookOrder, protected: &Protections) -> bool {
         order.tag.starts_with(TAG_PREFIX)
             || protected.exit_order_ids.contains(&order.id)
-            || order
-                .contract
-                .token
-                .split_once('|')
-                .is_some_and(|(segment, _)| protected.exit_tags.contains(&segment_tag(segment)))
+            || (commodity_token(&order.contract.token) && {
+                // A sweep whose answer was lost names none of its orders.
+                let stem = segment_stem(segment_of(&order.contract.token));
+                let mut sweeps = protected.exits.iter();
+                sweeps.any(|(tag, sweep)| tag.starts_with(&stem) && sweep.unanswered())
+            })
+    }
+
+    /// Whether every order an exit asked for shows in the book, or the
+    /// broker refused it.
+    fn shown(&self, tag: &str, asked: &ExitAsked) -> bool {
+        if asked.refused {
+            return true;
+        }
+        if asked.acknowledged {
+            let mut ids = asked.order_ids.iter();
+            return ids.all(|id| self.orders.iter().any(|order| order.id == *id));
+        }
+        asked.units.is_some_and(|units| {
+            let pieces = self.orders.iter().filter(|order| order.tag == tag);
+            pieces.fold(0_i64, |sum, order| sum.saturating_add(order.quantity)) >= units
+        })
+    }
+
+    /// Whether an exit of this press was refused whole.
+    fn refused(&self, tag: &str, asked: &ExitAsked) -> bool {
+        let mut pieces = self
+            .orders
+            .iter()
+            .filter(|order| order.tag == tag || asked.order_ids.contains(&order.id))
+            .peekable();
+        asked.this_press
+            && (asked.refused
+                || (pieces.peek().is_some()
+                    && pieces.clone().any(|order| order.refused)
+                    && pieces.all(|order| !order.live && order.filled == 0)))
+    }
+
+    /// Whether the account may still change by itself: an order in the book
+    /// has fills the positions do not show, an exit is not in the book yet,
+    /// or the margin-trading positions are not known.
+    fn unsettled(&self, protected: &Protections) -> bool {
+        !self.mtf_read
+            || self.orders.iter().any(|order| {
+                let token = &order.contract.token;
+                order.filled > 0 && !commodity_token(token) && !self.caught_up(token)
+            })
+            || protected
+                .exits
+                .iter()
+                .any(|(tag, asked)| asked.looks < UNSEEN_LOOKS && !self.shown(tag, asked))
     }
 
     /// Whether the positions show every fill the order book shows for the
@@ -334,14 +447,12 @@ impl Snapshot {
             .iter()
             .filter(|order| order.contract == *contract && Self::ours(order, protected))
             .collect();
-        let asked: Vec<&String> = protected
-            .exit_tags
+        let asked: Vec<(&String, &ExitAsked)> = protected
+            .exits
             .iter()
-            .filter(|tag| tag.starts_with(&stem))
+            .filter(|(tag, _)| tag.starts_with(&stem))
             .collect();
-        let unseen = asked
-            .iter()
-            .any(|tag| !exits.iter().any(|order| order.tag == **tag));
+        let unseen = asked.iter().any(|(tag, asked)| !self.shown(tag, asked));
         let resting = self.orders.iter().any(|order| {
             order.live && order.contract.token == contract.token && !Self::ours(order, protected)
         });
@@ -363,18 +474,21 @@ impl Snapshot {
                 .filter_map(|order| cancel(EXIT, &order.id, protected))
                 .collect();
         };
-        let refused: BTreeSet<&str> = exits
+        let refused: Vec<u32> = asked
             .iter()
-            .filter(|order| order.refused)
-            .map(|order| order.tag.as_str())
+            .filter(|(tag, asked)| self.refused(tag, asked))
+            .map(|(_, asked)| asked.looks)
             .collect();
-        if need == 0 || refused.len() >= MAX_REFUSED {
+        if need == 0
+            || refused.len() >= MAX_REFUSED
+            || refused.iter().any(|looks| *looks < REFUSED_LOOKS)
+        {
             return Vec::new();
         }
         let next = exits
             .iter()
             .map(|order| order.tag.as_str())
-            .chain(asked.iter().map(|tag| tag.as_str()))
+            .chain(asked.iter().map(|(tag, _)| tag.as_str()))
             .filter_map(|tag| sequence(tag, &stem))
             .max()
             .map_or(1, |last| last.saturating_add(1));
@@ -410,7 +524,9 @@ impl Snapshot {
             .orders
             .iter()
             .any(|order| order.live && Self::ours(order, protected));
-        if policy.verbs.contains(&EXIT) && (!open.is_empty() || exits_live) {
+        if policy.verbs.contains(&EXIT)
+            && (!open.is_empty() || exits_live || self.unsettled(protected))
+        {
             pending.insert(EXIT);
         }
         if policy.verbs.contains(&CANCEL) {
@@ -461,19 +577,59 @@ impl Snapshot {
         let segments: BTreeSet<&str> = open
             .iter()
             .filter(|row| names_commodity(&row.exchange))
-            .filter_map(|row| row.contract.token.split_once('|'))
-            .map(|(segment, _)| segment)
+            .map(|row| segment_of(&row.contract.token))
+            .filter(|segment| !segment.is_empty())
             .collect();
         for segment in segments {
-            let tag = segment_tag(segment);
-            if !protected.exit_tags.contains(&tag) {
-                writes.push(write(
-                    EXIT,
-                    EXIT,
-                    &[("segment", segment.to_owned()), ("emergency_tag", tag)],
-                ));
-            }
+            writes.extend(self.sweep(segment, protected));
         }
+    }
+
+    /// The next exit-all of one commodity segment, or `None` when it has to
+    /// wait or is left.
+    fn sweep(&self, segment: &str, protected: &Protections) -> Option<EmergencyWrite> {
+        let stem = segment_stem(segment);
+        let asked: Vec<(&String, &ExitAsked)> = protected
+            .exits
+            .iter()
+            .filter(|(tag, _)| tag.starts_with(&stem))
+            .collect();
+        let moving = self
+            .orders
+            .iter()
+            .any(|order| order.live && segment_of(&order.contract.token) == segment);
+        let mut fruitless = 0;
+        for (tag, asked) in &asked {
+            let wait = if asked.refused {
+                REFUSED_LOOKS
+            } else {
+                SWEEP_LOOKS
+            };
+            if !self.shown(tag, asked) || asked.looks < wait {
+                return None;
+            }
+            let filled = self
+                .orders
+                .iter()
+                .any(|order| order.filled > 0 && asked.order_ids.contains(&order.id));
+            fruitless += usize::from(asked.this_press && !filled);
+        }
+        if moving || fruitless >= MAX_REFUSED {
+            return None;
+        }
+        let next = asked
+            .iter()
+            .filter_map(|(tag, _)| sequence(tag, &stem))
+            .max()
+            .map_or(1, |last| last.saturating_add(1));
+        Some(write(
+            EXIT,
+            EXIT,
+            &[
+                ("segment", segment.to_owned()),
+                ("emergency_tag", format!("{stem}{next}")),
+            ],
+        ))
     }
 }
 
