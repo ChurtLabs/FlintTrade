@@ -32,6 +32,9 @@
 //! - No secret file means no session is valid; the Python would make one.
 //!
 //! Nothing here logs or keeps a token: a refused one is simply `None`.
+//!
+//! [`sign`] makes the tokens this check takes, for the sign-in routes
+//! ([`crate::signin`]), and [`ensure_secret`] the secret they are signed with.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -149,6 +152,69 @@ impl SecretSource for WorkspaceSecret {
     }
 }
 
+impl<T: SecretSource + ?Sized> SecretSource for std::sync::Arc<T> {
+    fn secret(&self) -> Option<Secret> {
+        (**self).secret()
+    }
+}
+
+/// Makes `<workspace>/jwt_secret` where there is none: 64 random bytes as
+/// base64url text, as the Python makes it, readable by the user alone (on
+/// Windows the folder's own access list applies). One that is there is left
+/// as it is, unless it is empty.
+///
+/// Call it before the Python engine starts, so both sign with one secret.
+///
+/// # Errors
+///
+/// When the folder or the file cannot be made.
+pub fn ensure_secret(root: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    // The whole workspace is the user's alone, as the Python makes it.
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        folder.mode(0o700);
+    }
+    folder.create(root)?;
+    let path = root.join(SECRET_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => return Ok(()),
+        Ok(_) => std::fs::remove_file(&path)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut bytes = [0_u8; 64];
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path)?;
+    file.write_all(URL_SAFE_NO_PAD.encode(bytes).as_bytes())?;
+    file.sync_all()
+}
+
+/// A token carrying `claims`, signed with `secret`.
+#[must_use]
+pub fn sign(claims: &Map<String, Value>, secret: &Secret) -> String {
+    let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+    let payload = URL_SAFE_NO_PAD.encode(Value::Object(claims.clone()).to_string());
+    let mut token = format!("{header}.{payload}");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.bytes()).expect("HMAC takes any key length");
+    mac.update(token.as_bytes());
+    let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    token.push('.');
+    token.push_str(&signature);
+    token
+}
+
 /// Why a token was refused; for tests and counters only, never shown with
 /// the token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +324,18 @@ impl JwtVerifier {
     ///
     /// The first check that refused it.
     pub fn check(&self, token: &str) -> Result<Map<String, Value>, JwtRefusal> {
+        let claims = self.check_signed(token)?;
+        self.check_account(&claims)?;
+        Ok(claims)
+    }
+
+    /// The claims of a token this engine signed that has not run out, without
+    /// asking whether its session was ended: only for ending it again.
+    ///
+    /// # Errors
+    ///
+    /// The first check that refused it.
+    pub fn check_signed(&self, token: &str) -> Result<Map<String, Value>, JwtRefusal> {
         if token.len() > MOST_TOKEN_BYTES || !token.is_ascii() {
             return Err(JwtRefusal::Malformed);
         }
@@ -297,7 +375,6 @@ impl JwtVerifier {
             return Err(JwtRefusal::Claims);
         };
         self.check_claims(&claims)?;
-        self.check_account(&claims)?;
         Ok(claims)
     }
 
