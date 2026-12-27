@@ -267,17 +267,32 @@ pub fn engine() -> (Engine, Shared) {
 
 /// The same, with `decision` as its decision model when given.
 pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
-    build(decision, None)
+    build(decision, None, None)
 }
 
 /// The same, with the kill switch's durable latch in the workspace `root`.
 pub fn engine_in(root: &std::path::Path) -> (Engine, Shared) {
-    build(None, Some(EmergencyJournal::new(root)))
+    build(None, Some(EmergencyJournal::new(root)), None)
+}
+
+/// The same, trading the saved Practice account at `path`.
+pub fn engine_trading(path: &std::path::Path) -> (Engine, Shared) {
+    build(None, None, Some(path.to_path_buf()))
+}
+
+/// The Practice account the store's tests use, copied into `dir`.
+pub fn saved_account(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("state.sqlite");
+    let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../store/tests/fixtures/practice/state.sqlite");
+    std::fs::copy(recorded, &path).expect("copy");
+    path
 }
 
 fn build(
     decision: Option<Box<dyn DecisionModel>>,
     journal: Option<EmergencyJournal>,
+    practice: Option<std::path::PathBuf>,
 ) -> (Engine, Shared) {
     let shared = Shared(Arc::new(Mutex::new(World {
         feed_up: true,
@@ -304,6 +319,7 @@ fn build(
     services.emergency = Box::new(shared.clone());
     services.audit = Box::new(shared.clone());
     services.journal = journal;
+    services.practice = practice;
     let engine = Engine::new(services, PracticeConfig::default()).expect("engine");
     (engine, shared)
 }

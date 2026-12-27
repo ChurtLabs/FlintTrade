@@ -35,6 +35,7 @@ from flinttrade_core.index_expiry import contract_expiry_date
 from flinttrade_core.indian_charges import ChargesRefused, estimate_practice_fill
 from flinttrade_core.instrument_lots import contract_quantity_message
 from flinttrade_core.order_rules import blocking, evaluate_order, exit_admission, headline, results_payload
+from flinttrade_core.owner_file_lock import OwnerSafeFileLock
 from flinttrade_core.restored_fills import RESTORED_FROM_BACKUP
 from flinttrade_core.symbol_utils import parse_future_symbol, parse_option_symbol
 
@@ -337,6 +338,47 @@ def _square_off_cutoff(config: SandboxConfig, exchange: str) -> dt_time:
 # ---------------------------------------------------------------------------
 
 
+class _BookLock:
+    """The re-entrant lock around each change to one Practice book.
+
+    When the Rust host trades the same account it sets
+    ``FLINTTRADE_PRACTICE_SHARED``. The outermost holder then also takes the
+    file lock the host takes (``<database>.lock``), so what this process read
+    before its transaction still holds when it writes. Without the setting it
+    is a plain ``RLock``.
+    """
+
+    _WAIT_S = 10
+
+    def __init__(self, db_path: str) -> None:
+        self._inner = threading.RLock()
+        self._depth = 0
+        self._file: OwnerSafeFileLock | None = None
+        if db_path != ":memory:" and os.environ.get("FLINTTRADE_PRACTICE_SHARED") == "true":
+            self._file = OwnerSafeFileLock(
+                f"{db_path}.lock", timeout=self._WAIT_S, mode=0o600, thread_local=False
+            )
+
+    def __enter__(self) -> _BookLock:
+        self._inner.acquire()
+        try:
+            if self._depth == 0 and self._file is not None:
+                self._file.acquire()
+        except BaseException:
+            self._inner.release()
+            raise
+        self._depth += 1
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._depth -= 1
+        try:
+            if self._depth == 0 and self._file is not None:
+                self._file.release()
+        finally:
+            self._inner.release()
+
+
 class SandboxEngine:
     """Virtual paper trading engine backed by SQLite ``state.sqlite``.
 
@@ -372,7 +414,7 @@ class SandboxEngine:
             self._migrate_retired_default_account()
 
         self._conn = open_sqlite(self._db_path, durability="normal", strict_existing=strict_existing)
-        self._lock = threading.RLock()
+        self._lock = _BookLock(self._db_path)
         self._trade_result_listeners: list[Callable[[str, float], Any]] = []
         self._requested_config = _normalise_config(config or SandboxConfig(starting_capital=initial_capital))
         self._initial_capital = self._requested_config.starting_capital

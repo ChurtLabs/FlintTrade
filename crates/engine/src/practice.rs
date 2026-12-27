@@ -20,17 +20,26 @@
 //! - **Order budget** (row 100): place, modify and cancel spend from
 //!   Practice's own per-exchange budget, the same 10 a second as Live,
 //!   refused with HTTP 429 `order_rule_blocked` (row 99).
+//! - **The saved account.** With a [`PracticeStore`] bound, the book is the
+//!   account in `sandbox/state.sqlite`, the one the Python engine keeps:
+//!   every change is saved before its answer, an order is known by the id
+//!   the file gives it, and what the Python engine changed is read first. A
+//!   change that cannot be saved is not made: HTTP 503
+//!   `practice_account_unavailable`. Without one (the tests) the book lives
+//!   in memory and orders are known by their number.
 
 use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Product;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::{
-    EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, PracticeBook, PracticeStatus,
-    PriceSource, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS,
+    EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, PracticeBook,
+    PracticeStatus, PriceSource, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS,
 };
 use flinttrade_core::safety::rate::OrderRateLimiter;
+use flinttrade_store::practice::{Mark, OrderIds, PracticeRead, PracticeStore, PracticeStoreError};
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -104,11 +113,72 @@ impl Ticks {
     }
 }
 
+/// The path the Practice account's reads are under.
+pub const SANDBOX_PREFIX: &str = "/v1/sandbox/";
+
+/// The read `path` names, when it is one of the Practice account's.
+#[must_use]
+pub fn read_of(path: &str) -> Option<PracticeRead> {
+    PracticeRead::from_name(path.strip_prefix(SANDBOX_PREFIX)?)
+}
+
+/// `GET /v1/sandbox/<read>` from the account at `path`.
+#[must_use]
+pub fn read(path: Option<&std::path::Path>, what: PracticeRead, now: IstDateTime) -> Response {
+    let answer = path
+        .ok_or(PracticeStoreError::NotReady)
+        .and_then(|path| flinttrade_store::practice::read(path, what, now));
+    match answer {
+        Ok(data) => Response::new(StatusCode::OK, json!({"status": "success", "data": data})),
+        Err(_) if what == PracticeRead::Status => Response::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Practice status unavailable; no balance was inferred.",
+        ),
+        Err(_) => unavailable(),
+    }
+}
+
+/// HTTP 503 when the saved account could not be read or written.
+#[must_use]
+pub fn unavailable() -> Response {
+    Response::coded(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "practice_account_unavailable",
+        "The Practice account is not available, so nothing was changed. Try again in a moment.",
+    )
+}
+
+/// Works one change on the book: on the saved account when there is one.
+fn work<T>(
+    store: &mut Option<PracticeStore>,
+    book: &mut PracticeBook,
+    now: IstDateTime,
+    mark: Option<Mark<'_>>,
+    change: impl FnOnce(&mut PracticeBook, Option<&OrderIds>) -> T,
+) -> Result<T, PracticeStoreError> {
+    match store {
+        Some(store) => store.change(book, now, mark, |book, ids| change(book, Some(ids))),
+        None => Ok(change(book, None)),
+    }
+}
+
+/// What placing on the book came to.
+enum Outcome {
+    Placed(Placed),
+    Refused(EntryRefusal),
+    /// It was an exit when it was admitted and is not one now.
+    NoLongerExit,
+    /// It would have rested, and its prices could not be asked for.
+    Unwatched,
+}
+
 /// The Practice book, its order budget and its ticks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct PracticeDesk {
     /// The book.
     pub book: PracticeBook,
+    /// The saved account the book is kept in.
+    pub store: Option<PracticeStore>,
     /// Practice's own per-exchange order budget.
     pub rate: OrderRateLimiter,
     /// The latest tick of each contract.
@@ -161,18 +231,58 @@ fn book_refusal(refusal: &Refusal, symbol: &str) -> Response {
     Response::new(StatusCode::BAD_REQUEST, body)
 }
 
-fn order_id(body: &Body) -> Option<u64> {
+/// The order a request names: by the account's id for it, or by its number
+/// in a book kept in memory. `None` when it names none.
+fn order_id(body: &Body) -> Option<String> {
     ["order_id", "orderid"]
         .iter()
         .find_map(|key| match body.get(*key) {
-            Some(Value::String(text)) => text.trim().parse().ok(),
-            Some(Value::Number(number)) => number.as_u64(),
+            Some(Value::String(text)) => Some(text.trim().to_owned()),
+            Some(Value::Number(number)) => Some(number.to_string()),
             _ => None,
         })
+        .filter(|id| !id.is_empty())
+}
+
+/// The book's number for `id`; 0, which is no order's, when it has none.
+fn number(id: &str, ids: Option<&OrderIds>) -> u64 {
+    match ids {
+        Some(ids) => ids.number(id),
+        None => id.parse().ok(),
+    }
+    .unwrap_or_default()
 }
 
 impl PracticeDesk {
-    /// Keeps the tick and fills the resting orders it meets.
+    /// Reads what the Python engine changed in the saved account.
+    ///
+    /// # Errors
+    ///
+    /// HTTP 503 when the account cannot be read.
+    pub fn sync(&mut self, now: IstDateTime) -> Result<(), Response> {
+        self.synced(now).map_err(|_| unavailable())
+    }
+
+    fn synced(&mut self, now: IstDateTime) -> Result<(), PracticeStoreError> {
+        match &mut self.store {
+            Some(store) => store.sync(&mut self.book, now),
+            None => Ok(()),
+        }
+    }
+
+    /// The id the order is known by outside the book.
+    #[must_use]
+    pub fn public_id(&self, number: u64) -> String {
+        self.store
+            .as_ref()
+            .and_then(PracticeStore::ids)
+            .and_then(|ids| ids.id(number))
+            .map_or_else(|| number.to_string(), str::to_owned)
+    }
+
+    /// Keeps the tick and fills the resting orders it meets. A tick the
+    /// account could not be changed for is kept, and the next one tries
+    /// again.
     pub fn on_tick(
         &mut self,
         exchange: &str,
@@ -181,15 +291,85 @@ impl PracticeDesk {
         at: IstDateTime,
     ) -> Vec<u64> {
         self.ticks.record(exchange, symbol, ltp, at);
-        self.book.process_tick(exchange, symbol, ltp, at)
+        if self.store.is_none() {
+            return self.book.process_tick(exchange, symbol, ltp, at);
+        }
+        let exchange = exchange.trim().to_uppercase();
+        let symbol = symbol.trim().to_uppercase();
+        if ltp <= Decimal::ZERO || self.synced(at).is_err() {
+            return Vec::new();
+        }
+        let concerned = self
+            .book
+            .positions
+            .iter()
+            .any(|p| p.net_qty != 0 && p.symbol == symbol && p.exchange == exchange)
+            || self.book.orders.iter().any(|o| {
+                o.status == PracticeStatus::Pending && o.symbol == symbol && o.exchange == exchange
+            });
+        if !concerned {
+            return Vec::new();
+        }
+        let mark = Mark {
+            exchange: &exchange,
+            symbol: &symbol,
+            ltp,
+            at,
+        };
+        work(
+            &mut self.store,
+            &mut self.book,
+            at,
+            Some(mark),
+            |book, _| book.process_tick(&exchange, &symbol, ltp, at),
+        )
+        .unwrap_or_default()
     }
 
     /// The MIS square-off at `now`, on every open MIS position's latest
-    /// tick.
+    /// tick, or its last mark in the saved account when that is later.
     pub fn square_off(&mut self, market: &dyn Market, now: IstDateTime) -> IntradaySquareOff {
-        let marks = self.ticks.marks().clone();
-        self.book
-            .square_off_intraday(&marks, |exchange, on| market.trading_day(exchange, on), now)
+        let mut marks = self.ticks.marks().clone();
+        if self.synced(now).is_err() {
+            return IntradaySquareOff::default();
+        }
+        if let Some(saved) = self.store.as_ref().and_then(PracticeStore::marks) {
+            for (contract, mark) in saved {
+                let held = marks.entry(contract.clone()).or_insert(*mark);
+                if held.1 < mark.1 {
+                    *held = *mark;
+                }
+            }
+        }
+        let intraday = self
+            .book
+            .positions
+            .iter()
+            .any(|p| p.net_qty != 0 && p.product == Product::Mis)
+            || self
+                .book
+                .orders
+                .iter()
+                .any(|o| o.status == PracticeStatus::Pending && o.product == Product::Mis);
+        if !intraday {
+            return IntradaySquareOff::default();
+        }
+        work(&mut self.store, &mut self.book, now, None, |book, _| {
+            book.square_off_intraday(&marks, |exchange, on| market.trading_day(exchange, on), now)
+        })
+        .unwrap_or_default()
+    }
+
+    /// The contracts of the saved account to ask the feed for:
+    /// `(exchange, symbol, instrument)`.
+    pub fn to_watch(&mut self, now: IstDateTime) -> Vec<(String, String, String)> {
+        if self.synced(now).is_err() {
+            return Vec::new();
+        }
+        self.store
+            .as_mut()
+            .map(|store| store.to_watch(&self.book))
+            .unwrap_or_default()
     }
 
     /// Spends one token of Practice's budget on `exchange`.
@@ -211,11 +391,15 @@ impl PracticeDesk {
     /// Places one admitted Practice order: the market price from a fresh
     /// tick, the overtrading guard for an entry, the book, then a feed
     /// subscription for an order left resting.
-    #[allow(clippy::too_many_arguments)]
+    ///
+    /// `exit` is whether the book proves the order an exit, and `admitted`
+    /// whether the decision model let it in as an entry. An order let past
+    /// the model as an exit is not placed if the position it closed is gone.
     pub fn place(
         &mut self,
         order: &OrderBody,
         exit: bool,
+        admitted: bool,
         market: &dyn Market,
         feed: &dyn TickFeed,
         now: IstDateTime,
@@ -265,26 +449,58 @@ impl PracticeDesk {
                 }
             }
         }
-        let placed = if exit {
-            self.book.place(&request, now).map_err(EntryRefusal::Book)
-        } else {
-            self.book.place_entry(&request, now)
-        };
-        let placed = match placed {
-            Ok(placed) => placed,
-            Err(EntryRefusal::Overtrading(refusal)) => {
+        let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
+            let exit = book.is_exit(&request);
+            if !exit && !admitted {
+                return Outcome::NoLongerExit;
+            }
+            let placed = if exit {
+                book.place(&request, now).map_err(EntryRefusal::Book)
+            } else {
+                book.place_entry(&request, now)
+            };
+            match placed {
+                Ok(placed)
+                    if placed.status == PracticeStatus::Pending
+                        && !feed.subscribe(
+                            &order.exchange,
+                            &order.symbol,
+                            order.instrument.as_deref(),
+                        ) =>
+                {
+                    let _ = book.cancel(placed.order_id, now);
+                    Outcome::Unwatched
+                }
+                Ok(placed) => Outcome::Placed(placed),
+                Err(refusal) => Outcome::Refused(refusal),
+            }
+        });
+        let placed = match outcome {
+            Ok(Outcome::Placed(placed)) => placed,
+            Ok(Outcome::Refused(EntryRefusal::Overtrading(refusal))) => {
                 return overtrading_response(refusal, &order.symbol);
             }
-            Err(EntryRefusal::Book(refusal)) => return book_refusal(&refusal, &order.symbol),
+            Ok(Outcome::Refused(EntryRefusal::Book(refusal))) => {
+                return book_refusal(&refusal, &order.symbol);
+            }
+            Ok(Outcome::NoLongerExit) => {
+                return Response::coded(
+                    StatusCode::CONFLICT,
+                    "practice_position_changed",
+                    "Not placed. The position changed while the order was being placed. Check it and try again.",
+                );
+            }
+            Ok(Outcome::Unwatched) => {
+                return Response::error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Practice order was cancelled because its tick subscription failed",
+                );
+            }
+            Err(_) => return unavailable(),
         };
-        if placed.status == PracticeStatus::Pending
-            && !feed.subscribe(&order.exchange, &order.symbol, order.instrument.as_deref())
-        {
-            let _ = self.book.cancel(placed.order_id, now);
-            return Response::error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Practice order was cancelled because its tick subscription failed",
-            );
+        if let (Some(store), Some(instrument)) = (&mut self.store, &order.instrument) {
+            // Only for after a restart: the order itself is saved and watched.
+            let _ = store.watch(&self.book, &order.exchange, &order.symbol, instrument);
         }
         let exit_results: Vec<Value> = placed
             .exit_results
@@ -293,7 +509,7 @@ impl PracticeDesk {
             .collect();
         let mut body = json!({
             "status": "success",
-            "order_id": placed.order_id.to_string(),
+            "order_id": self.public_id(placed.order_id),
             "order_status": placed.status.code(),
             "price": placed.price.to_string(),
         });
@@ -316,8 +532,10 @@ impl PracticeDesk {
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
         given.or_else(|| {
-            order_id(body)
-                .and_then(|id| self.book.order(id))
+            let id = order_id(body)?;
+            let ids = self.store.as_ref().and_then(PracticeStore::ids);
+            self.book
+                .order(number(&id, ids))
                 .map(|order| order.exchange.clone())
         })
     }
@@ -327,17 +545,20 @@ impl PracticeDesk {
         let Some(id) = order_id(body) else {
             return Response::error(StatusCode::BAD_REQUEST, "order_id is required");
         };
-        let symbol = self
-            .book
-            .order(id)
-            .map(|o| o.symbol.clone())
-            .unwrap_or_default();
-        match self.book.cancel(id, now) {
+        let (symbol, done) = match work(&mut self.store, &mut self.book, now, None, |book, ids| {
+            let number = number(&id, ids);
+            let symbol = book.order(number).map(|order| order.symbol.clone());
+            (symbol.unwrap_or_default(), book.cancel(number, now))
+        }) {
+            Ok(done) => done,
+            Err(_) => return unavailable(),
+        };
+        match done {
             Ok(()) => Response::new(
                 StatusCode::OK,
                 json!({
                     "status": "success",
-                    "order_id": id.to_string(),
+                    "order_id": id,
                     "order_status": "CANCELLED",
                     "message": "Order cancelled",
                     "cancel_confirmed": true,
@@ -349,7 +570,11 @@ impl PracticeDesk {
 
     /// Cancels every resting order.
     pub fn cancel_all(&mut self, now: IstDateTime) -> Response {
-        let count = self.book.cancel_all(now);
+        let Ok(count) = work(&mut self.store, &mut self.book, now, None, |book, _| {
+            book.cancel_all(now)
+        }) else {
+            return unavailable();
+        };
         Response::new(
             StatusCode::OK,
             json!({"status": "success", "cancelled": count, "cancel_confirmed": true}),
@@ -395,15 +620,21 @@ impl PracticeDesk {
                 }
             }
         }
-        let symbol = self
-            .book
-            .order(id)
-            .map(|o| o.symbol.clone())
-            .unwrap_or_default();
-        match self.book.modify(id, &request, now) {
+        let (symbol, done) = match work(&mut self.store, &mut self.book, now, None, |book, ids| {
+            let number = number(&id, ids);
+            let symbol = book.order(number).map(|order| order.symbol.clone());
+            (
+                symbol.unwrap_or_default(),
+                book.modify(number, &request, now),
+            )
+        }) {
+            Ok(done) => done,
+            Err(_) => return unavailable(),
+        };
+        match done {
             Ok(()) => Response::new(
                 StatusCode::OK,
-                json!({"status": "success", "order_id": id.to_string(), "order_status": "PENDING"}),
+                json!({"status": "success", "order_id": id, "order_status": "PENDING"}),
             ),
             Err(refusal) => book_refusal(&refusal, &symbol),
         }
