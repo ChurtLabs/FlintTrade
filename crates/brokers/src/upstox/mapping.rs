@@ -17,6 +17,7 @@ use flinttrade_core::safety::gate::Value as GateValue;
 use rust_decimal::Decimal;
 use serde_json::Value;
 
+use crate::broker::WriteSummary;
 use crate::error::WriteError;
 use crate::gated::{PlaceFields, is_canonical_order_id};
 use crate::number::{json_number, parse_decimal, whole};
@@ -29,6 +30,14 @@ pub const PLACE_PATH: &str = "/v3/order/place";
 pub const MODIFY_PATH: &str = "/v3/order/modify";
 /// The version 3 cancel endpoint.
 pub const CANCEL_PATH: &str = "/v3/order/cancel";
+/// The version 3 cancel of a GTT order.
+pub const CANCEL_GTT_PATH: &str = "/v3/order/gtt/cancel";
+/// The resting GTT orders.
+pub const GTT_BOOK_PATH: &str = "/v3/order/gtt";
+/// The day's orders.
+pub const ORDER_BOOK_PATH: &str = "/v2/order/retrieve-all";
+/// Upstox's own exit of every position in a segment.
+pub const EXIT_POSITIONS_PATH: &str = "/v2/order/positions/exit";
 /// One order's latest state.
 pub const ORDER_DETAILS_PATH: &str = "/v2/order/details";
 /// The day's positions.
@@ -155,8 +164,9 @@ fn core(order: &PlaceFields, key: &str) -> Result<Vec<(&'static str, Field)>, Wr
 /// The request that places `order` on instrument `key` with `tag` (empty
 /// for none), as the adapter's variety dispatch builds it:
 ///
-/// - `regular`, `amo` or blank (any case): `slice` off, `is_amo` for `amo`
-///   (Upstox now works that out from the hour);
+/// - `regular`, `amo` or blank (any case): `slice` on for an exit only, so
+///   Upstox splits one over the freeze quantity; `is_amo` for `amo` (Upstox
+///   now works that out from the hour);
 /// - `iceberg`: `slice` on, so Upstox splits an order over the freeze
 ///   quantity into exchange legs;
 /// - either way the generic market-protection switch is refused, as
@@ -176,7 +186,7 @@ pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Reques
             }
             let mut fields = core(order, key)?;
             fields.push(("is_amo", Field::Bool(variety == "amo")));
-            fields.push(("slice", Field::Bool(false)));
+            fields.push(("slice", Field::Bool(order.exit_only)));
             fields
         }
         "iceberg" => {
@@ -297,17 +307,22 @@ pub fn modify_request(
     })
 }
 
-/// The request that cancels `order_id`. A GTT order is not ported.
+/// The request that cancels `order_id`, a GTT order included.
 ///
 /// # Errors
 ///
-/// [`WriteError::BadOrderId`] or [`WriteError::VarietyNotPorted`].
+/// [`WriteError::BadOrderId`].
 pub fn cancel_request(order_id: &str) -> Result<Request, WriteError> {
     if !is_canonical_order_id(order_id) {
         return Err(WriteError::BadOrderId);
     }
     if is_gtt_order_id(order_id) {
-        return Err(WriteError::VarietyNotPorted);
+        return Ok(Request {
+            method: Method::Delete,
+            path: CANCEL_GTT_PATH,
+            query: Vec::new(),
+            body: Some(body(&[("gtt_order_id", Field::Text(order_id.to_owned()))])),
+        });
     }
     Ok(Request {
         method: Method::Delete,
@@ -315,6 +330,181 @@ pub fn cancel_request(order_id: &str) -> Result<Request, WriteError> {
         query: vec![("order_id", order_id.to_owned())],
         body: None,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Emergency writes
+// ---------------------------------------------------------------------------
+
+/// What an emergency exit asks for: the instrument as Upstox's own position
+/// names it, the side, the units and the exit's tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReducingOrder {
+    /// The instrument key.
+    pub token: String,
+    /// The FlintTrade product.
+    pub product: String,
+    /// Whether it buys back a sold position.
+    pub buys: bool,
+    /// Units.
+    pub quantity: u64,
+    /// The exit's tag.
+    pub tag: String,
+}
+
+/// Reads an emergency exit from its signed payload.
+///
+/// # Errors
+///
+/// [`WriteError::PayloadInvalid`] for a field missing or not text,
+/// [`WriteError::UnknownSide`] or [`WriteError::BadQuantity`].
+pub fn reducing_order(
+    fields: &std::collections::BTreeMap<String, GateValue>,
+) -> Result<ReducingOrder, WriteError> {
+    let text = |key: &'static str| match fields.get(key) {
+        Some(GateValue::Text(text)) if !text.trim().is_empty() => Ok(text.clone()),
+        _ => Err(WriteError::PayloadInvalid(key)),
+    };
+    Ok(ReducingOrder {
+        token: text("instrument_token")?,
+        product: text("product")?,
+        buys: match text("action")?.as_str() {
+            "BUY" => true,
+            "SELL" => false,
+            _ => return Err(WriteError::UnknownSide),
+        },
+        quantity: whole(&text("quantity")?, 1).ok_or(WriteError::BadQuantity)?,
+        tag: text("emergency_tag")?,
+    })
+}
+
+/// The request that sends an emergency exit: a market order, which Upstox
+/// holds inside its automatic price protection when none is named, split by
+/// Upstox at the exchange's freeze quantity.
+///
+/// # Errors
+///
+/// [`WriteError::UnsupportedProduct`] for a product Upstox does not have.
+pub fn reducing_request(order: &ReducingOrder) -> Result<Request, WriteError> {
+    // An open margin-trading position may be closed, though FlintTrade does
+    // not open one.
+    let product = match Product::from_code(&order.product) {
+        Ok(Product::Mtf) => "MTF",
+        Ok(product) => to_upstox_product(product).map_err(|_| WriteError::UnsupportedProduct)?,
+        Err(_) => return Err(WriteError::UnsupportedProduct),
+    };
+    let side = if order.buys { Side::Buy } else { Side::Sell };
+    Ok(Request {
+        method: Method::Post,
+        path: PLACE_PATH,
+        query: Vec::new(),
+        body: Some(body(&[
+            ("instrument_token", Field::Text(order.token.clone())),
+            ("quantity", Field::Whole(order.quantity)),
+            ("product", Field::Text(product.to_owned())),
+            ("validity", Field::Text("DAY".to_owned())),
+            ("price", Field::Whole(0)),
+            ("order_type", Field::Text("MARKET".to_owned())),
+            (
+                "transaction_type",
+                Field::Text(to_upstox_side(side).to_owned()),
+            ),
+            ("disclosed_quantity", Field::Whole(0)),
+            ("trigger_price", Field::Whole(0)),
+            ("is_amo", Field::Bool(false)),
+            ("slice", Field::Bool(true)),
+            ("tag", Field::Text(order.tag.clone())),
+        ])),
+    })
+}
+
+/// The request for Upstox's own exit of every position in `segment`.
+#[must_use]
+pub fn exit_segment_request(segment: &str) -> Request {
+    Request {
+        method: Method::Post,
+        path: EXIT_POSITIONS_PATH,
+        query: vec![("segment", segment.to_owned())],
+        body: None,
+    }
+}
+
+/// What Upstox's exit-all did (`from_upstox_cancel_exit`): the ids, how
+/// many it tried and took, and each error's code.
+///
+/// # Errors
+///
+/// [`WriteError::AckInvalid`] when the answer does not add up.
+pub fn exit_summary(answer: &Value) -> Result<WriteSummary, WriteError> {
+    let status = answer.get("status").and_then(Value::as_str);
+    let ids = answer
+        .pointer("/data/order_ids")
+        .and_then(Value::as_array)
+        .ok_or(WriteError::AckInvalid)?
+        .iter()
+        .map(canonical_id)
+        .collect::<Result<Vec<_>, _>>()?;
+    let count = |key: &str| {
+        answer
+            .pointer(&format!("/summary/{key}"))
+            .and_then(Value::as_u64)
+            .ok_or(WriteError::AckInvalid)
+    };
+    let (total, success, failed) = (count("total")?, count("success")?, count("error")?);
+    let errors: Vec<String> = match answer.get("errors") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(errors)) => errors
+            .iter()
+            .map(|error| {
+                error
+                    .as_object()
+                    .and_then(|error| first_truthy(error, &["errorCode", "error_code"]))
+                    .map(py_str)
+                    .unwrap_or_default()
+            })
+            .collect(),
+        Some(_) => return Err(WriteError::AckInvalid),
+    };
+    let distinct: std::collections::BTreeSet<&String> = ids.iter().collect();
+    let adds_up = success.checked_add(failed) == Some(total)
+        && ids.len() as u64 == success
+        && distinct.len() == ids.len()
+        && errors.len() as u64 == failed
+        && match status {
+            Some("success") => failed == 0,
+            Some("partial_success") => failed > 0,
+            _ => false,
+        };
+    if !adds_up {
+        return Err(WriteError::AckInvalid);
+    }
+    Ok(WriteSummary {
+        order_ids: ids,
+        total,
+        success,
+        errors,
+    })
+}
+
+const fn read_request(path: &'static str) -> Request {
+    Request {
+        method: Method::Get,
+        path,
+        query: Vec::new(),
+        body: None,
+    }
+}
+
+/// The request for the day's orders.
+#[must_use]
+pub const fn order_book_request() -> Request {
+    read_request(ORDER_BOOK_PATH)
+}
+
+/// The request for the resting GTT orders.
+#[must_use]
+pub const fn gtt_book_request() -> Request {
+    read_request(GTT_BOOK_PATH)
 }
 
 // ---------------------------------------------------------------------------
@@ -496,7 +686,7 @@ pub fn broker_error(response: &Response) -> WriteError {
 // Reads a write needs
 // ---------------------------------------------------------------------------
 
-fn rows(answer: &Value) -> Result<&Vec<Value>, WriteError> {
+pub(super) fn rows(answer: &Value) -> Result<&Vec<Value>, WriteError> {
     let Value::Object(root) = answer else {
         return Err(WriteError::ReadInvalid);
     };
@@ -518,7 +708,7 @@ fn dict_item<'a>(dict: &'a Value, key: &str) -> Option<&'a Value> {
     })
 }
 
-fn item_text(dict: &Value, key: &str) -> String {
+pub(super) fn item_text(dict: &Value, key: &str) -> String {
     dict_item(dict, key)
         .and_then(Value::as_str)
         .unwrap_or_default()

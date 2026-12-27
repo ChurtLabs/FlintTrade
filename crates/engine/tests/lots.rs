@@ -170,6 +170,41 @@ fn the_freeze_stays_the_ceiling_under_the_lots_limit() {
 }
 
 #[test]
+fn an_exit_over_the_freeze_goes_on_for_upstox_to_split() {
+    let (engine, world) = engine();
+    world.with(|w| {
+        w.terms.insert(
+            format!("NFO:{NIFTY_CALL}"),
+            ContractTerms {
+                lot_size: 65,
+                freeze: Some(200),
+            },
+        );
+    });
+    hold(&world, "650");
+    let mut order = call_buy(650);
+    order["action"] = json!("SELL");
+    // Only an order that says it is an exit is split.
+    refused(
+        &send(&engine, &world, PLACE, &live_token(), &order),
+        "quantity_admission",
+        "Max 195 per order for NIFTY. Place smaller orders.",
+    );
+    order["exit_only"] = json!(true);
+    let exit = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(exit.code(), "live_path_locked", "{:?}", exit.body);
+    // Nothing is held on the other side, so this is no exit.
+    order["action"] = json!("BUY");
+    let entry = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(entry.code(), "quantity_admission", "{:?}", entry.body);
+    // An exit still counts in whole lots.
+    order["action"] = json!("SELL");
+    order["quantity"] = json!(640);
+    let odd = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(odd.code(), "quantity_admission", "{:?}", odd.body);
+}
+
+#[test]
 fn commodities_are_refused_and_shares_need_no_lot() {
     let (engine, world) = engine();
     let mut crude = call_buy(1);

@@ -113,6 +113,14 @@ pub struct OrderRateLimiter {
     windows: BTreeMap<(String, String), Window>,
 }
 
+/// The budgets a write on `exchange` uses.
+fn venues(exchange: Option<&str>) -> Vec<String> {
+    match order_venue(exchange) {
+        Some(venue) => vec![venue],
+        None => UNKNOWN_VENUES.iter().map(|&v| v.to_owned()).collect(),
+    }
+}
+
 impl OrderRateLimiter {
     /// A limiter with each broker's configured order rate, clamped by
     /// [`cap_order_rate`]. A broker given `None`, or not given, gets the cap.
@@ -149,13 +157,9 @@ impl OrderRateLimiter {
         exchange: Option<&str>,
         now: Decimal,
     ) -> Result<(), OrderRateExceeded> {
-        let venues: Vec<String> = match order_venue(exchange) {
-            Some(venue) => vec![venue],
-            None => UNKNOWN_VENUES.iter().map(|&v| v.to_owned()).collect(),
-        };
         let rate = self.limit(broker);
-        let mut keys = Vec::with_capacity(venues.len());
-        for venue in venues {
+        let mut keys = Vec::new();
+        for venue in venues(exchange) {
             let key = (broker.to_owned(), venue);
             let window = self.windows.entry(key.clone()).or_default();
             if !window.has_room(rate, now) {
@@ -169,6 +173,18 @@ impl OrderRateLimiter {
             }
         }
         Ok(())
+    }
+
+    /// Counts a write that has already gone out, whether or not there was
+    /// room for it.
+    pub fn record(&mut self, broker: &str, exchange: Option<&str>, now: Decimal) {
+        for venue in venues(exchange) {
+            self.windows
+                .entry((broker.to_owned(), venue))
+                .or_default()
+                .sent
+                .push_back(now);
+        }
     }
 
     /// Changes `broker`'s order rate, clamped by [`cap_order_rate`]. The

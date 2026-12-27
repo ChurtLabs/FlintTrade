@@ -48,6 +48,9 @@ pub enum WriteError {
     AckInvalid,
     /// A read's answer could not be read.
     ReadInvalid,
+    /// The position an emergency exit closes could not be read again, or is
+    /// no longer the one the exit was planned for. Nothing was sent.
+    PositionUnconfirmed,
     /// The session may only read.
     ReadOnlySession,
     /// The broker refused the request.
@@ -87,6 +90,7 @@ impl WriteError {
             Self::BadOrderId => "bad_order_id",
             Self::AckInvalid => "ack_invalid",
             Self::ReadInvalid => "read_invalid",
+            Self::PositionUnconfirmed => "position_unconfirmed",
             Self::ReadOnlySession => "read_only_session",
             Self::Broker { kind, .. } => kind.code(),
             Self::Transport(error) => error.code(),
@@ -119,6 +123,7 @@ impl WriteError {
                 | Self::VarietyNotPorted
                 | Self::MarketProtectionRefused
                 | Self::BadOrderId
+                | Self::PositionUnconfirmed
                 | Self::ReadOnlySession
                 | Self::UnsupportedVerb
         )

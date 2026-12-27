@@ -509,6 +509,7 @@ fn an_exit_is_cut_to_the_open_position() {
     let sent = mock.sent();
     assert_eq!(sent[0].path, "/v2/portfolio/short-term-positions");
     assert_eq!(body(&sent[1])["quantity"], 40);
+    assert_eq!(body(&sent[1])["slice"], true);
     assert_eq!(body(&sent[1])["transaction_type"], "SELL");
 }
 
@@ -802,6 +803,7 @@ fn a_place_payload_cannot_modify() {
 #[test]
 fn cancels() {
     let mock = Mock::default();
+    mock.answer("/v3/order/gtt/cancel", 200, &ACK());
     mock.answer("/v3/order/cancel", 200, &ACK());
     let broker = adapter(&mock, false);
     let mut router = router();
@@ -822,8 +824,8 @@ fn cancels() {
     );
 
     let (context, payload) = cancel("GTT-C1", 61, None);
-    let refused = run(router.cancel(&broker, context, payload, &call.write_call()));
-    assert_eq!(refused.map_err(|r| r.code()), Err("variety_not_ported"));
+    run(router.cancel(&broker, context, payload, &call.write_call())).unwrap();
+    assert_eq!(mock.sent()[1].path, "/v3/order/gtt/cancel");
 
     let (context, payload) = cancel("250101000000001", 62, Some(("variety", text("regular"))));
     let refused = run(router.cancel(&broker, context, payload, &call.write_call()));
@@ -832,7 +834,7 @@ fn cancels() {
     let (context, payload) = cancel("25 01", 63, None);
     let refused = run(router.cancel(&broker, context, payload, &call.write_call()));
     assert_eq!(refused.map_err(|r| r.code()), Err("bad_order_id"));
-    assert_eq!(mock.sent().len(), 1);
+    assert_eq!(mock.sent().len(), 2);
 }
 
 #[test]

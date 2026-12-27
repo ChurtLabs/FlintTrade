@@ -506,6 +506,15 @@ impl WriteRouter {
             .map_err(RouterRefusal::Rate)
     }
 
+    /// Counts the other pieces of a write the broker split: the exchange
+    /// sees each as an order.
+    fn count_pieces(&mut self, call: &WriteCall<'_>, exchange: &str, orders: usize) {
+        let exchange = (!exchange.is_empty()).then_some(exchange);
+        for _ in 1..orders {
+            self.rate.record(call.adapter_id, exchange, call.monotonic);
+        }
+    }
+
     fn remember(&mut self, call: &WriteCall<'_>, order: &PlacedOrder, ack: &PlaceAck) {
         if order.exchange.is_empty() {
             return;
@@ -585,6 +594,9 @@ impl WriteRouter {
         let intent = place_intent(call, "place_order", order.fields());
         let attempt = self.begin(intent, false, call.boundary.now)?;
         let result = broker.place(order, &tag).await;
+        if let Ok(ack) = &result {
+            self.count_pieces(call, &fields.exchange, ack.order_ids.len());
+        }
         self.finish(
             attempt.as_deref(),
             result.as_ref().map(|ack| ack.order_ids.as_slice()),
@@ -801,6 +813,9 @@ impl WriteRouter {
         };
         let attempt = self.begin(intent, emergency, call.boundary.now)?;
         let result = broker.execute(write).await;
+        if let Ok(summary) = &result {
+            self.count_pieces(call, &exchange, summary.order_ids.len());
+        }
         self.finish(
             attempt.as_deref(),
             result.as_ref().map(|summary| summary.order_ids.as_slice()),
@@ -1105,7 +1120,7 @@ fn payload_exchange(fields: &BTreeMap<String, Value>) -> String {
 }
 
 /// Whether `exchange` names a commodity exchange.
-fn names_commodity(exchange: &str) -> bool {
+pub(crate) fn names_commodity(exchange: &str) -> bool {
     Exchange::from_code(&exchange.trim().to_uppercase()).is_ok_and(is_commodity)
 }
 

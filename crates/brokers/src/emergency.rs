@@ -31,6 +31,9 @@
 //! Every failure is a bounded code; the latch is never released here.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::emergency::{
@@ -47,7 +50,16 @@ use rust_decimal::Decimal;
 use time::Date;
 
 use crate::broker::{Broker, WriteSummary};
+use crate::error::WriteError;
 use crate::router::{AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter};
+
+/// How long a dispatch waits between two reads of an account.
+const READ_WAIT: Duration = Duration::from_millis(250);
+/// How long a write waits when its second is full, and how often.
+const RATE_WAIT: Duration = Duration::from_secs(1);
+const MAX_RATE_WAITS: u32 = 5;
+/// Reads of an account that may fail one after another.
+const MAX_FAILED_READS: u32 = 5;
 
 /// What the planner must leave alone: orders and exits already asked for
 /// by an unresolved emergency write.
@@ -105,10 +117,11 @@ pub struct EmergencyEnv<'a> {
     pub secret: &'a GateSecret,
     /// The backend's incarnation once its lease is proven.
     pub backend_incarnation: Option<&'a str>,
-    /// Now.
-    pub now: IstDateTime,
-    /// Monotonic seconds, for the router's rate cap.
-    pub monotonic: Decimal,
+    /// The IST clock and monotonic seconds, for the router's rate cap. Read
+    /// for each write: a dispatch lasts seconds.
+    pub clock: &'a dyn Fn() -> (IstDateTime, Decimal),
+    /// Waits, between two reads of an account and for the rate cap.
+    pub pause: &'a dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + 'a>>,
     /// Which actors may write to which account.
     pub acls: &'a AccountAcls,
     /// Fresh random bytes for each gate id.
@@ -159,7 +172,7 @@ fn canonical_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| !c.is_whitespace() && !c.is_control())
 }
 
-fn hash_of(fields: Vec<(&str, Value)>) -> String {
+pub(crate) fn hash_of(fields: Vec<(&str, Value)>) -> String {
     Payload::new(
         fields
             .into_iter()
@@ -209,12 +222,16 @@ fn intent_scope(write: &EmergencyWrite) -> Option<String> {
             let part = |key| text(fields, key).filter(|value| !value.trim().is_empty());
             let (symbol, exchange, product) =
                 (part("symbol")?, part("exchange")?, part("product")?);
+            // A tagged exit is one exit of the position; the planner says
+            // when the next may go.
+            let tag = part("emergency_tag").unwrap_or_default();
             Some(format!(
                 "position:{}",
                 hash_of(vec![
                     ("symbol", Value::Text(symbol)),
                     ("exchange", Value::Text(exchange)),
                     ("product", Value::Text(product)),
+                    ("emergency_tag", Value::Text(tag)),
                 ])
             ))
         }
@@ -230,7 +247,7 @@ fn result_failure(write: &EmergencyWrite, summary: &WriteSummary) -> &'static st
         {
             "partial_broker_result"
         }
-        "place_reducing_order" if summary.order_ids.len() != 1 => "invalid_broker_result",
+        "place_reducing_order" if summary.order_ids.is_empty() => "invalid_broker_result",
         _ => "",
     }
 }
@@ -278,11 +295,21 @@ impl EmergencyDispatcher {
 
     fn protections(&self, selector: &str, source: &str) -> Protections {
         let mut protections = Protections::default();
-        for intent in self
-            .intents
-            .iter()
-            .filter(|i| i.selector == selector && i.source == source)
-        {
+        for intent in self.intents.iter().filter(|i| i.selector == selector) {
+            // The kill switch and the daily loss limit close the same
+            // positions, so each leaves the other's exits alone. A cancel
+            // may be asked for twice.
+            if intent.source != source {
+                if intent.parent_verb == "exit_all_positions" {
+                    protections
+                        .exit_order_ids
+                        .extend(intent.broker_order_ids.iter().cloned());
+                    if !intent.exit_tag.is_empty() {
+                        protections.exit_tags.insert(intent.exit_tag.clone());
+                    }
+                }
+                continue;
+            }
             if !intent.target_order_id.is_empty() {
                 protections.order_ids.insert(intent.target_order_id.clone());
             }
@@ -312,6 +339,7 @@ impl EmergencyDispatcher {
         write: &EmergencyWrite,
         policy: EmergencyPolicy,
         reason_hash: &str,
+        now: IstDateTime,
     ) -> Option<(Payload, SafetyContext)> {
         let mut fields = write.payload.fields().clone();
         fields.insert(
@@ -331,7 +359,7 @@ impl EmergencyDispatcher {
             secret: env.secret,
             backend_incarnation: env.backend_incarnation,
             gate_bytes: (env.gate_bytes)(),
-            now: env.now,
+            now,
         };
         let context = if write.verb == "cancel_order" {
             gate_order(&payload, request, &target.adapter_id, &options, &minting)
@@ -371,13 +399,20 @@ impl EmergencyDispatcher {
         let reason_hash = hash_of(vec![("reason", Value::Text(reason.to_owned()))]);
         let mut attempted = false;
         let mut quiet = 0;
+        let mut failed_reads = 0;
         let mut successful = 0_u32;
         let mut terminal: BTreeMap<(String, String), &'static str> = BTreeMap::new();
 
-        for _ in 0..self.readback_attempts {
+        for read in 0..self.readback_attempts {
+            if read > 0 {
+                (env.pause)(READ_WAIT).await;
+            }
             let protections = self.protections(&selector, source);
             let plan = match broker.plan_emergency_reduction(policy, &protections).await {
-                Ok(Some(plan)) => plan,
+                Ok(Some(plan)) => {
+                    failed_reads = 0;
+                    plan
+                }
                 Ok(None) => {
                     return DispatchResult::failed(
                         policy,
@@ -387,6 +422,11 @@ impl EmergencyDispatcher {
                     );
                 }
                 Err(_) => {
+                    quiet = 0;
+                    failed_reads += 1;
+                    if failed_reads < MAX_FAILED_READS {
+                        continue;
+                    }
                     return DispatchResult::failed(policy, &selector, "broker_refused", attempted);
                 }
             };
@@ -422,13 +462,6 @@ impl EmergencyDispatcher {
                     blocked.push("dispatch_uncertain");
                     continue;
                 }
-                let Some((payload, context)) =
-                    Self::mint(env, target, &request, write, policy, &reason_hash)
-                else {
-                    terminal.insert(key, "safety_refused");
-                    blocked.push("safety_refused");
-                    continue;
-                };
                 let target_order_id =
                     if write.verb.starts_with("cancel_") && write.verb != "cancel_all_orders" {
                         scope.trim_start_matches("order:").to_owned()
@@ -451,30 +484,52 @@ impl EmergencyDispatcher {
                     state: IntentState::Reserved,
                 });
                 let index = self.intents.len() - 1;
-                let call = WriteCall {
-                    latches,
-                    acls: env.acls,
-                    request: &request,
-                    adapter_id: &target.adapter_id,
-                    account_id: &target.account_id,
-                    boundary: Boundary {
-                        secret: env.secret,
-                        backend_incarnation: env.backend_incarnation,
-                        now: env.now,
-                    },
-                    monotonic: env.monotonic,
-                    today: env.now.date(),
-                    last_price: None,
+                let mut waits = 0;
+                let outcome = loop {
+                    let (now, monotonic) = (env.clock)();
+                    let Some((payload, context)) =
+                        Self::mint(env, target, &request, write, policy, &reason_hash, now)
+                    else {
+                        break None;
+                    };
+                    let call = WriteCall {
+                        latches,
+                        acls: env.acls,
+                        request: &request,
+                        adapter_id: &target.adapter_id,
+                        account_id: &target.account_id,
+                        boundary: Boundary {
+                            secret: env.secret,
+                            backend_incarnation: env.backend_incarnation,
+                            now,
+                        },
+                        monotonic,
+                        today: now.date(),
+                        last_price: None,
+                    };
+                    let outcome = if write.verb == "cancel_order" {
+                        router
+                            .emergency_cancel(broker, context, payload, &call)
+                            .await
+                            .map(|()| WriteSummary::default())
+                    } else {
+                        router
+                            .execute_gated(broker, &write.verb, context, payload, &call)
+                            .await
+                    };
+                    // The second is full: nothing was sent, so wait for room.
+                    if matches!(outcome, Err(RouterRefusal::Rate(_))) && waits < MAX_RATE_WAITS {
+                        waits += 1;
+                        (env.pause)(RATE_WAIT).await;
+                        continue;
+                    }
+                    break Some(outcome);
                 };
-                let outcome = if write.verb == "cancel_order" {
-                    router
-                        .emergency_cancel(broker, context, payload, &call)
-                        .await
-                        .map(|()| WriteSummary::default())
-                } else {
-                    router
-                        .execute_gated(broker, &write.verb, context, payload, &call)
-                        .await
+                let Some(outcome) = outcome else {
+                    self.intents.remove(index);
+                    terminal.insert(key, "safety_refused");
+                    blocked.push("safety_refused");
+                    continue;
                 };
                 match outcome {
                     Ok(summary) => {
@@ -500,7 +555,13 @@ impl EmergencyDispatcher {
                         } else {
                             self.intents.remove(index);
                         }
-                        terminal.insert(key, refusal_code(&refusal));
+                        // A position that moved is planned for again.
+                        if !matches!(
+                            refusal,
+                            RouterRefusal::Broker(WriteError::PositionUnconfirmed)
+                        ) {
+                            terminal.insert(key, refusal_code(&refusal));
+                        }
                     }
                 }
             }

@@ -198,8 +198,8 @@ macro_rules! env {
         EmergencyEnv {
             secret: &$world.secret,
             backend_incarnation: Some("backend-1"),
-            now: now(),
-            monotonic: Decimal::from(1000),
+            clock: &|| (now(), Decimal::from(1000)),
+            pause: &|_| Box::pin(std::future::ready(())),
             acls: &$world.acls,
             gate_bytes: &mut $bytes,
         }

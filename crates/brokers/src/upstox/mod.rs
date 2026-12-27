@@ -3,20 +3,24 @@
 //! Ported from the gateway's `UpstoxAdapter` (`upstox.py`) and
 //! `upstox_mapping.py`. A place resolves the instrument first (Upstox trades
 //! by `SEGMENT|TOKEN` key), then dispatches on the order's variety; see
-//! [`mapping::place_request`]. Upstox's GTT orders, multi-orders, the
-//! emergency writes and position conversion are not ported yet and are
-//! refused.
+//! [`mapping::place_request`]. The emergency writes come from one read of
+//! the account (`flatten`). Upstox's GTT orders, but for their cancel,
+//! multi-orders and position conversion are not ported yet and are refused.
 
+mod flatten;
 pub mod mapping;
 mod sdk;
 
 pub use sdk::SdkTransport;
 
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
+use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
+use flinttrade_core::safety::gate::Value as GateValue;
 
-use crate::broker::{Broker, PlaceAck};
+use crate::broker::{Broker, PlaceAck, WriteSummary};
+use crate::emergency::Protections;
 use crate::error::WriteError;
-use crate::gated::{GatedCancel, GatedModify, GatedPlace};
+use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite};
 use crate::secret::AccessToken;
 use crate::transport::{Request, Response, Transport};
 
@@ -72,6 +76,34 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
             .send(&self.session.token, request)
             .await
             .map_err(WriteError::Transport)
+    }
+
+    async fn read(&self, request: &Request) -> Result<serde_json::Value, WriteError> {
+        mapping::answer(&self.send(request).await?, WriteError::ReadInvalid)
+    }
+
+    /// One emergency exit, after a last look at the position: the account
+    /// may have been closed by hand since the plan was made.
+    async fn reduce(&self, order: &mapping::ReducingOrder) -> Result<WriteSummary, WriteError> {
+        let request = mapping::reducing_request(order)?;
+        let positions = self
+            .read(&mapping::positions_request())
+            .await
+            .map_err(|_| WriteError::PositionUnconfirmed)?;
+        let open = flatten::open_units(&positions, &order.token, &order.product)
+            .map_err(|_| WriteError::PositionUnconfirmed)?;
+        if (open < 0) != order.buys || open.unsigned_abs() < order.quantity {
+            return Err(WriteError::PositionUnconfirmed);
+        }
+        let response = self.write(&request).await?;
+        let order_ids = mapping::order_ids(&mapping::answer(&response, WriteError::AckInvalid)?)?;
+        let orders = order_ids.len() as u64;
+        Ok(WriteSummary {
+            order_ids,
+            total: orders,
+            success: orders,
+            errors: Vec::new(),
+        })
     }
 
     async fn write(&self, request: &Request) -> Result<Response, WriteError> {
@@ -151,6 +183,37 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
         } else {
             Err(mapping::broker_error(&response))
         }
+    }
+
+    async fn execute(&self, order: GatedWrite) -> Result<WriteSummary, WriteError> {
+        match order.verb() {
+            "place_reducing_order" => self.reduce(&mapping::reducing_order(order.fields())?).await,
+            "exit_all_positions" => {
+                // Only a segment is ever swept: a sweep of the whole account
+                // could close a position an exit is already closing.
+                let Some(GateValue::Text(segment)) = order.fields().get("segment") else {
+                    return Err(WriteError::UnsupportedVerb);
+                };
+                let response = self.write(&mapping::exit_segment_request(segment)).await?;
+                mapping::exit_summary(&mapping::answer(&response, WriteError::AckInvalid)?)
+            }
+            _ => Err(WriteError::UnsupportedVerb),
+        }
+    }
+
+    async fn plan_emergency_reduction(
+        &self,
+        policy: EmergencyPolicy,
+        protected: &Protections,
+    ) -> Result<Option<EmergencyPlan>, WriteError> {
+        // Orders before positions: a fill between the two reads then shows
+        // in the positions, never in the orders alone.
+        let orders = self.read(&mapping::order_book_request()).await?;
+        let gtt = self.read(&mapping::gtt_book_request()).await?;
+        let positions = self.read(&mapping::positions_request()).await?;
+        flatten::snapshot(&orders, &gtt, &positions)?
+            .plan(policy, protected)
+            .map(Some)
     }
 
     async fn net_position(
