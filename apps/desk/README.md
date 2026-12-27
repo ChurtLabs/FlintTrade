@@ -1,7 +1,7 @@
 # Desk
 
 FlintTrade's native desk, written in Rust. Every widget and every window's
-page is a screen drawn by NSH (pinned at 0.10.1). The windows themselves, the
+page is a screen drawn by NSH (pinned at 0.11.1). The windows themselves, the
 top bar, the menus and the lock screen, and by default the dock, are GPUI Kit
 1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need); see
 [The NSH shell](#the-nsh-shell). The desk is in development and unreleased:
@@ -1343,10 +1343,10 @@ reports Metal and shows no notice.
 
 ```text
 Cargo.toml          the desk's own workspace and lock, outside the root workspace
-rust-toolchain.toml Rust 1.100.1, as at the root
+rust-toolchain.toml Rust 1.101.0, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, line and bar plots no window draws any more, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.10.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.11.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 everywhere/         flinttrade-everywhere: the shell and screens as one app for every NSH platform, in its own workspace and lock, with no engine; see everywhere/README.md
 ```
@@ -1371,7 +1371,7 @@ cd apps/desk
 cargo run --release
 ```
 
-Rustup fetches Rust 1.100.1 the first time. On Linux the build also needs the
+Rustup fetches Rust 1.101.0 the first time. On Linux the build also needs the
 window-system libraries listed in `.github/workflows/desk.yml`.
 
 ### Installers
@@ -1611,7 +1611,7 @@ instrument type matching the gate's own ticket, Live building no order
 whatever is entered, the Live layout a LIMIT within the band, prices
 snapped to the 0.05 tick and lots to 1 to 500, the gate's verdict equal to
 the gate's decision, and the journal's headings), every NSH
-crate pinned at 0.10.1 in the lock, the table the desk sends holding every
+crate pinned at 0.11.1 in the lock, the table the desk sends holding every
 strike and figure of its chain, the test market's determinism for a
 seed (it is built only by the tests), the option chain's pricing, the test open interest (the same for a
 seed, its shape, its drift through the day, carried or started afresh) and

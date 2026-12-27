@@ -129,7 +129,7 @@ same two targets. Generated packages live under
 ## Source development
 
 Requires Python `>=3.14`, Node.js `>=22.23.4`, `uv`, pnpm, Git, and
-Rust 1.100.1 through rustup (`uv sync` compiles the two Rust extensions).
+Rust 1.101.0 through rustup (`uv sync` compiles the two Rust extensions).
 Those floors come from `[requirements]` in
 `flint.toml`, which is the single source of truth for them. Ubuntu releases
 before 26.04 do not ship Python 3.14 — use Ubuntu 26.04, or the one-line
@@ -184,7 +184,7 @@ to `www-data`. The git checkout and `.venv` stay root-owned so
 The backend does not start without the `flinttrade_native` Rust extension, and
 `requirements.lock` carries neither it nor `tick_engine`. The installer adds both
 only through `uv sync`, which it runs when `uv` is on `PATH`. Install `uv` and
-Rust 1.100.1 where `sudo` can find them before you run it.
+Rust 1.101.0 where `sudo` can find them before you run it.
 
 ```bash
 sudo bash infra/scripts/setup-production.sh

@@ -102,7 +102,7 @@ On Windows, run the checkout copy with
 
 Use this when you are developing FlintTrade itself. It expects you to supply
 the toolchain yourself: git, Python 3.14+, Node 22.23.4+, `uv`, `pnpm` and
-Rust 1.100.1 through `rustup`, because `uv sync` compiles the two Rust
+Rust 1.101.0 through `rustup`, because `uv sync` compiles the two Rust
 extensions.
 
 ```bash
@@ -192,7 +192,7 @@ distribution-signing and notarisation secrets.
 
 When you are changing terminal code, run the Vite dev server alongside the
 backend instead of the built UI. It requires Python 3.14+, Node.js 22.23.4+, Git,
-and Rust 1.100.1, because `uv sync` compiles the two Rust extensions.
+and Rust 1.101.0, because `uv sync` compiles the two Rust extensions.
 
 ```bash
 python scripts/ft.py setup
