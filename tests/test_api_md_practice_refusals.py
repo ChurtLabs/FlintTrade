@@ -1,7 +1,7 @@
 """Docs parity: API.md section 6.1 quotes the Practice no-live-price refusals from core.
 
 Both sentences live in the ``messages`` block of
-``flinttrade_core/data/order_rules.json``. The order route returns them verbatim
+``crates/core/data/orders/order_rules.json``. The order route returns them verbatim
 with HTTP 400, so the API reference must quote the same text:
 
   * ``practice_price_unavailable``: a Practice market order with no live price;
@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 API_DOC = ROOT / "docs" / "API.md"
-ORDER_RULES = ROOT / "packages" / "core" / "core" / "src" / "flinttrade_core" / "data" / "order_rules.json"
+ORDER_RULES = ROOT / "crates" / "core" / "data" / "orders" / "order_rules.json"
 
 _SECTION_START = re.compile(r"^### 6\.1\b", re.MULTILINE)
 _NEXT_HEADING = re.compile(r"^#{2,3} ", re.MULTILINE)

@@ -109,7 +109,7 @@ four groups:
 
 Settings that are new in the desk and have no React match: **Window** (keep the
 desk running in the tray when the window is closed, or ask to quit), the desk
-order gate's limits (1 to 500 lots in one order, the MTM breaker at a ₹25,000
+order gate's limits (1 to 5 lots in one order, the MTM breaker at a ₹25,000
 day loss) shown read only under Risk and safety, the desk's own files under
 Data, and the graphics adapter under System.
 

@@ -637,8 +637,8 @@ pub mod desk {
     /// Refused: no mode is in effect.
     pub const REFUSED_NO_MODE: &str = "No mode is in effect, so nothing was sent. Practice \
         needs the engine and a connected broker. Live stays locked.";
-    /// Refused: the lots are outside 1 to 500.
-    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500.";
+    /// Refused: the lots are outside 1 to 5.
+    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 5.";
     /// A toast's heading for an order that was refused.
     pub const ORDER_NOT_PLACED: &str = "Order not placed";
 
@@ -3414,8 +3414,8 @@ pub mod practice {
     // Orders in Practice.
     /// A toast's heading for a Practice order that was refused.
     pub const ORDER_NOT_PLACED: &str = "Practice order not placed";
-    /// Refused: the lots are outside 1 to 500.
-    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 500. Nothing was sent.";
+    /// Refused: the lots are outside 1 to 5.
+    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 5. Nothing was sent.";
     /// Refused: the engine has not named this instrument's contract or lot.
     pub const REFUSED_NO_CONTRACT: &str = "The engine has not named a listed contract and lot \
         for this instrument. Nothing was sent.";
@@ -3617,7 +3617,7 @@ pub mod ticket {
     /// The limit is zero or less.
     pub const PRICE_NOT_POSITIVE: &str = "The limit must be above zero.";
     /// The lots do not read as a whole number.
-    pub const LOTS_NOT_READ: &str = "Lots must be a whole number from 1 to 500.";
+    pub const LOTS_NOT_READ: &str = "Lots must be a whole number from 1 to 5.";
     /// A count of lots: `1 lot`, `2 lots`.
     #[must_use]
     pub fn lots(count: &str, one: bool) -> String {
@@ -3638,7 +3638,7 @@ pub mod ticket {
         format!("Goes as {price}, on the 0.05 tick.")
     }
     /// Lots held to the most one order may carry.
-    pub const LOTS_HELD_HIGH: &str = "Held to 500 lots, the most one order may carry.";
+    pub const LOTS_HELD_HIGH: &str = "Held to 5 lots, the most one order may carry.";
     /// Lots held to the fewest one order may carry.
     pub const LOTS_HELD_LOW: &str = "Held to 1 lot, the fewest one order may carry.";
     /// The gate's line's label.
@@ -6262,7 +6262,7 @@ mod tests {
         }
         // The lot bounds are the ones the desk enforces, and the refusal
         // never reads as if Practice or Live could be opened here.
-        assert!(desk::REFUSED_LOTS.contains("1 to 500"));
+        assert!(desk::REFUSED_LOTS.contains("1 to 5"));
         assert!(desk::REFUSED_NO_MODE.contains("Live stays locked"));
         assert!(desk::REFUSED_NO_MODE.contains("broker"));
         assert!(desk::COMING_IN_PHASE_7.contains("Phase 7"));

@@ -20,7 +20,6 @@ from flinttrade_core.indian_charges import (
     option_exercise_stt,
     round_trip,
     statutory_mirror_defaults,
-    table_path,
 )
 from flinttrade_core.instrument_lots import lot_size_from_master
 
@@ -389,7 +388,7 @@ def test_scalping_skill_matches_the_shared_table() -> None:
 @pytest.mark.unit
 def test_charge_rates_are_not_defined_outside_the_shared_table() -> None:
     """Fail when a drifted copy of a statutory rate is reintroduced."""
-    table = table_path().resolve()
+    table = (_ROOT / "crates/core/data/orders/indian_charges.json").resolve()
     offenders: list[str] = []
     for path in _ROOT.rglob("*"):
         if not path.is_file() or path.suffix not in _SCAN_SUFFIXES:

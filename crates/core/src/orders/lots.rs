@@ -1,4 +1,8 @@
-//! The built-in lot-size table.
+//! FlintTrade's own limit on an order's size, and the built-in lot-size table.
+//!
+//! [`LotLimits`] is the one size limit FlintTrade sets itself: whole lots per
+//! order, for the user and for AI. The exchange's freeze still applies above
+//! it, so no setting lets an order past the freeze.
 //!
 //! The broker's instrument master is the source of a contract's lot size.
 //! This table, `crates/core/data/orders/lot_sizes.json`, holds the
@@ -13,6 +17,55 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use super::OrderError;
+
+/// Who an order comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trader {
+    /// The user, from a screen.
+    User,
+    /// AI, or any other automation.
+    Ai,
+}
+
+impl Trader {
+    /// A stable code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::User => "operator",
+            Self::Ai => "automation",
+        }
+    }
+}
+
+/// The most lots one derivative order may carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LotLimits {
+    /// The user's own orders.
+    pub user: u32,
+    /// Orders from AI or other automation.
+    pub ai: u32,
+}
+
+impl LotLimits {
+    /// The limits FlintTrade starts with.
+    pub const START: Self = Self { user: 5, ai: 1 };
+
+    /// The limit for `trader`.
+    #[must_use]
+    pub const fn of(self, trader: Trader) -> u32 {
+        match trader {
+            Trader::User => self.user,
+            Trader::Ai => self.ai,
+        }
+    }
+}
+
+impl Default for LotLimits {
+    fn default() -> Self {
+        Self::START
+    }
+}
 
 const TABLE_NAME: &str = "lot_sizes.json";
 const TABLE_JSON: &str = include_str!("../../data/orders/lot_sizes.json");

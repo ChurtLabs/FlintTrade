@@ -71,11 +71,11 @@ export default defineConfig({
       "@flinttrade/design-system": path.resolve(import.meta.dirname, "../../core/design-system/src/index.ts"),
       "@flinttrade/indian-charges": path.resolve(
         import.meta.dirname,
-        "../../core/core/src/flinttrade_core/data/indian_charges.json",
+        "../../../crates/core/data/orders/indian_charges.json",
       ),
       "@flinttrade/order-rules": path.resolve(
         import.meta.dirname,
-        "../../core/core/src/flinttrade_core/data/order_rules.json",
+        "../../../crates/core/data/orders/order_rules.json",
       ),
       "@flinttrade/terminal-copy": path.resolve(
         import.meta.dirname,

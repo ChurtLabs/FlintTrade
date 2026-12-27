@@ -34,8 +34,8 @@ use crate::codes::{Exchange, OrderType, Side};
 use crate::instrument::{InstrumentKind as ListedKind, PriceSign};
 
 const TABLE_NAME: &str = "order_rules.json";
-const TABLE_JSON: &str =
-    include_str!("../../../../packages/core/core/src/flinttrade_core/data/order_rules.json");
+/// The whole table as text: its rows and its `messages`.
+pub const TABLE_JSON: &str = include_str!("../../data/orders/order_rules.json");
 
 crate::codes::codes! {
     /// How serious a rule result is.

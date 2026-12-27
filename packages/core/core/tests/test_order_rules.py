@@ -54,7 +54,7 @@ CHECKS = NOT_PER_ORDER_CHECKS | {
     "circuit_band",
     "market_band",
 }
-_RAW_ROWS: list[dict] = json.loads(rules.table_path().read_text(encoding="utf-8"))["rules"]
+_RAW_ROWS: list[dict] = json.loads(native.order_rules_table())["rules"]
 
 
 def _raw(rule_id: str) -> dict:
@@ -106,7 +106,7 @@ def test_every_placeholder_can_be_filled() -> None:
 
 
 def test_raw_rows_carry_no_reference_or_verification_fields() -> None:
-    payload = json.loads(rules.table_path().read_text(encoding="utf-8"))
+    payload = json.loads(native.order_rules_table())
     allowed = {
         "id",
         "authority",

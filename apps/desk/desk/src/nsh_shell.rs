@@ -1095,7 +1095,7 @@ mod tests {
         chart_state["instrument"] = json!(put);
         let scalper_state = with_link(
             json!({
-                "lots": { "call": 7, "put": 3 },
+                "lots": { "call": 4, "put": 3 },
                 "charts": { "call": chart_saved, "spot": { "bar_w": 20.0 }, "put": Value::Null },
             }),
             LinkColour::Unlinked,
@@ -1163,7 +1163,7 @@ mod tests {
             saved_link(Some(&panels[0]), LinkColour::Green),
             LinkColour::Blue
         );
-        assert_eq!(scalper::saved_lots(Some(&panels[1]), "call"), 7);
+        assert_eq!(scalper::saved_lots(Some(&panels[1]), "call"), 4);
         assert_eq!(scalper::saved_lots(Some(&panels[1]), "put"), 3);
         let spot = panels[1]["charts"]["spot"].clone();
         assert_eq!(ChartState::new(Some(&spot)).bar_w(), 20.0);

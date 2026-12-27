@@ -9,7 +9,10 @@
 //!   (`indian_charges.json`), in rupees as [`Decimal`](crate::Decimal).
 //! - [`freeze`]: quantity freeze limits, the largest placeable quantity and
 //!   whole-lot freeze chunks.
-//! - [`lots`]: the built-in lot-size table.
+//! - [`lots`]: FlintTrade's own limit in lots, and the built-in lot-size
+//!   table.
+//! - [`listing`]: each contract's lot size and freeze from the broker's daily
+//!   file.
 //! - [`expiry`]: expiry weekdays and contract expiry dates.
 //! - [`tick`]: rounding a price to a tick.
 //! - [`status`]: the typed order status and the broker spellings that map to it.
@@ -18,11 +21,12 @@
 //! # Tables
 //!
 //! The tables are JSON, embedded at build time with `include_str!` and parsed
-//! once on first use; nothing is read from disk at runtime. `order_rules.json`
-//! and `indian_charges.json` stay where the Python backend and the React
-//! terminal read them (`packages/core/core/src/flinttrade_core/data/`), so
-//! there is one copy of each. The freeze, lot and expiry tables are new files
-//! under `crates/core/data/orders/`, equal to today's Python dictionaries.
+//! once on first use; nothing is read from disk at runtime. They all live in
+//! `crates/core/data/orders/`, so nothing here depends on the Python folders.
+//! The Python backend reads `order_rules.json` and `indian_charges.json` from
+//! its Rust extension and the React terminal reads the files, so there is one
+//! copy of each. The freeze, lot and expiry tables equal today's Python
+//! dictionaries.
 //!
 //! # Failing closed
 //!
@@ -34,6 +38,7 @@
 pub mod charges;
 pub mod expiry;
 pub mod freeze;
+pub mod listing;
 pub mod lots;
 pub mod rules;
 pub mod status;

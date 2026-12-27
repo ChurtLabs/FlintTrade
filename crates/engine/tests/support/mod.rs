@@ -4,16 +4,19 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
+use flinttrade_engine::contracts::ContractListings;
 use flinttrade_engine::http::{InProcess, Request, Response};
 use flinttrade_engine::kill::{
     AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
@@ -52,6 +55,8 @@ pub struct World {
     pub open_order: Option<OpenOrder>,
     pub margin_per_unit: Decimal,
     pub inputs_unavailable: bool,
+    /// The Live last price; ₹2,500 when not set.
+    pub ltp: Option<Decimal>,
     pub feed_up: bool,
     pub subscribed: Vec<String>,
     pub session_open: bool,
@@ -66,6 +71,10 @@ pub struct World {
     pub pressed_again: bool,
     pub audits: Vec<AuditEntry>,
     pub audit_down: bool,
+    /// The broker's contract file, by `EXCHANGE:SYMBOL`.
+    pub terms: BTreeMap<String, ContractTerms>,
+    /// Every resting Live order; `None` when they cannot be read.
+    pub open_orders: Option<Vec<OpenOrder>>,
 }
 
 #[derive(Clone)]
@@ -119,7 +128,7 @@ impl LiveAccounts for Shared {
         self.with(|w| {
             w.live_reads += 1;
             (!w.inputs_unavailable).then(|| LiveInputs {
-                ltp: Some(d("2500")),
+                ltp: Some(w.ltp.unwrap_or_else(|| d("2500"))),
                 positions: w.positions.clone(),
                 used_margin: Decimal::ZERO,
                 total_balance: d("1000000"),
@@ -137,6 +146,10 @@ impl LiveAccounts for Shared {
 
     fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
         self.with(|w| w.open_order.clone())
+    }
+
+    fn open_orders(&self, _selector: &str) -> Option<Vec<OpenOrder>> {
+        self.with(|w| w.open_orders.clone())
     }
 
     fn required_margin(&self, _selector: &str, order: &OrderBody) -> Option<Decimal> {
@@ -158,6 +171,24 @@ impl Market for Shared {
     fn trading_day(&self, _exchange: &str, _on: Date) -> Option<bool> {
         Some(true)
     }
+}
+
+impl ContractListings for Shared {
+    fn terms(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<ContractTerms> {
+        self.with(|w| w.terms.get(&format!("{exchange}:{symbol}")).copied())
+    }
+}
+
+/// The option the tests trade: 65 units a lot, 1,800 frozen.
+pub const NIFTY_CALL: &str = "NIFTY29DEC2624500CE";
+
+/// A limit buy of [`NIFTY_CALL`] at ₹118.
+pub fn call_buy(quantity: i64) -> Value {
+    json!({
+        "symbol": NIFTY_CALL, "exchange": "NFO", "action": "BUY", "quantity": quantity,
+        "product": "MIS", "order_type": "LIMIT", "price": "118", "broker": "upstox",
+        "account_id": "A1"
+    })
 }
 
 impl TickFeed for Shared {
@@ -252,6 +283,14 @@ fn build(
         feed_up: true,
         session_open: true,
         margin_per_unit: Decimal::ONE,
+        open_orders: Some(Vec::new()),
+        terms: BTreeMap::from([(
+            format!("NFO:{NIFTY_CALL}"),
+            ContractTerms {
+                lot_size: 65,
+                freeze: Some(1_800),
+            },
+        )]),
         ..World::default()
     })));
     let mut services = Services::new(Box::new(shared.clone()));
@@ -260,6 +299,7 @@ fn build(
     services.live = Box::new(shared.clone());
     services.market = Box::new(shared.clone());
     services.feed = Box::new(shared.clone());
+    services.contracts = Box::new(shared.clone());
     services.mode_switch = Box::new(shared.clone());
     services.emergency = Box::new(shared.clone());
     services.audit = Box::new(shared.clone());
@@ -352,6 +392,7 @@ pub fn position(symbol: &str, quantity: &str) -> LivePosition {
 
 pub fn resting(quantity: i64, price: &str) -> OpenOrder {
     OpenOrder {
+        order_id: "77".to_owned(),
         symbol: "RELIANCE".to_owned(),
         exchange: "NSE".to_owned(),
         side: Side::Buy,

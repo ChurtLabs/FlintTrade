@@ -47,6 +47,7 @@ async fn desk(sign_in: bool) -> Desk {
         workspace: dir.path().to_path_buf(),
         flask,
         prices,
+        contract_files: format!("http://{flask}/files"),
     };
     let mut host = Host::new(None, flask);
     if sign_in {

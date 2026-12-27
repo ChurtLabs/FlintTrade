@@ -310,16 +310,16 @@ fn lots_are_typed_and_stepped_and_the_hosts_snapping_shown() {
         steps,
         [&Action::StepLots { by: 1 }, &Action::StepLots { by: -1 }]
     );
-    // The host holds them to 500 and says so; the field keeps the text.
+    // The host holds them to 5 and says so; the field keeps the text.
     let held = TicketForm {
         lots: "900".into(),
-        units: "500 lots · 32,500 units".into(),
-        lots_note: Some("Held to 500 lots, the most one order may carry.".into()),
+        units: "5 lots · 325 units".into(),
+        lots_note: Some("Held to 5 lots, the most one order may carry.".into()),
         ..practice_call()
     };
     s.send(&held);
-    s.shows("500 lots · 32,500 units");
-    s.shows("Held to 500 lots, the most one order may carry.");
+    s.shows("5 lots · 325 units");
+    s.shows("Held to 5 lots, the most one order may carry.");
     assert_eq!(
         s.app.screen().input_text("id:ticket-lots").expect("lots"),
         Some("900")

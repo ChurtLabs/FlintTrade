@@ -583,7 +583,7 @@ mod tests {
     fn desk_limits_read_as_the_gate_enforces_them() {
         let rows = desk_limits();
         assert_eq!(rows[0].label, w::LOTS_PER_ORDER);
-        assert_eq!(rows[0].value, "1 to 500");
+        assert_eq!(rows[0].value, "1 to 5");
         assert_eq!(rows[1].label, w::BREAKER_LOSS);
         assert_eq!(rows[1].value, "₹25,000");
     }

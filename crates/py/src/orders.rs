@@ -283,6 +283,12 @@ fn order_rules_broker(broker: &str) -> String {
     rules::rules_broker(broker)
 }
 
+/// The whole order-rules table as JSON text, `messages` included.
+#[pyfunction]
+fn order_rules_table() -> &'static str {
+    rules::TABLE_JSON
+}
+
 /// The ids of every row in the order-rules table, in table order.
 #[pyfunction]
 fn order_rule_ids() -> PyResult<Vec<&'static str>> {
@@ -652,6 +658,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(order_instrument_kind, module)?)?;
     module.add_function(wrap_pyfunction!(order_normalise_type, module)?)?;
     module.add_function(wrap_pyfunction!(order_exit_open_quantity, module)?)?;
+    module.add_function(wrap_pyfunction!(order_rules_table, module)?)?;
     module.add_function(wrap_pyfunction!(order_rule_ids, module)?)?;
     module.add_function(wrap_pyfunction!(order_rule, module)?)?;
     module.add_function(wrap_pyfunction!(order_rule_rows, module)?)?;

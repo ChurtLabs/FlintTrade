@@ -19,7 +19,7 @@ sandbox, and backtests.
   a stop-loss or target.
 
 The table below is generated from
-`packages/core/core/src/flinttrade_core/data/order_rules.json`. Regenerate it
+`crates/core/data/orders/order_rules.json`. Regenerate it
 after editing that file:
 
 ```bash
