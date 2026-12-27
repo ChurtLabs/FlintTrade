@@ -26,8 +26,8 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 
 | Status | Rules |
 |---|---|
-| matches | 66 |
-| deliberate difference | 22 |
+| matches | 64 |
+| deliberate difference | 24 |
 | missing | 14 |
 | **Total** | **102** |
 
@@ -36,7 +36,8 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 
 - **One order size limit, in lots.** On the engine's order routes an F&O
   order that adds risk is held to 5 lots from the user and 1 lot from AI (an
-  API-key or in-process caller counts as AI), and never above the exchange's
+  API-key or in-process caller counts as AI, and so does the web terminal
+  while it has an API key set), and never above the exchange's
   freeze quantity. It is refused with 400 `order_lots_limit`. This replaces
   the unit caps of L1 for those contracts and the decision model's 100 units;
   shares keep L1's 50,000. An exit the open position proves is not held to it.
@@ -84,7 +85,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   the host's own price feed, no older than 120 seconds; the kill switch
   hands its emergency writes to the Python engine and is audited. The
   decision model is asked through Unsloth Studio (row 36); until one is
-  connected, a new Practice entry is refused.
+  connected, a new AI entry is refused.
 - **The mode change in Rust, behind its own switch.** With
   `FLINTTRADE_RUST_SIGN_IN` on (off by default), the host makes the session
   itself (`engine::signin`): Live needs a screen, the PIN and a confirmed
@@ -113,9 +114,9 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | `engine::orders` (added): place, routed place, a bracket and exit-all each run admission (order rules, quantity, account reads, the decision model, the five layers and the overtrading guard; exit-all its confirmation, Layer 5 and a readable position book) and then stop at the Live lock (`live_path_locked`): the crate has no broker write. Stricter: the decision model is asked on every Live place, an exit included. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `a_live_entry_runs_the_overtrading_guard_after_the_five_layers`, `a_live_order_the_layers_refuse_is_403_with_its_layer` (`engine/tests/admission.rs`) | deliberate difference (`engine-routes-stricter`) |
+| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | `engine::orders` (added): place, routed place, a bracket and exit-all each run admission (order rules, quantity, account reads, the decision model, the five layers and the overtrading guard; exit-all its confirmation, Layer 5 and a readable position book) and then stop at the Live lock (`live_path_locked`): the crate has no broker write. An exit the open position proves skips the decision model. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `a_live_entry_runs_the_overtrading_guard_after_the_five_layers`, `a_live_order_the_layers_refuse_is_403_with_its_layer` (`engine/tests/admission.rs`) | deliberate difference (`engine-routes-stricter`) |
 | 9 | The mode guard runs first; an `X-FlintTrade-Mode` header that disagrees with the claim is 403. | `engine::session::header_mismatch` (added), checked before the claim on every order route, and also on the routed writes, exit-all, the kill switch and the bracket guard. | `a_mode_header_that_disagrees_with_the_signed_claim_is_403` (`engine/tests/modes.rs`) | matches |
-| 10 | The decision model admits or refuses before SafetySystem (Live) or the sandbox (Practice). | `engine::live::decision_refusal` (added) runs before `safety_refusal` on Live and before the Practice book; the model itself is a trait (`DecisionModel`) whose default is down. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `the_decision_model_admits_practice_entries_and_exits_skip_it` (`engine/tests`) | matches |
+| 10 | The decision model admits or refuses before SafetySystem (Live) or the sandbox (Practice). | `engine::live::decision_check` (added) runs before `safety_refusal` on Live and before the Practice book; the model itself is a trait (`DecisionModel`) whose default is down. Differs: it stops AI orders only. The user's own order goes on with a warning, and one with no note is not asked about. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `the_decision_model_admits_ai_practice_entries_and_exits_skip_it`, `the_model_only_warns_on_the_users_own_order`, `a_model_that_is_down_never_stops_the_users_order`, `a_live_exit_skips_the_model` (`engine/tests`) | deliberate difference (`decision-model-warns-user`) |
 | 11 | An allowed Live place runs `check_order` L5, L4, L1, L2, L3, then the overtrading guard for a new entry that is not a strict reduction. | `core::safety::check_order`, `core::safety::check_entry` (added) | `check_order_vectors` (`safety_vectors.rs`), `layers_run_l5_l4_l1_l2_l3_and_stop_at_the_first_refusal`, `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
 | 12 | `gate_order` mints the `SafetyContext` bound to the order and the principal; it runs no layer and is the only mint. | `core::safety::gate::gate_order`, `admit_order`; `SafetyContext` has private fields and no constructor. | `mint_vectors`, `admit_vectors` (`safety_gate_vectors.rs`) | matches |
 | 13 | The router refuses a read-only broker session. | `brokers::router::WriteRouter` (`admit`) | `a_read_only_session_is_refused_before_the_gate` | matches |
@@ -145,8 +146,8 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 35 | A typed verdict (`allow`, `reason`, `limits`); a denial or a clamp stops before SafetySystem and the sandbox; the model cannot raise a quantity or overturn a rule. | `engine::live::Verdict`, `decision_refusal` (added): a denial is 403 `decision_model_denied`, a clamp 409 `decision_model_clamp` naming the quantity, and neither places; an allowed order is placed at the quantity asked for, never the model's, and still runs every layer after it. | `the_decision_model_admits_practice_entries_and_exits_skip_it`, `the_decision_model_cannot_raise_a_quantity` (`engine/tests/practice.rs`) | matches |
-| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live entry is refused as not qualified. Differs: the model sets no quantity limit, so an uncertain answer or an empty note lets a Practice order through whole and still denies Live. | `a_model_that_is_down_refuses_every_new_order_unasked`, `an_uncertain_answer_or_an_empty_note_lets_practice_through_whole`, `the_model_sets_no_quantity_limit`, `live_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | deliberate difference (`decision-model-no-quantity`) |
+| 35 | A typed verdict (`allow`, `reason`, `limits`); a denial or a clamp stops before SafetySystem and the sandbox; the model cannot raise a quantity or overturn a rule. | `engine::live::Verdict`, `decision_check` (added), for an AI order: a denial is 403 `decision_model_denied`, a clamp 409 `decision_model_clamp` naming the quantity, and neither places; an allowed order is placed at the quantity asked for, never the model's, and still runs every layer after it. | `the_decision_model_admits_ai_practice_entries_and_exits_skip_it`, `the_decision_model_cannot_raise_a_quantity` (`engine/tests/practice.rs`) | deliberate difference (`decision-model-warns-user`) |
+| 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live AI entry is refused as not qualified. Differs: the model sets no quantity limit, so an uncertain answer or an empty note lets a Practice order through whole and still denies Live. | `a_model_that_is_down_refuses_every_ai_order_unasked`, `an_uncertain_answer_or_an_empty_note_lets_practice_through_whole`, `the_model_sets_no_quantity_limit`, `live_ai_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_ai_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | deliberate difference (`decision-model-no-quantity`) |
 | 37 | The model's weights and manifest are hashed against the pins before launch, and rechecked on Ready and each watch tick. | None. | none | missing |
 | 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | None (in review in #648). | none | missing |
 | 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | None (in review in #648). | none | missing |

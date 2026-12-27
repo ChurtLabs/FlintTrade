@@ -9,7 +9,8 @@
 //! - [`quantity_refusal`]: whole lots and the freeze cap, from the broker's
 //!   contract file and never from the order (HTTP 400 `quantity_admission`),
 //!   then FlintTrade's own limit in lots (HTTP 400 `order_lots_limit`).
-//! - [`decision_refusal`]: the decision model's verdict; a denial (HTTP 403
+//! - [`decision_check`]: the decision model's verdict, a warning on the
+//!   user's own order; a denial (HTTP 403
 //!   `decision_model_denied`) or a clamp (HTTP 409 `decision_model_clamp`)
 //!   stops before the safety layers and the Practice book. With no model
 //!   bound it reads as down, which refuses every place it is asked about.
@@ -47,6 +48,24 @@ use crate::words;
 /// The reason a down decision model gives.
 pub const DECISION_MODEL_DOWN: &str = "Not placed. Decision model is down. Start it from Status.";
 
+/// The start of a refusal that gives the model's own reason.
+pub const DECISION_MODEL_DENIED: &str = "Not placed. Decision model denied this order: ";
+
+/// A refusal's reason as a warning on an order that goes on.
+fn warning_words(reason: &str) -> String {
+    use crate::decision::{BUSY, NOTE_REFUSED, NOTE_TOO_LONG};
+    if let Some(why) = reason.strip_prefix(DECISION_MODEL_DENIED) {
+        return format!("Decision model: {why}");
+    }
+    match reason {
+        BUSY => "Decision model is busy, so your note wasn't checked.",
+        NOTE_TOO_LONG => "Your note is too long for the decision model, so it wasn't checked.",
+        NOTE_REFUSED => "Decision model couldn't read your note.",
+        _ => "Decision model is down, so your note wasn't checked.",
+    }
+    .to_owned()
+}
+
 /// What the decision model is asked about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal {
@@ -68,6 +87,14 @@ pub struct Proposal {
     pub source: &'static str,
     /// The operator's note, the only free text the model reads.
     pub note: String,
+}
+
+impl Proposal {
+    /// Whether the user placed it themselves.
+    #[must_use]
+    pub fn from_user(&self) -> bool {
+        self.source == Trader::User.code()
+    }
 }
 
 /// The decision model's typed verdict.
@@ -104,9 +131,41 @@ impl DecisionModel for DecisionModelDown {
     }
 }
 
-/// The decision model's refusal for `proposal`, or `None` to continue.
+/// What the decision model has against `proposal`: `Ok` with its warning, if
+/// any, when the order goes on.
+///
+/// The user's own order always goes on: the model only warns, and is not
+/// asked when there is no note. Any other order goes on only when the model
+/// admits it.
+///
+/// # Errors
+///
+/// The refusal of an order that is not the user's own.
+pub fn decision_check(
+    model: &dyn DecisionModel,
+    proposal: &Proposal,
+) -> Result<Option<String>, Response> {
+    if !proposal.from_user() {
+        return decision_refusal(model, proposal).map_or(Ok(None), Err);
+    }
+    if proposal.note.trim().is_empty() {
+        return Ok(None);
+    }
+    let verdict = model.admit(proposal);
+    Ok((!verdict.allow).then(|| warning_words(&verdict.reason)))
+}
+
+/// `answer` with the decision model's `warning` on it, when there is one.
 #[must_use]
-pub fn decision_refusal(model: &dyn DecisionModel, proposal: &Proposal) -> Option<Response> {
+pub fn with_warning(mut answer: Response, warning: Option<String>) -> Response {
+    if let Some(warning) = warning {
+        answer.body["decision_model"] = json!({"warning": warning});
+    }
+    answer
+}
+
+/// The decision model's refusal for `proposal`, or `None` to continue.
+fn decision_refusal(model: &dyn DecisionModel, proposal: &Proposal) -> Option<Response> {
     let verdict = model.admit(proposal);
     if verdict.allow && proposal.quantity <= verdict.applied_quantity {
         return None;

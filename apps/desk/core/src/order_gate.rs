@@ -195,17 +195,31 @@ pub enum Outcome {
     Filled {
         /// The Practice order's id.
         order_id: String,
+        /// What the decision model warned about, or empty.
+        warning: String,
     },
     /// The engine placed it in the Practice account, resting at its limit.
     Resting {
         /// The Practice order's id.
         order_id: String,
+        /// What the decision model warned about, or empty.
+        warning: String,
     },
     /// The engine refused it, in its own words when it gave them. Nothing
     /// was placed.
     EngineRefused(String),
     /// Sent, and the desk cannot tell whether the engine placed it.
     Unknown,
+}
+
+/// `text`, then the decision model's `warning` when there is one.
+#[must_use]
+pub fn and_warning(text: &str, warning: &str) -> String {
+    if warning.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{text} {warning}")
+    }
 }
 
 impl Outcome {
@@ -215,8 +229,8 @@ impl Outcome {
         match self {
             Self::Refused(refusal) => refusal.words().to_owned(),
             Self::Sent => practice_words::STATUS_SENT.to_owned(),
-            Self::Filled { .. } => practice_words::STATUS_FILLED.to_owned(),
-            Self::Resting { .. } => practice_words::STATUS_RESTING.to_owned(),
+            Self::Filled { warning, .. } => and_warning(practice_words::STATUS_FILLED, warning),
+            Self::Resting { warning, .. } => and_warning(practice_words::STATUS_RESTING, warning),
             Self::EngineRefused(why) if why.is_empty() => practice_words::ENGINE_REFUSED.to_owned(),
             Self::EngineRefused(why) => why.clone(),
             Self::Unknown => practice_words::UNKNOWN.to_owned(),
@@ -230,11 +244,13 @@ impl Outcome {
             Answer::Placed {
                 order_id,
                 resting: false,
-            } => Self::Filled { order_id },
+                warning,
+            } => Self::Filled { order_id, warning },
             Answer::Placed {
                 order_id,
                 resting: true,
-            } => Self::Resting { order_id },
+                warning,
+            } => Self::Resting { order_id, warning },
             Answer::Refused(why) => Self::EngineRefused(why),
             Answer::Unknown => Self::Unknown,
         }
@@ -730,7 +746,13 @@ mod tests {
         let filled = Outcome::of(Answer::Placed {
             order_id: "SB-1".to_owned(),
             resting: false,
+            warning: "Decision model: note shows tilt or revenge.".to_owned(),
         });
+        assert!(
+            filled
+                .words()
+                .ends_with(" Decision model: note shows tilt or revenge.")
+        );
         assert!(account.answer(1, filled.clone()));
         // An answer comes once; a line not waiting does not change.
         assert!(!account.answer(1, Outcome::Unknown));

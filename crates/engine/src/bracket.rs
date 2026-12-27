@@ -17,7 +17,8 @@
 //!    `forever` variety 422 `broker_held_unsupported`.
 //! 6. Each leg is admitted: the entry as a new entry (the five layers and
 //!    the overtrading guard), the protective exit leg through the five
-//!    layers only, as it never reaches the guard.
+//!    layers only, as it never reaches the guard, nor the decision model:
+//!    the note is about the entry.
 //!
 //! Then the Live lock: nothing is placed.
 
@@ -28,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 use crate::gtt;
 use crate::http::{Request, Response};
-use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of};
+use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of, with_warning};
 use crate::mode_switch::trader;
 use crate::orders::{admit_live, rate_identity};
 use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
@@ -210,7 +211,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    if let Some(refused) = admit_live(
+    let warning = match admit_live(
         state,
         services,
         &selector,
@@ -218,9 +219,10 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         Check::Entry,
         trader(request),
     ) {
-        return refused;
-    }
-    if let Some(refused) = admit_live(
+        Ok(warning) => warning,
+        Err(refused) => return refused,
+    };
+    if let Err(refused) = admit_live(
         state,
         services,
         &selector,
@@ -232,5 +234,5 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     }
     let mut locked = live_path_locked();
     locked.body["legs"] = json!(["entry", if stop { "stop_loss" } else { "target" }]);
-    locked
+    with_warning(locked, warning)
 }

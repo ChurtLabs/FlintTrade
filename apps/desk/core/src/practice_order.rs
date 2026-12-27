@@ -145,6 +145,9 @@ pub enum Answer {
         order_id: String,
         /// Whether it rests unfilled at its limit.
         resting: bool,
+        /// What the decision model warned about, or empty. The order is
+        /// placed either way.
+        warning: String,
     },
     /// Refused by the engine, in its own words. Nothing was placed.
     Refused(String),
@@ -159,6 +162,10 @@ struct Placed {
     order_id: String,
     #[serde(default)]
     status: String,
+    /// The order's own status, where the engine's Rust route puts it.
+    order_status: Option<String>,
+    #[serde(default)]
+    decision_model: serde_json::Value,
 }
 
 #[derive(serde::Deserialize)]
@@ -194,15 +201,22 @@ pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
             return Some(Answer::Unknown);
         };
         let order_id = placed.order_id.trim().to_owned();
-        return Some(match placed.status.trim().to_ascii_uppercase().as_str() {
+        let warning = placed.decision_model["warning"]
+            .as_str()
+            .map(plain)
+            .unwrap_or_default();
+        let standing = placed.order_status.unwrap_or(placed.status);
+        return Some(match standing.trim().to_ascii_uppercase().as_str() {
             _ if order_id.is_empty() => Answer::Unknown,
             "COMPLETE" => Answer::Placed {
                 order_id,
                 resting: false,
+                warning,
             },
             "PENDING" | "OPEN" => Answer::Placed {
                 order_id,
                 resting: true,
+                warning,
             },
             _ => Answer::Unknown,
         });
@@ -333,7 +347,8 @@ mod tests {
             read_answer(200, placed),
             Some(Answer::Placed {
                 order_id: "SB-1".to_owned(),
-                resting: false
+                resting: false,
+                warning: String::new(),
             })
         );
         let resting = br#"{"order_id": "SB-2", "status": "PENDING"}"#;
@@ -341,9 +356,47 @@ mod tests {
             read_answer(200, resting),
             Some(Answer::Placed {
                 order_id: "SB-2".to_owned(),
-                resting: true
+                resting: true,
+                warning: String::new(),
             })
         );
+        // The decision model's warning comes with the order it is about.
+        let warned = br#"{"order_id": "SB-3", "status": "PENDING",
+            "decision_model": {"warning": "Decision model: note shows tilt or revenge."}}"#;
+        assert_eq!(
+            read_answer(200, warned),
+            Some(Answer::Placed {
+                order_id: "SB-3".to_owned(),
+                resting: true,
+                warning: "Decision model: note shows tilt or revenge.".to_owned(),
+            })
+        );
+        // One the desk cannot read changes nothing about the order.
+        // The engine's Rust route puts the order's own status beside "success".
+        let rust = br#"{"status": "success", "order_id": "7", "order_status": "PENDING",
+            "price": "118", "decision_model": {"warning": "Decision model is down."}}"#;
+        assert_eq!(
+            read_answer(200, rust),
+            Some(Answer::Placed {
+                order_id: "7".to_owned(),
+                resting: true,
+                warning: "Decision model is down.".to_owned(),
+            })
+        );
+        let filled = br#"{"status": "success", "order_id": "8", "order_status": "COMPLETE"}"#;
+        assert_eq!(
+            read_answer(200, filled),
+            Some(Answer::Placed {
+                order_id: "8".to_owned(),
+                resting: false,
+                warning: String::new(),
+            })
+        );
+        let odd = br#"{"order_id": "SB-4", "status": "PENDING", "decision_model": 3}"#;
+        assert!(matches!(
+            read_answer(200, odd),
+            Some(Answer::Placed { warning, .. }) if warning.is_empty()
+        ));
         // A 200 the desk cannot read, or with no id, may still be placed.
         for body in [&b"{}"[..], b"not json", br#"{"status": "COMPLETE"}"#] {
             assert_eq!(read_answer(200, body), Some(Answer::Unknown));

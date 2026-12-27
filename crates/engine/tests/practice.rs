@@ -227,7 +227,7 @@ fn a_practice_quantity_off_the_lot_or_over_the_freeze_is_refused() {
 }
 
 #[test]
-fn the_decision_model_admits_practice_entries_and_exits_skip_it() {
+fn the_decision_model_admits_ai_practice_entries_and_exits_skip_it() {
     let (engine, world) = engine();
     engine.on_tick("NSE", "RELIANCE", d("2500"), open_market());
     assert_eq!(
@@ -248,7 +248,7 @@ fn the_decision_model_admits_practice_entries_and_exits_skip_it() {
     let mut entry = market("BUY", 1);
     entry["symbol"] = json!("TCS");
     engine.on_tick("NSE", "TCS", d("3500"), open_market());
-    let refused = engine.handle(&post(PLACE, Some(&practice_token()), &entry));
+    let refused = engine.handle(&in_process(post(PLACE, Some(&practice_token()), &entry)));
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(refused.code(), "decision_model_denied");
     assert_eq!(
@@ -273,7 +273,7 @@ fn the_decision_model_admits_practice_entries_and_exits_skip_it() {
     });
     let mut bigger = market("BUY", 3);
     bigger["symbol"] = json!("TCS");
-    let clamp = engine.handle(&post(PLACE, Some(&practice_token()), &bigger));
+    let clamp = engine.handle(&in_process(post(PLACE, Some(&practice_token()), &bigger)));
     assert_eq!(clamp.status, StatusCode::CONFLICT);
     assert_eq!(clamp.code(), "decision_model_clamp");
     assert_eq!(
@@ -407,7 +407,8 @@ fn the_decision_model_cannot_raise_a_quantity() {
             applied_quantity: 50,
         });
     });
-    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &market("BUY", 2)));
+    let order = in_process(post(PLACE, Some(&practice_token()), &market("BUY", 2)));
+    let answer = engine.handle(&order);
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
     let id = order_id(&answer);
     assert_eq!(

@@ -659,6 +659,11 @@ for the day, not from the request, and an entry whose lot is not in it is
 refused. MCX, NCDEX and NCO orders are refused at every broker until the unit
 each one counts in is proven.
 
+There, the decision model stops AI orders only. On the user's own order it
+warns: the order goes on, and the answer carries the reason as
+`decision_model.warning`. It is not asked about an order of theirs with no
+note, or about an exit the open position proves.
+
 In review in #648:
 
 - **Reconciliation**: the reconciliation report, its schedule, the

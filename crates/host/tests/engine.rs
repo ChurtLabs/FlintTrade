@@ -211,12 +211,12 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
     }
 
     // A valid Practice entry is answered by the Rust route: with no decision
-    // model bound, a new entry is refused and nothing reaches Flask.
+    // model bound, automation's is refused and nothing reaches Flask.
     let (status, body) = send(
         running.addr,
         "POST",
         "/api/v1/orders/place",
-        &[("Authorization", &practice)],
+        &[("Authorization", &practice), ("X-API-Key", "k")],
         &practice_buy(),
     )
     .await;
@@ -512,7 +512,7 @@ async fn until_state(running: &Running, bearer: &str, state: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of_use() {
+async fn a_connected_studio_admits_ai_practice_orders_and_a_failure_takes_it_out_of_use() {
     let running = host(true).await;
     let studio = studio(200, studio_answer(0.1)).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
@@ -520,7 +520,8 @@ async fn a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of
     let place = |body: Value| {
         let practice = practice.clone();
         async move {
-            let auth = [("Authorization", practice.as_str())];
+            // The model stops automation's orders; the user's own it warns on.
+            let auth = [("Authorization", practice.as_str()), ("X-API-Key", "k")];
             send(running.addr, "POST", "/api/v1/orders/place", &auth, &body).await
         }
     };

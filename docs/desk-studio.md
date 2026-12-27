@@ -603,7 +603,8 @@ engine and its Laya sidecar are unchanged:
 
 - Exits, reduce-only orders, the square-off and the kill switch never ask
   the decision model.
-- A new order, in Practice as in Live, is refused with a code per cause
+- A new order from AI, in Practice as in Live, is refused (one of your own
+  only carries a warning) with a code per cause
   when Unsloth Studio is down, the Decision API is off, the key is refused,
   the model is not ready, loading, another model, on a busy graphics card or
   failed, when its files do not match the pinned digest, and when its note
@@ -647,13 +648,15 @@ screen, never for the REST API key:
 - `DELETE` takes it back.
 
 No answer holds the key. It lives in the host's memory only, so after a
-restart new orders are refused until it is handed over again. A model is
+restart new AI orders are refused until it is handed over again. A model is
 ready once a warm-up decision came back; until then the host asks again every
 5 seconds. An order waits at most 3 seconds, and an answer that shows the
 model down takes it out of use at once. **The desk does not hand the
-connection over yet**, so with the switch on every new entry is still refused
-as down. An order with no note is uncertain, which Practice allows and Live
-refuses. The model sets no size limit: the engine's own is 5 lots per order.
+connection over yet**, so with the switch on every new AI entry is still
+refused as down. On the Rust order routes the model stops AI orders only. It warns on
+the user's own order, which goes on, and is not asked about one with no note.
+An AI order with no note is uncertain, which Practice allows and Live refuses.
+The model sets no size limit: the engine's own is 5 lots per order.
 The desk's order ticket, Scalper and basket each have a **Note for the
 decision model** field, and its text goes with the order as `note`; the desk
 never writes one itself.

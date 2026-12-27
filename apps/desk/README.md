@@ -671,7 +671,9 @@ live prices. Nothing reaches a broker.
     characters). The Python engine, which answers these orders unless the
     Rust order routes are switched on, still holds an order with no note to
     1 unit and every order to 100 units, so there an entry goes through at
-    one NIFTY lot (65 units), with a note, and no more;
+    one NIFTY lot (65 units), with a note, and no more. The Rust routes
+    never stop the user's own order over its note: the desk shows the
+    decision model's warning with the answer;
   - the future at market with its last live price marked as the live
     price (`price_basis: ltp`), which the Practice account fills at; an
     option as a limit at its last live price, since FlintTrade never sends

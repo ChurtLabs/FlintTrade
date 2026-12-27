@@ -163,6 +163,15 @@ pub fn sent_event(ticket: &Ticket) -> Event {
     .link(WidgetKind::Orders)
 }
 
+/// The tone of a placed order: a warning when the decision model gave one.
+const fn placed_tone(warning: &str) -> Tone {
+    if warning.is_empty() {
+        Tone::Info
+    } else {
+        Tone::Warning
+    }
+}
+
 /// What the desk says once the engine has answered for `ticket`. `None`
 /// while it is still waiting.
 #[must_use]
@@ -170,15 +179,15 @@ pub fn answer_event(ticket: &Ticket, outcome: &Outcome) -> Option<Event> {
     let (tone, title, text) = match outcome {
         Outcome::Sent => return None,
         Outcome::Refused(refusal) => return Some(refusal_event(Some(Mode::Practice), refusal)),
-        Outcome::Filled { .. } => (
-            Tone::Info,
+        Outcome::Filled { warning, .. } => (
+            placed_tone(warning),
             practice_words::ORDER_PLACED,
-            practice_words::FILLED.to_owned(),
+            and_warning(practice_words::FILLED, warning),
         ),
-        Outcome::Resting { .. } => (
-            Tone::Info,
+        Outcome::Resting { warning, .. } => (
+            placed_tone(warning),
             practice_words::ORDER_PLACED,
-            practice_words::RESTING.to_owned(),
+            and_warning(practice_words::RESTING, warning),
         ),
         Outcome::EngineRefused(_) => (
             Tone::Error,
@@ -665,11 +674,23 @@ mod tests {
             &ticket,
             &Outcome::Filled {
                 order_id: "SB-1".to_owned(),
+                warning: String::new(),
             },
         )
         .expect("event");
         assert_eq!(filled.title, practice_words::ORDER_PLACED);
         assert_eq!(filled.tone, Tone::Info);
+        let warned = answer_event(
+            &ticket,
+            &Outcome::Resting {
+                order_id: "SB-1".to_owned(),
+                warning: "Decision model: note shows tilt or revenge.".to_owned(),
+            },
+        )
+        .expect("event");
+        assert_eq!(warned.title, practice_words::ORDER_PLACED);
+        assert_eq!(warned.tone, Tone::Warning);
+        assert!(warned.body.ends_with("note shows tilt or revenge."));
         let refused = answer_event(
             &ticket,
             &Outcome::EngineRefused("Insufficient capital.".to_owned()),
