@@ -16,8 +16,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flinttrade_engine::jwt::SessionLedger;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
+
+use crate::jwt::SessionLedger;
 
 /// The revocation list's file.
 pub const AUTH_STATE_FILE: &str = "auth_state.sqlite";

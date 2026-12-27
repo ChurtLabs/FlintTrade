@@ -19,6 +19,7 @@ use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
+use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
@@ -42,6 +43,10 @@ struct Args {
     /// locked either way.
     #[arg(long, env = "FLINTTRADE_RUST_ORDER_ROUTES", default_value_t = false)]
     rust_order_routes: bool,
+    /// Serve setup, sign-in, the PIN and sign-out here instead of Flask's.
+    /// Off by default. Both sides share the account's files.
+    #[arg(long, env = "FLINTTRADE_RUST_SIGN_IN", default_value_t = false)]
+    rust_sign_in: bool,
     /// Seconds the backend gets to stop before it is ended.
     #[arg(long, default_value_t = 30)]
     stop_grace: u64,
@@ -95,6 +100,15 @@ async fn run(args: Args) -> Result<u8> {
     let public_port = listener.local_addr()?.port();
     let terminal = args.dist.as_deref().and_then(Terminal::open);
     let secret = LinkSecret::generate()?;
+    let workspace = if args.rust_order_routes || args.rust_sign_in {
+        Some(flinttrade_store::Workspace::resolve()?)
+    } else {
+        None
+    };
+    if let Some(workspace) = workspace.as_ref().filter(|_| args.rust_sign_in) {
+        // Before the backend, which keeps the secret it first reads.
+        flinttrade_engine::jwt::ensure_secret(workspace.root())?;
+    }
     let mut backend = Backend::spawn(&ChildSpec {
         command: args.command,
         public_port,
@@ -121,8 +135,11 @@ async fn run(args: Args) -> Result<u8> {
         ServiceConfig::default(),
     );
     let mut host = Host::new(terminal, backend.addr()).with_prices(Arc::clone(&prices));
-    if args.rust_order_routes {
-        let workspace = flinttrade_store::Workspace::resolve()?;
+    if let Some(workspace) = workspace.as_ref().filter(|_| args.rust_sign_in) {
+        host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
+        println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
+    }
+    if let Some(workspace) = workspace.filter(|_| args.rust_order_routes) {
         let wiring = Wiring {
             workspace: workspace.root().to_path_buf(),
             flask: backend.addr(),

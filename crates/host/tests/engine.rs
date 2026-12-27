@@ -2,6 +2,8 @@
 //! off by default, and when on, what the host answers itself and what it
 //! hands on.
 
+mod support;
+
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -17,7 +19,7 @@ use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
-use flinttrade_host::proxy::{Body, full};
+use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use http::{Request, Response};
@@ -26,8 +28,8 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use support::{Seen, flask, random_secret, send};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 /// The engine's session secret for this test run, fresh each run so no key
@@ -35,108 +37,6 @@ use tokio::sync::watch;
 fn secret() -> &'static str {
     static SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SECRET.get_or_init(random_secret)
-}
-
-/// A fresh random secret.
-fn random_secret() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    (0..4)
-        .map(|_| {
-            format!(
-                "{:016x}",
-                std::collections::hash_map::RandomState::new()
-                    .build_hasher()
-                    .finish()
-            )
-        })
-        .collect()
-}
-
-/// What the stand-in Flask was sent: method, path and authorization.
-type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
-
-async fn flask(seen: Seen) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            let seen = Arc::clone(&seen);
-            tokio::spawn(async move {
-                let service = service_fn(move |request: Request<Incoming>| {
-                    let seen = Arc::clone(&seen);
-                    async move { Ok::<_, Infallible>(answer(request, &seen)) }
-                });
-                let _ = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
-            });
-        }
-    });
-    addr
-}
-
-fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
-    let auth = request
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_owned();
-    let method = request.method().to_string();
-    let path = request.uri().path().to_owned();
-    let query = request.uri().query().unwrap_or("").to_owned();
-    seen.lock()
-        .expect("seen")
-        .push((method.clone(), path.clone(), auth));
-    if path == "/files/NSE.json.gz" {
-        // Upstox changed it on the day whose file is current: before 6:30 in
-        // the morning in India, the day before.
-        let changed = std::time::SystemTime::now() - Duration::from_secs(390 * 60);
-        let mut answer = Response::new(full(Bytes::from(contract_file())));
-        answer.headers_mut().insert(
-            "last-modified",
-            httpdate::fmt_http_date(changed).parse().expect("header"),
-        );
-        return answer;
-    }
-    let body = match (method.as_str(), path.as_str()) {
-        ("POST", "/api/v1/safety/kill-switch") => json!({
-            "status": "success",
-            "data": {"is_active": true, "emergency_actions": {"complete": true, "accounts": []}}
-        }),
-        ("DELETE", "/api/v1/safety/kill-switch") => json!({"status": "success"}),
-        ("GET", "/api/v1/holidays") if query.contains("NSE") => json!({
-            "status": "success", "exchange": "NSE", "year": 2026,
-            "holidays": ["2026-12-25"], "count": 1
-        }),
-        ("GET", "/api/v1/holidays") => json!({
-            "status": "success", "exchange": "BSE", "year": 2026,
-            "holidays": [], "count": 0, "source": "fallback"
-        }),
-        _ => json!({"from": "flask", "path": path}),
-    };
-    Response::builder()
-        .header("content-type", "application/json")
-        .body(full(Bytes::from(body.to_string())))
-        .expect("answer")
-}
-
-/// Upstox's NSE file with one option in it.
-fn contract_file() -> Vec<u8> {
-    use std::io::Write as _;
-    let expiry = time::macros::datetime!(2036-12-30 23:59:59 +5:30).unix_timestamp() * 1_000;
-    let rows = json!([{
-        "segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
-        "expiry": expiry, "strike_price": 24500.0, "lot_size": 65, "freeze_quantity": 1800.0
-    }]);
-    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    packed
-        .write_all(rows.to_string().as_bytes())
-        .expect("write");
-    packed.finish().expect("finish")
 }
 
 fn workspace() -> tempfile::TempDir {
@@ -227,47 +127,6 @@ async fn host(rust_routes: bool) -> Running {
         dir,
         _shutdown: shutdown,
     }
-}
-
-/// Sends one request and gives the status and JSON body.
-async fn send(
-    addr: SocketAddr,
-    method: &str,
-    path: &str,
-    headers: &[(&str, &str)],
-    body: &Value,
-) -> (u16, Value) {
-    let body = body.to_string();
-    let mut text = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:5100\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        text.push_str(&format!("{name}: {value}\r\n"));
-    }
-    text.push_str("\r\n");
-    text.push_str(&body);
-    let mut stream = TcpStream::connect(addr).await.expect("connect");
-    stream.write_all(text.as_bytes()).await.expect("write");
-    let mut reply = Vec::new();
-    let _ = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut reply)).await;
-    let reply = String::from_utf8_lossy(&reply).into_owned();
-    let status = reply
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .unwrap_or(0);
-    let json = reply
-        .split("\r\n\r\n")
-        .nth(1)
-        .map(|body| {
-            // A chunked body: keep the JSON between the first { and last }.
-            let start = body.find('{').unwrap_or(0);
-            let end = body.rfind('}').map_or(body.len(), |end| end + 1);
-            serde_json::from_str(&body[start..end]).unwrap_or(Value::Null)
-        })
-        .unwrap_or(Value::Null);
-    (status, json)
 }
 
 fn flask_saw(running: &Running, method: &str, path: &str) -> usize {

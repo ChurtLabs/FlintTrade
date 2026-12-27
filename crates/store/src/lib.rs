@@ -12,10 +12,14 @@
 //! notified. [`notices`] is the second: the history of the notices the app
 //! showed (fills and refusals, safety blocks, system and AI notices), which
 //! needs only SQLite, so the desk uses it without the DuckDB feature.
+//! [`account`] is the operator's password, PIN, authenticator and lockout,
+//! and [`auth_state`] the sessions that were ended and the sign-in budgets.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
 
+pub mod account;
+pub mod auth_state;
 pub mod databases;
 #[cfg(feature = "duckdb")]
 pub mod duck;
@@ -30,6 +34,8 @@ pub mod vault;
 pub mod watchlist;
 pub mod workspace;
 
+pub use account::{AccountError, AccountStore};
+pub use auth_state::{AuthState, AuthStateError};
 pub use databases::{Database, DatabaseError};
 #[cfg(feature = "duckdb")]
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};

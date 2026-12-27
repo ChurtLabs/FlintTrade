@@ -85,6 +85,12 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   hands its emergency writes to the Python engine and is audited. The
   decision model is asked through Unsloth Studio (row 36); until one is
   connected, a new Practice entry is refused.
+- **The mode change in Rust, behind its own switch.** With
+  `FLINTTRADE_RUST_SIGN_IN` on (off by default), the host makes the session
+  itself (`engine::signin`): Live needs a screen, the PIN and a confirmed
+  authenticator, the old session is ended before the new one is given, and
+  of two requests presenting one session only the first is answered. Wrong
+  codes count towards the lockout. Live orders stay locked either way.
 - **The overtrading guard after the five layers.** `safety::check_entry`
   runs `check_order`, then the guard for a new entry that is not a strict
   reduction, and `OvertradingGuard::admit` checks and counts the entry in one

@@ -23,7 +23,7 @@
 //! The engine's services, bound here:
 //!
 //! - sessions: [`JwtVerifier`] with the workspace's `jwt_secret` and its
-//!   account files ([`ledger`]);
+//!   account files ([`WorkspaceLedger`]);
 //! - the clock: [`SystemClock`];
 //! - the calendar: [`LoadedMarket`], kept loaded with Flask's holiday lists
 //!   ([`calendar`]);
@@ -45,7 +45,6 @@ pub mod audit;
 pub mod calendar;
 pub mod contracts;
 pub mod emergency;
-pub mod ledger;
 pub mod studio;
 pub mod ticks;
 
@@ -59,6 +58,7 @@ use flinttrade_core::practice::PracticeConfig;
 use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::decision::NoteModel;
 use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
+use flinttrade_engine::ledger::WorkspaceLedger;
 use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
 use flinttrade_engine::{Engine, Services};
@@ -71,7 +71,6 @@ use self::audit::FileAudit;
 use self::calendar::HolidayLink;
 use self::contracts::ContractFiles;
 use self::emergency::FlaskEmergency;
-use self::ledger::WorkspaceLedger;
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::prices::PriceService;
@@ -161,16 +160,10 @@ impl EngineRoutes {
             }
             return self.upstream.forward(request).await;
         }
-        let (parts, body) = request.into_parts();
-        let body = match Limited::new(body, MOST_BODY_BYTES).collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(error) if error.downcast_ref::<LengthLimitError>().is_some() => {
-                return proxy::json_error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
-            }
-            Err(_) => return proxy::json_error(StatusCode::BAD_REQUEST, "Request body unreadable"),
+        let request = match read(request, &peer).await {
+            Ok(request) => request,
+            Err(refused) => return *refused,
         };
-        let request =
-            flinttrade_engine::Request::new(method, &path, parts.headers, body.to_vec(), &peer);
         let engine = Arc::clone(&self.engine);
         let studio = Arc::clone(&self.studio);
         let verifier = Arc::clone(&self.verifier);
@@ -188,6 +181,29 @@ impl EngineRoutes {
             Err(_) => proxy::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
         }
     }
+}
+
+/// Reads a whole request for the engine, or the refusal of its body.
+pub(crate) async fn read(
+    request: Request<Incoming>,
+    peer: &str,
+) -> Result<flinttrade_engine::Request, Box<Response<Body>>> {
+    let (parts, body) = request.into_parts();
+    let refused = |status, message| Err(Box::new(proxy::json_error(status, message)));
+    let body = match Limited::new(body, MOST_BODY_BYTES).collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(error) if error.downcast_ref::<LengthLimitError>().is_some() => {
+            return refused(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
+        }
+        Err(_) => return refused(StatusCode::BAD_REQUEST, "Request body unreadable"),
+    };
+    Ok(flinttrade_engine::Request::new(
+        parts.method,
+        parts.uri.path(),
+        parts.headers,
+        body.to_vec(),
+        peer,
+    ))
 }
 
 /// The engine's answer as an HTTP response: JSON, never cached.
@@ -231,7 +247,7 @@ pub struct Wiring {
     pub contract_files: String,
 }
 
-fn verifier(root: &Path) -> JwtVerifier {
+pub(crate) fn verifier(root: &Path) -> JwtVerifier {
     JwtVerifier::new(
         Box::new(WorkspaceSecret::new(root)),
         Box::new(WorkspaceLedger::new(root)),
