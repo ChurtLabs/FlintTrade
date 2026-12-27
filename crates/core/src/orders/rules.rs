@@ -256,7 +256,7 @@ pub struct RuleResult {
 }
 
 impl RuleResult {
-    fn new(row: &'static Rule, values: Vec<(&'static str, RuleValue)>) -> Self {
+    pub(crate) fn new(row: &'static Rule, values: Vec<(&'static str, RuleValue)>) -> Self {
         Self {
             rule_id: &row.id,
             level: row.level,
@@ -395,7 +395,7 @@ struct RawScope {
     unless_broker: Option<Vec<String>>,
 }
 
-const SCOPE_BROKERS: &[&str] = &["all", "dhan", "kotakneo", "practice"];
+const SCOPE_BROKERS: &[&str] = &["all", "dhan", "kotakneo", "practice", "upstox"];
 
 fn invalid(detail: String) -> OrderError {
     OrderError::TableInvalid {

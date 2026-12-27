@@ -108,11 +108,31 @@ fn expected(case: &Value) -> &Value {
 
 fn path_of(call: &str) -> &'static str {
     match call {
-        "place_order" => "/v2/order/place",
-        "place_order_v3" => "/v3/order/place",
-        "modify_order" => "/v2/order/modify",
+        "place_order" | "place_order_v3" => "/v3/order/place",
+        "modify_order" => "/v3/order/modify",
         other => panic!("unexpected call {other}"),
     }
+}
+
+/// The recorded request in its version 3 form (register:
+/// `upstox-v3-orders`): a place says `slice`, and a modify leaves out a
+/// quantity it does not change, where the gateway's version 2 sent 0.
+fn version_3(expect: &Value) -> Value {
+    let mut params = expect["params"].clone();
+    let fields = params.as_object_mut().unwrap();
+    match expect["call"].as_str().unwrap() {
+        "place_order" => {
+            fields.insert("slice".to_owned(), Value::Bool(false));
+        }
+        "modify_order" => {
+            fields.retain(|key, value| {
+                !(matches!(key.as_str(), "quantity" | "disclosed_quantity")
+                    && value.as_i64() == Some(0))
+            });
+        }
+        _ => {}
+    }
+    params
 }
 
 fn check_body(note: &str, request: &Request, expect: &Value) {
@@ -122,11 +142,8 @@ fn check_body(note: &str, request: &Request, expect: &Value) {
         "{note}"
     );
     let body: Value = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
-    assert!(
-        same_json(&body, &expect["params"]),
-        "{note}: body {body} != {}",
-        expect["params"]
-    );
+    let params = version_3(expect);
+    assert!(same_json(&body, &params), "{note}: body {body} != {params}");
 }
 
 fn check_place(case: &Value) {
@@ -203,7 +220,7 @@ fn check_cancel(case: &Value) {
         assert_eq!(expect["call"], "cancel_order", "{note}");
         let request = built.unwrap();
         assert_eq!(request.method, Method::Delete);
-        assert_eq!(request.path, "/v2/order/cancel");
+        assert_eq!(request.path, "/v3/order/cancel");
         assert_eq!(
             request.query,
             vec![("order_id", expect["params"].as_str().unwrap().to_owned())],

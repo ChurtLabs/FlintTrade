@@ -598,6 +598,8 @@ impl WriteRouter {
 
     /// Modifies one order: the place sequence without the exit cap, the
     /// budget counting the change against the order's modification cap.
+    /// Answers the warning that the changes to this order are building up,
+    /// when they are.
     ///
     /// # Errors
     ///
@@ -608,7 +610,7 @@ impl WriteRouter {
         context: SafetyContext,
         payload: Payload,
         call: &WriteCall<'_>,
-    ) -> Result<(), RouterRefusal> {
+    ) -> Result<Option<RuleResult>, RouterRefusal> {
         self.admit(broker, call, false)?;
         let gated = self.verify(context, payload, call)?;
         let order = GatedModify::new(gated).map_err(RouterRefusal::Payload)?;
@@ -653,7 +655,13 @@ impl WriteRouter {
             false,
             call.boundary.now,
         );
-        result.map_err(RouterRefusal::Broker)
+        result.map_err(RouterRefusal::Broker)?;
+        // The change has gone out, so a table that cannot be read now is no
+        // refusal.
+        Ok(self
+            .budget
+            .change_note(&rules_broker(call.adapter_id), &order_id, call.today)
+            .unwrap_or_default())
     }
 
     /// Cancels one order. A cancel only reduces risk: the budget counts it
@@ -776,6 +784,10 @@ impl WriteRouter {
                 return Err(RouterRefusal::QuantityUnit { exchange });
             }
         }
+        // Counted, as the broker counts it, and never refused by the count.
+        self.budget
+            .record(&rules_broker(call.adapter_id), call.monotonic, call.today)
+            .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;
         if !emergency {
             let _tag = self.tag(broker, call, &exchange)?;
         }

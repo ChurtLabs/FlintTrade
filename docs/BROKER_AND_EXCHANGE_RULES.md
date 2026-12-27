@@ -73,10 +73,12 @@ name the action:
 | Modify | Not modified. Limit is 10 orders per second per exchange. Retry in 1 second. |
 | Cancel | Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second. |
 
-In Live on Dhan, a place or modify over the `dhan-order-rate-limits` budget is
-refused with HTTP 429 and the row's message, which starts `Not modified.` for a modify. A cancel counts toward that budget
-but is never refused by it. A 26th change to one order is refused by
-`dhan-modifications-per-order`.
+In Live on Dhan and Upstox, a place or modify over the broker's own budget
+(`dhan-order-rate-limits`, `upstox-order-rate-limits`) is refused with HTTP 429
+and the row's message, which starts `Not modified.` for a modify. A cancel counts
+toward that budget but is never refused by it. A 26th change to one order is
+refused with every broker (`modifications-per-order`, and
+`dhan-modifications-per-order` on Dhan).
 
 ## Checked by the broker
 

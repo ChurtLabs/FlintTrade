@@ -563,10 +563,13 @@ async fn modify<B: Broker, K: AiBook>(
         .modify(broker, context, payload, &desk.write_call(last_price))
         .await
     {
-        Ok(()) => ToolOutcome {
+        Ok(note) => ToolOutcome {
             result: ToolResult::Done {
                 tool: MODIFY_ORDER,
-                data: json!({"order_id": order_id}),
+                data: note.map_or_else(
+                    || json!({"order_id": order_id}),
+                    |note| json!({"order_id": order_id, "warning": note.rule_id}),
+                ),
             },
             daily_effect: Some(daily_effect),
             placed: false,

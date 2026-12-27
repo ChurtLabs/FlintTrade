@@ -22,14 +22,13 @@ use crate::gated::{PlaceFields, is_canonical_order_id};
 use crate::number::{json_number, parse_decimal, whole};
 use crate::transport::{Method, Request, Response};
 
-/// The v2 place endpoint (regular and after-market orders).
-pub const PLACE_PATH: &str = "/v2/order/place";
-/// The v3 place endpoint, used for sliced (iceberg) orders.
-pub const PLACE_V3_PATH: &str = "/v3/order/place";
-/// The v2 modify endpoint.
-pub const MODIFY_PATH: &str = "/v2/order/modify";
-/// The v2 cancel endpoint.
-pub const CANCEL_PATH: &str = "/v2/order/cancel";
+/// The version 3 place endpoint. Upstox has marked the version 2 place,
+/// modify and cancel for retirement.
+pub const PLACE_PATH: &str = "/v3/order/place";
+/// The version 3 modify endpoint.
+pub const MODIFY_PATH: &str = "/v3/order/modify";
+/// The version 3 cancel endpoint.
+pub const CANCEL_PATH: &str = "/v3/order/cancel";
 /// One order's latest state.
 pub const ORDER_DETAILS_PATH: &str = "/v2/order/details";
 /// The day's positions.
@@ -156,11 +155,12 @@ fn core(order: &PlaceFields, key: &str) -> Result<Vec<(&'static str, Field)>, Wr
 /// The request that places `order` on instrument `key` with `tag` (empty
 /// for none), as the adapter's variety dispatch builds it:
 ///
-/// - `regular`, `amo` or blank (any case): the v2 place, `is_amo` for
-///   `amo`; market protection is refused, as the v2 request cannot carry it;
-/// - `iceberg`: the v3 place with `slice` on, so Upstox splits an order over
-///   the freeze quantity into exchange legs; the generic market-protection
-///   switch is refused, as Upstox's field is a percentage;
+/// - `regular`, `amo` or blank (any case): `slice` off, `is_amo` for `amo`
+///   (Upstox now works that out from the hour);
+/// - `iceberg`: `slice` on, so Upstox splits an order over the freeze
+///   quantity into exchange legs;
+/// - either way the generic market-protection switch is refused, as
+///   Upstox's field is a percentage;
 /// - `gtt`: not ported ([`WriteError::VarietyNotPorted`]);
 /// - anything else (bracket, cover): refused.
 ///
@@ -169,14 +169,15 @@ fn core(order: &PlaceFields, key: &str) -> Result<Vec<(&'static str, Field)>, Wr
 /// The first [`WriteError`] the gateway's checks would raise, in its order.
 pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Request, WriteError> {
     let variety = order.variety.to_lowercase();
-    let (path, mut fields) = match variety.as_str() {
+    let mut fields = match variety.as_str() {
         "regular" | "amo" | "" => {
             if order.market_protection.is_some() {
                 return Err(WriteError::MarketProtectionRefused);
             }
             let mut fields = core(order, key)?;
             fields.push(("is_amo", Field::Bool(variety == "amo")));
-            (PLACE_PATH, fields)
+            fields.push(("slice", Field::Bool(false)));
+            fields
         }
         "iceberg" => {
             let mut fields = core(order, key)?;
@@ -185,7 +186,7 @@ pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Reques
             }
             fields.push(("is_amo", Field::Bool(false)));
             fields.push(("slice", Field::Bool(true)));
-            (PLACE_V3_PATH, fields)
+            fields
         }
         "gtt" => return Err(WriteError::VarietyNotPorted),
         _ => return Err(WriteError::VarietyRefused),
@@ -193,7 +194,7 @@ pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Reques
     fields.push(("tag", Field::Text(tag.to_owned())));
     Ok(Request {
         method: Method::Post,
-        path,
+        path: PLACE_PATH,
         query: Vec::new(),
         body: Some(body(&fields)),
     })
@@ -226,9 +227,10 @@ fn change_price(
 /// The request that modifies `order_id` with `changes` (`to_modify_order_params`).
 ///
 /// The order type is `pricetype`, else `order_type`, else LIMIT, in any
-/// case. A quantity left out is sent as 0, as the gateway did (Upstox keeps
-/// the order's own); one given must be at least 1. A price or trigger left
-/// out is 0. A GTT order is not ported.
+/// case. A quantity or disclosed quantity left out, or a disclosed quantity
+/// of 0, is not sent, and Upstox keeps the order's own (version 3 takes no
+/// 0); a quantity given must be at least 1. A price or trigger left out is
+/// 0. A GTT order is not ported.
 ///
 /// # Errors
 ///
@@ -275,15 +277,18 @@ pub fn modify_request(
         Some(GateValue::Text(text)) => validity(Some(text))?,
         Some(_) => return Err(WriteError::UnsupportedValidity),
     };
-    let fields = [
+    let mut fields = vec![
         ("order_id", Field::Text(order_id.to_owned())),
         ("order_type", Field::Text(order_type.to_owned())),
-        ("quantity", Field::Whole(quantity)),
         ("price", Field::Decimal(price)),
         ("trigger_price", Field::Decimal(trigger)),
-        ("disclosed_quantity", Field::Whole(disclosed)),
         ("validity", Field::Text(validity.to_owned())),
     ];
+    for (key, units) in [("quantity", quantity), ("disclosed_quantity", disclosed)] {
+        if units > 0 {
+            fields.push((key, Field::Whole(units)));
+        }
+    }
     Ok(Request {
         method: Method::Put,
         path: MODIFY_PATH,
