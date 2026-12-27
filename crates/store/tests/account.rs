@@ -13,18 +13,26 @@ use flinttrade_store::auth_state::AUTH_STATE_FILE;
 use flinttrade_store::{AccountError, AccountStore, AuthState, AuthStateError, Database};
 use rusqlite::Connection;
 
-/// What the recorder made the sample account with.
-const PASSWORD: &str = "fixture-password-Ω";
+/// The PIN the recorder gave the sample account.
 const PIN: &str = "482604";
 /// Long after the recorded tries.
 const NOW: f64 = 1_900_000_000.0;
 
-const NEW: NewAccount<'static> = NewAccount {
-    username: "owner",
-    email: "owner@example.invalid",
-    password: "a long password",
-    pin: "135790",
-};
+/// A password nobody has used before.
+fn made_up() -> String {
+    let mut bytes = [0_u8; 12];
+    getrandom::fill(&mut bytes).expect("random");
+    data_encoding::HEXLOWER.encode(&bytes)
+}
+
+fn new_account(password: &str) -> NewAccount<'_> {
+    NewAccount {
+        username: "owner",
+        email: "owner@example.invalid",
+        password,
+        pin: "135790",
+    }
+}
 
 fn sql(root: &Path, file: &str, statements: &str) {
     Connection::open(root.join(file))
@@ -73,8 +81,12 @@ fn an_account_python_made_signs_in_here() {
         None,
         "no password yet"
     );
-    assert!(!store.verify_password("wrong", NOW).expect("verify"));
-    assert!(store.verify_password(PASSWORD, NOW).expect("verify"));
+    assert!(!store.verify_password(&made_up(), NOW).expect("verify"));
+    assert!(
+        store
+            .verify_password(&common::recorded_password(), NOW)
+            .expect("verify")
+    );
     assert!(store.verify_pin(PIN, NOW).expect("verify"));
     assert!(!store.verify_pin("482605", NOW).expect("verify"));
 
@@ -123,24 +135,21 @@ fn a_new_file_has_exactly_pythons_schema() {
 fn an_account_is_made_once_and_its_details_are_checked() {
     let dir = tempfile::tempdir().expect("dir");
     let store = AccountStore::open(dir.path()).expect("open");
-    let with = |password, pin| NewAccount {
-        password,
-        pin,
-        ..NEW
-    };
+    let password = made_up();
+    let new = new_account(&password);
     assert!(matches!(
-        store.create(with("short", ""), NOW),
+        store.create(new_account(&password[..7]), NOW),
         Err(AccountError::WeakPassword)
     ));
     assert!(matches!(
-        store.create(with("a long password", "12"), NOW),
+        store.create(NewAccount { pin: "12", ..new }, NOW),
         Err(AccountError::BadPin)
     ));
     assert!(!store.standing(NOW).expect("standing").is_setup);
 
-    let codes = store.create(NEW, NOW).expect("create");
+    let codes = store.create(new, NOW).expect("create");
     assert_eq!(codes.len(), BACKUP_CODES);
-    assert!(matches!(store.create(NEW, NOW), Err(AccountError::Exists)));
+    assert!(matches!(store.create(new, NOW), Err(AccountError::Exists)));
 
     // A backup code works once.
     assert!(!store.spend_backup_code("00000000").expect("spend"));
@@ -162,9 +171,11 @@ fn an_account_is_made_once_and_its_details_are_checked() {
 fn two_requests_at_once_make_one_account() {
     let dir = tempfile::tempdir().expect("dir");
     let store = AccountStore::open(dir.path()).expect("open");
+    let password = made_up();
+    let new = new_account(&password);
     let made = std::thread::scope(|scope| {
         let tries: Vec<_> = (0..3)
-            .map(|_| scope.spawn(|| store.create(NEW, NOW).is_ok()))
+            .map(|_| scope.spawn(|| store.create(new, NOW).is_ok()))
             .collect();
         tries
             .into_iter()
@@ -179,25 +190,29 @@ fn two_requests_at_once_make_one_account() {
 fn five_failures_lock_the_account_and_time_opens_it() {
     let dir = tempfile::tempdir().expect("dir");
     let store = AccountStore::open(dir.path()).expect("open");
-    store.create(NEW, NOW).expect("create");
-    assert!(!store.verify_password("wrong", NOW).expect("verify"));
+    let password = made_up();
+    let new = new_account(&password);
+    store.create(new, NOW).expect("create");
+    assert!(!store.verify_password(&made_up(), NOW).expect("verify"));
     assert!(!store.verify_pin("000000", NOW).expect("verify"));
     for _ in 2..MOST_FAILURES {
         assert!(!store.standing(NOW).expect("standing").is_locked);
         store.record_failure(NOW).expect("record");
     }
     assert!(store.standing(NOW).expect("standing").is_locked);
-    assert!(!store.verify_password(NEW.password, NOW).expect("verify"));
-    assert!(!store.verify_pin(NEW.pin, NOW).expect("verify"));
+    assert!(!store.verify_password(&password, NOW).expect("verify"));
+    assert!(!store.verify_pin(new.pin, NOW).expect("verify"));
     let later = NOW + LOCKOUT_SECONDS;
-    assert!(store.verify_password(NEW.password, later).expect("verify"));
+    assert!(store.verify_password(&password, later).expect("verify"));
 }
 
 #[test]
 fn replacing_the_authenticator_ends_the_old_one() {
     let dir = tempfile::tempdir().expect("dir");
     let store = AccountStore::open(dir.path()).expect("open");
-    let old_codes = store.create(NEW, NOW).expect("create");
+    let password = made_up();
+    let new = new_account(&password);
+    let old_codes = store.create(new, NOW).expect("create");
     let old = secret(&store);
     assert!(
         store
@@ -207,15 +222,17 @@ fn replacing_the_authenticator_ends_the_old_one() {
 
     // Another process that signed in before the change holds the old secret.
     let other = AccountStore::open(dir.path()).expect("open");
-    assert!(other.verify_password(NEW.password, NOW).expect("verify"));
+    assert!(other.verify_password(&password, NOW).expect("verify"));
     assert!(other.verify_code(&code(&old, NOW), NOW).expect("verify"));
 
     assert_eq!(
-        store.replace_authenticator("wrong", NOW).expect("replace"),
+        store
+            .replace_authenticator(&made_up(), NOW)
+            .expect("replace"),
         None
     );
     let codes = store
-        .replace_authenticator(NEW.password, NOW)
+        .replace_authenticator(&password, NOW)
         .expect("replace")
         .expect("codes");
     assert_eq!(codes.len(), BACKUP_CODES);
@@ -229,7 +246,9 @@ fn replacing_the_authenticator_ends_the_old_one() {
 fn wiping_ends_every_session_and_a_new_operator_gets_a_new_id() {
     let dir = tempfile::tempdir().expect("dir");
     let store = AccountStore::open(dir.path()).expect("open");
-    store.create(NEW, NOW).expect("create");
+    let password = made_up();
+    let new = new_account(&password);
+    store.create(new, NOW).expect("create");
     let (first, epoch) = store.session_binding().expect("read").expect("bound");
     store.wipe().expect("wipe");
     assert_eq!(
@@ -237,8 +256,8 @@ fn wiping_ends_every_session_and_a_new_operator_gets_a_new_id() {
         Some((first.clone(), epoch + 1))
     );
     assert_eq!(store.profile().expect("read"), None);
-    assert!(!store.verify_password(NEW.password, NOW).expect("verify"));
-    store.create(NEW, NOW).expect("create");
+    assert!(!store.verify_password(&password, NOW).expect("verify"));
+    store.create(new, NOW).expect("create");
     let (second, later) = store.session_binding().expect("read").expect("bound");
     assert_ne!(first, second);
     assert_eq!(later, epoch + 2);
@@ -262,7 +281,7 @@ fn an_older_file_is_brought_up_to_date() {
     let again = AccountStore::open(dir.path()).expect("open again");
     assert_eq!(again.session_binding().expect("read"), Some(bound));
     assert!(
-        store.verify_password("anything", NOW).is_err(),
+        store.verify_password(&made_up(), NOW).is_err(),
         "'c' is no hash"
     );
 }

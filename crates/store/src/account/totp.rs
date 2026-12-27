@@ -10,7 +10,7 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha1::Sha1;
 
 use super::AccountError;
-use super::password::{random, same};
+use super::password::{no_randomness, same};
 use crate::vault::fernet::{Key, SALT_BYTES};
 
 /// Seconds one code lasts.
@@ -19,7 +19,7 @@ const STEP_SECONDS: u64 = 30;
 /// A new secret: 20 random bytes as 32 base32 characters.
 pub(super) fn new_secret() -> Result<String, AccountError> {
     let mut bytes = [0_u8; 20];
-    random(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(no_randomness)?;
     Ok(BASE32_NOPAD.encode(&bytes))
 }
 
@@ -85,8 +85,8 @@ pub(super) fn wrap(
 ) -> Result<(Vec<u8>, [u8; SALT_BYTES]), AccountError> {
     let mut salt = [0_u8; SALT_BYTES];
     let mut iv = [0_u8; 16];
-    random(&mut salt)?;
-    random(&mut iv)?;
+    getrandom::fill(&mut salt).map_err(no_randomness)?;
+    getrandom::fill(&mut iv).map_err(no_randomness)?;
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -140,9 +140,11 @@ mod tests {
     fn a_secret_is_32_characters_and_opens_only_with_its_password() {
         let secret = new_secret().expect("secret");
         assert_eq!(secret.len(), 32);
-        let (token, salt) = wrap(&secret, "right", 1_700_000_000.0).expect("wrap");
-        assert_eq!(unwrap(&token, &salt, "right"), Some(secret));
-        assert_eq!(unwrap(&token, &salt, "wrong"), None);
+        // Any two different texts will do for the passwords.
+        let (right, wrong) = (new_secret().expect("text"), new_secret().expect("text"));
+        let (token, salt) = wrap(&secret, &right, 1_700_000_000.0).expect("wrap");
+        assert_eq!(unwrap(&token, &salt, &right), Some(secret));
+        assert_eq!(unwrap(&token, &salt, &wrong), None);
     }
 
     #[test]

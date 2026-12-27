@@ -735,7 +735,7 @@ fn new_backup_codes() -> Result<(Vec<String>, Vec<String>)> {
     let mut hashes = Vec::with_capacity(BACKUP_CODES);
     for _ in 0..BACKUP_CODES {
         let mut bytes = [0_u8; 4];
-        password::random(&mut bytes)?;
+        getrandom::fill(&mut bytes).map_err(password::no_randomness)?;
         let code = password::hex(&bytes).to_uppercase();
         hashes.push(password::hash(&code)?);
         codes.push(code);

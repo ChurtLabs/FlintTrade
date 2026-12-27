@@ -26,7 +26,7 @@ fn hasher() -> Argon2<'static> {
 /// A new hash of `secret` with a fresh 16-byte salt.
 pub(super) fn hash(secret: &str) -> Result<String, AccountError> {
     let mut salt = [0_u8; 16];
-    random(&mut salt)?;
+    getrandom::fill(&mut salt).map_err(no_randomness)?;
     hasher()
         .hash_password_with_salt(secret.as_bytes(), &salt)
         .map(|hash| hash.to_string())
@@ -53,7 +53,7 @@ pub fn is_pin(pin: &str) -> bool {
 /// A new stored PIN.
 pub(super) fn hash_pin(pin: &str) -> Result<String, AccountError> {
     let mut salt = [0_u8; 16];
-    random(&mut salt)?;
+    getrandom::fill(&mut salt).map_err(no_randomness)?;
     Ok(format!("{}:{}", hex(&salt), hex(&pin_key(pin, &salt))))
 }
 
@@ -78,7 +78,7 @@ fn pin_key(pin: &str, salt: &[u8]) -> [u8; 32] {
 /// constant time.
 pub(super) fn same(left: &[u8], right: &[u8]) -> bool {
     let mut key = [0_u8; 32];
-    if random(&mut key).is_err() {
+    if getrandom::fill(&mut key).is_err() {
         return false;
     }
     let tag = |data: &[u8]| {
@@ -91,9 +91,9 @@ pub(super) fn same(left: &[u8], right: &[u8]) -> bool {
         .is_ok()
 }
 
-/// Fills `bytes` from the operating system.
-pub(super) fn random(bytes: &mut [u8]) -> Result<(), AccountError> {
-    getrandom::fill(bytes).map_err(|_| AccountError::NoRandomness)
+/// The operating system gave no random bytes.
+pub(super) fn no_randomness(_: getrandom::Error) -> AccountError {
+    AccountError::NoRandomness
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
