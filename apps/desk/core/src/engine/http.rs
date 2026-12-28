@@ -164,7 +164,7 @@ pub enum Method {
     Get,
     /// Signing in and out only.
     Post,
-    /// Saving the day's journal note only.
+    /// Saving the day's journal note and the order limits only.
     Put,
 }
 

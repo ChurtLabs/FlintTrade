@@ -1,0 +1,150 @@
+//! The order limits' database: what it keeps through a restart, and that it
+//! answers with an error, not a default, when it cannot be read.
+
+use flinttrade_core::Decimal;
+use flinttrade_core::safety::daily::{Effect, Latch, State};
+use flinttrade_core::safety::limits::OrderLimits;
+use flinttrade_core::safety::overtrading::{GuardRecord, SymbolRecord};
+use flinttrade_store::order_limits::{DB_NAME, OrderLimitsDb, OrderLimitsError, SavedLimits};
+use time::macros::date;
+
+fn file() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(DB_NAME);
+    (dir, path)
+}
+
+#[test]
+fn the_last_change_is_in_force() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    let start = SavedLimits {
+        limits: OrderLimits::START,
+        changed_ms: None,
+    };
+    assert_eq!(db.limits().expect("read"), start);
+
+    let mut limits = OrderLimits::START;
+    limits.lots.user = 8;
+    db.save_limits(&limits, 1).expect("save");
+    limits.loss_pause_pct = Decimal::new(25, 1);
+    db.save_limits(&limits, 2).expect("save");
+    drop(db);
+
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    let saved = SavedLimits {
+        limits,
+        changed_ms: Some(2),
+    };
+    assert_eq!(db.limits().expect("read"), saved);
+}
+
+#[test]
+fn limits_that_do_not_read_are_an_error() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    db.connection()
+        .execute(
+            "INSERT INTO limits_changes (limits, changed_ms) VALUES ('{\"lots_per_order\": 0}', 1)",
+            [],
+        )
+        .expect("write");
+    assert!(matches!(
+        db.limits(),
+        Err(OrderLimitsError::Unreadable("limit"))
+    ));
+}
+
+#[test]
+fn a_day_keeps_its_opening_money_and_its_latches() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    let (monday, tuesday) = (date!(2026 - 12 - 28), date!(2026 - 12 - 29));
+    let freeze = |capital: i64| Effect {
+        freeze: Some(Decimal::from(capital)),
+        latch: None,
+    };
+    let latch = |latch| Effect {
+        freeze: None,
+        latch: Some(latch),
+    };
+    assert_eq!(db.day("a", monday).expect("read"), None);
+    // Nothing to set a latch on.
+    assert!(db.apply_day("a", monday, latch(Latch::Pause)).is_err());
+
+    db.apply_day("a", monday, freeze(200_000)).expect("freeze");
+    db.apply_day("a", monday, freeze(1)).expect("kept");
+    db.apply_day("a", monday, latch(Latch::Pause))
+        .expect("pause");
+    let mut state = State::frozen(Decimal::from(200_000));
+    state.paused = true;
+    assert_eq!(db.day("a", monday).expect("read"), Some(state.clone()));
+    db.apply_day("a", monday, latch(Latch::HardStop))
+        .expect("close");
+    state.killed = true;
+    drop(db);
+
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.day("a", monday).expect("read"), Some(state));
+    assert_eq!(db.day("a", tuesday).expect("read"), None);
+    assert_eq!(db.day("b", monday).expect("read"), None);
+    db.clear_day("a", monday).expect("clear");
+    assert_eq!(db.day("a", monday).expect("read"), None);
+}
+
+#[test]
+fn each_accounts_guard_is_kept() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    let mut record = GuardRecord {
+        symbols: vec![SymbolRecord {
+            symbol: "NIFTY29DEC26FUT".to_owned(),
+            last_order_ms: Some(1_000),
+            count: 1,
+            counted_on: Some("2026-12-28".to_owned()),
+        }],
+        consecutive_losses: 2,
+        pause_until_ms: None,
+    };
+    db.save_guard("a", &record).expect("save");
+    record.consecutive_losses = 3;
+    db.save_guard("a", &record).expect("save");
+    db.save_guard("b", &record).expect("save");
+    drop(db);
+
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    let both = vec![("a".to_owned(), record.clone()), ("b".to_owned(), record)];
+    assert_eq!(db.guards().expect("read"), both);
+}
+
+#[test]
+fn a_newer_file_is_refused() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    db.connection()
+        .execute_batch("PRAGMA user_version = 2")
+        .expect("write");
+    drop(db);
+    assert!(matches!(
+        OrderLimitsDb::open(&path),
+        Err(OrderLimitsError::Newer(2))
+    ));
+}
+
+#[test]
+fn a_close_that_is_not_finished_is_remembered_until_it_is() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    let day = date!(2026 - 12 - 28);
+    let closing = Effect {
+        freeze: Some(Decimal::from(200_000)),
+        latch: Some(Latch::HardStop),
+    };
+    db.apply_day("a", day, closing).expect("closing");
+    drop(db);
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.unfinished_closes().expect("read"), ["a"]);
+    db.close_finished("a").expect("finished");
+    assert!(db.unfinished_closes().expect("read").is_empty());
+    assert!(db.day("a", day).expect("read").expect("day").killed);
+}

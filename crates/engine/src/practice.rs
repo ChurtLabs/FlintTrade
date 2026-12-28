@@ -70,10 +70,19 @@ pub const OPTION_PRICE_STALE: &str =
 /// The broker key Practice's order budget is kept under.
 pub const PRACTICE_BROKER: &str = "practice";
 
+fn contract_key(exchange: &str, symbol: &str) -> String {
+    format!(
+        "{}:{}",
+        exchange.trim().to_uppercase(),
+        symbol.trim().to_uppercase()
+    )
+}
+
 /// The latest tick of each contract.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ticks {
     latest: Marks,
+    deltas: BTreeMap<String, f64>,
 }
 
 impl Ticks {
@@ -82,6 +91,7 @@ impl Ticks {
     pub const fn new() -> Self {
         Self {
             latest: BTreeMap::new(),
+            deltas: BTreeMap::new(),
         }
     }
 
@@ -91,17 +101,34 @@ impl Ticks {
         if ltp <= Decimal::ZERO {
             return;
         }
-        let key = format!(
-            "{}:{}",
-            exchange.trim().to_uppercase(),
-            symbol.trim().to_uppercase()
-        );
+        let key = contract_key(exchange, symbol);
         match self.latest.get(&key) {
             Some(&(_, held)) if held.as_offset() > at.as_offset() => {}
             _ => {
                 self.latest.insert(key, (ltp, at));
             }
         }
+    }
+
+    /// Keeps an option's delta.
+    pub fn record_delta(&mut self, exchange: &str, symbol: &str, delta: f64) {
+        if delta.is_finite() {
+            self.deltas.insert(contract_key(exchange, symbol), delta);
+        }
+    }
+
+    /// An option's last delta, if the feed has sent one.
+    #[must_use]
+    pub fn delta(&self, exchange: &str, symbol: &str) -> Option<f64> {
+        self.deltas.get(&contract_key(exchange, symbol)).copied()
+    }
+
+    /// The contract's last price, however old.
+    #[must_use]
+    pub fn last(&self, exchange: &str, symbol: &str) -> Option<Decimal> {
+        self.latest
+            .get(&contract_key(exchange, symbol))
+            .map(|&(price, _)| price)
     }
 
     /// The latest tick for the contract, if it is positive and no older than
@@ -363,13 +390,21 @@ impl PracticeDesk {
         .unwrap_or_default()
     }
 
-    /// The MIS square-off at `now`, on every open MIS position's latest
-    /// tick, or its last mark in the saved account when that is later.
-    pub fn square_off(&mut self, market: &dyn Market, now: IstDateTime) -> IntradaySquareOff {
+    /// Whether the account holds this contract.
+    #[must_use]
+    pub fn holds(&self, exchange: &str, symbol: &str) -> bool {
+        let (exchange, symbol) = (exchange.trim(), symbol.trim());
+        self.book.positions.iter().any(|held| {
+            held.net_qty != 0
+                && held.symbol.eq_ignore_ascii_case(symbol)
+                && held.exchange.eq_ignore_ascii_case(exchange)
+        })
+    }
+
+    /// Every contract's latest tick, or its last mark in the saved account
+    /// when that is later.
+    fn latest_marks(&self) -> Marks {
         let mut marks = self.ticks.marks().clone();
-        if self.synced(now).is_err() {
-            return IntradaySquareOff::default();
-        }
         if let Some(saved) = self.store.as_ref().and_then(PracticeStore::marks) {
             for (contract, mark) in saved {
                 let held = marks.entry(contract.clone()).or_insert(*mark);
@@ -378,6 +413,31 @@ impl PracticeDesk {
                 }
             }
         }
+        marks
+    }
+
+    /// Cancels every resting order and closes every position at its latest
+    /// tick, where its market is open. A position without a price young
+    /// enough stays open: call it again.
+    pub fn close_all(&mut self, market: &dyn Market, now: IstDateTime) -> IntradaySquareOff {
+        if self.synced(now).is_err() {
+            return IntradaySquareOff::default();
+        }
+        let marks = self.latest_marks();
+        work(&mut self.store, &mut self.book, now, None, |book, _| {
+            let open = |exchange: &str, symbol: &str| market.session_open(exchange, symbol, now);
+            book.close_all(&marks, open, now)
+        })
+        .unwrap_or_default()
+    }
+
+    /// The MIS square-off at `now`, on every open MIS position's latest
+    /// tick, or its last mark in the saved account when that is later.
+    pub fn square_off(&mut self, market: &dyn Market, now: IstDateTime) -> IntradaySquareOff {
+        if self.synced(now).is_err() {
+            return IntradaySquareOff::default();
+        }
+        let marks = self.latest_marks();
         let intraday = self
             .book
             .positions

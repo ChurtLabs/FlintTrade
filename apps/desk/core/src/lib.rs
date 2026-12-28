@@ -11,6 +11,7 @@
 //!   and candles, the stream's thread and the day's first open interest.
 //! - [`order_gate`]: the one decision every desk order goes through, and
 //!   the account's journal, kill switch and MTM breaker.
+//! - [`risk_limits`]: the engine's order limits as Settings changes them.
 //! - [`practice_order`]: a Practice order as the engine's place route
 //!   reads it.
 //! - [`pin`]: FlintTrade's PIN lock, read from the workspace.
@@ -59,6 +60,7 @@ pub mod pomodoro;
 pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;
+pub mod risk_limits;
 pub mod safety_view;
 pub mod scan_view;
 pub mod settings;

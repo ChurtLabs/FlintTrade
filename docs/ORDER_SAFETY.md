@@ -653,7 +653,8 @@ Merged and running, observe-only:
   would decide the same and changes no decision. The counts are at
   `GET /api/v1/safety/shadow`.
 
-The desk's own `order_gate` sends Practice orders only, of at most 5 lots.
+The desk's own `order_gate` sends Practice orders only, of at most the user's
+lots limit (5 unless changed).
 
 The Rust order routes (`FLINTTRADE_RUST_ORDER_ROUTES`, off by default) differ
 from the rules above in how they size an order. An F&O order that adds risk is
@@ -667,6 +668,41 @@ There, the decision model stops AI orders only. On the user's own order it
 warns: the order goes on, and the answer carries the reason as
 `decision_model.warning`. It is not asked about an order of theirs with no
 note, or about an exit the open position proves.
+
+These limits are settings there, changed on the desk under Settings, Risk and
+safety, with the PIN (`PUT /api/v1/safety/limits`). An API key, an AI caller or
+an in-process caller cannot change them. They are kept in `order_limits.sqlite`
+in the workspace, with each account's day of loss and its overtrading guard, so
+a restart changes none of them. While that file cannot be read, no new entry is
+placed and a losing day closes nothing; exits go on, and the desk warns. A
+backup leaves the file out, so on a new machine the limits start again at the
+values below.
+
+| Limit | Starts at | May be |
+|---|---|---|
+| Lots per order | 5 | 1 to 500, and never above the exchange's freeze |
+| Lots per AI order | 1 | 1 to 500, never more than the user's |
+| Daily loss that pauses entries | 3% of the day's opening money | 0.1% to 50% |
+| Daily loss that closes everything | 5% of it, or ₹50,000 if that is lower | 0.1% to 50%, and ₹100 or more |
+| Open positions | 10 | 1 to 100 |
+| Margin in use, with the order's own | 60% | 1% to 100% |
+| Wait between entries in one contract | 60 seconds | 0 (off) to 3,600 |
+| Entries in one contract a day | 10 | 0 (off) to 1,000 |
+| Losses in a row that pause entries | 3 | 0 (off) to 100 |
+| How long that pause lasts | 300 seconds | 0 to 86,400 |
+
+A day's loss is measured on the money the day began with. A pause leaves
+resting orders in place. At the second step Practice cancels every resting
+order and closes every position at its live price; closing a Live account waits
+for the broker's own order path. A position with no live price yet, or whose
+market is shut, keeps its own exit orders and is closed as soon as it can be,
+the next day too, and nothing new opens before that. Otherwise both last until
+the next day, and neither ever stops an exit. In Practice there, an order on the
+other side of a position and no larger than it is an exit whatever else rests
+to close it: it is cut to what is still open when it fills, so it never opens a
+position. When a 1% move against the user could lose more than the pause,
+the order goes on and the answer says so in `one_percent_move.warning`; this
+replaces the net delta and net vega limits there.
 
 In review in #648:
 

@@ -18,8 +18,9 @@
 //! [`emergency_journal`] keeps the kill switch's durable latch and the
 //! emergency broker writes that were sent. [`broker_accounts`] adds, changes
 //! and removes broker accounts across the vault and the settings as one
-//! recorded operation. [`practice`] keeps the Practice
-//! account the engine trades.
+//! recorded operation. [`practice`] keeps the Practice account the engine
+//! trades. [`order_limits`] is the third database Rust owns: the order limits
+//! the user set, each account's day of loss and its overtrading guard.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -35,6 +36,7 @@ pub mod emergency_journal;
 pub mod journal;
 pub mod lease;
 pub mod notices;
+pub mod order_limits;
 pub mod practice;
 pub mod pyjson;
 pub mod scan_alerts;
@@ -55,6 +57,7 @@ pub use emergency_journal::{EmergencyJournal, EmergencyJournalError};
 #[cfg(unix)]
 pub use lease::SharedLocks;
 pub use lease::{LeaseError, WorkspaceLease};
+pub use order_limits::{OrderLimitsDb, OrderLimitsError};
 pub use practice::{PracticeRead, PracticeStore, PracticeStoreError};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};
 pub use vault::{Vault, VaultError};

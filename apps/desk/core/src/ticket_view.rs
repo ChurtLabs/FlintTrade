@@ -51,7 +51,7 @@ use crate::{
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
     order_gate::{
-        self, DeskOrder, Entry, Halt, Intent, MAX_LOTS, MIN_LOTS, Refusal, Source, clamp_lots,
+        self, DeskOrder, Entry, Halt, Intent, MIN_LOTS, Refusal, Source, clamp_lots, max_lots,
         read_lots, read_note,
     },
     orders_view::{self, Tone},
@@ -590,7 +590,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     // The lots, held to the gate's limits.
     let lots = read_lots(&form.lots);
     let lots_note = match (lots, form.lots.trim().parse::<u64>()) {
-        (Some(MAX_LOTS), Ok(typed)) if typed > u64::from(MAX_LOTS) => {
+        (Some(held), Ok(typed)) if held == max_lots() && typed > u64::from(held) => {
             Some(w::LOTS_HELD_HIGH.to_owned())
         }
         (Some(MIN_LOTS), Ok(0)) => Some(w::LOTS_HELD_LOW.to_owned()),

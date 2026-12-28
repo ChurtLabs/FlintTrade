@@ -41,6 +41,25 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   freeze quantity. It is refused with 400 `order_lots_limit`. This replaces
   the unit caps of L1 for those contracts and the decision model's 100 units;
   shares keep L1's 50,000. An exit the open position proves is not held to it.
+- **The limits are saved settings behind the PIN.** The engine's order routes
+  read them from `order_limits.sqlite` (`store::order_limits`,
+  `core::safety::limits`), not from the environment, and refuse a new entry
+  with 503 `order_limits_unavailable` while they cannot be read. They start at
+  10 open positions, 60% margin with the order's own margin counted, a pause at
+  3% of the day's loss and closing at 5% or ₹50,000, whichever is lower. The
+  Python's 5 positions, 15% hard stop and margin without the order still apply
+  on its own routes, as rows 49 and 58 say.
+- **The second loss step closes the Practice account.** It cancels every
+  resting order and closes every position at its live price, on each check
+  until none is left, the next day too (`engine::order_limits`); a position it
+  can't close yet keeps its own exit orders. Otherwise both steps last until the
+  next day. Live orders get the same two steps; closing a Live account waits for the
+  broker's order path. A proven exit is never stopped by the day's loss.
+- **A 1% move is a warning in place of net delta and net vega.** On the
+  engine's order routes the user is warned when a 1% move could lose more than
+  the day's pause (`core::safety::shock`). An option whose delta is not known
+  counts as moving in full with its underlying. Row 59's limits do not run
+  there.
 - **The engine reads the lot and the freeze itself.** They come from the
   broker's own contract file, downloaded each day and used for that day only
   (`engine::contracts`, `core::orders::listing`). A `lot_size` or `freeze_qty`

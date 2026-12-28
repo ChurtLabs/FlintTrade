@@ -23,6 +23,8 @@
 //! the MTM breaker when the day's loss reaches its limit ([`Halt`]). While
 //! it is, the gate refuses every new trade.
 
+use std::cell::Cell;
+
 use flinttrade_core::{
     Decimal,
     codes::{Mode, Side},
@@ -43,14 +45,33 @@ use crate::{
 
 /// The fewest lots one order may carry.
 pub const MIN_LOTS: u32 = 1;
-/// The most lots one order of the user's may carry: FlintTrade's one size
-/// limit, the same one the engine checks.
-pub const MAX_LOTS: u32 = LotLimits::START.user;
+/// The most lots one order of the user's may carry until the engine says
+/// what its limit is: what FlintTrade starts with.
+pub const START_LOTS: u32 = LotLimits::START.user;
 
-/// Lots held to [`MIN_LOTS`]..=[`MAX_LOTS`].
+thread_local! {
+    // The desk's widgets, its order gate and what it reads from the engine
+    // all run on the UI thread.
+    static MOST_LOTS: Cell<u32> = const { Cell::new(START_LOTS) };
+}
+
+/// The most lots one order of the user's may carry: FlintTrade's one size
+/// limit, as the engine last said it.
+#[must_use]
+pub fn max_lots() -> u32 {
+    MOST_LOTS.get()
+}
+
+/// Takes the engine's limit, or [`START_LOTS`] when it is not known. The
+/// engine checks every order against its own whatever is set here.
+pub fn set_max_lots(most: Option<u32>) {
+    MOST_LOTS.set(most.unwrap_or(START_LOTS).max(MIN_LOTS));
+}
+
+/// Lots held to [`MIN_LOTS`]..=[`max_lots`].
 #[must_use]
 pub fn clamp_lots(lots: i64) -> u32 {
-    let clamped = lots.clamp(i64::from(MIN_LOTS), i64::from(MAX_LOTS));
+    let clamped = lots.clamp(i64::from(MIN_LOTS), i64::from(max_lots()));
     u32::try_from(clamped).unwrap_or(MIN_LOTS)
 }
 
@@ -63,7 +84,7 @@ pub fn read_lots(text: &str) -> Option<u32> {
         return None;
     }
     // Too many digits for an i64 is still "more than the most".
-    Some(text.parse::<i64>().map_or(MAX_LOTS, clamp_lots))
+    Some(text.parse::<i64>().map_or_else(|_| max_lots(), clamp_lots))
 }
 
 /// The longest note an order carries, in characters: the most the engine
@@ -89,7 +110,7 @@ pub enum Intent {
         instrument: Instrument,
         /// Buy or sell.
         side: Side,
-        /// How many lots, from [`MIN_LOTS`] to [`MAX_LOTS`].
+        /// How many lots, from [`MIN_LOTS`] to [`max_lots`].
         lots: u32,
     },
 }
@@ -168,7 +189,7 @@ pub enum Refusal {
     /// No mode is in effect: the desk is not in Practice, and Live stays
     /// locked.
     NoMode,
-    /// The lots were outside [`MIN_LOTS`]..=[`MAX_LOTS`].
+    /// The lots were outside [`MIN_LOTS`]..=[`max_lots`].
     Lots(u32),
     /// The account is halted, so new trades are refused.
     Halted(Halt),
@@ -195,14 +216,14 @@ pub enum Outcome {
     Filled {
         /// The Practice order's id.
         order_id: String,
-        /// What the decision model warned about, or empty.
+        /// What the engine warned about, or empty.
         warning: String,
     },
     /// The engine placed it in the Practice account, resting at its limit.
     Resting {
         /// The Practice order's id.
         order_id: String,
-        /// What the decision model warned about, or empty.
+        /// What the engine warned about, or empty.
         warning: String,
     },
     /// The engine refused it, in its own words when it gave them. Nothing
@@ -212,7 +233,7 @@ pub enum Outcome {
     Unknown,
 }
 
-/// `text`, then the decision model's `warning` when there is one.
+/// `text`, then the engine's `warning` when there is one.
 #[must_use]
 pub fn and_warning(text: &str, warning: &str) -> String {
     if warning.is_empty() {
@@ -449,7 +470,7 @@ fn decide(
         return Err(Refusal::Halted(halt));
     }
     let Intent::Trade { lots, .. } = order.intent;
-    if !(MIN_LOTS..=MAX_LOTS).contains(&lots) {
+    if !(MIN_LOTS..=max_lots()).contains(&lots) {
         return Err(Refusal::Lots(lots));
     }
     let mut ticket = priced.map_err(Refusal::Price)?;
@@ -634,6 +655,16 @@ mod tests {
     }
 
     #[test]
+    fn the_engines_lot_limit_is_the_gates() {
+        set_max_lots(Some(9));
+        assert_eq!((clamp_lots(12), read_lots("8")), (9, Some(8)));
+        set_max_lots(Some(2));
+        assert_eq!((clamp_lots(5), read_lots("3")), (2, Some(2)));
+        set_max_lots(None);
+        assert_eq!(clamp_lots(12), START_LOTS);
+    }
+
+    #[test]
     fn lots_are_clamped_and_validated() {
         assert_eq!(clamp_lots(0), 1);
         assert_eq!(clamp_lots(-7), 1);
@@ -641,13 +672,13 @@ mod tests {
         assert_eq!(clamp_lots(6), 5);
         assert_eq!(read_lots(" 3 "), Some(3));
         assert_eq!(read_lots("0"), Some(1));
-        assert_eq!(read_lots("900"), Some(MAX_LOTS));
-        assert_eq!(read_lots("99999999999999999999999"), Some(MAX_LOTS));
+        assert_eq!(read_lots("900"), Some(START_LOTS));
+        assert_eq!(read_lots("99999999999999999999999"), Some(START_LOTS));
         assert_eq!(read_lots("-2"), None);
         assert_eq!(read_lots("1.5"), None);
         assert_eq!(read_lots(""), None);
         // The gate refuses lots a field would have clamped, in Practice.
-        for lots in [0, MAX_LOTS + 1, u32::MAX] {
+        for lots in [0, START_LOTS + 1, u32::MAX] {
             let order = trade(CALL, Side::Buy, lots);
             assert_eq!(
                 gate(&order, Some(Mode::Practice), confirmed()),

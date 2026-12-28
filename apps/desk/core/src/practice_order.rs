@@ -166,6 +166,8 @@ struct Placed {
     order_status: Option<String>,
     #[serde(default)]
     decision_model: serde_json::Value,
+    #[serde(default)]
+    one_percent_move: serde_json::Value,
 }
 
 #[derive(serde::Deserialize)]
@@ -201,10 +203,12 @@ pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
             return Some(Answer::Unknown);
         };
         let order_id = placed.order_id.trim().to_owned();
-        let warning = placed.decision_model["warning"]
-            .as_str()
-            .map(plain)
-            .unwrap_or_default();
+        // The decision model's, then what a 1% move could lose.
+        let warning = [&placed.decision_model, &placed.one_percent_move]
+            .iter()
+            .filter_map(|part| part["warning"].as_str().map(plain))
+            .collect::<Vec<_>>()
+            .join(" ");
         let standing = placed.order_status.unwrap_or(placed.status);
         return Some(match standing.trim().to_ascii_uppercase().as_str() {
             _ if order_id.is_empty() => Answer::Unknown,
@@ -383,6 +387,14 @@ mod tests {
                 warning: "Decision model is down.".to_owned(),
             })
         );
+        let both = br#"{"status": "success", "order_id": "9", "order_status": "COMPLETE",
+            "decision_model": {"warning": "Decision model is down."},
+            "one_percent_move": {"warning": "A 1% move against you could lose."}}"#;
+        assert!(matches!(
+            read_answer(200, both),
+            Some(Answer::Placed { warning, .. })
+                if warning == "Decision model is down. A 1% move against you could lose."
+        ));
         let filled = br#"{"status": "success", "order_id": "8", "order_status": "COMPLETE"}"#;
         assert_eq!(
             read_answer(200, filled),

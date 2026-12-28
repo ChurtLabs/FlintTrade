@@ -3,7 +3,8 @@
 //! Each account (selector) freezes its opening risk capital the first time
 //! it is checked in an IST trading day. A loss of `pause_pct` percent of that
 //! capital pauses new orders; a loss of `kill_pct` percent latches the hard
-//! stop. Both latches hold for the rest of the day until a manual reset, and
+//! stop, and so does a loss of `kill_rupees` when that is set and comes
+//! first. Both latches hold for the rest of the day until a manual reset, and
 //! neither cancels an order or closes a position: that is L5's work.
 //!
 //! The caller keeps the state per selector and session day, as the engine's
@@ -31,6 +32,8 @@ pub struct Limits {
     pub pause_pct: f64,
     /// Loss that latches the hard stop.
     pub kill_pct: f64,
+    /// Loss in rupees that latches the hard stop, whichever comes first.
+    pub kill_rupees: Option<Decimal>,
 }
 
 impl Default for Limits {
@@ -38,6 +41,7 @@ impl Default for Limits {
         Self {
             pause_pct: DEFAULT_PAUSE_PCT,
             kill_pct: DEFAULT_KILL_PCT,
+            kill_rupees: None,
         }
     }
 }
@@ -170,37 +174,69 @@ pub fn check(limits: &Limits, inputs: &Inputs<'_>) -> Check {
     if state.paused {
         return with(LayerResult::fail(Refusal::DailyLossPauseActive), None);
     }
-    let loss = if pnl < Decimal::ZERO {
-        -pnl
-    } else {
-        Decimal::ZERO
-    };
     let capital = state.opening_risk_capital;
+    let Some(breach) = breach(limits, capital, pnl) else {
+        return with(LayerResult::pass(super::Layer::DailyPnl), None);
+    };
+    let (loss_pct, limit_pct) = (ratio::pct(-pnl, capital), breach.limit_pct);
+    let refusal = match breach.latch {
+        Latch::HardStop => Refusal::DailyLossHardStop {
+            loss_pct,
+            limit_pct,
+        },
+        Latch::Pause => Refusal::DailyLossPause {
+            loss_pct,
+            limit_pct,
+        },
+    };
+    with(LayerResult::fail(refusal), Some(breach.latch))
+}
+
+/// A loss limit that a day's loss has reached.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Breach {
+    /// Which one.
+    pub latch: Latch,
+    /// The limit, in percent of the opening capital; a limit in rupees as
+    /// the share it is.
+    pub limit_pct: f64,
+}
+
+/// The limit a day's P&L of `pnl` on `capital` has reached: the hard stop
+/// before the pause. A capital that is not above zero reaches every limit
+/// with any loss.
+#[must_use]
+pub fn breach(limits: &Limits, capital: Decimal, pnl: Decimal) -> Option<Breach> {
+    if pnl >= Decimal::ZERO {
+        return None;
+    }
+    let loss = -pnl;
     let reached = |limit: f64| {
-        matches!(
-            ratio::compare_pct(loss, capital, limit),
-            Some(Ordering::Greater | Ordering::Equal)
-        )
+        capital <= Decimal::ZERO
+            || matches!(
+                ratio::compare_pct(loss, capital, limit),
+                Some(Ordering::Greater | Ordering::Equal)
+            )
+    };
+    let stop = |limit_pct| {
+        Some(Breach {
+            latch: Latch::HardStop,
+            limit_pct,
+        })
     };
     if reached(limits.kill_pct) {
-        return with(
-            LayerResult::fail(Refusal::DailyLossHardStop {
-                loss_pct: ratio::pct(loss, capital),
-                limit_pct: limits.kill_pct,
-            }),
-            Some(Latch::HardStop),
-        );
+        return stop(limits.kill_pct);
     }
-    if reached(limits.pause_pct) {
-        return with(
-            LayerResult::fail(Refusal::DailyLossPause {
-                loss_pct: ratio::pct(loss, capital),
-                limit_pct: limits.pause_pct,
-            }),
-            Some(Latch::Pause),
-        );
+    if let Some(most) = limits
+        .kill_rupees
+        .filter(|most| *most > Decimal::ZERO && loss >= *most)
+    {
+        return stop(f64::try_from(ratio::pct(most, capital)).unwrap_or(limits.kill_pct));
     }
-    with(LayerResult::pass(super::Layer::DailyPnl), None)
+    reached(limits.pause_pct).then_some(Breach {
+        latch: Latch::Pause,
+        limit_pct: limits.pause_pct,
+    })
 }
 
 /// Why a change to the stored state was refused.
@@ -292,5 +328,32 @@ pub fn latched(state: &State, latch: Latch) -> State {
         paused: state.paused || latch == Latch::Pause,
         killed: state.killed || latch == Latch::HardStop,
         ..state.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rupee_limit_closes_when_it_comes_first() {
+        let limits = Limits {
+            pause_pct: 3.0,
+            kill_pct: 5.0,
+            kill_rupees: Some(Decimal::from(50_000)),
+        };
+        let latch = |capital: i64, pnl: i64| {
+            breach(&limits, Decimal::from(capital), Decimal::from(pnl)).map(|breach| breach.latch)
+        };
+        // Rs 2 lakh: 3% is 6,000 and 5% is 10,000.
+        assert_eq!(latch(200_000, -5_999), None);
+        assert_eq!(latch(200_000, -6_000), Some(Latch::Pause));
+        assert_eq!(latch(200_000, -10_000), Some(Latch::HardStop));
+        assert_eq!(latch(200_000, 10_000), None);
+        // Rs 50 lakh: 50,000 is only 1%.
+        assert_eq!(latch(5_000_000, -49_999), None);
+        assert_eq!(latch(5_000_000, -50_000), Some(Latch::HardStop));
+        // Nothing left to measure a loss against.
+        assert_eq!(latch(0, -1), Some(Latch::HardStop));
     }
 }

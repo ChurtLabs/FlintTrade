@@ -14,21 +14,26 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
+use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::kill::WriteRefusal;
+use flinttrade_core::safety::shock::Leg;
+use flinttrade_core::session::Calendar;
 use http::StatusCode;
 use serde_json::Value;
 
 use crate::http::{Request, Response};
 use crate::kill::check_journal;
 use crate::live::{
-    Check, OrderBody, Sizing, decision_check, live_path_locked, live_target, quantity_of,
-    quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warning,
+    Check, LiveInputs, LivePosition, OrderBody, Sizing, Warnings, decision_check, live_path_locked,
+    live_target, one_percent_warning, order_type_of, price_of, quantity_of, quantity_refusal,
+    reduces, rule_refusal, safety_refusal, state_unavailable, with_warnings,
 };
 use crate::margins::{self, Opening};
 use crate::mode_switch::trader;
-use crate::practice::FIRST_PRICE_WAIT;
+use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
+use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
-use crate::{Body, Held, Services, State, bracket, gtt};
+use crate::{Body, Held, Services, State, bracket, gtt, words};
 
 /// Every order route starts with this.
 pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
@@ -139,7 +144,7 @@ pub fn practice_place(
     trader: Trader,
 ) -> Response {
     let now = services.clock.now();
-    let order = match OrderBody::read(body) {
+    let mut order = match OrderBody::read(body) {
         Ok(order) => order,
         Err(refused) => return refused,
     };
@@ -153,7 +158,7 @@ pub fn practice_place(
     {
         return refused;
     }
-    let request = PlaceRequest {
+    let mut request = PlaceRequest {
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
         side: order.side,
@@ -170,6 +175,12 @@ pub fn practice_place(
     };
     if let Err(refused) = state.practice.sync(now) {
         return refused;
+    }
+    // No larger than what is open, it is an exit, whatever else rests to
+    // close it: it is cut to what is left when it fills, and never opens.
+    if state.practice.book.reduces(&request) {
+        order.exit_only = true;
+        request.exit_only = true;
     }
     let sizing = sizing(state, services, &order, trader, true);
     if let Some(refused) =
@@ -202,12 +213,12 @@ pub fn practice_place(
             "Not placed. Upstox's margin for selling this first could not be read. Check that Upstox is signed in, then try again.",
         );
     }
-    let mut warning = None;
+    let mut warnings = Warnings::default();
     let admitted = !state.practice.book.is_exit(&request);
     if admitted {
         let proposal = order.proposal(Mode::Practice, trader);
         match state.unlocked(|| decision_check(services.decision.as_ref(), &proposal)) {
-            Ok(warned) => warning = warned,
+            Ok(warned) => warnings.model = warned,
             Err(refused) => return refused,
         }
     }
@@ -222,7 +233,29 @@ pub fn practice_place(
     }
     // The book and the time may have moved while the model was asked.
     let now = services.clock.now();
+    if let Err(refused) = state.practice.sync(now) {
+        return refused;
+    }
     let exit = state.practice.book.is_exit(&request);
+    if admitted && !exit {
+        let mut request = PlaceRequest {
+            unit_margin,
+            ..request
+        };
+        if order.order_type == OrderType::Market {
+            request.price = state
+                .practice
+                .ticks
+                .last(&order.exchange, &order.symbol)
+                .unwrap_or_default();
+        }
+        let blocks = state.practice.book.margin_for(&request).unwrap_or_default();
+        let used = state.practice.book.capital.used_margin + blocks;
+        if let Some(refused) = practice_limits(state, &order, used, now) {
+            return refused;
+        }
+        warnings.one_percent = practice_move_warning(state, &order, now);
+    }
     let answer = state.practice.place(
         &order,
         exit,
@@ -232,7 +265,122 @@ pub fn practice_place(
         services.feed.as_ref(),
         now,
     );
-    with_warning(answer, warning)
+    if !answer.status.is_success() {
+        warnings.one_percent = None;
+    }
+    // Not saved now, it is tried again before the next entry.
+    let _ = state.keep_practice_guard(now);
+    with_warnings(answer, warnings)
+}
+
+/// The five layers on a Practice order that is not an exit, with `used`
+/// margin blocked once it is placed. They are the ones Live runs; the book's
+/// own overtrading guard follows them.
+fn practice_limits(
+    state: &mut State,
+    order: &OrderBody,
+    used: Decimal,
+    now: IstDateTime,
+) -> Option<Response> {
+    if let Err(refused) = state.limits_ready(now) {
+        return Some(refused);
+    }
+    let loss = state.practice_loss(now);
+    let book = &state.practice.book;
+    let inputs = LiveInputs {
+        ltp: state.practice.ticks.fresh(
+            &order.exchange,
+            &order.symbol,
+            now,
+            MARKET_TICK_MAX_AGE_SECONDS,
+        ),
+        positions: book
+            .positions
+            .iter()
+            .filter(|held| held.net_qty != 0)
+            .map(|held| LivePosition {
+                symbol: held.symbol.clone(),
+                exchange: held.exchange.clone(),
+                product: held.product.code().to_owned(),
+                quantity: held.net_qty.to_string(),
+            })
+            .collect(),
+        used_margin: used,
+        total_balance: book.capital.current,
+        net_delta: 0.0,
+        net_vega: 0.0,
+        daily_pnl: Some(loss.pnl),
+        starting_capital: Some(loss.opening),
+        calendar: Calendar::default(),
+        expiry_calendar: None,
+    };
+    // Practice takes an order at any hour, to rest for the next session.
+    let config = SafetyConfig {
+        check_market_hours: false,
+        ..state.safety.clone()
+    };
+    let (refused, effect) = safety_refusal(
+        &config,
+        &state.kill.switch,
+        &mut state.live_guards,
+        PRACTICE_ACCOUNT,
+        order,
+        &inputs,
+        &(loss.stored, loss.unsaved),
+        false,
+        now,
+        Check::Layers,
+    );
+    let kept = state
+        .remembered
+        .keep_day(PRACTICE_ACCOUNT, now.date(), effect);
+    refused.or_else(|| (!kept).then(state_unavailable))
+}
+
+/// The warning about a 1% move for a Practice entry.
+fn practice_move_warning(state: &mut State, order: &OrderBody, now: IstDateTime) -> Option<String> {
+    let opening = state.practice.book.day(now.date()).opening;
+    let (pause, _) = loss_steps(state.remembered.limits(), opening);
+    let ticks = &state.practice.ticks;
+    let held = state
+        .practice
+        .book
+        .positions
+        .iter()
+        .filter(|held| held.net_qty != 0)
+        .map(|held| Leg {
+            symbol: &held.symbol,
+            units: held.net_qty,
+            price: ticks
+                .last(&held.exchange, &held.symbol)
+                .or(held.last_mark)
+                .unwrap_or(held.avg_price),
+            delta: ticks.delta(&held.exchange, &held.symbol),
+        })
+        .collect();
+    one_percent_warning(held, order_leg(state, order), pause)
+}
+
+/// `order` as the position it would add, at the last price the feed gave, or
+/// its own.
+fn order_leg<'a>(state: &State, order: &'a OrderBody) -> Leg<'a> {
+    let ticks = &state.practice.ticks;
+    Leg {
+        symbol: &order.symbol,
+        units: match order.side {
+            Side::Buy => order.quantity,
+            Side::Sell => -order.quantity,
+        },
+        price: ticks
+            .last(&order.exchange, &order.symbol)
+            .or(order.last_price)
+            .unwrap_or(if order.price.is_zero() {
+                order.trigger_price
+            } else {
+                order.price
+            }),
+        delta: ticks.delta(&order.exchange, &order.symbol),
+    }
 }
 
 /// Asks for the prices of a market order's contract when it has none to fill
@@ -293,37 +441,124 @@ fn reduces_live(
     reduces(order, &positions, &resting)
 }
 
-/// The size checks on a Practice modify that changes the quantity. Added
-/// units that only close more of the position are an exit's. `None` leaves
-/// the answer to the book.
-fn practice_modify_refusal(
-    state: &State,
+/// The checks on a Practice modify: a new quantity's size, then, when any
+/// of the order would still open a position, the five layers on it as it
+/// would rest. A modify that only takes units off skips them. Answers
+/// the order as it would rest when it still opens a position; what does not
+/// read is the book's to refuse.
+fn practice_modify_check(
+    state: &mut State,
     services: &Services,
     body: &Body,
     trader: Trader,
-) -> Option<Response> {
-    let quantity = quantity_of(body.get("quantity").filter(|value| !value.is_null())).ok()?;
-    let held = state.practice.named(body)?;
-    let held_quantity = i64::try_from(held.quantity).ok()?;
-    if quantity == held_quantity {
-        return None;
-    }
+    now: IstDateTime,
+) -> Result<Option<OrderBody>, Response> {
+    let Some(held) = state.practice.named(body).cloned() else {
+        return Ok(None);
+    };
+    let Ok(held_quantity) = i64::try_from(held.quantity) else {
+        return Ok(None);
+    };
+    let given = |key: &str| body.get(key).filter(|value| !value.is_null());
+    let quantity = match given("quantity") {
+        Some(value) => quantity_of(Some(value)),
+        None => Ok(held_quantity),
+    };
+    let price = given("price").map_or(Ok(held.price), |value| price_of(Some(value), "price"));
+    let trigger = given("trigger_price").map_or(Ok(held.trigger_price), |value| {
+        price_of(Some(value), "trigger_price")
+    });
+    let named = given("order_type").or_else(|| given("pricetype")).is_some();
+    let order_type = if named {
+        order_type_of(body)
+    } else {
+        Ok(held.order_type)
+    };
+    let (Ok(quantity), Ok(price), Ok(trigger_price), Ok(order_type)) =
+        (quantity, price, trigger, order_type)
+    else {
+        return Ok(None);
+    };
     let order = OrderBody {
         symbol: held.symbol.clone(),
         exchange: held.exchange.clone(),
         side: held.side,
         quantity,
         product: held.product,
-        order_type: held.order_type,
-        price: held.price,
-        trigger_price: held.trigger_price,
+        order_type,
+        price,
+        trigger_price,
         validity: None,
         last_price: None,
         strategy: String::new(),
-        exit_only: false,
+        exit_only: held.exit_only,
         instrument: None,
         note: String::new(),
     };
+    if quantity != held_quantity
+        && let Some(refused) =
+            practice_resize_refusal(state, services, &order, held_quantity, trader)
+    {
+        return Err(refused);
+    }
+    let same =
+        (price, trigger_price, order_type) == (held.price, held.trigger_price, held.order_type);
+    if quantity <= held_quantity && same {
+        return Ok(None);
+    }
+    let units = u64::try_from(quantity).unwrap_or(0);
+    let margin_price = if price > Decimal::ZERO {
+        price
+    } else {
+        trigger_price
+    };
+    let Some(used) = state
+        .practice
+        .book
+        .margin_after_change(held.id, units, margin_price)
+    else {
+        return Ok(None);
+    };
+    match practice_limits(state, &order, used, now) {
+        Some(refused) => Err(refused),
+        None => Ok(Some(order)),
+    }
+}
+
+/// `modify` in Practice: the checks, the change, then the warning about a 1%
+/// move with the order as it now rests.
+fn practice_modify(
+    state: &mut State,
+    services: &Services,
+    body: &Body,
+    trader: Trader,
+    now: IstDateTime,
+) -> Response {
+    let order = match practice_modify_check(state, services, body, trader, now) {
+        Ok(order) => order,
+        Err(refused) => return refused,
+    };
+    let answer = state.practice.modify(body, now);
+    let warnings = Warnings {
+        one_percent: order
+            .filter(|_| answer.status.is_success())
+            .and_then(|order| practice_move_warning(state, &order, now)),
+        ..Warnings::default()
+    };
+    with_warnings(answer, warnings)
+}
+
+/// The size checks on a Practice order whose quantity changes from
+/// `held_quantity`. Added units that only close more of the position are an
+/// exit's.
+fn practice_resize_refusal(
+    state: &State,
+    services: &Services,
+    order: &OrderBody,
+    held_quantity: i64,
+    trader: Trader,
+) -> Option<Response> {
+    let quantity = order.quantity;
     let added = PlaceRequest {
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
@@ -335,12 +570,12 @@ fn practice_modify_refusal(
         trigger_price: order.trigger_price,
         strategy: String::new(),
         price_source: None,
-        exit_only: false,
+        exit_only: order.exit_only,
         fill_price: None,
         unit_margin: None,
     };
-    let sizing = sizing(state, services, &order, trader, quantity > held_quantity);
-    quantity_refusal(&order, sizing, || state.practice.book.is_exit(&added))
+    let sizing = sizing(state, services, order, trader, quantity > held_quantity);
+    quantity_refusal(order, sizing, || state.practice.book.is_exit(&added))
 }
 
 /// A Live place's admission, then the lock: the PIN unlock, the target,
@@ -369,7 +604,7 @@ pub fn live_place(
         Err(refused) => return refused,
     };
     match admit_live(state, services, &selector, &order, Check::Entry, trader) {
-        Ok(warning) => with_warning(live_path_locked(), warning),
+        Ok(warnings) => with_warnings(live_path_locked(), warnings),
         Err(refused) => refused,
     }
 }
@@ -391,7 +626,7 @@ pub fn admit_live(
     order: &OrderBody,
     check: Check,
     trader: Trader,
-) -> Result<Option<String>, Response> {
+) -> Result<Warnings, Response> {
     let now = services.clock.now();
     let broker = selector.split(':').next().unwrap_or_default();
     if let Some(refused) = rule_refusal(order, broker, now.date(), minutes_of(now)) {
@@ -407,37 +642,99 @@ pub fn admit_live(
         return Err(state_unavailable());
     }
     let exit = reduces_live(services, selector, order, None);
-    let warning = if exit || check == Check::Layers {
+    let model = if exit || check == Check::Layers {
         None
     } else {
         let proposal = order.proposal(Mode::Live, trader);
         state.unlocked(|| decision_check(services.decision.as_ref(), &proposal))?
     };
-    let Some(inputs) = services.live.safety_inputs(selector, order) else {
+    let mut warnings = Warnings {
+        model,
+        ..Warnings::default()
+    };
+    let Some(mut inputs) = services.live.safety_inputs(selector, order) else {
         return Err(state_unavailable());
     };
+    if !exit && check == Check::Entry {
+        // The margin in use once this order is in, not before it.
+        let Some(margin) = services.live.required_margin(selector, order) else {
+            return Err(state_unavailable());
+        };
+        inputs.used_margin += margin;
+    }
     // The position may have closed since: this is no longer an exit.
     if exit && !reduces_live(services, selector, order, None) {
         return Err(state_unavailable());
     }
     let now = services.clock.now();
-    let live = services.live.as_ref();
     let state: &mut State = state;
     if let Some(refused) = journal_block(state, services, selector) {
         return Err(refused);
     }
-    let refused = safety_refusal(
+    if !exit {
+        state.limits_ready(now)?;
+    }
+    if let Some(refused) = live_layers(state, selector, order, &inputs, exit, now, check) {
+        return Err(refused);
+    }
+    if !exit && check == Check::Entry {
+        let opening = inputs.starting_capital.unwrap_or_default();
+        let (pause, _) = loss_steps(state.remembered.limits(), opening);
+        let ticks = &state.practice.ticks;
+        let held = inputs
+            .positions
+            .iter()
+            .map(|held| Leg {
+                symbol: &held.symbol,
+                units: held.quantity.trim().parse().unwrap_or_default(),
+                price: ticks.last(&held.exchange, &held.symbol).unwrap_or_default(),
+                delta: ticks.delta(&held.exchange, &held.symbol),
+            })
+            .collect();
+        warnings.one_percent = one_percent_warning(held, order_leg(state, order), pause);
+    }
+    Ok(warnings)
+}
+
+/// The five layers (and the guard, for an entry) on one Live order, with
+/// what they ask to be kept saved before the answer. An entry whose day or
+/// guard could not be saved is refused.
+fn live_layers(
+    state: &mut State,
+    selector: &str,
+    order: &OrderBody,
+    inputs: &LiveInputs,
+    exit: bool,
+    now: IstDateTime,
+    check: Check,
+) -> Option<Response> {
+    let today = now.date();
+    let day = (
+        state.remembered.day(selector, today),
+        state.remembered.unsaved(selector, today),
+    );
+    let (refused, effect) = safety_refusal(
         &state.safety,
         &state.kill.switch,
         &mut state.live_guards,
         selector,
         order,
-        &inputs,
+        inputs,
+        &day,
+        exit,
         now,
         check,
-        &|effect| live.store_daily_effect(selector, effect),
     );
-    refused.map_or(Ok(warning), Err)
+    if exit {
+        return refused;
+    }
+    let mut kept = state.remembered.keep_day(selector, today, effect);
+    if check == Check::Entry
+        && let Some(guard) = state.live_guards.get(selector)
+    {
+        kept &= state.remembered.keep_guard(selector, guard, now);
+    }
+    refused.or_else(|| (!kept).then(state_unavailable))
 }
 
 /// `POST /api/v1/orders/<broker>/place|modify|cancel`: Live only.
@@ -512,8 +809,7 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
             }
         }
         return match action {
-            "modify" => practice_modify_refusal(state, services, &body, trader(request))
-                .unwrap_or_else(|| state.practice.modify(&body, now)),
+            "modify" => practice_modify(state, services, &body, trader(request), now),
             "cancel" => state.practice.cancel(&body, now),
             _ => state.practice.cancel_all(now),
         };
@@ -581,11 +877,7 @@ fn kill_block(state: &mut State, services: &Services, selector: &str) -> Option<
                 "status": "error",
                 "code": refusal.code(),
                 "layer": refusal.layer().code(),
-                "message": format!(
-                    "Order blocked by safety system [{}]: {}",
-                    refusal.layer().code(),
-                    refusal.code()
-                ),
+                "message": format!("Not sent. {}", words::safety_words(&refusal)),
             }),
         )
     })
@@ -727,21 +1019,23 @@ fn live_modify(
     let no_increase =
         same_exposure && proposed.quantity <= held.quantity && proposed_margin <= held_margin;
     if !no_increase {
-        let Some(inputs) = services.live.safety_inputs(selector, &proposed) else {
+        let Some(mut inputs) = services.live.safety_inputs(selector, &proposed) else {
             return state_unavailable();
         };
-        let live = services.live.as_ref();
+        inputs.used_margin += (proposed_margin - held_margin).max(Decimal::ZERO);
         let now = services.clock.now();
-        if let Some(refused) = safety_refusal(
-            &state.safety,
-            &state.kill.switch,
-            &mut state.live_guards,
+        let exit = reduces_live(services, selector, &proposed, Some(&order_id));
+        if !exit && let Err(refused) = state.limits_ready(now) {
+            return refused;
+        }
+        if let Some(refused) = live_layers(
+            state,
             selector,
             &proposed,
             &inputs,
+            exit,
             now,
             Check::Layers,
-            &|effect| live.store_daily_effect(selector, effect),
         ) {
             return refused;
         }

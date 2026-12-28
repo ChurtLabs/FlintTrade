@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use time::{Date, Duration, Time};
 
 use crate::ist::IstDateTime;
@@ -125,6 +126,31 @@ pub struct OvertradingGuard {
     pause_until: Option<IstDateTime>,
 }
 
+/// One symbol's part of a [`GuardRecord`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolRecord {
+    /// The symbol.
+    pub symbol: String,
+    /// Its last order, in milliseconds since the Unix epoch.
+    pub last_order_ms: Option<i64>,
+    /// Its orders on [`Self::counted_on`].
+    pub count: u64,
+    /// The IST date they are counted on, as `YYYY-MM-DD`.
+    pub counted_on: Option<String>,
+}
+
+/// What a guard remembers, to be saved: its counts, its losing streak and
+/// its pause, without its thresholds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardRecord {
+    /// Each symbol it has seen an order for.
+    pub symbols: Vec<SymbolRecord>,
+    /// The losing streak.
+    pub consecutive_losses: u64,
+    /// When its pause ends, in milliseconds since the Unix epoch.
+    pub pause_until_ms: Option<i64>,
+}
+
 /// Nanoseconds in an hour.
 const NANOS_PER_HOUR: Decimal = Decimal::from_parts(817_405_952, 838, 0, false, 0);
 
@@ -147,6 +173,68 @@ impl OvertradingGuard {
     #[must_use]
     pub const fn config(&self) -> &OvertradingConfig {
         &self.config
+    }
+
+    /// Changes the thresholds; what it has counted stays. A pause already
+    /// running ends when it was to end.
+    pub const fn set_config(&mut self, config: OvertradingConfig) {
+        self.config = config;
+    }
+
+    /// What it remembers at `at`, to be saved: a symbol last seen on an
+    /// earlier day, whose count has ended, is left out.
+    #[must_use]
+    pub fn record(&self, at: IstDateTime) -> GuardRecord {
+        let today = at.date();
+        GuardRecord {
+            symbols: self
+                .symbols
+                .iter()
+                .filter(|(_, state)| {
+                    state.counted_on == Some(today)
+                        || state.last_order_at.is_some_and(|last| last.date() == today)
+                })
+                .map(|(symbol, state)| SymbolRecord {
+                    symbol: symbol.clone(),
+                    last_order_ms: state.last_order_at.map(IstDateTime::unix_millis),
+                    count: state.daily_trade_count,
+                    counted_on: state.counted_on.map(|on| on.to_string()),
+                })
+                .collect(),
+            consecutive_losses: self.consecutive_losses,
+            pause_until_ms: self.pause_until.map(IstDateTime::unix_millis),
+        }
+    }
+
+    /// The guard that remembered `record`, under `config`; `None` when a
+    /// date or time in it does not read.
+    #[must_use]
+    pub fn recorded(config: OvertradingConfig, record: &GuardRecord) -> Option<Self> {
+        let at = |millis: Option<i64>| match millis {
+            None => Some(None),
+            Some(millis) => IstDateTime::from_unix_millis(millis).map(Some),
+        };
+        let mut symbols = BTreeMap::new();
+        for saved in &record.symbols {
+            let counted_on = match &saved.counted_on {
+                None => None,
+                Some(text) => Some(crate::orders::parse_date(text)?),
+            };
+            symbols.insert(
+                saved.symbol.clone(),
+                SymbolState {
+                    last_order_at: at(saved.last_order_ms)?,
+                    daily_trade_count: saved.count,
+                    counted_on,
+                },
+            );
+        }
+        Some(Self {
+            config,
+            symbols,
+            consecutive_losses: record.consecutive_losses,
+            pause_until: at(record.pause_until_ms)?,
+        })
     }
 
     /// The losing streak.
@@ -305,6 +393,19 @@ impl OvertradingGuards {
         &self.config
     }
 
+    /// Changes the thresholds of every guard, made and to come.
+    pub fn set_config(&mut self, config: OvertradingConfig) {
+        self.config = config;
+        for guard in self.guards.values_mut() {
+            guard.set_config(config);
+        }
+    }
+
+    /// Puts back the guard an account had, as it was saved.
+    pub fn restore(&mut self, selector: &str, guard: OvertradingGuard) {
+        self.guards.insert(selector.to_owned(), guard);
+    }
+
     /// The guard for `selector`, made on first use.
     ///
     /// # Errors
@@ -360,6 +461,46 @@ mod tests {
     #[test]
     fn nanos_per_hour() {
         assert_eq!(NANOS_PER_HOUR, Decimal::from(3_600_000_000_000_i64));
+    }
+
+    #[test]
+    fn a_saved_guard_goes_on_where_it_was() {
+        let at = |hour, minute| {
+            IstDateTime::new(
+                time::macros::date!(2026 - 12 - 28),
+                Time::from_hms(hour, minute, 0).expect("time"),
+            )
+        };
+        let config = OvertradingConfig {
+            daily_trade_limit_per_symbol: 2,
+            ..OvertradingConfig::default()
+        };
+        let mut guard = OvertradingGuard::new(config);
+        assert_eq!(guard.admit("A", at(10, 0)), Ok(()));
+        assert_eq!(guard.admit("A", at(10, 5)), Ok(()));
+        assert_eq!(guard.admit("B", at(10, 5)), Ok(()));
+        for _ in 0..3 {
+            guard.record_trade_result(Decimal::NEGATIVE_ONE, at(10, 6));
+        }
+        let saved = serde_json::to_string(&guard.record(at(10, 6))).expect("json");
+        let record = serde_json::from_str(&saved).expect("read");
+        let mut again = OvertradingGuard::recorded(config, &record).expect("guard");
+        assert_eq!(again, guard);
+        assert!(matches!(
+            again.can_trade("C", at(10, 7)),
+            Err(OvertradingRefusal::Paused { losses: 3, .. })
+        ));
+        assert_eq!(
+            again.can_trade("A", at(10, 30)),
+            Err(OvertradingRefusal::DailyLimit { limit: 2 })
+        );
+        // The next day only the streak and the pause are worth keeping.
+        let tomorrow = IstDateTime::new(time::macros::date!(2026 - 12 - 29), Time::MIDNIGHT);
+        assert!(guard.record(tomorrow).symbols.is_empty());
+
+        let mut broken = guard.record(at(10, 6));
+        broken.symbols[0].counted_on = Some("yesterday".to_owned());
+        assert_eq!(OvertradingGuard::recorded(config, &broken), None);
     }
 
     #[test]

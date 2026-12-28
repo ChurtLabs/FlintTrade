@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use flinttrade_core::Decimal;
 use flinttrade_view::engine::Condition;
 use serde_json::Value;
 
-use super::client::{Client, LinkError, Listed, Lookup, Part, Session, SignInError};
+use super::client::{Client, LimitsChange, LinkError, Listed, Lookup, Part, Session, SignInError};
 use super::http::{Address, Limits};
 use super::{LinkState, now_ist, state_without_session};
 
@@ -553,6 +554,82 @@ fn saving_the_note_puts_only_the_text() {
     let body = request.split("\r\n\r\n").nth(1).expect("body");
     let sent: Value = serde_json::from_str(body).expect("json body");
     assert_eq!(sent, serde_json::json!({ "content": typed }));
+}
+
+/// The limits as the Rust order routes answer them.
+fn limits_page(lots: u32) -> String {
+    serde_json::json!({"status": "success", "data": {
+        "limits": {"lots_per_order": lots, "loss_pause_pct": "3"},
+        "changed_ms": null,
+        "ranges": {
+            "lots_per_order": {"label": "Lots per order", "least": "1", "most": "500", "whole": true},
+            "loss_pause_pct": {"label": "The daily loss that pauses entries", "least": "0.1", "most": "50", "whole": false},
+        },
+        "practice_day": {"opening": "1000000.00", "pnl": "-120.50", "pauses_at_loss": "30000.00",
+            "closes_at_loss": "50000.00", "paused": false, "closed": false},
+    }})
+    .to_string()
+}
+
+#[test]
+fn the_order_limits_are_read_and_changed_with_the_pin() {
+    let fake = Fake::start(vec![
+        Reply::Sized(200, limits_page(5)),
+        Reply::Sized(200, limits_page(3)),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let Ok(Some(Part::Read(page))) = client.order_limits(&session) else {
+        panic!("limits");
+    };
+    assert_eq!(page.limits["lots_per_order"].0, Decimal::from(5));
+    assert_eq!(page.ranges["loss_pause_pct"].least, Decimal::new(1, 1));
+    assert_eq!(page.practice_day.pnl, Decimal::new(-12_050, 2));
+    let changes = [("lots_per_order".to_owned(), "3".to_owned())];
+    let changed = client.change_order_limits(&session, b"4821", &changes);
+    let Ok(LimitsChange::Saved(page)) = changed else {
+        panic!("saved: {changed:?}");
+    };
+    assert_eq!(page.limits["lots_per_order"].0, Decimal::from(3));
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("GET /api/v1/safety/limits HTTP/1.1"));
+    assert!(seen[1].starts_with("PUT /api/v1/safety/limits HTTP/1.1"));
+    let body = seen[1].split("\r\n\r\n").nth(1).expect("body");
+    let sent: Value = serde_json::from_str(body).expect("json body");
+    assert_eq!(
+        sent,
+        serde_json::json!({"pin": "4821", "limits": {"lots_per_order": "3"}})
+    );
+}
+
+#[test]
+fn a_refused_limit_change_is_told_apart_from_an_ended_session() {
+    let wrong = r#"{"status":"error","code":"pin_wrong","message":"Not changed. Wrong PIN."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(404, r#"{"status":"error"}"#.to_owned()),
+        Reply::Sized(401, wrong.to_owned()),
+        recorded("session_ended"),
+        Reply::Sized(503, "not json".to_owned()),
+        Reply::Sized(503, r#"{"code":"order_limits_unavailable"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let changes = [("lots_per_order".to_owned(), "3".to_owned())];
+    let change = || client.change_order_limits(&session, b"1", &changes);
+    // An engine on the old order routes keeps no limits.
+    assert_eq!(client.order_limits(&session), Ok(None));
+    assert_eq!(
+        change(),
+        Ok(LimitsChange::Refused(Some(
+            "Not changed. Wrong PIN.".to_owned()
+        )))
+    );
+    assert_eq!(change(), Err(LinkError::SessionEnded));
+    assert_eq!(change(), Ok(LimitsChange::Refused(None)));
+    // One that keeps them and can't read them says so.
+    assert_eq!(client.order_limits(&session), Ok(Some(Part::NotOpen)));
+    let (_, connections) = fake.finish();
+    assert_eq!(connections, 5, "nothing retried");
 }
 
 #[test]

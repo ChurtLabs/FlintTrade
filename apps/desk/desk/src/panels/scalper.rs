@@ -3,7 +3,7 @@
 //!
 //! The call and the put start at the at-the-money strike of the future and
 //! stay there until moved with the strike buttons. Each side has Buy and
-//! Sell buttons and its own lots field, from 1 to 5. With the hotkeys on
+//! Sell buttons and its own lots field, from 1 to the limit. With the hotkeys on
 //! in Settings, Shift with an arrow key buys or sells while the widget has
 //! focus. Every order, from a button or a key, goes through the desk's one
 //! order function ([`order_gate::submit`]), which in Practice sends it to
@@ -48,7 +48,7 @@ use crate::{
     instrument::Instrument,
     look::Appearance,
     market::Market,
-    order_gate::{self, DeskOrder, Intent, MAX_LOTS, MIN_LOTS, Source, read_lots},
+    order_gate::{self, DeskOrder, Intent, MIN_LOTS, Source, max_lots, read_lots},
     practice::PracticeDesk,
     screen_host::{self, Mount, ScreenPanel},
     shortcuts,
@@ -365,7 +365,7 @@ fn card(leg: &Leg, price: Option<Decimal>, lot: Option<u32>, hotkeys: bool) -> C
         lots: leg.lots.to_string(),
         lots_name: glossary::LOTS.to_owned(),
         fewer: leg.lots > MIN_LOTS,
-        more: leg.lots < MAX_LOTS,
+        more: leg.lots < max_lots(),
         lots_line: format!(
             "{} ({} {})",
             glossary::LOTS,
@@ -640,7 +640,7 @@ mod tests {
     fn lots_saved_by_each_side_are_held_to_the_limits() {
         let saved = json!({ "lots": { "call": 4, "put": 9000 } });
         assert_eq!(saved_lots(Some(&saved), "call"), 4);
-        assert_eq!(saved_lots(Some(&saved), "put"), MAX_LOTS);
+        assert_eq!(saved_lots(Some(&saved), "put"), max_lots());
         assert_eq!(
             saved_lots(Some(&json!({ "lots": { "call": 0 } })), "call"),
             1

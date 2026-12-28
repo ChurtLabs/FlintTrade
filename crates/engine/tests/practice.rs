@@ -296,7 +296,7 @@ fn a_practice_entry_inside_the_cooldown_is_refused_by_the_books_guard() {
     assert_eq!(second.code(), "overtrading_cooldown");
     assert_eq!(
         second.message(),
-        "Order blocked by safety system [OVERTRADE]: RELIANCE: cooldown active \u{2014} next order allowed in 60s"
+        "Not placed. You last traded RELIANCE a moment ago. Wait 1 minute, or change the wait in Settings."
     );
 }
 
@@ -653,11 +653,8 @@ fn a_practice_future_is_bought_on_the_brokers_margin_when_it_can_be_read() {
         ));
     });
     let refused = engine.handle(&post(PLACE, Some(&practice_token()), &buy));
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        refused.message(),
-        "Not placed. Not enough Practice capital for this order."
-    );
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "margin_at_limit");
 }
 
 #[test]

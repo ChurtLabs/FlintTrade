@@ -387,6 +387,7 @@ fn daily_pnl_vectors() {
         let limits = daily::Limits {
             pause_pct: sequence["pause_pct"].as_f64().expect("pause"),
             kill_pct: sequence["kill_pct"].as_f64().expect("kill"),
+            kill_rupees: None,
         };
         let mut store: HashMap<(String, Date), daily::State> = HashMap::new();
         let mut faults: HashSet<(String, Date)> = HashSet::new();

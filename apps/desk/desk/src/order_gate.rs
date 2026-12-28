@@ -722,7 +722,9 @@ mod tests {
         // does.
         let client = include_str!("../../core/src/engine/client.rs");
         assert_eq!(client.matches("Method::Post").count(), 3);
-        assert_eq!(client.matches("Method::Put").count(), 1);
+        // The day's note and the order limits.
+        assert_eq!(client.matches("Method::Put").count(), 2);
+        assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
         assert_eq!(client.matches("practice_only: true").count(), 1);
         assert_eq!(client.matches("practice_order::ROUTE").count(), 1);
         let order = include_str!("../../core/src/practice_order.rs");

@@ -130,6 +130,11 @@ pub fn deliver(
     mut quotes: mpsc::UnboundedReceiver<Quote>,
 ) {
     while let Some(quote) = quotes.blocking_recv() {
+        if let Some(greeks) = quote.greeks {
+            for (exchange, symbol) in ticks.contracts(&quote.instrument) {
+                engine.on_delta(&exchange, &symbol, greeks.delta);
+            }
+        }
         let Some((price, at)) = tick_of(&quote, clock.now()) else {
             continue;
         };

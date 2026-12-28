@@ -28,11 +28,12 @@ use flinttrade_core::orders::freeze::{QuantityRefusal, admit_quantity};
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::orders::lots::{LotLimits, Trader};
 use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
-use flinttrade_core::safety::daily::{Effect, StoredState};
+use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::order::PriceGuard;
 use flinttrade_core::safety::overtrading::{OvertradingGuards, OvertradingRefusal};
 use flinttrade_core::safety::position::is_strict_reduction;
+use flinttrade_core::safety::shock::{self, Leg};
 use flinttrade_core::safety::{
     self, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
 };
@@ -156,13 +157,43 @@ pub fn decision_check(
     Ok((!verdict.allow).then(|| warning_words(&verdict.reason)))
 }
 
-/// `answer` with the decision model's `warning` on it, when there is one.
+/// What an order that goes on is warned about.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Warnings {
+    /// The decision model's.
+    pub model: Option<String>,
+    /// That a 1% move could lose more than the day's first loss step.
+    pub one_percent: Option<String>,
+}
+
+/// `answer` with `warnings` on it, when there are any.
 #[must_use]
-pub fn with_warning(mut answer: Response, warning: Option<String>) -> Response {
-    if let Some(warning) = warning {
+pub fn with_warnings(mut answer: Response, warnings: Warnings) -> Response {
+    if let Some(warning) = warnings.model {
         answer.body["decision_model"] = json!({"warning": warning});
     }
+    if let Some(warning) = warnings.one_percent {
+        answer.body["one_percent_move"] = json!({"warning": warning});
+    }
     answer
+}
+
+/// The warning when a 1% move could lose more than `pause`, the day's first
+/// loss step, and `order` makes that worse: `held` are the positions before
+/// it.
+#[must_use]
+pub fn one_percent_warning(held: Vec<Leg<'_>>, order: Leg<'_>, pause: Decimal) -> Option<String> {
+    let before = shock::loss(&held);
+    let mut legs = held;
+    legs.push(order);
+    let after = shock::loss(&legs);
+    (after > pause && after > before).then(|| {
+        format!(
+            "A 1% move against you could lose about {}. New orders stop for the day at a loss of {}.",
+            words::whole_rupees(after),
+            words::whole_rupees(pause)
+        )
+    })
 }
 
 /// The decision model's refusal for `proposal`, or `None` to continue.
@@ -670,10 +701,6 @@ pub struct LiveInputs {
     pub daily_pnl: Option<Decimal>,
     /// The opening capital seen now.
     pub starting_capital: Option<Decimal>,
-    /// L4's stored state for the day.
-    pub daily_state: StoredState,
-    /// An L4 latch could not be stored this session.
-    pub daily_latch_faulted: bool,
     /// Holidays and special sessions.
     pub calendar: Calendar,
     /// Listed expiry dates, when known.
@@ -716,8 +743,6 @@ pub trait LiveAccounts: Send + Sync {
     fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal>;
     /// The open positions on `selector`.
     fn positions(&self, selector: &str) -> Option<Vec<LivePosition>>;
-    /// Stores what L4 asked to store.
-    fn store_daily_effect(&self, selector: &str, effect: Effect);
 }
 
 /// No Live account reads: every read is unavailable.
@@ -744,8 +769,6 @@ impl LiveAccounts for NoLiveAccounts {
     fn positions(&self, _selector: &str) -> Option<Vec<LivePosition>> {
         None
     }
-
-    fn store_daily_effect(&self, _selector: &str, _effect: Effect) {}
 }
 
 /// HTTP 503 when an account read the checks need is unavailable.
@@ -757,38 +780,27 @@ pub fn state_unavailable() -> Response {
     )
 }
 
-/// The overtrading refusal's reason, in the engine's words.
-#[must_use]
-pub fn overtrading_reason(refusal: OvertradingRefusal, symbol: &str) -> String {
-    match refusal {
-        OvertradingRefusal::Paused {
-            losses,
-            remaining_seconds,
-        } => format!(
-            "Trading paused after {losses} consecutive losses \u{2014} resumes in {remaining_seconds}s"
-        ),
-        OvertradingRefusal::Cooldown { remaining_seconds } => {
-            format!("{symbol}: cooldown active \u{2014} next order allowed in {remaining_seconds}s")
-        }
-        OvertradingRefusal::DailyLimit { limit } => {
-            format!("{symbol}: daily trade limit of {limit} reached")
-        }
-        OvertradingRefusal::Unavailable => {
-            "Overtrading guard unavailable; no order was sent".to_owned()
-        }
-    }
-}
-
 /// HTTP 403 with the overtrading code and its sentence.
 #[must_use]
 pub fn overtrading_response(refusal: OvertradingRefusal, symbol: &str) -> Response {
     Response::coded(
         StatusCode::FORBIDDEN,
         refusal.code(),
-        &format!(
-            "Order blocked by safety system [OVERTRADE]: {}",
-            overtrading_reason(refusal, symbol)
-        ),
+        &format!("Not placed. {}", words::overtrading_words(refusal, symbol)),
+    )
+}
+
+/// HTTP 403 with a layer's refusal in words.
+#[must_use]
+pub fn layer_response(refusal: &safety::Refusal) -> Response {
+    Response::new(
+        StatusCode::FORBIDDEN,
+        json!({
+            "status": "error",
+            "code": refusal.code(),
+            "layer": refusal.layer().code(),
+            "message": format!("Not placed. {}", words::safety_words(refusal)),
+        }),
     )
 }
 
@@ -803,8 +815,10 @@ pub enum Check {
 }
 
 /// Runs the five layers (and the guard, for an entry) on `order` against
-/// `inputs`. Answers the HTTP 403 for the first refusal, or `None`; stores
-/// L4's effect through `store` whatever the answer.
+/// `inputs` and what is kept about the account's day. Answers the HTTP 403
+/// for the first refusal, or `None`, and what the day's loss asks to be
+/// saved, whatever the answer. The day's loss stops entries: an `exit`,
+/// which the account proves only reduces a position, is not asked about it.
 #[allow(clippy::too_many_arguments)]
 pub fn safety_refusal(
     config: &SafetyConfig,
@@ -813,16 +827,18 @@ pub fn safety_refusal(
     selector: &str,
     order: &OrderBody,
     inputs: &LiveInputs,
+    day: &(StoredState, Option<Latch>),
+    exit: bool,
     at: IstDateTime,
     check: Check,
-    store: &dyn Fn(Effect),
-) -> Option<Response> {
+) -> (Option<Response>, Effect) {
     let quantity = order.quantity.to_string();
     let price = order.price.to_string();
     let trigger = order.trigger_price.to_string();
     let fields = order.fields(&quantity, &price, &trigger);
     let positions: Vec<PositionFields<'_>> =
         inputs.positions.iter().map(LivePosition::fields).collect();
+    let no_loss = StoredState::Present(daily::State::frozen(Decimal::ONE));
     let check_inputs = OrderCheckInputs {
         price_guard: PriceGuard::BadSide,
         selector,
@@ -832,10 +848,14 @@ pub fn safety_refusal(
         total_balance: inputs.total_balance,
         net_delta: inputs.net_delta,
         net_vega: inputs.net_vega,
-        daily_pnl: inputs.daily_pnl,
+        daily_pnl: if exit {
+            Some(Decimal::ZERO)
+        } else {
+            inputs.daily_pnl
+        },
         starting_capital: inputs.starting_capital,
-        daily_state: inputs.daily_state.clone(),
-        daily_latch_faulted: inputs.daily_latch_faulted,
+        daily_state: if exit { no_loss } else { day.0.clone() },
+        daily_latch_faulted: !exit && day.1.is_some(),
         market: MarketContext {
             calendar: &inputs.calendar,
             at,
@@ -855,32 +875,26 @@ pub fn safety_refusal(
     let (layers, overtrading) = match answer {
         Ok(answer) => answer,
         Err(error) => {
-            store(error.daily_effect);
-            return Some(Response::coded(
+            let refused = Response::coded(
                 StatusCode::BAD_REQUEST,
                 error.input.code(),
                 "Not placed. The order's quantity or price could not be read.",
-            ));
+            );
+            return (Some(refused), error.daily_effect);
         }
     };
-    store(layers.daily_effect);
+    let effect = layers.daily_effect;
     if let Some(refusal) = layers
         .results
         .iter()
         .find_map(|result| result.refusal.as_ref())
     {
-        let layer = refusal.layer().code();
-        return Some(Response::new(
-            StatusCode::FORBIDDEN,
-            json!({
-                "status": "error",
-                "code": refusal.code(),
-                "layer": layer,
-                "message": format!("Order blocked by safety system [{layer}]: {}", refusal.code()),
-            }),
-        ));
+        return (Some(layer_response(refusal)), effect);
     }
-    overtrading.map(|refusal| overtrading_response(refusal, &order.symbol))
+    (
+        overtrading.map(|refusal| overtrading_response(refusal, &order.symbol)),
+        effect,
+    )
 }
 
 /// The answer every Live write gets once its admission has passed: nothing

@@ -180,7 +180,7 @@ pub fn screen(
                 glossary::LOTS,
                 s.lots,
                 crate::basket::MIN_LOTS,
-                crate::basket::MAX_LOTS,
+                crate::basket::max_lots(),
             ),
         ],
         legs_label: desk::LEGS.to_owned(),
@@ -255,7 +255,12 @@ impl ScreenPanel for StrategyPanel {
                 dial: Dial::Lots,
                 by,
             } => Some(StrategySettings {
-                lots: step(s.lots, by, crate::basket::MIN_LOTS, crate::basket::MAX_LOTS),
+                lots: step(
+                    s.lots,
+                    by,
+                    crate::basket::MIN_LOTS,
+                    crate::basket::max_lots(),
+                ),
                 ..s
             }),
             Action::AddToBasket => {

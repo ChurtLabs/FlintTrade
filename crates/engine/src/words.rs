@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 use flinttrade_core::Decimal;
 use flinttrade_core::orders::freeze::index_underlying;
 use flinttrade_core::orders::rules::{MarketBand, RuleResult, RuleValue, TABLE_JSON, rule_by_id};
+use flinttrade_core::safety::Refusal as SafetyRefusal;
+use flinttrade_core::safety::overtrading::OvertradingRefusal;
 use rust_decimal::RoundingStrategy;
 use serde_json::{Value, json};
 
@@ -52,6 +54,114 @@ pub fn money(value: Decimal) -> String {
         let mut two = rounded;
         two.rescale(2);
         two.to_string()
+    }
+}
+
+/// Rupees without paise, grouped the Indian way.
+#[must_use]
+pub fn whole_rupees(value: Decimal) -> String {
+    let whole = u64::try_from(value.round().abs()).unwrap_or(u64::MAX);
+    format!("\u{20b9}{}", indian_quantity(whole))
+}
+
+/// Why a safety layer stopped an order, in words.
+#[must_use]
+pub fn safety_words(refusal: &SafetyRefusal) -> String {
+    match refusal {
+        SafetyRefusal::KillSwitchActive { .. } => {
+            "The kill switch is on. Reset it to place new orders.".to_owned()
+        }
+        SafetyRefusal::DailyPnlUnavailable
+        | SafetyRefusal::DailyLossLatchUnavailable
+        | SafetyRefusal::DailyLossStateUnavailable => {
+            "Today's loss could not be read, so no new order goes out. You can still close positions."
+                .to_owned()
+        }
+        SafetyRefusal::DailyLossHardStop { .. } | SafetyRefusal::DailyLossHardStopActive => {
+            "Today's loss reached your limit for closing everything. New orders start again tomorrow."
+                .to_owned()
+        }
+        SafetyRefusal::DailyLossPause { .. } | SafetyRefusal::DailyLossPauseActive => {
+            "Today's loss reached your daily pause. You can close positions; new orders start again tomorrow."
+                .to_owned()
+        }
+        SafetyRefusal::ExchangeNotTradeable { exchange } => {
+            format!("FlintTrade doesn't trade on {exchange}.")
+        }
+        SafetyRefusal::MarketClosed { exchange, .. } => {
+            format!("{exchange} is closed for this order now.")
+        }
+        SafetyRefusal::LimitOrdersOnly { exchange } => {
+            format!("{exchange} takes only limit orders now. Give a price.")
+        }
+        SafetyRefusal::SymbolEmpty => "The order names no contract.".to_owned(),
+        SafetyRefusal::QuantityNotPositive { .. }
+        | SafetyRefusal::SecondLegNotInteger
+        | SafetyRefusal::SecondLegNotPositive { .. } => {
+            "The quantity must be a whole number above zero.".to_owned()
+        }
+        SafetyRefusal::QuantityAboveLimit {
+            exchange, limit, ..
+        }
+        | SafetyRefusal::SecondLegAboveLimit {
+            exchange, limit, ..
+        } => format!(
+            "One order on {exchange} can have at most {} units.",
+            indian_quantity(limit.unsigned_abs())
+        ),
+        SafetyRefusal::ValidityUnknown { validity } => {
+            format!("{validity} isn't a validity FlintTrade knows.")
+        }
+        SafetyRefusal::PriceOutsideBand { ltp, .. } | SafetyRefusal::PriceUnbounded { ltp, .. } => {
+            format!(
+                "The price is too far past the last price of {}, so it could fill badly.",
+                money(*ltp)
+            )
+        }
+        SafetyRefusal::PositionsAtLimit { open, limit } => format!(
+            "You have {open} positions open, and your limit is {limit}. Close one, or change the limit in Settings."
+        ),
+        SafetyRefusal::MarginAtLimit { limit_pct, .. } => format!(
+            "This order would use more than {limit_pct}% of your money as margin. Use a smaller order, or change the limit in Settings."
+        ),
+        SafetyRefusal::NetDeltaAboveLimit { .. } | SafetyRefusal::NetVegaAboveLimit { .. } => {
+            "Your positions already move too much with the market.".to_owned()
+        }
+    }
+}
+
+/// A wait in words, rounded up: seconds under a minute, else minutes.
+fn wait(seconds: i64) -> String {
+    let (count, unit) = if seconds < 60 {
+        (seconds.max(1), "second")
+    } else {
+        ((seconds + 59) / 60, "minute")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// Why the overtrading guard stopped an entry in `symbol`, in words.
+#[must_use]
+pub fn overtrading_words(refusal: OvertradingRefusal, symbol: &str) -> String {
+    match refusal {
+        // A win since the pause began sets the streak to zero; the pause
+        // still runs its time.
+        OvertradingRefusal::Paused {
+            remaining_seconds, ..
+        } => format!(
+            "New orders are paused after several losses in a row. They start again in {}.",
+            wait(remaining_seconds)
+        ),
+        OvertradingRefusal::Cooldown { remaining_seconds } => format!(
+            "You last traded {symbol} a moment ago. Wait {}, or change the wait in Settings.",
+            wait(remaining_seconds)
+        ),
+        OvertradingRefusal::DailyLimit { limit } => format!(
+            "You have placed {limit} orders in {symbol} today, which is your limit for one contract."
+        ),
+        OvertradingRefusal::Unavailable => {
+            "Your recent orders could not be read. You can still close positions.".to_owned()
+        }
     }
 }
 

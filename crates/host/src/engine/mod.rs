@@ -24,6 +24,11 @@
 //!   `pnl/history`) for a signed-in session; a request with anything else
 //!   (an API key, no sign-in) goes to Flask, which decides on it.
 //!
+//! - the order limits (`GET` and `PUT /api/v1/safety/limits`), kept in the
+//!   workspace's `order_limits.sqlite` and changed only with the PIN. The
+//!   Practice account's day of loss is checked on every tick it holds and
+//!   with the square-off.
+//!
 //! Every other route (GTT, forever and super orders, triggers, baskets, the
 //! Live order and position reads, Practice's server-side exits, policy,
 //! reset and restore) stays with Flask.
@@ -75,9 +80,11 @@ use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
 use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
+use flinttrade_engine::pin::WorkspacePin;
 use flinttrade_engine::practice::read_of;
 use flinttrade_engine::{Engine, Services};
 use flinttrade_store::EmergencyJournal;
+use flinttrade_store::order_limits;
 use flinttrade_store::practice::practice_path;
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
@@ -344,6 +351,8 @@ pub fn services(
     services.audit = Box::new(ChainAudit::new(root));
     services.journal = Some(EmergencyJournal::new(root));
     services.practice = Some(practice_path(root));
+    services.limits = Some(root.join(order_limits::DB_NAME));
+    services.pin = Box::new(WorkspacePin::new(root));
     Ok((services, ticks, quotes, market, listings))
 }
 
@@ -403,6 +412,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
                 let engine = Arc::clone(&engine);
                 let check = move || {
                     engine.watch_practice();
+                    let _ = engine.practice_loss_check();
                     engine.practice_square_off()
                 };
                 let _ = tokio::task::spawn_blocking(check).await;

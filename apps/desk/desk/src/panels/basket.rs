@@ -298,7 +298,7 @@ pub fn screen(basket: &Basket, feed: &Feed, banner: Option<&str>, note_reset: u6
             label: desk::MULTIPLIER.to_owned(),
             value: format!("×{}", basket.multiplier()),
             down: basket.multiplier() > 1,
-            up: basket.multiplier() < crate::basket::MAX_MULTIPLIER,
+            up: basket.multiplier() < crate::basket::max_lots(),
             names: None,
         },
         premium: Figure::new(

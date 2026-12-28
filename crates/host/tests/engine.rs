@@ -314,6 +314,41 @@ async fn the_lot_size_comes_from_the_brokers_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_order_limits_are_kept_in_the_workspace() {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let limits = "/api/v1/safety/limits";
+    let ask = |method: &'static str, body: Value| {
+        let bearer = practice.clone();
+        async move {
+            send(
+                running.addr,
+                method,
+                limits,
+                &[("Authorization", &bearer)],
+                &body,
+            )
+            .await
+        }
+    };
+    let (status, body) = ask("GET", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["limits"]["lots_per_order"], 5);
+    assert!(running.dir.path().join("order_limits.sqlite").is_file());
+
+    // This account's file has no PIN to check: nothing changes.
+    let change = json!({"pin": "4821", "limits": {"lots_per_order": 9}});
+    let (status, body) = ask("PUT", change).await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["code"], "pin_unavailable");
+    let (_, body) = ask("GET", json!({})).await;
+    assert_eq!(body["data"]["limits"]["lots_per_order"], 5);
+    for method in ["GET", "PUT"] {
+        assert_eq!(flask_saw(&running, method, limits), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
     let running = host(true).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
