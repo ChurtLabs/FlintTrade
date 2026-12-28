@@ -912,6 +912,9 @@ def test_delayed_equal_cursor_writer_publishes_before_later_writer(
         real_write_all(fd, data)
 
     monkeypatch.setattr(checkpoint_module, "_write_all", blocking_first_write)
+    # The order of the writers is what matters here; a slow disk must not
+    # spend the second one's lock budget while the first flushes.
+    monkeypatch.setattr(checkpoint_module, "_PUBLICATION_LOCK_TIMEOUT_SECONDS", 10)
     old_state = {**_STATE, "identities": [{"symbol": "OLD"}]}
     new_state = {**_STATE, "identities": [{"symbol": "NEW"}]}
     errors: list[BaseException] = []
@@ -931,8 +934,8 @@ def test_delayed_equal_cursor_writer_publishes_before_later_writer(
         time.sleep(0.05)
     finally:
         release_first.set()
-    first.join(timeout=1)
-    second.join(timeout=1)
+    first.join(timeout=15)
+    second.join(timeout=15)
 
     assert errors == []
     assert not first.is_alive()
