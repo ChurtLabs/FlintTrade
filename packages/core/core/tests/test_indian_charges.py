@@ -156,6 +156,28 @@ def test_published_exchange_totals() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("segment", "until_2026", "from_2027"),
+    [
+        ("sensex_options", Decimal("0.000325"), Decimal("0.000355")),
+        ("bankex_options", Decimal("0.000325"), Decimal("0.000355")),
+        ("equity_delivery", Decimal("0.0000375"), Decimal("0.00003")),
+        ("equity_intraday", Decimal("0.0000375"), Decimal("0.00003")),
+        ("equity_options", Decimal("0.00005"), Decimal("0.00005")),
+        ("sensex50_options", Decimal("0.00005"), Decimal("0.00005")),
+        ("equity_futures", Decimal("0"), Decimal("0")),
+    ],
+)
+def test_bse_rates_change_on_1_january_2027(segment: str, until_2026: Decimal, from_2027: Decimal) -> None:
+    """BSE notices 20261217-21 (cash) and 20261217-22 (Sensex and Bankex options)."""
+    for on, rate in ((date(2026, 12, 31), until_2026), (date(2027, 1, 1), from_2027)):
+        for side in ("buy", "sell"):
+            row = lookup_rate("BSE", segment, "exchange_transaction", side, on)
+            assert row is not None
+            assert row.rate == rate, (on, side)
+
+
+@pytest.mark.unit
 def test_futures_stt_is_sell_side_only() -> None:
     row = lookup_rate("ANY", "equity_futures", "stt", "buy", _ON)
     assert row is None

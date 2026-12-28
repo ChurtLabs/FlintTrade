@@ -348,8 +348,20 @@
       "rate": "0.0000375",
       "per_contract_inr": "0",
       "effective_from": "2024-10-01",
-      "effective_to": null,
+      "effective_to": "2026-12-31",
       "citation": "BSE equity cash transaction charge ₹375 per crore each side, in force at the 1 October 2024 True-to-Label date. BSE notice 20240927-37 revised only Sensex and Bankex options and left this cash rate unchanged."
+    },
+    {
+      "exchange": "BSE",
+      "segment": "equity_delivery",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0.00003",
+      "per_contract_inr": "0",
+      "effective_from": "2027-01-01",
+      "effective_to": null,
+      "citation": "BSE notice 20261217-21 (17 December 2026, effective 1 January 2027): groups A, B, E, F, FC, G, GC, NS, NT, W and T, ₹300 per crore of gross turnover each side. Other groups keep their own rates, which this table does not hold."
     },
     {
       "exchange": "BSE",
@@ -360,8 +372,20 @@
       "rate": "0.0000375",
       "per_contract_inr": "0",
       "effective_from": "2024-10-01",
-      "effective_to": null,
+      "effective_to": "2026-12-31",
       "citation": "BSE equity cash transaction charge ₹375 per crore each side, in force at the 1 October 2024 True-to-Label date."
+    },
+    {
+      "exchange": "BSE",
+      "segment": "equity_intraday",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0.00003",
+      "per_contract_inr": "0",
+      "effective_from": "2027-01-01",
+      "effective_to": null,
+      "citation": "BSE notice 20261217-21 (17 December 2026, effective 1 January 2027): ₹300 per crore of gross turnover each side, the same groups as the delivery row."
     },
     {
       "exchange": "BSE",
@@ -384,8 +408,20 @@
       "rate": "0.000325",
       "per_contract_inr": "0",
       "effective_from": "2024-10-01",
-      "effective_to": null,
+      "effective_to": "2026-12-31",
       "citation": "BSE notice 20240927-37 (27 September 2024, effective 1 October 2024): Sensex options, all expiries, ₹3,250 per crore of premium turnover."
+    },
+    {
+      "exchange": "BSE",
+      "segment": "sensex_options",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "premium",
+      "rate": "0.000355",
+      "per_contract_inr": "0",
+      "effective_from": "2027-01-01",
+      "effective_to": null,
+      "citation": "BSE notice 20261217-22 (17 December 2026, effective 1 January 2027): Sensex options, all expiries, ₹3,550 per crore of premium turnover."
     },
     {
       "exchange": "BSE",
@@ -396,8 +432,20 @@
       "rate": "0.000325",
       "per_contract_inr": "0",
       "effective_from": "2024-10-01",
-      "effective_to": null,
+      "effective_to": "2026-12-31",
       "citation": "BSE notice 20240927-37 (27 September 2024, effective 1 October 2024): Bankex options, all expiries, ₹3,250 per crore of premium turnover."
+    },
+    {
+      "exchange": "BSE",
+      "segment": "bankex_options",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "premium",
+      "rate": "0.000355",
+      "per_contract_inr": "0",
+      "effective_from": "2027-01-01",
+      "effective_to": null,
+      "citation": "BSE notice 20261217-22 (17 December 2026, effective 1 January 2027): Bankex options, all expiries, ₹3,550 per crore of premium turnover."
     },
     {
       "exchange": "BSE",

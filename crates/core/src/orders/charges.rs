@@ -688,4 +688,42 @@ mod tests {
         assert_eq!(stt("100000").scale(), 2);
         assert_eq!(stt("100000"), paise("25.00"));
     }
+
+    /// BSE notices 20261217-21 and 20261217-22: Sensex and Bankex options go
+    /// from ₹3,250 to ₹3,550 per crore of premium, and the cash groups from
+    /// ₹375 to ₹300 per crore each side, on 1 January 2027.
+    #[test]
+    fn bse_rates_change_on_1_january_2027() {
+        let before = time::macros::date!(2026 - 12 - 31);
+        let after = time::macros::date!(2027 - 01 - 01);
+        let charge = |segment: Segment, side: Side, on: Date| {
+            calculate_leg(
+                ChargeExchange::Bse,
+                segment,
+                "10000000".parse().expect("decimal"),
+                side,
+                on,
+                Decimal::ZERO,
+                0,
+            )
+            .expect("charges")
+            .exchange_charges
+            .to_string()
+        };
+        for side in [Side::Buy, Side::Sell] {
+            for (segment, old, new) in [
+                (Segment::SensexOptions, "3250.00", "3550.00"),
+                (Segment::BankexOptions, "3250.00", "3550.00"),
+                (Segment::EquityDelivery, "375.00", "300.00"),
+                (Segment::EquityIntraday, "375.00", "300.00"),
+                // The notices leave every other contract alone.
+                (Segment::EquityOptions, "500.00", "500.00"),
+                (Segment::Sensex50Options, "500.00", "500.00"),
+                (Segment::EquityFutures, "0.00", "0.00"),
+            ] {
+                assert_eq!(charge(segment, side, before), old, "{segment:?} {side:?}");
+                assert_eq!(charge(segment, side, after), new, "{segment:?} {side:?}");
+            }
+        }
+    }
 }
