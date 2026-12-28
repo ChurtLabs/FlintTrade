@@ -13,7 +13,7 @@ set -euo pipefail
 
 # ── Configuration ──────────────────────────────────────────────────────
 INSTALL_DIR="${INSTALL_DIR:-/opt/flinttrade}"
-REPO_OWNER="ChurtLabs"
+REPO_OWNER="churtlabs"
 REPO_NAME="FlintTrade"
 REPO_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}.git"
 BRANCH="main"

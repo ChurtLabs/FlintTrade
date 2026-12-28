@@ -40,7 +40,7 @@ jobs:
     if: github.event.repository.fork == false
     # The steps and the secret are pinned to this commit. They build the website's
     # newest main, so move the pin only when that workflow file itself changes.
-    uses: ChurtLabs/FlintTrade-Website/.github/workflows/ci.yml@f0587fc6c0e672d7d0f2999ef1d9e9dc17da009e # main, 22 Dec 2026
+    uses: churtlabs/FlintTrade-Website/.github/workflows/ci.yml@f0587fc6c0e672d7d0f2999ef1d9e9dc17da009e # main, 22 Dec 2026
     with:
       deploy: true
     secrets:

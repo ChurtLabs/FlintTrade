@@ -20,7 +20,7 @@ Native adapter code exists for Dhan, Upstox, Kotak Neo, INDmoney, Groww, and Del
 > package + 2 Rust/PyO3 extensions, `tick_engine` and `flinttrade_native`),
 > plus the Rust workspace (`crates/`, `xtask/`) and the native desk
 > (`apps/desk`), which is in development. The public website lives in its own
-> repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website).
+> repository, [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website).
 > Run `python scripts/ft.py test` and terminal Vitest locally for the current
 > test counts.
 
@@ -212,7 +212,7 @@ runtime orchestration, not JavaScript or Python package imports. Runtime code li
 `packages/{apps,core,integrations,services}`, and the Rust crates the two
 extensions compile live under `crates/`. `core` also composes the other Python
 packages when it builds the app. The terminal consumes the
-shared design-system package. The public website, in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website), builds from a
+shared design-system package. The public website, in [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website), builds from a
 checkout of this repository: it consumes the design-system package, the
 repository docs and the package READMEs to generate its pages, docs MCP, and
 llms files.

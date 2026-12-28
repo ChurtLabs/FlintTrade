@@ -2,7 +2,7 @@
 
 > FlintTrade's Rust core, with the SQLite stores and automation rules, as a Python extension module so the Python backend can call it during the migration to Rust.
 
-**Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
+**Part of [FlintTrade](https://github.com/churtlabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
 **Language:** Rust + PyO3
 

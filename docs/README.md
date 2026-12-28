@@ -93,7 +93,7 @@ TypeScript design-system package, and 2 Rust/PyO3 packages
 (`packages/core/ticks`, built from `crates/backtest-py`, and
 `packages/core/native`, built from `crates/py`). The Rust crates are under
 `crates/`, and the native desk is under `apps/desk`. The public website lives in its own repository,
-[ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website), and publishes these docs. See
+[churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website), and publishes these docs. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the package dependency graph and
 [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) for the package-by-package map.
 

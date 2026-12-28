@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-REPO_OWNER="ChurtLabs"
+REPO_OWNER="churtlabs"
 REPO_NAME="FlintTrade"
 REPO_SLUG="${REPO_OWNER}/${REPO_NAME}"
 REPO_URL="https://github.com/${REPO_SLUG}.git"
@@ -1294,10 +1294,13 @@ install_binary_release() {
 
 validate_source_origin() {
   [ -d "$SRC_DIR/.git" ] || return 0
-  local origin
+  local origin repo_url
   origin="$(git -C "$SRC_DIR" remote get-url origin 2>/dev/null || true)"
+  # GitHub ignores case in owner names, so a clone made under another spelling is the same repository.
+  origin="$(printf '%s' "$origin" | tr '[:upper:]' '[:lower:]')"
+  repo_url="$(printf '%s' "$REPO_URL" | tr '[:upper:]' '[:lower:]')"
   case "$origin" in
-    "$REPO_URL"|"${REPO_URL%.git}") ;;
+    "$repo_url"|"${repo_url%.git}") ;;
     *) die "Refusing to update $SRC_DIR because origin is not the official HTTPS FlintTrade repository." ;;
   esac
 }

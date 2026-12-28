@@ -28,8 +28,11 @@ const owners = file.owners.map((entry) => requireOwner(entry.owner, entry.owner_
 if (new Set(owners.map((entry) => entry.owner)).size !== owners.length) {
   throw new Error("repository owners must be unique");
 }
-if (new Set(owners.map((entry) => entry.ownerId)).size !== owners.length) {
-  throw new Error("repository owner ids must be unique");
+// An owner that was only respelled keeps its id, so an id may repeat for the same name in another case.
+for (const entry of owners) {
+  if (owners.some((other) => other.ownerId === entry.ownerId && other.owner.toLowerCase() !== entry.owner.toLowerCase())) {
+    throw new Error("repository owner ids must be unique");
+  }
 }
 
 export const REPO_NAME = file.name;

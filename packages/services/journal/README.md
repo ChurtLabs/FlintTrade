@@ -2,7 +2,7 @@
 
 > Trade journal service for entries, trade logging, execution-quality analytics, and realised P&L tracking. Its logic and database run in Rust (flinttrade-native).
 
-**Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
+**Part of [FlintTrade](https://github.com/churtlabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
 **Language:** Python
 

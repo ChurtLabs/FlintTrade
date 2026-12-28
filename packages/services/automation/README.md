@@ -2,7 +2,7 @@
 
 > Cron scheduler, scan alerts, Telegram bot with kill switch, and the post-market report. The schedule, report and scan rules are in the Rust core (flinttrade-native).
 
-**Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
+**Part of [FlintTrade](https://github.com/churtlabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
 **Language:** Python
 

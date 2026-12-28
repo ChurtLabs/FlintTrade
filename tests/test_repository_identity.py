@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -25,13 +27,14 @@ from flinttrade_core.repository import (
 def test_canonical_identity_is_the_current_repository() -> None:
     assert REPO_NAME == "FlintTrade"
     assert REPO_ID == 1_182_820_588
-    assert CANONICAL_OWNER == "ChurtLabs"
+    assert CANONICAL_OWNER == "churtlabs"
     assert CANONICAL_OWNER_ID == 367_113_466
     assert REPO_SLUG == f"{CANONICAL_OWNER}/{REPO_NAME}"
     assert REPO_URL == f"https://github.com/{REPO_SLUG}"
     assert REPO_GIT_URL == f"{REPO_URL}.git"
     assert ACCEPTED_REPOSITORY_IDENTITIES == (
         ("navaneeshnagarajan", 259_833_042),
+        ("churtlabs", 367_113_466),
         ("ChurtLabs", 367_113_466),
     )
 
@@ -39,6 +42,7 @@ def test_canonical_identity_is_the_current_repository() -> None:
 @pytest.mark.parametrize(
     ("owner", "owner_id"),
     [
+        ("churtlabs", 367_113_466),
         ("ChurtLabs", 367_113_466),
         ("navaneeshnagarajan", 259_833_042),
     ],
@@ -50,18 +54,19 @@ def test_exact_owner_pairs_match(owner: str, owner_id: int) -> None:
 @pytest.mark.parametrize(
     ("owner", "owner_id"),
     [
-        ("churtlabs", 367_113_466),
+        ("Churtlabs", 367_113_466),
         ("CHURTLABS", 367_113_466),
-        ("ChurtLabs-evil", 367_113_466),
-        ("xChurtLabs", 367_113_466),
-        ("ChurtLab", 367_113_466),
-        ("Churt-Labs", 367_113_466),
+        ("churtlabs-evil", 367_113_466),
+        ("xchurtlabs", 367_113_466),
+        ("churtlab", 367_113_466),
+        ("churt-labs", 367_113_466),
         ("navaneeshnagarajan2", 259_833_042),
         ("xnavaneeshnagarajan", 259_833_042),
         ("navaneeshnagarajan-x", 259_833_042),
+        ("churtlabs", 259_833_042),
         ("ChurtLabs", 259_833_042),
         ("navaneeshnagarajan", 367_113_466),
-        ("ChurtLabs", 0),
+        ("churtlabs", 0),
         ("", 367_113_466),
     ],
 )
@@ -86,7 +91,8 @@ _REPO_PATH = re.compile(
     "(?:" + "|".join(re.escape(prefix) for prefix in _HOST_PREFIXES) + ")"
     rf"(?:{_ACCEPTED_OWNERS})(?=/)"
     rf"|(?:{_ACCEPTED_OWNERS})/{re.escape(REPO_NAME)}"
-    rf"|(?<![\w-])(?:{_ACCEPTED_OWNERS}|{_OWNER_IDS})(?![\w-])"
+    # A label inside a dotted name (com.churtlabs.flinttrade, churtlabs.workers.dev) is not a repository path.
+    rf"|(?<![\w-])(?<!\w\.)(?:{_ACCEPTED_OWNERS}|{_OWNER_IDS})(?![\w-])(?!\.\w)"
 )
 
 # The core definition of the repository identity, and this test, which pins the expected values.
@@ -106,7 +112,9 @@ _PREVIOUS_OWNERS = "|".join(
     re.escape(owner) for owner, _owner_id in ACCEPTED_REPOSITORY_IDENTITIES if owner != CANONICAL_OWNER
 )
 _PREVIOUS_OWNER_IDS = "|".join(
-    _digit_groups(owner_id) for owner, owner_id in ACCEPTED_REPOSITORY_IDENTITIES if owner != CANONICAL_OWNER
+    _digit_groups(owner_id)
+    for _owner, owner_id in ACCEPTED_REPOSITORY_IDENTITIES
+    if owner_id != CANONICAL_OWNER_ID  # a respelled owner keeps its id
 )
 # Previous owner only. Markdown and MDX may link to the current owner.
 _PREVIOUS_OWNER = re.compile(rf"(?<![\w-])(?:{_PREVIOUS_OWNERS}|{_PREVIOUS_OWNER_IDS})(?![\w-])")
@@ -224,3 +232,61 @@ def test_cla_config_repo_owner_matches_the_canonical_owner() -> None:
     core = json.loads((_ROOT / "packages/core/design-system/src/repository.json").read_text(encoding="utf-8"))
     text = (_ROOT / ".github/cla-config.yml").read_text(encoding="utf-8")
     assert re.findall(r"^repo_owner:\s*(\S+)\s*$", text, re.MULTILINE) == [core["canonical_owner"]]
+
+
+_POSIX_INSTALLERS = ("scripts/install/flinttrade-install.sh", "scripts/install/flinttrade-web-install.sh")
+
+
+def _check_source_origin(tmp_path: Path, rel: str, origin: str) -> subprocess.CompletedProcess[str]:
+    """Run an installer's own origin check against a checkout with this origin."""
+    text = (_ROOT / rel).read_text(encoding="utf-8")
+    function = text[text.index("validate_source_origin() {") :]
+    function = function[: function.index("\n}\n") + 3]
+    checkout = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", origin], check=True)
+    script = f'set -euo pipefail\ndie() {{ echo "$*" >&2; exit 1; }}\n{function}validate_source_origin\n'
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "SRC_DIR": str(checkout), "REPO_URL": REPO_GIT_URL},
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX installers do not run on Windows")
+@pytest.mark.parametrize("rel", _POSIX_INSTALLERS)
+@pytest.mark.parametrize("suffix", ["", ".git"])
+@pytest.mark.parametrize("owner", ["churtlabs", "ChurtLabs"])
+def test_installers_update_a_checkout_cloned_under_either_spelling(
+    tmp_path: Path, rel: str, suffix: str, owner: str
+) -> None:
+    result = _check_source_origin(tmp_path, rel, f"https://github.com/{owner}/{REPO_NAME}{suffix}")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX installers do not run on Windows")
+@pytest.mark.parametrize("rel", _POSIX_INSTALLERS)
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://github.com/churtlabs-evil/FlintTrade.git",
+        "https://github.com/churt-labs/FlintTrade.git",
+        "https://github.com/churtlabs/FlintTrade-evil.git",
+        "https://evil.invalid/churtlabs/FlintTrade.git",
+        "http://github.com/churtlabs/FlintTrade.git",
+    ],
+)
+def test_installers_refuse_a_checkout_from_elsewhere(tmp_path: Path, rel: str, origin: str) -> None:
+    result = _check_source_origin(tmp_path, rel, origin)
+    assert result.returncode != 0
+    assert "not the official HTTPS FlintTrade repository" in result.stderr
+
+
+@pytest.mark.parametrize("rel", ["scripts/install/flinttrade-install.ps1", "scripts/install/flinttrade-web-install.ps1"])
+def test_windows_installers_compare_the_origin_without_case(rel: str) -> None:
+    """PowerShell's -ne ignores case and -cne does not; GitHub paths ignore it too."""
+    text = (_ROOT / rel).read_text(encoding="utf-8")
+    checks = [line for line in text.splitlines() if "$origin -" in line and "$RepoUrl" in line]
+    assert len(checks) == 1
+    assert checks[0].count("$origin -ne ") == 2

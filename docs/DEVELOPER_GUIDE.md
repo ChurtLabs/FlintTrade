@@ -34,7 +34,7 @@ packages, 2 applications (React terminal and Electron desktop shell), 1 shared
 TypeScript design-system package, and 2 Rust packages with Python bindings. The
 Rust workspace and the native desk sit beside them; see
 [Rust workspace and native desk](#rust-workspace-and-native-desk). The public
-website lives in its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website).
+website lives in its own repository, [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website).
 
 | Package | Language | Purpose | Tests |
 |---|---|---|---|
@@ -274,7 +274,7 @@ The Linux system libraries it needs are listed in `.github/workflows/desk.yml`.
 
 ### Website
 
-The public website lives in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website). It builds from a
+The public website lives in [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website). It builds from a
 checkout of this repository: its build turns the docs, package READMEs and
 `VERSION` here into the docs pages, package index, llms files and read-only
 docs MCP content, and reads the design-system package and the terminal demo.

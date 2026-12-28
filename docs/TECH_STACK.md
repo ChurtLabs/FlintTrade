@@ -4,7 +4,7 @@ FlintTrade combines a React trading terminal, a Python backend with two Rust
 extensions, and an Electron desktop shell. A native Rust app that will replace
 them is in development in the same repository (`crates/` and `apps/desk`); see
 [Rust workspace](RUST.md). The Next.js documentation website lives
-in its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website). This guide explains what
+in its own repository, [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website). This guide explains what
 the main dependencies do and where to find their versions.
 
 ## Where versions come from
@@ -83,7 +83,7 @@ the normal workspace; it must already be available when explicitly selected.
 | Surface | Dependencies and purpose | Direct requirements |
 |---|---|---|
 | Desktop | Electron provides the sandboxed native window, tray, and local source lifecycle. Electron Builder creates installers; archive and signature libraries support verified bootstrap/update handling. | [Desktop package](../packages/apps/desktop/package.json) |
-| Website | Next.js 16 and React 19 serve the public site. Fumadocs renders repository docs; MCP libraries expose the read-only documentation/contribution interface. | Its own repository, [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website) |
+| Website | Next.js 16 and React 19 serve the public site. Fumadocs renders repository docs; MCP libraries expose the read-only documentation/contribution interface. | Its own repository, [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website) |
 | Tick engine | Plain Rust engine; PyO3 bindings expose it to Python as `tick_engine`. Rayon provides parallel processing; thiserror defines Rust errors. | [Engine crate](../crates/backtest/Cargo.toml) and [bindings crate](../crates/backtest-py/Cargo.toml) |
 | Rust core and stores | `rust_decimal` for exact money, `time` for IST dates, `serde` for data, `rusqlite` and DuckDB for storage. PyO3 exposes the core and the SQLite stores to Python as `flinttrade_native`. | [Workspace](../Cargo.toml), [core](../crates/core/Cargo.toml), [store](../crates/store/Cargo.toml), [bindings](../crates/py/Cargo.toml) |
 | Rust host | hyper and tokio serve port 5100 in front of Flask in source checkouts; Upstox's official `upstox-rust` SDK runs the market data connection. | [Host crate](../crates/host/Cargo.toml) |
