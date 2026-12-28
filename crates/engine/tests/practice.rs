@@ -5,6 +5,7 @@
 mod support;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Side;
 use flinttrade_core::practice::PracticeStatus;
 use flinttrade_engine::live::Verdict;
 use http::StatusCode;
@@ -87,7 +88,8 @@ fn a_practice_stop_order_triggers_then_fills_from_live_ticks() {
         assert_eq!(state.practice.book.positions[0].net_qty, 0);
         assert_eq!(
             state.practice.book.order(id).expect("order").fill_price,
-            Some(d("2449.95"))
+            Some(d("2447.50")),
+            "0.1% under the price that met it"
         );
     });
 }
@@ -120,12 +122,12 @@ fn a_practice_market_order_fills_only_at_a_fresh_tick_of_the_engines_own() {
         "No live price for RELIANCE. Market orders need a live price from a connected broker."
     );
 
-    // A tick older than 120 seconds is stale.
+    // A tick older than 30 seconds is stale.
     engine.on_tick(
         "NSE",
         "RELIANCE",
         d("2500"),
-        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(10:27:59)),
+        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(10:29:29)),
     );
     world.with(|w| w.monotonic += Decimal::ONE);
     assert_eq!(
@@ -133,18 +135,19 @@ fn a_practice_market_order_fills_only_at_a_fresh_tick_of_the_engines_own() {
         StatusCode::BAD_REQUEST
     );
 
-    // A fresh one is the fill, not the request's price.
+    // A fresh one sets the fill, not the request's price: 0.1% worse, on a
+    // tick.
     engine.on_tick(
         "NSE",
         "RELIANCE",
         d("2501.25"),
-        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(10:28)),
+        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(10:29:30)),
     );
     world.with(|w| w.monotonic += Decimal::ONE);
     let filled = engine.handle(&post(PLACE, Some(&practice), &body));
     assert_eq!(filled.status, StatusCode::OK, "{:?}", filled.body);
     assert_eq!(filled.body["order_status"], "COMPLETE");
-    assert_eq!(filled.body["price"], "2501.25");
+    assert_eq!(filled.body["price"], "2503.80");
     assert_eq!(filled.body["price_source"], "ltp");
 }
 
@@ -349,20 +352,20 @@ fn the_mis_square_off_prices_every_open_mis_position_from_its_latest_tick() {
         let answer = engine.handle(&post(PLACE, Some(&practice), &body));
         assert_eq!(answer.status, StatusCode::OK, "{symbol} {:?}", answer.body);
     }
-    // No position has an exit resting. At 15:15 RELIANCE has a tick from
+    // No position has an exit resting. At 15:20 RELIANCE has a tick from
     // 100 seconds ago, TCS's latest is 10 minutes old.
-    let square_off = flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:15));
+    let square_off = flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:20));
     engine.on_tick(
         "NSE",
         "RELIANCE",
         d("2510"),
-        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:13:20)),
+        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:18:20)),
     );
     engine.on_tick(
         "NSE",
         "TCS",
         d("3490"),
-        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:05)),
+        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:10)),
     );
     world.with(|w| w.now = Some(square_off));
     let result = engine.practice_square_off();
@@ -380,7 +383,7 @@ fn the_mis_square_off_prices_every_open_mis_position_from_its_latest_tick() {
         assert_eq!(net("TCS"), Some(2), "stale: stays open, tried again");
         assert_eq!(net("INFY"), Some(2), "NRML is never touched");
         let closing = book.order(result.closed[0]).expect("order");
-        assert_eq!(closing.fill_price, Some(d("2510")));
+        assert_eq!(closing.fill_price, Some(d("2507.45")));
     });
 
     // A fresh tick for TCS and the next check closes it too.
@@ -388,7 +391,7 @@ fn the_mis_square_off_prices_every_open_mis_position_from_its_latest_tick() {
         "NSE",
         "TCS",
         d("3495"),
-        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:15)),
+        flinttrade_core::ist::IstDateTime::new(date!(2026 - 12 - 21), time!(15:20)),
     );
     let next = engine.practice_square_off();
     assert_eq!(next.closed.len(), 1);
@@ -543,7 +546,7 @@ fn an_exit_whose_position_closed_meanwhile_is_not_placed_as_an_entry() {
         let (_, world) = engine_trading(&path);
         let answer = state
             .practice
-            .place(&order, true, false, &world, &world, now);
+            .place(&order, true, false, None, &world, &world, now);
         assert_eq!(answer.status, StatusCode::CONFLICT);
         assert_eq!(answer.code(), "practice_position_changed");
     });
@@ -555,8 +558,8 @@ fn the_square_off_closes_a_saved_position_at_its_saved_mark() {
     let path = saved_account(dir.path());
     let (engine, world) = engine_trading(&path);
     let day = date!(2026 - 12 - 24);
-    // The last mark in the file is a trade of 09:34; at 15:16 it is old.
-    let due = flinttrade_core::ist::IstDateTime::new(day, time!(15:16));
+    // The last mark in the file is a trade of 09:34; at 15:21 it is old.
+    let due = flinttrade_core::ist::IstDateTime::new(day, time!(15:21));
     world.with(|w| w.now = Some(due));
     let waiting = engine.practice_square_off();
     assert!(waiting.closed.is_empty());
@@ -572,4 +575,182 @@ fn the_square_off_closes_a_saved_position_at_its_saved_mark() {
         .expect("mark");
     assert_eq!(engine.practice_square_off().closed.len(), 1);
     assert_eq!(engine.practice_square_off().closed.len(), 0);
+}
+
+/// A limit sale of [`NIFTY_CALL`] at ₹118, as the desk sends it.
+fn call_sell(quantity: i64) -> serde_json::Value {
+    let mut body = call_buy(quantity);
+    body["action"] = json!("SELL");
+    body["instrument"] = json!("NFO:50110");
+    body
+}
+
+#[test]
+fn a_practice_sale_opens_a_short_on_the_brokers_margin() {
+    let (engine, world) = engine();
+    world.with(|w| w.unit_margin = Some(d("1500.00001")));
+    let mut sale = call_sell(65);
+    sale["note"] = json!("selling premium into the range");
+    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &sale));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let asked = world.with(|w| w.margin_asks.clone());
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].instrument, "NFO:50110");
+    assert_eq!((asked[0].units, asked[0].price), (65, Some(d("118"))));
+    engine.on_tick("NFO", NIFTY_CALL, d("119"), open_market());
+    engine.with_state(|state| {
+        let book = &state.practice.book;
+        assert_eq!(book.positions[0].net_qty, -65);
+        assert_eq!(
+            book.positions[0].unit_margin,
+            Some(d("1500.0001")),
+            "rounded up"
+        );
+        assert_eq!(book.capital.used_margin, d("97500.0065"));
+    });
+
+    // Covering asks for nothing and is an exit.
+    world.with(|w| w.monotonic += Decimal::ONE);
+    let mut cover = call_buy(65);
+    cover["price"] = json!("120");
+    cover["note"] = json!("taking the profit");
+    let covered = engine.handle(&post(PLACE, Some(&practice_token()), &cover));
+    assert_eq!(covered.status, StatusCode::OK, "{:?}", covered.body);
+    assert_eq!(
+        world.with(|w| (w.margin_asks.len(), w.proposals.len())),
+        (1, 1)
+    );
+}
+
+#[test]
+fn a_practice_future_is_bought_on_the_brokers_margin_when_it_can_be_read() {
+    const FUTURE: &str = "NIFTY29DEC26FUT";
+    let (engine, world) = engine();
+    world.with(|w| {
+        let terms = w.terms[&format!("NFO:{NIFTY_CALL}")];
+        w.terms.insert(format!("NFO:{FUTURE}"), terms);
+        w.unit_margin = Some(d("3000"));
+    });
+    let mut buy = call_buy(65);
+    buy["symbol"] = json!(FUTURE);
+    buy["instrument"] = json!("NFO:50111");
+    buy["product"] = json!("NRML");
+    buy["price"] = json!("24000");
+    let placed = engine.handle(&post(PLACE, Some(&practice_token()), &buy));
+    assert_eq!(placed.status, StatusCode::OK, "{:?}", placed.body);
+    let asked = world.with(|w| w.margin_asks.clone());
+    assert_eq!((asked[0].side, asked[0].units), (Side::Buy, 65));
+    engine.with_state(|state| {
+        assert_eq!(state.practice.book.capital.used_margin, d("195000"));
+    });
+
+    // Not readable: the whole contract value, more than the account has.
+    world.with(|w| {
+        w.unit_margin = None;
+        w.monotonic += Decimal::ONE;
+        w.now = Some(flinttrade_core::ist::IstDateTime::from_offset(
+            open_market().as_offset() + time::Duration::minutes(2),
+        ));
+    });
+    let refused = engine.handle(&post(PLACE, Some(&practice_token()), &buy));
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.message(),
+        "Not placed. Not enough Practice capital for this order."
+    );
+}
+
+#[test]
+fn a_market_order_asks_the_broker_for_the_margin_at_the_market() {
+    let (engine, world) = engine();
+    world.with(|w| w.unit_margin = Some(d("1500")));
+    engine.on_tick("NSE", "RELIANCE", d("2500"), open_market());
+    let mut sale = market("SELL", 1);
+    sale["instrument"] = json!("NSE:2885");
+    sale["price"] = json!("2400");
+    let sold = engine.handle(&post(PLACE, Some(&practice_token()), &sale));
+    assert_eq!(sold.status, StatusCode::OK, "{:?}", sold.body);
+    let asked = world.with(|w| w.margin_asks.clone());
+    assert_eq!((asked.len(), asked[0].price), (1, None));
+}
+
+#[test]
+fn a_practice_sale_is_not_opened_short_when_the_margin_cannot_be_read() {
+    let (engine, world) = engine();
+    let refused = engine.handle(&post(PLACE, Some(&practice_token()), &call_sell(65)));
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.code(), "practice_margin_unavailable");
+    assert_eq!(
+        refused.message(),
+        "Not placed. Upstox's margin for selling this first could not be read. Check that Upstox is signed in, then try again."
+    );
+    assert!(
+        world.with(|w| w.proposals.is_empty()),
+        "the model is not asked"
+    );
+
+    // Without the contract's id there is nothing to ask the broker about.
+    world.with(|w| {
+        w.unit_margin = Some(d("1500"));
+        w.margin_asks.clear();
+        w.monotonic += Decimal::ONE;
+    });
+    let mut unnamed = call_sell(65);
+    unnamed.as_object_mut().expect("body").remove("instrument");
+    let refused = engine.handle(&post(PLACE, Some(&practice_token()), &unnamed));
+    assert_eq!(refused.code(), "practice_margin_unavailable");
+    assert!(world.with(|w| w.margin_asks.is_empty()));
+    assert_eq!(book_orders(&engine), 0);
+}
+
+#[test]
+fn shares_not_held_are_not_sold_for_delivery_in_practice() {
+    let (engine, world) = engine();
+    world.with(|w| w.unit_margin = Some(d("500")));
+    let mut body = limit_buy(1);
+    body["action"] = json!("SELL");
+    body["product"] = json!("CNC");
+    body["instrument"] = json!("NSE:2885");
+    let refused = engine.handle(&post(PLACE, Some(&practice_token()), &body));
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.message(),
+        "Not placed. This sells more than you hold. Shares can be sold first only as an intraday order."
+    );
+    assert!(world.with(|w| w.margin_asks.is_empty()));
+}
+
+#[test]
+fn a_practice_market_order_asks_for_a_price_and_waits_for_it() {
+    let (engine, world) = engine();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while world.with(|w| w.subscribed.is_empty()) {
+                std::thread::yield_now();
+            }
+            engine.on_tick("NSE", "RELIANCE", d("2500"), open_market());
+        });
+        let answer = engine.handle(&post(PLACE, Some(&practice_token()), &market("BUY", 1)));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        assert_eq!(answer.body["price"], "2502.50");
+    });
+    assert_eq!(world.with(|w| w.subscribed.clone()), ["NSE:RELIANCE"]);
+}
+
+#[test]
+fn a_size_change_on_the_saved_account_is_checked_like_a_new_order() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (engine, world) = engine_trading(&saved_account(dir.path()));
+    let practice = practice_token();
+    let mut body = call_buy(65);
+    body["instrument"] = json!("NFO:50110");
+    let placed = engine.handle(&post(PLACE, Some(&practice), &body));
+    assert_eq!(placed.status, StatusCode::OK, "{:?}", placed.body);
+    world.with(|w| w.monotonic += Decimal::ONE);
+    let modified = engine.handle(&post(
+        MODIFY,
+        Some(&practice),
+        &json!({"order_id": placed.body["order_id"], "quantity": 70}),
+    ));
+    assert_eq!(modified.code(), "quantity_admission", "{:?}", modified.body);
 }

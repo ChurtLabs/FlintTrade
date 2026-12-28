@@ -89,6 +89,7 @@ fn config_of(value: &Value) -> PracticeConfig {
         option_buy_leverage: leverage(&value["option_buy_leverage"]),
         option_sell_leverage: leverage(&value["option_sell_leverage"]),
         square_off: clock(&value["squareoff_time"]),
+        fno_square_off: clock(&value["fno_squareoff_time"]),
         mcx_square_off: clock(&value["mcx_squareoff_time"]),
     }
 }
@@ -335,6 +336,7 @@ fn configure(book: &mut PracticeBook, args: &Value) -> Value {
             "option_buy_leverage" => config.option_buy_leverage = leverage(value),
             "option_sell_leverage" => config.option_sell_leverage = leverage(value),
             "squareoff_time" => config.square_off = hhmm(value),
+            "fno_squareoff_time" => config.fno_square_off = hhmm(value),
             "mcx_squareoff_time" => config.mcx_square_off = hhmm(value),
             other => panic!("config field {other}"),
         }
@@ -359,6 +361,7 @@ fn seed(book: &mut PracticeBook, args: &Value, now: IstDateTime) -> Value {
         realised_pnl: Decimal::ZERO,
         unrealised_pnl: Decimal::ZERO,
         price_source: None,
+        unit_margin: None,
         last_mark: None,
         updated_at: now,
     });

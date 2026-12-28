@@ -984,8 +984,9 @@ Entering both SL and Target is refused with `Not placed. Use SL or Target, not b
    place an order. As a broker would, Practice closes any open intraday
    (MIS) position at its live price once the configured square-off time
    passes on a trading day, and cancels resting MIS orders. The times are
-   **Equity/F&O square-off** (15:15 by default) and **MCX square-off**
-   (23:25 by default), and FlintTrade checks every minute. NRML and CNC
+   **Shares square-off** (15:20 by default), **F&O square-off** (15:25,
+   currency included) and **MCX square-off** (23:25), which are Upstox's own
+   times, and FlintTrade checks every minute. NRML and CNC
    positions stay open. The close needs a price from the last two minutes. The
    server has one only for a position with active
    [Practice exits](#practice-exits-stop-loss-target-and-trailing-stop) and a

@@ -122,6 +122,7 @@ async fn host(rust_routes: bool) -> Running {
             prices,
             contract_files: format!("http://{flask_addr}/files"),
             ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
+            margins: format!("http://{flask_addr}/margin"),
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");
         host = host.with_engine(routes);

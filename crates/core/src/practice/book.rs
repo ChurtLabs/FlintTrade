@@ -7,7 +7,7 @@ use rust_decimal::{Decimal, RoundingStrategy};
 use time::Date;
 
 use super::config::{MAX_CAPITAL, PracticeConfig};
-use super::margin::estimate_margin;
+use super::margin::{estimate_margin, is_future_position};
 use super::{
     Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, MAX_PRICE, MAX_QUANTITY, PracticeBook,
     PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
@@ -21,6 +21,7 @@ use crate::orders::rules::{
     OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, rules_broker,
 };
 use crate::orders::symbol::parse_option_symbol;
+use crate::orders::tick::{TickRounding, round_to_tick};
 use crate::safety::overtrading::OvertradingRefusal;
 
 /// The exit rows an exit ticket answers with.
@@ -53,6 +54,10 @@ pub struct PlaceRequest {
     pub exit_only: bool,
     /// A resting order fills at once at this price, when positive.
     pub fill_price: Option<Decimal>,
+    /// The broker's margin for each unit the order opens, for a contract sold
+    /// first or a future ([`PracticeBook::margin_units`]). Without it no
+    /// short opens, and a future bought blocks the policy's margin.
+    pub unit_margin: Option<Decimal>,
 }
 
 impl PlaceRequest {
@@ -72,6 +77,7 @@ impl PlaceRequest {
             price_source: None,
             exit_only: false,
             fill_price: None,
+            unit_margin: None,
         }
     }
 }
@@ -193,6 +199,39 @@ fn quantity_of(quantity: i64) -> Result<u64, Refusal> {
     Ok(units)
 }
 
+/// Whether `product` on `exchange` can be sold before it is bought: shares
+/// only within the day, and nothing for delivery.
+fn may_sell_first(product: Product, exchange: &str) -> bool {
+    match product {
+        Product::Mis => true,
+        Product::Cnc => false,
+        _ => !matches!(exchange, "NSE" | "BSE"),
+    }
+}
+
+/// The tick a slipped price is moved onto, against the trader: ₹0.01 for a
+/// share under ₹250, ₹0.05 for the rest.
+fn slip_tick(exchange: &str, price: Decimal) -> Decimal {
+    let cheap = matches!(exchange, "NSE" | "BSE") && price < Decimal::from(250);
+    Decimal::new(if cheap { 1 } else { 5 }, 2)
+}
+
+/// `price` on `exchange` moved by `slippage` against `side`, onto a tick no
+/// better for it.
+fn slipped(price: Decimal, exchange: &str, side: Side, slippage: Decimal) -> Decimal {
+    if slippage <= Decimal::ZERO || price <= Decimal::ZERO {
+        return price;
+    }
+    let (moved, way) = match side {
+        Side::Buy => (Decimal::ONE + slippage, TickRounding::Up),
+        Side::Sell => (Decimal::ONE - slippage, TickRounding::Down),
+    };
+    let tick = slip_tick(exchange, price);
+    round_to_tick(price * moved, tick, way)
+        .unwrap_or(price)
+        .max(tick.min(price))
+}
+
 /// The order rules for the `practice` broker, as the sandbox asks them: the
 /// contract, side, order type and any price and trigger (zero is none), and
 /// whether it only closes a position.
@@ -245,6 +284,45 @@ fn exit_admission(
     }
 }
 
+/// Whether opening on `side` blocks the broker's own margin rather than the
+/// price: a contract that may be sold first, and a future on either side.
+fn brokers_margin(symbol: &str, exchange: &str, side: Side, product: Product) -> bool {
+    match side {
+        Side::Sell => may_sell_first(product, exchange),
+        Side::Buy => is_future_position(symbol, exchange),
+    }
+}
+
+/// The margin each unit of a position blocks after a fill takes it from
+/// `net` to `new_net`: averaged as it grows, kept as it shrinks, and the
+/// fill's own when it starts from flat or crosses it. Units with none from
+/// the broker count at the policy's margin for one unit, `policy`: for those
+/// held, then for the fill's. `None` when none of them has the broker's.
+fn held_margin(
+    net: i64,
+    held: Option<Decimal>,
+    new_net: i64,
+    fill: Option<Decimal>,
+    policy: (Decimal, Decimal),
+) -> Option<Decimal> {
+    if new_net == 0 {
+        return None;
+    }
+    if net == 0 || (net > 0) != (new_net > 0) {
+        return fill;
+    }
+    let (before, after) = (net.unsigned_abs(), new_net.unsigned_abs());
+    if after <= before {
+        return held;
+    }
+    if held.is_none() && fill.is_none() {
+        return None;
+    }
+    let (had, added) = (Decimal::from(before), Decimal::from(after - before));
+    let (held, fill) = (held.unwrap_or(policy.0), fill.unwrap_or(policy.1));
+    Some((had * held + added * fill) / Decimal::from(after))
+}
+
 impl PracticeBook {
     // ------------------------------------------------------------------
     // Orders
@@ -286,6 +364,70 @@ impl PracticeBook {
             .map(|o| o.quantity)
             .sum();
         quantity <= net.unsigned_abs().saturating_sub(resting)
+    }
+
+    /// The units `request` would open that the broker's own margin is wanted
+    /// for: those a sale leaves short, past the long position and the sales
+    /// already resting on it, and those a future bought adds. None for shares
+    /// and options bought, which block their price, for an exit ticket, or
+    /// for shares that would be sold short past the day.
+    #[must_use]
+    pub fn margin_units(&self, request: &PlaceRequest) -> u64 {
+        let (symbol, exchange) = (clean(&request.symbol), clean(&request.exchange));
+        if request.exit_only || !brokers_margin(&symbol, &exchange, request.side, request.product) {
+            return 0;
+        }
+        self.opening_units(
+            &symbol,
+            &exchange,
+            request.product,
+            request.side,
+            u64::try_from(request.quantity).unwrap_or(0),
+            None,
+        )
+    }
+
+    /// The units of an order that open or add to a position: those past the
+    /// one on the other side, less what already rests to close it.
+    fn opening_units(
+        &self,
+        symbol: &str,
+        exchange: &str,
+        product: Product,
+        side: Side,
+        quantity: u64,
+        exclude: Option<u64>,
+    ) -> u64 {
+        let resting = self.pending(symbol, exchange, product, side, exclude);
+        let closable = self
+            .closable(symbol, exchange, product, side)
+            .saturating_sub(resting);
+        quantity.saturating_sub(closable)
+    }
+
+    /// The units the resting `order` would open at `quantity`.
+    fn opened_by(&self, order: &PracticeOrder, quantity: u64) -> u64 {
+        if order.exit_only {
+            return 0;
+        }
+        self.opening_units(
+            &order.symbol,
+            &order.exchange,
+            order.product,
+            order.side,
+            quantity,
+            Some(order.id),
+        )
+    }
+
+    /// The open units an order on `side` would close.
+    fn closable(&self, symbol: &str, exchange: &str, product: Product, side: Side) -> u64 {
+        let net = self.net_quantity(symbol, exchange, product);
+        match side {
+            Side::Sell if net > 0 => net.unsigned_abs(),
+            Side::Buy if net < 0 => net.unsigned_abs(),
+            _ => 0,
+        }
     }
 
     /// The Practice route's overtrading check, after the decision model and
@@ -341,7 +483,11 @@ impl PracticeBook {
             return Err(Refusal::ExchangeRequired);
         }
         let mut quantity = quantity_of(request.quantity)?;
-        let price = request.price;
+        let price = if order_type == OrderType::Market {
+            slipped(request.price, &exchange, side, self.slippage)
+        } else {
+            request.price
+        };
         let trigger = request.trigger_price;
         rule_refusal(
             &symbol,
@@ -383,33 +529,39 @@ impl PracticeBook {
             quantity = capped;
             exit_results = results;
         }
-        match side {
-            Side::Buy => {
-                let need = estimate_margin(
-                    &self.config,
-                    quantity,
-                    margin_price,
-                    &symbol,
-                    &exchange,
-                    side,
-                    product,
-                );
-                let available = self.capital_view().available;
-                if need > available {
-                    return Err(Refusal::InsufficientCapital { need, available });
-                }
+        let opening = if request.exit_only {
+            0
+        } else {
+            self.opening_units(&symbol, &exchange, product, side, quantity, None)
+        };
+        let unit_margin = positive(request.unit_margin).filter(|margin| {
+            brokers_margin(&symbol, &exchange, side, product)
+                && !request.exit_only
+                && price_in_range(*margin)
+        });
+        let need = match (side, unit_margin) {
+            _ if opening == 0 => Decimal::ZERO,
+            (_, Some(margin)) => Decimal::from(opening) * margin,
+            (Side::Buy, None) => estimate_margin(
+                &self.config,
+                opening,
+                margin_price,
+                &symbol,
+                &exchange,
+                side,
+                product,
+            ),
+            (Side::Sell, None) => {
+                return Err(Refusal::InsufficientPosition {
+                    need: quantity,
+                    held: self.closable(&symbol, &exchange, product, side),
+                    pending: self.pending(&symbol, &exchange, product, side, None),
+                });
             }
-            Side::Sell => {
-                let held = self.held(&symbol, &exchange, product);
-                let pending = self.pending_sells(&symbol, &exchange, product, None);
-                if quantity.saturating_add(pending) > held {
-                    return Err(Refusal::InsufficientPosition {
-                        need: quantity,
-                        held,
-                        pending,
-                    });
-                }
-            }
+        };
+        let available = self.capital_view().available;
+        if opening > 0 && need > available {
+            return Err(Refusal::InsufficientCapital { need, available });
         }
 
         let immediate = positive(request.fill_price).filter(|fill| price_in_range(*fill));
@@ -439,13 +591,25 @@ impl PracticeBook {
             fill_price: complete.then_some(fill_price),
             fill_time: complete.then_some(now),
             price_source: source,
+            unit_margin,
+            exit_only: request.exit_only,
             created_at: now,
             updated_at: now,
         });
         if complete {
             self.record_trade(
-                id, &symbol, &exchange, side, quantity, fill_price, product, &strategy, source,
-                true, now,
+                id,
+                &symbol,
+                &exchange,
+                side,
+                quantity,
+                fill_price,
+                product,
+                &strategy,
+                source,
+                unit_margin,
+                true,
+                now,
             );
         }
         self.refresh_used_margin();
@@ -542,37 +706,45 @@ impl PracticeBook {
                     } else {
                         ltp <= order.trigger_price
                     };
-                    reached.then_some(ltp)
+                    reached.then(|| slipped(ltp, &order.exchange, order.side, self.slippage))
                 }
                 OrderType::Market => None,
             };
             let Some(fill_price) = fill_price else {
                 continue;
             };
-            let refused = if buy {
-                let committed = self.used_margin_with(&self.config, Some(id));
-                let proposed = estimate_margin(
-                    &self.config,
-                    order.quantity,
-                    fill_price,
-                    &order.symbol,
-                    &order.exchange,
-                    order.side,
-                    order.product,
-                );
-                committed + proposed > self.capital.current
+            let closable = self.closable(&order.symbol, &order.exchange, order.product, order.side);
+            let (quantity, opening) = if order.exit_only {
+                (order.quantity.min(closable), 0)
             } else {
-                order.quantity > self.held(&order.symbol, &order.exchange, order.product)
+                (order.quantity, order.quantity.saturating_sub(closable))
+            };
+            let too_much = opening > 0
+                && self
+                    .opening_margin(&order, opening, fill_price)
+                    .is_none_or(|proposed| {
+                        let committed = self.used_margin_with(&self.config, Some(id));
+                        committed + proposed > self.capital.current
+                    });
+            // What may not open the units past the position still closes it.
+            let (quantity, refused) = match (too_much, closable) {
+                (true, 0) => (quantity, true),
+                (true, closable) => (closable, false),
+                (false, _) => (quantity, false),
             };
             let resting = &mut self.orders[index];
             resting.updated_at = now;
-            if refused {
-                resting.status = PracticeStatus::Rejected;
+            if refused || quantity == 0 {
+                resting.status = if refused {
+                    PracticeStatus::Rejected
+                } else {
+                    PracticeStatus::Cancelled
+                };
                 self.refresh_used_margin();
                 continue;
             }
             resting.status = PracticeStatus::Complete;
-            resting.filled_qty = resting.quantity;
+            resting.filled_qty = quantity;
             resting.fill_price = Some(fill_price);
             resting.fill_time = Some(now);
             self.record_trade(
@@ -580,11 +752,12 @@ impl PracticeBook {
                 &order.symbol,
                 &order.exchange,
                 order.side,
-                order.quantity,
+                quantity,
                 fill_price,
                 order.product,
                 &order.strategy,
                 Some(PriceSource::Ltp),
+                order.unit_margin,
                 true,
                 now,
             );
@@ -664,8 +837,8 @@ impl PracticeBook {
             return Err(Refusal::InvalidModification);
         }
         let net = self.net_quantity(&order.symbol, &order.exchange, order.product);
-        let closes =
-            exit_open_quantity(net, order.side) >= i64::try_from(quantity).unwrap_or(i64::MAX);
+        let closes = order.exit_only
+            || exit_open_quantity(net, order.side) >= i64::try_from(quantity).unwrap_or(i64::MAX);
         rule_refusal(
             &order.symbol,
             &order.exchange,
@@ -685,34 +858,24 @@ impl PracticeBook {
         if order_type != OrderType::Limit && trigger <= Decimal::ZERO {
             return Err(Refusal::TriggerNotPositive);
         }
-        match order.side {
-            Side::Sell => {
-                let held = self.held(&order.symbol, &order.exchange, order.product);
-                let others =
-                    self.pending_sells(&order.symbol, &order.exchange, order.product, Some(id));
-                if quantity.saturating_add(others) > held {
-                    return Err(Refusal::ModifiedQuantityExceedsPosition);
-                }
-            }
-            Side::Buy => {
-                let margin_price = if price > Decimal::ZERO {
-                    price
-                } else {
-                    trigger
-                };
-                let proposed = estimate_margin(
-                    &self.config,
-                    quantity,
-                    margin_price,
-                    &order.symbol,
-                    &order.exchange,
-                    order.side,
-                    order.product,
-                );
-                let committed = self.used_margin_with(&self.config, Some(id));
-                if committed + proposed > self.capital.current {
-                    return Err(Refusal::ModifiedOrderExceedsCapital);
-                }
+        let closable = self.closable(&order.symbol, &order.exchange, order.product, order.side);
+        // An exit is cut to what is open as it fills, but never grows past it.
+        if order.exit_only && quantity > order.quantity && quantity > closable {
+            return Err(Refusal::ModifiedQuantityExceedsPosition);
+        }
+        let opening = self.opened_by(&order, quantity);
+        if opening > 0 {
+            let margin_price = if price > Decimal::ZERO {
+                price
+            } else {
+                trigger
+            };
+            let proposed = self
+                .opening_margin(&order, opening, margin_price)
+                .ok_or(Refusal::ModifiedQuantityExceedsPosition)?;
+            let committed = self.used_margin_with(&self.config, Some(id));
+            if committed + proposed > self.capital.current {
+                return Err(Refusal::ModifiedOrderExceedsCapital);
             }
         }
         if let Some(resting) = self.orders.iter_mut().find(|resting| resting.id == id) {
@@ -930,12 +1093,13 @@ impl PracticeBook {
         }
         for (exchange, symbol, net, price) in closing {
             result.closed.push(self.next_order_id);
+            let side = if net > 0 { Side::Sell } else { Side::Buy };
             self.close_position(
                 &exchange,
                 &symbol,
                 Product::Mis,
                 net,
-                price,
+                slipped(price, &exchange, side, self.slippage),
                 SQUARE_OFF_STRATEGY,
                 Some(PriceSource::Ltp),
                 true,
@@ -983,6 +1147,8 @@ impl PracticeBook {
             fill_price: Some(price),
             fill_time: Some(now),
             price_source,
+            unit_margin: None,
+            exit_only: false,
             created_at: now,
             updated_at: now,
         });
@@ -996,6 +1162,7 @@ impl PracticeBook {
             product,
             strategy,
             price_source,
+            None,
             estimate_charges,
             now,
         );
@@ -1117,6 +1284,11 @@ impl PracticeBook {
             return Err(Refusal::OutOfRange);
         }
         let current = self.capital.current + amount;
+        if amount > Decimal::ZERO {
+            // Losses past the capital can leave it below what is blocked.
+            self.capital.current = current;
+            return Ok(current);
+        }
         if current < Decimal::ZERO {
             return Err(Refusal::RemovesMoreThanCapital {
                 amount: amount.abs(),
@@ -1168,42 +1340,73 @@ impl PracticeBook {
             .iter()
             .filter(|p| p.net_qty != 0)
             .map(|p| {
+                let units = p.net_qty.unsigned_abs();
                 let side = if p.net_qty > 0 { Side::Buy } else { Side::Sell };
-                estimate_margin(
-                    config,
-                    p.net_qty.unsigned_abs(),
-                    p.avg_price,
-                    &p.symbol,
-                    &p.exchange,
-                    side,
-                    p.product,
-                )
+                match p.unit_margin {
+                    Some(margin) => Decimal::from(units) * margin,
+                    None => estimate_margin(
+                        config,
+                        units,
+                        p.avg_price,
+                        &p.symbol,
+                        &p.exchange,
+                        side,
+                        p.product,
+                    ),
+                }
             })
             .sum();
-        let resting: Decimal = self
-            .orders
-            .iter()
-            .filter(|o| {
-                o.side == Side::Buy && o.status == PracticeStatus::Pending && Some(o.id) != exclude
-            })
-            .map(|o| {
-                let price = if o.price > Decimal::ZERO {
-                    o.price
-                } else {
-                    o.trigger_price
-                };
-                estimate_margin(
-                    config,
-                    o.quantity,
-                    price,
-                    &o.symbol,
-                    &o.exchange,
-                    o.side,
-                    o.product,
-                )
-            })
-            .sum();
+        // What the orders before it leave to close on each contract.
+        let mut left: BTreeMap<(&str, &str, &str, bool), u64> = BTreeMap::new();
+        let mut resting = Decimal::ZERO;
+        for o in &self.orders {
+            if o.status != PracticeStatus::Pending || Some(o.id) == exclude {
+                continue;
+            }
+            let buy = o.side == Side::Buy;
+            let left = left
+                .entry((&o.exchange, &o.symbol, o.product.code(), buy))
+                .or_insert_with(|| self.closable(&o.symbol, &o.exchange, o.product, o.side));
+            let opening = o.quantity.saturating_sub(*left);
+            *left = left.saturating_sub(o.quantity);
+            if opening == 0 || o.exit_only {
+                continue;
+            }
+            let price = if o.price > Decimal::ZERO {
+                o.price
+            } else {
+                o.trigger_price
+            };
+            resting += Self::margin_of(config, o, opening, price).unwrap_or_default();
+        }
         positions + resting
+    }
+
+    /// The margin of `units` that `order` opens at `price`; `None` for a
+    /// sale that may not open a short.
+    fn opening_margin(&self, order: &PracticeOrder, units: u64, price: Decimal) -> Option<Decimal> {
+        Self::margin_of(&self.config, order, units, price)
+    }
+
+    fn margin_of(
+        config: &PracticeConfig,
+        order: &PracticeOrder,
+        units: u64,
+        price: Decimal,
+    ) -> Option<Decimal> {
+        match (order.unit_margin, order.side) {
+            (Some(margin), _) => Some(Decimal::from(units) * margin),
+            (None, Side::Buy) => Some(estimate_margin(
+                config,
+                units,
+                price,
+                &order.symbol,
+                &order.exchange,
+                order.side,
+                order.product,
+            )),
+            (None, Side::Sell) => None,
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1215,21 +1418,19 @@ impl PracticeBook {
             .map_or(0, |p| p.net_qty)
     }
 
-    fn held(&self, symbol: &str, exchange: &str, product: Product) -> u64 {
-        u64::try_from(self.net_quantity(symbol, exchange, product)).unwrap_or(0)
-    }
-
-    fn pending_sells(
+    /// The units resting on `side` of a contract.
+    fn pending(
         &self,
         symbol: &str,
         exchange: &str,
         product: Product,
+        side: Side,
         exclude: Option<u64>,
     ) -> u64 {
         self.orders
             .iter()
             .filter(|o| {
-                o.side == Side::Sell
+                o.side == side
                     && o.status == PracticeStatus::Pending
                     && o.symbol == symbol
                     && o.exchange == exchange
@@ -1252,6 +1453,7 @@ impl PracticeBook {
         product: Product,
         strategy: &str,
         price_source: Option<PriceSource>,
+        unit_margin: Option<Decimal>,
         estimate_charges: bool,
         now: IstDateTime,
     ) {
@@ -1295,6 +1497,7 @@ impl PracticeBook {
             quantity,
             price,
             price_source,
+            unit_margin,
             now,
         );
         self.record_daily_pnl(now);
@@ -1310,10 +1513,12 @@ impl PracticeBook {
         quantity: u64,
         price: Decimal,
         price_source: Option<PriceSource>,
+        unit_margin: Option<Decimal>,
         now: IstDateTime,
     ) {
         let units = Decimal::from(quantity);
         let notional = units * price;
+        let each = |price| estimate_margin(&self.config, 1, price, symbol, exchange, side, product);
         let signed = i64::try_from(quantity).unwrap_or(i64::MAX);
         let Some(position) = self
             .positions
@@ -1335,6 +1540,7 @@ impl PracticeBook {
                 unrealised_pnl: Decimal::ZERO,
                 price_source,
                 last_mark: None,
+                unit_margin,
                 updated_at: now,
             });
             return;
@@ -1368,9 +1574,23 @@ impl PracticeBook {
                 } else {
                     realised
                 };
-                (new_net, avg, new_realised)
+                let short = Decimal::from(net.min(0).unsigned_abs());
+                let sold = Decimal::from(new_net.min(0).unsigned_abs()) - short;
+                let new_avg = if sold > Decimal::ZERO {
+                    (short * avg + sold * price) / (short + sold)
+                } else {
+                    avg
+                };
+                (new_net, new_avg, new_realised)
             }
         };
+        position.unit_margin = held_margin(
+            net,
+            position.unit_margin,
+            new_net,
+            unit_margin,
+            (each(avg), each(price)),
+        );
         position.net_qty = new_net;
         position.avg_price = new_avg;
         position.realised_pnl = new_realised;

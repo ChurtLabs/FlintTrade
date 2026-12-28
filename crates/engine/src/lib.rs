@@ -65,6 +65,7 @@ pub mod kill;
 pub mod ledger;
 pub mod limits;
 pub mod live;
+pub mod margins;
 pub mod market;
 pub mod mode_switch;
 pub mod orders;
@@ -94,6 +95,7 @@ pub use crate::http::{InProcess, Request, Response};
 use crate::kill::{EmergencyRunner, KillAudit, KillServices, KillState, NoAudit, NoEmergency};
 use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
 use crate::live::{DecisionModel, DecisionModelDown, LiveAccounts, NoLiveAccounts};
+use crate::margins::{BrokerMargins, NoMargins};
 use crate::mode_switch::{NoModeSwitch, ScreenModeSwitch};
 use crate::practice::{PracticeDesk, Ticks};
 use crate::session::{NoSessions, TokenVerifier};
@@ -191,6 +193,8 @@ pub struct Services {
     pub feed: Box<dyn TickFeed>,
     /// Each contract's lot size and freeze.
     pub contracts: Box<dyn ContractListings>,
+    /// The broker's margin for a contract sold first, or a future.
+    pub margins: Box<dyn BrokerMargins>,
     /// The saved Practice account. `None` keeps the book in memory.
     pub practice: Option<PathBuf>,
 }
@@ -211,6 +215,7 @@ impl Services {
             market: Box::new(NoMarket),
             feed: Box::new(NoTickFeed),
             contracts: Box::new(NoListings),
+            margins: Box::new(NoMargins),
             practice: None,
         }
     }
@@ -292,7 +297,8 @@ impl Engine {
     ///
     /// The book's [`Refusal`] when `config` is refused.
     pub fn new(services: Services, config: PracticeConfig) -> Result<Self, Refusal> {
-        let book = PracticeBook::new(config)?;
+        let mut book = PracticeBook::new(config)?;
+        book.slippage = practice::MARKET_SLIPPAGE;
         let store = services.practice.as_ref().map(PracticeStore::at);
         Ok(Self {
             services,

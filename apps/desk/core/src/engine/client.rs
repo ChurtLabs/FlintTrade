@@ -522,7 +522,7 @@ impl Client {
                 content_type: None,
                 practice_only: true,
             },
-            self.limits,
+            self.broker_limits(),
         );
         let answer = match sent {
             Ok(answer) => answer,
@@ -599,11 +599,6 @@ impl Client {
     /// A GET the engine passes on to a broker, with [`Limits::BROKER`] unless
     /// the client was made with other limits for a test.
     fn broker_get(&self, path: &str, session: &Session) -> Result<Response, LinkError> {
-        let limits = if self.limits == Limits::DESK {
-            Limits::BROKER
-        } else {
-            self.limits
-        };
         http::send(
             self.address,
             &Request {
@@ -614,9 +609,19 @@ impl Client {
                 content_type: None,
                 practice_only: false,
             },
-            limits,
+            self.broker_limits(),
         )
         .map_err(link_failure)
+    }
+
+    /// [`Limits::BROKER`], for what the engine answers only after others
+    /// have: a broker, the decision model or the price stream.
+    pub(super) fn broker_limits(&self) -> Limits {
+        if self.limits == Limits::DESK {
+            Limits::BROKER
+        } else {
+            self.limits
+        }
     }
 
     /// Each account's sign-in state.

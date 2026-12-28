@@ -17,8 +17,12 @@
 //!   stop-market order); a positive live price for a market order, a
 //!   positive limit for LIMIT and SL, a positive trigger for SL and SL-M. An
 //!   exit ticket may only reduce the open position and is cut to its size.
-//!   A buy needs its margin free; a sell needs a long position that covers
-//!   it and every sell already resting. Practice never opens a short.
+//!   A buy needs its margin free, except for the units that cover a short. A
+//!   sell needs a long position that covers it and every sell already
+//!   resting; the units past that open a short, which needs the broker's
+//!   margin for it ([`PlaceRequest::unit_margin`]) free. Without that margin
+//!   no short opens, and shares for delivery (CNC) are never sold short. A
+//!   future bought blocks the broker's margin too, when it is given.
 //! - **Fills.** MARKET fills at once, in full, at the live price the caller
 //!   gives. LIMIT, SL and SL-M rest until a live price meets them: a buy
 //!   limit when the price is at or below the limit, a sell limit at or above,
@@ -26,13 +30,16 @@
 //!   (at or above for a buy, at or below for a sell), stays triggered, and
 //!   then fills at the limit as a limit does; SL-M fills at the live price
 //!   once it reaches the trigger. A resting order given an immediate fill
-//!   price fills at once at that price. There are no partial fills and no
-//!   slippage. Resting orders are checked oldest first; at fill a buy needs
-//!   its margin within the capital and a sell its covering position, else it
-//!   is rejected.
+//!   price fills at once at that price. There are no partial fills. A
+//!   market order, an SL-M and the MIS square-off fill
+//!   [`PracticeBook::slippage`] away from the live price, against the trader
+//!   (none unless it is set). Resting orders are checked oldest first; at fill a buy needs
+//!   its margin within the capital and a sell its covering position, or its
+//!   short's margin within the capital, else it is rejected.
 //! - **Margin.** Notional over the policy's leverage for the instrument
 //!   class ([`margin`]): open positions at their average price and resting
-//!   buys at their limit (or trigger). It is worked out again after every
+//!   buys at their limit (or trigger). A short, and a resting sale that opens
+//!   one, blocks the broker's margin for it instead. It is worked out again after every
 //!   change.
 //! - **Positions.** One per contract and product. Buys and sells add to the
 //!   buy and sell totals; the average moves only when a position grows;
@@ -157,6 +164,12 @@ pub struct PracticeOrder {
     pub fill_time: Option<IstDateTime>,
     /// Where the fill price came from.
     pub price_source: Option<PriceSource>,
+    /// The broker's margin for each unit this order opens. `None` for shares
+    /// and options bought, and for a sale that may not open a short.
+    pub unit_margin: Option<Decimal>,
+    /// It may only close what is open: it is cut to that, or cancelled, when
+    /// its price comes.
+    pub exit_only: bool,
     /// When it was placed.
     pub created_at: IstDateTime,
     /// When it last changed.
@@ -192,6 +205,10 @@ pub struct PracticePosition {
     pub price_source: Option<PriceSource>,
     /// The last live price that marked it.
     pub last_mark: Option<Decimal>,
+    /// The margin each unit of a short or a future blocks, from the broker
+    /// when it was opened; averaged as the position grows. `None` when the
+    /// policy's margin is blocked instead.
+    pub unit_margin: Option<Decimal>,
     /// When it last changed.
     pub updated_at: IstDateTime,
 }
@@ -440,6 +457,9 @@ pub struct PracticeBook {
     /// [`PracticeBook::admit_entry`] on every new entry and fed by every
     /// fill that closes quantity, with that fill's gross realised P&L.
     pub overtrading: OvertradingGuard,
+    /// How far a market or triggered stop-market order fills from the live
+    /// price, against the trader, as a fraction of it: 0 when not set.
+    pub slippage: Decimal,
 }
 
 impl PracticeBook {
@@ -465,6 +485,7 @@ impl PracticeBook {
             next_order_id: 1,
             next_trade_id: 1,
             overtrading: OvertradingGuard::default(),
+            slippage: Decimal::ZERO,
         })
     }
 

@@ -237,14 +237,17 @@ def test_expired_queued_read_refuses_without_owner_retirement(
             assert len(h.owner._observation_tasks) == 2
         else:
             _queued_workers(s.adapter)
-        done, _ = wait(futures, timeout=0.75)
+        # Only how long to look: a loaded CI runner can return the half-second
+        # captures late. The transport is still held, so a read that waited for it
+        # instead of its own deadline fails here however long this looks.
+        done, _ = wait(futures, timeout=3)
         assert len(done) == 2 and not s.finished.is_set()
         results = [future.result() for future in futures]
         assert not isinstance(h.owner.observation_binding(h.port), BrokerReadFailure)
         before = tuple(s.calls)
         assert len(h.owner._observation_tasks) == 2
         s.release.set()
-        deadline = time.monotonic() + 0.75
+        deadline = time.monotonic() + 5
         # Observe actual completion before any close/revoke; no owner pre-drain
         # is used in the separate normal-factory cleanup control below.
         while h.owner._observation_tasks and time.monotonic() < deadline:

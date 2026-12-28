@@ -37,6 +37,8 @@
 //!   ([`calendar`]);
 //! - each contract's lot size and freeze: [`LoadedListings`], kept loaded
 //!   with Upstox's daily files ([`contracts`]);
+//! - the margin Upstox blocks for a contract Practice sells first:
+//!   [`UpstoxMargins`], its own calculator ([`margins`]);
 //! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
 //!   every [`SQUARE_OFF_EVERY`];
 //! - the decision model: [`NoteModel`] on the Unsloth Studio the desk
@@ -56,6 +58,7 @@ pub mod audit;
 pub mod calendar;
 pub mod contracts;
 pub mod emergency;
+pub mod margins;
 pub mod studio;
 pub mod ticks;
 
@@ -85,6 +88,7 @@ use self::audit::ChainAudit;
 use self::calendar::HolidayLink;
 use self::contracts::ContractFiles;
 use self::emergency::FlaskEmergency;
+use self::margins::UpstoxMargins;
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::prices::PriceService;
@@ -287,6 +291,8 @@ pub struct Wiring {
     pub contract_files: String,
     /// Where the F&O ban list is read from ([`contracts::NSE_BAN_LIST`]).
     pub ban_list: String,
+    /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
+    pub margins: String,
 }
 
 pub(crate) fn verifier(root: &Path) -> JwtVerifier {
@@ -296,21 +302,29 @@ pub(crate) fn verifier(root: &Path) -> JwtVerifier {
     )
 }
 
-/// The engine's services on `wiring`, with `studio` as the decision model,
-/// and the tick feed, market and contract listings they share with the
-/// host's tasks.
-#[must_use]
-pub fn services(
-    wiring: &Wiring,
-    runtime: Handle,
-    studio: Arc<StudioModel>,
-) -> (
+/// What [`services`] makes: the engine's services, and the tick feed, its
+/// prices, the market and the contract listings they share with the host's
+/// tasks.
+pub type Wired = (
     Services,
     Arc<HubTicks>,
     tokio::sync::mpsc::UnboundedReceiver<flinttrade_feed::model::Quote>,
     Arc<LoadedMarket>,
     Arc<LoadedListings>,
-) {
+);
+
+/// The engine's services on `wiring`, with `studio` as the decision model,
+/// and the tick feed, market and contract listings they share with the
+/// host's tasks.
+///
+/// # Errors
+///
+/// When the margin calculator's secure connection cannot be set up.
+pub fn services(
+    wiring: &Wiring,
+    runtime: Handle,
+    studio: Arc<StudioModel>,
+) -> anyhow::Result<Wired> {
     let root: &Path = &wiring.workspace;
     let market = Arc::new(LoadedMarket::new());
     let listings = Arc::new(LoadedListings::new());
@@ -321,18 +335,22 @@ pub fn services(
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.contracts = Box::new(Arc::clone(&listings));
+    services.margins = Box::new(UpstoxMargins::new(
+        Arc::clone(&wiring.prices),
+        &wiring.margins,
+        runtime.clone(),
+    )?);
     services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
     services.audit = Box::new(ChainAudit::new(root));
     services.journal = Some(EmergencyJournal::new(root));
     services.practice = Some(practice_path(root));
-    (services, ticks, quotes, market, listings)
+    Ok((services, ticks, quotes, market, listings))
 }
 
 /// Builds the engine on `wiring` and starts what keeps it fed: the holiday
 /// lists, the contract files, the tick delivery, the decision model's
 /// warm-up, the Practice account's price subscriptions and the square-off
-/// check. Call it on the
-/// runtime that serves the host.
+/// check. Call it on the runtime that serves the host.
 ///
 /// # Errors
 ///
@@ -342,7 +360,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
     let runtime = Handle::current();
     let studio = Arc::new(StudioModel::new(runtime.clone())?);
     let (services, ticks, quotes, market, listings) =
-        services(wiring, runtime, Arc::clone(&studio));
+        services(wiring, runtime, Arc::clone(&studio))?;
     tokio::spawn(Arc::clone(&studio).keep_ready());
     let engine = Arc::new(
         Engine::new(services, PracticeConfig::default())

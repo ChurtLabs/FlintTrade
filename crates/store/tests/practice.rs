@@ -154,7 +154,7 @@ const TABLES: [(&str, &str); 6] = [
     ("capital", "initial, current, used_margin"),
     (
         "sandbox_config",
-        "starting_capital, futures_leverage, squareoff_time, mcx_squareoff_time",
+        "starting_capital, futures_leverage, squareoff_time, fno_squareoff_time, mcx_squareoff_time",
     ),
     (
         "positions",

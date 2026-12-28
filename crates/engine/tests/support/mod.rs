@@ -24,6 +24,7 @@ use flinttrade_engine::kill::{
 use flinttrade_engine::live::{
     DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Verdict,
 };
+use flinttrade_engine::margins::{BrokerMargins, Opening};
 use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
@@ -75,6 +76,10 @@ pub struct World {
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
     pub banned: Vec<String>,
+    /// The broker's margin for each unit sold first; `None` when it cannot
+    /// be read.
+    pub unit_margin: Option<Decimal>,
+    pub margin_asks: Vec<Opening>,
     /// Every resting Live order; `None` when they cannot be read.
     pub open_orders: Option<Vec<OpenOrder>>,
 }
@@ -182,6 +187,15 @@ impl ContractListings for Shared {
 
     fn banned(&self, underlying: &str, _at: IstDateTime) -> bool {
         self.with(|w| w.banned.iter().any(|name| name == underlying))
+    }
+}
+
+impl BrokerMargins for Shared {
+    fn required(&self, sale: &Opening) -> Option<Decimal> {
+        self.with(|w| {
+            w.margin_asks.push(sale.clone());
+            w.unit_margin.map(|each| each * Decimal::from(sale.units))
+        })
     }
 }
 
@@ -322,6 +336,7 @@ fn build(
     services.market = Box::new(shared.clone());
     services.feed = Box::new(shared.clone());
     services.contracts = Box::new(shared.clone());
+    services.margins = Box::new(shared.clone());
     services.mode_switch = Box::new(shared.clone());
     services.emergency = Box::new(shared.clone());
     services.audit = Box::new(shared.clone());

@@ -2303,7 +2303,7 @@
      "table",
      "orders",
      "orders",
-     "CREATE TABLE orders (\n    order_id    TEXT PRIMARY KEY,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    action      TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity    INTEGER NOT NULL,\n    price       REAL NOT NULL,\n    trigger_price REAL NOT NULL DEFAULT 0.0,\n    stop_triggered INTEGER NOT NULL DEFAULT 0 CHECK (stop_triggered IN (0, 1)),\n    pricetype   TEXT NOT NULL DEFAULT 'MARKET',\n    product     TEXT NOT NULL DEFAULT 'MIS',\n    strategy    TEXT NOT NULL DEFAULT '',\n    status      TEXT NOT NULL DEFAULT 'COMPLETE'\n                CHECK (status IN ('PENDING', 'COMPLETE', 'CANCELLED', 'REJECTED', 'PARTIAL')),\n    filled_qty  INTEGER NOT NULL DEFAULT 0,\n    avg_fill_px REAL,\n    fill_time   REAL,\n    price_source TEXT,\n    price_age_s INTEGER,\n    created_at  REAL NOT NULL,\n    updated_at  REAL NOT NULL\n)"
+     "CREATE TABLE orders (\n    order_id    TEXT PRIMARY KEY,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    action      TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity    INTEGER NOT NULL,\n    price       REAL NOT NULL,\n    trigger_price REAL NOT NULL DEFAULT 0.0,\n    stop_triggered INTEGER NOT NULL DEFAULT 0 CHECK (stop_triggered IN (0, 1)),\n    pricetype   TEXT NOT NULL DEFAULT 'MARKET',\n    product     TEXT NOT NULL DEFAULT 'MIS',\n    strategy    TEXT NOT NULL DEFAULT '',\n    status      TEXT NOT NULL DEFAULT 'COMPLETE'\n                CHECK (status IN ('PENDING', 'COMPLETE', 'CANCELLED', 'REJECTED', 'PARTIAL')),\n    filled_qty  INTEGER NOT NULL DEFAULT 0,\n    avg_fill_px REAL,\n    fill_time   REAL,\n    price_source TEXT,\n    price_age_s INTEGER,\n    unit_margin REAL,\n    exit_only   INTEGER NOT NULL DEFAULT 0 CHECK (exit_only IN (0, 1)),\n    created_at  REAL NOT NULL,\n    updated_at  REAL NOT NULL\n)"
     ],
     [
      "table",
@@ -2315,13 +2315,13 @@
      "table",
      "positions",
      "positions",
-     "CREATE TABLE positions (\n    position_id     TEXT PRIMARY KEY,\n    symbol          TEXT NOT NULL,\n    exchange        TEXT NOT NULL,\n    product         TEXT NOT NULL DEFAULT 'MIS',\n    net_qty         INTEGER NOT NULL DEFAULT 0,\n    avg_price       REAL NOT NULL DEFAULT 0.0,\n    buy_qty         INTEGER NOT NULL DEFAULT 0,\n    buy_value       REAL NOT NULL DEFAULT 0.0,\n    sell_qty        INTEGER NOT NULL DEFAULT 0,\n    sell_value      REAL NOT NULL DEFAULT 0.0,\n    realised_pnl    REAL NOT NULL DEFAULT 0.0,\n    unrealised_pnl  REAL NOT NULL DEFAULT 0.0,\n    price_source    TEXT,\n    price_age_s     INTEGER,\n    updated_at      REAL NOT NULL,\n    UNIQUE (symbol, exchange, product)\n)"
+     "CREATE TABLE positions (\n    position_id     TEXT PRIMARY KEY,\n    symbol          TEXT NOT NULL,\n    exchange        TEXT NOT NULL,\n    product         TEXT NOT NULL DEFAULT 'MIS',\n    net_qty         INTEGER NOT NULL DEFAULT 0,\n    avg_price       REAL NOT NULL DEFAULT 0.0,\n    buy_qty         INTEGER NOT NULL DEFAULT 0,\n    buy_value       REAL NOT NULL DEFAULT 0.0,\n    sell_qty        INTEGER NOT NULL DEFAULT 0,\n    sell_value      REAL NOT NULL DEFAULT 0.0,\n    realised_pnl    REAL NOT NULL DEFAULT 0.0,\n    unrealised_pnl  REAL NOT NULL DEFAULT 0.0,\n    price_source    TEXT,\n    price_age_s     INTEGER,\n    unit_margin    REAL,\n    updated_at      REAL NOT NULL,\n    UNIQUE (symbol, exchange, product)\n)"
     ],
     [
      "table",
      "sandbox_config",
      "sandbox_config",
-     "CREATE TABLE sandbox_config (\n    id                    TEXT PRIMARY KEY DEFAULT 'default',\n    starting_capital      REAL NOT NULL,\n    equity_leverage       INTEGER NOT NULL DEFAULT 1,\n    futures_leverage      INTEGER NOT NULL DEFAULT 1,\n    option_buy_leverage   INTEGER NOT NULL DEFAULT 1,\n    option_sell_leverage  INTEGER NOT NULL DEFAULT 1,\n    squareoff_time        TEXT NOT NULL DEFAULT '15:15',\n    mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',\n    updated_at            REAL NOT NULL\n)"
+     "CREATE TABLE sandbox_config (\n    id                    TEXT PRIMARY KEY DEFAULT 'default',\n    starting_capital      REAL NOT NULL,\n    equity_leverage       INTEGER NOT NULL DEFAULT 1,\n    futures_leverage      INTEGER NOT NULL DEFAULT 1,\n    option_buy_leverage   INTEGER NOT NULL DEFAULT 1,\n    option_sell_leverage  INTEGER NOT NULL DEFAULT 1,\n    squareoff_time        TEXT NOT NULL DEFAULT '15:20',\n    fno_squareoff_time    TEXT NOT NULL DEFAULT '15:25',\n    mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',\n    updated_at            REAL NOT NULL\n)"
     ],
     [
      "table",
@@ -3622,7 +3622,7 @@
      "table",
      "orders",
      "orders",
-     "CREATE TABLE orders (\n    order_id    TEXT PRIMARY KEY,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    action      TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity    INTEGER NOT NULL,\n    price       REAL NOT NULL,\n    trigger_price REAL NOT NULL DEFAULT 0.0,\n    stop_triggered INTEGER NOT NULL DEFAULT 0 CHECK (stop_triggered IN (0, 1)),\n    pricetype   TEXT NOT NULL DEFAULT 'MARKET',\n    product     TEXT NOT NULL DEFAULT 'MIS',\n    strategy    TEXT NOT NULL DEFAULT '',\n    status      TEXT NOT NULL DEFAULT 'COMPLETE'\n                CHECK (status IN ('PENDING', 'COMPLETE', 'CANCELLED', 'REJECTED', 'PARTIAL')),\n    filled_qty  INTEGER NOT NULL DEFAULT 0,\n    avg_fill_px REAL,\n    fill_time   REAL,\n    price_source TEXT,\n    price_age_s INTEGER,\n    created_at  REAL NOT NULL,\n    updated_at  REAL NOT NULL\n)"
+     "CREATE TABLE orders (\n    order_id    TEXT PRIMARY KEY,\n    symbol      TEXT NOT NULL,\n    exchange    TEXT NOT NULL,\n    action      TEXT NOT NULL CHECK (action IN ('BUY', 'SELL')),\n    quantity    INTEGER NOT NULL,\n    price       REAL NOT NULL,\n    trigger_price REAL NOT NULL DEFAULT 0.0,\n    stop_triggered INTEGER NOT NULL DEFAULT 0 CHECK (stop_triggered IN (0, 1)),\n    pricetype   TEXT NOT NULL DEFAULT 'MARKET',\n    product     TEXT NOT NULL DEFAULT 'MIS',\n    strategy    TEXT NOT NULL DEFAULT '',\n    status      TEXT NOT NULL DEFAULT 'COMPLETE'\n                CHECK (status IN ('PENDING', 'COMPLETE', 'CANCELLED', 'REJECTED', 'PARTIAL')),\n    filled_qty  INTEGER NOT NULL DEFAULT 0,\n    avg_fill_px REAL,\n    fill_time   REAL,\n    price_source TEXT,\n    price_age_s INTEGER,\n    unit_margin REAL,\n    exit_only   INTEGER NOT NULL DEFAULT 0 CHECK (exit_only IN (0, 1)),\n    created_at  REAL NOT NULL,\n    updated_at  REAL NOT NULL\n)"
     ],
     [
      "table",
@@ -3634,13 +3634,13 @@
      "table",
      "positions",
      "positions",
-     "CREATE TABLE positions (\n    position_id     TEXT PRIMARY KEY,\n    symbol          TEXT NOT NULL,\n    exchange        TEXT NOT NULL,\n    product         TEXT NOT NULL DEFAULT 'MIS',\n    net_qty         INTEGER NOT NULL DEFAULT 0,\n    avg_price       REAL NOT NULL DEFAULT 0.0,\n    buy_qty         INTEGER NOT NULL DEFAULT 0,\n    buy_value       REAL NOT NULL DEFAULT 0.0,\n    sell_qty        INTEGER NOT NULL DEFAULT 0,\n    sell_value      REAL NOT NULL DEFAULT 0.0,\n    realised_pnl    REAL NOT NULL DEFAULT 0.0,\n    unrealised_pnl  REAL NOT NULL DEFAULT 0.0,\n    price_source    TEXT,\n    price_age_s     INTEGER,\n    updated_at      REAL NOT NULL,\n    UNIQUE (symbol, exchange, product)\n)"
+     "CREATE TABLE positions (\n    position_id     TEXT PRIMARY KEY,\n    symbol          TEXT NOT NULL,\n    exchange        TEXT NOT NULL,\n    product         TEXT NOT NULL DEFAULT 'MIS',\n    net_qty         INTEGER NOT NULL DEFAULT 0,\n    avg_price       REAL NOT NULL DEFAULT 0.0,\n    buy_qty         INTEGER NOT NULL DEFAULT 0,\n    buy_value       REAL NOT NULL DEFAULT 0.0,\n    sell_qty        INTEGER NOT NULL DEFAULT 0,\n    sell_value      REAL NOT NULL DEFAULT 0.0,\n    realised_pnl    REAL NOT NULL DEFAULT 0.0,\n    unrealised_pnl  REAL NOT NULL DEFAULT 0.0,\n    price_source    TEXT,\n    price_age_s     INTEGER,\n    unit_margin    REAL,\n    updated_at      REAL NOT NULL,\n    UNIQUE (symbol, exchange, product)\n)"
     ],
     [
      "table",
      "sandbox_config",
      "sandbox_config",
-     "CREATE TABLE sandbox_config (\n    id                    TEXT PRIMARY KEY DEFAULT 'default',\n    starting_capital      REAL NOT NULL,\n    equity_leverage       INTEGER NOT NULL DEFAULT 1,\n    futures_leverage      INTEGER NOT NULL DEFAULT 1,\n    option_buy_leverage   INTEGER NOT NULL DEFAULT 1,\n    option_sell_leverage  INTEGER NOT NULL DEFAULT 1,\n    squareoff_time        TEXT NOT NULL DEFAULT '15:15',\n    mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',\n    updated_at            REAL NOT NULL\n)"
+     "CREATE TABLE sandbox_config (\n    id                    TEXT PRIMARY KEY DEFAULT 'default',\n    starting_capital      REAL NOT NULL,\n    equity_leverage       INTEGER NOT NULL DEFAULT 1,\n    futures_leverage      INTEGER NOT NULL DEFAULT 1,\n    option_buy_leverage   INTEGER NOT NULL DEFAULT 1,\n    option_sell_leverage  INTEGER NOT NULL DEFAULT 1,\n    squareoff_time        TEXT NOT NULL DEFAULT '15:20',\n    fno_squareoff_time    TEXT NOT NULL DEFAULT '15:25',\n    mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',\n    updated_at            REAL NOT NULL\n)"
     ],
     [
      "table",

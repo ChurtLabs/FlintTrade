@@ -1421,6 +1421,12 @@ fn chunks_are_undone_however_the_bytes_are_split() {
 }
 
 #[test]
+fn an_order_is_waited_for_as_long_as_the_broker_and_the_model_may_take() {
+    let client = Client::new(Address::parse("http://127.0.0.1:9").expect("address"));
+    assert_eq!(client.broker_limits(), Limits::BROKER);
+}
+
+#[test]
 fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
     use crate::live::book::Contract;
     use crate::practice_order::{Answer, Ticket};
