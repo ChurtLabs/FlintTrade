@@ -29,7 +29,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_engine::http::Request;
-use flinttrade_engine::kill::{EmergencyReport, EmergencyRunner, KILL_SWITCH_PATH, Principal};
+use flinttrade_engine::kill::{
+    EmergencyReport, EmergencyRunner, KILL_SWITCH_PATH, Principal, ResetAnswer,
+};
 use http::{HeaderName, Method, StatusCode};
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper_util::client::legacy::Client;
@@ -134,6 +136,11 @@ impl FlaskEmergency {
     }
 }
 
+/// Whether the Python engine's answer says its audit record was written.
+fn recorded(answer: &Value) -> bool {
+    answer.pointer("/data/audit_recorded") == Some(&Value::Bool(true))
+}
+
 /// The report for the Python engine's answer to an activation.
 #[must_use]
 pub fn activation_report(answer: Option<(StatusCode, Value)>) -> EmergencyReport {
@@ -144,6 +151,7 @@ pub fn activation_report(answer: Option<(StatusCode, Value)>) -> EmergencyReport
         .pointer("/data/emergency_actions")
         .filter(|actions| actions.is_object())
         .cloned();
+    let recorded_by_owner = recorded(&body);
     match actions {
         Some(actions) => {
             let complete =
@@ -152,7 +160,11 @@ pub fn activation_report(answer: Option<(StatusCode, Value)>) -> EmergencyReport
             if !complete {
                 actions["complete"] = Value::Bool(false);
             }
-            EmergencyReport { complete, actions }
+            EmergencyReport {
+                complete,
+                actions,
+                recorded_by_owner,
+            }
         }
         None => EmergencyReport {
             complete: false,
@@ -160,17 +172,21 @@ pub fn activation_report(answer: Option<(StatusCode, Value)>) -> EmergencyReport
                 "complete": false,
                 "owner_refused": status.as_u16(),
             }),
+            recorded_by_owner,
         },
     }
 }
 
 /// What the Python engine's answer to a reset allows here.
 #[must_use]
-pub fn reset_authorisation(answer: Option<(StatusCode, Value)>) -> Authorisation {
+pub fn reset_answer(answer: Option<(StatusCode, Value)>) -> ResetAnswer {
     match answer {
-        Some((StatusCode::OK, _)) => Authorisation::Granted,
-        Some((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _)) => Authorisation::Denied,
-        _ => Authorisation::Unverifiable,
+        Some((StatusCode::OK, body)) => ResetAnswer {
+            authorisation: Authorisation::Granted,
+            recorded_by_owner: recorded(&body),
+        },
+        Some((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _)) => Authorisation::Denied.into(),
+        _ => Authorisation::Unverifiable.into(),
     }
 }
 
@@ -183,8 +199,8 @@ impl EmergencyRunner for FlaskEmergency {
         activation_report(self.send(Method::POST, request))
     }
 
-    fn authorise_reset(&self, _principal: &Principal, request: &Request) -> Authorisation {
-        reset_authorisation(self.send(Method::DELETE, request))
+    fn authorise_reset(&self, _principal: &Principal, request: &Request) -> ResetAnswer {
+        reset_answer(self.send(Method::DELETE, request))
     }
 }
 
@@ -218,12 +234,12 @@ mod tests {
     #[test]
     fn a_reset_is_allowed_only_once_the_owner_reset() {
         assert_eq!(
-            reset_authorisation(Some((StatusCode::OK, Value::Null))),
-            Authorisation::Granted
+            reset_answer(Some((StatusCode::OK, Value::Null))),
+            Authorisation::Granted.into()
         );
         assert_eq!(
-            reset_authorisation(Some((StatusCode::FORBIDDEN, Value::Null))),
-            Authorisation::Denied
+            reset_answer(Some((StatusCode::FORBIDDEN, Value::Null))),
+            Authorisation::Denied.into()
         );
         for status in [
             StatusCode::CONFLICT,
@@ -231,10 +247,14 @@ mod tests {
             StatusCode::INTERNAL_SERVER_ERROR,
         ] {
             assert_eq!(
-                reset_authorisation(Some((status, Value::Null))),
-                Authorisation::Unverifiable
+                reset_answer(Some((status, Value::Null))),
+                Authorisation::Unverifiable.into()
             );
         }
-        assert_eq!(reset_authorisation(None), Authorisation::Unverifiable);
+        assert_eq!(reset_answer(None), Authorisation::Unverifiable.into());
+
+        let recorded = json!({"data": {"audit_recorded": true}});
+        assert!(reset_answer(Some((StatusCode::OK, recorded.clone()))).recorded_by_owner);
+        assert!(activation_report(Some((StatusCode::OK, recorded))).recorded_by_owner);
     }
 }

@@ -1265,6 +1265,7 @@ dependencies = [
  "clap",
  "data-encoding",
  "duckdb",
+ "flate2",
  "flinttrade-automation",
  "flinttrade-core",
  "getrandom 0.4.4",

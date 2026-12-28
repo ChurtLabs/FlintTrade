@@ -39,6 +39,8 @@ data-encoding = "2.11.1"
 # Python backend, built from source, with its Parquet reader and writer. No
 # default features, so nothing is downloaded at build time.
 duckdb = { version = "=1.20001.0", default-features = false, features = ["bundled", "parquet"], optional = true }
+# Older days of the audit log, which Python's logger compresses.
+flate2 = "1.1.11"
 # The operating system's random numbers for salts, IVs and vault identities.
 getrandom = "0.4.4"
 hmac = "0.13.0"

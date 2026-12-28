@@ -21,6 +21,7 @@ use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_store::{AuditChain, EmergencyJournal};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use http::{Request, Response};
 use hyper::body::Incoming;
@@ -347,6 +348,7 @@ async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
     assert_eq!(body["data"]["is_active"], true);
     assert_eq!(body["data"]["emergency_actions"]["complete"], true);
     assert_eq!(body["data"]["audit_recorded"], true);
+    assert_eq!(body["data"]["journal_recorded"], true);
     let pressed: Vec<_> = running
         .seen
         .lock()
@@ -377,18 +379,25 @@ async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
         1
     );
 
-    let audit =
-        std::fs::read_to_string(running.dir.path().join("audit/kill_switch.jsonl")).expect("audit");
-    let events: Vec<String> = audit
+    // Both changes are in the audit log, and the latch's record is ended.
+    let chain = AuditChain::for_workspace(running.dir.path()).expect("log");
+    assert_eq!(chain.verify().expect("verify").checked, 2);
+    let day = std::fs::read_dir(chain.dir())
+        .expect("folder")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|e| e == "jsonl"))
+        .expect("today");
+    let audit = std::fs::read_to_string(day).expect("audit");
+    let records: Vec<Value> = audit
         .lines()
-        .map(|line| {
-            serde_json::from_str::<Value>(line).expect("json")["event"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned()
-        })
+        .map(|line| serde_json::from_str(line).expect("json"))
         .collect();
-    assert_eq!(events, ["kill_switch_activated", "kill_switch_reset"]);
+    assert_eq!(records[0]["event_type"], "KILL_SWITCH_ACTIVATED");
+    assert_eq!(records[0]["reason"], "test");
+    assert_eq!(records[0]["actor_id"], "owner");
+    assert_eq!(records[1]["event_type"], "KILL_SWITCH_RESET");
+    let journal = EmergencyJournal::new(running.dir.path());
+    assert!(journal.all_active().expect("journal").is_empty());
     assert!(!audit.contains(&locked), "no token in the audit");
 }
 

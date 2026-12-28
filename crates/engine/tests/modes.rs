@@ -5,6 +5,8 @@ mod support;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::safety::kill::Authorisation;
+use flinttrade_engine::http::Response;
+use flinttrade_store::EmergencyJournal;
 use http::{Method, StatusCode};
 use serde_json::json;
 use support::*;
@@ -358,6 +360,145 @@ fn every_kill_switch_change_is_audited_and_a_reset_waits_for_its_record() {
     assert_eq!(audits[1].emergency_complete, Some(true));
     assert!(!audits[1].override_incomplete);
     assert_eq!(audits[1].at, open_market());
+}
+
+fn reset_with(engine: &flinttrade_engine::Engine, body: &serde_json::Value) -> Response {
+    engine.handle(&request(
+        Method::DELETE,
+        KILL,
+        Some(&live_token()),
+        &[],
+        body,
+    ))
+}
+
+#[test]
+fn the_latch_outlives_a_restart_and_a_reset_ends_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let journal = EmergencyJournal::new(dir.path());
+    let durable = || !journal.all_active().expect("journal").is_empty();
+    let (engine, _) = engine_in(dir.path());
+    assert_eq!(
+        engine
+            .handle(&post(PLACE, Some(&live_token()), &limit_buy(1)))
+            .code(),
+        "live_path_locked",
+        "nothing is latched yet"
+    );
+    let latched = engine.handle(&post(KILL, Some(&locked_live_token()), &json!({})));
+    assert_eq!(latched.body["data"]["journal_recorded"], true);
+    assert!(durable());
+
+    // A new process: the first Live write of any kind finds the latch.
+    let cancel = json!({"order_id": "1", "broker": "upstox", "account_id": "A1"});
+    for (path, body) in [
+        (PLACE, limit_buy(1)),
+        (CANCEL, cancel.clone()),
+        (MODIFY, cancel),
+    ] {
+        let (engine, _) = engine_in(dir.path());
+        let refused = engine.handle(&post(path, Some(&live_token()), &body));
+        assert_eq!(refused.code(), "kill_switch_active", "{path}");
+    }
+
+    // Nor does a reset take a new process for an unlatched one.
+    let (engine, world) = engine_in(dir.path());
+    let plain = json!({});
+    assert_eq!(reset_with(&engine, &plain).status, StatusCode::CONFLICT);
+    assert!(durable());
+    let over = json!({
+        "confirm_incomplete": true, "confirmation": "RESET WITH OPEN EXPOSURE"
+    });
+    world.with(|w| w.authorise = Some(Authorisation::Denied));
+    assert_eq!(reset_with(&engine, &over).status, StatusCode::FORBIDDEN);
+    assert!(durable());
+
+    // With no audit record the latch stays, the durable one too.
+    world.with(|w| {
+        w.authorise = Some(Authorisation::Granted);
+        w.audit_down = true;
+    });
+    assert_eq!(
+        reset_with(&engine, &over).status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert!(durable());
+    assert!(engine.with_state(|state| state.kill.switch.is_active()));
+
+    world.with(|w| w.audit_down = false);
+    assert_eq!(reset_with(&engine, &over).status, StatusCode::OK);
+    assert!(!durable());
+    assert_eq!(
+        engine
+            .handle(&post(PLACE, Some(&live_token()), &limit_buy(1)))
+            .code(),
+        "live_path_locked"
+    );
+}
+
+#[test]
+fn a_journal_that_cannot_be_read_refuses_live_writes_and_resets_but_no_press() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("emergency_intents.sqlite");
+    std::fs::write(&path, b"damaged").expect("damage");
+    let (engine, world) = engine_in(dir.path());
+    let place = post(PLACE, Some(&live_token()), &limit_buy(1));
+    let refused = engine.handle(&place);
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.code(), "emergency_journal_unavailable");
+
+    world.with(|w| {
+        w.emergency_complete = Some(true);
+        w.authorise = Some(Authorisation::Granted);
+    });
+    let pressed = engine.handle(&post(KILL, Some(&locked_live_token()), &json!({})));
+    assert_eq!(pressed.status, StatusCode::OK);
+    assert_eq!(pressed.body["data"]["journal_recorded"], false);
+    assert_eq!(world.with(|w| w.emergency_runs), 1);
+
+    let plain = json!({});
+    assert_eq!(
+        reset_with(&engine, &plain).status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    // Usable again, but it holds no record of the press: press again.
+    std::fs::remove_file(&path).expect("repair");
+    assert_eq!(reset_with(&engine, &plain).status, StatusCode::CONFLICT);
+    assert_eq!(
+        world.with(|w| w.reset_asks),
+        0,
+        "the writes' owner is asked only once the reset may go ahead"
+    );
+    let again = engine.handle(&post(KILL, Some(&locked_live_token()), &plain));
+    assert_eq!(again.body["data"]["journal_recorded"], true);
+    assert_eq!(reset_with(&engine, &plain).status, StatusCode::OK);
+}
+
+#[test]
+fn an_owner_that_ended_the_shared_latch_itself_is_no_conflict_but_a_new_press_is() {
+    let dir = tempfile::tempdir().expect("dir");
+    let journal = EmergencyJournal::new(dir.path());
+    let (engine, world) = engine_in(dir.path());
+    world.with(|w| {
+        w.emergency_complete = Some(true);
+        w.authorise = Some(Authorisation::Granted);
+        w.owner_journal = Some(journal.clone());
+        w.pressed_again = true;
+    });
+    let plain = json!({});
+    let press = post(KILL, Some(&locked_live_token()), &plain);
+    assert_eq!(engine.handle(&press).status, StatusCode::OK);
+    assert_eq!(
+        reset_with(&engine, &plain).status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert!(engine.with_state(|state| state.kill.switch.is_active()));
+    assert_eq!(journal.all_active().expect("journal").len(), 1);
+
+    world.with(|w| w.pressed_again = false);
+    assert_eq!(reset_with(&engine, &plain).status, StatusCode::OK);
+    assert!(!engine.with_state(|state| state.kill.switch.is_active()));
+    assert!(journal.all_active().expect("journal").is_empty());
 }
 
 #[test]
