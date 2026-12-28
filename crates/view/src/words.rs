@@ -1949,6 +1949,8 @@ pub mod system {
             "SAFETY_CHECK" => "Safety check",
             "KILL_SWITCH_ACTIVATED" => "Kill switch on",
             "KILL_SWITCH_RESET" => "Kill switch off",
+            "KILL_SWITCH_LATCHED" => "Kill switch on (host)",
+            "KILL_SWITCH_UNLATCHED" => "Kill switch off (host)",
             "LOGIN" => "Signed in",
             other => other,
         }

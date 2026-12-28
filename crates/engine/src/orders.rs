@@ -9,10 +9,12 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
+use flinttrade_core::safety::kill::WriteRefusal;
 use http::StatusCode;
 use serde_json::Value;
 
 use crate::http::{Request, Response};
+use crate::kill::check_journal;
 use crate::live::{
     Check, OrderBody, Sizing, decision_check, live_path_locked, live_target, quantity_of,
     quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warning,
@@ -349,6 +351,9 @@ pub fn admit_live(
     let now = services.clock.now();
     let live = services.live.as_ref();
     let state: &mut State = state;
+    if let Some(refused) = journal_block(state, services, selector) {
+        return Err(refused);
+    }
     let refused = safety_refusal(
         &state.safety,
         &state.kill.switch,
@@ -406,7 +411,7 @@ fn routed(
             if action == "modify" {
                 live_modify(state, services, &body, &selector, trader(request))
             } else {
-                live_cancel(state, &body)
+                live_cancel(state, services, &body, &selector)
             }
         }
     }
@@ -450,7 +455,7 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
     };
     match action {
         "modify" => live_modify(state, services, &body, &selector, trader(request)),
-        "cancel" => live_cancel(state, &body),
+        "cancel" => live_cancel(state, services, &body, &selector),
         _ => {
             let scoped = body
                 .get("strategy")
@@ -462,7 +467,7 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
                     "Strategy-scoped cancel-all is not supported for native brokers. It would cancel every open order on the account, including other strategies' orders. Cancel by tag/segment, or cancel orders individually.",
                 );
             }
-            if let Some(refused) = kill_block(state) {
+            if let Some(refused) = kill_block(state, services, &selector) {
                 return refused;
             }
             live_path_locked()
@@ -470,9 +475,29 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
     }
 }
 
-/// HTTP 403 while Layer 5 is latched: ordinary writes, cancels included,
-/// are blocked.
-fn kill_block(state: &State) -> Option<Response> {
+/// HTTP 503 when the emergency journal cannot be read: nothing can then say
+/// whether Layer 5 is latched. A latch found there is taken over here.
+fn journal_block(state: &mut State, services: &Services, selector: &str) -> Option<Response> {
+    let journal = services.journal.as_ref();
+    match check_journal(&mut state.kill.switch, journal, selector) {
+        Err(refusal @ WriteRefusal::JournalUnavailable) => Some(Response::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({
+                "status": "error",
+                "code": refusal.code(),
+                "message": "The emergency journal could not be read; nothing was sent",
+            }),
+        )),
+        Err(WriteRefusal::KillSwitchActive) | Ok(()) => None,
+    }
+}
+
+/// HTTP 403 while Layer 5 is latched, here or in the emergency journal:
+/// ordinary writes, cancels included, are blocked.
+fn kill_block(state: &mut State, services: &Services, selector: &str) -> Option<Response> {
+    if let Some(refused) = journal_block(state, services, selector) {
+        return Some(refused);
+    }
     let result = state.kill.switch.validate();
     result.refusal.map(|refusal| {
         Response::new(
@@ -502,8 +527,8 @@ fn order_id_text(body: &Body) -> Option<String> {
 }
 
 /// A Live cancel: blocked while Layer 5 is latched, then the lock.
-fn live_cancel(state: &State, body: &Body) -> Response {
-    if let Some(refused) = kill_block(state) {
+fn live_cancel(state: &mut State, services: &Services, body: &Body, selector: &str) -> Response {
+    if let Some(refused) = kill_block(state, services, selector) {
         return refused;
     }
     if order_id_text(body).is_none() {
@@ -582,7 +607,7 @@ fn live_modify(
     selector: &str,
     trader: Trader,
 ) -> Response {
-    if let Some(refused) = kill_block(state) {
+    if let Some(refused) = kill_block(state, services, selector) {
         return refused;
     }
     let Some(order_id) = order_id_text(body) else {
@@ -680,7 +705,7 @@ fn exit_all(state: &mut State, services: &Services, request: &Request) -> Respon
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    if let Some(refused) = kill_block(state) {
+    if let Some(refused) = kill_block(state, services, &selector) {
         return refused;
     }
     if services.live.positions(&selector).is_none() {

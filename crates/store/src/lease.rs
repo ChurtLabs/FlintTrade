@@ -97,7 +97,9 @@ impl WorkspaceLease {
     }
 }
 
-fn lock(path: &Path) -> Result<File, LeaseError> {
+/// Takes the kernel lock on `path`, made when it is not there, or fails at
+/// once. It is held until the file is dropped.
+pub(crate) fn lock(path: &Path) -> Result<File, LeaseError> {
     let io_error = |source| LeaseError::Io {
         path: path.to_path_buf(),
         source,

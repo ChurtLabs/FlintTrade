@@ -7,9 +7,11 @@
 //! separators, escapes and float spellings, so text written here is the text
 //! Python would write for the same value.
 //!
-//! What Python reads but this module refuses: `NaN` and the infinities, lone
+//! What Python reads but [`parse`] refuses: `NaN` and the infinities, lone
 //! UTF-16 surrogates in `\u` escapes, and floats too large to be finite. None
 //! of these can reach the stores, which Python writes with `allow_nan=False`.
+//! The audit log is written without that, so [`parse_any_float`] reads its
+//! lines with `NaN` and the infinities kept.
 
 use std::fmt::Write as _;
 
@@ -22,7 +24,7 @@ pub enum Value {
     Bool(bool),
     /// An integer of any size, as canonical decimal text (`-0` reads as `0`).
     Int(String),
-    /// A finite float.
+    /// A float; finite unless [`parse_any_float`] read it.
     Float(f64),
     /// A string.
     Str(String),
@@ -113,10 +115,24 @@ impl Style {
 /// [`JsonError`] for anything Python would refuse, and for the few values
 /// listed in the module notes.
 pub fn parse(text: &str) -> Result<Value, JsonError> {
+    read(text, false)
+}
+
+/// The same, keeping `NaN`, `Infinity` and `-Infinity` as Python does.
+///
+/// # Errors
+///
+/// [`JsonError`] for anything Python would refuse, and for lone surrogates.
+pub fn parse_any_float(text: &str) -> Result<Value, JsonError> {
+    read(text, true)
+}
+
+fn read(text: &str, any_float: bool) -> Result<Value, JsonError> {
     let mut reader = Reader {
         bytes: text.as_bytes(),
         at: 0,
         depth: 0,
+        any_float,
     };
     reader.space();
     let value = reader.value()?;
@@ -141,6 +157,7 @@ struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
     depth: usize,
+    any_float: bool,
 }
 
 impl Reader<'_> {
@@ -171,6 +188,13 @@ impl Reader<'_> {
             b'"' => self.string().map(Value::Str),
             b'[' => self.array(),
             b'{' => self.object(),
+            b'N' if self.any_float => self.literal(b"NaN").map(|()| Value::Float(f64::NAN)),
+            b'I' if self.any_float => self
+                .literal(b"Infinity")
+                .map(|()| Value::Float(f64::INFINITY)),
+            b'-' if self.any_float && self.bytes[self.at..].starts_with(b"-I") => self
+                .literal(b"-Infinity")
+                .map(|()| Value::Float(f64::NEG_INFINITY)),
             b'-' | b'0'..=b'9' => self.number(),
             _ => Err(JsonError),
         }
@@ -359,7 +383,7 @@ impl Reader<'_> {
         let text = std::str::from_utf8(&self.bytes[start..self.at]).map_err(|_| JsonError)?;
         if float {
             let value: f64 = text.parse().map_err(|_| JsonError)?;
-            if value.is_finite() {
+            if value.is_finite() || self.any_float {
                 Ok(Value::Float(value))
             } else {
                 Err(JsonError)
@@ -436,9 +460,16 @@ fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
 
 /// Python's `repr` of a finite float: the shortest digits that read back
 /// to the same float, in fixed notation from 1e-4 up to 1e16 and in
-/// exponent notation outside it.
+/// exponent notation outside it. The others are spelt as `json.dumps` spells
+/// them: `NaN`, `Infinity` and `-Infinity`.
 #[must_use]
 pub fn float_repr(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
+    }
     // Rust's `{:e}` gives the same shortest round-trip digits as Python.
     let shortest = format!("{value:e}");
     let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
@@ -553,5 +584,13 @@ mod tests {
         ] {
             assert_eq!(parse(text), Err(JsonError), "{text}");
         }
+    }
+
+    #[test]
+    fn the_audit_logs_floats_are_all_kept() {
+        let text = "[NaN, Infinity, -Infinity, -1.5]";
+        let value = parse_any_float(text).expect("reads");
+        assert_eq!(dumps(&value, Style::DEFAULT), text);
+        assert_eq!(parse(text), Err(JsonError));
     }
 }

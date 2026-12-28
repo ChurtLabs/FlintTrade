@@ -14,15 +14,20 @@
 //! needs only SQLite, so the desk uses it without the DuckDB feature.
 //! [`account`] is the operator's password, PIN, authenticator and lockout,
 //! and [`auth_state`] the sessions that were ended and the sign-in budgets.
+//! [`audit_chain`] appends to the hash-chained audit log, and
+//! [`emergency_journal`] keeps the kill switch's durable latch and the
+//! emergency broker writes that were sent.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
 
 pub mod account;
+pub mod audit_chain;
 pub mod auth_state;
 pub mod databases;
 #[cfg(feature = "duckdb")]
 pub mod duck;
+pub mod emergency_journal;
 pub mod journal;
 pub mod lease;
 pub mod notices;
@@ -35,10 +40,12 @@ pub mod watchlist;
 pub mod workspace;
 
 pub use account::{AccountError, AccountStore};
+pub use audit_chain::{AuditChain, AuditError};
 pub use auth_state::{AuthState, AuthStateError};
 pub use databases::{Database, DatabaseError};
 #[cfg(feature = "duckdb")]
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};
+pub use emergency_journal::{EmergencyJournal, EmergencyJournalError};
 pub use lease::{LeaseError, WorkspaceLease};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};
 pub use vault::{Vault, VaultError};

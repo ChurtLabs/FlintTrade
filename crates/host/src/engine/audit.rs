@@ -1,142 +1,137 @@
-//! The kill switch's durable audit: one JSON line per change, appended to
-//! `<workspace>/audit/kill_switch.jsonl` and synced to disk before the
-//! change is answered.
+//! The kill switch's durable audit: each change is a record in the
+//! hash-chained audit log the Python engine keeps too
+//! ([`flinttrade_store::audit_chain`]), on the disk before the change is
+//! answered.
 //!
-//! A line names what changed, when (IST), the signed-in subject, the reason,
-//! how the emergency writes ended and whether a reset was confirmed with
-//! open exposure. It never holds a token, a token id or a broker credential.
-//! The file is created owner-only where the system has permissions.
+//! One press latches two switches while the Python engine owns the emergency
+//! writes: its own, which it records as `KILL_SWITCH_ACTIVATED` and
+//! `KILL_SWITCH_RESET`, and this host's. So the log counts one press once,
+//! the host's record is then `KILL_SWITCH_LATCHED` or
+//! `KILL_SWITCH_UNLATCHED`; when the Python engine did not record the
+//! change, the host's record takes the usual name.
+//!
+//! A record names when the switch was pressed (IST), the signed-in subject,
+//! the reason, how the emergency writes ended and whether a reset was
+//! confirmed with open exposure. It never holds a token, a token id or a
+//! broker credential.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 
-use flinttrade_engine::kill::{AuditEntry, KillAudit};
-use serde_json::json;
+use flinttrade_engine::kill::{AuditAction, AuditEntry, KillAudit};
+use flinttrade_store::audit_chain::AuditChain;
+use flinttrade_store::pyjson::Value;
 
-/// The audit's folder in the workspace.
-pub const AUDIT_DIR: &str = "audit";
-/// The audit's file in that folder.
-pub const AUDIT_FILE: &str = "kill_switch.jsonl";
+/// The reason a reset is recorded with, as the Python engine words it.
+const RESET_REASON: &str = "Manual reset via API";
 
-/// The audit file in one workspace.
-#[derive(Debug)]
-pub struct FileAudit {
-    path: PathBuf,
-    write: Mutex<()>,
+/// The audit log of one workspace.
+#[derive(Debug, Clone)]
+pub struct ChainAudit {
+    workspace: PathBuf,
 }
 
-impl FileAudit {
-    /// The audit in the workspace at `root`.
+impl ChainAudit {
+    /// The audit log of the workspace at `root`. Its folder is looked up for
+    /// each record, as the settings can move it.
     #[must_use]
     pub fn new(root: &Path) -> Self {
         Self {
-            path: root.join(AUDIT_DIR).join(AUDIT_FILE),
-            write: Mutex::new(()),
+            workspace: root.to_path_buf(),
         }
-    }
-
-    /// Where the lines go.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn append(&self, line: &[u8]) -> std::io::Result<()> {
-        let _held = self.write.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut options = OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&self.path)?;
-        file.write_all(line)?;
-        file.sync_all()
     }
 }
 
-/// One entry as its line.
+/// The record's event type.
 #[must_use]
-pub fn line(entry: &AuditEntry) -> Vec<u8> {
-    let mut text = json!({
-        "event": entry.action.code(),
-        "at": entry.at.as_offset().format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
-        "actor_id": entry.actor_id,
-        "reason": entry.reason,
-        "emergency_complete": entry.emergency_complete,
-        "override_incomplete": entry.override_incomplete,
-        "source": "rust_host",
-    })
-    .to_string();
-    text.push('\n');
-    text.into_bytes()
+pub const fn event_type(entry: &AuditEntry) -> &'static str {
+    match (entry.action, entry.recorded_by_owner) {
+        (AuditAction::Activated, false) => "KILL_SWITCH_ACTIVATED",
+        (AuditAction::Activated, true) => "KILL_SWITCH_LATCHED",
+        (AuditAction::Reset, false) => "KILL_SWITCH_RESET",
+        (AuditAction::Reset, true) => "KILL_SWITCH_UNLATCHED",
+    }
 }
 
-impl KillAudit for FileAudit {
+fn fields(entry: &AuditEntry) -> Vec<(String, Value)> {
+    let reason = match entry.action {
+        AuditAction::Reset if entry.reason.is_empty() => RESET_REASON,
+        _ => &entry.reason,
+    };
+    let at = entry
+        .at
+        .as_offset()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default();
+    [
+        ("reason", Value::Str(reason.to_owned())),
+        ("actor_id", Value::Str(entry.actor_id.clone())),
+        ("requested_at", Value::Str(at)),
+        (
+            "emergency_complete",
+            entry.emergency_complete.map_or(Value::Null, Value::Bool),
+        ),
+        (
+            "override_incomplete",
+            Value::Bool(entry.override_incomplete),
+        ),
+        ("source", Value::Str("rust_host".to_owned())),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into()
+}
+
+impl KillAudit for ChainAudit {
     fn record(&self, entry: &AuditEntry) -> bool {
-        self.append(&line(entry)).is_ok()
+        AuditChain::for_workspace(&self.workspace)
+            .and_then(|chain| chain.append(event_type(entry), fields(entry)))
+            .is_ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use flinttrade_core::ist::IstDateTime;
-    use flinttrade_engine::kill::AuditAction;
-    use serde_json::Value;
     use time::macros::{date, time};
 
     use super::*;
 
-    fn entry(action: AuditAction) -> AuditEntry {
+    fn entry(action: AuditAction, recorded_by_owner: bool) -> AuditEntry {
         AuditEntry {
             action,
             at: IstDateTime::new(date!(2026 - 12 - 22), time!(10:30)),
             actor_id: "owner".to_owned(),
-            reason: "flash crash".to_owned(),
-            emergency_complete: Some(false),
-            override_incomplete: false,
+            reason: String::new(),
+            emergency_complete: None,
+            override_incomplete: true,
+            recorded_by_owner,
         }
     }
 
     #[test]
-    fn each_change_is_one_line_appended() {
-        let dir = tempfile::tempdir().expect("dir");
-        let audit = FileAudit::new(dir.path());
-        assert!(audit.record(&entry(AuditAction::Activated)));
-        assert!(audit.record(&entry(AuditAction::Reset)));
-        let text = fs::read_to_string(audit.path()).expect("read");
-        let lines: Vec<Value> = text
-            .lines()
-            .map(|line| serde_json::from_str(line).expect("json"))
-            .collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0]["event"], "kill_switch_activated");
-        assert_eq!(lines[0]["at"], "2026-12-22T10:30:00+05:30");
-        assert_eq!(lines[0]["actor_id"], "owner");
-        assert_eq!(lines[0]["emergency_complete"], false);
-        assert_eq!(lines[1]["event"], "kill_switch_reset");
-        assert!(!text.contains("jti"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = fs::metadata(audit.path())
-                .expect("meta")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o077, 0, "owner-only");
-        }
+    fn a_press_the_python_engine_recorded_is_not_counted_twice() {
+        let (on, off) = (AuditAction::Activated, AuditAction::Reset);
+        assert_eq!(event_type(&entry(on, false)), "KILL_SWITCH_ACTIVATED");
+        assert_eq!(event_type(&entry(off, false)), "KILL_SWITCH_RESET");
+        assert_eq!(event_type(&entry(on, true)), "KILL_SWITCH_LATCHED");
+        assert_eq!(event_type(&entry(off, true)), "KILL_SWITCH_UNLATCHED");
     }
 
     #[test]
-    fn a_file_that_cannot_be_written_says_so() {
+    fn a_record_says_who_when_why_and_how_it_ended() {
+        let found = Value::Object(fields(&entry(AuditAction::Reset, false)));
+        let text = |name| found.get(name).and_then(Value::as_str);
+        assert_eq!(text("reason"), Some(RESET_REASON));
+        assert_eq!(text("actor_id"), Some("owner"));
+        assert_eq!(text("requested_at"), Some("2026-12-22T10:30:00+05:30"));
+        assert_eq!(found.get("emergency_complete"), Some(&Value::Null));
+        assert_eq!(found.get("override_incomplete"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_written_says_so() {
         let dir = tempfile::tempdir().expect("dir");
-        fs::write(dir.path().join(AUDIT_DIR), b"a file, not a folder").expect("write");
-        assert!(!FileAudit::new(dir.path()).record(&entry(AuditAction::Reset)));
+        std::fs::write(dir.path().join("workspace.json"), b"{").expect("write");
+        let audit = ChainAudit::new(dir.path());
+        assert!(!audit.record(&entry(AuditAction::Reset, false)));
     }
 }

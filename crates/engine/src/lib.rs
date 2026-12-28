@@ -85,6 +85,7 @@ use flinttrade_core::practice::{IntradaySquareOff, PracticeBook, PracticeConfig,
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::overtrading::{OvertradingConfig, OvertradingGuards};
 use flinttrade_core::safety::rate::OrderRateLimiter;
+use flinttrade_store::EmergencyJournal;
 use time::Date;
 
 use crate::contracts::{ContractListings, NoListings};
@@ -177,6 +178,8 @@ pub struct Services {
     pub emergency: Box<dyn EmergencyRunner>,
     /// The kill switch's durable audit.
     pub audit: Box<dyn KillAudit>,
+    /// The kill switch's durable latch, when the engine has a workspace.
+    pub journal: Option<EmergencyJournal>,
     /// The decision model.
     pub decision: Box<dyn DecisionModel>,
     /// Live account reads.
@@ -199,6 +202,7 @@ impl Services {
             mode_switch: Box::new(NoModeSwitch),
             emergency: Box::new(NoEmergency),
             audit: Box::new(NoAudit),
+            journal: None,
             decision: Box::new(DecisionModelDown),
             live: Box::new(NoLiveAccounts),
             market: Box::new(NoMarket),
@@ -369,6 +373,7 @@ impl Engine {
                 verifier: services.verifier.as_ref(),
                 runner: services.emergency.as_ref(),
                 audit: services.audit.as_ref(),
+                journal: services.journal.as_ref(),
                 now: services.clock.now(),
             };
             return self.with_state(|state| match *method {

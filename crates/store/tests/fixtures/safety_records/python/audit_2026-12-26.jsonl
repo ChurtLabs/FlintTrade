@@ -1,0 +1,2 @@
+{"ts": "2026-12-26T10:00:01.000250+05:30", "event_type": "KILL_SWITCH_ACTIVATED", "reason": "flash crash", "seq": 3, "prev_hash": "e44da65a87da8a4d7d463363535dbf223134799d5f1cb47bb1a9689060b3ed24", "hash": "61cb77386813696b05c91383a8cb8cfbbd15dc98a091207a64c2d80faa5fb6f7"}
+{"ts": "2026-12-26T10:00:03.000750+05:30", "event_type": "KILL_SWITCH_RESET", "reason": "Manual reset via API", "seq": 4, "prev_hash": "61cb77386813696b05c91383a8cb8cfbbd15dc98a091207a64c2d80faa5fb6f7", "hash": "9b84de2dc2d88fbd64dc5157f02978d4173260416983e20a1ed61d12be82ee4c"}
