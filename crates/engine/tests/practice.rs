@@ -417,3 +417,159 @@ fn the_decision_model_cannot_raise_a_quantity() {
         "the requested quantity, never the model's"
     );
 }
+
+/// The saved account's orders, as its own read shows them.
+fn saved_orders(engine: &flinttrade_engine::Engine) -> Vec<serde_json::Value> {
+    let answer = engine.handle(&request(
+        http::Method::GET,
+        "/v1/sandbox/orders",
+        Some(&practice_token()),
+        &[],
+        &json!(null),
+    ));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    answer.body["data"]["orders"]
+        .as_array()
+        .expect("orders")
+        .clone()
+}
+
+#[test]
+fn orders_on_the_saved_account_keep_their_ids_across_a_restart() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = saved_account(dir.path());
+    let (engine, world) = engine_trading(&path);
+    let practice = practice_token();
+    let mut body = limit_buy(2);
+    body["price"] = json!("1200.50");
+    body["instrument"] = json!("NSE:2885");
+    let answer = engine.handle(&post(PLACE, Some(&practice), &body));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let id = answer.body["order_id"].as_str().expect("id").to_owned();
+    assert_eq!(id.len(), 36, "the account's id, not the book's number");
+    let modified = engine.handle(&post(
+        MODIFY,
+        Some(&practice),
+        &json!({"order_id": id, "price": "1201"}),
+    ));
+    assert_eq!(modified.status, StatusCode::OK, "{:?}", modified.body);
+    assert_eq!(modified.body["order_id"], id.as_str());
+    drop(engine);
+
+    // A restart: the order rests, its prices are asked for again and it
+    // fills from them.
+    world.with(|w| w.subscribed.clear());
+    let (engine, world) = engine_trading(&path);
+    engine.watch_practice();
+    assert_eq!(world.with(|w| w.subscribed.clone()), ["NSE:RELIANCE"]);
+    assert_eq!(
+        engine
+            .on_tick("NSE", "RELIANCE", d("1200.90"), open_market())
+            .len(),
+        1
+    );
+    let orders = saved_orders(&engine);
+    let order = orders
+        .iter()
+        .find(|order| order["order_id"] == id.as_str())
+        .expect("order");
+    assert_eq!(order["status"], "COMPLETE");
+    assert_eq!(order["fill_price"], 1201.0);
+    let gone = engine.handle(&post(CANCEL, Some(&practice), &json!({"order_id": id})));
+    assert_eq!(gone.status, StatusCode::BAD_REQUEST);
+    assert_eq!(gone.body["message"], "Order is not open.");
+}
+
+#[test]
+fn the_saved_accounts_reads_need_a_signed_in_session() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (engine, _) = engine_trading(&saved_account(dir.path()));
+    let get = |bearer: Option<&str>| {
+        engine
+            .handle(&request(
+                http::Method::GET,
+                "/v1/sandbox/funds",
+                bearer,
+                &[],
+                &json!(null),
+            ))
+            .status
+    };
+    assert_eq!(get(Some(&practice_token())), StatusCode::OK);
+    assert_eq!(get(Some(&live_token())), StatusCode::OK);
+    assert_eq!(get(None), StatusCode::UNAUTHORIZED);
+    let other = token(&json!({"mode": "practice", "sub": "owner", "type": "remote"}));
+    assert_eq!(get(Some(&other)), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn an_account_that_cannot_be_used_refuses_orders_and_reads() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (engine, world) = engine_trading(&dir.path().join("state.sqlite"));
+    let practice = practice_token();
+    for (path, body) in [
+        (PLACE, limit_buy(1)),
+        (CANCEL, json!({"order_id": "1"})),
+        (CANCEL_ALL, json!({})),
+    ] {
+        let answer = engine.handle(&post(path, Some(&practice), &body));
+        assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(answer.code(), "practice_account_unavailable", "{path}");
+    }
+    assert!(world.with(|w| w.proposals.is_empty()));
+    assert_eq!(book_orders(&engine), 0);
+    let read = engine.handle(&request(
+        http::Method::GET,
+        "/v1/sandbox/status",
+        Some(&practice),
+        &[],
+        &json!(null),
+    ));
+    assert_eq!(read.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[test]
+fn an_exit_whose_position_closed_meanwhile_is_not_placed_as_an_entry() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = saved_account(dir.path());
+    let (engine, _) = engine_trading(&path);
+    let now = open_market();
+    engine.with_state(|state| {
+        state.practice.sync(now).expect("sync");
+        // Admitted as an exit of a position that is not there any more.
+        let order =
+            flinttrade_engine::live::OrderBody::read(limit_buy(1).as_object().expect("object"))
+                .expect("order");
+        let (_, world) = engine_trading(&path);
+        let answer = state
+            .practice
+            .place(&order, true, false, &world, &world, now);
+        assert_eq!(answer.status, StatusCode::CONFLICT);
+        assert_eq!(answer.code(), "practice_position_changed");
+    });
+}
+
+#[test]
+fn the_square_off_closes_a_saved_position_at_its_saved_mark() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = saved_account(dir.path());
+    let (engine, world) = engine_trading(&path);
+    let day = date!(2026 - 12 - 24);
+    // The last mark in the file is a trade of 09:34; at 15:16 it is old.
+    let due = flinttrade_core::ist::IstDateTime::new(day, time!(15:16));
+    world.with(|w| w.now = Some(due));
+    let waiting = engine.practice_square_off();
+    assert!(waiting.closed.is_empty());
+    assert_eq!(waiting.needs_price, ["NSE:SBIN"]);
+    // The Python engine marks it from the open terminal's prices.
+    rusqlite::Connection::open(&path)
+        .expect("open")
+        .execute(
+            "INSERT INTO mtm (position_id, tick_ts, ltp, qty, unrealised)
+             SELECT position_id, ?, 799.5, net_qty, 0 FROM positions WHERE symbol = 'SBIN'",
+            [due.unix_millis() / 1000],
+        )
+        .expect("mark");
+    assert_eq!(engine.practice_square_off().closed.len(), 1);
+    assert_eq!(engine.practice_square_off().closed.len(), 0);
+}

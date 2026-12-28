@@ -75,6 +75,7 @@ pub mod words;
 
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ::http::{Method, StatusCode};
@@ -85,7 +86,7 @@ use flinttrade_core::practice::{IntradaySquareOff, PracticeBook, PracticeConfig,
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::overtrading::{OvertradingConfig, OvertradingGuards};
 use flinttrade_core::safety::rate::OrderRateLimiter;
-use flinttrade_store::EmergencyJournal;
+use flinttrade_store::{EmergencyJournal, PracticeStore};
 use time::Date;
 
 use crate::contracts::{ContractListings, NoListings};
@@ -190,6 +191,8 @@ pub struct Services {
     pub feed: Box<dyn TickFeed>,
     /// Each contract's lot size and freeze.
     pub contracts: Box<dyn ContractListings>,
+    /// The saved Practice account. `None` keeps the book in memory.
+    pub practice: Option<PathBuf>,
 }
 
 impl Services {
@@ -208,6 +211,7 @@ impl Services {
             market: Box::new(NoMarket),
             feed: Box::new(NoTickFeed),
             contracts: Box::new(NoListings),
+            practice: None,
         }
     }
 }
@@ -289,6 +293,7 @@ impl Engine {
     /// The book's [`Refusal`] when `config` is refused.
     pub fn new(services: Services, config: PracticeConfig) -> Result<Self, Refusal> {
         let book = PracticeBook::new(config)?;
+        let store = services.practice.as_ref().map(PracticeStore::at);
         Ok(Self {
             services,
             state: Mutex::new(State {
@@ -298,6 +303,7 @@ impl Engine {
                 live_guards: OvertradingGuards::new(OvertradingConfig::default()),
                 practice: PracticeDesk {
                     book,
+                    store,
                     rate: OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
                     ticks: Ticks::new(),
                 },
@@ -331,6 +337,9 @@ impl Engine {
     pub fn routes(method: &Method, path: &str) -> bool {
         if path == kill::KILL_SWITCH_PATH {
             return *method == Method::POST || *method == Method::DELETE;
+        }
+        if *method == Method::GET {
+            return practice::read_of(path).is_some();
         }
         if *method != Method::POST {
             return false;
@@ -382,6 +391,19 @@ impl Engine {
                 _ => not_allowed(),
             });
         }
+        if *method == Method::GET
+            && let Some(what) = practice::read_of(path)
+        {
+            // The account is read from its file, so a read never waits for an
+            // order or the kill switch.
+            let signed_in = session::session(services.verifier.as_ref(), request)
+                .is_some_and(|session| session.is_full_session());
+            return if signed_in {
+                practice::read(services.practice.as_deref(), what, services.clock.now())
+            } else {
+                Response::error(StatusCode::UNAUTHORIZED, "Unauthorized")
+            };
+        }
         if *method != Method::POST {
             return if Self::serves(path) {
                 not_allowed()
@@ -397,6 +419,21 @@ impl Engine {
     /// orders filled.
     pub fn on_tick(&self, exchange: &str, symbol: &str, ltp: Decimal, at: IstDateTime) -> Vec<u64> {
         self.with_state(|state| state.practice.on_tick(exchange, symbol, ltp, at))
+    }
+
+    /// Asks the feed again for the prices of every open Practice position and
+    /// resting order whose instrument is known. A restart ends every
+    /// subscription, and a broker sign-in may come later, so the host calls
+    /// this from time to time.
+    pub fn watch_practice(&self) {
+        let now = self.services.clock.now();
+        let contracts = self.with_state(|state| state.practice.to_watch(now));
+        for (exchange, symbol, instrument) in contracts {
+            let _ = self
+                .services
+                .feed
+                .subscribe(&exchange, &symbol, Some(&instrument));
+        }
     }
 
     /// The daily MIS square-off check: every open MIS position on a due

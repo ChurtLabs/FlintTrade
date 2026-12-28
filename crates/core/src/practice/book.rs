@@ -823,6 +823,7 @@ impl PracticeBook {
                 *net,
                 mark,
                 SQUARE_OFF_STRATEGY,
+                None,
                 true,
                 now,
             );
@@ -927,6 +928,7 @@ impl PracticeBook {
                 net,
                 price,
                 SQUARE_OFF_STRATEGY,
+                Some(PriceSource::Ltp),
                 true,
                 now,
             );
@@ -947,6 +949,7 @@ impl PracticeBook {
         net: i64,
         price: Decimal,
         strategy: &str,
+        price_source: Option<PriceSource>,
         estimate_charges: bool,
         now: IstDateTime,
     ) {
@@ -970,7 +973,7 @@ impl PracticeBook {
             filled_qty: quantity,
             fill_price: Some(price),
             fill_time: Some(now),
-            price_source: None,
+            price_source,
             created_at: now,
             updated_at: now,
         });
@@ -983,7 +986,7 @@ impl PracticeBook {
             price,
             product,
             strategy,
-            None,
+            price_source,
             estimate_charges,
             now,
         );
@@ -1076,6 +1079,7 @@ impl PracticeBook {
                     due.quantity,
                     due.value,
                     EXPIRY_STRATEGY,
+                    None,
                     false,
                     now,
                 );

@@ -205,6 +205,8 @@ pub enum FillCharges {
     Unavailable(&'static str),
     /// Not estimated (an expiry settlement).
     NotEstimated,
+    /// The total only, of a fill read back from the saved account.
+    Recorded(Decimal),
 }
 
 impl FillCharges {
@@ -213,6 +215,7 @@ impl FillCharges {
     pub fn total(&self) -> Decimal {
         match self {
             Self::Estimated(breakdown) => breakdown.total,
+            Self::Recorded(total) => *total,
             Self::Unavailable(_) | Self::NotEstimated => Decimal::ZERO,
         }
     }

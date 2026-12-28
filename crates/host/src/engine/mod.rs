@@ -19,8 +19,14 @@
 //!   outlives a restart, and each change is written to the hash-chained
 //!   audit log ([`audit`]).
 //!
+//! - the Practice account's reads (`GET /v1/sandbox/` `config`, `capital`,
+//!   `funds`, `status`, `positions`, `orders`, `trades`, `pnl` and
+//!   `pnl/history`) for a signed-in session; a request with anything else
+//!   (an API key, no sign-in) goes to Flask, which decides on it.
+//!
 //! Every other route (GTT, forever and super orders, triggers, baskets, the
-//! order and position reads, Practice's own reads) stays with Flask.
+//! Live order and position reads, Practice's server-side exits, policy,
+//! reset and restore) stays with Flask.
 //!
 //! The engine's services, bound here:
 //!
@@ -40,8 +46,11 @@
 //! - Live account reads and the screen mode switch keep their refusing
 //!   defaults.
 //!
-//! The Rust Practice book lives in the host's memory: the desk's Practice
-//! reads still come from Flask's book, and a restart empties the Rust one.
+//! The Practice book is the saved account Flask keeps
+//! (`sandbox/state.sqlite`), so an order placed here is on every screen, a
+//! restart keeps it, and what Flask still does to the account (an exit, a
+//! reset) is seen here. Flask is told so ([`crate::child::SHARED_ENV`]) and
+//! takes the account's lock around each of its changes, as the engine does.
 
 pub mod audit;
 pub mod calendar;
@@ -63,8 +72,10 @@ use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
 use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
+use flinttrade_engine::practice::read_of;
 use flinttrade_engine::{Engine, Services};
 use flinttrade_store::EmergencyJournal;
+use flinttrade_store::practice::practice_path;
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
@@ -163,6 +174,12 @@ impl EngineRoutes {
             }
             return self.upstream.forward(request).await;
         }
+        if method == Method::GET
+            && read_of(&path).is_some()
+            && !self.signed_in(&request, &path, &peer).await
+        {
+            return self.upstream.forward(request).await;
+        }
         let request = match read(request, &peer).await {
             Ok(request) => request,
             Err(refused) => return *refused,
@@ -183,6 +200,26 @@ impl EngineRoutes {
             Ok(response) => answer(response),
             Err(_) => proxy::json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
         }
+    }
+}
+
+impl EngineRoutes {
+    /// Whether `request` carries a signed-in session.
+    async fn signed_in(&self, request: &Request<Incoming>, path: &str, peer: &str) -> bool {
+        let probe = flinttrade_engine::Request::new(
+            Method::GET,
+            path,
+            request.headers().clone(),
+            Vec::new(),
+            peer,
+        );
+        let verifier = Arc::clone(&self.verifier);
+        tokio::task::spawn_blocking(move || {
+            flinttrade_engine::session::session(verifier.as_ref(), &probe)
+                .is_some_and(|session| session.is_full_session())
+        })
+        .await
+        .unwrap_or_default()
     }
 }
 
@@ -285,12 +322,14 @@ pub fn services(
     services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
     services.audit = Box::new(ChainAudit::new(root));
     services.journal = Some(EmergencyJournal::new(root));
+    services.practice = Some(practice_path(root));
     (services, ticks, quotes, market, listings)
 }
 
 /// Builds the engine on `wiring` and starts what keeps it fed: the holiday
-/// lists, the contract files, the tick delivery, the decision model's warm-up and the
-/// square-off check. Call it on the
+/// lists, the contract files, the tick delivery, the decision model's
+/// warm-up, the Practice account's price subscriptions and the square-off
+/// check. Call it on the
 /// runtime that serves the host.
 ///
 /// # Errors
@@ -336,7 +375,11 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             loop {
                 every.tick().await;
                 let engine = Arc::clone(&engine);
-                let _ = tokio::task::spawn_blocking(move || engine.practice_square_off()).await;
+                let check = move || {
+                    engine.watch_practice();
+                    engine.practice_square_off()
+                };
+                let _ = tokio::task::spawn_blocking(check).await;
             }
         });
     }

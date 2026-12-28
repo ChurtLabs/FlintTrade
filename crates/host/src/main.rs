@@ -113,6 +113,7 @@ async fn run(args: Args) -> Result<u8> {
         command: args.command,
         public_port,
         link_secret: Some(secret.clone()),
+        shares_practice: args.rust_order_routes,
     })?;
 
     tokio::select! {

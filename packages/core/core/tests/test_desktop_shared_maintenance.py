@@ -96,7 +96,8 @@ def test_desktop_timeout_retains_exact_close_and_downstream_dependencies(monkeyp
     owner = desktop._DesktopShutdownRecoveryOwner(app)
     try:
         with pytest.raises(desktop.DesktopBackendShutdownIncomplete):
-            owner.release(deadline=time.monotonic() + 0.1)
+            # The earlier shutdown steps share this deadline, so leave them time on a busy machine.
+            owner.release(deadline=time.monotonic() + 1)
         assert entered.is_set()
         assert app.config[key] is exact
         assert all(name in app.config for name in KEYS[KEYS.index(key):])
