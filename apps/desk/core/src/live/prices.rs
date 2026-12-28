@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as FeedQuote};
@@ -411,6 +412,29 @@ impl LivePrices {
             return Err(PriceRefusal::NoPrice);
         }
         Ok(quote.last)
+    }
+
+    /// The best price an order on `side` would meet at `now`: the lowest
+    /// ask for a buy, the highest bid for a sell. `None` when the book has
+    /// none or it arrived more than [`STALE_AFTER`] ago.
+    #[must_use]
+    pub fn best_against(
+        &self,
+        instrument: Instrument,
+        side: Side,
+        now: IstDateTime,
+    ) -> Option<Decimal> {
+        let detail = self.detail(instrument)?;
+        let age = (now.as_offset() - detail.seen_at?.as_offset()).whole_seconds();
+        if !(0..=STALE_AFTER.as_secs().cast_signed()).contains(&age) {
+            return None;
+        }
+        let (bid, ask) = detail.best();
+        match side {
+            Side::Buy => ask,
+            Side::Sell => bid,
+        }
+        .filter(|price| *price > Decimal::ZERO)
     }
 
     /// The index's prices.

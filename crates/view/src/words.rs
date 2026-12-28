@@ -3710,6 +3710,9 @@ pub mod ticket {
     /// A Practice option: a limit at the live price.
     pub const LIMIT_AT_LIVE: &str =
         "LIMIT at the live price, prefilled. It follows the live price until sent.";
+    /// A Practice option at the market: a limit past the best price.
+    pub const LIMIT_PAST_BEST: &str = "Goes as a LIMIT just past the best price, so it fills at \
+        once unless the price runs away.";
     /// The Live layout: a limit within the band.
     pub const LIVE_LIMIT: &str =
         "Every Live order is a LIMIT within the price band. Prices move to the 0.05 tick.";
@@ -7840,6 +7843,7 @@ mod tests {
             t::PRICE_STALE,
             t::MARKET_AT_LIVE,
             t::LIMIT_AT_LIVE,
+            t::LIMIT_PAST_BEST,
             t::LIVE_LIMIT,
             t::BAND_UNKNOWN,
             t::OUTSIDE_BAND,

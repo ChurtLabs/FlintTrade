@@ -53,6 +53,8 @@ pub struct Contract {
     pub lot_size: u32,
     /// Whether it is an option, which trades only at a limit price.
     pub option: bool,
+    /// FlintTrade's id for its live prices, which the engine fills it from.
+    pub instrument: InstrumentId,
 }
 
 /// What the desk shows, for the price stream.
@@ -163,7 +165,7 @@ impl IdBook {
     /// instrument with no id, or a lot or expiry the engine did not give.
     #[must_use]
     pub fn contract(&self, instrument: Instrument, underlying: &str) -> Option<Contract> {
-        self.id(instrument)?;
+        let id = self.id(instrument)?.clone();
         let (symbol, lot_size, option) = match instrument.as_option() {
             None if instrument == Instrument::Future => {
                 let expiry = format_day_month_year(self.future_expiry?);
@@ -188,6 +190,7 @@ impl IdBook {
             exchange: EXCHANGE,
             lot_size,
             option,
+            instrument: id,
         })
     }
 
@@ -365,6 +368,7 @@ mod tests {
                 exchange: "NFO",
                 lot_size: 65,
                 option: false,
+                instrument: id("NFO:49229"),
             })
         );
         assert_eq!(
@@ -374,6 +378,7 @@ mod tests {
                 exchange: "NFO",
                 lot_size: 65,
                 option: true,
+                instrument: id("NFO:50110"),
             })
         );
         assert_eq!(

@@ -95,7 +95,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   modify, the kill switch's latch and reset, the 429 order-cap answer,
   Practice's own budget and the smart-order budget. Practice LIMIT and
   stop orders rest and fill from live ticks (the engine's route refused
-  them with 503), and the MIS square-off prices every open MIS position
+  them with 503), a LIMIT the live price has already met fills at once, and the MIS square-off prices every open MIS position
   from its latest tick. Every Live write stops after its admission with
   `live_path_locked`.
 - **The engine's routes in the host, behind a switch.** With

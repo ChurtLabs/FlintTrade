@@ -1558,6 +1558,7 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
         exchange: "NFO",
         lot_size: 65,
         option: true,
+        instrument: "NFO:50112".parse().expect("id"),
     };
     let ticket = Ticket::new(&call, Side::Buy, 2, "181.10".parse().expect("price"));
     let fake = Fake::start(vec![
@@ -1619,6 +1620,7 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
                 "product": "MIS",
                 "order_type": "LIMIT",
                 "price": "181.10",
+                "instrument": "NFO:50112",
             })
         );
     }
@@ -1647,6 +1649,7 @@ fn with_no_engine_a_practice_order_is_not_sent() {
         exchange: "NFO",
         lot_size: 65,
         option: false,
+        instrument: "NFO:49229".parse().expect("id"),
     };
     let ticket = Ticket::new(&future, Side::Sell, 1, "26102.35".parse().expect("price"));
     assert_eq!(
