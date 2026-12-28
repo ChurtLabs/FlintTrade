@@ -7,8 +7,9 @@ name: Desktop Release
 # Rust extension wheels (native-wheels.yml) built from that commit, which the
 # bootstrap installs because a user's machine has no Rust compiler.
 #
-# Trigger: release-please.yml dispatches this workflow after creating a tag,
-# or a maintainer can dispatch it without a tag for build-only artefacts.
+# Trigger: a maintainer runs it by hand, with a release tag to publish or
+# without one for build-only artefacts. A release does not start it: releases
+# ship the native desk (desk-installers.yml).
 
 on:
   workflow_dispatch:
