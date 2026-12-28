@@ -538,9 +538,13 @@ The count starts again on each IST date.
   square-off, Practice exits and expiry settlement never reach the guard.
 - **Loss streak.** Practice feeds the streak from every fill that closes
   quantity in its book (orders, resting fills, exits, square-off and
-  settlement), with that fill's gross realised P&L. Live does not feed it
-  yet: no broker fill or trade-result stream reaches the engine, so on Live
-  the pause never starts and only the cooldown and daily count apply.
+  settlement), with that fill's gross realised P&L. The Rust order routes
+  work a Live account's streak out again before each entry, from the
+  positions the day began with and every fill since, one result for each
+  order that closed something. A contract whose fills don't add up to what
+  the account holds is left out, such as one moved from intraday to
+  delivery. No broker's fills are read yet, so on Live the pause does not
+  start until they are; the Python engine never feeds it.
 - If the guard itself fails, the entry is refused with
   `overtrading_unavailable` and nothing is sent. The guard keeps its state in
   memory: a restart clears every cooldown, count and pause.

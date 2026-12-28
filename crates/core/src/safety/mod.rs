@@ -88,6 +88,7 @@
 
 pub mod algo_tag;
 pub mod budget;
+pub mod closed;
 mod config;
 pub mod daily;
 pub mod emergency;

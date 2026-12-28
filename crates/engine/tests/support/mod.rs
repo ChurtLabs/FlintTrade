@@ -13,6 +13,7 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::practice::PracticeConfig;
+use flinttrade_core::safety::closed::Fill;
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
@@ -82,6 +83,8 @@ pub struct World {
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
     pub banned: Vec<String>,
+    /// The day's Live fills.
+    pub fills: Vec<Fill>,
     /// The shares Upstox does not take intraday.
     pub no_intraday: Vec<String>,
     /// The broker's margin for each unit sold first; `None` when it cannot
@@ -151,6 +154,8 @@ impl LiveAccounts for Shared {
                 net_vega: 0.0,
                 daily_pnl: Some(Decimal::ZERO),
                 starting_capital: Some(d("1000000")),
+                carried: Vec::new(),
+                fills: w.fills.clone(),
                 calendar: Calendar::default(),
                 expiry_calendar: None,
             })
@@ -373,6 +378,7 @@ fn build(
         open_orders: Some(Vec::new()),
         banned: Vec::new(),
         no_intraday: Vec::new(),
+        fills: Vec::new(),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {

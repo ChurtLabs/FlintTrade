@@ -70,6 +70,11 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   (`engine::contracts::BanList`). Any other order on that stock's futures and
   options is refused with 400 `fno_ban`, in Practice too. With no list for the
   day nothing is refused here; the exchange still refuses the order.
+- **Losing Live trades pause Live entries.** On each Live entry the account's
+  losing streak is worked out afresh from the broker's own fills of the day
+  and the positions it began with (`core::safety::closed`). A fill made outside
+  FlintTrade counts, an order filled in parts is one trade, and a restart
+  changes nothing. The broker reads themselves come with the broker stage.
 - **Intraday orders only in the shares Upstox takes intraday.** Upstox
   publishes them each day for NSE and BSE (`NSE_MIS.json.gz`,
   `BSE_MIS.json.gz`), and the engine uses a list on its own day only
@@ -236,7 +241,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 | 70 | A refusal is 403 with `code` (`overtrading_paused`, `overtrading_cooldown`, `overtrading_daily_limit`) and `Order blocked by safety system [OVERTRADE]: <reason>`. | `OvertradingRefusal::code`; the HTTP answer and its words are the engine's. | `overtrading` (the reasons are worded as the Python did) | matches |
 | 71 | A guard that fails refuses with `overtrading_unavailable` and sends nothing. | The Rust guard has no failure path, so an entry is never sent unchecked. | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
 | 72 | Practice: the same guard after the decision model, one per Practice book; an entry the sandbox rejects is given back. | `PracticeBook::overtrading`, `admit_entry`, `place_entry`, `is_exit` (added); the decision model before it is the engine's. | `practice_runs_the_same_guard_one_per_book_on_entries_only`, `practice_exits_are_proved_by_the_book_and_a_flip_is_an_entry` | deliberate difference (`overtrading-no-give-back`: a refused entry stays counted; `practice-exit-proof`) |
-| 73 | The loss streak is fed from every Practice fill that closes quantity, with its gross realised P&L. | `PracticeBook` feeds its guard from every fill that closes quantity (orders, resting fills, exits, square-off, settlement) with the fill's gross realised P&L (added). | `practice_fills_that_close_quantity_feed_the_loss_streak` | matches |
+| 73 | The loss streak is fed from every Practice fill that closes quantity, with its gross realised P&L. | `PracticeBook` feeds its guard from every fill that closes quantity (orders, resting fills, exits, square-off, settlement) with the fill's gross realised P&L (added). On Live, `core::safety::closed` works the streak out from the day's fills, once a broker's are read (added). | `practice_fills_that_close_quantity_feed_the_loss_streak` | matches |
 
 ## Kill switch
 
