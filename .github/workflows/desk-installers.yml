@@ -9,10 +9,10 @@ name: Desk Installers
 # queues or pushes: macOS and Windows runners are scarce
 # (tests/test_workflow_policy.py). A release made by Release Please uses
 # GITHUB_TOKEN, which starts no `release` workflow, so release-please.yml
-# dispatches this workflow on the new tag with its commit, as it does for
-# desktop-release.yml. A release published by hand starts it through the
-# `release` event. The installers are uploaded as this run's artifacts;
-# attaching them to the GitHub release is a separate step.
+# dispatches this workflow on the new tag with its commit. A release
+# published by hand starts it through the `release` event. The installers
+# are uploaded as this run's artifacts; attaching them to the GitHub release
+# is a separate step.
 #
 # The version comes from VERSION, the repository's version source. When a
 # tag is given it must be v<VERSION>, the run must be on that tag and the tag

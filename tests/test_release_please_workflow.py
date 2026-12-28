@@ -29,3 +29,18 @@ def test_locked_packages_are_installed_before_the_lock_is_refreshed() -> None:
     # The lock no longer matches the packages once the version is bumped.
     bump = next(i for i, line in enumerate(commands) if "scripts/apply-version.py" in line)
     assert commands.index(sync) < bump < commands.index("uv lock")
+
+
+def test_a_release_starts_the_native_desk_installers_only() -> None:
+    """The first release is the Rust desk; the Electron installers run by hand only."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    started = [
+        word
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+        for line in step.get("run", "").splitlines()
+        if "gh workflow run" in line
+        for word in line.split()
+        if word.endswith(".yml")
+    ]
+    assert started == ["desk-installers.yml"]
