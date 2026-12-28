@@ -16,9 +16,13 @@
 //! 4. [`POLICY`] on the answers' probabilities: a denial refuses; an
 //!    uncertain answer refuses Live and lets Practice through.
 //!
+//! A refusal stops an AI order. On the user's own order it is only a warning
+//! ([`crate::live::decision_check`]): the model needs no Live qualification
+//! for one, and is not asked when there is no note.
+//!
 //! The model sets no quantity limit: it admits an order whole or refuses it.
 //! The 10 orders a second and the account's risk limits are other layers'.
-//! A Practice exit never gets here: its route skips the model.
+//! A proven exit never gets here: its route skips the model.
 
 use std::collections::BTreeMap;
 
@@ -230,8 +234,8 @@ fn allow(proposal: &Proposal) -> Verdict {
     }
 }
 
-fn uncertain(proposal: &Proposal) -> Verdict {
-    match proposal.mode {
+fn uncertain(proposal: &Proposal, mode: Mode) -> Verdict {
+    match mode {
         Mode::Practice => allow(proposal),
         Mode::Live => refuse(UNCERTAIN_LIVE),
     }
@@ -276,9 +280,16 @@ impl<H: DecisionHost> DecisionModel for NoteModel<H> {
             return refuse(DECISION_MODEL_DOWN);
         };
         let note = proposal.note.trim();
+        // The model only warns on the user's own order, so it needs no Live
+        // qualification for one.
+        let mode = if proposal.from_user() {
+            Mode::Practice
+        } else {
+            proposal.mode
+        };
         let admission = Admission {
             path: OrderPath::NewOrder,
-            mode: match proposal.mode {
+            mode: match mode {
                 Mode::Practice => gate::Mode::Practice,
                 Mode::Live => gate::Mode::Live,
             },
@@ -292,7 +303,7 @@ impl<H: DecisionHost> DecisionModel for NoteModel<H> {
             return refuse(refusal_words(refusal));
         }
         if note.is_empty() {
-            return uncertain(proposal);
+            return uncertain(proposal, mode);
         }
         if note.chars().count() > MOST_NOTE_CHARS {
             return refuse(NOTE_TOO_LONG);
@@ -302,7 +313,7 @@ impl<H: DecisionHost> DecisionModel for NoteModel<H> {
             Err(failure) => refuse(failure_words(&failure)),
             Ok(answer) => match read_answer(&answer) {
                 Reading::Allow => allow(proposal),
-                Reading::Uncertain => uncertain(proposal),
+                Reading::Uncertain => uncertain(proposal, mode),
                 Reading::Deny(reason) => refuse(reason),
                 Reading::Unreadable => refuse(DECISION_MODEL_DOWN),
             },

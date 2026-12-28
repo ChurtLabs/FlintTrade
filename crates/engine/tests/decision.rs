@@ -120,6 +120,17 @@ fn place(
     engine.handle(&post(PLACE, Some(bearer), body))
 }
 
+/// The same order from automation.
+fn place_ai(
+    engine: &Engine,
+    world: &Shared,
+    bearer: &str,
+    body: &Value,
+) -> flinttrade_engine::Response {
+    world.with(|w| w.monotonic += flinttrade_core::Decimal::ONE);
+    engine.handle(&in_process(post(PLACE, Some(bearer), body)))
+}
+
 #[test]
 fn the_model_reads_only_the_side_and_the_note() {
     let (engine, world, studio) = setup();
@@ -164,7 +175,7 @@ fn each_denial_names_its_reason_and_places_nothing() {
         ([0.9, 0.9, 0.9], "no concrete reason in the note."),
     ] {
         studio.set(|f| f.against = Ok(against));
-        let answer = place(&engine, &world, &practice_token(), &buy(1, NOTE));
+        let answer = place_ai(&engine, &world, &practice_token(), &buy(1, NOTE));
         assert_eq!(answer.status, StatusCode::FORBIDDEN);
         assert_eq!(answer.code(), "decision_model_denied");
         assert_eq!(
@@ -188,7 +199,7 @@ fn an_uncertain_answer_or_an_empty_note_lets_practice_through_whole() {
                 time::macros::time!(10:00) + time::Duration::minutes(minute),
             ));
         });
-        let answer = place(&engine, &world, &practice_token(), &buy(5, note));
+        let answer = place_ai(&engine, &world, &practice_token(), &buy(5, note));
         assert_eq!(answer.status, StatusCode::OK, "{note:?} {:?}", answer.body);
     }
     assert_eq!(studio.asked().len(), 1, "an empty note is not asked about");
@@ -198,12 +209,12 @@ fn an_uncertain_answer_or_an_empty_note_lets_practice_through_whole() {
 #[test]
 fn the_model_sets_no_quantity_limit() {
     let (engine, world, _studio) = setup();
-    let answer = place(&engine, &world, &practice_token(), &buy(101, NOTE));
+    let answer = place_ai(&engine, &world, &practice_token(), &buy(101, NOTE));
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
 }
 
 #[test]
-fn a_model_that_is_down_refuses_every_new_order_unasked() {
+fn a_model_that_is_down_refuses_every_ai_order_unasked() {
     let (engine, world, studio) = setup();
     let down = |answer: flinttrade_engine::Response| {
         assert_eq!(answer.status, StatusCode::FORBIDDEN);
@@ -211,7 +222,7 @@ fn a_model_that_is_down_refuses_every_new_order_unasked() {
         assert!(answer.body.get("limits").is_none());
     };
     studio.set(|f| f.standing = None);
-    down(place(&engine, &world, &practice_token(), &buy(1, NOTE)));
+    down(place_ai(&engine, &world, &practice_token(), &buy(1, NOTE)));
     for state in [
         ModelState::StudioDown,
         ModelState::ApiOff,
@@ -230,7 +241,7 @@ fn a_model_that_is_down_refuses_every_new_order_unasked() {
                 })
             });
             // An empty note is no way past a model that is down.
-            down(place(&engine, &world, &bearer, &buy(1, "")));
+            down(place_ai(&engine, &world, &bearer, &buy(1, "")));
         }
     }
     studio.set(|f| {
@@ -239,7 +250,7 @@ fn a_model_that_is_down_refuses_every_new_order_unasked() {
             ..ready()
         });
     });
-    down(place(&engine, &world, &practice_token(), &buy(1, NOTE)));
+    down(place_ai(&engine, &world, &practice_token(), &buy(1, NOTE)));
     assert!(studio.asked().is_empty());
 }
 
@@ -269,12 +280,12 @@ fn a_failed_decision_refuses_the_order_it_was_asked_for() {
         ),
     ] {
         studio.set(|f| f.against = Err(failure));
-        let answer = place(&engine, &world, &practice_token(), &buy(1, NOTE));
+        let answer = place_ai(&engine, &world, &practice_token(), &buy(1, NOTE));
         assert_eq!(answer.status, StatusCode::FORBIDDEN);
         assert_eq!(answer.message(), words);
     }
     studio.set(|f| f.against = Ok([f64::NAN, 0.1, 0.1]));
-    let unreadable = place(&engine, &world, &practice_token(), &buy(1, NOTE));
+    let unreadable = place_ai(&engine, &world, &practice_token(), &buy(1, NOTE));
     assert_eq!(unreadable.message(), DECISION_MODEL_DOWN);
     assert_eq!(book_orders(&engine), 0);
 }
@@ -283,7 +294,7 @@ fn a_failed_decision_refuses_the_order_it_was_asked_for() {
 fn a_note_over_the_limit_is_refused_unasked() {
     let (engine, world, studio) = setup();
     let long = "a".repeat(4_001);
-    let answer = place(&engine, &world, &practice_token(), &buy(1, &long));
+    let answer = place_ai(&engine, &world, &practice_token(), &buy(1, &long));
     assert_eq!(answer.message(), "The note is too long to admit.");
     studio.set(|f| {
         f.standing = Some(Standing {
@@ -291,16 +302,16 @@ fn a_note_over_the_limit_is_refused_unasked() {
             ..ready()
         });
     });
-    let window = place(&engine, &world, &practice_token(), &buy(1, NOTE));
+    let window = place_ai(&engine, &world, &practice_token(), &buy(1, NOTE));
     assert_eq!(window.message(), "The note is too long to admit.");
     assert!(studio.asked().is_empty());
 }
 
 #[test]
-fn live_needs_a_qualified_model_and_a_certain_answer() {
+fn live_ai_needs_a_qualified_model_and_a_certain_answer() {
     let (engine, world, studio) = setup();
     let live = live_token();
-    let unqualified = place(&engine, &world, &live, &buy(1, NOTE));
+    let unqualified = place_ai(&engine, &world, &live, &buy(1, NOTE));
     assert_eq!(
         unqualified.message(),
         "Decision model not qualified for Live. Use Practice."
@@ -312,7 +323,7 @@ fn live_needs_a_qualified_model_and_a_certain_answer() {
         f.against = Ok([0.1, 0.6, 0.1]);
     });
     for note in [NOTE, ""] {
-        let answer = place(&engine, &world, &live, &buy(1, note));
+        let answer = place_ai(&engine, &world, &live, &buy(1, note));
         assert_eq!(answer.code(), "decision_model_denied");
         assert_eq!(
             answer.message(),
@@ -320,8 +331,103 @@ fn live_needs_a_qualified_model_and_a_certain_answer() {
         );
     }
     studio.set(|f| f.against = Ok([0.1, 0.1, 0.1]));
-    let admitted = place(&engine, &world, &live, &buy(1, NOTE));
+    let admitted = place_ai(&engine, &world, &live, &buy(1, NOTE));
     assert_eq!(admitted.code(), "live_path_locked");
+}
+
+/// What the model warned about in `answer`.
+fn warned(answer: &flinttrade_engine::Response) -> &str {
+    answer.body["decision_model"]["warning"]
+        .as_str()
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_model_only_warns_on_the_users_own_order() {
+    for bearer in [practice_token(), live_token()] {
+        for (against, warning) in [
+            (
+                Ok([0.8, 0.1, 0.1]),
+                "Decision model: no concrete reason in the note.",
+            ),
+            (
+                Ok([0.1, 0.8, 0.1]),
+                "Decision model: note shows tilt or revenge.",
+            ),
+            (
+                Ok([0.1, 0.1, 0.9]),
+                "Decision model: plan contradicts the order side.",
+            ),
+            (Ok([0.1, 0.6, 0.1]), ""),
+            (Ok([0.1, 0.1, 0.1]), ""),
+            (
+                Err(DecisionFailure::Down(DownReason::TimedOut)),
+                "Decision model is down, so your note wasn't checked.",
+            ),
+            (
+                Err(DecisionFailure::Order(OrderOnly::Overloaded {
+                    retry_after: 1,
+                })),
+                "Decision model is busy, so your note wasn't checked.",
+            ),
+            (
+                Err(DecisionFailure::Order(OrderOnly::NoteTooLong)),
+                "Your note is too long for the decision model, so it wasn't checked.",
+            ),
+            (
+                Err(DecisionFailure::Order(OrderOnly::Refused("no".to_owned()))),
+                "Decision model couldn't read your note.",
+            ),
+        ] {
+            let (engine, world, studio) = setup();
+            studio.set(|f| f.against = against);
+            let answer = place(&engine, &world, &bearer, &buy(1, NOTE));
+            let went_on = answer.status == StatusCode::OK || answer.code() == "live_path_locked";
+            assert!(went_on, "{:?}", answer.body);
+            assert_eq!(warned(&answer), warning);
+        }
+    }
+}
+
+#[test]
+fn a_model_that_is_down_never_stops_the_users_order() {
+    let (engine, world, studio) = setup();
+    studio.set(|f| f.standing = None);
+    let silent = place(&engine, &world, &live_token(), &buy(1, ""));
+    assert_eq!(silent.code(), "live_path_locked");
+    assert!(
+        silent.body.get("decision_model").is_none(),
+        "no note to read"
+    );
+    let noted = place(&engine, &world, &practice_token(), &buy(1, NOTE));
+    assert_eq!(noted.status, StatusCode::OK, "{:?}", noted.body);
+    assert_eq!(
+        warned(&noted),
+        "Decision model is down, so your note wasn't checked."
+    );
+    assert_eq!(book_orders(&engine), 1);
+}
+
+#[test]
+fn a_live_exit_skips_the_model() {
+    let (engine, world, studio) = setup();
+    studio.set(|f| f.standing = None);
+    world.with(|w| {
+        w.positions = vec![flinttrade_engine::live::LivePosition {
+            symbol: "RELIANCE".to_owned(),
+            exchange: "NSE".to_owned(),
+            product: "MIS".to_owned(),
+            quantity: "5".to_owned(),
+        }];
+    });
+    let mut exit = buy(5, NOTE);
+    exit["action"] = json!("SELL");
+    let sold = place_ai(&engine, &world, &live_token(), &exit);
+    assert_eq!(sold.code(), "live_path_locked", "{:?}", sold.body);
+    // One share more than is held is an entry.
+    exit["quantity"] = json!(6);
+    let more = place_ai(&engine, &world, &live_token(), &exit);
+    assert_eq!(more.code(), "decision_model_denied", "{:?}", more.body);
 }
 
 /// A model that latches the kill switch from another thread while it is

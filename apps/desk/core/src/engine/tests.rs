@@ -1453,7 +1453,8 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
         client.place_practice_order(&session, &ticket),
         Ok(Answer::Placed {
             order_id: "SB-7".to_owned(),
-            resting: true
+            resting: true,
+            warning: String::new(),
         })
     );
     assert_eq!(

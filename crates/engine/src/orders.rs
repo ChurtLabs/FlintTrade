@@ -16,8 +16,8 @@ use serde_json::Value;
 use crate::http::{Request, Response};
 use crate::kill::check_journal;
 use crate::live::{
-    Check, OrderBody, Sizing, decision_refusal, live_path_locked, live_target, quantity_of,
-    quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable,
+    Check, OrderBody, Sizing, decision_check, live_path_locked, live_target, quantity_of,
+    quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warning,
 };
 use crate::mode_switch::trader;
 use crate::session::{Mode, Session, live_session, order_mode, session};
@@ -166,26 +166,27 @@ pub fn practice_place(
     {
         return refused;
     }
+    let mut warning = None;
     let admitted = !state.practice.book.is_exit(&request);
     if admitted {
         let proposal = order.proposal(Mode::Practice, trader);
-        if let Some(refused) =
-            state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
-        {
-            return refused;
+        match state.unlocked(|| decision_check(services.decision.as_ref(), &proposal)) {
+            Ok(warned) => warning = warned,
+            Err(refused) => return refused,
         }
     }
     // The book and the time may have moved while the model was asked.
     let now = services.clock.now();
     let exit = state.practice.book.is_exit(&request);
-    state.practice.place(
+    let answer = state.practice.place(
         &order,
         exit,
         admitted,
         services.market.as_ref(),
         services.feed.as_ref(),
         now,
-    )
+    );
+    with_warning(answer, warning)
 }
 
 /// What `order`'s quantity is checked against now.
@@ -300,15 +301,22 @@ pub fn live_place(
         Ok(order) => order,
         Err(refused) => return refused,
     };
-    if let Some(refused) = admit_live(state, services, &selector, &order, Check::Entry, trader) {
-        return refused;
+    match admit_live(state, services, &selector, &order, Check::Entry, trader) {
+        Ok(warning) => with_warning(live_path_locked(), warning),
+        Err(refused) => refused,
     }
-    live_path_locked()
 }
 
-/// The admission one Live leg runs. `None` when it passed every check. The
-/// state is let go while the model is asked, and the account is read again
-/// after, so the layers check it as it is then.
+/// The admission one Live leg runs: `Ok` when it passed every check, with
+/// the decision model's warning, if any. An order the account proves only
+/// reduces a position skips the model, and so does a bracket's exit leg
+/// ([`Check::Layers`]): the note is about its entry. The state is let go while the model is
+/// asked, and the account is read again after, so the layers check it as it
+/// is then.
+///
+/// # Errors
+///
+/// The first refusal.
 pub fn admit_live(
     state: &mut Held<'_>,
     services: &Services,
@@ -316,37 +324,42 @@ pub fn admit_live(
     order: &OrderBody,
     check: Check,
     trader: Trader,
-) -> Option<Response> {
+) -> Result<Option<String>, Response> {
     let now = services.clock.now();
     let broker = selector.split(':').next().unwrap_or_default();
     if let Some(refused) = rule_refusal(order, broker, now.date(), minutes_of(now)) {
-        return Some(refused);
+        return Err(refused);
     }
     let sizing = sizing(state, services, order, trader, true);
     if let Some(refused) = quantity_refusal(order, sizing, || {
         reduces_live(services, selector, order, None)
     }) {
-        return Some(refused);
+        return Err(refused);
     }
     if services.live.safety_inputs(selector, order).is_none() {
-        return Some(state_unavailable());
+        return Err(state_unavailable());
     }
-    let proposal = order.proposal(Mode::Live, trader);
-    if let Some(refused) =
-        state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
-    {
-        return Some(refused);
-    }
-    let Some(inputs) = services.live.safety_inputs(selector, order) else {
-        return Some(state_unavailable());
+    let exit = reduces_live(services, selector, order, None);
+    let warning = if exit || check == Check::Layers {
+        None
+    } else {
+        let proposal = order.proposal(Mode::Live, trader);
+        state.unlocked(|| decision_check(services.decision.as_ref(), &proposal))?
     };
+    let Some(inputs) = services.live.safety_inputs(selector, order) else {
+        return Err(state_unavailable());
+    };
+    // The position may have closed since: this is no longer an exit.
+    if exit && !reduces_live(services, selector, order, None) {
+        return Err(state_unavailable());
+    }
     let now = services.clock.now();
     let live = services.live.as_ref();
     let state: &mut State = state;
     if let Some(refused) = journal_block(state, services, selector) {
-        return Some(refused);
+        return Err(refused);
     }
-    safety_refusal(
+    let refused = safety_refusal(
         &state.safety,
         &state.kill.switch,
         &mut state.live_guards,
@@ -356,7 +369,8 @@ pub fn admit_live(
         now,
         check,
         &|effect| live.store_daily_effect(selector, effect),
-    )
+    );
+    refused.map_or(Ok(warning), Err)
 }
 
 /// `POST /api/v1/orders/<broker>/place|modify|cancel`: Live only.

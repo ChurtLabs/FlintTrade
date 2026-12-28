@@ -210,6 +210,7 @@ mod tests {
             4,
             Outcome::Filled {
                 order_id: "SB-1".to_owned(),
+                warning: String::new(),
             },
         );
         a

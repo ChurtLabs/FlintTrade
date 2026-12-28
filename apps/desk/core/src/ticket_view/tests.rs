@@ -465,6 +465,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
         id,
         Outcome::Filled {
             order_id: "SB-1".to_owned(),
+            warning: String::new(),
         },
     );
     let filled = outcome_line(account.journal().last().expect("line"));
@@ -476,6 +477,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
         (
             Outcome::Resting {
                 order_id: "SB-2".to_owned(),
+                warning: String::new(),
             },
             "Resting",
         ),

@@ -41,7 +41,8 @@ fn every_submit_route_goes_through_admission_and_live_stays_locked() {
     }
     engine.with_state(|state| state.kill.switch.clear());
 
-    // The decision model is asked before the layers; a denial stops there.
+    // The decision model is asked before the layers; on an AI order a denial
+    // stops there.
     world.with(|w| {
         w.decision = Some(Verdict {
             allow: false,
@@ -51,7 +52,7 @@ fn every_submit_route_goes_through_admission_and_live_stays_locked() {
         });
     });
     for (path, body) in &submits[..3] {
-        let answer = engine.handle(&post(path, Some(&live), body));
+        let answer = engine.handle(&in_process(post(path, Some(&live), body)));
         assert_eq!(answer.code(), "decision_model_denied", "{path}");
     }
     world.with(|w| w.decision = None);
@@ -133,6 +134,17 @@ fn a_live_order_the_layers_refuse_is_403_with_its_layer() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn the_decision_model_reads_a_brackets_note_for_its_entry_only() {
+    let (engine, world) = engine();
+    let mut body = bracket_body(&json!({"stoploss": "2450"}));
+    body["entry"]["note"] = json!("buying the breakout");
+    let answer = engine.handle(&post(BRACKET, Some(&live_token()), &body));
+    assert_eq!(answer.code(), "live_path_locked", "{:?}", answer.body);
+    let sides: Vec<_> = world.with(|w| w.proposals.iter().map(|p| p.side).collect());
+    assert_eq!(sides.len(), 1, "the exit leg is not asked about");
+}
+
+#[test]
 fn a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest() {
     let (engine, world) = engine();
     let live = live_token();
@@ -201,18 +213,18 @@ fn a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest() {
     let missing = place(Some(&live), &json!({"stoploss": "2450"}));
     assert_eq!(missing.message(), "'entry' object is required");
 
-    // One leg: both legs are admitted (two proposals), then the lock.
-    let one = place(Some(&live), &bracket_body(&json!({"stoploss": "2450"})));
+    // One leg: both legs are admitted, the model asked about the entry only,
+    // then the lock.
+    let one = engine.handle(&in_process(post(
+        BRACKET,
+        Some(&live),
+        &bracket_body(&json!({"stoploss": "2450"})),
+    )));
     assert_eq!(one.code(), "live_path_locked");
     assert_eq!(one.body["legs"], json!(["entry", "stop_loss"]));
     let proposals = world.with(|w| w.proposals.clone());
-    assert_eq!(proposals.len(), 2);
-    assert_eq!(
-        proposals[1].side.code(),
-        "SELL",
-        "the exit leg is the other side"
-    );
-    assert_eq!(proposals[1].order_type.code(), "SL");
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].side.code(), "BUY");
 }
 
 // ---------------------------------------------------------------------------

@@ -41,7 +41,7 @@
 //!   every [`SQUARE_OFF_EVERY`];
 //! - the decision model: [`NoteModel`] on the Unsloth Studio the desk
 //!   connected ([`studio`]). Until the desk hands one over, and whenever it
-//!   is not ready, a new entry is refused ("Decision model is down") while
+//!   is not ready, a new AI entry is refused ("Decision model is down") while
 //!   a Practice exit goes on;
 //! - Live account reads and the screen mode switch keep their refusing
 //!   defaults.
