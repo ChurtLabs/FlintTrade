@@ -78,19 +78,19 @@ Use the repo-direct commands whenever a `flinttrade.churtlabs.workers.dev` comma
 
 ```bash
 # macOS / Linux: install
-curl -fsSL https://raw.githubusercontent.com/ChurtLabs/FlintTrade/main/scripts/install/flinttrade-web-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/churtlabs/FlintTrade/main/scripts/install/flinttrade-web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11: install
 # Run in a normal (non-Administrator) PowerShell window
-irm https://raw.githubusercontent.com/ChurtLabs/FlintTrade/main/scripts/install/flinttrade-web-install.ps1 | iex
+irm https://raw.githubusercontent.com/churtlabs/FlintTrade/main/scripts/install/flinttrade-web-install.ps1 | iex
 ```
 
 Replace `flinttrade-web-install` with `flinttrade-uninstall` to remove FlintTrade the same way. The uninstaller takes `--purge` / `-Purge`. The installer flags are `--ref`, `--yes`, `--no-launch` and `--dry-run`. To read the script before running it, clone the repository and run it from the checkout:
 
 ```bash
-git clone https://github.com/ChurtLabs/FlintTrade.git
+git clone https://github.com/churtlabs/FlintTrade.git
 cd FlintTrade
 bash scripts/install/flinttrade-web-install.sh
 ```
@@ -124,7 +124,7 @@ The desktop uninstall uses the same commands as [Uninstall and purge](#uninstall
 To build and verify the shell locally (these lines run unchanged in bash, zsh and Windows PowerShell):
 
 ```bash
-git clone https://github.com/ChurtLabs/FlintTrade.git
+git clone https://github.com/churtlabs/FlintTrade.git
 cd FlintTrade
 pnpm install --frozen-lockfile
 python scripts/ft.py desktop-test
@@ -140,7 +140,7 @@ Output lands in `packages/apps/desktop/release/electron/`. Local macOS packages 
 For work on FlintTrade itself. This path needs git, Python 3.14+, Node 22.23.4+, `uv`, `pnpm` and Rust 1.101.0 through rustup, because `uv sync` compiles the two Rust extensions (`tick_engine` and `flinttrade_native`).
 
 ```bash
-git clone https://github.com/ChurtLabs/FlintTrade.git
+git clone https://github.com/churtlabs/FlintTrade.git
 cd FlintTrade
 uv sync
 pnpm install

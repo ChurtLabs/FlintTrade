@@ -59,13 +59,13 @@ the script. Fetch the same files straight from GitHub — swap
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/ChurtLabs/FlintTrade/main/scripts/install/flinttrade-web-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/churtlabs/FlintTrade/main/scripts/install/flinttrade-web-install.sh | bash
 ```
 
 ```powershell
 # Windows 10/11
 # Run in a normal (non-Administrator) PowerShell window
-irm https://raw.githubusercontent.com/ChurtLabs/FlintTrade/main/scripts/install/flinttrade-web-install.ps1 | iex
+irm https://raw.githubusercontent.com/churtlabs/FlintTrade/main/scripts/install/flinttrade-web-install.ps1 | iex
 ```
 
 Or run `scripts/install/flinttrade-web-install.sh` /
@@ -83,7 +83,7 @@ To build and verify the Electron shell locally (these lines run unchanged in
 bash, zsh and Windows PowerShell):
 
 ```bash
-git clone https://github.com/ChurtLabs/FlintTrade.git
+git clone https://github.com/churtlabs/FlintTrade.git
 cd FlintTrade
 pnpm install --frozen-lockfile
 python scripts/ft.py desktop-test
@@ -187,7 +187,7 @@ still works, but has no pairing and no Live refusal; use the gateway instead.
 
 ## 6. Start Building
 
-Read [`CONTRIBUTING.md`](../../CONTRIBUTING.md) for the contribution flow, then check the [issue tracker](https://github.com/ChurtLabs/FlintTrade/issues). Issues labelled `good first issue` are a good place to start.
+Read [`CONTRIBUTING.md`](../../CONTRIBUTING.md) for the contribution flow, then check the [issue tracker](https://github.com/churtlabs/FlintTrade/issues). Issues labelled `good first issue` are a good place to start.
 
 ---
 

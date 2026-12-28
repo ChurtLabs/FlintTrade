@@ -27,7 +27,7 @@ def _load() -> tuple[str, int, str, tuple[tuple[str, int], ...]]:
         raise RuntimeError("repository owners are invalid")
     owners: list[tuple[str, int]] = []
     seen_owners: set[str] = set()
-    seen_ids: set[int] = set()
+    names_by_id: dict[int, str] = {}
     for entry in raw_owners:
         if not isinstance(entry, dict):
             raise RuntimeError("repository owner entry is invalid")
@@ -37,10 +37,10 @@ def _load() -> tuple[str, int, str, tuple[tuple[str, int], ...]]:
             raise RuntimeError("repository owner is invalid")
         if not isinstance(owner_id, int) or owner_id <= 0:
             raise RuntimeError("repository owner id is invalid")
-        if owner in seen_owners or owner_id in seen_ids:
+        # An owner that was only respelled keeps its id, so an id may repeat for the same name in another case.
+        if owner in seen_owners or names_by_id.setdefault(owner_id, owner.lower()) != owner.lower():
             raise RuntimeError("repository owners must be unique")
         seen_owners.add(owner)
-        seen_ids.add(owner_id)
         owners.append((owner, owner_id))
     if canonical_owner not in seen_owners:
         raise RuntimeError("canonical repository owner is not an accepted owner")

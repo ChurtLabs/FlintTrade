@@ -46,7 +46,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$RepoOwner = "ChurtLabs"
+$RepoOwner = "churtlabs"
 $RepoName = "FlintTrade"
 $RepoSlug = "$RepoOwner/$RepoName"
 $RepoUrl = "https://github.com/$RepoSlug.git"
@@ -684,7 +684,7 @@ function Assert-TrustedSourceOrigin {
     if (-not (Test-Path -LiteralPath (Join-Path $SrcDir ".git"))) { return }
     $origin = (& git -C $SrcDir remote get-url origin 2>$null).Trim()
     $repoUrlWithoutSuffix = $RepoUrl.Substring(0, $RepoUrl.Length - 4)
-    if ($origin -cne $RepoUrl -and $origin -cne $repoUrlWithoutSuffix) {
+    if ($origin -ne $RepoUrl -and $origin -ne $repoUrlWithoutSuffix) {
         Fail "Refusing to update $SrcDir because origin is not the official HTTPS FlintTrade repository."
     }
 }

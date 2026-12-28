@@ -21,7 +21,7 @@ export FLINTTRADE_PRODUCTION_CONTRACT
 flinttrade_assert_no_dir_override
 INSTALL_DIR="$(flinttrade_production_prefix)"
 flinttrade_assert_safe_install_dir "$INSTALL_DIR"
-REPO_OWNER="ChurtLabs"
+REPO_OWNER="churtlabs"
 REPO_NAME="FlintTrade"
 REPO_URL="${FLINTTRADE_REPO:-https://github.com/${REPO_OWNER}/${REPO_NAME}.git}"
 VENV_DIR="$INSTALL_DIR/.venv"

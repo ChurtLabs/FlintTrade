@@ -59,7 +59,7 @@ Corepack is optional. Node removed it from the bundle in 25.0.0, so on a current
 ### Install
 
 ```bash
-git clone https://github.com/ChurtLabs/FlintTrade.git
+git clone https://github.com/churtlabs/FlintTrade.git
 cd FlintTrade
 uv sync
 pnpm install
@@ -216,7 +216,7 @@ Code keeps upstream spelling: identifiers, CSS classes, Tailwind utilities, thir
 
 ## Where to help
 
-Start with the [`good first issue`](https://github.com/ChurtLabs/FlintTrade/labels/good%20first%20issue) and [`help wanted`](https://github.com/ChurtLabs/FlintTrade/labels/help%20wanted) labels. Comment on an issue before starting work on it.
+Start with the [`good first issue`](https://github.com/churtlabs/FlintTrade/labels/good%20first%20issue) and [`help wanted`](https://github.com/churtlabs/FlintTrade/labels/help%20wanted) labels. Comment on an issue before starting work on it.
 
 - **Rust crates and the desk:** ports of Python services with recorded vectors, broker reads and writes behind the order gate, desk widgets.
 - **Broker adapters:** capability metadata, mocked SDK coverage, error handling, credential-vault tests.

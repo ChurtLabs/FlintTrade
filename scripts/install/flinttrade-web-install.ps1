@@ -31,7 +31,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$RepoOwner = "ChurtLabs"
+$RepoOwner = "churtlabs"
 $RepoName = "FlintTrade"
 $RepoSlug = "$RepoOwner/$RepoName"
 $RepoUrl = "https://github.com/$RepoSlug.git"

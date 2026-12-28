@@ -26,7 +26,7 @@ Affected checking conservatively runs all Python package tests for Python, termi
 
 Cross-surface source contracts retain their consumers: `docs/INVENTORY.md` selects terminal checks, and attribution files select the licence and dependency checks.
 
-The public website lives in [ChurtLabs/FlintTrade-Website](https://github.com/ChurtLabs/FlintTrade-Website) and runs its own typecheck, tests and build there. It builds from this repository's `main` by default, and its daily scheduled run catches a change here that breaks it.
+The public website lives in [churtlabs/FlintTrade-Website](https://github.com/churtlabs/FlintTrade-Website) and runs its own typecheck, tests and build there. It builds from this repository's `main` by default, and its daily scheduled run catches a change here that breaks it.
 
 `check --full` includes the whole pytest tree, Ruff, the Rust tick engine's tests when Cargo is installed, terminal lint/full Vitest/typecheck/build, desktop tests/typecheck and the secrets scan. Required tools failing or missing makes the gate fail. App suites run sequentially to avoid competing for memory. Terminal typechecking runs once through its build command. `make full-check` is the POSIX alias for this same exhaustive gate.
 
@@ -83,7 +83,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 | `release-please.yml` | Conventional-Commit release/version automation on main |
 | `refresh-vuln-snapshot.yml` | Weekly/manual offline vulnerability-snapshot refresh |
 | `status-report.yml` | Weekly/manual repository-health report |
-| `site-deploy.yml` | Rebuilds the website (ChurtLabs/FlintTrade-Website) and puts it online on Cloudflare when docs, READMEs, the design system, the terminal or the install scripts change on main; builds without going online when the `CLOUDFLARE_API_TOKEN` secret is not set |
+| `site-deploy.yml` | Rebuilds the website (churtlabs/FlintTrade-Website) and puts it online on Cloudflare when docs, READMEs, the design system, the terminal or the install scripts change on main; builds without going online when the `CLOUDFLARE_API_TOKEN` secret is not set |
 | `key-freshness.yml` | Scheduled upstream signing-key assurance and relevant pin changes; the offline expired/revoked-key guard also runs in Test |
 | `toolchain-freshness.yml` | Scheduled/manual and relevant toolchain-version checks. The managed Ollama pin is advisory: it warns, and does not fail, once it trails the latest stable release by more than two minor versions. |
 | `broker-sdk-freshness.yml` | Daily/manual broker SDK drift checks |

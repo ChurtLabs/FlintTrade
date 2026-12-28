@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   ACCEPTED_REPOSITORY_IDENTITIES,
+  CANONICAL_REPOSITORY,
   REPO_API_ROOT,
   REPO_NAME,
   repositoryOwnerUrl,
@@ -15,7 +16,7 @@ import {
 import { createGithubShellAttestationVerifier, sigstorePolicyForRelease } from "./shell-attestation";
 
 const previousIdentity = ACCEPTED_REPOSITORY_IDENTITIES.find((entry) => entry.ownerId === 259_833_042)!;
-const currentIdentity = ACCEPTED_REPOSITORY_IDENTITIES.find((entry) => entry.ownerId === 367_113_466)!;
+const currentIdentity = CANONICAL_REPOSITORY;
 const previousUrl = repositoryUrl(previousIdentity);
 
 const TAG = "v0.6.0-beta.14";
@@ -432,11 +433,11 @@ describe("GitHub shell artifact attestation", () => {
   });
 
   it.each([
-    ["churtlabs", String(currentIdentity.ownerId)],
+    ["Churtlabs", String(currentIdentity.ownerId)],
     [`${currentIdentity.owner}-evil`, String(currentIdentity.ownerId)],
     [`x${currentIdentity.owner}`, String(currentIdentity.ownerId)],
-    ["ChurtLab", String(currentIdentity.ownerId)],
-    ["Churt-Labs", String(currentIdentity.ownerId)],
+    ["churtlab", String(currentIdentity.ownerId)],
+    ["churt-labs", String(currentIdentity.ownerId)],
     [`${previousIdentity.owner}2`, String(previousIdentity.ownerId)],
     [currentIdentity.owner, String(previousIdentity.ownerId)],
     [previousIdentity.owner, String(currentIdentity.ownerId)],

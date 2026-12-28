@@ -2,7 +2,7 @@
 
 > Seasonality, signal and statistics helpers and Pine Script conversion. The technical indicators themselves are in the Rust core (flinttrade-native).
 
-**Part of [FlintTrade](https://github.com/ChurtLabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
+**Part of [FlintTrade](https://github.com/churtlabs/FlintTrade):** Open-source self-hosted trading software for manual, automated, algorithmic, and AI-assisted workflows.
 
 **Language:** Python
 

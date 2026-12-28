@@ -62,8 +62,14 @@ def test_every_repository_link_names_the_canonical_owner(rel: str) -> None:
 @pytest.mark.parametrize("rel", DOCS)
 def test_no_previous_owner_is_named(rel: str) -> None:
     previous = [entry["owner"] for entry in _IDENTITY["owners"] if entry["owner"] != OWNER]
-    text = _text(rel).lower()
-    assert [owner for owner in previous if owner.lower() in text] == []
+    text = _text(rel)
+    # A previous spelling of the current owner differs only in case, so that one is matched exactly.
+    named = [
+        owner
+        for owner in previous
+        if (owner in text if owner.lower() == OWNER.lower() else owner.lower() in text.lower())
+    ]
+    assert named == []
 
 
 @pytest.mark.parametrize("rel", DOCS)
