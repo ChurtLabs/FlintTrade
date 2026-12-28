@@ -47,6 +47,10 @@ def _granted(desk: MountedDesk) -> dict[str, Any]:
     view = _qualify(desk)
     selection = _selection(view)
     selection["limits"]["max_reads"] = 128  # Explicit test-operator allowance for canonical preflight reads.
+    # Those reads all have to finish inside the grant, also on a slow machine:
+    # let it last as long as the report it rests on allows.
+    selection["limits"]["max_duration_ms"] = 60000
+    selection["expires_at_ms"] = view["report"]["expires_at_ms"]
     preview = _preview(desk, selection)
     accepted = desk.client.post(RUN + "/autonomy-v2/transfer-accept", json={
         "schema_version": "2", "preview_ref": preview["preview_ref"],

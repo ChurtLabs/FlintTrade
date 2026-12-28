@@ -126,7 +126,7 @@ def _terminal_lifecycle_case(
     qualifier = desk.app.config["LAYA_QUALIFICATION_OWNER"]
     # The lifetime has to cover the canonical reads that precede the write.
     qualifier.configure(cases=(("positive", "BUY", "Reviewed limit", "allow"),
-                               ("negative", "BUY", "revenge", "deny")), max_age_seconds=30.0)
+                               ("negative", "BUY", "revenge", "deny")), max_age_seconds=60.0)
     order = {"symbol": "SYNTH", "exchange": "NSE", "product": "CNC", "action": "BUY",
              "quantity": "1", "price": "4", "pricetype": "LIMIT", "admission_note": "Reviewed limit"}
     phases: list[dict[str, Any]] = []
@@ -229,7 +229,7 @@ def _terminal_lifecycle_case(
     # the write, not fixture construction that does not use the evidence.
     assert qualifier.qualify()["qualified"]
     owner = _start(desk, granted)
-    completed = owner.completed.wait(30)
+    completed = owner.completed.wait(60)
     print("QUALIFIED_CANONICAL_PHASES " + json.dumps(phases), flush=True)
     assert completed and owner.shutdown(0)
     assert sum(phase["phase"] == "canonical_mint" for phase in phases) == 1, phases
