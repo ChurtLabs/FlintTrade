@@ -87,7 +87,10 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   where it can be; the calendar is core's session rules with each
   exchange's holidays, and an unloaded year or an unanswered venue reads as
   closed (`engine::market`); a resting Practice order's ticks come from
-  the host's own price feed, no older than 120 seconds; the Practice book
+  the host's own price feed, no older than 120 seconds (30 for a market
+  order, which fills 0.1% worse than the price); a Practice sale past what is
+  held opens a short on the margin Upstox's calculator gives, and is refused
+  when that cannot be read; the Practice book
   is the account Flask keeps on disk, changed under one lock by whichever
   engine is working on it, and an order is refused when it cannot be read
   or saved; the kill switch
@@ -112,7 +115,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 |---|---|---|---|---|
 | 1 | Two modes, Practice and Live; a retired `explore` claim never places. | `core::safety::gate::Mode` holds only Practice and Live, so an explore request cannot reach the gate. | `mint_vectors` (`safety_gate_vectors.rs`; the explore mint is checked as unrepresentable) | deliberate difference (`gate-two-modes`) |
 | 2 | The desk sends a Practice order only on an engine reading from the last 30 seconds: Practice, Live locked, a broker connected. With no mode or in Live it sends nothing. | `desk-core::order_gate::order_gate` | `practice_orders_are_refused_unless_the_engine_confirms_practice`, `with_no_mode_or_in_live_nothing_is_sent` (`desk/src/order_gate.rs`) | matches |
-| 3 | Practice closes open MIS positions at the square-off time (MCX at the commodity time); NRML and CNC are not touched. | `core::practice::PracticeConfig::square_off_due`, `PracticeBook::intraday_due`, `PracticeBook::square_off_all` | `square_off_is_due_from_its_minute` (`core/src/practice/config.rs`), `practice_squares_off_only_open_mis_positions_once_their_time_has_come` | matches |
+| 3 | Practice closes open MIS positions at the square-off time (shares, futures and options, and MCX each at their own); NRML and CNC are not touched. | `core::practice::PracticeConfig::square_off_due`, `PracticeBook::intraday_due`, `PracticeBook::square_off_all` | `square_off_is_due_from_its_minute` (`core/src/practice/config.rs`), `practice_squares_off_only_open_mis_positions_once_their_time_has_come` | matches |
 | 4 | A square-off price must be a tick no older than 120 seconds; a position with no fresh price stays open and is tried again. | `core::practice::PracticeBook::square_off_intraday`, `SQUARE_OFF_MARK_MAX_AGE_SECONDS` (added): on a due trading exchange it cancels the resting MIS orders and closes each MIS position at a tick no older than 120 seconds; the others are listed under `needs_price` and stay open. | `practice_square_off_needs_a_tick_no_older_than_120_seconds` | matches |
 | 5 | Live stays locked: the desk has no Live control, and only Upstox may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. Nothing calls the router yet. | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`) | deliberate difference (`broker-write-locks`) |
 | 6 | The mode changes only from a screen: `POST /v1/auth/mode` and `/v1/auth/live` refuse the API key and automation with 403 `mode_switch_screen_only`. | `engine::mode_switch::handle`, `screen_switch_refusal` (added): the API key and in-process automation (`InProcess`, which no HTTP request can carry) are refused before the body, PIN or session is read; the switch itself is never called. | `the_mode_switch_refuses_the_api_key_and_in_process_automation_before_reading_anything` (`engine/tests/modes.rs`) | matches |

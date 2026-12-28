@@ -63,6 +63,7 @@ const sandboxConfigSchema = z.object({
   option_buy_leverage: z.number().int().positive(),
   option_sell_leverage: z.number().int().positive(),
   squareoff_time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  fno_squareoff_time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   mcx_squareoff_time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
 });
 
@@ -497,11 +498,20 @@ export default function SandboxControls() {
             />
           </label>
           <label className="space-y-1 text-xs text-text-muted">
-            <span>Equity/F&amp;O square-off</span>
+            <span>Shares square-off</span>
             <Input
               {...configForm.register("squareoff_time")}
               type="time"
-              aria-label="Equity and F&O square-off time"
+              aria-label="Shares square-off time"
+              className="font-mono"
+            />
+          </label>
+          <label className="space-y-1 text-xs text-text-muted">
+            <span>F&amp;O square-off</span>
+            <Input
+              {...configForm.register("fno_squareoff_time")}
+              type="time"
+              aria-label="F&O square-off time"
               className="font-mono"
             />
           </label>

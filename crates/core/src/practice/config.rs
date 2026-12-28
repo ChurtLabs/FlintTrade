@@ -21,10 +21,15 @@ const fn clock(hour: u8, minute: u8) -> Time {
     }
 }
 
-/// The intraday (MIS) square-off time the Practice account starts with, IST.
-pub const DEFAULT_SQUARE_OFF: Time = clock(15, 15);
+/// The intraday (MIS) square-off time on shares the Practice account starts
+/// with, IST: Upstox's.
+pub const DEFAULT_SQUARE_OFF: Time = clock(15, 20);
 
-/// The square-off time on MCX the Practice account starts with, IST.
+/// The square-off time on share and index futures and options the Practice
+/// account starts with, IST: Upstox's.
+pub const DEFAULT_FNO_SQUARE_OFF: Time = clock(15, 25);
+
+/// The square-off time on MCX the Practice account starts with, IST: Upstox's.
 pub const DEFAULT_MCX_SQUARE_OFF: Time = clock(23, 25);
 
 /// Which leverage setting a refusal names.
@@ -75,8 +80,11 @@ pub struct PracticeConfig {
     pub option_buy_leverage: u32,
     /// The same for selling an option.
     pub option_sell_leverage: u32,
-    /// When intraday positions are squared off, IST.
+    /// When intraday positions in shares are squared off, IST.
     pub square_off: Time,
+    /// When intraday positions in NSE and BSE futures and options are squared
+    /// off, IST.
+    pub fno_square_off: Time,
     /// When intraday positions on MCX are squared off, IST.
     pub mcx_square_off: Time,
 }
@@ -90,6 +98,7 @@ impl Default for PracticeConfig {
             option_buy_leverage: 1,
             option_sell_leverage: 1,
             square_off: DEFAULT_SQUARE_OFF,
+            fno_square_off: DEFAULT_FNO_SQUARE_OFF,
             mcx_square_off: DEFAULT_MCX_SQUARE_OFF,
         }
     }
@@ -128,14 +137,16 @@ impl PracticeConfig {
         Ok(())
     }
 
-    /// The intraday square-off time on `exchange`: MCX has its own, every
-    /// other exchange the account's default.
+    /// The intraday square-off time on `exchange`: MCX has its own, and so
+    /// do the futures and options exchanges; every other exchange has the
+    /// shares'.
     #[must_use]
     pub fn square_off_time(&self, exchange: &str) -> Time {
-        if exchange.trim().eq_ignore_ascii_case("MCX") {
-            self.mcx_square_off
-        } else {
-            self.square_off
+        match exchange.trim().to_ascii_uppercase().as_str() {
+            "MCX" | "MCX_COMM" => self.mcx_square_off,
+            "NFO" | "BFO" | "CDS" | "BCD" | "NSE_FNO" | "BSE_FNO" | "NSE_CURRENCY"
+            | "BSE_CURRENCY" => self.fno_square_off,
+            _ => self.square_off,
         }
     }
 
@@ -153,11 +164,15 @@ mod tests {
     use time::macros::date;
 
     #[test]
-    fn the_defaults_are_the_engines() {
+    fn the_defaults_are_upstoxs() {
         let config = PracticeConfig::default();
         assert_eq!(config.starting_capital, Decimal::from(1_000_000));
         assert_eq!(MAX_CAPITAL, Decimal::from(1_000_000_000_000_000_i64));
         assert_eq!(config.square_off_time("NSE"), DEFAULT_SQUARE_OFF);
+        assert_eq!(config.square_off_time("nfo"), DEFAULT_FNO_SQUARE_OFF);
+        for exchange in ["BFO", "BCD", "NSE_CURRENCY", "BSE_CURRENCY"] {
+            assert_eq!(config.square_off_time(exchange), DEFAULT_FNO_SQUARE_OFF);
+        }
         assert_eq!(config.square_off_time(" mcx "), DEFAULT_MCX_SQUARE_OFF);
         assert_eq!(config.validate(), Ok(()));
     }
@@ -167,7 +182,8 @@ mod tests {
         let early = clock(14, 50);
         let mcx = clock(23, 0);
         let config = PracticeConfig {
-            square_off: early,
+            square_off: clock(14, 0),
+            fno_square_off: early,
             mcx_square_off: mcx,
             ..PracticeConfig::default()
         };

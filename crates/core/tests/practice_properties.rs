@@ -174,22 +174,6 @@ fn check(book: &PracticeBook) {
             position.net_qty.unsigned_abs()
         );
     }
-    // Resting sells never exceed the long position they sell.
-    for position in &book.positions {
-        let resting: u64 = book
-            .orders
-            .iter()
-            .filter(|o| {
-                o.status == PracticeStatus::Pending
-                    && o.side == Side::Sell
-                    && o.symbol == position.symbol
-                    && o.exchange == position.exchange
-                    && o.product == position.product
-            })
-            .map(|o| o.quantity)
-            .sum();
-        assert!(resting <= position.net_qty.unsigned_abs());
-    }
     // Every completed order has exactly one fill, at its fill price.
     for order in &book.orders {
         let fills: Vec<_> = book
@@ -200,7 +184,9 @@ fn check(book: &PracticeBook) {
         if order.status == PracticeStatus::Complete {
             assert_eq!(fills.len(), 1);
             assert_eq!(Some(fills[0].price), order.fill_price);
-            assert_eq!(order.filled_qty, order.quantity);
+            assert_eq!(order.filled_qty, fills[0].quantity);
+            // Cut to what was still open, or whole.
+            assert!((1..=order.quantity).contains(&order.filled_qty));
         } else {
             assert!(fills.is_empty());
             assert_eq!(order.filled_qty, 0);

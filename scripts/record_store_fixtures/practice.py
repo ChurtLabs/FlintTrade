@@ -45,7 +45,7 @@ NOW = datetime(2026, 12, 24, 10, 0, tzinfo=IST)
 READS = ("config", "capital", "funds", "status", "positions", "orders", "trades", "pnl", "pnl/history")
 TABLES = {
     "capital": "initial, current, used_margin",
-    "sandbox_config": "starting_capital, futures_leverage, squareoff_time, mcx_squareoff_time",
+    "sandbox_config": "starting_capital, futures_leverage, squareoff_time, fno_squareoff_time, mcx_squareoff_time",
     "positions": "symbol, exchange, product, net_qty, avg_price, buy_qty, buy_value, sell_qty, sell_value, "
     "realised_pnl, unrealised_pnl, price_source, updated_at",
     "orders": "symbol, exchange, action, quantity, price, trigger_price, stop_triggered, pricetype, product, "

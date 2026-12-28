@@ -258,11 +258,22 @@ impl Hub {
     /// has not expired and the broker has not refused.
     #[must_use]
     pub fn has_credential(&self) -> bool {
+        self.usable_token().is_some()
+    }
+
+    /// The access token of that credential, for a read-only question to the
+    /// same broker.
+    #[must_use]
+    pub fn usable_token(&self) -> Option<AccessToken> {
         let state = self.lock();
         let now = self.clock.now().unix_millis() / 1000;
-        state.credential.as_ref().is_some_and(|credential| {
-            credential.expires_at > now && state.refused.as_ref() != Some(&credential.token)
-        })
+        state
+            .credential
+            .as_ref()
+            .filter(|credential| {
+                credential.expires_at > now && state.refused.as_ref() != Some(&credential.token)
+            })
+            .map(|credential| credential.token.clone())
     }
 
     /// Holds `instrument` for the engine: subscribed at the last price for

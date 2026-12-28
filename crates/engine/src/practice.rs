@@ -9,10 +9,15 @@
 //!   fill. The engine's route refused every LIMIT and stop order with 503
 //!   because its tick recorder was never set; here the book always has its
 //!   ticks.
-//! - **Market orders** fill only at the engine's own latest tick for the
-//!   contract, no older than [`MARKET_TICK_MAX_AGE_SECONDS`]. A price the
-//!   request carries is never the fill. An option outside its session is
-//!   refused even with a tick.
+//! - **Market orders** fill only from the engine's own latest tick for the
+//!   contract, no older than [`MARKET_TICK_MAX_AGE_SECONDS`], less
+//!   [`MARKET_SLIPPAGE`] against the trader. A price the request carries is
+//!   never the fill. A contract nothing watches is asked for, and its first
+//!   price waited for up to [`FIRST_PRICE_WAIT`]. An option outside its
+//!   session is refused even with a tick.
+//! - **Selling first** holds the broker's own margin for the units
+//!   ([`crate::margins`]); while it cannot be read no short opens. A future
+//!   bought holds it too, or the policy's margin while it cannot be read.
 //! - **The MIS square-off** ([`PracticeDesk::square_off`]) prices every open
 //!   MIS position on a due exchange from its latest tick, whether or not it
 //!   has an exit resting, and leaves open (to try again) only a position
@@ -36,7 +41,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::{
     EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, PracticeBook,
-    PracticeStatus, PriceSource, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS,
+    PracticeOrder, PracticeStatus, PriceSource, Refusal,
 };
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_store::practice::{Mark, OrderIds, PracticeRead, PracticeStore, PracticeStoreError};
@@ -48,7 +53,15 @@ use crate::live::{OrderBody, overtrading_response};
 use crate::{Body, Market, Marks, TickFeed, words};
 
 /// The oldest tick, in seconds, a Practice market order fills at.
-pub const MARKET_TICK_MAX_AGE_SECONDS: i64 = SQUARE_OFF_MARK_MAX_AGE_SECONDS;
+pub const MARKET_TICK_MAX_AGE_SECONDS: i64 = 30;
+
+/// What a market fill gives away against the trader, as the backtests count
+/// it: 0.1% of the price.
+pub const MARKET_SLIPPAGE: Decimal = Decimal::from_parts(1, 0, 0, false, 3);
+
+/// How long a market order waits for the first price of a contract nothing
+/// was watching.
+pub const FIRST_PRICE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The refusal for an option market order outside its session.
 pub const OPTION_PRICE_STALE: &str =
@@ -210,8 +223,12 @@ fn book_refusal(refusal: &Refusal, symbol: &str) -> Response {
         Refusal::InsufficientCapital { .. } | Refusal::ModifiedOrderExceedsCapital => {
             "Not placed. Not enough Practice capital for this order.".to_owned()
         }
-        Refusal::InsufficientPosition { .. } | Refusal::ModifiedQuantityExceedsPosition => {
-            "Not placed. Practice does not open a short; sell only what you hold.".to_owned()
+        Refusal::ModifiedQuantityExceedsPosition => {
+            "Not changed. This would sell more than you hold. Place a new order to sell first."
+                .to_owned()
+        }
+        Refusal::InsufficientPosition { .. } => {
+            "Not placed. This sells more than you hold. Shares can be sold first only as an intraday order.".to_owned()
         }
         _ => "Practice order rejected".to_owned(),
     };
@@ -254,6 +271,26 @@ fn number(id: &str, ids: Option<&OrderIds>) -> u64 {
 }
 
 impl PracticeDesk {
+    /// The order in the book a request names.
+    #[must_use]
+    pub fn named(&self, body: &Body) -> Option<&PracticeOrder> {
+        let ids = self.store.as_ref().and_then(PracticeStore::ids);
+        self.book.order(number(&order_id(body)?, ids))
+    }
+
+    /// Whether a market order in this contract has a price to fill at.
+    #[must_use]
+    pub fn has_market_price(&self, order: &OrderBody, now: IstDateTime) -> bool {
+        self.ticks
+            .fresh(
+                &order.exchange,
+                &order.symbol,
+                now,
+                MARKET_TICK_MAX_AGE_SECONDS,
+            )
+            .is_some()
+    }
+
     /// Reads what the Python engine changed in the saved account.
     ///
     /// # Errors
@@ -395,11 +432,15 @@ impl PracticeDesk {
     /// `exit` is whether the book proves the order an exit, and `admitted`
     /// whether the decision model let it in as an entry. An order let past
     /// the model as an exit is not placed if the position it closed is gone.
+    /// `unit_margin` is the broker's margin for each unit it opens, for a
+    /// contract sold first or a future.
+    #[allow(clippy::too_many_arguments)]
     pub fn place(
         &mut self,
         order: &OrderBody,
         exit: bool,
         admitted: bool,
+        unit_margin: Option<Decimal>,
         market: &dyn Market,
         feed: &dyn TickFeed,
         now: IstDateTime,
@@ -417,6 +458,7 @@ impl PracticeDesk {
             price_source: None,
             exit_only: order.exit_only,
             fill_price: None,
+            unit_margin,
         };
         if order.order_type == flinttrade_core::codes::OrderType::Market {
             if parse_option_symbol(&order.symbol).is_some()
@@ -531,13 +573,7 @@ impl PracticeDesk {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_owned);
-        given.or_else(|| {
-            let id = order_id(body)?;
-            let ids = self.store.as_ref().and_then(PracticeStore::ids);
-            self.book
-                .order(number(&id, ids))
-                .map(|order| order.exchange.clone())
-        })
+        given.or_else(|| self.named(body).map(|order| order.exchange.clone()))
     }
 
     /// Cancels one resting order.

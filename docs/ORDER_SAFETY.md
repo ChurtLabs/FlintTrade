@@ -38,9 +38,9 @@ and at least one broker connected.
 - **Practice** fills simulated orders against live prices from the
   connected broker. No real money moves. At the configured square-off time
   on a trading day, Practice closes open intraday (MIS) positions at their
-  live price and cancels resting MIS orders, as a broker would (#626). MCX
-  uses the commodity square-off time and every other exchange the equity
-  time. The price must be a tick no older than 120 seconds; a position with
+  live price and cancels resting MIS orders, as a broker would (#626).
+  Shares, futures and options, and MCX each have their own time, Upstox's
+  by default. The price must be a tick no older than 120 seconds; a position with
   no fresh price stays open, is logged and is tried again on the next
   check. NRML and CNC positions and orders are not touched.
 - **Live** places real orders. It stays locked until the Rust order path

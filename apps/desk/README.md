@@ -694,8 +694,8 @@ live prices. Nothing reaches a broker.
   Practice entry within 60 seconds of the last one in the same symbol, after
   10 entries in a symbol in one IST day, or for five minutes after three
   losing trades in a row; an exit is never stopped by it. Once the Practice
-  square-off time passes on a trading day (15:15 IST unless changed; 23:25
-  for MCX), it closes open MIS positions at their live price, so the desk's
+  square-off time passes on a trading day (15:20 IST for shares, 15:25 for
+  futures and options and 23:25 for MCX, unless changed), it closes open MIS positions at their live price, so the desk's
   MIS orders are not carried overnight. A position with no fresh price stays
   open and is tried again.
 - **Kill switch and breaker.** The Safety widget's kill switch works in

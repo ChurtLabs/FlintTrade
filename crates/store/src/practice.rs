@@ -494,18 +494,18 @@ fn rows<R, T>(
 }
 
 fn load_config(connection: &Connection) -> Result<PracticeConfig> {
-    let (capital, leverage, square_off, mcx) = connection
+    let (capital, leverage, [square_off, fno, mcx]) = connection
         .query_row(
             "SELECT starting_capital, equity_leverage, futures_leverage, option_buy_leverage,
-                    option_sell_leverage, squareoff_time, mcx_squareoff_time
+                    option_sell_leverage, squareoff_time, fno_squareoff_time,
+                    mcx_squareoff_time
              FROM sandbox_config WHERE id = 'default'",
             [],
             |row| {
                 Ok((
                     row.get::<_, f64>(0)?,
                     [row.get::<_, u32>(1)?, row.get(2)?, row.get(3)?, row.get(4)?],
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
+                    [row.get::<_, String>(5)?, row.get(6)?, row.get(7)?],
                 ))
             },
         )
@@ -518,6 +518,7 @@ fn load_config(connection: &Connection) -> Result<PracticeConfig> {
         option_buy_leverage: leverage[2],
         option_sell_leverage: leverage[3],
         square_off: clock(&square_off)?,
+        fno_square_off: clock(&fno)?,
         mcx_square_off: clock(&mcx)?,
     };
     config.validate().map_err(|_| Unreadable("policy"))?;
@@ -527,14 +528,22 @@ fn load_config(connection: &Connection) -> Result<PracticeConfig> {
 type OrderRow = (
     (String, String, String, String, i64, f64, f64, bool),
     (String, String, String, String, i64),
-    (Option<f64>, Option<f64>, Option<String>, f64, f64),
+    (
+        Option<f64>,
+        Option<f64>,
+        Option<String>,
+        f64,
+        f64,
+        Option<f64>,
+        bool,
+    ),
 );
 
 fn order(row: OrderRow) -> Result<Option<(String, PracticeOrder)>> {
     let (
         (order_id, symbol, exchange, action, quantity, price, trigger, stop_triggered),
         (order_type, product, strategy, status, filled),
-        (fill_price, fill_time, price_source, created, updated),
+        (fill_price, fill_time, price_source, created, updated, unit_margin, exit_only),
     ) = row;
     let what = "order";
     let codes = (
@@ -570,6 +579,10 @@ fn order(row: OrderRow) -> Result<Option<(String, PracticeOrder)>> {
             fill_price: fill_price.map(|price| decimal(price, what)).transpose()?,
             fill_time: fill_time.map(|at| ist(at, what)).transpose()?,
             price_source: source(price_source.as_deref()),
+            unit_margin: unit_margin
+                .map(|margin| decimal(margin, what))
+                .transpose()?,
+            exit_only,
             created_at: ist(created, what)?,
             updated_at: ist(updated, what)?,
         },
@@ -581,7 +594,7 @@ fn load_orders(connection: &Connection) -> Result<(Vec<PracticeOrder>, OrderIds)
         connection,
         "SELECT order_id, symbol, exchange, action, quantity, price, trigger_price,
                 stop_triggered, pricetype, product, strategy, status, filled_qty, avg_fill_px,
-                fill_time, price_source, created_at, updated_at
+                fill_time, price_source, created_at, updated_at, unit_margin, exit_only
          FROM orders ORDER BY created_at, order_id",
         |row| {
             Ok((
@@ -608,6 +621,8 @@ fn load_orders(connection: &Connection) -> Result<(Vec<PracticeOrder>, OrderIds)
                     row.get(15)?,
                     row.get(16)?,
                     row.get(17)?,
+                    row.get(18)?,
+                    row.get(19)?,
                 ),
             ))
         },
@@ -630,7 +645,7 @@ fn load_positions(connection: &Connection) -> Result<(Vec<PracticePosition>, Las
         connection,
         "SELECT p.symbol, p.exchange, p.product, p.net_qty, p.avg_price, p.buy_qty, p.buy_value,
                 p.sell_qty, p.sell_value, p.realised_pnl, p.unrealised_pnl, p.price_source,
-                p.updated_at, m.ltp, m.tick_ts
+                p.updated_at, m.ltp, m.tick_ts, p.unit_margin
          FROM positions p LEFT JOIN mtm m ON m.id = (
              SELECT id FROM mtm WHERE position_id = p.position_id
              ORDER BY tick_ts DESC, id DESC LIMIT 1)
@@ -650,9 +665,10 @@ fn load_positions(connection: &Connection) -> Result<(Vec<PracticePosition>, Las
                 row.get::<_, f64>(12)?,
                 row.get::<_, Option<f64>>(13)?
                     .zip(row.get::<_, Option<f64>>(14)?),
+                row.get::<_, Option<f64>>(15)?,
             ))
         },
-        |([symbol, exchange, product], [net, buys, sells], money, from, updated, mark)| {
+        |([symbol, exchange, product], [net, buys, sells], money, from, updated, mark, short)| {
             let [
                 avg_price,
                 buy_value,
@@ -693,6 +709,7 @@ fn load_positions(connection: &Connection) -> Result<(Vec<PracticePosition>, Las
                 unrealised_pnl,
                 price_source: source(from.as_deref()),
                 last_mark: last_mark.map(|(ltp, _)| ltp),
+                unit_margin: short.map(|margin| decimal(margin, what)).transpose()?,
                 updated_at: ist(updated, what)?,
             })
         },
@@ -876,6 +893,7 @@ impl Open {
         }
         let (mut fresh, ids, marks) = load(&self.connection)?;
         fresh.overtrading = std::mem::take(&mut book.overtrading);
+        fresh.slippage = book.slippage;
         if let Some(saved) = &self.saved {
             for realised in realised_since(saved, &fresh) {
                 fresh.overtrading.record_trade_result(realised, now);
@@ -966,7 +984,7 @@ impl Open {
             db.execute(
                 "UPDATE sandbox_config SET starting_capital = ?, equity_leverage = ?,
                         futures_leverage = ?, option_buy_leverage = ?, option_sell_leverage = ?,
-                        squareoff_time = ?, mcx_squareoff_time = ?,
+                        squareoff_time = ?, fno_squareoff_time = ?, mcx_squareoff_time = ?,
                         updated_at = MAX(updated_at, ?) WHERE id = 'default'",
                 params![
                     real(config.starting_capital),
@@ -975,6 +993,7 @@ impl Open {
                     config.option_buy_leverage,
                     config.option_sell_leverage,
                     clock_text(config.square_off),
+                    clock_text(config.fno_square_off),
                     clock_text(config.mcx_square_off),
                     updated(0.0),
                 ],
@@ -992,8 +1011,8 @@ fn insert_order(db: &Connection, id: &str, order: &PracticeOrder) -> rusqlite::R
     db.prepare_cached(
         "INSERT INTO orders (order_id, symbol, exchange, action, quantity, price, trigger_price,
                 stop_triggered, pricetype, product, strategy, status, filled_qty, avg_fill_px,
-                fill_time, price_source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                fill_time, price_source, created_at, updated_at, unit_margin, exit_only)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?
     .execute(params![
         id,
@@ -1014,6 +1033,8 @@ fn insert_order(db: &Connection, id: &str, order: &PracticeOrder) -> rusqlite::R
         order.price_source.map(PriceSource::code),
         unix(order.created_at),
         unix(order.updated_at),
+        order.unit_margin.map(real),
+        order.exit_only,
     ])
     .map(drop)
 }
@@ -1102,15 +1123,15 @@ fn save_position(db: &Connection, held: &PracticePosition) -> rusqlite::Result<(
     db.prepare_cached(
         "INSERT INTO positions (position_id, symbol, exchange, product, net_qty, avg_price,
                 buy_qty, buy_value, sell_qty, sell_value, realised_pnl, unrealised_pnl,
-                price_source, price_age_s, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                price_source, price_age_s, updated_at, unit_margin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
          ON CONFLICT (symbol, exchange, product) DO UPDATE SET
              net_qty = excluded.net_qty, avg_price = excluded.avg_price,
              buy_qty = excluded.buy_qty, buy_value = excluded.buy_value,
              sell_qty = excluded.sell_qty, sell_value = excluded.sell_value,
              realised_pnl = excluded.realised_pnl, unrealised_pnl = excluded.unrealised_pnl,
              price_source = excluded.price_source, price_age_s = NULL,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, unit_margin = excluded.unit_margin",
     )?
     .execute(params![
         uuid4(),
@@ -1127,6 +1148,7 @@ fn save_position(db: &Connection, held: &PracticePosition) -> rusqlite::Result<(
         real(held.unrealised_pnl),
         held.price_source.map(PriceSource::code),
         unix(held.updated_at),
+        held.unit_margin.map(real),
     ])
     .map(drop)
 }
@@ -1349,7 +1371,7 @@ impl Pnl {
 fn config_view(db: &Connection) -> Result<Value> {
     db.query_row(
         "SELECT starting_capital, equity_leverage, futures_leverage, option_buy_leverage,
-                option_sell_leverage, squareoff_time, mcx_squareoff_time
+                option_sell_leverage, squareoff_time, fno_squareoff_time, mcx_squareoff_time
          FROM sandbox_config WHERE id = 'default'",
         [],
         |row| {
@@ -1360,7 +1382,8 @@ fn config_view(db: &Connection) -> Result<Value> {
                 "option_buy_leverage": row.get::<_, i64>(3)?,
                 "option_sell_leverage": row.get::<_, i64>(4)?,
                 "squareoff_time": row.get::<_, String>(5)?,
-                "mcx_squareoff_time": row.get::<_, String>(6)?,
+                "fno_squareoff_time": row.get::<_, String>(6)?,
+                "mcx_squareoff_time": row.get::<_, String>(7)?,
             }))
         },
     )

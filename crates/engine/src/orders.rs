@@ -6,6 +6,10 @@
 //! then reaches the Practice book; a Live write stops after its admission
 //! with HTTP 403 `live_path_locked` and nothing is sent.
 
+use std::time::{Duration, Instant};
+
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
@@ -20,7 +24,9 @@ use crate::live::{
     Check, OrderBody, Sizing, decision_check, live_path_locked, live_target, quantity_of,
     quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warning,
 };
+use crate::margins::{self, Opening};
 use crate::mode_switch::trader;
+use crate::practice::FIRST_PRICE_WAIT;
 use crate::session::{Mode, Session, live_session, order_mode, session};
 use crate::{Body, Held, Services, State, bracket, gtt};
 
@@ -29,6 +35,9 @@ pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
 
 /// The exit-all route.
 pub const EXIT_ALL_PATH: &str = "/api/v1/positions/exit-all";
+
+/// How often a waiting market order looks for its first price.
+const PRICE_LOOK: Duration = Duration::from_millis(50);
 
 /// The answer to a route this engine does not start yet.
 const NOT_STARTED: &str = "Not placed. This order type isn't started by the Rust engine yet.";
@@ -157,6 +166,7 @@ pub fn practice_place(
         price_source: None,
         exit_only: order.exit_only,
         fill_price: None,
+        unit_margin: None,
     };
     if let Err(refused) = state.practice.sync(now) {
         return refused;
@@ -167,6 +177,31 @@ pub fn practice_place(
     {
         return refused;
     }
+    // Asked for first, so the price is waited for while the rest goes on.
+    let waited = first_price(state, services, &order);
+    let units = state.practice.book.margin_units(&request);
+    let unit_margin = if units == 0 {
+        None
+    } else {
+        let opening = order.instrument.clone().map(|instrument| Opening {
+            instrument,
+            side: order.side,
+            units,
+            product: order.product,
+            price: (order.order_type != OrderType::Market && order.price > Decimal::ZERO)
+                .then_some(order.price),
+        });
+        opening.and_then(|opening| {
+            state.unlocked(|| margins::per_unit(services.margins.as_ref(), &opening))
+        })
+    };
+    if units > 0 && unit_margin.is_none() && order.side == Side::Sell {
+        return Response::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "practice_margin_unavailable",
+            "Not placed. Upstox's margin for selling this first could not be read. Check that Upstox is signed in, then try again.",
+        );
+    }
     let mut warning = None;
     let admitted = !state.practice.book.is_exit(&request);
     if admitted {
@@ -176,6 +211,15 @@ pub fn practice_place(
             Err(refused) => return refused,
         }
     }
+    if let Some(until) = waited {
+        while !state
+            .practice
+            .has_market_price(&order, services.clock.now())
+            && Instant::now() < until
+        {
+            state.unlocked(|| std::thread::sleep(PRICE_LOOK));
+        }
+    }
     // The book and the time may have moved while the model was asked.
     let now = services.clock.now();
     let exit = state.practice.book.is_exit(&request);
@@ -183,11 +227,30 @@ pub fn practice_place(
         &order,
         exit,
         admitted,
+        unit_margin,
         services.market.as_ref(),
         services.feed.as_ref(),
         now,
     );
     with_warning(answer, warning)
+}
+
+/// Asks for the prices of a market order's contract when it has none to fill
+/// at; until when to wait for the first, or `None` for no wait.
+fn first_price(state: &mut Held<'_>, services: &Services, order: &OrderBody) -> Option<Instant> {
+    if order.order_type != OrderType::Market
+        || state.practice.has_market_price(order, services.clock.now())
+    {
+        return None;
+    }
+    // Not while the state is held: the feed may answer with a price at once.
+    state
+        .unlocked(|| {
+            services
+                .feed
+                .subscribe(&order.exchange, &order.symbol, order.instrument.as_deref())
+        })
+        .then(|| Instant::now() + FIRST_PRICE_WAIT)
 }
 
 /// What `order`'s quantity is checked against now.
@@ -240,8 +303,7 @@ fn practice_modify_refusal(
     trader: Trader,
 ) -> Option<Response> {
     let quantity = quantity_of(body.get("quantity").filter(|value| !value.is_null())).ok()?;
-    let id = order_id_text(body)?.parse().ok()?;
-    let held = state.practice.book.order(id)?;
+    let held = state.practice.named(body)?;
     let held_quantity = i64::try_from(held.quantity).ok()?;
     if quantity == held_quantity {
         return None;
@@ -275,6 +337,7 @@ fn practice_modify_refusal(
         price_source: None,
         exit_only: false,
         fill_price: None,
+        unit_margin: None,
     };
     let sizing = sizing(state, services, &order, trader, quantity > held_quantity);
     quantity_refusal(&order, sizing, || state.practice.book.is_exit(&added))

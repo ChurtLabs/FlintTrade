@@ -9,7 +9,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -405,7 +409,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -1749,7 +1757,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -2028,7 +2040,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -2808,7 +2824,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -4312,7 +4332,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -5050,7 +5074,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -6230,7 +6258,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -7546,7 +7578,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -9179,7 +9215,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -10169,7 +10209,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -10962,7 +11006,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -11832,7 +11880,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -12479,7 +12531,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -12940,7 +12996,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -13227,7 +13287,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -14626,7 +14690,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -16902,7 +16970,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -18225,7 +18297,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -19765,7 +19841,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -21960,7 +22040,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -22511,7 +22595,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -23022,6 +23110,7 @@
     "op": "configure",
     "args": {
      "squareoff_time": "14:50",
+     "fno_squareoff_time": "14:55",
      "mcx_squareoff_time": "23:00"
     },
     "python": {
@@ -23345,7 +23434,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -23971,7 +24064,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,
@@ -24032,7 +24129,11 @@
    "option_sell_leverage": 1,
    "squareoff_time": [
     15,
-    15
+    20
+   ],
+   "fno_squareoff_time": [
+    15,
+    25
    ],
    "mcx_squareoff_time": [
     23,

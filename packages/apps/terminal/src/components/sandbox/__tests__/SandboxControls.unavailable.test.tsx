@@ -12,7 +12,8 @@ const policy = {
   futures_leverage: 1,
   option_buy_leverage: 1,
   option_sell_leverage: 1,
-  squareoff_time: "15:15",
+  squareoff_time: "15:20",
+  fno_squareoff_time: "15:25",
   mcx_squareoff_time: "23:25",
 };
 const validStatus = {

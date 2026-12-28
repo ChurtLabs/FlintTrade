@@ -214,7 +214,7 @@ def migrate_legacy_sandbox(
                        (id, starting_capital, equity_leverage, futures_leverage,
                         option_buy_leverage, option_sell_leverage, squareoff_time,
                         mcx_squareoff_time, updated_at)
-                       VALUES ('default', ?, 1, 1, 1, 1, '15:15', '23:25', ?)
+                       VALUES ('default', ?, 1, 1, 1, 1, '15:20', '23:25', ?)
                        ON CONFLICT (id) DO UPDATE SET
                        starting_capital = excluded.starting_capital,
                        updated_at = excluded.updated_at""",

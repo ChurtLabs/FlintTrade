@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS sandbox_config (
     futures_leverage      INTEGER NOT NULL DEFAULT 1,
     option_buy_leverage   INTEGER NOT NULL DEFAULT 1,
     option_sell_leverage  INTEGER NOT NULL DEFAULT 1,
-    squareoff_time        TEXT NOT NULL DEFAULT '15:15',
+    squareoff_time        TEXT NOT NULL DEFAULT '15:20',
+    fno_squareoff_time    TEXT NOT NULL DEFAULT '15:25',
     mcx_squareoff_time    TEXT NOT NULL DEFAULT '23:25',
     updated_at            REAL NOT NULL
 );
@@ -75,6 +76,8 @@ CREATE TABLE IF NOT EXISTS orders (
     fill_time   REAL,
     price_source TEXT,
     price_age_s INTEGER,
+    unit_margin REAL,
+    exit_only   INTEGER NOT NULL DEFAULT 0 CHECK (exit_only IN (0, 1)),
     created_at  REAL NOT NULL,
     updated_at  REAL NOT NULL
 );
@@ -116,6 +119,7 @@ CREATE TABLE IF NOT EXISTS positions (
     unrealised_pnl  REAL NOT NULL DEFAULT 0.0,
     price_source    TEXT,
     price_age_s     INTEGER,
+    unit_margin    REAL,
     updated_at      REAL NOT NULL,
     UNIQUE (symbol, exchange, product)
 );
@@ -165,6 +169,34 @@ def _add_missing_columns(conn, table: str, columns: dict[str, str]) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+def add_practice_columns(conn) -> None:
+    """Add what Practice selling and Upstox's square-off times need to an older account.
+
+    ``unit_margin`` is the broker's margin for each unit of a contract sold
+    first or a future; it is empty for everything else. ``exit_only`` marks an
+    order that may only close what is open. An account from before futures and options had
+    a square-off time of their own held 15:15, FlintTrade's figure, for all of
+    them; one still on it moves to Upstox's times, once.
+    """
+    _add_missing_columns(
+        conn,
+        "orders",
+        {"unit_margin": "REAL", "exit_only": "INTEGER NOT NULL DEFAULT 0 CHECK (exit_only IN (0, 1))"},
+    )
+    _add_missing_columns(conn, "positions", {"unit_margin": "REAL"})
+    config_columns = {row[1] for row in conn.execute("PRAGMA table_info(sandbox_config)").fetchall()}
+    if "fno_squareoff_time" not in config_columns:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("ALTER TABLE sandbox_config ADD COLUMN fno_squareoff_time TEXT NOT NULL DEFAULT '15:25'")
+            conn.execute("UPDATE sandbox_config SET fno_squareoff_time = squareoff_time WHERE squareoff_time != '15:15'")
+            conn.execute("UPDATE sandbox_config SET squareoff_time = '15:20' WHERE squareoff_time = '15:15'")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+
 def ensure_schema(conn) -> None:
     """Idempotently create the §9.2 sandbox schema (tables, indexes, trigger)."""
     conn.executescript(_SCHEMA_DDL)
@@ -202,6 +234,7 @@ def ensure_schema(conn) -> None:
     for column, definition in trade_migrations.items():
         if column not in trade_columns:
             conn.execute(f"ALTER TABLE trades ADD COLUMN {column} {definition}")
+    add_practice_columns(conn)
 
 
 def init_capital(conn, initial_capital: float) -> None:

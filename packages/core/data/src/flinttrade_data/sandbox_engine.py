@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, date, datetime, time as dt_time
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +41,7 @@ from flinttrade_core.symbol_utils import parse_future_symbol, parse_option_symbo
 
 from . import practice_exits as px
 from .sandbox_migration import LegacySandboxConflict, migrate_workspace
-from .state_store import IST, ensure_schema, init_capital
+from .state_store import IST, add_practice_columns, ensure_schema, init_capital
 
 logger = logging.getLogger("flinttrade.data.sandbox_engine")
 
@@ -176,7 +176,8 @@ class SandboxConfig:
     futures_leverage: int = 1
     option_buy_leverage: int = 1
     option_sell_leverage: int = 1
-    squareoff_time: str = "15:15"
+    squareoff_time: str = "15:20"
+    fno_squareoff_time: str = "15:25"
     mcx_squareoff_time: str = "23:25"
 
 
@@ -211,17 +212,15 @@ def _normalise_config(config: SandboxConfig) -> SandboxConfig:
             raise ValueError(f"{name} must be a positive integer")
         leverage[name] = normalised
 
-    squareoff_time = str(config.squareoff_time).strip()
-    mcx_squareoff_time = str(config.mcx_squareoff_time).strip()
-    if not _TIME_PATTERN.fullmatch(squareoff_time):
-        raise ValueError("squareoff_time must use HH:MM (24-hour) format")
-    if not _TIME_PATTERN.fullmatch(mcx_squareoff_time):
-        raise ValueError("mcx_squareoff_time must use HH:MM (24-hour) format")
+    times = {}
+    for name in ("squareoff_time", "fno_squareoff_time", "mcx_squareoff_time"):
+        times[name] = str(getattr(config, name)).strip()
+        if not _TIME_PATTERN.fullmatch(times[name]):
+            raise ValueError(f"{name} must use HH:MM (24-hour) format")
 
     return SandboxConfig(
         starting_capital=starting_capital,
-        squareoff_time=squareoff_time,
-        mcx_squareoff_time=mcx_squareoff_time,
+        **times,
         **leverage,
     )
 
@@ -322,16 +321,40 @@ SQUARE_OFF_STRATEGY = "SQUAREOFF"
 #: Intraday product a broker squares off at the configured square-off time.
 INTRADAY_PRODUCT = "MIS"
 
-#: Exchanges that use the commodity square-off time; every other exchange uses the equity one.
+#: Exchanges that use the commodity square-off time.
 _COMMODITY_SQUARE_OFF_EXCHANGES = frozenset({"MCX", "MCX_COMM"})
+
+#: Exchanges that use the futures and options square-off time; the rest use the one for shares.
+_FNO_SQUARE_OFF_EXCHANGES = frozenset(
+    {"NFO", "BFO", "CDS", "BCD", "NSE_FNO", "BSE_FNO", "NSE_CURRENCY", "BSE_CURRENCY"}
+)
+
+#: How much worse than the live price a market fill is, as the Rust order routes fill them.
+_SHARED_SLIPPAGE = Decimal("0.001")
 
 #: A mark older than this is not a live price for the intraday square-off.
 SQUARE_OFF_MARK_MAX_AGE_S = 120.0
 
 
+def _slipped(price: float, exchange: str, action: str) -> float:
+    """``price`` moved by the slippage against ``action``, onto a tick no better for it."""
+    exact = Decimal(str(price))
+    tick = Decimal("0.01") if exchange in {"NSE", "BSE"} and exact < 250 else Decimal("0.05")
+    if action == "BUY":
+        moved, way = exact * (1 + _SHARED_SLIPPAGE), ROUND_CEILING
+    else:
+        moved, way = exact * (1 - _SHARED_SLIPPAGE), ROUND_FLOOR
+    return float(max((moved / tick).to_integral_value(way) * tick, min(tick, exact)))
+
+
 def _square_off_cutoff(config: SandboxConfig, exchange: str) -> dt_time:
     """The configured square-off time (IST) that applies to ``exchange``."""
-    text = config.mcx_squareoff_time if exchange in _COMMODITY_SQUARE_OFF_EXCHANGES else config.squareoff_time
+    if exchange in _COMMODITY_SQUARE_OFF_EXCHANGES:
+        text = config.mcx_squareoff_time
+    elif exchange in _FNO_SQUARE_OFF_EXCHANGES:
+        text = config.fno_squareoff_time
+    else:
+        text = config.squareoff_time
     return dt_time.fromisoformat(text)
 
 
@@ -356,7 +379,9 @@ class _BookLock:
         self._inner = threading.RLock()
         self._depth = 0
         self._file: OwnerSafeFileLock | None = None
+        self.shared = False
         if db_path != ":memory:" and os.environ.get("FLINTTRADE_PRACTICE_SHARED") == "true":
+            self.shared = True
             self._file = OwnerSafeFileLock(
                 f"{db_path}.lock", timeout=self._WAIT_S, mode=0o600, thread_local=False
             )
@@ -428,6 +453,7 @@ class SandboxEngine:
         if strict_existing:
             try:
                 self.verify_existing_book()
+                add_practice_columns(self._conn)
                 self.config = self._load_config()
                 self._initial_capital = self.config.starting_capital
             except BaseException:
@@ -489,8 +515,8 @@ class SandboxEngine:
             """INSERT OR IGNORE INTO sandbox_config
                (id, starting_capital, equity_leverage, futures_leverage,
                 option_buy_leverage, option_sell_leverage, squareoff_time,
-                mcx_squareoff_time, updated_at)
-               VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                fno_squareoff_time, mcx_squareoff_time, updated_at)
+               VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 seed_config.starting_capital,
                 seed_config.equity_leverage,
@@ -498,6 +524,7 @@ class SandboxEngine:
                 seed_config.option_buy_leverage,
                 seed_config.option_sell_leverage,
                 seed_config.squareoff_time,
+                seed_config.fno_squareoff_time,
                 seed_config.mcx_squareoff_time,
                 now,
             ),
@@ -511,7 +538,7 @@ class SandboxEngine:
         row = self._conn.execute(
             """SELECT starting_capital, equity_leverage, futures_leverage,
                       option_buy_leverage, option_sell_leverage, squareoff_time,
-                      mcx_squareoff_time
+                      fno_squareoff_time, mcx_squareoff_time
                FROM sandbox_config WHERE id = 'default'"""
         ).fetchone()
         if row is None:  # pragma: no cover - inserted immediately above
@@ -543,7 +570,8 @@ class SandboxEngine:
                     """UPDATE sandbox_config
                        SET starting_capital = ?, equity_leverage = ?, futures_leverage = ?,
                            option_buy_leverage = ?, option_sell_leverage = ?,
-                           squareoff_time = ?, mcx_squareoff_time = ?, updated_at = ?
+                           squareoff_time = ?, fno_squareoff_time = ?, mcx_squareoff_time = ?,
+                           updated_at = ?
                        WHERE id = 'default'""",
                     (
                         updated.starting_capital,
@@ -552,6 +580,7 @@ class SandboxEngine:
                         updated.option_buy_leverage,
                         updated.option_sell_leverage,
                         updated.squareoff_time,
+                        updated.fno_squareoff_time,
                         updated.mcx_squareoff_time,
                         now,
                     ),
@@ -679,9 +708,10 @@ class SandboxEngine:
             cap = self.get_capital()
             new_current = cap["current"] + amount
 
-            if new_current < 0:
+            # Losses past the capital can leave it below zero; adding is always allowed.
+            if amount < 0 and new_current < 0:
                 raise ValueError(f"Cannot remove {abs(amount):.2f}. Current capital is only {cap['current']:.2f}")
-            if new_current < cap["used_margin"]:
+            if amount < 0 and new_current < cap["used_margin"]:
                 raise ValueError(f"Cannot reduce Practice capital below committed margin of {cap['used_margin']:.2f}")
 
             now = time.time()
@@ -834,8 +864,10 @@ class SandboxEngine:
                     }
                 quantity = capped
             if action == "BUY":
+                # The units that cover a short free margin; they need none.
+                opening = 0 if exit_only else self._opened_by_buy(symbol, exchange, product, quantity)
                 required_margin = self._estimate_margin(
-                    quantity=quantity,
+                    quantity=opening,
                     price=margin_price,
                     symbol=symbol,
                     exchange=exchange,
@@ -843,7 +875,7 @@ class SandboxEngine:
                     product=product,
                 )
                 cap = self.get_capital()
-                if required_margin > cap["available"]:
+                if required_margin > 0 and required_margin > cap["available"]:
                     return {
                         "order_id": "",
                         "status": "REJECTED",
@@ -855,8 +887,8 @@ class SandboxEngine:
             if action == "SELL":
                 pos = self._get_position(symbol, exchange, product)
                 held = max(int(pos["net_qty"]), 0) if pos else 0
-                pending = self._pending_sell_quantity(symbol, exchange, product)
-                if quantity > held - pending:
+                pending = self._pending_quantity(symbol, exchange, product, "SELL")
+                if not exit_only and quantity > held - pending:
                     detail = f", with {pending} already pending" if pending else ""
                     return {
                         "order_id": "",
@@ -886,9 +918,9 @@ class SandboxEngine:
                     """INSERT INTO orders
                        (order_id, symbol, exchange, action, quantity, price,
                         trigger_price, pricetype, product, strategy, status,
-                        filled_qty, avg_fill_px, fill_time, price_source,
+                        filled_qty, avg_fill_px, fill_time, price_source, exit_only,
                         created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         order_id,
                         symbol,
@@ -905,6 +937,7 @@ class SandboxEngine:
                         fill_price,
                         fill_time,
                         stored_source,
+                        int(exit_only),
                         now,
                         now,
                     ),
@@ -956,7 +989,8 @@ class SandboxEngine:
         with self._lock:
             pending = self._conn.execute(
                 """SELECT order_id, symbol, exchange, action, quantity, price,
-                          trigger_price, stop_triggered, pricetype, product, strategy
+                          trigger_price, stop_triggered, pricetype, product, strategy,
+                          unit_margin, exit_only
                    FROM orders
                    WHERE status = 'PENDING' AND strategy != ?
                    ORDER BY created_at, order_id""",
@@ -976,6 +1010,8 @@ class SandboxEngine:
                     order_type,
                     product,
                     strategy,
+                    unit_margin,
+                    exit_only,
                 ) = row
                 raw_ltp = latest_ticks.get(f"{exchange}:{symbol}", latest_ticks.get(symbol))
                 try:
@@ -1009,9 +1045,9 @@ class SandboxEngine:
                         fill_price = float(limit_price)
                 elif order_type == "SL-M":
                     if action == "BUY" and ltp >= trigger_price:
-                        fill_price = ltp
+                        fill_price = self._market_fill(ltp, str(exchange), "BUY")
                     elif action == "SELL" and ltp <= trigger_price:
-                        fill_price = ltp
+                        fill_price = self._market_fill(ltp, str(exchange), "SELL")
                 if fill_price is None:
                     continue
 
@@ -1019,10 +1055,29 @@ class SandboxEngine:
                 self._conn.execute("BEGIN IMMEDIATE")
                 try:
                     rejection_message = ""
-                    if action == "BUY":
+                    position = self._get_position(str(symbol), str(exchange), str(product))
+                    net = int(position["net_qty"]) if position else 0
+                    closable = max(net, 0) if action == "SELL" else max(-net, 0)
+                    if exit_only:
+                        # It may only close what is still open.
+                        quantity = min(int(quantity), closable)
+                    if quantity == 0:
+                        self._conn.execute(
+                            """UPDATE orders SET status = 'CANCELLED', updated_at = ?
+                               WHERE order_id = ? AND status = 'PENDING'""",
+                            (now, order_id),
+                        )
+                        self._update_used_margin(now)
+                        self._conn.execute("COMMIT")
+                        continue
+                    opening = max(int(quantity) - closable, 0)
+                    if opening and action == "SELL" and unit_margin is None:
+                        rejection_message = "Fill exceeds the covered Practice position"
+                    elif opening:
                         committed_margin = self._calculate_used_margin(exclude_order_id=str(order_id))
-                        proposed_margin = self._estimate_margin(
-                            quantity=int(quantity),
+                        proposed_margin = self._opening_margin(
+                            unit_margin,
+                            quantity=opening,
                             price=fill_price,
                             symbol=str(symbol),
                             exchange=str(exchange),
@@ -1031,13 +1086,11 @@ class SandboxEngine:
                         )
                         if committed_margin + proposed_margin > self.get_capital()["current"]:
                             rejection_message = "Fill exceeds available Practice capital"
-                    else:
-                        position = self._get_position(str(symbol), str(exchange), str(product))
-                        held = max(int(position["net_qty"]), 0) if position else 0
-                        if int(quantity) > held:
-                            rejection_message = "Fill exceeds the covered Practice position"
 
-                    if rejection_message:
+                    if rejection_message and closable:
+                        # What may not open the units past the position still closes it.
+                        quantity = closable
+                    elif rejection_message:
                         self._conn.execute(
                             """UPDATE orders
                                SET status = 'REJECTED', updated_at = ?
@@ -1054,10 +1107,10 @@ class SandboxEngine:
                         continue
                     changed = self._conn.execute(
                         """UPDATE orders
-                           SET status = 'COMPLETE', filled_qty = quantity,
+                           SET status = 'COMPLETE', filled_qty = ?,
                                avg_fill_px = ?, fill_time = ?, updated_at = ?
                            WHERE order_id = ? AND status = 'PENDING'""",
-                        (fill_price, now, now, order_id),
+                        (int(quantity), fill_price, now, now, order_id),
                     ).rowcount
                     if changed != 1:
                         self._conn.execute("ROLLBACK")
@@ -1073,6 +1126,7 @@ class SandboxEngine:
                         strategy=str(strategy),
                         traded_at=now,
                         price_source="ltp",
+                        unit_margin=unit_margin,
                     )
                     self._update_used_margin(now)
                     self._conn.execute("COMMIT")
@@ -1132,7 +1186,7 @@ class SandboxEngine:
         with self._lock:
             row = self._conn.execute(
                 """SELECT symbol, exchange, action, quantity, price, trigger_price,
-                          pricetype, product
+                          pricetype, product, unit_margin, exit_only
                    FROM orders WHERE order_id = ? AND status = 'PENDING'""",
                 (str(order_id),),
             ).fetchone()
@@ -1142,7 +1196,7 @@ class SandboxEngine:
                     "status": "REJECTED",
                     "message": "Only a pending Practice order can be modified",
                 }
-            symbol, exchange, action, old_qty, old_price, old_trigger, old_type, product = row
+            symbol, exchange, action, old_qty, old_price, old_trigger, old_type, product, unit_margin, exits = row
             raw_qty = old_qty if quantity is None else quantity
             try:
                 new_qty = int(raw_qty)
@@ -1166,7 +1220,7 @@ class SandboxEngine:
                 order_type=new_type,
                 price=new_price,
                 trigger_price=new_trigger,
-                exit_only=(net if str(action) == "SELL" else -net) >= new_qty,
+                exit_only=bool(exits) or (net if str(action) == "SELL" else -net) >= new_qty,
             )
             if rule_refusal is not None:
                 return rule_refusal
@@ -1177,11 +1231,19 @@ class SandboxEngine:
             if new_type in {"SL", "SL-M"} and new_trigger <= 0:
                 return {"order_id": "", "status": "REJECTED", "message": "Trigger price must be positive"}
 
-            if action == "SELL":
+            if exits:
+                # A smaller position than when it was placed is no refusal: it is cut to that as it fills.
+                if new_qty > old_qty and new_qty > (net if action == "SELL" else -net):
+                    return {
+                        "order_id": "",
+                        "status": "REJECTED",
+                        "message": "Modified quantity exceeds the uncovered position",
+                    }
+            elif action == "SELL":
                 pos = self._get_position(str(symbol), str(exchange), str(product))
                 held = max(int(pos["net_qty"]), 0) if pos else 0
-                other_pending = self._pending_sell_quantity(
-                    str(symbol), str(exchange), str(product), exclude_order_id=str(order_id)
+                other_pending = self._pending_quantity(
+                    str(symbol), str(exchange), str(product), "SELL", exclude_order_id=str(order_id)
                 )
                 if new_qty > held - other_pending:
                     return {
@@ -1191,8 +1253,12 @@ class SandboxEngine:
                     }
             else:
                 margin_price = new_price if new_price > 0 else new_trigger
-                proposed_margin = self._estimate_margin(
-                    quantity=new_qty,
+                opening = self._opened_by_buy(
+                    str(symbol), str(exchange), str(product), new_qty, exclude_order_id=str(order_id)
+                )
+                proposed_margin = self._opening_margin(
+                    unit_margin,
+                    quantity=opening,
                     price=margin_price,
                     symbol=str(symbol),
                     exchange=str(exchange),
@@ -1201,7 +1267,7 @@ class SandboxEngine:
                 )
                 committed_margin = self._calculate_used_margin(exclude_order_id=str(order_id))
                 current_capital = self.get_capital()["current"]
-                if committed_margin + proposed_margin > current_capital:
+                if opening and committed_margin + proposed_margin > current_capital:
                     return {
                         "order_id": "",
                         "status": "REJECTED",
@@ -1638,6 +1704,7 @@ class SandboxEngine:
                     )
                 for symbol, exchange, product, net_qty, price in closing:
                     action = "SELL" if net_qty > 0 else "BUY"
+                    price = self._market_fill(price, exchange, action)
                     quantity = abs(net_qty)
                     order_id = str(uuid.uuid4())
                     self._conn.execute(
@@ -2111,6 +2178,7 @@ class SandboxEngine:
                     (now, symbol, exchange, product),
                 )
                 action = "SELL" if net > 0 else "BUY"
+                mark = self._market_fill(mark, exchange, action)
                 quantity = abs(net)
                 order_id = str(uuid.uuid4())
                 self._conn.execute(
@@ -2354,9 +2422,17 @@ class SandboxEngine:
         now = time.time()
         initial = float(capital_data.get("initial", self._initial_capital))
         current = float(capital_data.get("current", initial))
-        if not all(math.isfinite(value) for value in (initial, current)) or initial <= 0 or current < 0:
+        if not all(math.isfinite(value) for value in (initial, current)) or initial <= 0:
             raise ValueError("Imported capital values are invalid")
-        imported_config = _normalise_config(SandboxConfig(**(config_data or {"starting_capital": initial})))
+        config_data = dict(config_data or {"starting_capital": initial})
+        # A backup from before futures and options had a time of their own. 15:15 was
+        # FlintTrade's figure for all of them, so it becomes Upstox's times.
+        if "squareoff_time" in config_data and "fno_squareoff_time" not in config_data:
+            if config_data["squareoff_time"] == "15:15":
+                del config_data["squareoff_time"]
+            else:
+                config_data["fno_squareoff_time"] = config_data["squareoff_time"]
+        imported_config = _normalise_config(SandboxConfig(**config_data))
 
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -2369,8 +2445,8 @@ class SandboxEngine:
                     """INSERT INTO sandbox_config
                        (id, starting_capital, equity_leverage, futures_leverage,
                         option_buy_leverage, option_sell_leverage, squareoff_time,
-                        mcx_squareoff_time, updated_at)
-                       VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        fno_squareoff_time, mcx_squareoff_time, updated_at)
+                       VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         imported_config.starting_capital,
                         imported_config.equity_leverage,
@@ -2378,6 +2454,7 @@ class SandboxEngine:
                         imported_config.option_buy_leverage,
                         imported_config.option_sell_leverage,
                         imported_config.squareoff_time,
+                        imported_config.fno_squareoff_time,
                         imported_config.mcx_squareoff_time,
                         now,
                     ),
@@ -2394,8 +2471,8 @@ class SandboxEngine:
                         """INSERT INTO positions
                            (position_id, symbol, exchange, product, net_qty, avg_price,
                             buy_qty, buy_value, sell_qty, sell_value,
-                            realised_pnl, unrealised_pnl, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            realised_pnl, unrealised_pnl, unit_margin, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (
                             str(pos.get("position_id") or uuid.uuid4()),
                             str(pos.get("symbol", "")).strip().upper(),
@@ -2409,6 +2486,7 @@ class SandboxEngine:
                             float(pos.get("sell_value", 0.0)),
                             float(pos.get("realised_pnl", pos.get("realized_pnl", 0.0))),
                             float(pos.get("unrealised_pnl", pos.get("unrealized_pnl", 0.0))),
+                            _positive_or_none(pos.get("unit_margin")) if int(pos.get("net_qty", 0)) else None,
                             _coerce_timestamp(pos.get("updated_at"), now),
                         ),
                     )
@@ -2637,7 +2715,7 @@ class SandboxEngine:
         rows = self._conn.execute(
             """SELECT symbol, exchange, product, net_qty, avg_price,
                       buy_qty, buy_value, sell_qty, sell_value,
-                      realised_pnl, unrealised_pnl, updated_at
+                      realised_pnl, unrealised_pnl, updated_at, unit_margin
                FROM positions
                ORDER BY updated_at DESC"""
         ).fetchall()
@@ -2649,6 +2727,7 @@ class SandboxEngine:
                 "product": r[2],
                 "net_qty": r[3],
                 "avg_price": r[4],
+                "unit_margin": r[12],
                 "buy_qty": r[5],
                 "buy_value": r[6],
                 "sell_qty": r[7],
@@ -2695,20 +2774,41 @@ class SandboxEngine:
                 (charges, charges_json, trade_id),
             )
 
-    def _pending_sell_quantity(
+    def _market_fill(self, ltp: float, exchange: str, action: str) -> float:
+        """What a market order fills at: the live price, or a little worse on an account
+        the Rust order routes trade too, as they fill theirs."""
+        return _slipped(ltp, exchange, action) if self._lock.shared else ltp
+
+    def _opened_by_buy(
         self,
         symbol: str,
         exchange: str,
         product: str,
+        quantity: int,
+        *,
+        exclude_order_id: str | None = None,
+    ) -> int:
+        """The units of a buy past the short it covers, less the buys already resting on it."""
+        position = self._get_position(symbol, exchange, product)
+        short = max(-int(position["net_qty"]), 0) if position else 0
+        resting = self._pending_quantity(symbol, exchange, product, "BUY", exclude_order_id=exclude_order_id)
+        return max(quantity - max(short - resting, 0), 0)
+
+    def _pending_quantity(
+        self,
+        symbol: str,
+        exchange: str,
+        product: str,
+        action: str,
         *,
         exclude_order_id: str | None = None,
     ) -> int:
         sql = (
             "SELECT COALESCE(SUM(quantity), 0) FROM orders "
             "WHERE symbol = ? AND exchange = ? AND product = ? "
-            "AND action = 'SELL' AND status = 'PENDING'"
+            "AND action = ? AND status = 'PENDING'"
         )
-        params: list[Any] = [symbol, exchange, product]
+        params: list[Any] = [symbol, exchange, product, action]
         if exclude_order_id is not None:
             sql += " AND order_id != ?"
             params.append(exclude_order_id)
@@ -2728,6 +2828,7 @@ class SandboxEngine:
         traded_at: float,
         price_source: str | None = None,
         estimate_charges: bool = True,
+        unit_margin: float | None = None,
     ) -> None:
         if estimate_charges:
             charges, charges_json = _charges_for_fill(
@@ -2773,6 +2874,7 @@ class SandboxEngine:
             price=price,
             now=traded_at,
             price_source=source,
+            unit_margin=unit_margin,
         )
         self._record_daily_pnl(traded_at)
 
@@ -2875,7 +2977,7 @@ class SandboxEngine:
         row = self._conn.execute(
             """SELECT position_id, net_qty, avg_price, buy_qty, buy_value,
                       sell_qty, sell_value, realised_pnl, unrealised_pnl,
-                      price_source, price_age_s
+                      price_source, price_age_s, unit_margin
                FROM positions
                WHERE symbol = ? AND exchange = ? AND product = ?""",
             (symbol, exchange, product),
@@ -2896,6 +2998,7 @@ class SandboxEngine:
             "unrealised_pnl": row[8],
             "price_source": row[9],
             "price_age_s": row[10],
+            "unit_margin": row[11],
         }
 
     def _update_position(
@@ -2909,8 +3012,13 @@ class SandboxEngine:
         price: float,
         now: float,
         price_source: str | None = None,
+        unit_margin: float | None = None,
     ) -> None:
-        """Upsert a position row after a fill."""
+        """Upsert a position row after a fill.
+
+        ``unit_margin`` is the broker's margin for each unit the fill opens;
+        the position keeps its average over the units it holds.
+        """
         notional = quantity * price
         existing = self._get_position(symbol, exchange, product)
 
@@ -2929,8 +3037,8 @@ class SandboxEngine:
                    (position_id, symbol, exchange, product,
                     net_qty, avg_price, buy_qty, buy_value,
                     sell_qty, sell_value, realised_pnl, unrealised_pnl,
-                    price_source, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?)""",
+                    price_source, unit_margin, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, ?, ?, ?)""",
                 (
                     pos_id,
                     symbol,
@@ -2943,6 +3051,7 @@ class SandboxEngine:
                     sell_qty,
                     sell_value,
                     source,
+                    unit_margin,
                     now,
                 ),
             )
@@ -2981,6 +3090,10 @@ class SandboxEngine:
                 new_buy_qty = buy_qty
                 new_buy_value = buy_value
                 new_avg_price = avg_price
+                short = max(-net_qty, 0)
+                sold = max(-new_net_qty, 0) - short
+                if sold > 0:
+                    new_avg_price = (short * avg_price + sold * price) / (short + sold)
                 # Realise P&L when closing a long
                 if net_qty > 0:
                     close_qty = min(quantity, net_qty)
@@ -2990,9 +3103,20 @@ class SandboxEngine:
                     new_realised = realised_pnl
                 new_unrealised = (price - new_avg_price) * new_net_qty if new_net_qty != 0 else 0.0
 
+            contract = {"symbol": symbol, "exchange": exchange, "action": action, "product": product}
+            new_unit_margin = _held_margin(
+                net_qty,
+                existing["unit_margin"],
+                new_net_qty,
+                unit_margin,
+                (
+                    self._estimate_margin(quantity=1, price=avg_price, **contract),
+                    self._estimate_margin(quantity=1, price=price, **contract),
+                ),
+            )
             self._conn.execute(
                 """UPDATE positions
-                   SET net_qty = ?, avg_price = ?,
+                   SET net_qty = ?, avg_price = ?, unit_margin = ?,
                        buy_qty = ?, buy_value = ?,
                        sell_qty = ?, sell_value = ?,
                        realised_pnl = ?, unrealised_pnl = ?,
@@ -3001,6 +3125,7 @@ class SandboxEngine:
                 (
                     new_net_qty,
                     new_avg_price,
+                    new_unit_margin,
                     new_buy_qty,
                     new_buy_value,
                     new_sell_qty,
@@ -3059,43 +3184,66 @@ class SandboxEngine:
         exclude_order_id: str | None = None,
         config: SandboxConfig | None = None,
     ) -> float:
-        """Return open-position margin plus pending BUY reservations."""
+        """Return open-position margin plus what the resting orders reserve.
+
+        A short, a future bought on the order routes, and a resting order that
+        opens either, blocks the broker's margin for it. A resting order reserves nothing for the units that only close
+        a position.
+        """
         policy = config or self.config
         rows = self._conn.execute(
-            """SELECT symbol, exchange, product, net_qty, avg_price
+            """SELECT symbol, exchange, product, net_qty, avg_price, unit_margin
                FROM positions WHERE net_qty != 0"""
         ).fetchall()
-        position_margin = sum(
-            self._estimate_margin(
-                quantity=abs(int(row[3])),
-                price=float(row[4]),
-                symbol=str(row[0]),
-                exchange=str(row[1]),
-                action="BUY" if int(row[3]) > 0 else "SELL",
-                product=str(row[2]),
+        total = 0.0
+        closable: dict[tuple[str, str, str, str], int] = {}
+        for symbol, exchange, product, net_qty, avg_price, unit_margin in rows:
+            net = int(net_qty)
+            action = "BUY" if net > 0 else "SELL"
+            closable[(str(symbol), str(exchange), str(product), "SELL" if net > 0 else "BUY")] = abs(net)
+            total += self._opening_margin(
+                unit_margin,
+                quantity=abs(net),
+                price=float(avg_price),
+                symbol=str(symbol),
+                exchange=str(exchange),
+                action=action,
+                product=str(product),
                 config=policy,
             )
-            for row in rows
-        )
-        pending_sql = (
-            "SELECT order_id, symbol, exchange, product, action, quantity, "
-            "price, trigger_price FROM orders WHERE action = 'BUY' AND status = 'PENDING'"
-        )
-        pending_rows = self._conn.execute(pending_sql).fetchall()
-        pending_margin = sum(
-            self._estimate_margin(
-                quantity=int(row[5]),
-                price=float(row[6]) if float(row[6]) > 0 else float(row[7]),
-                symbol=str(row[1]),
-                exchange=str(row[2]),
-                action=str(row[4]),
-                product=str(row[3]),
+        pending = self._conn.execute(
+            """SELECT order_id, symbol, exchange, product, action, quantity,
+                      price, trigger_price, unit_margin, exit_only
+               FROM orders WHERE status = 'PENDING' ORDER BY created_at, order_id"""
+        ).fetchall()
+        for order_id, symbol, exchange, product, action, quantity, price, trigger, unit_margin, exits in pending:
+            if exclude_order_id is not None and str(order_id) == exclude_order_id:
+                continue
+            key = (str(symbol), str(exchange), str(product), str(action))
+            left = closable.get(key, 0)
+            opening = max(int(quantity) - left, 0)
+            closable[key] = max(left - int(quantity), 0)
+            if not opening or exits:
+                continue
+            if action == "SELL" and unit_margin is None:
+                continue
+            total += self._opening_margin(
+                unit_margin,
+                quantity=opening,
+                price=float(price) if float(price) > 0 else float(trigger),
+                symbol=str(symbol),
+                exchange=str(exchange),
+                action=str(action),
+                product=str(product),
                 config=policy,
             )
-            for row in pending_rows
-            if exclude_order_id is None or str(row[0]) != exclude_order_id
-        )
-        return position_margin + pending_margin
+        return total
+
+    def _opening_margin(self, unit_margin: float | None, *, quantity: int, **contract: Any) -> float:
+        """The broker's margin for ``quantity`` units when it is known, else the policy's."""
+        if unit_margin is not None:
+            return quantity * float(unit_margin)
+        return self._estimate_margin(quantity=quantity, **contract)
 
     def _estimate_margin(
         self,
@@ -3149,6 +3297,30 @@ def _leg_key(exchange: Any, symbol: Any, product: Any) -> tuple[str, str, str]:
         str(symbol or "").strip().upper(),
         str(product or "").strip().upper() or "MIS",
     )
+
+
+def _held_margin(
+    net: int, held: float | None, new_net: int, fill: float | None, policy: tuple[float, float]
+) -> float | None:
+    """The margin each unit of a position blocks after a fill moves it to ``new_net``.
+
+    Averaged as it grows, kept as it shrinks, and the fill's own when it
+    starts from flat or crosses it. Units with none from the broker count at
+    the policy's margin for one unit, ``policy``: for those held, then for the
+    fill's. ``None`` when none of them has the broker's.
+    """
+    if new_net == 0:
+        return None
+    if net == 0 or (net > 0) != (new_net > 0):
+        return fill
+    added = abs(new_net) - abs(net)
+    if added <= 0:
+        return held
+    if held is None and fill is None:
+        return None
+    held = policy[0] if held is None else held
+    fill = policy[1] if fill is None else fill
+    return (abs(net) * held + added * fill) / abs(new_net)
 
 
 def _positive_or_none(value: Any) -> float | None:

@@ -118,5 +118,5 @@ IST = ZoneInfo("Asia/Kolkata")
 
 - Last entry for intraday (MIS) positions: 15:15 IST
 - MIS auto-square-off by broker: varies by broker (Dhan squares off F&O from 15:25)
-- FlintTrade Practice closes open MIS positions at 15:15 IST by default (MCX 23:25)
+- FlintTrade Practice closes open MIS positions at 15:20 IST by default (futures and options 15:25, MCX 23:25)
 - Always close before 15:10 IST to avoid slippage at auto-square-off
