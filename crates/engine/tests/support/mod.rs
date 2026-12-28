@@ -82,6 +82,8 @@ pub struct World {
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
     pub banned: Vec<String>,
+    /// The shares Upstox does not take intraday.
+    pub no_intraday: Vec<String>,
     /// The broker's margin for each unit sold first; `None` when it cannot
     /// be read.
     pub unit_margin: Option<Decimal>,
@@ -189,6 +191,10 @@ impl ContractListings for Shared {
 
     fn banned(&self, underlying: &str, _at: IstDateTime) -> bool {
         self.with(|w| w.banned.iter().any(|name| name == underlying))
+    }
+
+    fn no_intraday(&self, _exchange: &str, symbol: &str, _at: IstDateTime) -> bool {
+        self.with(|w| w.no_intraday.iter().any(|name| name == symbol))
     }
 }
 
@@ -366,6 +372,7 @@ fn build(
         margin_per_unit: Decimal::ONE,
         open_orders: Some(Vec::new()),
         banned: Vec::new(),
+        no_intraday: Vec::new(),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {

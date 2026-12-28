@@ -181,7 +181,7 @@ pub fn practice_place(
         order.exit_only = true;
         request.exit_only = true;
     }
-    let sizing = sizing(state, services, &order, trader, true);
+    let sizing = sizing(state, services, &order, trader, true, true);
     if let Some(refused) =
         quantity_refusal(&order, sizing, || state.practice.book.is_exit(&request))
     {
@@ -415,24 +415,39 @@ fn first_price(state: &mut Held<'_>, services: &Services, order: &OrderBody) -> 
         .then(|| Instant::now() + FIRST_PRICE_WAIT)
 }
 
-/// What `order`'s quantity is checked against now.
+/// Whether `selector` names an Upstox account, whose own intraday list then
+/// applies.
+fn upstox(selector: &str) -> bool {
+    selector.split(':').next() == Some("upstox")
+}
+
+/// What `order`'s quantity is checked against now. `upstox` is whether
+/// Upstox's intraday list applies: on its own accounts, and in Practice,
+/// which follows Upstox.
 fn sizing(
     state: &State,
     services: &Services,
     order: &OrderBody,
     trader: Trader,
     adds: bool,
+    upstox: bool,
 ) -> Sizing {
+    let now = services.clock.now();
     Sizing {
         terms: services
             .contracts
-            .terms(&order.exchange, &order.symbol, services.clock.now()),
+            .terms(&order.exchange, &order.symbol, now),
         limits: state.lots,
         trader,
         adds,
         banned: contract_underlying(&order.symbol) == Ok(ContractUnderlying::Stock)
             && underlying_name(&order.symbol)
-                .is_some_and(|name| services.contracts.banned(&name, services.clock.now())),
+                .is_some_and(|name| services.contracts.banned(&name, now)),
+        no_intraday: upstox
+            && order.product == flinttrade_core::codes::Product::Mis
+            && services
+                .contracts
+                .no_intraday(&order.exchange, &order.symbol, now),
     }
 }
 
@@ -588,7 +603,14 @@ fn practice_resize_refusal(
         fill_price: None,
         unit_margin: None,
     };
-    let sizing = sizing(state, services, order, trader, quantity > held_quantity);
+    let sizing = sizing(
+        state,
+        services,
+        order,
+        trader,
+        quantity > held_quantity,
+        true,
+    );
     quantity_refusal(order, sizing, || state.practice.book.is_exit(&added))
 }
 
@@ -646,7 +668,7 @@ pub fn admit_live(
     if let Some(refused) = rule_refusal(order, broker, now.date(), minutes_of(now)) {
         return Err(refused);
     }
-    let sizing = sizing(state, services, order, trader, true);
+    let sizing = sizing(state, services, order, trader, true, upstox(selector));
     if let Some(refused) = quantity_refusal(order, sizing, || {
         reduces_live(services, selector, order, None)
     }) {
@@ -1017,7 +1039,7 @@ fn live_modify(
         same_contract && held.side == proposed.side && held.product == proposed.product;
     if !same_exposure || proposed.quantity != held.quantity {
         let adds = !same_exposure || proposed.quantity > held.quantity;
-        let sizing = sizing(state, services, &proposed, trader, adds);
+        let sizing = sizing(state, services, &proposed, trader, adds, upstox(selector));
         if let Some(refused) = quantity_refusal(&proposed, sizing, || {
             reduces_live(services, selector, &proposed, Some(&order_id))
         }) {

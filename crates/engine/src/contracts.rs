@@ -1,17 +1,20 @@
 //! Each contract's lot size and freeze for the routes, from the broker's
-//! daily contract file, and the stocks in the day's F&O ban, from NSE's list.
+//! daily contract file, the stocks in the day's F&O ban, from NSE's list, and
+//! the shares Upstox takes intraday, from its own daily list.
 //!
 //! An order's own `lot_size` and `freeze_qty` are never read. A contract is
 //! known only while its exchange's file is the one for the day
 //! ([`file_day`]); with no file, or yesterday's, it is unknown and a new
 //! order on it is refused. With no ban list for the day no stock counts
-//! as banned: the exchange still refuses the order.
+//! as banned: the exchange still refuses the order. With no intraday list
+//! for the day every share counts as allowed: Upstox still refuses it.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::{ContractListing, ContractTerms};
+use serde_json::Value;
 use time::macros::time;
 use time::{Date, Month, Time};
 
@@ -44,6 +47,14 @@ pub trait ContractListings: Send + Sync {
         let _ = (underlying, at);
         false
     }
+
+    /// Whether Upstox's list for `at`'s day leaves out the share `symbol` on
+    /// `exchange`, so it takes no intraday order in it. False when the day's
+    /// list is not held.
+    fn no_intraday(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool {
+        let _ = (exchange, symbol, at);
+        false
+    }
 }
 
 impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
@@ -53,6 +64,10 @@ impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
 
     fn banned(&self, underlying: &str, at: IstDateTime) -> bool {
         (**self).banned(underlying, at)
+    }
+
+    fn no_intraday(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool {
+        (**self).no_intraday(exchange, symbol, at)
     }
 }
 
@@ -118,8 +133,34 @@ impl BanList {
     }
 }
 
+/// The shares Upstox takes intraday orders in on one exchange.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntradayShares(BTreeSet<String>);
+
+impl IntradayShares {
+    /// Reads `exchange`'s shares from Upstox's unpacked intraday file
+    /// (`NSE_MIS.json`), which lists every instrument it takes intraday.
+    /// `None` when it does not read as one or names no share: a file that
+    /// says nothing must not stop every share.
+    #[must_use]
+    pub fn from_upstox(exchange: Exchange, json: &[u8]) -> Option<Self> {
+        let segment = format!("{}_EQ", exchange.code());
+        let rows: Vec<Value> = serde_json::from_slice(json).ok()?;
+        let shares: BTreeSet<String> = rows
+            .iter()
+            .filter(|row| row["segment"] == segment)
+            .filter_map(|row| row["trading_symbol"].as_str())
+            .map(plain)
+            .filter(|symbol| !symbol.is_empty())
+            .collect();
+        (!shares.is_empty()).then_some(Self(shares))
+    }
+}
+
 #[derive(Debug, Default)]
 struct Held {
+    nse_intraday: Option<(Date, IntradayShares)>,
+    bse_intraday: Option<(Date, IntradayShares)>,
     ban: Option<BanList>,
     nse: Option<(Date, ContractListing)>,
     bse: Option<(Date, ContractListing)>,
@@ -148,6 +189,17 @@ impl LoadedListings {
         *slot = Some((day, listing));
     }
 
+    /// Takes `shares` as `exchange`'s intraday list for `day`, replacing
+    /// what was held.
+    pub fn load_intraday(&self, exchange: Exchange, day: Date, shares: IntradayShares) {
+        let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
+        let slot = match exchange {
+            Exchange::Nse => &mut held.nse_intraday,
+            Exchange::Bse => &mut held.bse_intraday,
+        };
+        *slot = Some((day, shares));
+    }
+
     /// Takes `list` as the ban list, replacing what was held.
     pub fn load_ban(&self, list: BanList) {
         self.held
@@ -174,6 +226,17 @@ impl ContractListings for LoadedListings {
             .as_ref()
             .is_some_and(|list| list.day == at.date() && list.stocks.contains(&plain(underlying)))
     }
+
+    fn no_intraday(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        match exchange {
+            "NSE" => &held.nse_intraday,
+            "BSE" => &held.bse_intraday,
+            _ => return false,
+        }
+        .as_ref()
+        .is_some_and(|(day, shares)| *day == file_day(at) && !shares.0.contains(&plain(symbol)))
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +259,28 @@ mod tests {
         assert!(held.banned("BAJAJAUTO", monday));
         assert!(!held.banned("RELIANCE", monday));
         assert!(!held.banned("SAIL", at(datetime!(2026-12-29 9:15))));
+    }
+
+    #[test]
+    fn a_share_left_out_of_the_days_intraday_list_is_not_taken() {
+        let held = LoadedListings::new();
+        let at = |when: time::PrimitiveDateTime| IstDateTime::new(when.date(), when.time());
+        let monday = at(datetime!(2026-12-28 9:15));
+        let file = br#"[{"segment":"NSE_EQ","trading_symbol":"BAJAJ-AUTO","intraday_leverage":5},
+            {"segment":"NSE_FO","trading_symbol":"SAIL FUT 29 DEC 26"},{"name":"other"}]"#;
+        let shares = IntradayShares::from_upstox(Exchange::Nse, file).expect("a list");
+        assert!(!held.no_intraday("NSE", "SAIL", monday), "no list yet");
+        held.load_intraday(Exchange::Nse, monday.date(), shares);
+        assert!(held.no_intraday("NSE", "SAIL", monday));
+        assert!(!held.no_intraday("NSE", "BAJAJ-AUTO", monday));
+        assert!(!held.no_intraday("BSE", "SAIL", monday), "BSE has its own");
+        assert!(!held.no_intraday("NFO", "SAIL29DEC26FUT", monday));
+        assert!(!held.no_intraday("NSE", "SAIL", at(datetime!(2026-12-29 9:15))));
+        // A file with no share of the exchange says nothing.
+        assert_eq!(IntradayShares::from_upstox(Exchange::Bse, file), None);
+        for other in [&b"[]"[..], b"{}", b"<html>", b""] {
+            assert_eq!(IntradayShares::from_upstox(Exchange::Nse, other), None);
+        }
     }
 
     #[test]
