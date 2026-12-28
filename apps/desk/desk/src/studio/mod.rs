@@ -40,6 +40,7 @@ pub mod decision;
 pub mod documents;
 pub mod media;
 pub mod models;
+pub mod order_link;
 pub mod train;
 
 pub use flinttrade_desk_core::studio::stream;

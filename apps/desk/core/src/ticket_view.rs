@@ -73,6 +73,10 @@ pub const BAND_RULE: &str = "nse-limit-price-protection-options";
 /// The most characters a field keeps.
 const MOST_TYPED: usize = 24;
 
+/// The most characters a note keeps: the most the decision model is asked
+/// about.
+const MOST_NOTE: usize = 4_000;
+
 /// How the ticket is laid out, from the desk's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -110,6 +114,10 @@ pub struct Form {
     /// The Live layout's limit, as typed. Empty: the live price.
     #[serde(default)]
     pub limit: String,
+    /// Why the user places the order, as typed. It belongs to one order, so
+    /// it is not saved with the layout.
+    #[serde(default)]
+    pub note: String,
 }
 
 impl Default for Form {
@@ -119,16 +127,21 @@ impl Default for Form {
             side: Side::Buy,
             lots: MIN_LOTS.to_string(),
             limit: String::new(),
+            note: String::new(),
         }
     }
 }
 
-/// Text kept short, with no control characters.
-fn typed(text: &str) -> String {
+/// Text kept to `most` characters, with no control characters.
+fn kept(text: &str, most: usize) -> String {
     text.chars()
         .filter(|c| !c.is_control())
-        .take(MOST_TYPED)
+        .take(most)
         .collect()
+}
+
+fn typed(text: &str) -> String {
+    kept(text, MOST_TYPED)
 }
 
 impl Form {
@@ -207,6 +220,14 @@ impl Form {
         let text = typed(text);
         let changed = self.limit != text;
         self.limit = text;
+        changed
+    }
+
+    /// The note as typed. Returns whether it changed.
+    pub fn set_note(&mut self, text: &str) -> bool {
+        let text = kept(text, MOST_NOTE);
+        let changed = self.note != text;
+        self.note = text;
         changed
     }
 
@@ -412,6 +433,8 @@ pub struct TicketView {
     pub order_types: Vec<OrderType>,
     /// The order type it uses.
     pub order_type: OrderType,
+    /// The note field's text.
+    pub note: String,
     /// The lots field's text.
     pub lots: String,
     /// The lots and units: `2 lots · 130 units`.
@@ -708,6 +731,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         ),
         order_types,
         order_type,
+        note: form.note.clone(),
         lots: form.lots.clone(),
         units,
         lots_note,

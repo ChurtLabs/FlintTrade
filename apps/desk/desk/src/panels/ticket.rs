@@ -7,7 +7,7 @@
 //! future at MARKET and an option as a LIMIT, both at the live price, with
 //! the gate's verdict before anything is pressed. Live shows locked: a
 //! LIMIT within the price band, and no Send. Send goes through the desk's
-//! one order function ([`order_gate::submit`]), as the scalper's buttons
+//! one order function ([`order_gate::submit_noted`]), as the scalper's buttons
 //! do, so nothing new talks to the engine; the outcome line reads the
 //! gate's journal line for the ticket's last order.
 //!
@@ -90,6 +90,9 @@ pub fn form_of(view: &TicketView) -> TicketForm {
         lots_note: view.lots_note.clone(),
         fewer_lots: w::FEWER_LOTS.to_owned(),
         more_lots: w::MORE_LOTS.to_owned(),
+        note_label: w::NOTE.to_owned(),
+        note: view.note.clone(),
+        note_hint: w::NOTE_HINT.to_owned(),
         price_label: glossary::PRICE.to_owned(),
         price: view.price.clone(),
         price_editable: view.price_editable,
@@ -256,6 +259,7 @@ impl TicketPanel {
             TicketAction::Lots { text } => self.form.set_lots(&text),
             TicketAction::StepLots { by } => self.form.step_lots(i64::from(by)),
             TicketAction::Price { text } => self.form.set_limit(&text),
+            TicketAction::Note { text } => self.form.set_note(&text),
             TicketAction::Settle => self.form.settle(),
             TicketAction::Send => {
                 self.send(window, cx);
@@ -276,7 +280,10 @@ impl TicketPanel {
             return;
         };
         let before = self.h.account.read(cx).journal().last().map(|e| e.id);
-        order_gate::submit(order, window, cx);
+        if order_gate::submit_noted(order, &self.form.note, window, cx) {
+            // The note was for this order.
+            self.form.note.clear();
+        }
         // The gate journals every order it is handed, sent or refused, at
         // once: the newest line is this one.
         let after = self.h.account.read(cx).journal().last().map(|e| e.id);

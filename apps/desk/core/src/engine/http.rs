@@ -157,20 +157,23 @@ impl Limits {
 /// The longest header block read.
 pub(super) const HEAD_LIMIT: usize = 16 * 1024;
 
-/// A request's method. Only these three are ever sent.
+/// A request's method. Only these are ever sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
     /// Reads.
     Get,
     /// Signing in and out only.
     Post,
-    /// Saving the day's journal note only.
+    /// Saving the day's journal note, and handing over the decision model.
     Put,
+    /// Taking the decision model back; in Studio, what the user or
+    /// FlintTrade made there.
+    Delete,
 }
 
 /// One request.
 pub struct Request<'a> {
-    /// GET, POST or PUT.
+    /// GET, POST, PUT or DELETE.
     pub method: Method,
     /// The path and query, starting with `/`.
     pub path: &'a str,
@@ -311,6 +314,7 @@ pub(super) fn encode_accepting(
         Method::Get => "GET",
         Method::Post => "POST",
         Method::Put => "PUT",
+        Method::Delete => "DELETE",
     };
     let mut put = |text: &str| head.extend_from_slice(text.as_bytes());
     put(method);
@@ -549,11 +553,12 @@ fn studio_exchange(
         StudioMethod::Post => Method::Post,
         // Studio's Decision API settings only.
         StudioMethod::Put => Method::Put,
-        // Renaming and revoking Studio keys, deleting models and reading
-        // file headers: the client builds them, but the desk sends none
-        // yet, and this transport, shared with the engine, sends only the
-        // three methods above.
-        StudioMethod::Patch | StudioMethod::Delete | StudioMethod::Head => {
+        // Revoking FlintTrade's own order keys, and deleting an uploaded
+        // dataset or a past run.
+        StudioMethod::Delete => Method::Delete,
+        // Renaming Studio keys and reading file headers: the client builds
+        // them, but the desk sends none yet.
+        StudioMethod::Patch | StudioMethod::Head => {
             return Err(Failure::Broken("method the desk does not send"));
         }
     };

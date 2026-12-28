@@ -90,7 +90,19 @@ fn form(instrument: Instrument, side: Side, lots: &str) -> Form {
         side,
         lots: lots.to_owned(),
         limit: String::new(),
+        note: String::new(),
     }
+}
+
+#[test]
+fn a_note_is_kept_as_typed_and_not_saved() {
+    let mut ticket = Form::default();
+    assert!(ticket.set_note("Breakout\non volume"));
+    assert_eq!(ticket.note, "Breakouton volume");
+    assert_eq!(view(&ticket, Some(Mode::Practice)).note, ticket.note);
+    assert!(ticket.to_saved().get("note").is_none());
+    ticket.set_note(&"n".repeat(5_000));
+    assert_eq!(ticket.note.len(), 4_000);
 }
 
 fn view(form: &Form, mode: Option<Mode>) -> TicketView {

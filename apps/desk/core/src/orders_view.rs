@@ -183,6 +183,7 @@ mod tests {
         );
         // Sent to the Practice account, then answered.
         let future = Contract {
+            instrument: "NFO:49229".to_owned(),
             symbol: "NIFTY29DEC26FUT".to_owned(),
             exchange: "NFO",
             lot_size: 65,

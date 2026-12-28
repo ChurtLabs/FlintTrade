@@ -179,6 +179,11 @@ pub mod route {
     /// header that disagrees with it. Needs a session. The desk sends
     /// Practice orders here and nothing else.
     pub const ORDER_PLACE: &str = "/api/v1/orders/place";
+    /// The decision model the engine asks about new orders: how it stands
+    /// (GET), its connection to Unsloth Studio handed over (PUT) or taken
+    /// back (DELETE). Needs a session, and is unknown (404) while the
+    /// engine's Rust order routes are off. Never answers with a key.
+    pub const ORDER_MODEL: &str = "/api/v1/decision-model/studio";
     /// The Practice account's funds: capital, margin, realised P&L. Needs a
     /// session; answers 503 when the engine runs no Practice sandbox. Reads
     /// the sandbox only, never a broker account.

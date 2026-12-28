@@ -3547,6 +3547,10 @@ pub mod practice {
 pub mod ticket {
     /// The mode line's label.
     pub const MODE: &str = "Mode";
+    /// The note's label.
+    pub const NOTE: &str = "Note";
+    /// What the note is for.
+    pub const NOTE_HINT: &str = "Why you're placing this order. The decision model reads it.";
     /// Under the mode: where it changes.
     pub const MODE_NOTE: &str =
         "The ticket follows the desk's mode. Change it from the Mode chip in the top bar.";
@@ -4193,6 +4197,27 @@ pub mod decision_model {
     /// The Decision API is off.
     pub const API_OFF: &str = "The Decision API is off in Unsloth Studio. New orders are \
         refused until a model is chosen here.";
+    /// Where the model stands with the engine.
+    pub const ORDERS: &str = "New orders";
+    /// The engine asks it.
+    pub const ORDERS_READY: &str = "The engine asks this model about each new order.";
+    /// Being warmed up.
+    pub const ORDERS_WARMING_UP: &str = "The engine is getting this model ready. New orders are \
+        refused until it is; closing a position still works.";
+    /// Studio is down.
+    pub const ORDERS_STUDIO_DOWN: &str = "The engine can't reach Unsloth Studio. New orders are \
+        refused until it can; closing a position still works.";
+    /// Not ready for another reason.
+    pub const ORDERS_NOT_READY: &str = "This model isn't ready. New orders are refused until it \
+        is; closing a position still works.";
+    /// Not handed over.
+    pub const ORDERS_FAILED: &str = "The desk couldn't connect the engine to this model. It tries \
+        again every minute.";
+    /// No session.
+    pub const ORDERS_SIGNED_OUT: &str = "Sign in to the engine to use this model for orders.";
+    /// The Rust order routes are off.
+    pub const ORDERS_NOT_SERVED: &str = "The engine's Rust order routes are off, so it doesn't \
+        ask this model.";
     /// The note limit.
     pub const NOTE_LIMIT: &str = "Note limit";
     /// The note limit is not given.

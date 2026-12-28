@@ -9,6 +9,7 @@
 
 pub mod client;
 pub mod http;
+pub mod order_model;
 pub mod stream;
 
 use std::sync::Arc;

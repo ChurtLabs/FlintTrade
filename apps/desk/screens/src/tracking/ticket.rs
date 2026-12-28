@@ -137,6 +137,12 @@ pub struct TicketForm {
     pub fewer_lots: String,
     /// What the lot buttons say to screen readers.
     pub more_lots: String,
+    /// The note's label.
+    pub note_label: String,
+    /// The note field's text.
+    pub note: String,
+    /// What the note is for.
+    pub note_hint: String,
     /// The price's label.
     pub price_label: String,
     /// The price field's text.
@@ -210,6 +216,11 @@ pub enum TicketAction {
     },
     /// Typed in the Live limit field.
     Price {
+        /// The field's text.
+        text: String,
+    },
+    /// Typed in the note field.
+    Note {
         /// The field's text.
         text: String,
     },
@@ -608,6 +619,47 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
             line(get(|t| t.value_label.clone()), get(|t| t.value.clone())).test_id("ticket-value"),
         );
 
+    // Why the order is placed, for the decision model.
+    let note = view()
+        .gap_1()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(label(get(|t| t.note_label.clone())).w(px(96.0)).flex_none())
+                .child(
+                    input()
+                        .test_id("ticket-note")
+                        .value(get(|t| t.note.clone()))
+                        .on_change({
+                            let key = key.clone();
+                            move |text: &str| {
+                                act(
+                                    &key,
+                                    TicketAction::Note {
+                                        text: text.to_owned(),
+                                    },
+                                );
+                            }
+                        })
+                        .flex_1()
+                        .h(px(28.0))
+                        .px_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(move || token(LOOK_TOKENS.card_line))
+                        .bg(move || token(LOOK_TOKENS.card))
+                        .text_sm()
+                        .text_color(move || theme().foreground),
+                ),
+        )
+        .child(
+            text(get(|t| t.note_hint.clone()))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        );
+
     // What stops the order as entered, the gate's verdict, and Send.
     let problems = dynamic(move || {
         let problems = shown.with(|t| t.problems.clone());
@@ -723,6 +775,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .child(order_type)
                 .child(lots)
                 .child(price)
+                .child(note)
                 .child(problems)
                 .child(gate)
                 .child(send)
@@ -760,6 +813,10 @@ mod tests {
             (
                 TicketAction::StepLots { by: -1 },
                 serde_json::json!({ "action": "step_lots", "by": -1 }),
+            ),
+            (
+                TicketAction::Note { text: "Why".into() },
+                serde_json::json!({ "action": "note", "text": "Why" }),
             ),
             (
                 TicketAction::Price {

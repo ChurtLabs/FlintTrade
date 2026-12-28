@@ -45,6 +45,8 @@ pub const EXCHANGE: &str = "NFO";
 /// The contract an instrument stands for, as a Practice order names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contract {
+    /// The engine's id for its live prices: `NFO:49229`.
+    pub instrument: String,
     /// FlintTrade's own symbol: `NIFTY29DEC26FUT`, `NIFTY22DEC2624000CE`.
     pub symbol: String,
     /// The exchange segment: [`EXCHANGE`].
@@ -163,7 +165,7 @@ impl IdBook {
     /// instrument with no id, or a lot or expiry the engine did not give.
     #[must_use]
     pub fn contract(&self, instrument: Instrument, underlying: &str) -> Option<Contract> {
-        self.id(instrument)?;
+        let id = self.id(instrument)?.to_string();
         let (symbol, lot_size, option) = match instrument.as_option() {
             None if instrument == Instrument::Future => {
                 let expiry = format_day_month_year(self.future_expiry?);
@@ -184,6 +186,7 @@ impl IdBook {
             }
         };
         Some(Contract {
+            instrument: id,
             symbol,
             exchange: EXCHANGE,
             lot_size,
@@ -361,6 +364,7 @@ mod tests {
         assert_eq!(
             book.contract(Instrument::Future, "NIFTY"),
             Some(Contract {
+                instrument: "NFO:49229".to_owned(),
                 symbol: "NIFTY29DEC26FUT".to_owned(),
                 exchange: "NFO",
                 lot_size: 65,
@@ -370,6 +374,7 @@ mod tests {
         assert_eq!(
             book.contract(Instrument::Call { strike: 25_950 }, "NIFTY"),
             Some(Contract {
+                instrument: "NFO:50110".to_owned(),
                 symbol: "NIFTY22DEC2625950CE".to_owned(),
                 exchange: "NFO",
                 lot_size: 65,

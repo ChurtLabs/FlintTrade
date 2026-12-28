@@ -210,6 +210,12 @@ pub fn answer_event(ticket: &Ticket, outcome: &Outcome) -> Option<Event> {
 /// executor, and its answer is journalled and said the same way when it
 /// comes. Returns whether the order was sent.
 pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
+    submit_noted(order, "", window, cx)
+}
+
+/// [`submit`] with the user's note on why, which the engine's decision model
+/// reads.
+pub fn submit_noted(order: DeskOrder, note: &str, window: &mut Window, cx: &mut App) -> bool {
     let desk = Desk::global(cx);
     let (account, practice, market, engine) = {
         let d = desk.read(cx);
@@ -246,7 +252,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
             notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
             return false;
         }
-        Decision::Send { id, ticket } => (id, ticket),
+        Decision::Send { id, ticket } => (id, ticket.with_note(note)),
     };
     // Signed out between the check and the send: nothing goes.
     let Some(reader) = engine.read(cx).reader() else {
@@ -702,6 +708,11 @@ mod tests {
         let client = include_str!("../../core/src/engine/client.rs");
         assert_eq!(client.matches("Method::Post").count(), 3);
         assert_eq!(client.matches("Method::Put").count(), 1);
+        // The decision model's connection is no order.
+        let model = include_str!("../../core/src/engine/order_model.rs");
+        assert_eq!(model.matches("route::").count(), 2);
+        assert_eq!(model.matches("route::ORDER_MODEL").count(), 2);
+        assert!(!model.contains(concat!("practice_only: ", "true")));
         assert_eq!(client.matches("practice_only: true").count(), 1);
         assert_eq!(client.matches("practice_order::ROUTE").count(), 1);
         let order = include_str!("../../core/src/practice_order.rs");
@@ -756,7 +767,8 @@ mod tests {
             assert_eq!(text.matches(concat!("place_practice", "_order")).count(), 0);
             assert!(!text.contains("engine::client"));
         }
-        assert_eq!(ticket.matches("order_gate::submit(").count(), 1);
+        assert_eq!(ticket.matches("order_gate::submit").count(), 2);
+        assert_eq!(ticket.matches("order_gate::submit_noted(").count(), 1);
     }
 
     #[::core::prelude::v1::test]

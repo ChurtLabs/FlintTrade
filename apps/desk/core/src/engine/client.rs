@@ -30,7 +30,7 @@ use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
 /// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
 /// the session out, so it cannot reach a log line by accident.
 pub struct Session {
-    bearer: Zeroizing<String>,
+    pub(super) bearer: Zeroizing<String>,
     /// The account's name, as the engine gave it.
     pub username: Option<String>,
     /// When the engine stops taking it (08:00 IST the next morning).
@@ -268,8 +268,8 @@ pub struct PracticeSnapshot {
 /// The client for one engine address.
 #[derive(Debug, Clone, Copy)]
 pub struct Client {
-    address: Address,
-    limits: Limits,
+    pub(super) address: Address,
+    pub(super) limits: Limits,
 }
 
 impl Client {
@@ -465,8 +465,7 @@ impl Client {
         self.part(&route::journal_note(day), "journal note", session)
     }
 
-    /// Saves the note for one IST day; empty text removes it. The only
-    /// write this link makes besides signing in and out, and not an order.
+    /// Saves the note for one IST day; empty text removes it. Not an order.
     pub fn save_note(
         &self,
         session: &Session,
@@ -1011,7 +1010,7 @@ fn succeeded(answer: &Response) -> bool {
     serde_json::from_slice::<Status>(&answer.body).is_ok_and(|s| s.status == "success")
 }
 
-fn link_failure(failure: Failure) -> LinkError {
+pub(super) fn link_failure(failure: Failure) -> LinkError {
     match failure {
         Failure::NotRunning => LinkError::NotRunning,
         Failure::TimedOut => LinkError::Unreadable("the engine did not answer in time".into()),

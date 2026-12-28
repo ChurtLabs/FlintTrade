@@ -60,6 +60,9 @@ fn practice_call() -> TicketForm {
         lots_note: None,
         fewer_lots: "One lot fewer".into(),
         more_lots: "One lot more".into(),
+        note_label: "Note".into(),
+        note: String::new(),
+        note_hint: "Why you're placing this order. The decision model reads it.".into(),
         price_label: "Price".into(),
         price: "181.10".into(),
         price_editable: false,
@@ -274,6 +277,20 @@ fn live_shows_locked_offers_no_market_and_posts_no_send() {
         "{actions:?}"
     );
     assert_eq!(actions.last(), Some(&Action::Settle));
+}
+
+#[test]
+fn a_note_goes_to_the_host_as_typed() {
+    let mut s = Screen::start(&practice_call());
+    s.shows("Why you're placing this order. The decision model reads it.");
+    s.app.type_text("id:ticket-note", "Breakout").expect("type");
+    let actions = s.actions(1);
+    assert!(
+        actions.contains(&Action::Note {
+            text: "Breakout".into()
+        }),
+        "{actions:?}"
+    );
 }
 
 #[test]

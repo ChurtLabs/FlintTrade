@@ -66,7 +66,7 @@ use crate::{
     stats::FrameStats,
     studio::{
         StudioRunner, chat::Conversation, decision::DecisionModels, documents::Documents,
-        media::Media, models::ModelShelf, train::Training,
+        media::Media, models::ModelShelf, order_link::OrderModel, train::Training,
     },
     studio_window::StudioView,
     top_bar,
@@ -154,6 +154,8 @@ pub struct Desk {
     /// model tab drives. It changes Studio's Decision API settings only on
     /// the user's press, outside market hours, and never places an order.
     pub decision_models: Entity<DecisionModels>,
+    /// Keeps the engine's decision model the one chosen there.
+    pub order_model: Entity<OrderModel>,
     /// Training in Studio, which the Studio window's Train tab drives. It
     /// only makes a model and never places an order.
     pub training: Entity<Training>,
@@ -334,6 +336,8 @@ impl Desk {
         });
         let decision_models = cx
             .new(|cx| DecisionModels::new(studio.clone(), training.clone(), assistant.clone(), cx));
+        let order_model = cx
+            .new(|cx| OrderModel::new(studio.clone(), decision_models.clone(), engine.clone(), cx));
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let now = *appearance.read(cx);
@@ -445,6 +449,7 @@ impl Desk {
             practice,
             _live: live,
             decision_models,
+            order_model,
             studio,
             assistant,
             training,

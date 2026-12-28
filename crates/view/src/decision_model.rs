@@ -36,6 +36,55 @@ pub struct PickerModel {
     pub fine_tune: bool,
 }
 
+/// Where the chosen model stands with the engine, which asks it about each
+/// new order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OrdersLink {
+    /// Nothing to say: no model in use, or Studio not connected.
+    #[default]
+    Unknown,
+    /// The desk is not signed in to the engine.
+    SignedOut,
+    /// The engine's Rust order routes are off.
+    NotServed,
+    /// The engine asks it.
+    Ready,
+    /// The engine is warming it up.
+    WarmingUp,
+    /// The engine cannot reach Studio.
+    StudioDown,
+    /// The engine has it, but it is not ready.
+    NotReady,
+    /// It could not be handed to the engine.
+    Failed,
+}
+
+impl OrdersLink {
+    /// The engine's code for how its model stands.
+    #[must_use]
+    pub fn of(state: Option<&str>) -> Self {
+        match state {
+            Some("ready") => Self::Ready,
+            Some("not_ready" | "still_loading") => Self::WarmingUp,
+            Some("studio_down") => Self::StudioDown,
+            _ => Self::NotReady,
+        }
+    }
+
+    const fn words(self) -> Option<(&'static str, Tone)> {
+        Some(match self {
+            Self::Unknown => return None,
+            Self::SignedOut => (w::ORDERS_SIGNED_OUT, Tone::Warn),
+            Self::NotServed => (w::ORDERS_NOT_SERVED, Tone::Warn),
+            Self::Ready => (w::ORDERS_READY, Tone::Good),
+            Self::WarmingUp => (w::ORDERS_WARMING_UP, Tone::Warn),
+            Self::StudioDown => (w::ORDERS_STUDIO_DOWN, Tone::Bad),
+            Self::NotReady => (w::ORDERS_NOT_READY, Tone::Bad),
+            Self::Failed => (w::ORDERS_FAILED, Tone::Bad),
+        })
+    }
+}
+
 /// Where the Decision API stands, and what the desk is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PickerState {
@@ -62,6 +111,8 @@ pub struct PickerState {
     /// The configured model's window, in tokens, when its metadata gives
     /// one.
     pub window_tokens: Option<u32>,
+    /// Where the model stands with the engine.
+    pub orders: OrdersLink,
 }
 
 /// One row of the list.
@@ -238,6 +289,9 @@ fn lines_of(models: &[PickerModel], state: &PickerState) -> Vec<(&'static str, S
         w::NOT_LOADED
     };
     lines.push((w::CHOSEN, w::chosen(&title, state_word), Tone::Plain));
+    if let Some((words, tone)) = state.orders.words() {
+        lines.push((w::ORDERS, words.to_owned(), tone));
+    }
     let (device, tone) = device_word(name, state);
     lines.push((w::CHOSEN, device.to_owned(), tone));
     match state.window_tokens {
@@ -309,6 +363,31 @@ mod tests {
             loaded: Some("laya-english".to_owned()),
             gpu_available: true,
             ..PickerState::default()
+        }
+    }
+
+    #[test]
+    fn the_engines_word_on_the_model_is_one_line() {
+        let orders = |link| {
+            let state = PickerState {
+                orders: link,
+                ..connected()
+            };
+            picker_lines(&list(), &state)
+                .into_iter()
+                .find(|line| line.label == w::ORDERS)
+                .map(|line| (line.value, line.tone))
+        };
+        assert_eq!(orders(OrdersLink::Unknown), None);
+        assert_eq!(
+            orders(OrdersLink::of(Some("ready"))),
+            Some((w::ORDERS_READY.to_owned(), Tone::Good))
+        );
+        assert_eq!(OrdersLink::of(Some("still_loading")), OrdersLink::WarmingUp);
+        assert_eq!(OrdersLink::of(Some("studio_down")), OrdersLink::StudioDown);
+        // A code this desk does not know is never read as ready.
+        for state in [Some("gpu_busy"), Some("new_code"), None] {
+            assert_eq!(OrdersLink::of(state), OrdersLink::NotReady);
         }
     }
 

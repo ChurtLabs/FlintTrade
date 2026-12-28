@@ -210,6 +210,7 @@ impl StudioView {
         let assistant = desk.read(cx).assistant.clone();
         let training = desk.read(cx).training.clone();
         let decision_models = desk.read(cx).decision_models.clone();
+        let order_model = desk.read(cx).order_model.clone();
         let models = desk.read(cx).models.clone();
         let documents = desk.read(cx).documents.clone();
         let media = desk.read(cx).media.clone();
@@ -218,6 +219,7 @@ impl StudioView {
             cx.observe(&models, |_, _, cx| cx.notify()),
             cx.observe(&documents, |_, _, cx| cx.notify()),
             cx.observe(&decision_models, |_, _, cx| cx.notify()),
+            cx.observe(&order_model, |_, _, cx| cx.notify()),
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&assistant, |_, _, cx| cx.notify()),
@@ -384,7 +386,8 @@ impl StudioView {
             Tab::DecisionModel => {
                 let models = self.desk.read(cx).decision_models.read(cx);
                 let list = models.models();
-                let state = models.state(cx);
+                let mut state = models.state(cx);
+                state.orders = *self.desk.read(cx).order_model.read(cx).link();
                 decision_models(
                     &mut b,
                     &picker::picker_rows(&list, &state),

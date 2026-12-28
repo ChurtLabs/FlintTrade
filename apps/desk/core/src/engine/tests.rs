@@ -1427,6 +1427,7 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
     use flinttrade_core::codes::Side;
 
     let call = Contract {
+        instrument: "NFO:50112".to_owned(),
         symbol: "NIFTY22DEC2626000CE".to_owned(),
         exchange: "NFO",
         lot_size: 65,
@@ -1483,6 +1484,7 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
         assert_eq!(
             sent,
             serde_json::json!({
+                "instrument": "NFO:50112",
                 "symbol": "NIFTY22DEC2626000CE",
                 "exchange": "NFO",
                 "action": "BUY",
@@ -1515,6 +1517,7 @@ fn with_no_engine_a_practice_order_is_not_sent() {
         },
     );
     let future = Contract {
+        instrument: "NFO:49229".to_owned(),
         symbol: "NIFTY29DEC26FUT".to_owned(),
         exchange: "NFO",
         lot_size: 65,
@@ -1525,4 +1528,163 @@ fn with_no_engine_a_practice_order_is_not_sent() {
         client.place_practice_order(&recorded_session(), &ticket),
         Err(LinkError::NotRunning)
     );
+}
+
+/// Studio's answer to making an order key. The key is built, not written
+/// out.
+fn made_key(access: &str) -> String {
+    let key = format!("sk-unsloth-{}", "0a".repeat(16));
+    serde_json::json!({"key": key, "api_key": {
+        "id": 41, "name": "FlintTrade orders", "is_active": true, "access": access
+    }})
+    .to_string()
+}
+
+fn model_stands(connected: bool, address: &str, model: &str, state: &str) -> Reply {
+    let data = if connected {
+        serde_json::json!({
+            "connected": true, "address": address, "model": model, "state": state
+        })
+    } else {
+        serde_json::json!({"connected": false, "address": null, "model": null, "state": null})
+    };
+    Reply::Sized(
+        200,
+        serde_json::json!({"status": "success", "data": data}).to_string(),
+    )
+}
+
+fn hand_over(
+    engine: &Fake,
+    studio: &Fake,
+    may_hand_over: bool,
+) -> Result<crate::studio::order_link::Synced, crate::studio::order_link::Fault> {
+    use flinttrade_studio::address::StudioAddress;
+    use flinttrade_studio::key::{Access, ApiKey};
+    let address = StudioAddress::parse(&studio.address.url()).expect("address");
+    let key = ApiKey::new("sk-unsloth-typed01".to_owned(), Access::Full).expect("key");
+    crate::studio::order_link::sync(
+        &engine.client(),
+        &recorded_session(),
+        &address,
+        &key,
+        "laya-english",
+        may_hand_over,
+    )
+}
+
+#[test]
+fn the_chosen_model_is_handed_over_with_a_key_of_its_own() {
+    use crate::studio::order_link::Synced;
+    let listed = |id: u32, name: &str| {
+        serde_json::json!({
+            "id": id, "name": name, "is_active": true, "access": "inference"
+        })
+    };
+    let studio = Fake::start(vec![
+        Reply::Sized(200, made_key("inference")),
+        Reply::Sized(
+            200,
+            serde_json::json!({"api_keys": [
+                listed(41, "FlintTrade orders"),
+                listed(40, "FlintTrade orders"),
+                listed(7, "my own key"),
+            ]})
+            .to_string(),
+        ),
+        Reply::Sized(200, r#"{"detail":"API key revoked"}"#.to_owned()),
+    ]);
+    let base = studio.address.url();
+    let engine = Fake::start(vec![
+        model_stands(false, "", "", ""),
+        model_stands(true, &base, "laya-english", "not_ready"),
+    ]);
+    let Ok(Synced::HandedOver(stands)) = hand_over(&engine, &studio, true) else {
+        panic!("handed over");
+    };
+    assert_eq!(stands.state.as_deref(), Some("not_ready"));
+
+    let (asked, _) = engine.finish();
+    assert!(asked[0].starts_with("GET /api/v1/decision-model/studio HTTP/1.1\r\n"));
+    assert!(asked[1].starts_with("PUT /api/v1/decision-model/studio HTTP/1.1\r\n"));
+    let body = asked[1].split("\r\n\r\n").nth(1).expect("body");
+    let sent: Value = serde_json::from_str(body).expect("json");
+    assert_eq!(sent["address"], base);
+    assert_eq!(sent["model"], "laya-english");
+    assert_eq!(sent["created_key"]["api_key"]["access"], "inference");
+    assert!(
+        !asked.iter().any(|request| request.contains("typed01")),
+        "the user's own key never reaches the engine"
+    );
+
+    // Only FlintTrade's own older order key is revoked.
+    let (asked, connections) = studio.finish();
+    assert_eq!(connections, 3);
+    assert!(asked[0].starts_with("POST /api/auth/api-keys HTTP/1.1\r\n"));
+    assert!(asked[1].starts_with("GET /api/auth/api-keys HTTP/1.1\r\n"));
+    assert!(asked[2].starts_with("DELETE /api/auth/api-keys/40 HTTP/1.1\r\n"));
+}
+
+#[test]
+fn no_key_is_made_when_the_engine_has_the_model_or_takes_none() {
+    use crate::studio::order_link::Synced;
+    let studio = Fake::start(Vec::new());
+    let base = studio.address.url();
+    let engine = Fake::start(vec![
+        model_stands(true, &base, "laya-english", "ready"),
+        Reply::Sized(404, "{}".to_owned()),
+        model_stands(true, &base, "another-model", "ready"),
+        model_stands(true, &base, "laya-english", "key_refused"),
+    ]);
+    assert!(matches!(
+        hand_over(&engine, &studio, true),
+        Ok(Synced::Stands(_))
+    ));
+    assert_eq!(hand_over(&engine, &studio, true), Ok(Synced::NotServed));
+    // Another model, or a key Studio no longer takes, is handed over again,
+    // but not too soon.
+    assert_eq!(hand_over(&engine, &studio, false), Ok(Synced::Waiting));
+    assert_eq!(hand_over(&engine, &studio, false), Ok(Synced::Waiting));
+    assert_eq!(studio.finish().1, 0, "Studio was not asked");
+}
+
+#[test]
+fn a_hand_over_that_fails_leaves_no_key_behind() {
+    use crate::studio::order_link::Fault;
+    let studio = Fake::start(vec![
+        Reply::Sized(200, made_key("inference")),
+        Reply::Sized(200, r#"{"detail":"API key revoked"}"#.to_owned()),
+    ]);
+    let engine = Fake::start(vec![
+        model_stands(false, "", "", ""),
+        Reply::Sized(
+            400,
+            r#"{"status":"error","code":"x","message":"y"}"#.to_owned(),
+        ),
+    ]);
+    assert!(matches!(
+        hand_over(&engine, &studio, true),
+        Err(Fault::Engine(LinkError::Unreadable(_)))
+    ));
+    let (asked, _) = studio.finish();
+    assert!(asked[1].starts_with("DELETE /api/auth/api-keys/41 HTTP/1.1\r\n"));
+
+    // A key Studio did not make inference-only never goes to the engine.
+    let studio = Fake::start(vec![Reply::Sized(200, made_key("full"))]);
+    let engine = Fake::start(vec![model_stands(false, "", "", "")]);
+    assert_eq!(hand_over(&engine, &studio, true), Err(Fault::NoKey));
+    assert_eq!(engine.finish().1, 1);
+}
+
+#[test]
+fn the_model_is_taken_back_with_one_delete() {
+    let engine = Fake::start(vec![model_stands(false, "", "", "")]);
+    let stands = engine
+        .client()
+        .take_back_order_model(&recorded_session())
+        .expect("answer")
+        .expect("served");
+    assert!(!stands.connected);
+    let (asked, _) = engine.finish();
+    assert!(asked[0].starts_with("DELETE /api/v1/decision-model/studio HTTP/1.1\r\n"));
 }

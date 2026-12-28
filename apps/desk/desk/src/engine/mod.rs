@@ -8,7 +8,8 @@
 //! up) to `POST /v1/auth/login`, which answers with a session. That session
 //! is kept in memory only, never written to disk or the log, and is retired
 //! (`POST /v1/auth/logout`) and wiped when the desk locks, quits or signs
-//! out. Every other request is a GET, but two: the Journal saves the day's
+//! out. Every other request is a GET, but three: the decision model the user
+//! chose is handed over or taken back ([`order_model`]), the Journal saves the day's
 //! note with `PUT /api/v1/journal/notes/<day>`, through the same session
 //! and route the React terminal uses, and the order gate sends a Practice
 //! order to the engine's one place route, `POST /api/v1/orders/place`,

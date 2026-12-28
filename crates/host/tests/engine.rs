@@ -607,6 +607,7 @@ async fn a_connected_studio_admits_practice_orders_and_a_failure_takes_it_out_of
     .await;
     assert_eq!(status, 200, "{body}");
     assert!(!body.to_string().contains("sk-unsloth"), "{body}");
+    assert_eq!(body["data"]["address"], format!("http://{}", studio.addr));
     until_state(&running, &practice, "ready").await;
     assert_eq!(studio.asked.lock().expect("asked").len(), 1, "the warm-up");
 

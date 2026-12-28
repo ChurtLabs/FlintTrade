@@ -17,7 +17,7 @@
 //!
 //! What it never does: place, change or cancel an order, or decide one.
 //! The order path asks the decision model with its own inference-only key,
-//! in the engine; nothing here holds that key.
+//! in the engine ([`super::order_link`]); nothing here holds that key.
 
 use std::time::Duration;
 
@@ -29,7 +29,7 @@ use flinttrade_studio::decision::{
 };
 use flinttrade_studio::key::Access;
 use flinttrade_view::assistant::{Problem, Reach};
-use flinttrade_view::decision_model::{PickerModel, PickerState};
+use flinttrade_view::decision_model::{OrdersLink, PickerModel, PickerState};
 use flinttrade_view::words::decision_model as w;
 use gpui_kit::*;
 
@@ -156,7 +156,17 @@ impl DecisionModels {
             chat_on_gpu: chat_loaded && settings.is_some_and(|s| s.gpu_available),
             switch_locked: locked,
             busy: self.activity != Activity::Idle,
+            // The engine's word is not the picker's to know.
+            orders: OrdersLink::Unknown,
         }
+    }
+
+    /// The decision model in use, when the Decision API is on.
+    pub fn in_use(&self) -> Option<String> {
+        self.settings
+            .as_ref()
+            .filter(|s| s.enabled)
+            .and_then(|s| s.model.clone())
     }
 
     /// Whether the desk can reach Studio.

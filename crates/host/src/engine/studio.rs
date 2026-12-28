@@ -66,6 +66,7 @@ const WARM_UP_NOTE: &str = "Buying the breakout above the opening range high.";
 
 struct Link {
     client: Client,
+    address: String,
     key: DecisionKey,
     model: String,
 }
@@ -257,11 +258,17 @@ impl StudioModel {
         let slot = self.slot();
         let state = slot.link.as_ref().map(|_| state_code(slot.state));
         let model = slot.link.as_ref().map(|link| link.model.as_str());
+        let address = slot.link.as_ref().map(|link| link.address.as_str());
         flinttrade_engine::Response::new(
             StatusCode::OK,
             json!({
                 "status": "success",
-                "data": {"connected": slot.link.is_some(), "model": model, "state": state},
+                "data": {
+                    "connected": slot.link.is_some(),
+                    "address": address,
+                    "model": model,
+                    "state": state,
+                },
             }),
         )
     }
@@ -296,6 +303,7 @@ impl StudioModel {
             );
         };
         self.replace(Some(Link {
+            address: address.base_url(),
             client: Client::new(address),
             key,
             model: handed.model,

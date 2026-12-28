@@ -18,7 +18,9 @@
 //! price (`price_basis: ltp`); an option goes as a limit at that price,
 //! since FlintTrade never sends a plain market order on an option, and
 //! rests in the Practice account until a price reaches it. The quantity is
-//! the lots times the lot. Prices go as exact decimal text.
+//! the lots times the lot. Prices go as exact decimal text. The contract's
+//! id goes too, so a resting order follows that contract's live prices, and
+//! the user's note, when there is one, for the decision model.
 //!
 //! [`read_answer`] turns the engine's answer into an [`Answer`]: placed
 //! (filled or resting), refused with the engine's own sentence, or unknown
@@ -49,6 +51,8 @@ pub enum Pricing {
 /// One Practice order, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
+    /// The engine's id for the contract's live prices.
+    pub instrument: String,
     /// FlintTrade's symbol for the contract.
     pub symbol: String,
     /// The exchange segment.
@@ -64,11 +68,14 @@ pub struct Ticket {
     /// The live price it goes with: the market order's fill price, or the
     /// limit.
     pub price: Decimal,
+    /// Why the user places it, for the decision model; may be empty.
+    pub note: String,
 }
 
 /// The body the engine reads.
 #[derive(Serialize)]
 struct Body<'a> {
+    instrument: &'a str,
     symbol: &'a str,
     exchange: &'a str,
     action: &'a str,
@@ -79,6 +86,8 @@ struct Body<'a> {
     price: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     price_basis: Option<&'a str>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    note: &'a str,
 }
 
 impl Ticket {
@@ -87,6 +96,7 @@ impl Ticket {
     #[must_use]
     pub fn new(contract: &Contract, side: Side, lots: u32, price: Decimal) -> Self {
         Self {
+            instrument: contract.instrument.clone(),
             symbol: contract.symbol.clone(),
             exchange: contract.exchange,
             side,
@@ -98,7 +108,15 @@ impl Ticket {
                 Pricing::Market
             },
             price,
+            note: String::new(),
         }
+    }
+
+    /// The same order with the user's note.
+    #[must_use]
+    pub fn with_note(mut self, note: &str) -> Self {
+        note.trim().clone_into(&mut self.note);
+        self
     }
 
     /// Units: the lots times the lot.
@@ -115,6 +133,7 @@ impl Ticket {
             Pricing::Limit => ("LIMIT", None),
         };
         let body = Body {
+            instrument: &self.instrument,
             symbol: &self.symbol,
             exchange: self.exchange,
             action: self.side.code(),
@@ -124,6 +143,7 @@ impl Ticket {
             order_type,
             price: self.price.to_string(),
             price_basis,
+            note: &self.note,
         };
         serde_json::to_vec(&body).unwrap_or_default()
     }
@@ -235,6 +255,7 @@ mod tests {
 
     fn future() -> Contract {
         Contract {
+            instrument: "NFO:49229".to_owned(),
             symbol: "NIFTY29DEC26FUT".to_owned(),
             exchange: "NFO",
             lot_size: 75,
@@ -244,6 +265,7 @@ mod tests {
 
     fn call() -> Contract {
         Contract {
+            instrument: "NFO:50110".to_owned(),
             symbol: "NIFTY22DEC2624000CE".to_owned(),
             exchange: "NFO",
             lot_size: 75,
@@ -264,6 +286,7 @@ mod tests {
         assert_eq!(
             json(&fut),
             serde_json::json!({
+                "instrument": "NFO:49229",
                 "symbol": "NIFTY29DEC26FUT",
                 "exchange": "NFO",
                 "action": "BUY",
@@ -280,6 +303,7 @@ mod tests {
         assert_eq!(
             json(&opt),
             serde_json::json!({
+                "instrument": "NFO:50110",
                 "symbol": "NIFTY22DEC2624000CE",
                 "exchange": "NFO",
                 "action": "BUY",
@@ -297,6 +321,14 @@ mod tests {
         assert_eq!(body["action"], "SELL");
         assert_eq!(body["price"], "0.05");
         assert_eq!(ROUTE, "/api/v1/orders/place");
+    }
+
+    #[test]
+    fn a_note_goes_with_the_order_and_an_empty_one_does_not() {
+        let ticket = Ticket::new(&call(), Side::Buy, 1, d("1"));
+        let noted = json(&ticket.clone().with_note("  Breakout on volume. "));
+        assert_eq!(noted["note"], "Breakout on volume.");
+        assert!(json(&ticket.with_note("   ")).get("note").is_none());
     }
 
     #[test]
