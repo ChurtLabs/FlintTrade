@@ -178,6 +178,17 @@ def test_bse_rates_change_on_1_january_2027(segment: str, until_2026: Decimal, f
 
 
 @pytest.mark.unit
+def test_commodity_options_pay_five_times_the_futures_ctt() -> None:
+    """Finance Act, 2018: 0.05% of the premium on a sold option, 0.01% on a sold future."""
+    option = lookup_rate("MCX", "commodity_options", "stt", "sell", _ON)
+    future = lookup_rate("MCX", "commodity_futures", "stt", "sell", _ON)
+    assert option is not None and future is not None
+    assert (option.basis, option.rate) == ("premium", Decimal("0.0005"))
+    assert (future.basis, future.rate) == ("turnover", Decimal("0.0001"))
+    assert lookup_rate("MCX", "commodity_options", "stt", "buy", _ON) is None
+
+
+@pytest.mark.unit
 def test_futures_stt_is_sell_side_only() -> None:
     row = lookup_rate("ANY", "equity_futures", "stt", "buy", _ON)
     assert row is None
