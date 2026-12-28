@@ -565,7 +565,7 @@ def test_session_finalise_joins_learning_worker_before_closing_memory() -> None:
 
     def hold() -> None:
         started.set()
-        release.wait(timeout=2.0)
+        release.wait(timeout=30.0)
 
     worker = threading.Thread(target=hold, name="agent-learning", daemon=True)
     memory = MagicMock()
@@ -608,7 +608,7 @@ def test_session_finalise_can_transfer_ownership_without_blocking() -> None:
 
     def hold() -> None:
         started.set()
-        release.wait(timeout=2.0)
+        release.wait(timeout=30.0)
 
     worker = threading.Thread(target=hold, name="agent-learning", daemon=True)
     memory = MagicMock()
@@ -715,7 +715,7 @@ def test_session_thread_defers_timed_out_learning_memory_close(live_auth, monkey
 
         def _hold_learning(self) -> None:
             started.set()
-            release.wait(timeout=2.0)
+            release.wait(timeout=30.0)
 
         def join_background_learning(self, timeout: float | None = None) -> bool:
             self._learning_thread.join(timeout)
@@ -757,7 +757,7 @@ def test_runtime_shutdown_joins_orphaned_learning_cleanup_when_runner_empty() ->
 
     def hold() -> None:
         started.set()
-        release.wait(timeout=2.0)
+        release.wait(timeout=30.0)
 
     worker = threading.Thread(target=hold, name="agent-learning", daemon=True)
 
@@ -813,7 +813,7 @@ def test_runtime_shutdown_joins_previous_session_learning_cleanup(live_auth, mon
 
         def _hold_learning(self) -> None:
             started.set()
-            release.wait(timeout=2.0)
+            release.wait(timeout=30.0)
 
         def join_background_learning(self, timeout: float | None = None) -> bool:
             thread = getattr(self, "_learning_thread", None)
@@ -867,7 +867,7 @@ def test_defer_learning_close_retains_owner_when_closer_cannot_start(monkeypatch
 
     def hold() -> None:
         started.set()
-        release.wait(timeout=2.0)
+        release.wait(timeout=30.0)
 
     worker = threading.Thread(target=hold, name="agent-learning", daemon=True)
     real_thread = threading.Thread

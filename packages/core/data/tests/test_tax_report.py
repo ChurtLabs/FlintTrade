@@ -191,6 +191,17 @@ class TestComputeSTT:
         # Only sell side: 10 * 63200 * 0.0001 = 63.2
         assert stt == pytest.approx(63.2, abs=0.01)
 
+    @pytest.mark.parametrize("symbol", ["CRUDEOIL25MAR6200CE", "GOLDM25FEB62000PE"])
+    def test_commodity_option_ctt_is_five_times_the_futures_rate(
+        self, generator: TaxReportGenerator, symbol: str
+    ) -> None:
+        trades = [
+            TaxableTransaction("2025-02-03", symbol, "MCX", "BUY", 100, 90.0, "commodity"),
+            TaxableTransaction("2025-02-05", symbol, "MCX", "SELL", 100, 100.0, "commodity", 0, 90.0),
+        ]
+        # Sell side only, on the premium: 100 * 100 * 0.0005 = 5.0
+        assert generator.compute_stt(trades) == pytest.approx(5.0, abs=0.001)
+
     def test_empty_trades_zero_stt(self, generator: TaxReportGenerator) -> None:
         assert generator.compute_stt([]) == 0.0
 

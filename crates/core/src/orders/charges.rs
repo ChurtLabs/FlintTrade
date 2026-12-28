@@ -726,4 +726,34 @@ mod tests {
             }
         }
     }
+
+    /// Finance Act, 2018: a sold commodity option pays 0.05% of its premium,
+    /// five times the 0.01% a sold commodity future pays on its value.
+    #[test]
+    fn a_sold_commodity_option_pays_ctt_on_its_premium() {
+        let on = time::macros::date!(2026 - 12 - 28);
+        let ctt = |segment: Segment, side: Side| {
+            calculate_leg(
+                ChargeExchange::Mcx,
+                segment,
+                "100000".parse().expect("decimal"),
+                side,
+                on,
+                Decimal::ZERO,
+                0,
+            )
+            .expect("charges")
+            .stt
+        };
+        assert_eq!(
+            ctt(Segment::CommodityOptions, Side::Sell),
+            Decimal::from(50u64)
+        );
+        assert_eq!(ctt(Segment::CommodityOptions, Side::Buy), Decimal::ZERO);
+        assert_eq!(
+            ctt(Segment::CommodityFutures, Side::Sell),
+            Decimal::from(10u64)
+        );
+        assert_eq!(ctt(Segment::CommodityFutures, Side::Buy), Decimal::ZERO);
+    }
 }

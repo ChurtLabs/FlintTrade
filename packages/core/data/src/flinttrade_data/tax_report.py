@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from flinttrade_core.symbol_utils import detect_instrument_type
+
 logger = logging.getLogger("flinttrade.data.tax_report")
 
 # ── Constants ────────────────────────────────────────────────────────────────
@@ -55,6 +57,8 @@ BUSINESS_INCOME_RATE = 0.30  # estimated slab rate for business income
 
 # STT rates. Derivative rates are selected using each transaction date.
 STT_EQUITY_DELIVERY = 0.001  # 0.1% on both buy and sell (unchanged)
+CTT_COMMODITY_FUTURES = 0.0001  # 0.01% of the value, non-agricultural
+CTT_COMMODITY_OPTIONS = 0.0005  # 0.05% of the premium
 _DERIVATIVE_STT_PERIODS: tuple[tuple[date | None, date | None, float, float], ...] = (
     (None, date(2024, 9, 30), 0.000625, 0.000125),
     (date(2024, 10, 1), date(2026, 3, 31), 0.001, 0.0002),
@@ -274,9 +278,10 @@ class TaxReportGenerator:
                     options_rate, _ = _derivative_stt_rates(t.date)
                     total_stt += value * options_rate
             elif seg == "commodity":
-                # CTT on sell side for non-agri: 0.01%
+                # CTT on the sell side: a future on its value, an option on its premium.
                 if t.action.upper() == "SELL":
-                    total_stt += value * 0.0001
+                    is_option = detect_instrument_type(t.symbol) == "option"
+                    total_stt += value * (CTT_COMMODITY_OPTIONS if is_option else CTT_COMMODITY_FUTURES)
 
         return round(total_stt, 2)
 
