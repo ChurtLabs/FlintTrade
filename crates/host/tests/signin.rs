@@ -48,6 +48,7 @@ async fn desk(sign_in: bool) -> Desk {
         flask,
         prices,
         contract_files: format!("http://{flask}/files"),
+        ban_list: format!("http://{flask}/files/fo_secban.csv"),
     };
     let mut host = Host::new(None, flask);
     if sign_in {

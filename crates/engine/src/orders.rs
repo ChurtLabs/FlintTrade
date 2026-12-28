@@ -7,6 +7,7 @@
 //! with HTTP 403 `live_path_locked` and nothing is sent.
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::kill::WriteRefusal;
@@ -204,6 +205,9 @@ fn sizing(
         limits: state.lots,
         trader,
         adds,
+        banned: contract_underlying(&order.symbol) == Ok(ContractUnderlying::Stock)
+            && underlying_name(&order.symbol)
+                .is_some_and(|name| services.contracts.banned(&name, services.clock.now())),
     }
 }
 

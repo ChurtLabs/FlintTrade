@@ -208,7 +208,8 @@ impl ContractUnderlying {
 }
 
 /// The underlying named in a future or option spelling, upper-cased.
-fn underlying_name(symbol: &str) -> Option<String> {
+#[must_use]
+pub fn underlying_name(symbol: &str) -> Option<String> {
     let compact = compact(symbol);
     parse_option_symbol(&compact)
         .map(|parts| parts.underlying)

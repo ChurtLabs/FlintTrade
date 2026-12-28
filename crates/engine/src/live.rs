@@ -483,9 +483,12 @@ pub struct Sizing {
     /// the quantity or changes the contract, side or product. Only then is it
     /// held to the lots limit, and refused when the lot is not known.
     pub adds: bool,
+    /// Whether the contract is on a stock in the F&O ban.
+    pub banned: bool,
 }
 
-/// The quantity admission: a derivative whose lot is not known, then over
+/// The quantity admission: an order that adds risk in a stock in the F&O
+/// ban, HTTP 400 `fno_ban`; then a derivative whose lot is not known, then over
 /// the freeze's cap, then not a lot multiple, then no known freeze on a
 /// segment that has one, each HTTP 400 `quantity_admission`; then
 /// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`. Nothing is
@@ -508,6 +511,17 @@ pub fn quantity_refusal(
     let label = || words::order_symbol_label(&order.symbol);
     let refuse =
         |message: &str| Response::coded(StatusCode::BAD_REQUEST, "quantity_admission", message);
+    if sizing.adds && sizing.banned && !exit() {
+        return Some(Response::coded(
+            StatusCode::BAD_REQUEST,
+            "fno_ban",
+            &format!(
+                "Not placed. {} is in the F&O ban today. \
+                 Only orders that reduce your position can go through.",
+                label()
+            ),
+        ));
+    }
     if quantity > 0 && sizing.adds && sizing.terms.is_none() && needs_lot(order) && !exit() {
         return Some(refuse(&format!(
             "Not placed. The lot size for {} isn't verified.",
