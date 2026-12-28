@@ -621,6 +621,23 @@ class TestKillSwitchGatedWrites:
             safety.l5_kill.reset()
             flask_app.config.update(original)
 
+    def test_a_stop_is_refused_rather_than_read_as_a_close(self, flask_app, client):
+        from flinttrade_engine.safety import SafetySystem
+
+        safety = SafetySystem()
+        original = flask_app.config.get("SAFETY")
+        flask_app.config["SAFETY"] = safety
+        try:
+            response = client.post(
+                "/api/v1/safety/kill-switch",
+                json={"action": "stop"},
+                headers=self._live_headers(),
+            )
+            assert response.status_code == 400
+            assert not safety.l5_kill.is_active
+        finally:
+            flask_app.config["SAFETY"] = original
+
     def test_global_activation_latches_when_an_account_acl_refuses_dispatch(
         self, flask_app, client, backend_lease_factory
     ):

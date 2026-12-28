@@ -26,7 +26,7 @@
 //! - [`bracket`]: one stop-loss or one target, each leg admitted; Practice,
 //!   GTT, broker-held varieties, both legs and a trailing stop are refused
 //!   (row 28).
-//! - [`kill`]: latch and reset Layer 5 (row 74).
+//! - [`kill`]: latch and reset Layer 5, and close everything (row 74).
 //! - [`decision`]: the decision model: what is asked about an order's note
 //!   and what each answer means (row 36). It is asked with the state let go
 //!   ([`Held::unlocked`]), so a slow model never holds up the kill switch.
@@ -97,7 +97,7 @@ use time::Date;
 
 use crate::contracts::{ContractListings, NoListings};
 pub use crate::http::{InProcess, Request, Response};
-use crate::kill::{EmergencyRunner, KillAudit, KillServices, KillState, NoAudit, NoEmergency};
+use crate::kill::{EmergencyRunner, KillAudit, KillState, NoAudit, NoEmergency};
 use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
 use crate::live::{DecisionModel, DecisionModelDown, LiveAccounts, NoLiveAccounts};
 use crate::margins::{BrokerMargins, NoMargins};
@@ -337,7 +337,10 @@ impl Engine {
             }),
         };
         // What can't be read now is tried again before each new entry.
-        let _ = engine.with_state(State::open_limits);
+        engine.with_state(|state| {
+            let _ = state.open_limits();
+            state.follow_kill_switch(engine.services.journal.as_ref());
+        });
         Ok(engine)
     }
 
@@ -366,7 +369,7 @@ impl Engine {
     #[must_use]
     pub fn routes(method: &Method, path: &str) -> bool {
         if path == kill::KILL_SWITCH_PATH {
-            return *method == Method::POST || *method == Method::DELETE;
+            return matches!(*method, Method::GET | Method::POST | Method::DELETE);
         }
         if path == order_limits::LIMITS_PATH {
             return *method == Method::GET || *method == Method::PUT;
@@ -411,18 +414,13 @@ impl Engine {
             return mode_switch::handle(services.mode_switch.as_ref(), request);
         }
         if path == kill::KILL_SWITCH_PATH {
-            let kill = KillServices {
-                verifier: services.verifier.as_ref(),
-                runner: services.emergency.as_ref(),
-                audit: services.audit.as_ref(),
-                journal: services.journal.as_ref(),
-                now: services.clock.now(),
-            };
-            return self.with_state(|state| match *method {
-                Method::POST => kill::activate(&mut state.kill, kill, request),
-                Method::DELETE => kill::reset(&mut state.kill, kill, request),
+            let mut state = Held::take(&self.state);
+            return match *method {
+                Method::GET => kill::read(&mut state, services, request),
+                Method::POST => kill::activate(&mut state, services, request),
+                Method::DELETE => kill::reset(&mut state, services, request),
                 _ => not_allowed(),
-            });
+            };
         }
         if path == order_limits::LIMITS_PATH {
             return match *method {
@@ -470,6 +468,7 @@ impl Engine {
             let filled = state.practice.on_tick(exchange, symbol, ltp, at);
             if !filled.is_empty() || state.practice.holds(exchange, symbol) {
                 let _ = state.watch_practice_loss(market, at);
+                let _ = state.watch_kill_switch(market, at);
                 let _ = state.keep_practice_guard(at);
             }
             filled
@@ -481,16 +480,19 @@ impl Engine {
         self.with_state(|state| state.practice.ticks.record_delta(exchange, symbol, delta));
     }
 
-    /// Checks the Practice account's day of loss without a tick: what the
-    /// close-out left open for want of a price is tried again.
+    /// Checks the Practice account's day of loss and the kill switch without
+    /// a tick: what either left open for want of a price is tried again.
     #[must_use]
     pub fn practice_loss_check(&self) -> Option<IntradaySquareOff> {
         let now = self.services.clock.now();
         let market = self.services.market.as_ref();
         self.with_state(|state| {
             let _ = state.open_limits();
+            state.follow_kill_switch(self.services.journal.as_ref());
             state.practice.sync(now).ok()?;
-            let closed = state.watch_practice_loss(market, now);
+            let closed = state
+                .watch_practice_loss(market, now)
+                .or_else(|| state.watch_kill_switch(market, now));
             let _ = state.keep_practice_guard(now);
             closed
         })

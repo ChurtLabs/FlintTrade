@@ -2,6 +2,7 @@
 //! Practice is in effect; its menu opens Practice and shows Live locked,
 //! see [`crate::practice`]),
 //! the Live lock, whether the market is open, the feed and the IST clock, with the
+//! the Kill switch button (red while it is on), the
 //! View menu (a quick theme pick, Settings, Lock and Quit) and, at the right
 //! end, the profile menu: the round button with the display name's first
 //! letter, which opens the name with the mode and Live lock, Theme and Size
@@ -40,13 +41,15 @@ use crate::{
     app::Desk,
     live::prices::LivePrices,
     notices::{self, Event, Tone},
+    order_gate,
     practice::{PracticeDesk, ScreenPick},
+    safety_view,
     settings::Look,
     settings_panel::{self, Section},
     settings_window::avatar,
     shortcuts::{
         LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio, QuitDesk,
-        ToggleNotices,
+        StopNewOrders, ToggleNotices,
     },
 };
 
@@ -138,6 +141,50 @@ fn mode_menu(
         .label(practice_words::LIVE_LOCKED_DETAIL)
 }
 
+/// The kill switch's menu: its two buttons, or turning it off. An engine
+/// that shares its switch closes positions and asks for the PIN, in
+/// Settings, to turn it off; the desk's own switch does neither.
+fn kill_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    on: bool,
+    app: &Entity<Desk>,
+    cx: &App,
+) -> gpui_kit::component::menu::PopupMenu {
+    let d = app.read(cx);
+    let page = d.practice.read(cx).kill_switch();
+    let shared = page.is_some();
+    let mut menu = menu.label(safety_view::switch_short(d.account.read(cx), page));
+    if !on {
+        menu = menu.item(
+            PopupMenuItem::new(desk::KILL_STOP)
+                .action(Box::new(StopNewOrders))
+                .on_click(|_, window, cx| order_gate::stop_orders(false, Some(window), cx)),
+        );
+    }
+    if shared {
+        menu = menu.item(
+            PopupMenuItem::new(desk::KILL_CLOSE)
+                .on_click(|_, window, cx| order_gate::stop_orders(true, Some(window), cx)),
+        );
+        menu = menu.label(desk::KILL_CLOSE_PRACTICE);
+    }
+    if on {
+        let app = app.clone();
+        menu = menu
+            .separator()
+            .item(
+                PopupMenuItem::new(desk::TURN_OFF).on_click(move |_, window, cx| {
+                    if shared {
+                        app.update(cx, |d, cx| d.open_settings_at(Section::Risk, cx));
+                    } else {
+                        order_gate::take_orders(Some(window), cx);
+                    }
+                }),
+            );
+    }
+    menu
+}
+
 /// The top bar.
 pub struct TopBarView {
     desk: Entity<Desk>,
@@ -167,11 +214,13 @@ impl TopBarView {
         let on_notices = cx.observe(&log, |_, _, cx| cx.notify());
         let practice = desk.read(cx).practice.clone();
         let on_practice = cx.observe(&practice, |_, _, cx| cx.notify());
+        let account = desk.read(cx).account.clone();
+        let on_account = cx.observe(&account, |_, _, cx| cx.notify());
         Self {
             desk,
             profile_list: None,
             _clock: clock,
-            _subs: vec![on_lock, on_desk, on_notices, on_practice],
+            _subs: vec![on_lock, on_desk, on_notices, on_practice, on_account],
         }
     }
 }
@@ -194,6 +243,7 @@ impl Render for TopBarView {
             let l = log.read(cx);
             (l.history.unread(None), l.board.open)
         };
+        let killed = d.account.read(cx).halt() == Some(order_gate::Halt::KillSwitch);
         let quiet = |text: String| div().text_xs().text_color(muted).child(text);
 
         h_flex()
@@ -253,6 +303,22 @@ impl Render for TopBarView {
                     .font_family(numbers_family(cx))
                     .child(bar.clock),
             )
+            .child({
+                let app = app.clone();
+                let button = Button::new("kill-switch")
+                    .label(if killed {
+                        desk::KILL_SWITCH_ON
+                    } else {
+                        desk::KILL_SWITCH
+                    })
+                    .xsmall();
+                let button = if killed {
+                    button.danger()
+                } else {
+                    button.outline()
+                };
+                button.dropdown_menu(move |menu, _, cx| kill_menu(menu, killed, &app, cx))
+            })
             .child({
                 let label = match notices::badge(unread) {
                     Some(count) => format!("{} {count}", desk::NOTICES),

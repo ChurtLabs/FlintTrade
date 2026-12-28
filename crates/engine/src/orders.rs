@@ -22,7 +22,6 @@ use http::StatusCode;
 use serde_json::Value;
 
 use crate::http::{Request, Response};
-use crate::kill::check_journal;
 use crate::live::{
     Check, LiveInputs, LivePosition, OrderBody, Sizing, Warnings, decision_check, live_path_locked,
     live_target, one_percent_warning, order_type_of, price_of, quantity_of, quantity_refusal,
@@ -251,7 +250,7 @@ pub fn practice_place(
         }
         let blocks = state.practice.book.margin_for(&request).unwrap_or_default();
         let used = state.practice.book.capital.used_margin + blocks;
-        if let Some(refused) = practice_limits(state, &order, used, now) {
+        if let Some(refused) = practice_limits(state, services, &order, used, now) {
             return refused;
         }
         warnings.one_percent = practice_move_warning(state, &order, now);
@@ -278,10 +277,14 @@ pub fn practice_place(
 /// own overtrading guard follows them.
 fn practice_limits(
     state: &mut State,
+    services: &Services,
     order: &OrderBody,
     used: Decimal,
     now: IstDateTime,
 ) -> Option<Response> {
+    if let Some(refused) = journal_block(state, services, PRACTICE_ACCOUNT) {
+        return Some(refused);
+    }
     if let Err(refused) = state.limits_ready(now) {
         return Some(refused);
     }
@@ -519,7 +522,7 @@ fn practice_modify_check(
     else {
         return Ok(None);
     };
-    match practice_limits(state, &order, used, now) {
+    match practice_limits(state, services, &order, used, now) {
         Some(refused) => Err(refused),
         None => Ok(Some(order)),
     }
@@ -850,7 +853,7 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
 /// whether Layer 5 is latched. A latch found there is taken over here.
 fn journal_block(state: &mut State, services: &Services, selector: &str) -> Option<Response> {
     let journal = services.journal.as_ref();
-    match check_journal(&mut state.kill.switch, journal, selector) {
+    match state.kill.admit(journal, selector) {
         Err(refusal @ WriteRefusal::JournalUnavailable) => Some(Response::new(
             StatusCode::SERVICE_UNAVAILABLE,
             serde_json::json!({

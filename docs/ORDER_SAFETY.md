@@ -554,6 +554,8 @@ Kill switch triggers for the engine's Layer 5:
 - API: `POST /api/v1/safety/kill-switch` to latch Layer 5 (JSON body
   `{ "reason": "…" }`). `DELETE /api/v1/safety/kill-switch` resets it after
   emergency actions complete. There is no `/activate` suffix.
+- Desk: **Kill switch** in the top bar, the Safety widget and
+  Ctrl+Shift+K (Cmd on a Mac), which only stops new orders.
 - Screen: the Kill Switch control on the frozen web terminal (Live mode
   only), and Activate / Reset on `/automate` → Settings, until the desk
   takes them over.
@@ -563,11 +565,40 @@ replaces it. The Python engine still carries the old Telegram bot and its
 `/kill` command until the Python engine is retired; it is not carried into
 the Rust app.
 
-The desk's Safety widget has its own kill switch and MTM breaker (₹25,000 day
-loss on the Practice account's MTM, checked each time the account is read and
-before every order). Either makes the desk's order gate refuse every order. The
-desk shows the engine's kill switch as it reads it, and the desk's own switch
-does not latch the engine's Layer 5.
+With the Rust order routes on there is one kill switch, for Practice and Live,
+with two buttons:
+
+- **Stop new orders** refuses every new order. Open positions and resting
+  orders stay as they are, so a resting order can still fill.
+- **Stop and close everything** also cancels what rests and closes what is
+  open, in the account the press was made in: a Practice press closes the
+  Practice account only and says so; a Live press closes Live and Practice.
+  In Practice, what has no live price, or whose market is closed, is closed as
+  soon as it can be, and stopping again meanwhile does not call that off. Live
+  accounts get one run for each press: what is left open is reported, and
+  closed by pressing it again or at the broker.
+
+Any signed-in session can press it, in either mode, from any device. It is
+saved, so it stays on through a restart. Turning it off takes the PIN on a
+signed-in screen (with no PIN set, none is asked) or, when Live accounts were
+closed with it or that isn't known, the unlocked Live mode. While it is on you
+can still close Practice positions; a Live exit or cancellation of your own is
+refused, so close Live with the second button or at the broker. The Python engine has only
+the second button: it refuses `"action": "stop"` with 400 rather than closing
+anything.
+
+The desk's switch is the engine's when the engine shares it. A press stops this
+desk's new orders at once, before the engine answers. A stop is sent again
+every few seconds until the engine has it, also after signing in again; the
+desk signs out when it locks, so the shortcut then stops this desk only. A
+close is sent once: if it can't be sent or its answer is lost, the desk says
+so and keeps only the stop. The desk closes Practice only. With an engine on its older routes, the desk's
+switch is its own and does not latch the engine's Layer 5. The desk's MTM
+breaker (₹25,000 day loss on the Practice account's MTM, checked each time the
+account is read and before every order) runs only while the engine keeps no
+order limits; otherwise the two loss steps of the limits take its place.
+Whichever stops the desk, an order that only closes an open Practice position
+still goes.
 
 The percentage-based Layer 4 daily-loss thresholds do not activate this kill
 switch. They latch new-order admission until manually reset. Automatic

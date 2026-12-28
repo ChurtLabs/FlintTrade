@@ -1147,8 +1147,55 @@ pub mod desk {
     pub const KILL_SWITCH: &str = "Kill switch";
     /// What the kill switch does.
     pub const KILL_SWITCH_DETAIL: &str = "While it is on, the desk order gate refuses new orders.";
-    /// Turns the kill switch on.
-    pub const TURN_ON: &str = "Turn on";
+    /// What the kill switch does when the engine shares it.
+    pub const KILL_SWITCH_SHARED: &str = "One switch for Practice and Live, kept by the engine \
+        through a restart. While it is on, new orders are refused; you can still close Practice \
+        positions.";
+    /// What closing everything from the desk reaches.
+    pub const KILL_CLOSE_REACH: &str = "Closing from the desk closes your Practice account. Live \
+        accounts stay open: close those in the web terminal, in Live.";
+    /// The button that stops new orders.
+    pub const KILL_STOP: &str = "Stop new orders";
+    /// The button that stops new orders and closes everything.
+    pub const KILL_CLOSE: &str = "Stop and close everything";
+    /// Under that button in the top bar's menu: what it reaches.
+    pub const KILL_CLOSE_PRACTICE: &str = "Closes your Practice account. Live stays open.";
+    /// The same button once pressed, waiting for the second press.
+    pub const KILL_CLOSE_AGAIN: &str = "Press again to close everything";
+    /// The kill switch is on, in the top bar.
+    pub const KILL_SWITCH_ON: &str = "Kill switch on";
+    /// The kill switch is off.
+    pub const KILL_SWITCH_OFF: &str = "Off. New orders are taken.";
+    /// The kill switch is on and nothing is being closed.
+    pub const KILL_STOPPED: &str = "On. New orders are refused.";
+    /// The kill switch is on and still closing what is open.
+    pub const KILL_CLOSING: &str = "On, and closing. What is still open is closed as soon as it \
+        has a live price and its market is open.";
+    /// The press has not reached the engine.
+    pub const KILL_WAITING: &str = "On in this desk. The engine has not answered yet, so it is \
+        told again every few seconds.";
+    /// The press can't reach the engine, or the engine doesn't share it.
+    pub const KILL_DESK_ONLY: &str = "On in this desk only: it refuses new orders. Anything else \
+        that uses the engine may still place them.";
+    /// The switch is on, and closing the Live accounts did not finish or is
+    /// not known to have.
+    pub const KILL_LIVE_OPEN: &str = "On, and Live may still be open. Some Live orders or \
+        positions may not be closed: check them at your broker.";
+    /// The engine can't read its own record of the switch.
+    pub const KILL_UNREADABLE: &str = "Not known. The engine can't read its record of the \
+        switch, so new orders may be refused until it can.";
+    /// Closing everything was asked for and did not reach the engine, or its
+    /// answer was lost.
+    pub const KILL_CLOSE_LOST: &str = "The engine did not confirm that anything was closed. This \
+        desk refuses new orders. Look at your positions, then press Stop and close everything \
+        again if some are open.";
+    /// Turning the switch off takes the Live mode.
+    pub const KILL_NEEDS_LIVE: &str = "Live accounts were closed with it, or may have been. Turn \
+        it off in the web terminal, in Live, unlocked with your PIN.";
+    /// Shortcut: presses the kill switch's first button.
+    pub const SHORTCUT_KILL_STOP: &str = "Kill switch: stop new orders";
+    /// The card for the day's loss when the engine watches it.
+    pub const DAY_LOSS: &str = "Day's loss";
     /// Turns the kill switch off.
     pub const TURN_OFF: &str = "Turn off";
     /// The title over a safety notice.
@@ -1186,9 +1233,14 @@ pub mod desk {
     pub const SAFETY_DETAIL: &str = "The kill switch and the MTM breaker act on the desk \
         order gate. The breaker watches the Practice account's MTM, so it watches nothing \
         until Practice is in effect.";
+    /// What the safety widget shows when the engine keeps the switch and
+    /// watches the day's loss.
+    pub const SAFETY_SHARED_DETAIL: &str = "The engine keeps the kill switch and watches the \
+        Practice account's day. Turn the switch off, and change the limits, in Settings, Risk \
+        and safety.";
     /// An order refused while the kill switch is on.
     pub const REFUSED_KILL_SWITCH: &str = "The kill switch is on, so new orders are \
-        refused. Turn it off in the Safety widget.";
+        refused. You can still close Practice positions. To turn it off, open Settings, Risk and safety.";
     /// An order refused after the breaker tripped.
     pub const REFUSED_BREAKER: &str = "The MTM breaker has tripped: the day's loss \
         reached the limit, so new orders are refused.";
@@ -1586,13 +1638,22 @@ pub mod settings {
     pub const BREAKER_LOSS: &str = "MTM breaker trips at a day loss of";
     /// Risk: under the desk limits.
     pub const DESK_LIMITS_DETAIL: &str = "Checked on this desk before an order goes to the \
-        engine. The kill switch is in the Safety widget.";
+        engine.";
     /// Risk: the heading over the order limits.
     pub const ORDER_LIMITS: &str = "Order limits";
     /// Risk: under the order limits.
     pub const ORDER_LIMITS_DETAIL: &str = "Checked on every new order, in Practice and Live. \
         They never stop you closing a position. An order from this desk still carries at \
         most your lots, so a larger position closes in several orders.";
+    /// Risk: the PIN's box beside Turn off.
+    pub const KILL_PIN: &str = "PIN to turn it off";
+    /// The switch is being turned off.
+    pub const KILL_TURNING_OFF: &str = "Turning off...";
+    /// The engine refused, with no reason given.
+    pub const KILL_REFUSED: &str = "Not turned off. The engine gave no reason.";
+    /// The engine did not answer.
+    pub const KILL_NOT_KNOWN: &str = "The engine did not answer. Look at the switch again in a \
+        few seconds.";
     /// Risk: the heading over [`LIMITS_LOST_DETAIL`].
     pub const LIMITS_LOST: &str = "Your order limits can't be read";
     /// Risk: what follows while the engine can't read the limits.
@@ -3597,6 +3658,9 @@ pub mod practice {
     pub const SAFETY_DETAIL: &str = "Practice: the desk's kill switch and MTM breaker \
         refuse new orders before anything is looked at; the breaker watches the Practice \
         account's realised and open P&L. The engine's own kill switch is shown as it reports it.";
+    /// What the safety widget says in Practice when the engine keeps the
+    /// switch.
+    pub const SAFETY_SHARED_DETAIL: &str = "Practice: the engine's own account. No real money.";
 }
 
 /// The order ticket: one order at a time, in the mode the desk is in. The
@@ -6648,8 +6712,13 @@ mod tests {
             desk::VIDEO_FROM,
             desk::NO_VIDEOS,
             desk::KILL_SWITCH,
-            desk::TURN_ON,
+            desk::KILL_CLOSE_AGAIN,
             desk::TURN_OFF,
+            desk::KILL_STOP,
+            desk::KILL_CLOSE,
+            desk::KILL_SWITCH_ON,
+            desk::SHORTCUT_KILL_STOP,
+            desk::DAY_LOSS,
             desk::SAFETY_NOTICE,
             desk::MTM_BREAKER,
             desk::ARMED,
@@ -6677,6 +6746,18 @@ mod tests {
             desk::KILL_SWITCH_OFF_NOTICE,
             desk::BREAKER_TRIPPED_NOTICE,
             desk::SAFETY_DETAIL,
+            desk::SAFETY_SHARED_DETAIL,
+            desk::KILL_SWITCH_SHARED,
+            desk::KILL_SWITCH_OFF,
+            desk::KILL_STOPPED,
+            desk::KILL_CLOSING,
+            desk::KILL_WAITING,
+            desk::KILL_CLOSE_REACH,
+            desk::KILL_DESK_ONLY,
+            desk::KILL_LIVE_OPEN,
+            desk::KILL_UNREADABLE,
+            desk::KILL_CLOSE_LOST,
+            desk::KILL_NEEDS_LIVE,
             desk::REFUSED_KILL_SWITCH,
             desk::REFUSED_BREAKER,
             desk::NO_SCAN_ALERTS,
@@ -6733,7 +6814,7 @@ mod tests {
         assert!(desk::AUTOMATION_DETAIL.contains("Nothing here places an order"));
         assert!(desk::VIDEO_DETAIL.contains("no network"));
         assert_eq!(desk::OTHER_MODES, "Live orders");
-        for word in [desk::TURN_ON, desk::TURN_OFF] {
+        for word in [desk::KILL_STOP, desk::TURN_OFF] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));
             }

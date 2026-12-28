@@ -88,6 +88,7 @@ impl SettingsView {
     /// Follows the limits while the section is shown, and forgets what was
     /// typed when another is.
     pub(super) fn sync_risk(&mut self, cx: &Context<'_, Self>) {
+        self.sync_kill(cx);
         if self.section(cx) == Section::Risk {
             let limits = self.limits_page(cx).map(|page| page.limits.clone());
             self.risk.follow(limits.as_ref());
@@ -178,6 +179,7 @@ impl SettingsView {
 
     /// The section.
     pub(super) fn risk_page(&self, b: &mut Builder, cx: &App) {
+        self.kill_part(b, cx);
         match self.limits_page(cx) {
             Some(page) => limits_part(b, page, &self.risk),
             None if self.desk.read(cx).practice.read(cx).limits_lost() => {
@@ -187,7 +189,11 @@ impl SettingsView {
             None => engine_part(b, Section::Risk),
         }
         section_heading(b, "desk-limits", w::DESK_LIMITS);
-        rows(b, "desk-limits-rows", &settings_panel::desk_limits());
+        rows(
+            b,
+            "desk-limits-rows",
+            &settings_panel::desk_limits(self.limits_page(cx).is_some()),
+        );
         b.quiet("desk-limits-detail", w::DESK_LIMITS_DETAIL);
     }
 }

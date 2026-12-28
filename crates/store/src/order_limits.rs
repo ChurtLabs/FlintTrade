@@ -10,6 +10,9 @@
 //!   whether the day's loss has paused entries or closed everything.
 //! - `unfinished_close`: each account the day's loss is closing that still
 //!   holds something, so the close goes on after midnight and a restart.
+//! - `kill_switch`: the kill switch's last press while it is on: why, when,
+//!   and what it still has to close. Whether it is on is the emergency
+//!   journal's to say ([`crate::EmergencyJournal`]).
 //! - `guard_state`: each account's overtrading guard
 //!   ([`GuardRecord`]), so a restart does not end a wait or a day's count.
 //!
@@ -61,6 +64,14 @@ CREATE TABLE IF NOT EXISTS unfinished_close (
     account TEXT PRIMARY KEY,
     day     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kill_switch (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    reason     TEXT NOT NULL,
+    pressed_ms INTEGER NOT NULL,
+    closing    INTEGER NOT NULL CHECK (closing IN (0, 1)),
+    live       INTEGER NOT NULL CHECK (live IN (0, 1)),
+    journalled INTEGER NOT NULL CHECK (journalled IN (0, 1))
+);
 CREATE TABLE IF NOT EXISTS guard_state (
     account TEXT PRIMARY KEY,
     record  TEXT NOT NULL
@@ -95,6 +106,21 @@ pub struct SavedLimits {
     /// When they were changed, in milliseconds since the Unix epoch; `None`
     /// for the limits FlintTrade starts with.
     pub changed_ms: Option<i64>,
+}
+
+/// The kill switch's last press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KillPress {
+    /// The reason given.
+    pub reason: String,
+    /// When, in milliseconds since the Unix epoch.
+    pub pressed_ms: i64,
+    /// It closes everything, rather than only stopping new orders.
+    pub closing: bool,
+    /// Live accounts were to be closed too.
+    pub live: bool,
+    /// The emergency journal has it.
+    pub journalled: bool,
 }
 
 /// The order limits' database.
@@ -305,6 +331,54 @@ impl OrderLimitsDb {
     pub fn close_finished(&self, account: &str) -> Result<()> {
         self.connection
             .execute("DELETE FROM unfinished_close WHERE account = ?", [account])?;
+        Ok(())
+    }
+
+    /// The kill switch's last press, when it was not turned off since.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn kill_press(&self) -> Result<Option<KillPress>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT reason, pressed_ms, closing, live, journalled FROM kill_switch",
+                [],
+                |row| {
+                    Ok(KillPress {
+                        reason: row.get(0)?,
+                        pressed_ms: row.get(1)?,
+                        closing: row.get(2)?,
+                        live: row.get(3)?,
+                        journalled: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Saves the kill switch's last press, or that it was turned off.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn save_kill_press(&self, press: Option<&KillPress>) -> Result<()> {
+        match press {
+            Some(press) => self.connection.execute(
+                "INSERT OR REPLACE INTO kill_switch
+                     (id, reason, pressed_ms, closing, live, journalled)
+                 VALUES (1, ?, ?, ?, ?, ?)",
+                rusqlite::params![
+                    press.reason,
+                    press.pressed_ms,
+                    press.closing,
+                    press.live,
+                    press.journalled
+                ],
+            )?,
+            None => self.connection.execute("DELETE FROM kill_switch", [])?,
+        };
         Ok(())
     }
 

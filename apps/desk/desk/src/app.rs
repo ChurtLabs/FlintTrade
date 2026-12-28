@@ -59,7 +59,7 @@ use crate::{
     settings_window::SettingsView,
     shortcuts::{
         self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio,
-        QuitDesk, ToggleNotices,
+        QuitDesk, StopNewOrders, ToggleNotices,
     },
     signals::SignalDesk,
     sound::{self, Cue, SoundOut},
@@ -252,6 +252,8 @@ impl Desk {
         cx.on_action(|_: &LockDesk, cx| {
             Self::global(cx).update(cx, |d, cx| d.lock(cx));
         });
+        // It only stops new orders, so it works with the desk locked too.
+        cx.on_action(|_: &StopNewOrders, cx| order_gate::stop_orders(false, None, cx));
         cx.on_action(|_: &ToggleNotices, cx| {
             let log = Self::global(cx).read(cx).notices.clone();
             log.update(cx, |l, cx| {
@@ -346,7 +348,8 @@ impl Desk {
             cx.observe(&practice, move |this, _, cx| {
                 let loss = order_gate::current_mtm(this, cx);
                 this.set_day(day_result(loss), cx);
-                if account.read(cx).halt().is_none()
+                if this.practice.read(cx).limits().is_none()
+                    && account.read(cx).halt().is_none()
                     && loss.is_some_and(|loss| order_gate::breached(loss, order_gate::MTM_LIMIT))
                 {
                     let main = this.main.as_ref().map(|(handle, _)| *handle);
@@ -988,6 +991,15 @@ fn announce_in(main: Option<AnyWindowHandle>, event: &notices::Event, cx: &mut A
     if !shown {
         notices::announce(event, None, cx);
     }
+}
+
+/// Says `event` in the main window once nothing is being changed: a notice
+/// reads the desk's mode, and stops the desk if that is being changed.
+pub fn say_in_main(event: notices::Event, cx: &mut App) {
+    cx.defer(move |cx| {
+        let main = Desk::global(cx).read(cx).main.as_ref().map(|(h, _)| *h);
+        announce_in(main, &event, cx);
+    });
 }
 
 /// Trips the MTM breaker, with its notice in the main window when there is

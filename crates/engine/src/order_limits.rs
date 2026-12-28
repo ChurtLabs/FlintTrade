@@ -33,7 +33,7 @@ use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::limits::{FIELDS, LimitsError, OrderLimits};
 use flinttrade_core::safety::overtrading::{GuardRecord, OvertradingGuard};
-use flinttrade_store::order_limits::{OrderLimitsDb, SavedLimits};
+use flinttrade_store::order_limits::{KillPress, OrderLimitsDb, SavedLimits};
 use http::StatusCode;
 use serde_json::{Value, json};
 use time::Date;
@@ -63,6 +63,8 @@ pub struct Remembered {
     unsaved: BTreeMap<(String, Date), Effect>,
     /// The accounts a day's loss is closing that may still hold something.
     closing: BTreeSet<String>,
+    /// The kill switch's press as last saved, once anything was.
+    press: Option<Option<KillPress>>,
 }
 
 impl Remembered {
@@ -81,6 +83,7 @@ impl Remembered {
             guards: BTreeMap::new(),
             unsaved: BTreeMap::new(),
             closing: BTreeSet::new(),
+            press: None,
         }
     }
 
@@ -167,6 +170,22 @@ impl Remembered {
         kept
     }
 
+    /// Saves the kill switch's last press, or that it was turned off; `false`
+    /// when it could not.
+    pub fn keep_press(&mut self, press: Option<&KillPress>) -> bool {
+        if self.press.as_ref() == Some(&press.cloned()) {
+            return true;
+        }
+        let kept = self
+            .db
+            .as_ref()
+            .is_some_and(|db| db.save_kill_press(press).is_ok());
+        if kept {
+            self.press = Some(press.cloned());
+        }
+        kept
+    }
+
     /// Saves `account`'s guard when it changed; `false` when it could not.
     pub fn keep_guard(
         &mut self,
@@ -200,9 +219,16 @@ impl State {
             Some(path) => OrderLimitsDb::open(path),
             None => OrderLimitsDb::in_memory(),
         };
-        let read =
-            opened.and_then(|db| Ok((db.limits()?, db.guards()?, db.unfinished_closes()?, db)));
-        let Ok((saved, guards, closing, db)) = read else {
+        let read = opened.and_then(|db| {
+            let read = (
+                db.limits()?,
+                db.guards()?,
+                db.unfinished_closes()?,
+                db.kill_press()?,
+            );
+            Ok((read, db))
+        });
+        let Ok(((saved, guards, closing, press), db)) = read else {
             return false;
         };
         let config = saved.limits.overtrading();
@@ -223,6 +249,17 @@ impl State {
         }
         self.remembered.closing.extend(closing);
         self.remembered.db = Some(db);
+        self.remembered.press = Some(press.clone());
+        match (&mut self.kill.press, press) {
+            // Pressed here before the file could be read. What an earlier
+            // press closed on Live still needs Live to turn it off.
+            (Some(now), before) => {
+                now.live |= before.is_some_and(|before| before.live);
+                let _ = self.remembered.keep_press(Some(now));
+            }
+            (None, Some(before)) => self.kill.remember(before),
+            (None, None) => {}
+        }
         self.put_in_force(saved);
         true
     }

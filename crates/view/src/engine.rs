@@ -193,6 +193,11 @@ pub mod route {
     /// (`{"pin": ..., "limits": {...}}`), answered by the Rust order routes.
     /// Needs a session. An engine without those routes has no such path.
     pub const ORDER_LIMITS: &str = "/api/v1/safety/limits";
+    /// The kill switch, one for Practice and Live: whether it is on (GET),
+    /// pressed with POST (`{"action": "stop"}` or `"close"`) and turned off
+    /// with DELETE (`{"pin": ...}`). The Rust order routes answer the read;
+    /// an engine without them answers 405 to it.
+    pub const KILL_SWITCH: &str = "/api/v1/safety/kill-switch";
 
     /// The engine's liveness with the decision model's state: Practice and
     /// Live, why it is not ready, and whether a Live qualification record
@@ -2628,6 +2633,39 @@ pub struct HeldQualification {
     pub qualified: bool,
     /// How many cases it ran.
     pub case_count: Option<u64>,
+}
+
+/// [`route::KILL_SWITCH`]'s data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillSwitchPage {
+    /// Whether it is on.
+    pub is_active: bool,
+    /// Whether the engine could read its saved record of it.
+    #[serde(default)]
+    pub readable: bool,
+    /// It is still closing what is open.
+    #[serde(default)]
+    pub closing: bool,
+    /// What the Practice account still holds; `None` when it can't be read.
+    #[serde(default)]
+    pub practice: Option<KillSwitchLeft>,
+    /// Whether every Live account closed with it is flat; `None` when Live
+    /// had no part.
+    #[serde(default)]
+    pub live_closed: Option<bool>,
+    /// What turning it off needs: `pin`, or `live` when Live accounts were
+    /// closed with it.
+    #[serde(default)]
+    pub reset_needs: Option<String>,
+}
+
+/// What an account still holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillSwitchLeft {
+    /// Open positions.
+    pub positions: u64,
+    /// Resting orders.
+    pub orders: u64,
 }
 
 /// [`route::ORDER_LIMITS`]'s data.

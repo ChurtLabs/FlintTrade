@@ -60,6 +60,10 @@ pub fn watched_mtm(practice: &PracticeDesk) -> Option<Decimal> {
 pub fn watch_breaker(window: Option<&mut Window>, cx: &mut App) -> bool {
     let desk = Desk::global(cx);
     let account = desk.read(cx).account.clone();
+    // The engine watches the day's loss itself when it keeps the limits.
+    if desk.read(cx).practice.read(cx).limits().is_some() {
+        return false;
+    }
     let Some(loss) = current_mtm(desk.read(cx), cx) else {
         return false;
     };
@@ -90,20 +94,9 @@ pub fn watch_breaker(window: Option<&mut Window>, cx: &mut App) -> bool {
     tripped
 }
 
-/// Turns the desk's kill switch on or off, and says so in `window` with a
-/// notice that stays, the safety alert and a log line.
-pub fn kill_switch(on: bool, window: &mut Window, cx: &mut App) {
-    let account = Desk::global(cx).read(cx).account.clone();
-    let changed = account.update(cx, |a, cx| {
-        let changed = set_kill_switch(a, on);
-        if changed {
-            cx.notify();
-        }
-        changed
-    });
-    if !changed {
-        return;
-    }
+/// Says that the kill switch turned on or off, in a notice that stays, with
+/// the safety alert and a log line.
+fn say_switch(on: bool, window: Option<&mut Window>, cx: &mut App) {
     logbook::note(if on {
         "safety: kill switch on"
     } else {
@@ -116,9 +109,83 @@ pub fn kill_switch(on: bool, window: &mut Window, cx: &mut App) {
     };
     notices::announce(
         &Event::new(Category::Safety, tone, desk::SAFETY_NOTICE, text).link(WidgetKind::Safety),
-        Some(window),
+        window,
         cx,
     );
+}
+
+/// Presses the kill switch, and closes everything when `close`. This desk
+/// refuses new orders from now; the engine is told at once when it shares
+/// the switch, and as soon as it can be otherwise.
+pub fn stop_orders(close: bool, window: Option<&mut Window>, cx: &mut App) {
+    let desk = Desk::global(cx);
+    let (account, practice) = {
+        let d = desk.read(cx);
+        (d.account.clone(), d.practice.clone())
+    };
+    let was_on = account.update(cx, |a, cx| {
+        let was_on = a.halt() == Some(Halt::KillSwitch);
+        press_kill_switch(a, close);
+        cx.notify();
+        was_on
+    });
+    if close {
+        logbook::note("safety: asked to close everything");
+    }
+    if !was_on {
+        say_switch(true, window, cx);
+    }
+    practice.update(cx, |p, cx| p.send_kill_press(cx));
+}
+
+/// Turns this desk's own kill switch off.
+pub fn take_orders(window: Option<&mut Window>, cx: &mut App) {
+    let presses = Desk::global(cx).read(cx).account.read(cx).presses();
+    engine_took_it_off(presses, window, cx);
+}
+
+/// Turns this desk's kill switch off once the engine has turned off the one
+/// they share, asked when [`Account::presses`] read `presses`. One pressed
+/// since stays on.
+pub fn engine_took_it_off(presses: u64, window: Option<&mut Window>, cx: &mut App) {
+    let account = Desk::global(cx).read(cx).account.clone();
+    let changed = account.update(cx, |a, cx| {
+        let changed = switched_off(a, presses);
+        cx.notify();
+        changed
+    });
+    if changed {
+        say_switch(false, window, cx);
+    }
+}
+
+/// Follows the engine's kill switch (`shared`, when it shares one) and its
+/// watch over the day's loss, then tells it of a press it has not taken.
+pub fn follow_kill_switch(shared: Option<bool>, watches: bool, cx: &mut App) {
+    let desk = Desk::global(cx);
+    let (account, practice) = {
+        let d = desk.read(cx);
+        (d.account.clone(), d.practice.clone())
+    };
+    let before = account.read(cx).halt() == Some(Halt::KillSwitch);
+    account.update(cx, |a, cx| {
+        if follow_engine(a, shared, watches) {
+            cx.notify();
+        }
+    });
+    let on = account.read(cx).halt() == Some(Halt::KillSwitch);
+    if on != before {
+        say_switch(on, None, cx);
+    }
+    practice.update(cx, |p, cx| p.send_kill_press(cx));
+}
+
+/// Says what became of "close everything" in the main window: the engine's
+/// own words, or that it did not confirm it.
+pub fn say_closed(words: String, cx: &mut App) {
+    let event = Event::new(Category::Safety, Tone::Warning, desk::SAFETY_NOTICE, words)
+        .link(WidgetKind::Safety);
+    crate::app::say_in_main(event, cx);
 }
 
 /// What a refusal of an order made in `mode` says. A halted account and a
@@ -235,7 +302,16 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     let now = crate::engine::now_ist();
     let mode = practice.read(cx).mode();
     let check = practice.read(cx).check(now, cx);
-    let priced = ticket_for(&market.read(cx).live, order.intent, now);
+    let priced = ticket_for(&market.read(cx).live, order.intent, now).map(|ticket| {
+        let Intent::Trade {
+            instrument, side, ..
+        } = order.intent;
+        let held = practice.read(cx);
+        let unread = held.book().map_or(0, |book| {
+            account.read(cx).unread_lots(instrument, side, book.read_at)
+        });
+        ticket.against(held.positions(), unread)
+    });
     let decision = account.update(cx, |a, cx| {
         let d = order_gate(&order, mode, check, priced, placed, a);
         // The journal changed.
@@ -261,7 +337,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     let Some(reader) = engine.read(cx).reader() else {
         let refusal = Refusal::Practice(Blocked::SignedOut);
         account.update(cx, |a, cx| {
-            a.answer(id, Outcome::Refused(refusal));
+            a.answer(id, Outcome::Refused(refusal), now);
             cx.notify();
         });
         logbook::note(&format!(
@@ -299,7 +375,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
                 engine.update(cx, |link, cx| link.read_failed(generation, error, cx));
             }
             account.update(cx, |a, cx| {
-                a.answer(id, outcome.clone());
+                a.answer(id, outcome.clone(), crate::engine::now_ist());
                 cx.notify();
             });
             logbook::note(&format!(
@@ -721,7 +797,9 @@ mod tests {
         // such request carries the Practice mode header; no other request
         // does.
         let client = include_str!("../../core/src/engine/client.rs");
-        assert_eq!(client.matches("Method::Post").count(), 3);
+        assert_eq!(client.matches("Method::Post").count(), 4);
+        // The kill switch, pressed and turned off.
+        assert_eq!(client.matches("path: route::KILL_SWITCH").count(), 1);
         // The day's note and the order limits.
         assert_eq!(client.matches("Method::Put").count(), 2);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);

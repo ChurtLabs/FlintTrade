@@ -11,7 +11,8 @@
 //! change, the host's record takes the usual name.
 //!
 //! A record names when the switch was pressed (IST), the signed-in subject,
-//! the reason, how the emergency writes ended and whether a reset was
+//! the reason, whether it stops new
+//! orders or closes everything, how the emergency writes ended and whether a reset was
 //! confirmed with open exposure. It never holds a token, a token id or a
 //! broker credential.
 
@@ -67,6 +68,14 @@ fn fields(entry: &AuditEntry) -> Vec<(String, Value)> {
         ("actor_id", Value::Str(entry.actor_id.clone())),
         ("requested_at", Value::Str(at)),
         (
+            "action",
+            match entry.action {
+                AuditAction::Activated if entry.closing => Value::Str("close".to_owned()),
+                AuditAction::Activated => Value::Str("stop".to_owned()),
+                AuditAction::Reset => Value::Null,
+            },
+        ),
+        (
             "emergency_complete",
             entry.emergency_complete.map_or(Value::Null, Value::Bool),
         ),
@@ -101,6 +110,7 @@ mod tests {
             at: IstDateTime::new(date!(2026 - 12 - 22), time!(10:30)),
             actor_id: "owner".to_owned(),
             reason: String::new(),
+            closing: true,
             emergency_complete: None,
             override_incomplete: true,
             recorded_by_owner,

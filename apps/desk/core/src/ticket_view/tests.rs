@@ -78,6 +78,7 @@ fn context<'a>(mode: Option<Mode>, live: &'a LivePrices, last: Option<&'a Entry>
         mode,
         check: confirmed(),
         halt: None,
+        held: None,
         live,
         now: now(),
         last,
@@ -456,6 +457,28 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     let mut cx = context(Some(Mode::Practice), &live_prices, None);
     cx.halt = Some(Halt::KillSwitch);
     assert_eq!(build(&f, &cx).gate, desk::REFUSED_KILL_SWITCH);
+    // One that only closes what is open still goes.
+    let shown = order(&f, Some(Mode::Practice)).expect("order");
+    let ticket = ticket_for(&live_prices, shown.intent, now()).expect("priced");
+    let units = i64::try_from(ticket.quantity()).expect("units");
+    let mut held: PracticePositions = serde_json::from_value(serde_json::json!({
+        "positions": [{
+            "symbol": ticket.symbol, "exchange": ticket.exchange, "product": "MIS",
+            "net_qty": units, "avg_price": "1", "realised_pnl": "0", "unrealised_pnl": "0",
+            "updated_at": "2026-12-15T04:50:00Z",
+        }],
+    }))
+    .expect("positions");
+    held.positions[0].net_qty = match ticket.side {
+        Side::Buy => -units,
+        Side::Sell => units,
+    };
+    cx.held = Some(&held);
+    assert_eq!(build(&f, &cx).gate, w::READY);
+    let mut less = held.clone();
+    less.positions[0].net_qty /= 2;
+    cx.held = Some(&less);
+    assert_eq!(build(&f, &cx).gate, desk::REFUSED_KILL_SWITCH);
     let mut cx = context(Some(Mode::Practice), &live_prices, None);
     cx.now = later(31);
     let stale = build(&f, &cx);
@@ -486,6 +509,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
             order_id: "SB-1".to_owned(),
             warning: String::new(),
         },
+        now(),
     );
     let filled = outcome_line(account.journal().last().expect("line"));
     assert_eq!(

@@ -2727,6 +2727,9 @@ class KillSwitch:
         if normal_write_drain_timeout < 0:
             raise ValueError("normal_write_drain_timeout must be non-negative")
         self._active = False
+        # The latch came from the journal, not from a press here, so it ends
+        # when its episode does: the Rust engine shares the journal.
+        self._restored = False
         self._reason: str = ""
         self._emergency_dispatcher = emergency_dispatcher
         self._emergency_journal: EmergencyIntentJournalProtocol | None = None
@@ -2743,7 +2746,35 @@ class KillSwitch:
     @property
     def is_active(self) -> bool:
         with self._condition:
+            self._follow_journal_locked()
             return self._active
+
+    def _follow_journal_locked(self) -> None:
+        """Take over a durable latch made elsewhere, and let go of one ended there.
+
+        A press made here ends only with a reset here. A journal that cannot be
+        read, or that has fallen back to this process, changes nothing.
+        """
+        journal = self._emergency_journal
+        if journal is None or getattr(journal, "degraded", False) or (self._active and not self._restored):
+            return
+        try:
+            episodes = journal.active_episodes("l5")
+        except Exception:  # noqa: BLE001 - admission reads it again and refuses
+            return
+        if episodes:
+            self._restore_locked()
+        elif self._restored:
+            self._active = False
+            self._restored = False
+            self._reason = ""
+
+    def _restore_locked(self) -> None:
+        if not self._active:
+            self._active = True
+            self._restored = True
+        if not self._reason:
+            self._reason = "restored durable emergency episode"
 
     @property
     def reason(self) -> str:
@@ -2793,9 +2824,9 @@ class KillSwitch:
                 except Exception as exc:
                     raise SafetyBypassError("emergency journal unavailable; broker write refused") from exc
                 if "l5" in durable_sources:
-                    self._active = True
-                    if not self._reason:
-                        self._reason = "restored durable emergency episode"
+                    self._restore_locked()
+                else:
+                    self._follow_journal_locked()
             if self._active:
                 raise KillSwitchActiveError("kill switch is active; broker write refused")
             self._normal_writes_in_progress += 1
@@ -2818,9 +2849,7 @@ class KillSwitch:
         with self._condition:
             self._emergency_journal = journal
             if episodes:
-                self._active = True
-                if not self._reason:
-                    self._reason = "restored durable emergency episode"
+                self._restore_locked()
 
     def _selector_complete_locked(self, selector: str) -> bool:
         return all(
@@ -3072,6 +3101,7 @@ class KillSwitch:
         """
         with self._condition:
             self._active = True
+            self._restored = False
             self._reason = str(reason)
             self._dispatches_in_progress += 1
             self._activation_sequence += 1
@@ -3293,12 +3323,14 @@ class KillSwitch:
                         "emergency journal unavailable; kill switch remains active"
                     ) from exc
             self._active = False
+            self._restored = False
             self._reason = ""
             self._emergency_outcomes.clear()
         logger.warning("Kill switch deactivated — manual override by operator")
 
     def validate(self) -> SafetyResult:
         with self._condition:
+            self._follow_journal_locked()
             active = self._active
             reason = self._reason
         if active:

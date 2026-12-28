@@ -73,6 +73,11 @@ pub struct World {
     pub audits: Vec<AuditEntry>,
     pub audit_down: bool,
     pub pin_tries: usize,
+    /// Runs once while a PIN is checked.
+    pub at_pin: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs once while the writes' owner is asked for a reset, before it
+    /// ends anything.
+    pub at_reset: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
@@ -213,7 +218,13 @@ pub const PIN: &str = "4821";
 
 impl PinCheck for Shared {
     fn check(&self, pin: &str, _peer: &str) -> PinAnswer {
-        self.with(|w| w.pin_tries += 1);
+        let meanwhile = self.with(|w| {
+            w.pin_tries += 1;
+            w.at_pin.take()
+        });
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         if pin == PIN {
             PinAnswer::Right
         } else {
@@ -261,6 +272,9 @@ impl EmergencyRunner for Shared {
     }
 
     fn authorise_reset(&self, _principal: &Principal, _request: &Request) -> ResetAnswer {
+        if let Some(meanwhile) = self.with(|w| w.at_reset.take()) {
+            meanwhile();
+        }
         self.with(|w| {
             w.reset_asks += 1;
             if let Some(journal) = &w.owner_journal {
@@ -314,6 +328,21 @@ pub fn engine_trading(path: &std::path::Path) -> (Engine, Shared) {
 /// The same, keeping its order limits at `path`.
 pub fn engine_keeping(path: &std::path::Path) -> (Engine, Shared) {
     build(None, None, None, Some(path.to_path_buf()))
+}
+
+/// The same, with everything it saves: the durable latch in the workspace
+/// `root`, the Practice account at `account` and the limits at `limits`.
+pub fn engine_with(
+    root: &std::path::Path,
+    account: &std::path::Path,
+    limits: &std::path::Path,
+) -> (Engine, Shared) {
+    build(
+        None,
+        Some(EmergencyJournal::new(root)),
+        Some(account.to_path_buf()),
+        Some(limits.to_path_buf()),
+    )
 }
 
 /// The Practice account the store's tests use, copied into `dir`.
