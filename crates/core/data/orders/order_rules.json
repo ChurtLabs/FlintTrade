@@ -459,6 +459,74 @@
       "message": "This order has been modified {limit} times. Place a new order."
     },
     {
+      "id": "upstox-order-rate-limits",
+      "authority": "broker",
+      "level": "block",
+      "source": "Upstox",
+      "description": "Upstox limits orders to 10 per second, 500 per minute and 2,000 per 30 minutes, with new orders, changes and cancels counted together.",
+      "check": "order_budget",
+      "scope": {
+        "exchange": "all",
+        "broker": "upstox",
+        "instrument": "all",
+        "order_types": [
+          "all"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {
+        "per_second": 10,
+        "per_minute": 500,
+        "per_30_minutes": 2000
+      },
+      "message": "Not placed. Limit is {limit} orders per {window}. Retry in {wait}."
+    },
+    {
+      "id": "modifications-per-order",
+      "authority": "product",
+      "level": "block",
+      "source": "FlintTrade",
+      "description": "FlintTrade sends at most 25 changes to one order, with any broker. Exchanges watch accounts that keep changing orders.",
+      "check": "modification_cap",
+      "scope": {
+        "exchange": "all",
+        "broker": "all",
+        "instrument": "all",
+        "order_types": [
+          "all"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {
+        "max_modifications": 25
+      },
+      "message": "This order has been modified {limit} times. Place a new order."
+    },
+    {
+      "id": "modifications-build-up",
+      "authority": "product",
+      "level": "warn",
+      "source": "FlintTrade",
+      "description": "FlintTrade warns from the 20th change to one order.",
+      "check": "modification_cap",
+      "scope": {
+        "exchange": "all",
+        "broker": "all",
+        "instrument": "all",
+        "order_types": [
+          "all"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {
+        "max_modifications": 20
+      },
+      "message": "This order has been modified {count} times. The limit is 25."
+    },
+    {
       "id": "dhan-market-price-protection",
       "authority": "broker",
       "level": "info",

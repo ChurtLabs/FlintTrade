@@ -395,14 +395,10 @@ def _record_cancels() -> None:
     cancel(
         "a GTT id goes to the GTT cancel",
         "GTT-C25010100000001",
-        register="upstox-gtt-not-ported",
-        rust={"error": "variety_not_ported"},
     )
     cancel(
         "a lower-case GTT id goes to the GTT cancel",
         "gtt-c1",
-        register="upstox-gtt-not-ported",
-        rust={"error": "variety_not_ported"},
     )
 
 

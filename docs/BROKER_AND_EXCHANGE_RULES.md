@@ -51,6 +51,9 @@ or the wait before the next order).
 | `kotak-market-order-no-ltp` | Blocks | all exchanges · Kotak Neo · options · MARKET | 2026-04-01 | Kotak rejects market orders on contracts with no traded price for the day. | This contract hasn't traded today. Use a limit price. |
 | `dhan-order-rate-limits` | Blocks | all exchanges · Dhan · all instruments | 2026-04-01 | Dhan limits orders to 10 per second, 250 per minute, 1,000 per hour and 7,000 per day, with 25 modifications per order. | Not placed. Limit is {limit} orders per {window}. Retry in {wait}. |
 | `dhan-modifications-per-order` | Blocks | all exchanges · Dhan · all instruments | 2026-04-01 | Dhan accepts at most 25 changes to one order. | This order has been modified {limit} times. Place a new order. |
+| `upstox-order-rate-limits` | Blocks | all exchanges · Upstox · all instruments | 2026-04-01 | Upstox limits orders to 10 per second, 500 per minute and 2,000 per 30 minutes, with new orders, changes and cancels counted together. | Not placed. Limit is {limit} orders per {window}. Retry in {wait}. |
+| `modifications-per-order` | Blocks | all exchanges · all brokers · all instruments | 2026-04-01 | FlintTrade sends at most 25 changes to one order, with any broker. Exchanges watch accounts that keep changing orders. | This order has been modified {limit} times. Place a new order. |
+| `modifications-build-up` | Warns | all exchanges · all brokers · all instruments | 2026-04-01 | FlintTrade warns from the 20th change to one order. | This order has been modified {count} times. The limit is 25. |
 | `dhan-market-price-protection` | Info | all exchanges · Dhan · futures and options · MARKET | 2026-04-01 | Dhan sends API market orders as limit orders with market price protection. The band depends on the instrument and time of day. | Market orders are sent as limits near the last price and may not fill. |
 | `kotak-market-price-protection` | Warns | all exchanges · Kotak Neo · all instruments · MARKET | 2026-04-01 | Kotak sends market orders as limit orders within a protection band of the last price. | Market orders are sent as limits within {band} of the last price and may not fill. |
 | `dhan-intraday-square-off` | Warns | all exchanges · Dhan · futures and options · MIS | 2026-04-01 | Dhan squares off open intraday F&O positions from 15:25. | Intraday F&O positions are closed from 15:25. Exit before then. |
@@ -73,10 +76,12 @@ name the action:
 | Modify | Not modified. Limit is 10 orders per second per exchange. Retry in 1 second. |
 | Cancel | Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second. |
 
-In Live on Dhan, a place or modify over the `dhan-order-rate-limits` budget is
-refused with HTTP 429 and the row's message, which starts `Not modified.` for a modify. A cancel counts toward that budget
-but is never refused by it. A 26th change to one order is refused by
-`dhan-modifications-per-order`.
+In Live on Dhan and Upstox, a place or modify over the broker's own budget
+(`dhan-order-rate-limits`, `upstox-order-rate-limits`) is refused with HTTP 429
+and the row's message, which starts `Not modified.` for a modify. A cancel counts
+toward that budget but is never refused by it. A 26th change to one order is
+refused with every broker (`modifications-per-order`, and
+`dhan-modifications-per-order` on Dhan).
 
 ## Checked by the broker
 

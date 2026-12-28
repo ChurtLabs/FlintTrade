@@ -309,6 +309,21 @@ def record_order_budget() -> None:
         + checks("dhan", [31.0]),
     )
     sequence(
+        "every broker stops at twenty-five changes",
+        checks("upstox", [float(i) for i in range(26)], modify="A1")
+        + checks("kotakneo", [float(i) for i in range(26)], modify="A1"),
+    )
+    sequence(
+        "Upstox's minute window",
+        [{"op": "run", "broker": "upstox", "start": 0.0, "step": 0.105, "count": 500}]
+        + checks("upstox", [55.0, 59.9, 60.0]),
+    )
+    sequence(
+        "Upstox's thirty-minute window",
+        [{"op": "run", "broker": "upstox", "start": 0.0, "step": 0.75, "count": 2000}]
+        + checks("upstox", [1500.0, 1799.5, 1800.0, 1800.0]),
+    )
+    sequence(
         "the modification cap counts each order",
         checks("dhan", [0.0, 1.0, 2.0], modify="X") + checks("dhan", [3.0, 4.0], modify="Y"),
     )

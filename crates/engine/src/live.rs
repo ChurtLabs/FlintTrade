@@ -489,11 +489,13 @@ pub struct Sizing {
 /// the freeze's cap, then not a lot multiple, then no known freeze on a
 /// segment that has one, each HTTP 400 `quantity_admission`; then
 /// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`. Nothing is
-/// split.
+/// split here.
 ///
 /// `exit` says whether the order is proven only to reduce an open position.
 /// It is asked only when needed. Such an order is not held to the lots
-/// limit, and goes on when the lot or the freeze is not known.
+/// limit, and goes on when the lot or the freeze is not known. One that also
+/// says it is an exit (`exit_only`) may be over the freeze, in whole lots:
+/// the broker splits it.
 #[must_use]
 pub fn quantity_refusal(
     order: &OrderBody,
@@ -523,6 +525,11 @@ pub fn quantity_refusal(
             None
         }
         Err(QuantityRefusal::NotPositive) => Some("quantity must be positive".to_owned()),
+        Err(QuantityRefusal::OverMax { .. })
+            if order.exit_only && lot.is_none_or(|lot| quantity.is_multiple_of(lot)) && exit() =>
+        {
+            None
+        }
         Err(QuantityRefusal::OverMax { cap }) => Some(format!(
             "Max {} per order for {}. Place smaller orders.",
             words::indian_quantity(cap),

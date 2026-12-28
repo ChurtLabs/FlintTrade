@@ -601,6 +601,7 @@ def _wait_label(seconds: int) -> str:
 _WINDOWS: tuple[tuple[str, str, float], ...] = (
     ("per_second", "second", 1.0),
     ("per_minute", "minute", 60.0),
+    ("per_30_minutes", "30 minutes", 1800.0),
     ("per_hour", "hour", 3600.0),
     ("per_day", "day", 86400.0),
 )
@@ -635,6 +636,8 @@ class OrderBudget:
         key = str(broker or "").strip().lower()
         budget_rows = _broker_rows("order_budget", key, day)
         cap_rows = _broker_rows("modification_cap", key, day) if modify_order_id else []
+        # A row that only warns is the Rust router's to report.
+        cap_rows = [row for row in cap_rows if row.level == "block"]
         if not budget_rows and not cap_rows:
             return None
         with self._lock:
@@ -680,7 +683,7 @@ class OrderBudget:
 # ---------------------------------------------------------------------------
 
 
-_BROKER_LABELS = {"dhan": "Dhan", "kotakneo": "Kotak Neo", "practice": "Practice"}
+_BROKER_LABELS = {"dhan": "Dhan", "kotakneo": "Kotak Neo", "practice": "Practice", "upstox": "Upstox"}
 
 _LEVEL_LABELS = {"block": "Blocks", "warn": "Warns", "info": "Info"}
 

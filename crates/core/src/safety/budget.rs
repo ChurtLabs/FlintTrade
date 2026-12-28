@@ -2,10 +2,13 @@
 //!
 //! Some brokers publish more limits than the per-second cap: Dhan takes at
 //! most 10 orders a second, 250 a minute, 1,000 an hour and 7,000 a day,
-//! and 25 changes to one order. Those limits are dated rows of the order
+//! and 25 changes to one order; Upstox takes at most 10 a second, 500 a
+//! minute and 2,000 in 30 minutes. Those limits are dated rows of the order
 //! rules table (`order_budget` and `modification_cap` checks, read through
-//! [`crate::orders::rules`]); a broker with no row in force is never
-//! refused here.
+//! [`crate::orders::rules`]). A broker with no budget row in force has no
+//! window here; the 25 changes hold for every broker, and a
+//! `modification_cap` row that only warns is read by
+//! [`OrderBudget::change_note`].
 //!
 //! [`OrderBudget::check_and_record`] refuses a write that would go over any
 //! window of a budget row, and a modify that would go over a modification
@@ -23,7 +26,7 @@ use time::Date;
 
 use crate::brokers::reads::pyvalue::py_strip;
 use crate::orders::OrderError;
-use crate::orders::rules::{self, Check, Rule};
+use crate::orders::rules::{self, Check, Level, Rule, RuleResult, RuleValue};
 
 /// A day in seconds: the longest window, and how long a write is kept.
 const DAY_SECONDS: Decimal = Decimal::from_parts(86_400, 0, 0, false, 0);
@@ -35,6 +38,8 @@ crate::codes::codes! {
         Second => "second",
         /// One minute (`per_minute`).
         Minute => "minute",
+        /// Thirty minutes (`per_30_minutes`).
+        HalfHour => "30 minutes",
         /// One hour (`per_hour`).
         Hour => "hour",
         /// One day (`per_day`).
@@ -49,6 +54,7 @@ impl Window {
         match self {
             Self::Second => "per_second",
             Self::Minute => "per_minute",
+            Self::HalfHour => "per_30_minutes",
             Self::Hour => "per_hour",
             Self::Day => "per_day",
         }
@@ -60,6 +66,7 @@ impl Window {
         match self {
             Self::Second => 1,
             Self::Minute => 60,
+            Self::HalfHour => 1_800,
             Self::Hour => 3_600,
             Self::Day => 86_400,
         }
@@ -176,6 +183,9 @@ impl OrderBudget {
         let budget_rows = rows(Check::OrderBudget, &key, on)?;
         let cap_rows = if modify.is_some() {
             rows(Check::ModificationCap, &key, on)?
+                .into_iter()
+                .filter(|row| row.level == Level::Block)
+                .collect()
         } else {
             Vec::new()
         };
@@ -254,6 +264,43 @@ impl OrderBudget {
         history.push(now);
         self.writes.insert(key, history);
         Ok(())
+    }
+
+    /// The warning that the changes to one order are building up, once a
+    /// row that warns has been reached.
+    ///
+    /// # Errors
+    ///
+    /// [`OrderError`] when the rules table cannot be read or a row's limit
+    /// is not a whole number.
+    pub fn change_note(
+        &self,
+        broker: &str,
+        order_id: &str,
+        on: Date,
+    ) -> Result<Option<RuleResult>, OrderError> {
+        let key = broker_key(broker);
+        let warns = rows(Check::ModificationCap, &key, on)?
+            .into_iter()
+            .filter(|row| row.level == Level::Warn)
+            .collect::<Vec<_>>();
+        let count = self
+            .modifications
+            .get(&(key, order_id.to_owned()))
+            .copied()
+            .unwrap_or(0);
+        for row in warns {
+            if count >= whole(row, "max_modifications")? {
+                return Ok(Some(RuleResult::new(
+                    row,
+                    vec![(
+                        "count",
+                        RuleValue::Quantity(i64::try_from(count).unwrap_or(i64::MAX)),
+                    )],
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// The broker's writes still inside a day of `now`.

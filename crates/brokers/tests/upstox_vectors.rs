@@ -108,25 +108,42 @@ fn expected(case: &Value) -> &Value {
 
 fn path_of(call: &str) -> &'static str {
     match call {
-        "place_order" => "/v2/order/place",
-        "place_order_v3" => "/v3/order/place",
-        "modify_order" => "/v2/order/modify",
+        "place_order" | "place_order_v3" => "/v3/order/place",
+        "modify_order" => "/v3/order/modify",
         other => panic!("unexpected call {other}"),
     }
 }
 
-fn check_body(note: &str, request: &Request, expect: &Value) {
+/// The recorded request in its version 3 form (register:
+/// `upstox-v3-orders`): a place says `slice`, and a modify leaves out a
+/// quantity it does not change, where the gateway's version 2 sent 0.
+fn version_3(expect: &Value, exit_only: bool) -> Value {
+    let mut params = expect["params"].clone();
+    let fields = params.as_object_mut().unwrap();
+    match expect["call"].as_str().unwrap() {
+        "place_order" => {
+            fields.insert("slice".to_owned(), Value::Bool(exit_only));
+        }
+        "modify_order" => {
+            fields.retain(|key, value| {
+                !(matches!(key.as_str(), "quantity" | "disclosed_quantity")
+                    && value.as_i64() == Some(0))
+            });
+        }
+        _ => {}
+    }
+    params
+}
+
+fn check_body(note: &str, request: &Request, expect: &Value, exit_only: bool) {
     assert_eq!(
         request.path,
         path_of(expect["call"].as_str().unwrap()),
         "{note}"
     );
     let body: Value = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
-    assert!(
-        same_json(&body, &expect["params"]),
-        "{note}: body {body} != {}",
-        expect["params"]
-    );
+    let params = version_3(expect, exit_only);
+    assert!(same_json(&body, &params), "{note}: body {body} != {params}");
 }
 
 fn check_place(case: &Value) {
@@ -151,7 +168,7 @@ fn check_place(case: &Value) {
         (error, Some(_)) => {
             let request = built.unwrap_or_else(|e| panic!("{note}: {e:?}"));
             assert_eq!(request.method, Method::Post, "{note}");
-            check_body(&note, &request, expect);
+            check_body(&note, &request, expect, order.exit_only);
             let ids = order_ids(&case["reply"]);
             match error {
                 Some(_) => assert_eq!(ids, Err(WriteError::AckInvalid), "{note}"),
@@ -185,31 +202,28 @@ fn check_modify(case: &Value) {
     } else {
         let request = built.unwrap_or_else(|e| panic!("{note}: {e:?}"));
         assert_eq!(request.method, Method::Put, "{note}");
-        check_body(&note, &request, expect);
+        check_body(&note, &request, expect, false);
     }
 }
 
 fn check_cancel(case: &Value) {
     let note = text(case, "note");
-    let built = cancel_request(&text(case, "order_id"));
+    let request = cancel_request(&text(case, "order_id")).unwrap();
     let expect = expected(case);
-    if let Some(error) = expect.get("error") {
-        assert_eq!(
-            built.map_err(|e| e.code()),
-            Err(error.as_str().unwrap()),
-            "{note}"
-        );
-    } else {
-        assert_eq!(expect["call"], "cancel_order", "{note}");
-        let request = built.unwrap();
-        assert_eq!(request.method, Method::Delete);
-        assert_eq!(request.path, "/v2/order/cancel");
-        assert_eq!(
-            request.query,
-            vec![("order_id", expect["params"].as_str().unwrap().to_owned())],
-            "{note}"
-        );
+    assert_eq!(request.method, Method::Delete);
+    if expect["call"] == "cancel_gtt_order" {
+        assert_eq!(request.path, "/v3/order/gtt/cancel", "{note}");
+        let body: Value = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body, expect["params"], "{note}");
+        return;
     }
+    assert_eq!(expect["call"], "cancel_order", "{note}");
+    assert_eq!(request.path, "/v3/order/cancel");
+    assert_eq!(
+        request.query,
+        vec![("order_id", expect["params"].as_str().unwrap().to_owned())],
+        "{note}"
+    );
 }
 
 fn check_ack(case: &Value) {
@@ -249,6 +263,7 @@ fn check_error(case: &Value) {
         kind,
         broker_code,
         message,
+        status,
     } = broker_error(&response)
     else {
         panic!("{note}: not a broker error");
@@ -258,6 +273,7 @@ fn check_error(case: &Value) {
         kind_of(expect["error"].as_str().unwrap()),
         "{note}"
     );
+    assert_eq!(status, response.status, "{note}");
     assert_eq!(broker_code, text(expect, "broker_code"), "{note}");
     assert_eq!(message, text(expect, "message"), "{note}");
 }

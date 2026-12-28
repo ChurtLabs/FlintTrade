@@ -31,11 +31,11 @@ NIFTY_CE = "NIFTY25NOV2624000CE"
 SENSEX_CE = "SENSEX27NOV2680000CE"
 _TODAY = date(2026, 11, 20)
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
-_EVALUATOR_PLACEHOLDERS = {"max_gap", "low", "high", "limit", "window", "wait", "broker_name", "band", "qty"}
+_EVALUATOR_PLACEHOLDERS = {"max_gap", "low", "high", "limit", "window", "wait", "broker_name", "band", "qty", "count"}
 LEVELS = ("block", "warn", "info")
 AUTHORITIES = ("regulatory", "exchange", "broker", "product")
 SCOPE_EXCHANGES = {"all", "NSE", "BSE", "MCX"}
-SCOPE_BROKERS = {"all", "dhan", "kotakneo", "practice"}
+SCOPE_BROKERS = {"all", "dhan", "kotakneo", "practice", "upstox"}
 SCOPE_INSTRUMENTS = {"all", "option", "future", "equity", "derivative"}
 SCOPE_ORDER_TYPES = {"all", "MARKET", "LIMIT", "SL", "SL-M"}
 NOT_PER_ORDER_CHECKS = {"order_rate", "order_budget", "modification_cap", "live_acknowledgement"}
@@ -332,6 +332,9 @@ def test_every_rule_is_covered_by_an_effective_date_test() -> None:
         "self-built-algo-undertaking",
         "dhan-order-rate-limits",
         "dhan-modifications-per-order",
+        "upstox-order-rate-limits",
+        "modifications-per-order",
+        "modifications-build-up",
     }
     assert covered == {row["id"] for row in _RAW_ROWS}
 
@@ -595,8 +598,36 @@ def test_order_budget_windows_and_wait_message() -> None:
     assert refused is not None
     assert refused.message == "Not placed. Limit is 250 orders per minute. Retry in 35 seconds."
     assert refused.source == "Dhan"
-    # Other brokers have no published budget rows.
-    assert budget.check_and_record("upstox", now=25.0, on=on) is None
+    # A broker with no published budget row is never held back here.
+    assert budget.check_and_record("kotakneo", now=25.0, on=on) is None
+
+
+def test_upstox_counts_five_hundred_a_minute_and_two_thousand_in_thirty_minutes() -> None:
+    on = date(2026, 12, 28)
+    budget = OrderBudget()
+    for i in range(500):
+        assert budget.check_and_record("upstox", now=i * 0.105, on=on) is None
+    refused = budget.check_and_record("upstox", now=55.0, on=on)
+    assert refused is not None and refused.source == "Upstox"
+    assert refused.message == "Not placed. Limit is 500 orders per minute. Retry in 5 seconds."
+
+    budget = OrderBudget()
+    for i in range(2000):
+        assert budget.check_and_record("upstox", now=i * 0.8, on=on) is None
+    refused = budget.check_and_record("upstox", now=1700.0, on=on)
+    assert refused is not None
+    assert refused.message == "Not placed. Limit is 2000 orders per 30 minutes. Retry in 2 minutes."
+
+
+def test_every_broker_stops_at_twenty_five_changes_to_one_order() -> None:
+    on = date(2026, 12, 28)
+    for broker in ("upstox", "kotakneo", "groww"):
+        budget = OrderBudget()
+        for second in range(25):
+            assert budget.check_and_record(broker, now=float(second), on=on, modify_order_id="A") is None
+        cap = budget.check_and_record(broker, now=26.0, on=on, modify_order_id="A")
+        assert cap is not None and cap.rule_id == "modifications-per-order"
+        assert cap.message == "This order has been modified 25 times. Place a new order."
 
 
 def test_order_budget_names_a_refused_modify_and_leaves_the_modification_cap_alone() -> None:
