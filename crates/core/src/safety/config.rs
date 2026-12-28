@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use rust_decimal::Decimal;
 use serde_json::{Map, Value};
 
 use super::{daily, greeks, order, position};
@@ -27,6 +28,9 @@ pub struct SafetyConfig {
     pub pnl_pause_pct: f64,
     /// L4: the hard stop, in percent (above the pause).
     pub pnl_kill_pct: f64,
+    /// L4: the hard stop in rupees, when it is reached before the percentage.
+    /// Not a stored field here: [`super::limits::OrderLimits`] sets it.
+    pub pnl_kill_rupees: Option<Decimal>,
     /// L1: whether market hours are checked.
     pub check_market_hours: bool,
 }
@@ -42,6 +46,7 @@ impl Default for SafetyConfig {
             max_net_vega: greeks::DEFAULT_MAX_NET_VEGA,
             pnl_pause_pct: daily::DEFAULT_PAUSE_PCT,
             pnl_kill_pct: daily::DEFAULT_KILL_PCT,
+            pnl_kill_rupees: None,
             check_market_hours: true,
         }
     }
@@ -223,6 +228,7 @@ impl SafetyConfig {
             max_net_vega,
             pnl_pause_pct,
             pnl_kill_pct,
+            pnl_kill_rupees: None,
             check_market_hours,
         })
     }
@@ -291,6 +297,7 @@ impl SafetyConfig {
         daily::Limits {
             pause_pct: self.pnl_pause_pct,
             kill_pct: self.pnl_kill_pct,
+            kill_rupees: self.pnl_kill_rupees,
         }
     }
 }

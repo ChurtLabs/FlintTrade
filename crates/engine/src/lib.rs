@@ -30,6 +30,9 @@
 //! - [`decision`]: the decision model: what is asked about an order's note
 //!   and what each answer means (row 36). It is asked with the state let go
 //!   ([`Held::unlocked`]), so a slow model never holds up the kill switch.
+//! - [`order_limits`]: FlintTrade's own limits, saved, changed only with the
+//!   PIN ([`pin`]), checked on new entries in Practice and Live alike, and
+//!   the two steps of the day's loss.
 //! - [`limits`]: the per-user and per-process request budgets, smart orders
 //!   at 2 and 20 a second (row 101).
 //! - [`signin`]: sign-in, first-run setup, the PIN, the authenticator, the
@@ -68,7 +71,9 @@ pub mod live;
 pub mod margins;
 pub mod market;
 pub mod mode_switch;
+pub mod order_limits;
 pub mod orders;
+pub mod pin;
 pub mod practice;
 pub mod session;
 pub mod signin;
@@ -97,6 +102,8 @@ use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
 use crate::live::{DecisionModel, DecisionModelDown, LiveAccounts, NoLiveAccounts};
 use crate::margins::{BrokerMargins, NoMargins};
 use crate::mode_switch::{NoModeSwitch, ScreenModeSwitch};
+use crate::order_limits::Remembered;
+use crate::pin::{NoPin, PinCheck};
 use crate::practice::{PracticeDesk, Ticks};
 use crate::session::{NoSessions, TokenVerifier};
 
@@ -197,6 +204,10 @@ pub struct Services {
     pub margins: Box<dyn BrokerMargins>,
     /// The saved Practice account. `None` keeps the book in memory.
     pub practice: Option<PathBuf>,
+    /// The saved order limits. `None` keeps them in memory.
+    pub limits: Option<PathBuf>,
+    /// The PIN the order limits change behind.
+    pub pin: Box<dyn PinCheck>,
 }
 
 impl Services {
@@ -217,6 +228,8 @@ impl Services {
             contracts: Box::new(NoListings),
             margins: Box::new(NoMargins),
             practice: None,
+            limits: None,
+            pin: Box::new(NoPin),
         }
     }
 }
@@ -226,6 +239,9 @@ impl Services {
 pub struct State {
     /// Layer 5 and its last emergency report.
     pub kill: KillState,
+    /// The order limits, each account's day of loss and its overtrading
+    /// guard, as they are saved.
+    pub remembered: Remembered,
     /// The safety layers' limits.
     pub safety: SafetyConfig,
     /// FlintTrade's own limit on an order's size, in lots.
@@ -300,10 +316,12 @@ impl Engine {
         let mut book = PracticeBook::new(config)?;
         book.slippage = practice::MARKET_SLIPPAGE;
         let store = services.practice.as_ref().map(PracticeStore::at);
-        Ok(Self {
+        let remembered = Remembered::new(services.limits.clone(), safety_limits());
+        let engine = Self {
             services,
             state: Mutex::new(State {
                 kill: KillState::default(),
+                remembered,
                 safety: safety_limits(),
                 lots: LotLimits::START,
                 live_guards: OvertradingGuards::new(OvertradingConfig::default()),
@@ -317,7 +335,10 @@ impl Engine {
                 smart_limiter: RouteLimiter::new(SMART_ORDERS),
                 bracket_limiter: RouteLimiter::new(BRACKETS),
             }),
-        })
+        };
+        // What can't be read now is tried again before each new entry.
+        let _ = engine.with_state(State::open_limits);
+        Ok(engine)
     }
 
     /// Runs `f` on the state.
@@ -330,7 +351,10 @@ impl Engine {
     pub fn serves(path: &str) -> bool {
         matches!(
             path,
-            mode_switch::MODE_PATH | mode_switch::LIVE_PATH | kill::KILL_SWITCH_PATH
+            mode_switch::MODE_PATH
+                | mode_switch::LIVE_PATH
+                | kill::KILL_SWITCH_PATH
+                | order_limits::LIMITS_PATH
         ) || path == orders::EXIT_ALL_PATH
             || path.starts_with(orders::ORDERS_PREFIX)
     }
@@ -343,6 +367,9 @@ impl Engine {
     pub fn routes(method: &Method, path: &str) -> bool {
         if path == kill::KILL_SWITCH_PATH {
             return *method == Method::POST || *method == Method::DELETE;
+        }
+        if path == order_limits::LIMITS_PATH {
+            return *method == Method::GET || *method == Method::PUT;
         }
         if *method == Method::GET {
             return practice::read_of(path).is_some();
@@ -397,6 +424,19 @@ impl Engine {
                 _ => not_allowed(),
             });
         }
+        if path == order_limits::LIMITS_PATH {
+            return match *method {
+                Method::GET => {
+                    self.with_state(|state| order_limits::read(state, services, request))
+                }
+                // The PIN check takes a moment on purpose, so the state is
+                // not held for it.
+                Method::PUT => order_limits::change(services, request, || {
+                    self.with_state(|state| order_limits::save(state, services, request))
+                }),
+                _ => not_allowed(),
+            };
+        }
         if *method == Method::GET
             && let Some(what) = practice::read_of(path)
         {
@@ -422,9 +462,38 @@ impl Engine {
 
     /// Applies one live tick: keeps it as the contract's latest price and
     /// fills the resting Practice orders it meets. Answers the numbers of the
-    /// orders filled.
+    /// orders filled. A tick of a contract the account holds also checks its
+    /// day of loss.
     pub fn on_tick(&self, exchange: &str, symbol: &str, ltp: Decimal, at: IstDateTime) -> Vec<u64> {
-        self.with_state(|state| state.practice.on_tick(exchange, symbol, ltp, at))
+        let market = self.services.market.as_ref();
+        self.with_state(|state| {
+            let filled = state.practice.on_tick(exchange, symbol, ltp, at);
+            if !filled.is_empty() || state.practice.holds(exchange, symbol) {
+                let _ = state.watch_practice_loss(market, at);
+                let _ = state.keep_practice_guard(at);
+            }
+            filled
+        })
+    }
+
+    /// Keeps an option's `delta`, for the warning about a 1% move.
+    pub fn on_delta(&self, exchange: &str, symbol: &str, delta: f64) {
+        self.with_state(|state| state.practice.ticks.record_delta(exchange, symbol, delta));
+    }
+
+    /// Checks the Practice account's day of loss without a tick: what the
+    /// close-out left open for want of a price is tried again.
+    #[must_use]
+    pub fn practice_loss_check(&self) -> Option<IntradaySquareOff> {
+        let now = self.services.clock.now();
+        let market = self.services.market.as_ref();
+        self.with_state(|state| {
+            let _ = state.open_limits();
+            state.practice.sync(now).ok()?;
+            let closed = state.watch_practice_loss(market, now);
+            let _ = state.keep_practice_guard(now);
+            closed
+        })
     }
 
     /// Asks the feed again for the prices of every open Practice position and
@@ -449,13 +518,19 @@ impl Engine {
     pub fn practice_square_off(&self) -> IntradaySquareOff {
         let now = self.services.clock.now();
         let market = self.services.market.as_ref();
-        self.with_state(|state| state.practice.square_off(market, now))
+        self.with_state(|state| {
+            let done = state.practice.square_off(market, now);
+            let _ = state.keep_practice_guard(now);
+            done
+        })
     }
 }
 
 /// The safety layers' starting limits. A derivative order's size is held by
 /// the exchange's freeze and [`LotLimits`], so the per-exchange caps in units
-/// are lifted for every exchange but the two share markets.
+/// are lifted for every exchange but the two share markets. The limits on
+/// net delta and vega are lifted too: a warning about what a 1% move could
+/// lose takes their place.
 fn safety_limits() -> SafetyConfig {
     let mut config = SafetyConfig::default();
     for (exchange, limit) in &mut config.qty_limits {
@@ -463,6 +538,8 @@ fn safety_limits() -> SafetyConfig {
             *limit = i64::MAX;
         }
     }
+    config.max_net_delta = f64::INFINITY;
+    config.max_net_vega = f64::INFINITY;
     config
 }
 

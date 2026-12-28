@@ -77,7 +77,8 @@ use rust_decimal::Decimal;
 use time::Date;
 
 pub use book::{
-    EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, Settled, Settlement,
+    DayMoney, EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, Settled,
+    Settlement,
 };
 pub use config::{ConfigRefusal, LeverageSetting, PracticeConfig};
 

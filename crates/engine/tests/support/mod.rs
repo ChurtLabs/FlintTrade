@@ -13,7 +13,6 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::practice::PracticeConfig;
-use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
@@ -26,6 +25,7 @@ use flinttrade_engine::live::{
 };
 use flinttrade_engine::margins::{BrokerMargins, Opening};
 use flinttrade_engine::mode_switch::ScreenModeSwitch;
+use flinttrade_engine::pin::{PinAnswer, PinCheck};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
 use flinttrade_store::EmergencyJournal;
@@ -72,6 +72,7 @@ pub struct World {
     pub pressed_again: bool,
     pub audits: Vec<AuditEntry>,
     pub audit_down: bool,
+    pub pin_tries: usize,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
@@ -143,8 +144,6 @@ impl LiveAccounts for Shared {
                 net_vega: 0.0,
                 daily_pnl: Some(Decimal::ZERO),
                 starting_capital: Some(d("1000000")),
-                daily_state: StoredState::Missing,
-                daily_latch_faulted: false,
                 calendar: Calendar::default(),
                 expiry_calendar: None,
             })
@@ -166,8 +165,6 @@ impl LiveAccounts for Shared {
     fn positions(&self, _selector: &str) -> Option<Vec<LivePosition>> {
         self.with(|w| (!w.inputs_unavailable).then(|| w.positions.clone()))
     }
-
-    fn store_daily_effect(&self, _selector: &str, _effect: Effect) {}
 }
 
 impl Market for Shared {
@@ -209,6 +206,20 @@ pub fn call_buy(quantity: i64) -> Value {
         "product": "MIS", "order_type": "LIMIT", "price": "118", "broker": "upstox",
         "account_id": "A1"
     })
+}
+
+/// The account's PIN.
+pub const PIN: &str = "4821";
+
+impl PinCheck for Shared {
+    fn check(&self, pin: &str, _peer: &str) -> PinAnswer {
+        self.with(|w| w.pin_tries += 1);
+        if pin == PIN {
+            PinAnswer::Right
+        } else {
+            PinAnswer::Wrong
+        }
+    }
 }
 
 impl TickFeed for Shared {
@@ -287,17 +298,22 @@ pub fn engine() -> (Engine, Shared) {
 
 /// The same, with `decision` as its decision model when given.
 pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
-    build(decision, None, None)
+    build(decision, None, None, None)
 }
 
 /// The same, with the kill switch's durable latch in the workspace `root`.
 pub fn engine_in(root: &std::path::Path) -> (Engine, Shared) {
-    build(None, Some(EmergencyJournal::new(root)), None)
+    build(None, Some(EmergencyJournal::new(root)), None, None)
 }
 
 /// The same, trading the saved Practice account at `path`.
 pub fn engine_trading(path: &std::path::Path) -> (Engine, Shared) {
-    build(None, None, Some(path.to_path_buf()))
+    build(None, None, Some(path.to_path_buf()), None)
+}
+
+/// The same, keeping its order limits at `path`.
+pub fn engine_keeping(path: &std::path::Path) -> (Engine, Shared) {
+    build(None, None, None, Some(path.to_path_buf()))
 }
 
 /// The Practice account the store's tests use, copied into `dir`.
@@ -313,6 +329,7 @@ fn build(
     decision: Option<Box<dyn DecisionModel>>,
     journal: Option<EmergencyJournal>,
     practice: Option<std::path::PathBuf>,
+    limits: Option<std::path::PathBuf>,
 ) -> (Engine, Shared) {
     let shared = Shared(Arc::new(Mutex::new(World {
         feed_up: true,
@@ -342,6 +359,8 @@ fn build(
     services.audit = Box::new(shared.clone());
     services.journal = journal;
     services.practice = practice;
+    services.limits = limits;
+    services.pin = Box::new(shared.clone());
     let engine = Engine::new(services, PracticeConfig::default()).expect("engine");
     (engine, shared)
 }

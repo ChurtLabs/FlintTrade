@@ -23,13 +23,10 @@ use flinttrade_view::words::desk;
 use crate::feed::STRIKE_STEP;
 use crate::instrument::Instrument;
 use crate::order_gate::{self, DeskOrder, Intent, Source};
-pub use crate::order_gate::{MAX_LOTS, MIN_LOTS};
+pub use crate::order_gate::{MIN_LOTS, max_lots};
 
 /// The most legs a basket holds.
 pub const MAX_LEGS: usize = 20;
-/// The largest multiplier: every leg's lots times this.
-pub const MAX_MULTIPLIER: u32 = MAX_LOTS;
-
 /// One leg of the basket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BasketLeg {
@@ -238,7 +235,7 @@ impl Basket {
     }
 
     /// Adds `delta` lots to a leg, held to 1 to
-    /// [`MAX_LOTS`].
+    /// [`max_lots`].
     pub fn add_lots(&mut self, id: u64, delta: i64) {
         self.edit(id, |l| {
             l.lots = order_gate::clamp_lots(i64::from(l.lots) + delta);
@@ -250,9 +247,9 @@ impl Basket {
         self.edit(id, |l| l.expiry = expiry);
     }
 
-    /// Adds `delta` to the multiplier, held to 1 to [`MAX_MULTIPLIER`].
+    /// Adds `delta` to the multiplier, held to 1 to [`max_lots`].
     pub fn add_multiplier(&mut self, delta: i64) {
-        let next = (i64::from(self.multiplier) + delta).clamp(1, i64::from(MAX_MULTIPLIER));
+        let next = (i64::from(self.multiplier) + delta).clamp(1, i64::from(max_lots()));
         self.multiplier = u32::try_from(next).unwrap_or(1);
     }
 
@@ -285,7 +282,7 @@ impl Basket {
         if self
             .legs
             .iter()
-            .any(|l| !(MIN_LOTS..=MAX_LOTS).contains(&self.order_lots(l)))
+            .any(|l| !(MIN_LOTS..=max_lots()).contains(&self.order_lots(l)))
         {
             return Err(BasketRefusal::TooManyLots);
         }
@@ -380,7 +377,7 @@ mod tests {
         assert_eq!(b.legs().len(), 5);
         // Lots stay within the limits.
         b.add(call(Side::Buy, 24_000, 600));
-        assert_eq!(b.legs()[0].lots, MAX_LOTS);
+        assert_eq!(b.legs()[0].lots, max_lots());
         // There is one future, whatever strike or expiry its leg carries.
         let f = b
             .add(NewLeg {
@@ -464,7 +461,7 @@ mod tests {
         b.add_multiplier(4);
         assert_eq!(b.multiplier(), 5);
         b.add_multiplier(1_000);
-        assert_eq!(b.multiplier(), MAX_MULTIPLIER);
+        assert_eq!(b.multiplier(), max_lots());
     }
 
     #[::core::prelude::v1::test]
@@ -528,7 +525,7 @@ mod tests {
         });
         assert_eq!(later.orders(now), Err(BasketRefusal::LaterExpiry));
         // So do lots past one order's limit after the multiplier.
-        b.add_multiplier(MAX_MULTIPLIER.into());
+        b.add_multiplier(max_lots().into());
         b.add_lots(b.legs()[0].id, 4);
         assert_eq!(b.orders(now), Err(BasketRefusal::TooManyLots));
         for refusal in [

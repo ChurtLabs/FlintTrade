@@ -30,8 +30,10 @@ use std::time::Duration;
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::Category;
+use flinttrade_view::engine::OrderLimitsPage;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::practice as w;
+use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
 use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 
@@ -39,11 +41,12 @@ use crate::{
     app::Desk,
     engine::{
         EngineLink, Reader,
-        client::{LinkError, PracticeSnapshot},
+        client::{LinkError, Part, PracticeSnapshot},
         now_ist,
     },
     logbook,
     notices::{self, Event, Tone},
+    order_gate, risk_limits as limit,
     widgets::WidgetKind,
 };
 
@@ -79,6 +82,10 @@ pub struct PracticeDesk {
     mode: Option<Mode>,
     reading: Option<ModeReading>,
     book: Option<PracticeSnapshot>,
+    /// The engine's order limits, when it keeps any.
+    limits: Option<OrderLimitsPage>,
+    /// The engine keeps limits and can't read them now.
+    limits_lost: bool,
     engine: Entity<EngineLink>,
     busy: Option<Task<()>>,
     _poll: Task<()>,
@@ -101,6 +108,8 @@ impl PracticeDesk {
             if engine.read(cx).reader().is_none() {
                 this.reading = None;
                 this.book = None;
+                this.set_limits(None);
+                this.limits_lost = false;
                 this.busy = None;
                 this.follow(cx);
                 cx.notify();
@@ -110,6 +119,8 @@ impl PracticeDesk {
             mode: None,
             reading: None,
             book: None,
+            limits: None,
+            limits_lost: false,
             engine,
             busy: None,
             _poll: poll,
@@ -146,6 +157,53 @@ impl PracticeDesk {
     #[must_use]
     pub const fn book(&self) -> Option<&PracticeSnapshot> {
         self.book.as_ref()
+    }
+
+    /// The engine's order limits and the Practice account's day against
+    /// them, when the engine keeps them.
+    #[must_use]
+    pub const fn limits(&self) -> Option<&OrderLimitsPage> {
+        self.limits.as_ref()
+    }
+
+    /// Whether the engine can't read the limits it keeps: it then places no
+    /// new order and closes nothing on a losing day.
+    #[must_use]
+    pub const fn limits_lost(&self) -> bool {
+        self.limits_lost
+    }
+
+    /// Takes what the engine answered about its limits, and warns once when
+    /// it can't read them.
+    fn take_limits(&mut self, answer: Option<Part<OrderLimitsPage>>, cx: &mut Context<'_, Self>) {
+        let lost = matches!(answer, Some(Part::NotOpen));
+        if lost && !self.limits_lost {
+            logbook::note("safety: the order limits can't be read");
+            say(
+                Event::new(
+                    Category::Safety,
+                    Tone::Warning,
+                    settings::LIMITS_LOST,
+                    settings::LIMITS_LOST_DETAIL,
+                ),
+                cx,
+            );
+        }
+        self.limits_lost = lost;
+        self.set_limits(answer.and_then(|part| match part {
+            Part::Read(page) => Some(page),
+            Part::NotAllowed | Part::NotOpen => None,
+        }));
+    }
+
+    /// Takes the limits the engine answered, and holds the desk's order
+    /// gate to its lots.
+    pub fn set_limits(&mut self, limits: Option<OrderLimitsPage>) {
+        order_gate::set_max_lots(limits.as_ref().and_then(|page| {
+            let lots = page.limits.get(limit::LOTS)?;
+            u32::try_from(lots.0).ok()
+        }));
+        self.limits = limits;
     }
 
     /// Whether the desk may be in Practice at `now`.
@@ -253,15 +311,20 @@ impl PracticeDesk {
             } else {
                 None
             };
-            Ok::<_, LinkError>((reading, book))
+            // Limits that can't be read leave what was read before standing.
+            let limits = client.order_limits(&session);
+            Ok::<_, LinkError>((reading, book, limits))
         });
         self.busy = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
-                    Ok((reading, book)) => {
+                    Ok((reading, book, limits)) => {
                         this.reading = Some(reading);
+                        if let Ok(limits) = limits {
+                            this.take_limits(limits, cx);
+                        }
                         if this.in_practice() {
                             this.book = book;
                         }

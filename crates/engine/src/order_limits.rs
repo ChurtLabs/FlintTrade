@@ -1,0 +1,595 @@
+//! FlintTrade's own order limits: where the engine remembers them, the
+//! routes that read and change them, and the day's loss.
+//!
+//! - `GET /api/v1/safety/limits`: the limits in force, the least and most
+//!   each may be, and the Practice account's day, for a signed-in session.
+//! - `PUT /api/v1/safety/limits` with `{"pin": …, "limits": {…}}`: changes
+//!   the limits it names. Only from a screen, and only with the PIN.
+//!
+//! [`Remembered`] is `order_limits.sqlite`: the limits, each account's day
+//! and its overtrading guard, so a restart changes none of them. While it
+//! can't be read, no new entry is placed in either mode
+//! ([`State::limits_ready`]); an exit is never held up by it.
+//!
+//! # The day's loss
+//!
+//! A day's loss is measured on the money the account began the day with, and
+//! has two steps. At the first, new entries stop until the next day. At the
+//! second, every resting order is cancelled and every position is closed at
+//! its live price ([`State::watch_practice_loss`]), again on each check until
+//! none is left, the next day too. A position that can't be closed yet keeps
+//! its own stop. It runs on every tick of a contract the Practice account
+//! holds, and with the square-off check. Live gets the same two steps on its
+//! orders; closing a Live account's positions waits for the broker's own
+//! order path.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use flinttrade_core::Decimal;
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::practice::{IntradaySquareOff, PracticeStatus};
+use flinttrade_core::safety::SafetyConfig;
+use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
+use flinttrade_core::safety::limits::{FIELDS, LimitsError, OrderLimits};
+use flinttrade_core::safety::overtrading::{GuardRecord, OvertradingGuard};
+use flinttrade_store::order_limits::{OrderLimitsDb, SavedLimits};
+use http::StatusCode;
+use serde_json::{Value, json};
+use time::Date;
+
+use crate::http::{Request, Response};
+use crate::mode_switch::automation_caller;
+use crate::session::session;
+use crate::{Market, Services, State};
+
+/// The limits' route.
+pub const LIMITS_PATH: &str = "/api/v1/safety/limits";
+
+/// The name the Practice account's day and guard are kept under.
+pub const PRACTICE_ACCOUNT: &str = "practice:default";
+
+/// What the engine remembers through a restart.
+#[derive(Debug)]
+pub struct Remembered {
+    path: Option<PathBuf>,
+    db: Option<OrderLimitsDb>,
+    saved: SavedLimits,
+    base: SafetyConfig,
+    /// Each account's guard as last saved.
+    guards: BTreeMap<String, GuardRecord>,
+    /// What a day asked for that could not be saved. It holds here, and is
+    /// tried again that day.
+    unsaved: BTreeMap<(String, Date), Effect>,
+    /// The accounts a day's loss is closing that may still hold something.
+    closing: BTreeSet<String>,
+}
+
+impl Remembered {
+    /// What is kept at `path`, or only in memory; `base` is every safety
+    /// setting that is not one of [`OrderLimits`].
+    #[must_use]
+    pub const fn new(path: Option<PathBuf>, base: SafetyConfig) -> Self {
+        Self {
+            path,
+            db: None,
+            saved: SavedLimits {
+                limits: OrderLimits::START,
+                changed_ms: None,
+            },
+            base,
+            guards: BTreeMap::new(),
+            unsaved: BTreeMap::new(),
+            closing: BTreeSet::new(),
+        }
+    }
+
+    /// Whether the limits have been read.
+    #[must_use]
+    pub const fn is_read(&self) -> bool {
+        self.db.is_some()
+    }
+
+    /// The limits in force.
+    #[must_use]
+    pub const fn limits(&self) -> &OrderLimits {
+        &self.saved.limits
+    }
+
+    /// The day `account` is having.
+    #[must_use]
+    pub fn day(&self, account: &str, day: Date) -> StoredState {
+        match self.db.as_ref().map(|db| db.day(account, day)) {
+            Some(Ok(Some(state))) => StoredState::Present(state),
+            Some(Ok(None)) => StoredState::Missing,
+            Some(Err(_)) | None => StoredState::Unavailable,
+        }
+    }
+
+    /// The latch of `account`'s day that could not be saved, if any.
+    #[must_use]
+    pub fn unsaved(&self, account: &str, day: Date) -> Option<Latch> {
+        self.unsaved
+            .get(&(account.to_owned(), day))
+            .and_then(|effect| effect.latch)
+    }
+
+    /// Whether a day's loss, today's or an earlier one, is still closing
+    /// `account`.
+    #[must_use]
+    pub fn closing(&self, account: &str) -> bool {
+        self.closing.contains(account)
+    }
+
+    /// `account` holds nothing more to close. Until that can be saved it is
+    /// still closing.
+    fn close_finished(&mut self, account: &str) {
+        if self.closing.contains(account)
+            && self
+                .db
+                .as_ref()
+                .is_some_and(|db| db.close_finished(account).is_ok())
+        {
+            self.closing.remove(account);
+        }
+    }
+
+    /// Saves what a check of the day asked for; `false` when it could not.
+    /// What could not be saved still holds.
+    pub fn keep_day(&mut self, account: &str, day: Date, effect: Effect) -> bool {
+        if effect.latch == Some(Latch::HardStop) {
+            self.closing.insert(account.to_owned());
+        }
+        let kept = self
+            .db
+            .as_ref()
+            .is_some_and(|db| db.apply_day(account, day, effect).is_ok());
+        let key = (account.to_owned(), day);
+        if !kept && effect != Effect::default() {
+            let held = self.unsaved.entry(key).or_default();
+            held.freeze = held.freeze.or(effect.freeze);
+            if held.latch != Some(Latch::HardStop) {
+                held.latch = effect.latch.or(held.latch);
+            }
+        }
+        kept
+    }
+
+    /// Tries again to save what could not be, and forgets the days before
+    /// `today`.
+    fn save_again(&mut self, today: Date) -> bool {
+        let mut kept = true;
+        for ((account, day), effect) in std::mem::take(&mut self.unsaved) {
+            if day >= today {
+                kept &= self.keep_day(&account, day, effect);
+            }
+        }
+        kept
+    }
+
+    /// Saves `account`'s guard when it changed; `false` when it could not.
+    pub fn keep_guard(
+        &mut self,
+        account: &str,
+        guard: &OvertradingGuard,
+        now: IstDateTime,
+    ) -> bool {
+        let record = guard.record(now);
+        if self.guards.get(account) == Some(&record) {
+            return true;
+        }
+        let kept = self
+            .db
+            .as_ref()
+            .is_some_and(|db| db.save_guard(account, &record).is_ok());
+        if kept {
+            self.guards.insert(account.to_owned(), record);
+        }
+        kept
+    }
+}
+
+impl State {
+    /// Opens what the engine remembers and puts it in force, unless that was
+    /// done; `false` when it can't be read. Each call tries again.
+    pub fn open_limits(&mut self) -> bool {
+        if self.remembered.db.is_some() {
+            return true;
+        }
+        let opened = match &self.remembered.path {
+            Some(path) => OrderLimitsDb::open(path),
+            None => OrderLimitsDb::in_memory(),
+        };
+        let read =
+            opened.and_then(|db| Ok((db.limits()?, db.guards()?, db.unfinished_closes()?, db)));
+        let Ok((saved, guards, closing, db)) = read else {
+            return false;
+        };
+        let config = saved.limits.overtrading();
+        let mut restored = Vec::new();
+        for (account, record) in guards {
+            let Some(guard) = OvertradingGuard::recorded(config, &record) else {
+                return false;
+            };
+            restored.push((account, record, guard));
+        }
+        for (account, record, guard) in restored {
+            if account == PRACTICE_ACCOUNT {
+                self.practice.book.overtrading = guard;
+            } else {
+                self.live_guards.restore(&account, guard);
+            }
+            self.remembered.guards.insert(account, record);
+        }
+        self.remembered.closing.extend(closing);
+        self.remembered.db = Some(db);
+        self.put_in_force(saved);
+        true
+    }
+
+    fn put_in_force(&mut self, saved: SavedLimits) {
+        let limits = saved.limits;
+        self.remembered.saved = saved;
+        self.lots = limits.lots;
+        self.safety = limits.safety(self.remembered.base.clone());
+        self.live_guards.set_config(limits.overtrading());
+        self.practice
+            .book
+            .overtrading
+            .set_config(limits.overtrading());
+    }
+
+    /// Whether a new entry may be checked: the limits are read, and what
+    /// could not be saved before is saved now.
+    ///
+    /// # Errors
+    ///
+    /// HTTP 503 `order_limits_unavailable`.
+    pub fn limits_ready(&mut self, now: IstDateTime) -> Result<(), Response> {
+        let mut ready = self.open_limits();
+        if ready {
+            ready &= self.remembered.save_again(now.date());
+            ready &= self.keep_practice_guard(now);
+        }
+        if ready {
+            Ok(())
+        } else {
+            Err(Response::coded(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "order_limits_unavailable",
+                "Not placed. Your order limits could not be read or saved. You can still close positions.",
+            ))
+        }
+    }
+
+    /// Saves the Practice account's overtrading guard when it changed.
+    pub fn keep_practice_guard(&mut self, now: IstDateTime) -> bool {
+        self.remembered
+            .keep_guard(PRACTICE_ACCOUNT, &self.practice.book.overtrading, now)
+    }
+
+    /// The Practice account's stored day. A day kept from before the account
+    /// was started again is forgotten.
+    fn practice_day(&mut self, day: Date) -> StoredState {
+        let stored = self.remembered.day(PRACTICE_ACCOUNT, day);
+        let book = &self.practice.book;
+        let new = book.trades.is_empty() && book.orders.is_empty() && book.positions.is_empty();
+        if new
+            && let StoredState::Present(state) = &stored
+            && (state.paused || state.killed || state.opening_risk_capital != book.day(day).opening)
+        {
+            let forgotten = self
+                .remembered
+                .db
+                .as_ref()
+                .is_some_and(|db| db.clear_day(PRACTICE_ACCOUNT, day).is_ok());
+            if forgotten {
+                self.remembered.closing.remove(PRACTICE_ACCOUNT);
+                self.remembered
+                    .unsaved
+                    .remove(&(PRACTICE_ACCOUNT.to_owned(), day));
+                return StoredState::Missing;
+            }
+        }
+        stored
+    }
+
+    /// What L4 reads about the Practice account's day at `now`.
+    pub fn practice_loss(&mut self, now: IstDateTime) -> DayLoss {
+        let day = now.date();
+        let mut stored = self.practice_day(day);
+        let money = self.practice.book.day(day);
+        let closing = self.remembered.closing(PRACTICE_ACCOUNT);
+        if closing && self.remembered.is_read() {
+            // An earlier day's close goes on as if today had reached it.
+            let opening_risk_capital = match &stored {
+                StoredState::Present(state) => state.opening_risk_capital,
+                StoredState::Missing | StoredState::Unavailable => money.opening,
+            };
+            stored = StoredState::Present(daily::State {
+                opening_risk_capital,
+                paused: true,
+                killed: true,
+            });
+        }
+        DayLoss {
+            opening: money.opening,
+            pnl: money.pnl,
+            stored,
+            unsaved: self.remembered.unsaved(PRACTICE_ACCOUNT, day),
+            closing,
+        }
+    }
+
+    /// Whether the Practice account has an open position or a resting order.
+    fn practice_stands(&self) -> bool {
+        let book = &self.practice.book;
+        book.positions.iter().any(|held| held.net_qty != 0)
+            || book
+                .orders
+                .iter()
+                .any(|order| order.status == PracticeStatus::Pending)
+    }
+
+    /// Checks the Practice account's day of loss and, once it has reached
+    /// the second step, closes the whole account at live prices. Answers what
+    /// was closed, or `None` when nothing was to be. A close that could not
+    /// finish goes on the next day, before anything new is opened. While the
+    /// limits can't be read nothing is closed: there is no step to close at.
+    pub fn watch_practice_loss(
+        &mut self,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> Option<IntradaySquareOff> {
+        if !self.remembered.is_read() {
+            return None;
+        }
+        if !self.practice_stands() {
+            self.remembered.close_finished(PRACTICE_ACCOUNT);
+            return None;
+        }
+        let loss = self.practice_loss(now);
+        // Not `daily::check`: that stops at a pause already set, and a day
+        // that was paused must still be closed when it goes on losing.
+        let (capital, freeze) = match &loss.stored {
+            StoredState::Present(day) => (day.opening_risk_capital, None),
+            StoredState::Missing | StoredState::Unavailable => (loss.opening, Some(loss.opening)),
+        };
+        let reached = daily::breach(&self.safety.daily_limits(), capital, loss.pnl)
+            .map(|breach| breach.latch);
+        let latch = reached.filter(|latch| match latch {
+            Latch::Pause => !loss.paused(),
+            Latch::HardStop => !loss.closed(),
+        });
+        self.remembered
+            .keep_day(PRACTICE_ACCOUNT, now.date(), Effect { freeze, latch });
+        let close = loss.closed() || latch == Some(Latch::HardStop);
+        let closed = close.then(|| self.practice.close_all(market, now));
+        if close && !self.practice_stands() {
+            self.remembered.close_finished(PRACTICE_ACCOUNT);
+        }
+        closed
+    }
+}
+
+/// One account's day of loss, as the checks read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayLoss {
+    /// The money the day began with.
+    pub opening: Decimal,
+    /// The day's P&L.
+    pub pnl: Decimal,
+    /// What is kept about the day.
+    pub stored: StoredState,
+    /// A latch that could not be saved.
+    pub unsaved: Option<Latch>,
+    /// The account is still being closed, for this day's loss or an earlier
+    /// one's.
+    pub closing: bool,
+}
+
+impl DayLoss {
+    /// Whether the second step was reached today, or an earlier day's close
+    /// is not finished.
+    #[must_use]
+    pub const fn closed(&self) -> bool {
+        self.closing
+            || matches!(self.unsaved, Some(Latch::HardStop))
+            || matches!(&self.stored, StoredState::Present(state) if state.killed)
+    }
+
+    /// Whether new entries are stopped today.
+    #[must_use]
+    pub const fn paused(&self) -> bool {
+        self.closed()
+            || self.unsaved.is_some()
+            || matches!(&self.stored, StoredState::Present(state) if state.paused)
+    }
+}
+
+/// The loss at which each step comes, in rupees, for a day begun with
+/// `opening`: entries stop, then everything closes.
+#[must_use]
+pub fn loss_steps(limits: &OrderLimits, opening: Decimal) -> (Decimal, Decimal) {
+    let share = |pct: Decimal| (opening * pct / Decimal::ONE_HUNDRED).max(Decimal::ZERO);
+    let close = share(limits.loss_close_pct).min(limits.loss_close_rupees);
+    (share(limits.loss_pause_pct).min(close), close)
+}
+
+fn refusal_words(error: &LimitsError) -> String {
+    match error {
+        LimitsError::Empty => "Not changed. No limit was given.".to_owned(),
+        LimitsError::Unknown(name) => format!("Not changed. There is no limit called {name}."),
+        LimitsError::NotNumber(name) => {
+            format!("Not changed. {} must be a number.", label(name))
+        }
+        LimitsError::OutOfRange(field) => format!(
+            "Not changed. {} must be from {} to {}.",
+            label(field.name),
+            field.least.normalize(),
+            field.most.normalize()
+        ),
+        LimitsError::CloseNotAbovePause => {
+            "Not changed. The loss that closes everything must be above the loss that pauses entries."
+                .to_owned()
+        }
+        LimitsError::AiAboveUser => {
+            "Not changed. AI can't have more lots per order than you.".to_owned()
+        }
+    }
+}
+
+/// A limit's name in words.
+#[must_use]
+pub fn label(name: &str) -> &'static str {
+    match name {
+        "lots_per_order" => "Lots per order",
+        "ai_lots_per_order" => "Lots per AI order",
+        "loss_pause_pct" => "The daily loss that pauses entries",
+        "loss_close_pct" => "The daily loss that closes everything",
+        "loss_close_rupees" => "The daily loss in rupees that closes everything",
+        "open_positions" => "Open positions",
+        "margin_pct" => "Margin in use",
+        "entry_wait_seconds" => "The wait between entries",
+        "entries_per_contract" => "Entries per contract a day",
+        "losses_in_a_row" => "Losses in a row",
+        _ => "The pause after losses",
+    }
+}
+
+/// The limits in force as the routes answer them.
+fn report(state: &mut State, now: IstDateTime) -> Response {
+    let loss = state.practice_loss(now);
+    let opening = match &loss.stored {
+        StoredState::Present(day) => day.opening_risk_capital,
+        _ => loss.opening,
+    };
+    let remembered = &state.remembered;
+    let (pause, close) = loss_steps(remembered.limits(), opening);
+    let ranges: serde_json::Map<String, Value> = FIELDS
+        .iter()
+        .map(|field| {
+            let range = json!({
+                "label": label(field.name),
+                "least": field.least.normalize().to_string(),
+                "most": field.most.normalize().to_string(),
+                "whole": field.whole,
+            });
+            (field.name.to_owned(), range)
+        })
+        .collect();
+    Response::new(
+        StatusCode::OK,
+        json!({
+            "status": "success",
+            "data": {
+                "limits": remembered.limits().to_json(),
+                "changed_ms": remembered.saved.changed_ms,
+                "ranges": ranges,
+                "practice_day": {
+                    "opening": opening.round_dp(2).to_string(),
+                    "pnl": loss.pnl.round_dp(2).to_string(),
+                    "pauses_at_loss": pause.round_dp(2).to_string(),
+                    "closes_at_loss": close.round_dp(2).to_string(),
+                    "paused": loss.paused(),
+                    "closed": loss.closed(),
+                },
+            },
+        }),
+    )
+}
+
+fn signed_in(services: &Services, request: &Request) -> bool {
+    session(services.verifier.as_ref(), request).is_some_and(|session| session.is_full_session())
+}
+
+/// `GET /api/v1/safety/limits`.
+pub fn read(state: &mut State, services: &Services, request: &Request) -> Response {
+    if !signed_in(services, request) {
+        return Response::error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    let now = services.clock.now();
+    if !state.open_limits() {
+        return Response::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "order_limits_unavailable",
+            "Your order limits could not be read. No new order is placed until they can be.",
+        );
+    }
+    if let Err(refused) = state.practice.sync(now) {
+        return refused;
+    }
+    report(state, now)
+}
+
+/// `PUT /api/v1/safety/limits`: who asks, then what they ask, then the PIN.
+/// `state` is taken only once the PIN is right.
+pub fn change(
+    services: &Services,
+    request: &Request,
+    state: impl FnOnce() -> Response,
+) -> Response {
+    if automation_caller(request).is_some() {
+        return Response::coded(
+            StatusCode::FORBIDDEN,
+            "limits_screen_only",
+            "Order limits can be changed only from the FlintTrade screen you signed in on. Nothing was changed.",
+        );
+    }
+    if !signed_in(services, request) {
+        return Response::error(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    let body = request.json_object();
+    let named = body.get("limits").and_then(Value::as_object);
+    if !named.is_some_and(|limits| !limits.is_empty()) {
+        return refused(&LimitsError::Empty);
+    }
+    let pin = body.get("pin").and_then(Value::as_str).unwrap_or_default();
+    if let Some(refused) = services.pin.check(pin, &request.peer).refusal() {
+        return refused;
+    }
+    state()
+}
+
+fn refused(error: &LimitsError) -> Response {
+    Response::coded(StatusCode::BAD_REQUEST, error.code(), &refusal_words(error))
+}
+
+/// Saves the change `request` asks for, now that the PIN was right.
+pub fn save(state: &mut State, services: &Services, request: &Request) -> Response {
+    let not_saved = || {
+        Response::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "order_limits_unavailable",
+            "Not changed. Your order limits could not be saved. Try again in a moment.",
+        )
+    };
+    if !state.open_limits() {
+        return not_saved();
+    }
+    let body = request.json_object();
+    let named = body.get("limits").and_then(Value::as_object);
+    let limits = match state
+        .remembered
+        .limits()
+        .change(named.unwrap_or(&serde_json::Map::new()))
+    {
+        Ok(limits) => limits,
+        Err(error) => return refused(&error),
+    };
+    let now = services.clock.now();
+    let changed_ms = now.unix_millis();
+    let kept = state
+        .remembered
+        .db
+        .as_ref()
+        .is_some_and(|db| db.save_limits(&limits, changed_ms).is_ok());
+    if !kept {
+        return not_saved();
+    }
+    state.put_in_force(SavedLimits {
+        limits,
+        changed_ms: Some(changed_ms),
+    });
+    report(state, now)
+}

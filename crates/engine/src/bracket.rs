@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 use crate::gtt;
 use crate::http::{Request, Response};
-use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of, with_warning};
+use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of, with_warnings};
 use crate::mode_switch::trader;
 use crate::orders::{admit_live, rate_identity};
 use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
@@ -211,7 +211,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    let warning = match admit_live(
+    let warnings = match admit_live(
         state,
         services,
         &selector,
@@ -219,7 +219,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         Check::Entry,
         trader(request),
     ) {
-        Ok(warning) => warning,
+        Ok(warnings) => warnings,
         Err(refused) => return refused,
     };
     if let Err(refused) = admit_live(
@@ -234,5 +234,5 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     }
     let mut locked = live_path_locked();
     locked.body["legs"] = json!(["entry", if stop { "stop_loss" } else { "target" }]);
-    with_warning(locked, warning)
+    with_warnings(locked, warnings)
 }

@@ -61,7 +61,7 @@ impl SafetyView {
             "{} {} {}",
             order_gate::MIN_LOTS,
             desk::TO,
-            en_in::quantity(i64::from(order_gate::MAX_LOTS))
+            en_in::quantity(i64::from(order_gate::max_lots()))
         )
     }
 }

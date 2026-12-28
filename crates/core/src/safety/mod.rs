@@ -96,6 +96,7 @@ pub mod greeks;
 pub mod intraday;
 pub mod kill;
 pub mod lifecycle;
+pub mod limits;
 pub mod mtm;
 pub mod order;
 pub mod overtrading;
@@ -103,6 +104,7 @@ pub mod position;
 pub mod rate;
 mod ratio;
 pub mod shadow;
+pub mod shock;
 
 // Kept apart from the list above: the decision model's rules are new in
 // Rust, with no Python copy behind them.

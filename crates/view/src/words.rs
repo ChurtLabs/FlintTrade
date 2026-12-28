@@ -637,8 +637,8 @@ pub mod desk {
     /// Refused: no mode is in effect.
     pub const REFUSED_NO_MODE: &str = "No mode is in effect, so nothing was sent. Practice \
         needs the engine and a connected broker. Live stays locked.";
-    /// Refused: the lots are outside 1 to 5.
-    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 5.";
+    /// Refused: no lots, or more than one order may have.
+    pub const REFUSED_LOTS: &str = "Lots must be from 1 up to your limit for one order.";
     /// A toast's heading for an order that was refused.
     pub const ORDER_NOT_PLACED: &str = "Order not placed";
 
@@ -1585,8 +1585,58 @@ pub mod settings {
     /// Risk: the day loss at which the breaker trips.
     pub const BREAKER_LOSS: &str = "MTM breaker trips at a day loss of";
     /// Risk: under the desk limits.
-    pub const DESK_LIMITS_DETAIL: &str = "Fixed in this desk's order gate and cannot be \
-        changed. The kill switch is in the Safety widget.";
+    pub const DESK_LIMITS_DETAIL: &str = "Checked on this desk before an order goes to the \
+        engine. The kill switch is in the Safety widget.";
+    /// Risk: the heading over the order limits.
+    pub const ORDER_LIMITS: &str = "Order limits";
+    /// Risk: under the order limits.
+    pub const ORDER_LIMITS_DETAIL: &str = "Checked on every new order, in Practice and Live. \
+        They never stop you closing a position. An order from this desk still carries at \
+        most your lots, so a larger position closes in several orders.";
+    /// Risk: the heading over [`LIMITS_LOST_DETAIL`].
+    pub const LIMITS_LOST: &str = "Your order limits can't be read";
+    /// Risk: what follows while the engine can't read the limits.
+    pub const LIMITS_LOST_DETAIL: &str = "Until they can be, no new order is placed, and a \
+        losing day does not close your positions. You can still close them yourself. If this \
+        stays, restart FlintTrade.";
+    /// Risk: a limit's range, under its box: `From 1 to 500`.
+    #[must_use]
+    pub fn limit_range(least: &str, most: &str) -> String {
+        format!("From {least} to {most}")
+    }
+    /// Risk: after a count of seconds.
+    pub const SECONDS: &str = "seconds";
+    /// Risk: a limit that 0 switches off.
+    pub const ZERO_IS_OFF: &str = "0 turns it off.";
+    /// Risk: the PIN box.
+    pub const LIMITS_PIN: &str = "Your PIN";
+    /// Risk: saves the limits that were changed.
+    pub const SAVE_LIMITS: &str = "Save limits";
+    /// Risk: the limits are being saved.
+    pub const SAVING_LIMITS: &str = "Saving";
+    /// Risk: the limits were saved.
+    pub const LIMITS_SAVED: &str = "Saved. New orders are checked against these limits now.";
+    /// Risk: whether the limits were saved is not known.
+    pub const LIMITS_NOT_KNOWN: &str = "The engine did not answer, so check the limits before \
+        you place an order.";
+    /// Risk: the engine refused the change without saying why.
+    pub const LIMITS_REFUSED: &str = "The limits were not changed.";
+    /// Risk: the heading over the Practice account's day.
+    pub const PRACTICE_DAY: &str = "Practice today";
+    /// Risk: the money the day began with.
+    pub const DAY_OPENING: &str = "Money at the start of the day";
+    /// Risk: the day's P&L.
+    pub const DAY_PNL: &str = "P&L today";
+    /// Risk: the loss at which new entries stop.
+    pub const DAY_PAUSES_AT: &str = "New orders pause at a loss of";
+    /// Risk: the loss at which everything is closed.
+    pub const DAY_CLOSES_AT: &str = "Everything is closed at a loss of";
+    /// Risk: new entries are stopped today.
+    pub const DAY_PAUSED: &str = "New orders are paused until tomorrow. You can still close \
+        positions.";
+    /// Risk: everything was closed today.
+    pub const DAY_CLOSED: &str = "Today's loss reached your limit, so everything was closed. \
+        New orders start again tomorrow.";
     /// Risk: the heading over the engine's limits.
     pub const ENGINE_LIMITS: &str = "Engine limits";
     /// Risk: new orders pause after this day loss, in percent.
@@ -3414,8 +3464,9 @@ pub mod practice {
     // Orders in Practice.
     /// A toast's heading for a Practice order that was refused.
     pub const ORDER_NOT_PLACED: &str = "Practice order not placed";
-    /// Refused: the lots are outside 1 to 5.
-    pub const REFUSED_LOTS: &str = "Lots must be from 1 to 5. Nothing was sent.";
+    /// Refused: no lots, or more than one order may have.
+    pub const REFUSED_LOTS: &str =
+        "Lots must be from 1 up to your limit for one order. Nothing was sent.";
     /// Refused: the engine has not named this instrument's contract or lot.
     pub const REFUSED_NO_CONTRACT: &str = "The engine has not named a listed contract and lot \
         for this instrument. Nothing was sent.";
@@ -3617,7 +3668,7 @@ pub mod ticket {
     /// The limit is zero or less.
     pub const PRICE_NOT_POSITIVE: &str = "The limit must be above zero.";
     /// The lots do not read as a whole number.
-    pub const LOTS_NOT_READ: &str = "Lots must be a whole number from 1 to 5.";
+    pub const LOTS_NOT_READ: &str = "Lots must be a whole number, 1 or more.";
     /// A count of lots: `1 lot`, `2 lots`.
     #[must_use]
     pub fn lots(count: &str, one: bool) -> String {
@@ -3638,7 +3689,7 @@ pub mod ticket {
         format!("Goes as {price}, on the 0.05 tick.")
     }
     /// Lots held to the most one order may carry.
-    pub const LOTS_HELD_HIGH: &str = "Held to 5 lots, the most one order may carry.";
+    pub const LOTS_HELD_HIGH: &str = "Held to the most lots one order may have.";
     /// Lots held to the fewest one order may carry.
     pub const LOTS_HELD_LOW: &str = "Held to 1 lot, the fewest one order may carry.";
     /// The gate's line's label.
@@ -5985,6 +6036,12 @@ mod tests {
             s::NO_TRAY,
             s::ENGINE_NOTE,
             s::DESK_LIMITS_DETAIL,
+            s::ORDER_LIMITS_DETAIL,
+            s::LIMITS_SAVED,
+            s::LIMITS_NOT_KNOWN,
+            s::LIMITS_REFUSED,
+            s::DAY_PAUSED,
+            s::DAY_CLOSED,
             s::DESK_FILES_DETAIL,
             s::ABOUT_DETAIL,
             desk::SETTINGS_DETAIL,
@@ -6023,6 +6080,14 @@ mod tests {
             s::DESK_LIMITS,
             s::LOTS_PER_ORDER,
             s::BREAKER_LOSS,
+            s::ORDER_LIMITS,
+            s::LIMITS_PIN,
+            s::SAVE_LIMITS,
+            s::PRACTICE_DAY,
+            s::DAY_OPENING,
+            s::DAY_PNL,
+            s::DAY_PAUSES_AT,
+            s::DAY_CLOSES_AT,
             s::ENGINE_LIMITS,
             s::DAILY_LOSS_PAUSE,
             s::DAILY_LOSS_STOP,
@@ -6262,7 +6327,7 @@ mod tests {
         }
         // The lot bounds are the ones the desk enforces, and the refusal
         // never reads as if Practice or Live could be opened here.
-        assert!(desk::REFUSED_LOTS.contains("1 to 5"));
+        assert!(desk::REFUSED_LOTS.contains("from 1"));
         assert!(desk::REFUSED_NO_MODE.contains("Live stays locked"));
         assert!(desk::REFUSED_NO_MODE.contains("broker"));
         assert!(desk::COMING_IN_PHASE_7.contains("Phase 7"));

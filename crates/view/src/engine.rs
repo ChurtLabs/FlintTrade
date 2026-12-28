@@ -189,6 +189,11 @@ pub mod route {
     /// above.
     pub const PRACTICE_ORDERS: &str = "/v1/sandbox/orders";
 
+    /// FlintTrade's own order limits, read with GET and changed with PUT
+    /// (`{"pin": ..., "limits": {...}}`), answered by the Rust order routes.
+    /// Needs a session. An engine without those routes has no such path.
+    pub const ORDER_LIMITS: &str = "/api/v1/safety/limits";
+
     /// The engine's liveness with the decision model's state: Practice and
     /// Live, why it is not ready, and whether a Live qualification record
     /// exists. Public. Starts and changes nothing.
@@ -2623,4 +2628,57 @@ pub struct HeldQualification {
     pub qualified: bool,
     /// How many cases it ran.
     pub case_count: Option<u64>,
+}
+
+/// [`route::ORDER_LIMITS`]'s data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrderLimitsPage {
+    /// Each limit in force, by name: a count as a number, a percentage or
+    /// rupees as decimal text.
+    pub limits: BTreeMap<String, LimitValue>,
+    /// What each limit is called and may be, by name.
+    pub ranges: BTreeMap<String, LimitRange>,
+    /// The Practice account's day against the two loss steps.
+    pub practice_day: LossDay,
+}
+
+/// One limit's value, read exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LimitValue(#[serde(with = "flinttrade_core::journal::money::wire")] pub Decimal);
+
+/// What one limit is called and may be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitRange {
+    /// Its name in words.
+    pub label: String,
+    /// The least it may be.
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub least: Decimal,
+    /// The most it may be.
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub most: Decimal,
+    /// Whether it is a whole number.
+    pub whole: bool,
+}
+
+/// An account's day against the two loss steps, in rupees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LossDay {
+    /// The money the day began with.
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub opening: Decimal,
+    /// The day's P&L.
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub pnl: Decimal,
+    /// The loss at which new entries stop.
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub pauses_at_loss: Decimal,
+    /// The loss at which everything is closed.
+    #[serde(with = "flinttrade_core::journal::money::wire")]
+    pub closes_at_loss: Decimal,
+    /// Whether new entries are stopped today.
+    pub paused: bool,
+    /// Whether everything was closed today.
+    pub closed: bool,
 }

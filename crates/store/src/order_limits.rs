@@ -1,0 +1,347 @@
+//! The order limits' database, `order_limits.sqlite`.
+//!
+//! It keeps what the order checks must remember through a restart:
+//!
+//! - `limits_changes`: every change to
+//!   [`OrderLimits`](flinttrade_core::safety::limits::OrderLimits), whole,
+//!   with when it was made; the last one is in force, and with none the
+//!   starting limits are.
+//! - `day_state`: for each account and IST day, the money it opened with and
+//!   whether the day's loss has paused entries or closed everything.
+//! - `unfinished_close`: each account the day's loss is closing that still
+//!   holds something, so the close goes on after midnight and a restart.
+//! - `guard_state`: each account's overtrading guard
+//!   ([`GuardRecord`]), so a restart does not end a wait or a day's count.
+//!
+//! Anything unreadable is an error, never a default: the caller then refuses
+//! new entries. Times come from the caller. Rust owns the schema from the
+//! start (`user_version` 1), and a commit waits for the disk.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use flinttrade_core::Decimal;
+use flinttrade_core::safety::daily::{Effect, Latch, State};
+use flinttrade_core::safety::limits::OrderLimits;
+use flinttrade_core::safety::overtrading::GuardRecord;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{Map, Value};
+use time::Date;
+
+use crate::sqlite::{self, Durability, OpenOptions};
+
+/// The database's file name in the workspace.
+pub const DB_NAME: &str = "order_limits.sqlite";
+
+/// The schema version this store writes.
+pub const USER_VERSION: i64 = 1;
+
+/// How long a statement waits for another process's lock. An order or a tick
+/// waits with it, so it is short.
+const BUSY: Duration = Duration::from_millis(200);
+
+/// The tables.
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS limits_changes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    limits     TEXT NOT NULL,
+    changed_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS day_state (
+    account         TEXT NOT NULL,
+    day             TEXT NOT NULL,
+    opening_capital TEXT NOT NULL,
+    paused          INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    closed          INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1)),
+    PRIMARY KEY (account, day)
+);
+CREATE TABLE IF NOT EXISTS unfinished_close (
+    account TEXT PRIMARY KEY,
+    day     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS guard_state (
+    account TEXT PRIMARY KEY,
+    record  TEXT NOT NULL
+);
+";
+
+/// What went wrong.
+#[derive(Debug, thiserror::Error)]
+pub enum OrderLimitsError {
+    /// SQLite failed: a locked or corrupt file.
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    /// The parent directory could not be made.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    /// A saved value does not read.
+    #[error("order_limits.sqlite holds an unreadable {0}")]
+    Unreadable(&'static str),
+    /// The file holds a newer schema than this store knows.
+    #[error("order_limits.sqlite has schema version {0}; this FlintTrade knows version 1")]
+    Newer(i64),
+}
+
+/// A `Result` with [`OrderLimitsError`].
+pub type Result<T> = std::result::Result<T, OrderLimitsError>;
+
+/// The limits in force, and when they were set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedLimits {
+    /// The limits.
+    pub limits: OrderLimits,
+    /// When they were changed, in milliseconds since the Unix epoch; `None`
+    /// for the limits FlintTrade starts with.
+    pub changed_ms: Option<i64>,
+}
+
+/// The order limits' database.
+#[derive(Debug)]
+pub struct OrderLimitsDb {
+    connection: Connection,
+}
+
+impl OrderLimitsDb {
+    /// Opens the database at `path`, making its parent directory and the
+    /// tables if they are missing.
+    ///
+    /// # Errors
+    ///
+    /// When the directory cannot be made, the file cannot be opened or is not
+    /// a SQLite database, or it holds a newer schema.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let connection = sqlite::open(
+            path,
+            OpenOptions {
+                durability: Durability::Full,
+                cache_size_kib: 1_024,
+                ..OpenOptions::default()
+            },
+        )?;
+        connection.busy_timeout(BUSY)?;
+        Self::ready(connection)
+    }
+
+    /// The same tables with no file: what a run without a workspace keeps.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn in_memory() -> Result<Self> {
+        Self::ready(Connection::open_in_memory()?)
+    }
+
+    fn ready(connection: Connection) -> Result<Self> {
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version > USER_VERSION {
+            return Err(OrderLimitsError::Newer(version));
+        }
+        if version < USER_VERSION {
+            connection.execute_batch(&format!(
+                "BEGIN; {SCHEMA} PRAGMA user_version = {USER_VERSION}; COMMIT;"
+            ))?;
+        }
+        Ok(Self { connection })
+    }
+
+    /// The connection, for tests and checks.
+    #[must_use]
+    pub const fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// The limits in force.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or the saved limits do not read.
+    pub fn limits(&self) -> Result<SavedLimits> {
+        let saved: Option<(String, i64)> = self
+            .connection
+            .query_row(
+                "SELECT limits, changed_ms FROM limits_changes ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((text, changed_ms)) = saved else {
+            return Ok(SavedLimits {
+                limits: OrderLimits::START,
+                changed_ms: None,
+            });
+        };
+        serde_json::from_str::<Map<String, Value>>(&text)
+            .ok()
+            .and_then(|map| OrderLimits::START.change(&map).ok())
+            .map(|limits| SavedLimits {
+                limits,
+                changed_ms: Some(changed_ms),
+            })
+            .ok_or(OrderLimitsError::Unreadable("limit"))
+    }
+
+    /// Puts `limits` in force.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; the earlier limits stay in force.
+    pub fn save_limits(&self, limits: &OrderLimits, now_ms: i64) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO limits_changes (limits, changed_ms) VALUES (?, ?)",
+            rusqlite::params![Value::Object(limits.to_json()).to_string(), now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// The day `account` is having, once it has a state.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or the saved money does not read.
+    pub fn day(&self, account: &str, day: Date) -> Result<Option<State>> {
+        let saved: Option<(String, bool, bool)> = self
+            .connection
+            .query_row(
+                "SELECT opening_capital, paused, closed FROM day_state WHERE account = ? AND day = ?",
+                [account, &day.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        saved
+            .map(|(capital, paused, killed)| {
+                Ok(State {
+                    opening_risk_capital: capital
+                        .parse::<Decimal>()
+                        .map_err(|_| OrderLimitsError::Unreadable("opening capital"))?,
+                    paused,
+                    killed,
+                })
+            })
+            .transpose()
+    }
+
+    /// Saves what a check of the day asked for. The day's opening money is
+    /// kept as first saved, and a latch is only ever set.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails, or a latch is asked for on a day with no state.
+    pub fn apply_day(&self, account: &str, day: Date, effect: Effect) -> Result<()> {
+        if effect == Effect::default() {
+            return Ok(());
+        }
+        let day = day.to_string();
+        let change = self.connection.unchecked_transaction()?;
+        if let Some(capital) = effect.freeze {
+            change.execute(
+                "INSERT INTO day_state (account, day, opening_capital) VALUES (?, ?, ?)
+                 ON CONFLICT (account, day) DO NOTHING",
+                [account, &day, &capital.to_string()],
+            )?;
+        }
+        if let Some(latch) = effect.latch {
+            let column = match latch {
+                Latch::Pause => "paused",
+                Latch::HardStop => "closed",
+            };
+            let set = change.execute(
+                &format!("UPDATE day_state SET {column} = 1 WHERE account = ? AND day = ?"),
+                [account, &day],
+            )?;
+            if set == 0 {
+                return Err(OrderLimitsError::Unreadable("day"));
+            }
+            if latch == Latch::HardStop {
+                change.execute(
+                    "INSERT INTO unfinished_close (account, day) VALUES (?, ?)
+                     ON CONFLICT (account) DO UPDATE SET day = excluded.day",
+                    [account, &day],
+                )?;
+            }
+        }
+        change.commit()?;
+        Ok(())
+    }
+
+    /// Forgets the day `account` was having: a Practice account that was
+    /// started again.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn clear_day(&self, account: &str, day: Date) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM day_state WHERE account = ? AND day = ?",
+            [account, &day.to_string()],
+        )?;
+        self.close_finished(account)
+    }
+
+    /// The accounts a day's loss is still closing.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn unfinished_closes(&self) -> Result<Vec<String>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT account FROM unfinished_close ORDER BY account")?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `account` holds nothing more to close.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn close_finished(&self, account: &str) -> Result<()> {
+        self.connection
+            .execute("DELETE FROM unfinished_close WHERE account = ?", [account])?;
+        Ok(())
+    }
+
+    /// The overtrading guard saved for each account.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or a record does not read.
+    pub fn guards(&self) -> Result<Vec<(String, GuardRecord)>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT account, record FROM guard_state ORDER BY account")?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (account, record) = row?;
+            let record = serde_json::from_str(&record)
+                .map_err(|_| OrderLimitsError::Unreadable("overtrading guard"))?;
+            Ok((account, record))
+        })
+        .collect()
+    }
+
+    /// Saves the overtrading guard of `account`.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn save_guard(&self, account: &str, record: &GuardRecord) -> Result<()> {
+        let record = serde_json::to_string(record)
+            .map_err(|_| OrderLimitsError::Unreadable("overtrading guard"))?;
+        self.connection.execute(
+            "INSERT INTO guard_state (account, record) VALUES (?, ?)
+             ON CONFLICT (account) DO UPDATE SET record = excluded.record",
+            [account, &record],
+        )?;
+        Ok(())
+    }
+}

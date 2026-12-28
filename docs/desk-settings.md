@@ -109,8 +109,10 @@ four groups:
 
 Settings that are new in the desk and have no React match: **Window** (keep the
 desk running in the tray when the window is closed, or ask to quit), the desk
-order gate's limits (1 to 5 lots in one order, the MTM breaker at a ₹25,000
-day loss) shown read only under Risk and safety, the desk's own files under
+order gate's limits (the lots in one order, the MTM breaker at a ₹25,000
+day loss) shown read only under Risk and safety, below the engine's order
+limits, which are changed there with the PIN when the engine's Rust order
+routes are on, the desk's own files under
 Data, and the graphics adapter under System.
 
 ## Counts
@@ -127,7 +129,8 @@ These show in the native panel with **Set in the engine for now** and no
 control until the Rust host serves them:
 
 - Security: account password, 6-digit PIN, authenticator (TOTP), delete account.
-- Risk and safety: daily-loss pause and hard stop, MTM stop-loss and target,
+- Risk and safety, while the engine is on its older order routes (with the Rust
+  ones on, its limits are read and changed here): daily-loss pause and hard stop, MTM stop-loss and target,
   opening risk capital, most open positions, most margin in use, largest net
   delta and vega.
 - Practice: Practice capital, reset, export and import, price feed for exits.

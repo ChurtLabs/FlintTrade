@@ -20,12 +20,11 @@
 //!   folder, and the idle lock as it stands.
 //! - **About:** the release, the licence and the typefaces' credit.
 //!
-//! The engine's sections (Security, Risk and safety, Practice, Data and
-//! System) list what they will hold, each marked as set in the
-//! engine for now, beside what the desk itself knows: the desk order
-//! gate's fixed limits, the desk's own files and the graphics check. They
-//! change nothing, and nothing here changes how or whether an order is
-//! sent. System also reads the engine on this computer once signed in
+//! The engine's sections (Security, Practice, Data and System) list what
+//! they will hold, each marked as set in the engine for now, beside what
+//! the desk itself knows: the desk's own files and the graphics check. They
+//! change nothing. Risk and safety ([`risk`]) shows the engine's order
+//! limits and changes them with the PIN. System also reads the engine on this computer once signed in
 //! ([`system`], through [`crate::engine`]): its health, order latency and
 //! audit log, read only. Brokers reads it too ([`brokers`]): the broker
 //! accounts, whether each is signed in, the brokers FlintTrade has adapters
@@ -53,10 +52,12 @@ use gpui_kit::*;
 
 mod brokers;
 mod data;
+mod risk;
 mod system;
 
 use brokers::BrokersRead;
 use data::DataRead;
+use risk::RiskForm;
 use system::SystemForm;
 
 use crate::{
@@ -91,6 +92,9 @@ mod press {
     pub const OPEN_SYSTEM: &str = "open-system";
     pub const BROKERS_REFRESH: &str = "brokers-refresh";
     pub const DATA_REFRESH: &str = "data-refresh";
+    pub const LIMIT: &str = "limit:";
+    pub const LIMITS_PIN: &str = "limits-pin";
+    pub const SAVE_LIMITS: &str = "save-limits";
     pub const ENGINE_PASSWORD: &str = "engine-password";
     pub const ENGINE_CODE: &str = "engine-code";
     pub const ENGINE_SIGN_IN: &str = "engine-sign-in";
@@ -236,6 +240,8 @@ pub struct SettingsView {
     brokers: BrokersRead,
     /// What the Data section read, and its reading loop.
     data: DataRead,
+    /// What was typed over the order limits in Risk and safety.
+    risk: RiskForm,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -248,11 +254,17 @@ impl SettingsView {
         let appearance = desk.read(cx).appearance.clone();
         let desk_lock = desk.read(cx).desk_lock.clone();
         let engine = desk.read(cx).engine.clone();
+        let practice = desk.read(cx).practice.clone();
         let subs = vec![
+            cx.observe(&practice, |this, _, cx| {
+                this.sync_risk(cx);
+                cx.notify();
+            }),
             cx.observe(&desk, |this, _, cx| {
                 this.sync_system_poll(cx);
                 this.sync_brokers_poll(cx);
                 this.sync_data_poll(cx);
+                this.sync_risk(cx);
                 cx.notify();
             }),
             cx.observe(&engine, |this, _, cx| {
@@ -276,6 +288,7 @@ impl SettingsView {
             system: SystemForm::new(),
             brokers: BrokersRead::default(),
             data: DataRead::default(),
+            risk: RiskForm::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -285,6 +298,7 @@ impl SettingsView {
         this.sync_system_poll(cx);
         this.sync_brokers_poll(cx);
         this.sync_data_poll(cx);
+        this.sync_risk(cx);
         this
     }
 
@@ -302,6 +316,7 @@ impl SettingsView {
         self.sync_system_poll(cx);
         self.sync_brokers_poll(cx);
         self.sync_data_poll(cx);
+        self.sync_risk(cx);
         cx.notify();
     }
 
@@ -729,13 +744,6 @@ impl SettingsView {
         }
     }
 
-    fn risk(b: &mut Builder) {
-        section_heading(b, "desk-limits", w::DESK_LIMITS);
-        rows(b, "desk-limits-rows", &settings_panel::desk_limits());
-        b.quiet("desk-limits-detail", w::DESK_LIMITS_DETAIL);
-        engine_part(b, Section::Risk);
-    }
-
     /// The desk's own files, then what the engine keeps, read only.
     fn data(&self, b: &mut Builder, cx: &App) {
         let layout = self.desk.read(cx).options.layout.clone();
@@ -790,7 +798,7 @@ impl SettingsView {
             b.controls(&format!("group-{}", group.name()), row);
         }
         b.rule("sections-rule").title("title", current.name());
-        if current.owner() == Owner::Engine {
+        if current.owner() == Owner::Engine && current != Section::Risk {
             b.quiet("in-the-engine", w::IN_THE_ENGINE);
         }
         match current {
@@ -802,7 +810,7 @@ impl SettingsView {
             Section::Shortcuts => self.shortcuts(&mut b, cx),
             Section::Sounds => self.sounds(&mut b, cx),
             Section::Window => self.window_section(&mut b, cx),
-            Section::Risk => Self::risk(&mut b),
+            Section::Risk => self.risk_page(&mut b, cx),
             Section::Data => self.data(&mut b, cx),
             Section::System => self.system_page(&mut b, cx),
             Section::Logs => self.logs(&mut b, cx),
@@ -869,6 +877,7 @@ impl SettingsView {
                 press::OPEN_SYSTEM => self.show(Section::System, cx),
                 press::BROKERS_REFRESH => self.refresh_brokers(cx),
                 press::DATA_REFRESH => self.refresh_data(cx),
+                press::SAVE_LIMITS => self.save_limits(cx),
                 press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
                 press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
                 press::ENGINE_REFRESH => {
@@ -899,7 +908,12 @@ impl ScreenPanel for SettingsView {
                 }
                 press::ENGINE_PASSWORD => self.secret_typed(Kind::Password, text, cx),
                 press::ENGINE_CODE => self.secret_typed(Kind::Code, text, cx),
-                _ => {}
+                press::LIMITS_PIN => self.limits_pin_typed(text, cx),
+                id => {
+                    if let Some(name) = id.strip_prefix(press::LIMIT) {
+                        self.limit_typed(name, &text, cx);
+                    }
+                }
             },
             Action::Press { id } => self.press(&id, cx),
             _ => {}

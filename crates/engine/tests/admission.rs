@@ -108,7 +108,7 @@ fn a_live_entry_runs_the_overtrading_guard_after_the_five_layers() {
     assert!(
         second
             .message()
-            .starts_with("Order blocked by safety system [OVERTRADE]: RELIANCE: cooldown active"),
+            .starts_with("Not placed. You last traded RELIANCE a moment ago. Wait "),
         "{}",
         second.message()
     );
@@ -118,7 +118,7 @@ fn a_live_entry_runs_the_overtrading_guard_after_the_five_layers() {
 fn a_live_order_the_layers_refuse_is_403_with_its_layer() {
     let (engine, world) = engine();
     world.with(|w| {
-        w.positions = ["A", "B", "C", "D", "E"]
+        w.positions = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
             .iter()
             .map(|s| position(s, "1"))
             .collect();
@@ -237,7 +237,7 @@ fn a_risk_increasing_modify_runs_the_layers_and_a_proven_reduction_skips_them() 
     let live = live_token();
     world.with(|w| {
         w.open_order = Some(resting(10, "2500"));
-        w.positions = ["A", "B", "C", "D", "E"]
+        w.positions = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
             .iter()
             .map(|s| position(s, "1"))
             .collect();
@@ -252,7 +252,7 @@ fn a_risk_increasing_modify_runs_the_layers_and_a_proven_reduction_skips_them() 
         body
     };
 
-    // More units: risk-increasing, and L2 refuses at five open positions.
+    // More units: risk-increasing, and L2 refuses at ten open positions.
     let bigger = modify(with(json!({"quantity": 20})));
     assert_eq!(bigger.code(), "positions_at_limit");
     // A higher price blocks more margin: risk-increasing too.

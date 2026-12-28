@@ -155,6 +155,15 @@ pub struct IntradaySquareOff {
     pub skipped: Vec<String>,
 }
 
+/// A day's money, as [`PracticeBook::day`] works it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DayMoney {
+    /// What the account began the day with.
+    pub opening: Decimal,
+    /// The day's P&L after charges, open positions included.
+    pub pnl: Decimal,
+}
+
 /// Why a new Practice entry was not placed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryRefusal {
@@ -364,6 +373,17 @@ impl PracticeBook {
             .map(|o| o.quantity)
             .sum();
         quantity <= net.unsigned_abs().saturating_sub(resting)
+    }
+
+    /// Whether `request` is on the other side of the open position and no
+    /// larger than it, whatever already rests to close it. Sent as an exit
+    /// ticket, such an order can only close: it is cut to what is still open
+    /// when it fills.
+    #[must_use]
+    pub fn reduces(&self, request: &PlaceRequest) -> bool {
+        let (symbol, exchange) = (clean(&request.symbol), clean(&request.exchange));
+        let open = self.closable(&symbol, &exchange, request.product, request.side);
+        u64::try_from(request.quantity).is_ok_and(|units| units > 0 && units <= open)
     }
 
     /// The units `request` would open that the broker's own margin is wanted
@@ -1061,12 +1081,103 @@ impl PracticeBook {
         if due.is_empty() {
             return result;
         }
+        let open = open
+            .into_iter()
+            .filter(|(exchange, _, _)| due.contains(exchange))
+            .map(|(exchange, symbol, net)| (exchange, symbol, Product::Mis, net))
+            .collect();
+        self.close_at_marks(
+            open,
+            |order, _| order.product == Product::Mis && due.contains(&order.exchange),
+            marks,
+            now,
+            &mut result,
+        );
+        result
+    }
+
+    /// Closes the whole account, whatever the product: cancels every resting
+    /// order, then closes each open position at its tick, on the same terms
+    /// as [`Self::square_off_intraday`]. A position without a tick young
+    /// enough stays open and is listed under `needs_price`; so does one whose
+    /// market `open` says is closed. The orders that would close it keep
+    /// resting with it, so it is never left without its stop. Call it again
+    /// until none is left.
+    pub fn close_all(
+        &mut self,
+        marks: &BTreeMap<String, (Decimal, IstDateTime)>,
+        open: impl Fn(&str, &str) -> bool,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let mut result = IntradaySquareOff::default();
+        let mut held: Vec<_> = self
+            .positions
+            .iter()
+            .filter(|p| p.net_qty != 0)
+            .map(|p| (p.exchange.clone(), p.symbol.clone(), p.product, p.net_qty))
+            .collect();
+        held.sort_by(|a, b| (&a.0, &a.1, a.2.code()).cmp(&(&b.0, &b.1, b.2.code())));
+        let mut closing = Vec::new();
+        for position in &held {
+            if open(&position.0, &position.1) {
+                closing.push(position.clone());
+            } else {
+                result
+                    .needs_price
+                    .push(format!("{}:{}", position.0, position.1));
+            }
+        }
+        let closes = |order: &PracticeOrder| {
+            held.iter().any(|(exchange, symbol, product, net)| {
+                (exchange, symbol, *product) == (&order.exchange, &order.symbol, order.product)
+                    && (order.exit_only
+                        || i64::try_from(order.quantity)
+                            .is_ok_and(|units| units <= exit_open_quantity(*net, order.side)))
+            })
+        };
+        self.close_at_marks(
+            closing,
+            |order, left| {
+                let contract = format!("{}:{}", order.exchange, order.symbol);
+                !(left.contains(&contract) && closes(order))
+            },
+            marks,
+            now,
+            &mut result,
+        );
+        result
+    }
+
+    /// The margin in use once the resting order `id` is changed to `quantity`
+    /// units at `price` (its trigger, when it has no price). `None` when it
+    /// would then open nothing, or is not resting.
+    #[must_use]
+    pub fn margin_after_change(&self, id: u64, quantity: u64, price: Decimal) -> Option<Decimal> {
+        let order = self
+            .order(id)
+            .filter(|order| order.status == PracticeStatus::Pending)?;
+        let opening = self.opened_by(order, quantity);
+        if opening == 0 {
+            return None;
+        }
+        let margin = self.opening_margin(order, opening, price)?;
+        Some(self.used_margin_with(&self.config, Some(id)) + margin)
+    }
+
+    /// Cancels the resting orders `cancel` names, told which contracts stay
+    /// open, and closes each position of `open` at a tick no older than
+    /// [`SQUARE_OFF_MARK_MAX_AGE_SECONDS`].
+    fn close_at_marks(
+        &mut self,
+        open: Vec<(String, String, Product, i64)>,
+        cancel: impl Fn(&PracticeOrder, &[String]) -> bool,
+        marks: &BTreeMap<String, (Decimal, IstDateTime)>,
+        now: IstDateTime,
+        result: &mut IntradaySquareOff,
+    ) {
         let max_age = time::Duration::seconds(SQUARE_OFF_MARK_MAX_AGE_SECONDS);
         let mut closing = Vec::new();
-        for (exchange, symbol, net) in open {
-            if !due.contains(&exchange) {
-                continue;
-            }
+        for (exchange, symbol, product, net) in open {
             let key = format!("{exchange}:{symbol}");
             let fresh = marks.get(&key).and_then(|&(price, at)| {
                 let age = now.as_offset() - at.as_offset();
@@ -1077,27 +1188,24 @@ impl PracticeBook {
                     .then_some(price)
             });
             match fresh {
-                Some(price) => closing.push((exchange, symbol, net, price)),
+                Some(price) => closing.push((exchange, symbol, product, net, price)),
                 None => result.needs_price.push(key),
             }
         }
         for order in &mut self.orders {
-            if order.status == PracticeStatus::Pending
-                && order.product == Product::Mis
-                && due.contains(&order.exchange)
-            {
+            if order.status == PracticeStatus::Pending && cancel(order, &result.needs_price) {
                 order.status = PracticeStatus::Cancelled;
                 order.updated_at = now;
                 result.cancelled.push(order.id);
             }
         }
-        for (exchange, symbol, net, price) in closing {
+        for (exchange, symbol, product, net, price) in closing {
             result.closed.push(self.next_order_id);
             let side = if net > 0 { Side::Sell } else { Side::Buy };
             self.close_position(
                 &exchange,
                 &symbol,
-                Product::Mis,
+                product,
                 net,
                 slipped(price, &exchange, side, self.slippage),
                 SQUARE_OFF_STRATEGY,
@@ -1110,7 +1218,73 @@ impl PracticeBook {
             self.refresh_used_margin();
             self.record_daily_pnl(now);
         }
-        result
+    }
+
+    /// The money the account began `on` with and what the day has made of it
+    /// since: the account's gross P&L less what it was at the end of the
+    /// session before, and less the charges of the day's fills.
+    #[must_use]
+    pub fn day(&self, on: Date) -> DayMoney {
+        let realised: Decimal = self.positions.iter().map(|p| p.realised_pnl).sum();
+        let unrealised: Decimal = self.positions.iter().map(|p| p.unrealised_pnl).sum();
+        let before = self
+            .daily
+            .iter()
+            .filter(|day| day.session_date < on)
+            .max_by_key(|day| day.session_date)
+            .map_or(Decimal::ZERO, |day| day.gross);
+        let charges: Decimal = self
+            .trades
+            .iter()
+            .filter(|trade| trade.traded_at.date() == on)
+            .map(|trade| trade.charges.total())
+            .sum();
+        DayMoney {
+            opening: self.capital.current - realised + before,
+            pnl: realised + unrealised - before - charges,
+        }
+    }
+
+    /// The margin `request` would block, as [`Self::place`] works it out:
+    /// zero for the units that close a position. `None` for a sale that may
+    /// not open a short.
+    #[must_use]
+    pub fn margin_for(&self, request: &PlaceRequest) -> Option<Decimal> {
+        let (symbol, exchange) = (clean(&request.symbol), clean(&request.exchange));
+        let quantity = u64::try_from(request.quantity).unwrap_or(0);
+        let opening = if request.exit_only {
+            0
+        } else {
+            self.opening_units(
+                &symbol,
+                &exchange,
+                request.product,
+                request.side,
+                quantity,
+                None,
+            )
+        };
+        if opening == 0 {
+            return Some(Decimal::ZERO);
+        }
+        let price = positive(Some(request.price)).unwrap_or(request.trigger_price);
+        match (positive(request.unit_margin), request.side) {
+            (Some(margin), _)
+                if brokers_margin(&symbol, &exchange, request.side, request.product) =>
+            {
+                Some(Decimal::from(opening) * margin)
+            }
+            (_, Side::Buy) => Some(estimate_margin(
+                &self.config,
+                opening,
+                price,
+                &symbol,
+                &exchange,
+                request.side,
+                request.product,
+            )),
+            (_, Side::Sell) => None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
