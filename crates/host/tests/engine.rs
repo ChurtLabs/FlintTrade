@@ -59,6 +59,12 @@ fn workspace() -> tempfile::TempDir {
              INSERT INTO account_session VALUES (1, 'op-1', 1);",
         )
         .expect("account schema");
+    // The Practice account as Flask leaves it.
+    let folder = dir.path().join("sandbox");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../store/tests/fixtures/practice/state.sqlite");
+    std::fs::copy(recorded, folder.join("state.sqlite")).expect("copy");
     dir
 }
 
@@ -303,6 +309,51 @@ async fn the_lot_size_comes_from_the_brokers_file() {
         body["message"],
         "Not placed. The lot size for SENSEX isn't verified."
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let trades = "/v1/sandbox/trades";
+    let (status, body) = send(
+        running.addr,
+        "GET",
+        trades,
+        &[("Authorization", &practice)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["data"]["trades"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "{body}"
+    );
+    assert_eq!(flask_saw(&running, "GET", trades), 0);
+
+    // Anything but a signed-in session is Flask's to decide on, and so are
+    // the account's other routes.
+    let (_, body) = send(
+        running.addr,
+        "GET",
+        trades,
+        &[("X-API-Key", "not-a-session")],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(body["from"], "flask");
+    assert_eq!(flask_saw(&running, "GET", trades), 1);
+    let (_, body) = send(
+        running.addr,
+        "POST",
+        "/v1/sandbox/reset",
+        &[("Authorization", &practice)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(body["from"], "flask");
 }
 
 #[tokio::test(flavor = "multi_thread")]

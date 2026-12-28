@@ -511,6 +511,7 @@ fn state(book: &PracticeBook) -> Value {
                 }),
                 FillCharges::Unavailable(code) => json!({"unavailable": code}),
                 FillCharges::NotEstimated => Value::Null,
+                FillCharges::Recorded(total) => json!({"total": money(*total)}),
             };
             json!({
                 "id": trade.id,

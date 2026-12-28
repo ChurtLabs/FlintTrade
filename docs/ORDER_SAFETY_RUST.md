@@ -81,7 +81,10 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   where it can be; the calendar is core's session rules with each
   exchange's holidays, and an unloaded year or an unanswered venue reads as
   closed (`engine::market`); a resting Practice order's ticks come from
-  the host's own price feed, no older than 120 seconds; the kill switch
+  the host's own price feed, no older than 120 seconds; the Practice book
+  is the account Flask keeps on disk, changed under one lock by whichever
+  engine is working on it, and an order is refused when it cannot be read
+  or saved; the kill switch
   hands its emergency writes to the Python engine and is audited. The
   decision model is asked through Unsloth Studio (row 36); until one is
   connected, a new Practice entry is refused.

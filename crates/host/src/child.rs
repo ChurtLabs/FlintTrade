@@ -16,6 +16,10 @@ use tokio::process::{Child, Command};
 
 use crate::link::{LINK_ENV, LinkSecret};
 
+/// Tells Python that the host works on the Practice account too, so it takes
+/// the account's lock around each change.
+pub const SHARED_ENV: &str = "FLINTTRADE_PRACTICE_SHARED";
+
 /// How the child is started.
 #[derive(Debug, Clone)]
 pub struct ChildSpec {
@@ -26,6 +30,8 @@ pub struct ChildSpec {
     /// The private link's secret, given to the child in its environment
     /// (always the host's own, whatever the caller's environment held).
     pub link_secret: Option<LinkSecret>,
+    /// Whether the host trades the same Practice account ([`SHARED_ENV`]).
+    pub shares_practice: bool,
 }
 
 /// The running child.
@@ -56,10 +62,14 @@ impl Backend {
             .env("FLINTTRADE_BACKEND_HOST", "127.0.0.1")
             .env("FLINTTRADE_BACKEND_PORT", port.to_string())
             .env_remove(LINK_ENV)
+            .env_remove(SHARED_ENV)
             .stdin(Stdio::null())
             .kill_on_drop(true);
         if let Some(secret) = &spec.link_secret {
             command.env(LINK_ENV, secret.expose());
+        }
+        if spec.shares_practice {
+            command.env(SHARED_ENV, "true");
         }
         // Flask builds these from its own port; behind the host they must
         // name the port the browser and brokers can reach.
@@ -194,6 +204,7 @@ mod tests {
             ],
             public_port: 5100,
             link_secret: None,
+            shares_practice: false,
         };
         let mut given = check(secret.expose());
         given.link_secret = Some(secret.clone());
@@ -209,5 +220,28 @@ mod tests {
             .await
             .expect("wait");
         assert!(status.success());
+    }
+
+    /// Python takes the Practice account's lock only when the host trades the
+    /// account too.
+    #[tokio::test]
+    async fn the_child_is_told_when_the_practice_account_is_shared() {
+        for (shares_practice, expected) in [(true, "true"), (false, "none")] {
+            let status = Backend::spawn(&ChildSpec {
+                command: vec![
+                    "sh".to_owned(),
+                    "-c".to_owned(),
+                    format!("test \"${{{SHARED_ENV}:-none}}\" = \"{expected}\""),
+                ],
+                public_port: 5100,
+                link_secret: None,
+                shares_practice,
+            })
+            .expect("spawn")
+            .wait()
+            .await
+            .expect("wait");
+            assert!(status.success(), "{expected}");
+        }
     }
 }

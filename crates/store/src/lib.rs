@@ -16,7 +16,8 @@
 //! and [`auth_state`] the sessions that were ended and the sign-in budgets.
 //! [`audit_chain`] appends to the hash-chained audit log, and
 //! [`emergency_journal`] keeps the kill switch's durable latch and the
-//! emergency broker writes that were sent.
+//! emergency broker writes that were sent. [`practice`] keeps the Practice
+//! account the engine trades.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -31,6 +32,7 @@ pub mod emergency_journal;
 pub mod journal;
 pub mod lease;
 pub mod notices;
+pub mod practice;
 pub mod pyjson;
 pub mod scan_alerts;
 pub mod snapshot;
@@ -47,6 +49,7 @@ pub use databases::{Database, DatabaseError};
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};
 pub use emergency_journal::{EmergencyJournal, EmergencyJournalError};
 pub use lease::{LeaseError, WorkspaceLease};
+pub use practice::{PracticeRead, PracticeStore, PracticeStoreError};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};
 pub use vault::{Vault, VaultError};
 pub use workspace::{Workspace, WorkspaceError};

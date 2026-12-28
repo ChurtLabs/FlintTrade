@@ -157,13 +157,17 @@ pub fn practice_place(
         exit_only: order.exit_only,
         fill_price: None,
     };
+    if let Err(refused) = state.practice.sync(now) {
+        return refused;
+    }
     let sizing = sizing(state, services, &order, trader, true);
     if let Some(refused) =
         quantity_refusal(&order, sizing, || state.practice.book.is_exit(&request))
     {
         return refused;
     }
-    if !state.practice.book.is_exit(&request) {
+    let admitted = !state.practice.book.is_exit(&request);
+    if admitted {
         let proposal = order.proposal(Mode::Practice, trader);
         if let Some(refused) =
             state.unlocked(|| decision_refusal(services.decision.as_ref(), &proposal))
@@ -177,6 +181,7 @@ pub fn practice_place(
     state.practice.place(
         &order,
         exit,
+        admitted,
         services.market.as_ref(),
         services.feed.as_ref(),
         now,
@@ -413,6 +418,9 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
     let now = services.clock.now();
     if mode == Mode::Practice {
         if action != "cancel-all" {
+            if let Err(refused) = state.practice.sync(now) {
+                return refused;
+            }
             let exchange = state.practice.exchange_of(&body);
             if let Err(refused) =
                 state
