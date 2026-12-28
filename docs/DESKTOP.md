@@ -457,10 +457,11 @@ are release-CI-only paths.
 
 ## Release CI
 
-`.github/workflows/desktop-release.yml` is the release authority. Release
-Please dispatches it from the immutable version tag and expected commit SHA, or
-a maintainer can dispatch it without a tag for build-only artefacts. The matrix
-runs:
+`.github/workflows/desktop-release.yml` is the Electron release authority. A
+maintainer runs it by hand, from the immutable version tag with the expected
+commit SHA, or without a tag for build-only artefacts. A new release does not
+start it: Release Please starts the native desk's installers only
+([Install the desk](INSTALL-DESK.md)). The matrix runs:
 
 - macOS universal on `macos-14`;
 - Windows x64 on `windows-latest`;

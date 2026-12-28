@@ -17,8 +17,8 @@
 #
 # Merging the release PR makes release-please create the GitHub release and
 # the v* tag. Tags created with GITHUB_TOKEN do not trigger tag-push
-# workflows, so this workflow explicitly dispatches desktop-release.yml with
-# the new tag instead, and desk-installers.yml for the native desk.
+# workflows, so this workflow explicitly dispatches desk-installers.yml, which
+# builds the native desk's installers, with the new tag instead.
 
 name: Release Please
 
@@ -148,27 +148,9 @@ jobs:
           done
           echo "Sweep complete: approved $total run(s) for $branch."
 
-  dispatch-installers:
-    needs: release-please
-    if: needs.release-please.outputs.releases_created == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Build installers for the new tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
-          EXPECTED_SHA: ${{ needs.release-please.outputs.sha }}
-        run: |
-          set -euo pipefail
-          gh workflow run desktop-release.yml \
-            --repo "${{ github.repository }}" \
-            --ref "$RELEASE_TAG" \
-            -f tag="$RELEASE_TAG" \
-            -f expected_sha="$EXPECTED_SHA"
-
-  # The native desk's unsigned installers (desk-installers.yml), dispatched
-  # the same way and for the same reason as desktop-release.yml above.
+  # The native desk's unsigned installers (desk-installers.yml). The old
+  # Electron installers (desktop-release.yml) are not part of a release; a
+  # maintainer can still run that workflow by hand.
   dispatch-desk-installers:
     needs: release-please
     if: needs.release-please.outputs.releases_created == 'true'
