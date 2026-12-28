@@ -7,6 +7,12 @@
 //! takes the same two locks in the same order, so a snapshot or restore can
 //! never run while a backend, or another maintenance command, is using the
 //! workspace, and a backend cannot start while one is running.
+//!
+//! The app host takes the lease and starts the Python backend as its child.
+//! On Unix the two then own the workspace together
+//! ([`WorkspaceLease::share`]): a kernel lock belongs to the open file, and
+//! the child gets the same open files, so the workspace stays locked until
+//! both have ended, whichever ends first.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -52,8 +58,8 @@ pub struct WorkspaceLease {
     workspace: Workspace,
     // Field order is release order: the inner lock first, then the fence,
     // the reverse of acquisition, as the backend releases them.
-    _instance: File,
-    _fence: File,
+    instance: File,
+    fence: File,
 }
 
 impl WorkspaceLease {
@@ -71,6 +77,36 @@ impl WorkspaceLease {
         let root = root
             .canonicalize()
             .map_err(|_| LeaseError::Missing(root.to_path_buf()))?;
+        Self::claim(root, false)
+    }
+
+    /// [`WorkspaceLease::acquire`] for the process that runs the workspace:
+    /// a first start makes the folder, for this user only, once the fence
+    /// beside it is held. The folder's parent must exist.
+    ///
+    /// # Errors
+    ///
+    /// As [`WorkspaceLease::acquire`], and when the folder cannot be made.
+    pub fn acquire_to_run(workspace: &Workspace) -> Result<Self, LeaseError> {
+        let given = workspace.root();
+        let missing = || LeaseError::Missing(given.to_path_buf());
+        let root = match given.canonicalize() {
+            Ok(root) => root,
+            // A link to nowhere is not a workspace that is yet to be made.
+            Err(_) if given.symlink_metadata().is_ok() => {
+                return Err(LeaseError::Ambiguous(given.to_path_buf()));
+            }
+            Err(_) => given
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .zip(given.file_name())
+                .map(|(parent, name)| parent.join(name))
+                .ok_or_else(missing)?,
+        };
+        Self::claim(root, true)
+    }
+
+    fn claim(root: PathBuf, make: bool) -> Result<Self, LeaseError> {
         let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
             return Err(LeaseError::Ambiguous(root));
         };
@@ -85,11 +121,17 @@ impl WorkspaceLease {
         if pending.symlink_metadata().is_ok() {
             return Err(LeaseError::MaintenancePending(pending));
         }
+        if make {
+            make_private(&root).map_err(|source| LeaseError::Io {
+                path: root.clone(),
+                source,
+            })?;
+        }
         let instance = lock(&root.join("backend_instance.lock"))?;
         Ok(Self {
             workspace: Workspace::at(&root).map_err(|_| LeaseError::Missing(root.clone()))?,
-            _instance: instance,
-            _fence: fence,
+            instance,
+            fence,
         })
     }
 
@@ -97,6 +139,55 @@ impl WorkspaceLease {
     #[must_use]
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
+    }
+
+    /// The same two open lock files again, for a child to inherit. Every
+    /// process started while they are open inherits them, so make them just
+    /// before the child and drop them once it has started.
+    ///
+    /// # Errors
+    ///
+    /// When the process has no descriptors left.
+    #[cfg(unix)]
+    pub fn share(&self) -> io::Result<SharedLocks> {
+        Ok(SharedLocks {
+            fence: rustix::io::dup(&self.fence)?,
+            instance: rustix::io::dup(&self.instance)?,
+        })
+    }
+}
+
+/// A [`WorkspaceLease`]'s two locks, left open across the start of a child.
+/// Neither end may unlock them: closing its own files is how each lets go.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct SharedLocks {
+    fence: std::os::fd::OwnedFd,
+    instance: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl SharedLocks {
+    /// The descriptors' numbers as the backend reads them: the fence, a
+    /// comma, the lock inside the workspace.
+    #[must_use]
+    pub fn numbers(&self) -> String {
+        use std::os::fd::AsRawFd as _;
+        format!("{},{}", self.fence.as_raw_fd(), self.instance.as_raw_fd())
+    }
+}
+
+/// Makes `root` for this user only, or leaves the folder that is there.
+fn make_private(root: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    match builder.create(root) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => Ok(()),
+        other => other,
     }
 }
 

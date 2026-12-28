@@ -35,6 +35,13 @@ class BackendLeaseUnavailable(RuntimeError):
         super().__init__("backend_lease_unavailable")
 
 
+HOST_LOCKS_ENV = "FLINTTRADE_WORKSPACE_LOCK_FDS"
+"""The Rust host's two open lock files, by number: the fence, then the inner lock.
+
+The host owns the workspace and starts this backend as its child, so both hold
+the same kernel locks. POSIX only: Windows ties a file lock to one process.
+"""
+
 _PROOF_SEAL = object()
 _ISSUED_PROOFS: WeakSet[BackendLeaseProof] = WeakSet()
 _ISSUED_HANDOFFS: WeakSet[BackendLeaseHandoff] = WeakSet()
@@ -265,6 +272,18 @@ class _PosixBackendFileLease:
                 os.close(descriptor)
 
 
+class _HostSharedFileLease(_PosixBackendFileLease):
+    """A lock file opened by the Rust host, whose lock the host holds too."""
+
+    def release(self) -> None:
+        """Close this process's end. LOCK_UN would unlock the host's as well."""
+        descriptor = self._descriptor
+        if descriptor is None:
+            return
+        os.close(descriptor)
+        self._descriptor = None
+
+
 class BackendInstanceLease:
     """PID-bound wrapper around the kernel-backed workspace lock.
 
@@ -489,13 +508,73 @@ def _acquire_workspace_exclusion(workspace: Path, *, initialise: bool = False) -
     return lease
 
 
+def _adopt_kernel_lease(descriptor: int, lock_path: Path) -> BackendInstanceLease:
+    """Join the lock the Rust host holds on ``lock_path`` through its open file."""
+    identity = os.fstat(descriptor)
+    named = lock_path.lstat()
+    if (
+        not stat_module.S_ISREG(identity.st_mode)
+        or identity.st_nlink != 1
+        or identity.st_uid != os.getuid()
+        or (identity.st_dev, identity.st_ino) != (named.st_dev, named.st_ino)
+    ):
+        raise OSError(errno.EACCES, "inherited descriptor is not this workspace's lock")
+    # Succeeds on the open file that already holds the lock, and fails when
+    # any other one does, so this proves the ownership is shared.
+    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    lease = BackendInstanceLease(_HostSharedFileLease(descriptor))
+    lease._lock_path = lock_path
+    lease._lock_identity = identity.st_dev, identity.st_ino
+    return lease
+
+
+def _adopt_host_exclusion(workspace: Path, inherited: str) -> BackendInstanceLease:
+    """Join the Rust host's ownership of ``workspace``, or refuse to start.
+
+    Never falls back to claiming the locks afresh: the host holds them, and a
+    mismatch means the two sides disagree about which workspace they run.
+    """
+    try:
+        descriptors = [int(number) for number in inherited.split(",")]
+        if len(descriptors) != 2 or len(set(descriptors)) != 2 or min(descriptors) <= 2:
+            raise ValueError("two lock descriptors expected")
+        for descriptor in descriptors:
+            # No process this backend starts may keep the workspace locked.
+            os.set_inheritable(descriptor, False)
+        workspace = workspace.expanduser().resolve(strict=True)
+        if os.path.lexists(workspace.parent / f".{workspace.name}.maintenance" / "pending.json"):
+            raise BackendInstanceAlreadyRunning("maintenance cleanup remains pending; explicit recovery required")
+        fence = _adopt_kernel_lease(descriptors[0], workspace.parent / f".{workspace.name}.backend-instance.lock")
+        lease = _adopt_kernel_lease(descriptors[1], workspace / "backend_instance.lock")
+        lease._exclusion_lease = fence
+        if not lease._is_live():
+            raise ValueError("workspace ownership changed")
+    except (OSError, ValueError) as exc:
+        # The numbers stay open: one that proved to be no lock is not ours to
+        # close, and a refused start ends this process.
+        raise BackendInstanceAlreadyRunning(
+            "the FlintTrade host's workspace locks do not match this workspace\n"
+            f"  workspace: {workspace}\n"
+            "  set FLINTTRADE_WORKSPACE_DIR where FlintTrade is started, not only in .env"
+        ) from exc
+    return lease
+
+
 def acquire_backend_instance_lease() -> BackendInstanceLease:
     """Acquire process-lifetime ownership, excluding workspace maintenance.
 
-    The existing guardian handoff and runtime proof are unchanged. Retain the
-    lease until every owned writer and cleanup handle has actually quiesced.
+    Behind the Rust host this joins the host's ownership instead of claiming
+    its own. The existing guardian handoff and runtime proof are unchanged.
+    Retain the lease until every owned writer and cleanup handle has actually
+    quiesced.
     """
-    lease = _acquire_workspace_exclusion(workspace_dir(ensure_exists=False), initialise=True)
+    workspace = workspace_dir(ensure_exists=False)
+    # Taken once: a descriptor number means nothing to a later process.
+    inherited = os.environ.pop(HOST_LOCKS_ENV, None) if os.name == "posix" else None
+    if inherited is None:
+        lease = _acquire_workspace_exclusion(workspace, initialise=True)
+    else:
+        lease = _adopt_host_exclusion(workspace, inherited)
     try:
         lease._proof = BackendLeaseProof(_PROOF_SEAL, lease=lease)
     except BaseException:

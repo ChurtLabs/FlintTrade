@@ -52,6 +52,8 @@ pub use databases::{Database, DatabaseError};
 #[cfg(feature = "duckdb")]
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};
 pub use emergency_journal::{EmergencyJournal, EmergencyJournalError};
+#[cfg(unix)]
+pub use lease::SharedLocks;
 pub use lease::{LeaseError, WorkspaceLease};
 pub use practice::{PracticeRead, PracticeStore, PracticeStoreError};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};
