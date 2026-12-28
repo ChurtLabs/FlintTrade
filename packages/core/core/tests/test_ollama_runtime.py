@@ -2114,11 +2114,11 @@ def test_process_owner_read_cannot_follow_a_file_swapped_before_open(
             owner_path.symlink_to(outside)
         return original_open(path, flags, *args)
 
-    monkeypatch.setattr(ollama_runtime.os, "O_NOFOLLOW", 0, raising=False)
-    monkeypatch.setattr(ollama_runtime.os, "open", swapping_open)
-
-    with pytest.raises(OllamaRuntimeError, match="ownership state is invalid"):
-        runtime._read_process_owner_record()
+    with monkeypatch.context() as patched:
+        patched.setattr(ollama_runtime.os, "O_NOFOLLOW", 0, raising=False)
+        patched.setattr(ollama_runtime.os, "open", swapping_open)
+        with pytest.raises(OllamaRuntimeError, match="ownership state is invalid"):
+            runtime._read_process_owner_record()
 
 
 @pytest.mark.skipif(
