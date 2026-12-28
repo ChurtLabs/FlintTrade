@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from functools import wraps
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,58 @@ from flinttrade_gateway.registry import BrokerRegistry
 from flinttrade_gateway.brokers._base import Session
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+# The guards that sweep the whole repository ask the same questions of the same
+# syntax tree many times over. A sweep parses each file, reads it and drops it,
+# so inside one each answer is kept on the node it belongs to. Everywhere else,
+# where a test may edit a tree between two scans, every answer is worked out
+# afresh.
+_reading_unchanged_trees = False
+
+
+@pytest.fixture
+def unchanged_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Declare that this test never edits a tree it has already scanned."""
+    monkeypatch.setitem(globals(), "_reading_unchanged_trees", True)
+
+
+def _children(node: ast.AST) -> Iterable[ast.AST]:
+    """Return what ``ast.iter_child_nodes`` does, kept during a sweep."""
+    if not _reading_unchanged_trees:
+        return ast.iter_child_nodes(node)
+    try:
+        return node._guard_children  # type: ignore[attr-defined]
+    except AttributeError:
+        children = node._guard_children = tuple(ast.iter_child_nodes(node))  # type: ignore[attr-defined]
+        return children
+
+
+def _walk(node: ast.AST) -> Iterator[ast.AST]:
+    """Yield the same nodes as ``ast.walk``, in the same order."""
+    pending = deque([node])
+    while pending:
+        current = pending.popleft()
+        pending.extend(_children(current))
+        yield current
+
+
+def _once_per_node[**P, R](scan: Callable[P, R]) -> Callable[P, R]:
+    """Keep a one-argument scan's result on its node during a sweep."""
+    attribute = f"_guard_{scan.__name__}"
+
+    @wraps(scan)
+    def cached(node):
+        if not _reading_unchanged_trees:
+            return scan(node)
+        try:
+            return getattr(node, attribute)
+        except AttributeError:
+            result = scan(node)
+            setattr(node, attribute, result)
+            return result
+
+    return cached
 
 
 def _is_exact_prospective_greek(value: ast.AST, field: str, proven_admissions: set[str]) -> bool:
@@ -32,6 +86,7 @@ def _is_exact_prospective_greek(value: ast.AST, field: str, proven_admissions: s
     )
 
 
+@_once_per_node
 def _scope_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
     """Return nodes executed in one function scope, excluding nested bodies."""
     nodes: list[ast.AST] = []
@@ -40,7 +95,7 @@ def _scope_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.A
         nodes.append(node)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             return
-        for child in ast.iter_child_nodes(node):
+        for child in _children(node):
             visit(child)
 
     for statement in function.body:
@@ -48,6 +103,7 @@ def _scope_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.A
     return nodes
 
 
+@_once_per_node
 def _module_scope_nodes(module: ast.Module) -> list[ast.AST]:
     """Return nodes executed at module scope, including control-flow bodies."""
     nodes: list[ast.AST] = []
@@ -56,7 +112,7 @@ def _module_scope_nodes(module: ast.Module) -> list[ast.AST]:
         nodes.append(node)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             return
-        for child in ast.iter_child_nodes(node):
+        for child in _children(node):
             visit(child)
 
     for statement in module.body:
@@ -613,6 +669,7 @@ def _record_pattern_targets(
             _record_pattern_targets(assignments, child)
 
 
+@_once_per_node
 def _assignment_sources(function: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, list[ast.AST]]:
     assignments: dict[str, list[ast.AST]] = {}
     _record_argument_defaults(assignments, function.args)
@@ -651,13 +708,14 @@ def _lambda_assignment_sources(function: ast.Lambda) -> dict[str, list[ast.AST]]
             return
         if isinstance(node, ast.NamedExpr):
             _record_assignment_target(assignments, node.target, node.value)
-        for child in ast.iter_child_nodes(node):
+        for child in _children(node):
             visit(child)
 
     visit(function.body)
     return assignments
 
 
+@_once_per_node
 def _module_assignment_sources(module: ast.Module) -> dict[str, list[ast.AST]]:
     """Return module-scope assignments without descending into local scopes."""
     assignments: dict[str, list[ast.AST]] = {}
@@ -1380,8 +1438,15 @@ def _rebound_names(
     return rebound
 
 
+@_once_per_node
 def _parent_nodes(tree: ast.AST) -> dict[int, ast.AST]:
-    return {id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    return {id(child): parent for parent in _walk(tree) for child in _children(parent)}
+
+
+@_once_per_node
+def _module_bindings(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Return module-scope assignments and imports."""
+    return _with_import_sources(_module_assignment_sources(tree), _module_scope_nodes(tree))
 
 
 def _lexical_assignment_sources(
@@ -1414,11 +1479,7 @@ def _lexical_assignment_sources(
             for name in _argument_names(parent.args) | set(assignments):
                 visible.setdefault(name, assignments.get(name, [ast.Constant(value=None)]))
         if isinstance(parent, ast.Module):
-            module_assignments = _with_import_sources(
-                _module_assignment_sources(tree),
-                _module_scope_nodes(tree),
-            )
-            for name, sources in module_assignments.items():
+            for name, sources in _module_bindings(tree).items():
                 visible.setdefault(name, sources)
             if cache is not None:
                 cache[cache_key] = visible
@@ -1580,7 +1641,7 @@ def _module_provider_rebindings(tree: ast.Module, relative: str) -> set[str]:
             )
             if not canonical_definition:
                 rebound.add(node.name)
-    for function in (node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
+    for function in (node for node in _walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
         assignments = _function_resolution_assignments(function, module_assignments)
         for node in _scope_nodes(function):
             if isinstance(node, ast.Global):
@@ -1626,7 +1687,7 @@ def _has_only_canonical_init_binding(
         parameters.add(function.args.kwarg.arg)
     if expected_parameter not in parameters:
         return False
-    if any(isinstance(node, ast.Nonlocal) and expected_parameter in node.names for node in ast.walk(function)):
+    if any(isinstance(node, ast.Nonlocal) and expected_parameter in node.names for node in _walk(function)):
         return False
     nodes = _scope_nodes(function)
     local_assignments = _assignment_sources(function)
@@ -1646,7 +1707,7 @@ def _has_only_canonical_init_binding(
         )
 
     seen = False
-    parents = {id(child): parent for parent in nodes for child in ast.iter_child_nodes(parent)}
+    parents = {id(child): parent for parent in nodes for child in _children(parent)}
     for node in nodes:
         if (
             isinstance(node, ast.Attribute)
@@ -1738,14 +1799,14 @@ def _class_provider_rebindings(tree: ast.Module, relative: str) -> set[str]:
                 return
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions.append(node)
-            for child in ast.iter_child_nodes(node):
+            for child in _children(node):
                 visit(child)
 
         for statement in class_node.body:
             visit(statement)
         return functions
 
-    for class_node in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
+    for class_node in (node for node in _walk(tree) if isinstance(node, ast.ClassDef)):
         direct_methods = {
             id(node) for node in class_node.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
@@ -1861,7 +1922,7 @@ def _unapproved_helper_references(
     """Return private check-helper references that are not direct calls."""
     nodes = _scope_nodes(function)
     assignments = _function_resolution_assignments(function)
-    parents = {id(child): parent for parent in nodes for child in ast.iter_child_nodes(parent)}
+    parents = {id(child): parent for parent in nodes for child in _children(parent)}
     rebound_names = _rebound_names(function, _assignment_sources(function)) | (inherited_rebound_names or set())
     offenders: list[ast.AST] = []
     for node in nodes:
@@ -1961,7 +2022,7 @@ def _expression_mentions(value: ast.AST, fragment: str) -> bool:
     lowered = fragment.lower()
     return any(
         lowered in token.lower()
-        for node in ast.walk(value)
+        for node in _walk(value)
         for token in (
             [node.id] if isinstance(node, ast.Name) else [node.attr] if isinstance(node, ast.Attribute) else []
         )
@@ -2008,7 +2069,7 @@ def _unapproved_check_order_references(tree: ast.Module) -> list[ast.AST]:
     parents = _parent_nodes(tree)
     lexical_sources_cache: dict[int, dict[str, list[ast.AST]]] = {}
     offenders: list[ast.AST] = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         assignments = _lexical_assignment_sources(
             node,
             tree,
@@ -2049,7 +2110,7 @@ def _dynamic_helper_references_in_tree(tree: ast.Module) -> list[ast.AST]:
     parents = _parent_nodes(tree)
     lexical_sources_cache: dict[int, dict[str, list[ast.AST]]] = {}
     offenders: list[ast.AST] = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         assignments = _lexical_assignment_sources(
             node,
             tree,
@@ -2081,13 +2142,14 @@ def _dynamic_helper_references_in_tree(tree: ast.Module) -> list[ast.AST]:
     return offenders
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_every_production_order_check_supplies_l1_and_l3_market_inputs() -> None:
     """LTP and portfolio Greeks must never fall back to inert check_order defaults."""
     missing: list[str] = []
     for source_root in (_REPO_ROOT / "packages").glob("*/**/src"):
         for path in source_root.rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
+            for node in _walk(tree):
                 if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                     continue
                 if node.func.attr != "check_order":
@@ -2101,6 +2163,7 @@ def test_every_production_order_check_supplies_l1_and_l3_market_inputs() -> None
 
 
 @pytest.mark.timeout(300)
+@pytest.mark.usefixtures("unchanged_trees")
 def test_order_checks_never_pass_current_portfolio_greeks_as_prospective_risk() -> None:
     """Layer 3 must consume ``admission_for`` outputs, including through helpers.
 
@@ -2124,7 +2187,7 @@ def test_order_checks_never_pass_current_portfolio_greeks_as_prospective_risk() 
             for reference in _unapproved_check_order_references(tree):
                 offenders.append(f"{relative}:{reference.lineno} aliases or dynamically references check_order")
             for function in (
-                node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                node for node in _walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             ):
                 assignments = _assignment_sources(function)
                 closure_rebound_names, closure_rebound_self_attributes = _enclosing_function_rebindings(
@@ -2233,7 +2296,7 @@ def test_order_checks_never_pass_current_portfolio_greeks_as_prospective_risk() 
                         offenders.append(f"{relative}:{node.lineno} passes unproved helper admission {admission_name}")
 
             dynamic_helper_references = {id(node) for node in _dynamic_helper_references_in_tree(tree)}
-            for node in ast.walk(tree):
+            for node in _walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                     if node.func.attr == "check_order" and id(node) not in audited_check_calls:
                         offenders.append(
@@ -3495,7 +3558,7 @@ def _safety_context_mint_references(tree: ast.Module) -> list[ast.Call]:
     parents = _parent_nodes(tree)
     lexical_sources_cache: dict[int, dict[str, list[ast.AST]]] = {}
     references: list[ast.Call] = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if not isinstance(node, ast.Call):
             continue
         assignments = _lexical_assignment_sources(node, tree, parents, lexical_sources_cache)
@@ -3783,7 +3846,7 @@ def _practice_class_has_stable_delegation(owner: ast.ClassDef, parents: dict[int
     # No protected method is legitimately overwritten in this module, including
     # stores through type(self), class aliases, or foreign receiver expressions.
     if any(isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del))
-           and node.attr in protected for node in ast.walk(tree)):
+           and node.attr in protected for node in _walk(tree)):
         return False
 
     # Reuse the same alias/vars()/__dict__/setattr/descriptor mutation analysis
@@ -3795,7 +3858,7 @@ def _practice_class_has_stable_delegation(owner: ast.ClassDef, parents: dict[int
                                                     kw_defaults=[], defaults=[]),
         body=[node for node in tree.body if node is not owner], decorator_list=[],
     )
-    scopes = [module_body, *(node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))]
+    scopes = [module_body, *(node for node in _walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))]
     for scope in scopes:
         inherited = {**module_bindings, **class_alias}
         changes = _rebound_self_attributes(scope, inherited)
@@ -3894,7 +3957,7 @@ def _raw_broker_write_details(tree: ast.Module, relative: str) -> list[tuple[ast
     parents = _parent_nodes(tree)
     lexical_sources_cache: dict[int, dict[str, list[ast.AST]]] = {}
     offenders: list[tuple[ast.Call, str]] = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if not isinstance(node, ast.Call):
             continue
         assignments = _lexical_assignment_sources(node, tree, parents, lexical_sources_cache)
@@ -4209,7 +4272,7 @@ def _router_token_dominance_offenders(
         def visit(node: ast.AST) -> None:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
                 return
-            for child in ast.iter_child_nodes(node):
+            for child in _children(node):
                 visit(child)
             if isinstance(node, ast.Call):
                 calls.append(node)
@@ -4348,7 +4411,7 @@ def _router_token_dominance_offenders(
                 outcomes.update(process_block(case.body, set(states)))
             return outcomes
 
-        for child in ast.iter_child_nodes(statement):
+        for child in _children(statement):
             if not isinstance(child, ast.stmt):
                 inspect_expression(child, states)
         if is_token_guard(statement):
@@ -4554,6 +4617,7 @@ def test_native_adapter_write_surface_matches_router_verb_table():
     )
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_no_new_ungated_order_paths_in_services_and_webhooks():
     """Repo-wide §8.1 tripwire: no NEW raw broker order-write outside the gate.
 
@@ -4580,6 +4644,7 @@ def test_no_new_ungated_order_paths_in_services_and_webhooks():
     )
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_no_raw_extended_verb_calls_in_services_and_webhooks():
     """§8.1 tripwire for the EXTENDED gated verbs (forever/super/trigger/convert/
     exit-all/multi/cancel-all/smart-cancel).
@@ -4692,7 +4757,7 @@ def _proven_strategy_route_lines(
     if len(adapter) != 1 or not _practice_class_has_stable_delegation(adapter[0], _parent_nodes(adapter_tree)):
         return set()
     dispatch = next(n for n in adapter[0].body if isinstance(n, ast.FunctionDef) and n.name == "_dispatch")
-    contexts = [n for n in ast.walk(dispatch) if isinstance(n, ast.With) and any(
+    contexts = [n for n in _walk(dispatch) if isinstance(n, ast.With) and any(
         isinstance(item.context_expr, ast.Call)
         and ast.unparse(item.context_expr.func) == "self._app.test_request_context"
         and item.context_expr.args and isinstance(item.context_expr.args[0], ast.Constant)
@@ -4700,7 +4765,7 @@ def _proven_strategy_route_lines(
         and any(k.arg == "method" and isinstance(k.value, ast.Constant) and k.value.value == "POST"
                 for k in item.context_expr.keywords) for item in n.items)]
     if len(contexts) != 1 or not any(isinstance(n, ast.Call) and _is_direct_practice_route_call(n, dispatch)
-                                    for n in ast.walk(contexts[0])):
+                                    for n in _walk(contexts[0])):
         return set()
     ingress = [n for n in ingress_tree.body if isinstance(n, ast.FunctionDef) and n.name == "place_order"]
     if len(ingress) != 1:
@@ -4723,7 +4788,7 @@ def _proven_strategy_route_lines(
     required = {"PracticeAgentAdapter": ("practice_agent_adapter", 1), "_Run": ("practice_agent_runtime", 1),
                 "Order": ("models", 1), "StrategyRunner": ("flinttrade_engine.scheduler", 0)}
     for name, (module, level) in required.items():
-        imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+        imports = [n for n in _walk(tree) if isinstance(n, ast.ImportFrom)
                    and any((a.asname or a.name) == name for a in n.names)]
         if (len(imports) != 1 or imports[0].module != module or imports[0].level != level
                 or any(a.asname is not None for a in imports[0].names)):
@@ -4731,12 +4796,12 @@ def _proven_strategy_route_lines(
     protected = set(required) | set(classes) | {"type"}
     if protected & _module_assignment_sources(tree).keys():
         return set()
-    for function in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+    for function in (n for n in _walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
         if function.name in protected or protected & (_assignment_sources(function).keys() | _argument_names(function.args)):
             return set()
     # This small producer module has no legitimate reflective rebinding.
     lexical_cache: dict[int, dict[str, list[ast.AST]]] = {}
-    for n in ast.walk(tree):
+    for n in _walk(tree):
         if isinstance(n, ast.Attribute) and n.attr in {"__dict__", "__getattr__", "__getattribute__", "__wrapped__", "__setattr__", "__delattr__"}:
             return set()
         if isinstance(n, ast.Call):
@@ -4748,7 +4813,7 @@ def _proven_strategy_route_lines(
         }:
             return set()
     stores = {name: [] for name in ("adapter", "run", "owner")}
-    for n in ast.walk(tree):
+    for n in _walk(tree):
         if isinstance(n, (ast.Assign, ast.AnnAssign)):
             targets = n.targets if isinstance(n, ast.Assign) else [n.target]
             for target in targets:
@@ -4781,7 +4846,7 @@ def _proven_strategy_route_lines(
         "owner": ["self.owner"], "run": ["self.owner.run"],
     }:
         return set()
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    calls = [n for n in _walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "route_order"]
     if len(calls) != 2:
         return set()
@@ -4820,7 +4885,7 @@ def test_strategy_adapter_qualification_proves_exact_two_calls() -> None:
     assert callable(qualifier), "typed strategy delegation qualification missing"
     tree = _parse_source(_REPO_ROOT / relative)
     lines = qualifier(tree, relative)
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+    calls = [node for node in _walk(tree) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Attribute) and node.func.attr == "route_order"]
     assert len(calls) == 2 and lines == {call.lineno for call in calls}
     assert not qualifier(tree, "untrusted.py")
@@ -4894,6 +4959,7 @@ def test_strategy_adapter_qualification_requires_decorated_canonical_chain(targe
                          adapter_tree=ast.parse(sources["adapter"]), ingress_tree=ast.parse(sources["ingress"]))
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_no_new_raw_route_order_dispatchers():
     """G12 tripwire: no new calls into the legacy ``OrderRouter.route_order`` API.
 
@@ -4950,6 +5016,7 @@ def test_raw_route_order_allowlist_has_no_stale_entries():
     assert not stale, "Stale _RAW_ROUTE_ORDER_ALLOWLIST entries (the allowlist must shrink):\n" + "\n".join(stale)
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_no_new_raw_client_modify_cancel_calls():
     """G12 tripwire: raw broker client modify/cancel calls are not hidden by place-order scans."""
     offenders: list[str] = []
@@ -5038,7 +5105,7 @@ def test_ditto_mirror_admits_complete_target_state_before_gate_and_router():
         node for node in mirror_class.body if isinstance(node, ast.FunctionDef) and node.name == "_place_via_router"
     )
     call_lines: dict[str, list[int]] = {"admit": [], "gate": [], "router": []}
-    for node in ast.walk(dispatch):
+    for node in _walk(dispatch):
         if not isinstance(node, ast.Call):
             continue
         if isinstance(node.func, ast.Attribute) and node.func.attr == "_admit_order":
@@ -5069,7 +5136,7 @@ def test_ditto_mirror_admits_complete_target_state_before_gate_and_router():
     start = next(node for node in runtime_class.body if isinstance(node, ast.FunctionDef) and node.name == "start")
     mirror_build = next(
         node
-        for node in ast.walk(start)
+        for node in _walk(start)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "PositionMirror"
     )
     keywords = {keyword.arg: keyword.value for keyword in mirror_build.keywords}
@@ -5101,6 +5168,7 @@ def test_raw_client_modify_cancel_allowlist_has_no_stale_entries():
     )
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_only_gate_order_mints_safety_context():
     """Only the canonical gate_order implementation may mint SafetyContext."""
     offenders: list[str] = []
@@ -5144,7 +5212,7 @@ def _forward_to_openalgo_references(tree: ast.Module) -> list[ast.AST]:
     parents = _parent_nodes(tree)
     lexical_sources_cache: dict[int, dict[str, list[ast.AST]]] = {}
     offenders: list[ast.AST] = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         assignments = _lexical_assignment_sources(node, tree, parents, lexical_sources_cache)
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id == protected:
             offenders.append(node)
@@ -5241,7 +5309,7 @@ def _raw_order_write_url_references(tree: ast.Module) -> list[ast.AST]:
             combined.append(current)
         return combined
 
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if not isinstance(node, ast.expr):
             continue
         assignments = _lexical_assignment_sources(node, tree, parents, lexical_sources_cache)
@@ -5310,6 +5378,7 @@ def test_static_get_and_join_indirection_cannot_reactivate_retired_writes() -> N
     assert _raw_order_write_url_references(joined_url)
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_forward_to_openalgo_has_zero_non_test_callable_references() -> None:
     definitions: list[str] = []
     offenders: list[str] = []
@@ -5318,7 +5387,7 @@ def test_forward_to_openalgo_has_zero_non_test_callable_references() -> None:
         tree = _parse_source(path)
         definitions.extend(
             f"{relative}:{node.lineno}"
-            for node in ast.walk(tree)
+            for node in _walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_forward_to_openalgo"
         )
         offenders.extend(_format_ast_offender(relative, node) for node in _forward_to_openalgo_references(tree))
@@ -5329,6 +5398,7 @@ def test_forward_to_openalgo_has_zero_non_test_callable_references() -> None:
     )
 
 
+@pytest.mark.usefixtures("unchanged_trees")
 def test_no_raw_order_write_urls_in_services_and_webhooks():
     """G12 blind-spot tripwire: no hand-built OpenAlgo order-write URL anywhere.
 

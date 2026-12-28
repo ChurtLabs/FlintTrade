@@ -61,6 +61,10 @@ The required `python-tests` context runs shard 0 and then waits, through the Act
 
 Rust changes run three jobs. `rust-ticks-tests` tests the tick engine. `rust-workspace` runs rustfmt, Clippy, the workspace tests, cargo-deny and a WebAssembly build of `flinttrade-core` and `flinttrade-view`. `golden-contracts`, which also runs for Python changes, starts a fresh backend behind the Rust host and replays the recorded HTTP exchanges against it. The desk is outside that workspace: `desk.yml` checks it on Linux when `apps/desk` or a shared crate it lists changes.
 
+A pull request or merge queue run can read a build cache only from its own branch or from main, and Test does not run on main. `rust-cache.yml` therefore compiles the dependencies there, and `rust-workspace` and the Python jobs read the result without saving their own. The `CARGO_*` variables are part of the cache key, so change them in both files; `tests/test_rust_cache_workflow.py` checks that.
+
+The Python jobs keep each test's temporary files in memory (`/dev/shm`), because the databases under test sync to disk on every commit, and delete them when the test passes.
+
 The existing required terminal, widget, Rust, Electron and secrets check names remain intact. An unrelated surface is skipped at job level. The Python aggregate remains reachable even when the classifier fails. Do not add a PR-level path filter to Test: omitted required contexts can block merging.
 
 The Playwright infrastructure checks and selected browser journeys run at the end of `node-widget-tests-3`, reusing its dependency install instead of queueing for a separate runner. Terminal suites retain one worker per lane and cover every test file exactly once. Analysis, routes and components are spread across the existing widget runners instead of concentrating in one job. TradeIdea runs as an isolated 4 GiB step: the October audit measured its 14 tests at 316 MiB peak memory, so the former OOM exclusion is removed.
@@ -73,6 +77,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 |---|---|
 | `test.yml` | Required quality checks; affected non-draft PRs and merge queue groups, exhaustive dev pushes, weekly Sunday 04:00 UTC and manual runs |
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive merge queue groups, main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
+| `rust-cache.yml` | Compiles the Rust dependencies on main when a manifest, the lockfile or the toolchain changes, and daily when the saved build is missing, so Test runs can reuse them |
 | `cla.yml` | CLA GPG binding for pull requests from forks, on `pull_request_target` so the base branch's copy always runs; checks out the base branch only and never runs the fork's code |
 | `desk.yml` | The native desk: rustfmt, Clippy, tests, cargo-deny on its own lock, a release build and a start-up run on Linux, for PRs and main pushes that touch `apps/desk` or the crates it shares. A manual run also builds and tests it on macOS and Windows |
 | `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft PRs and main/dev pushes; manual baseline regeneration |
