@@ -488,10 +488,16 @@ def test_options_stop_market_is_refused_before_preflight(
     assert response.status_code == 400, body
     assert body["code"] == "order_rule_blocked"
     assert body["dispatch_outcome"] == "refused_before_dispatch"
+    # NSE refuses these itself; on any other exchange FlintTrade does.
+    source, rule_id = (
+        ("Exchange", "nse-options-stop-market-discontinued")
+        if exchange == "NFO"
+        else ("FlintTrade", "options-stop-market-not-sent")
+    )
     assert {
         "level": "block",
-        "source": "FlintTrade",
-        "rule_id": "options-stop-market-not-sent",
+        "source": source,
+        "rule_id": rule_id,
         "message": "Stop-market orders aren't accepted on options. Use stop-limit.",
     } in body["rule_results"]
 

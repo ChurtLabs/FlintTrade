@@ -507,6 +507,7 @@ fn now() -> IstDateTime {
 
 fn inputs(calendar: &Calendar) -> OrderCheckInputs<'_> {
     OrderCheckInputs {
+        price_guard: crate::safety::order::PriceGuard::BadSide,
         selector: "upstox:A1",
         ltp: Some(d("2500")),
         positions: &[],

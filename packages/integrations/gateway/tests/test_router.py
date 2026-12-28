@@ -970,8 +970,7 @@ async def test_modify_and_cancel_of_an_nfo_order_use_the_nse_budget(*, backend_l
     await _modify(router, order_id, backend_lease_factory=backend_lease_factory)
     await _cancel(router, order_id, backend_lease_factory=backend_lease_factory)
 
-    order_buckets = {key[2]: bucket.tokens for key, bucket in limiter._buckets.items() if key[1] == "order"}
-    assert order_buckets == {"NSE": pytest.approx(7.0)}
+    assert {venue: len(window.sent) for (_, venue), window in limiter._order_windows.items()} == {"NSE": 3}
 
 
 async def test_cancel_of_a_bfo_order_uses_the_bse_budget(*, backend_lease_factory) -> None:
@@ -993,8 +992,7 @@ async def test_cancel_of_an_unknown_order_spends_both_nse_and_bse(*, backend_lea
     router = _router(_FakeAdapter(), rate_limiter=limiter, backend_lease_factory=backend_lease_factory)
     await _cancel(router, "OID-NOT-PLACED-HERE", backend_lease_factory=backend_lease_factory)
 
-    order_buckets = {key[2]: bucket.tokens for key, bucket in limiter._buckets.items() if key[1] == "order"}
-    assert order_buckets == {"NSE": pytest.approx(9.0), "BSE": pytest.approx(9.0)}
+    assert {venue: len(window.sent) for (_, venue), window in limiter._order_windows.items()} == {"NSE": 1, "BSE": 1}
 
 
 async def test_live_modify_and_cancel_throttle_refusals_use_action_messages(*, backend_lease_factory) -> None:

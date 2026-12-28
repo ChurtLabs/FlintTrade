@@ -1324,10 +1324,10 @@ screen runs headless in the tests, and later on the other platforms.
   known), what it was, when, and the gate's or the engine's words.
 - **Live is laid out and locked.** If the desk were ever in Live, the
   ticket would lay out as every Live order will be: a LIMIT only, never
-  MARKET, typed and moved to the nearest ₹0.05 tick, within NSE's option
-  price band (40% of the live price or ₹20, whichever is wider, from the
-  order-rules table; the future has no band row, so a Live limit on it
-  could not be priced). Its button reads **Live locked** and is disabled,
+  MARKET, typed and moved to the nearest ₹0.05 tick, within NSE's price
+  range from the order-rules table (for an option 40% of the live price or
+  ₹20, for the future 2% or 200 points, whichever is wider; only a buy above
+  it or a sell below it is refused). Its button reads **Live locked** and is disabled,
   the screen posts no Send in Live whatever it is sent, the view model
   builds no order in Live, and the gate refuses any mode but Practice.
 

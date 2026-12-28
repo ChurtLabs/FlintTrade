@@ -283,7 +283,7 @@ def facts_from_order(
         symbol=str(_field(order, "symbol", "tradingsymbol") or ""),
         exchange=_code(_field(order, "exchange")),
         order_type=_code(order_type),
-        action=(_code(action) or "BUY").upper(),
+        action=_code(action).upper(),
         price=_price(_field(order, "price", "limit_price")),
         trigger_price=_price(_field(order, "trigger_price", "stop_price", "triggerPrice")),
         last_price=_price(last_price),
@@ -335,9 +335,9 @@ def _rules_order_type(order_type: str) -> str:
 
 
 def _rules_side(action: str) -> str:
-    """The rules do not read the side; anything but BUY or SELL is evaluated as a BUY."""
+    """BUY or SELL, else blank: the rules then never refuse the order for its side."""
     side = action.strip().upper()
-    return side if side in _SIDES else "BUY"
+    return side if side in _SIDES else ""
 
 
 def _is_bare_derivative(symbol: str, exchange: str) -> bool:
@@ -700,7 +700,7 @@ def _scope_label(raw: Mapping[str, Any]) -> str:
     if unless:
         parts.append("not " + ", ".join(_BROKER_LABELS.get(b, b) for b in unless))
     if scope.get("underlying"):
-        parts.append(str(scope["underlying"]).upper())
+        parts.append(", ".join(str(name).upper() for name in scope["underlying"]))
     if scope.get("product"):
         parts.append(str(scope["product"]).upper())
     if scope.get("expiry_day") is True:

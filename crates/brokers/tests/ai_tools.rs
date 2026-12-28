@@ -242,6 +242,7 @@ impl World {
             mtm: &self.mtm,
             mtm_loss_limit: DEFAULT_DAILY_LOSS_LIMIT,
             inputs: OrderCheckInputs {
+                price_guard: flinttrade_core::safety::order::PriceGuard::BadSide,
                 selector: "upstox:A1",
                 ltp: None,
                 positions: &[],

@@ -73,13 +73,13 @@ def _rows() -> list[tuple[str, int, int, int, bool, bool, bool, str | None, str 
             else:
                 nfo = (False, False, False)
             rows.append(("NFO", day, hour, minute, *nfo, nfo_close, None))
-            rows.append(("MCX", day, hour, minute, True, True, False, "23:30", None))
+            rows.append(("MCX", day, hour, minute, True, True, False, "23:55", None))
             rows.append(("NCDEX", day, hour, minute, True, True, False, "17:00", None))
-        for hour, minute, safety, scheduler, square in ((23, 30, False, True, True), (23, 40, False, True, True)):
+        for hour, minute, safety, scheduler, square in ((23, 40, True, True, True), (23, 55, False, True, True)):
             if sunday:
                 rows.append(("MCX", day, hour, minute, False, False, False, None, "closed"))
             else:
-                rows.append(("MCX", day, hour, minute, safety, scheduler, square, "23:30", None))
+                rows.append(("MCX", day, hour, minute, safety, scheduler, square, "23:55", None))
         for hour, minute, safety, scheduler, square in ((17, 0, False, True, True), (18, 0, False, False, False)):
             if sunday:
                 rows.append(("NCDEX", day, hour, minute, False, False, False, None, "closed"))
@@ -96,14 +96,17 @@ def client():  # type: ignore[no-untyped-def]
     return app.test_client()
 
 
-def test_ncdex_standard_hours_and_mcx_runner_end_are_unchanged() -> None:
-    """The timings close is the gate. The other two clocks stay where they are."""
+def test_ncdex_standard_hours_and_the_mcx_close() -> None:
+    """The timings close is the gate, and MCX's follows the date."""
     noon = datetime(2026, 12, 8, 12, 0, tzinfo=IST)
     assert standard_hours("NCDEX", noon.date()) == (time(10, 0), time(23, 30))
     assert admit_session("NCDEX", noon).order_close.time() == time(17, 0)
-    assert admit_session("MCX", noon).order_close.time() == time(23, 30)
-    assert EXCHANGE_SCHEDULES["MCX"].market_close == time(23, 55)
-    assert EXCHANGE_SCHEDULES["MCX"].square_off == time(23, 30)
+    winter = admit_session("MCX", noon)
+    assert (winter.order_close.time(), winter.square_off.time()) == (time(23, 55), time(23, 20))
+    summer = admit_session("MCX", datetime(2027, 3, 15, 12, 0, tzinfo=IST))
+    assert (summer.order_close.time(), summer.square_off.time()) == (time(23, 30), time(22, 55))
+    assert EXCHANGE_SCHEDULES["MCX"].market_close == time(23, 30)
+    assert EXCHANGE_SCHEDULES["MCX"].square_off == time(22, 55)
     assert EXCHANGE_SCHEDULES["NCDEX"].market_close == time(17, 0)
 
 
@@ -148,9 +151,9 @@ def _exit_window_rows() -> list[tuple[str, datetime, bool, bool, bool, str]]:
     """exchange, instant, entries, session, square-off, timings order_entry."""
     rows: list[tuple[str, datetime, bool, bool, bool, str]] = []
     for hour, minute, entries, active, square, order_entry in (
-        (23, 29, True, True, False, "open"),
-        (23, 30, False, True, True, "closed"),
-        (23, 40, False, True, True, "closed"),
+        (23, 19, True, True, False, "open"),
+        (23, 20, True, True, True, "open"),
+        (23, 54, True, True, True, "open"),
         (23, 55, False, True, True, "closed"),
         (23, 56, False, False, False, "closed"),
     ):
@@ -179,7 +182,8 @@ def _exit_window_rows() -> list[tuple[str, datetime, bool, bool, bool, str]]:
         ("NSE", 15, 31, False, False, False, "closed"),
         ("NFO", 15, 40, True, True, True, "open"),
         ("NFO", 15, 41, False, False, False, "closed"),
-        ("MCX", 15, 0, True, True, False, "open"),
+        ("MCX", 14, 54, True, True, False, "open"),
+        ("MCX", 14, 55, True, True, True, "open"),
         ("MCX", 23, 40, False, False, False, "closed"),
     ):
         rows.append((exchange, _stamp(8, hour, minute), entries, active, square, order_entry))
@@ -348,7 +352,7 @@ async def test_practice_tick_places_an_order_only_inside_session_and_admission(
 
 def _exit_window_practice_rows() -> list[tuple[str, str, int, int]]:
     """Exchange, symbol, hour, minute on Monday 9 Nov 2026."""
-    return [("MCX", "GOLD", 23, 40), ("NCDEX", "GUARSEED", 17, 0)]
+    return [("MCX", "GOLD", 23, 55), ("NCDEX", "GUARSEED", 17, 0)]
 
 
 @pytest.mark.parametrize(("exchange", "symbol", "hour", "minute"), _exit_window_practice_rows())
@@ -437,7 +441,7 @@ async def test_practice_tick_squares_off_without_a_new_entry(
 
 def test_deprecated_open_alias_maps_to_the_runner_session() -> None:
     """The old name is the runner session, and internal code does not call it."""
-    at = datetime(2026, 11, 9, 23, 40, tzinfo=IST)
+    at = datetime(2026, 11, 9, 23, 55, tzinfo=IST)
     scheduler = TimeScheduler()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", DeprecationWarning)

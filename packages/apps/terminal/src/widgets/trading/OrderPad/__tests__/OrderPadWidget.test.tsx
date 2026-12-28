@@ -1743,7 +1743,7 @@ describe("OrderPadWidget F&O lot-size validation", () => {
     await waitFor(() => expect(line).not.toHaveTextContent("Stop-loss limit"));
   });
 
-  it("warns about a price outside the band but leaves Place enabled", async () => {
+  it("blocks a buy priced above the exchange range, and not one below it", async () => {
     vi.spyOn(jotai, "useAtomValue").mockReturnValue({ ltp: 100 });
     mockGetSymbol.mockResolvedValue({
       symbol: "NIFTY28MAR2422000CE", name: "NIFTY", exchange: "NFO",
@@ -1754,11 +1754,14 @@ describe("OrderPadWidget F&O lot-size validation", () => {
     const priceInput = document.getElementById("orderpad-price") as HTMLInputElement;
     fireEvent.change(priceInput, { target: { value: "200" } });
     const line = document.getElementById("orderpad-rule-line") as HTMLElement;
-    await waitFor(() => expect(line).toHaveTextContent("Price may be outside the exchange band (₹60–₹140)."));
-    expect(line).toHaveAttribute("data-level", "warn");
-    expect(line).not.toHaveAttribute("role", "alert");
-    expect(screen.getByRole("button", { name: /practice buy/i })).toBeEnabled();
+    await waitFor(() => expect(line).toHaveTextContent("Exchange range is ₹60 to ₹140. A buy above it or a sell below it is refused."));
+    expect(line).toHaveAttribute("data-level", "block");
+    expect(screen.getByRole("button", { name: /practice buy/i })).toBeDisabled();
     expect(priceInput.value).toBe("200");
+
+    fireEvent.change(priceInput, { target: { value: "20" } });
+    await waitFor(() => expect(line).not.toHaveTextContent("Exchange range"));
+    expect(screen.getByRole("button", { name: /practice buy/i })).toBeEnabled();
   });
 
   it("shows a server rule refusal on the reserved line", async () => {

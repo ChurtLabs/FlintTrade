@@ -58,7 +58,7 @@ order without a fresh Practice reading.
 ## Order-Gating Model
 
 Exchange, broker, and product order rules (option market and stop-market
-orders, BSE stop-loss gap, price bands, broker order-rate windows) are listed
+orders, stop-loss gaps, price ranges, broker order-rate windows) are listed
 in [Broker and Exchange Order Rules](BROKER_AND_EXCHANGE_RULES.md).
 
 **Placement.** Every order FlintTrade submits goes through admission
@@ -487,6 +487,9 @@ first refusal: L5, L4, L1, L2, L3. The defaults below are `SafetyConfig`'s.
 | L2 Position limits | Prevent local workflows from exceeding configured exposure. | Default max five open positions and 60 % margin-use guard; a strict reduction passes. |
 | L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. |
 
+The Rust app's L1 holds a price only on the side that fills badly (a buy above
+the last price, or a sell below it), by 5 % or ₹2, whichever is larger.
+
 Beside the layers, the account-level MTM circuit breaker
 (`MTMCircuitBreaker`, default daily loss limit ₹50,000) latches for the
 trading day and flattens through the gated emergency path. `safety.py` also
@@ -629,10 +632,11 @@ Merged on main, with nothing calling them yet:
   context is spent even when its check is refused.
 - **Upstox writes** (#622, `flinttrade_brokers`): place, modify and cancel
   behind the gate, with every other broker locked. On Live, MARKET and SL-M
-  are refused for every instrument and actor, AI included. A LIMIT or SL
-  needs a positive price within the band (L1's 5 % by default) of a positive
-  last price, and no last price is a refusal. A market order is refused, not
-  converted. The write router runs: the kill switch and the account's MTM
+  are refused for every instrument and actor, AI included. A LIMIT needs a
+  positive last price and an SL a positive trigger. A buy priced above that,
+  or a sell priced below it, by more than 5 % or ₹2, whichever is larger, is
+  refused; an exit ticket's SL is held only by the exchange's own gap. A
+  market order is refused, not converted. The write router runs: the kill switch and the account's MTM
   latch (an ordinary place, modify or cancel is refused while either holds),
   broker lock, read-only session, gate verification, Practice refused, the
   Live LIMIT-with-band rule, order rules and budget, exit cap, algo tag, rate

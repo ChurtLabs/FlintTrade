@@ -783,8 +783,8 @@ class TestTimeScheduler:
         from flinttrade_engine.scheduler import EXCHANGE_SCHEDULES
         sched = EXCHANGE_SCHEDULES["MCX"]
         assert sched.market_open == time(9, 0)
-        assert sched.market_close == time(23, 55)
-        assert sched.square_off == time(23, 30)
+        assert sched.market_close == time(23, 30)
+        assert sched.square_off == time(22, 55)
 
     def test_cds_market_hours(self):
         from flinttrade_engine.scheduler import EXCHANGE_SCHEDULES

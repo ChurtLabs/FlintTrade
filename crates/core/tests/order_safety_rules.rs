@@ -10,6 +10,7 @@ use flinttrade_core::safety::daily::{self, State, StoredState};
 use flinttrade_core::safety::intraday::IntradayBlockList;
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::mtm::{self, MtmLatches};
+use flinttrade_core::safety::order::PriceGuard;
 use flinttrade_core::safety::overtrading::{
     OvertradingGuard, OvertradingGuards, OvertradingRefusal,
 };
@@ -39,6 +40,7 @@ fn buy(quantity: &'static str, price: &'static str) -> OrderFields<'static> {
         price_type: "LIMIT",
         quantity,
         price,
+        trigger_price: None,
         quantity1: None,
         validity: None,
     }
@@ -86,6 +88,7 @@ impl Account<'_> {
     fn inputs(&self) -> OrderCheckInputs<'_> {
         OrderCheckInputs {
             selector: "upstox:A1",
+            price_guard: PriceGuard::BadSide,
             ltp: self.ltp,
             positions: &self.positions,
             used_margin: self.used_margin,
@@ -343,19 +346,53 @@ fn l1_takes_only_day_ioc_gtc_gtd_and_eos() {
 }
 
 #[test]
-fn l1_holds_a_limit_price_within_5_percent_of_the_last_price() {
+fn l1_guards_a_limit_only_on_the_side_that_fills_badly() {
     let account = Account::default();
-    // Exactly 5 % either side is inside the band (exact ratio).
+    // Exactly 5 % past the last price is allowed (exact ratio).
     assert_eq!(first_refusal(&account, &buy("10", "2625")), None);
-    assert_eq!(first_refusal(&account, &buy("10", "2375")), None);
     assert_eq!(
         first_refusal(&account, &buy("10", "2625.05")),
         Some("price_outside_band")
     );
+    // A buy far below the market waits; it can't fill badly.
+    assert_eq!(first_refusal(&account, &buy("10", "1000")), None);
+    let mut sell = buy("10", "2375");
+    sell.action = "SELL";
+    assert_eq!(first_refusal(&account, &sell), None);
+    sell.price = "2374.95";
+    assert_eq!(first_refusal(&account, &sell), Some("price_outside_band"));
+    sell.price = "4000";
+    assert_eq!(first_refusal(&account, &sell), None);
+}
+
+#[test]
+fn l1_lets_a_cheap_contract_price_2_rupees_past_the_last_price() {
+    let account = Account {
+        ltp: Some(d("10")),
+        ..Account::default()
+    };
+    assert_eq!(first_refusal(&account, &buy("10", "12")), None);
     assert_eq!(
-        first_refusal(&account, &buy("10", "2374.95")),
+        first_refusal(&account, &buy("10", "12.05")),
         Some("price_outside_band")
     );
+}
+
+#[test]
+fn l1_measures_a_stop_from_its_trigger_and_never_holds_back_a_protective_one() {
+    let mut account = Account::default();
+    // A sell stop 20 % below the market, its limit just past the trigger.
+    let mut stop = buy("10", "1960");
+    stop.action = "SELL";
+    stop.price_type = "SL";
+    stop.trigger_price = Some("2000");
+    assert_eq!(first_refusal(&account, &stop), None);
+    // 10 % past the trigger: too far for a stop that opens a position.
+    stop.price = "1800";
+    assert_eq!(first_refusal(&account, &stop), Some("price_outside_band"));
+    // The same stop on a long it closes needs the room to fill.
+    account.positions = vec![position("RELIANCE", "10")];
+    assert_eq!(first_refusal(&account, &stop), None);
 }
 
 // ---------------------------------------------------------------------------

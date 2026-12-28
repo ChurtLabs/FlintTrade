@@ -82,9 +82,9 @@ class TestStandardHours:
         assert close_t == time(15, 30)
 
     def test_mcx_hours(self) -> None:
-        open_t, close_t = get_standard_hours("MCX")
-        assert open_t == time(9, 0)
-        assert close_t == time(23, 30)
+        assert get_standard_hours("MCX") == (time(9, 0), time(23, 55))
+        # US daylight saving is back on.
+        assert get_standard_hours("MCX", date(2027, 3, 15)) == (time(9, 0), time(23, 30))
 
     def test_cds_hours(self) -> None:
         open_t, close_t = get_standard_hours("CDS")

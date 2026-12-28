@@ -34,12 +34,12 @@ test("a BSE stop-loss limit too far from its trigger is refused; the price is ne
   await expect(line).not.toContainText("Stop-loss limit");
 });
 
-test("a price outside the band warns without disabling Place or changing the price", async ({ page }) => {
+test("a buy above NSE's range is refused; the price is never changed", async ({ page }) => {
   await page.getByRole("textbox", { name: "Price" }).fill("200");
   const line = page.locator("#orderpad-qty-error");
-  await expect(line).toContainText("Price may be outside the exchange band (₹60–₹140).");
-  await expect(line).toHaveAttribute("data-level", "warn");
-  await expect(page.getByRole("button", { name: "Place" })).toBeEnabled();
+  await expect(line).toContainText("Exchange range is ₹60 to ₹140. A buy above it or a sell below it is refused.");
+  await expect(line).toHaveAttribute("data-level", "block");
+  await expect(page.getByRole("button", { name: "Place" })).toBeDisabled();
   await expect(page.getByRole("textbox", { name: "Price" })).toHaveValue("200");
 });
 

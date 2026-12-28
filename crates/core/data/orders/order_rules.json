@@ -9,11 +9,32 @@
   "notes": "One dated table of order rules for Indian markets. Rows are data: the evaluator in flinttrade_core.order_rules applies them the same way for the order ticket, Practice, backtests and the order API. authority orders the rows (regulatory, exchange, broker, then FlintTrade's own product rules). level is what the operator sees: block refuses the order, warn lets it through with a note, info explains what will happen. message is shown verbatim after its placeholders are filled. Rows that share a family are alternatives: the first matching row in file order wins. A rule that is not confirmed is not listed here, or is listed as info. Lot sizes stay in the instrument master and charges stay in indian_charges.json.",
   "rules": [
     {
+      "id": "nse-options-stop-market-discontinued",
+      "authority": "exchange",
+      "level": "block",
+      "source": "Exchange",
+      "description": "NSE stopped taking stop-loss market orders on options. A stop-loss on an option needs a limit price.",
+      "check": "order_type_not_allowed",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "option",
+        "order_types": [
+          "SL-M"
+        ]
+      },
+      "effective_from": "2021-09-27",
+      "effective_to": null,
+      "parameters": {},
+      "message": "Stop-market orders aren't accepted on options. Use stop-limit.",
+      "family": "option_stop_market"
+    },
+    {
       "id": "options-stop-market-not-sent",
       "authority": "product",
       "level": "block",
       "source": "FlintTrade",
-      "description": "FlintTrade never sends a stop-loss market order on an option, on any exchange.",
+      "description": "FlintTrade never sends a stop-loss market order on an option, on any exchange. NSE has its own rule.",
       "check": "order_type_not_allowed",
       "scope": {
         "exchange": "all",
@@ -92,11 +113,59 @@
           "SL-M"
         ]
       },
-      "effective_from": "2026-04-28",
+      "effective_from": "2022-09-05",
       "effective_to": null,
       "parameters": {},
       "message": "This contract hasn't traded today. Use a limit price.",
       "family": "no_trade_today"
+    },
+    {
+      "id": "nse-stop-limit-gap-options",
+      "authority": "exchange",
+      "level": "block",
+      "source": "Exchange",
+      "description": "NSE rejects a stop-loss limit on an option more than 20% from its trigger price, or ₹10 for a trigger up to ₹50.",
+      "check": "stop_limit_gap",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "option",
+        "order_types": [
+          "SL"
+        ]
+      },
+      "effective_from": "2023-04-03",
+      "effective_to": null,
+      "parameters": {
+        "max_gap_pct": 20,
+        "min_gap_inr": 10,
+        "flat_gap_up_to_trigger_inr": 50
+      },
+      "message": "Stop-loss limit must be within ₹{max_gap} of trigger."
+    },
+    {
+      "id": "nse-stop-limit-gap-futures",
+      "authority": "exchange",
+      "level": "block",
+      "source": "Exchange",
+      "description": "NSE rejects a stop-loss limit on a future more than 3% from its trigger price, or ₹1.50 for a trigger up to ₹50.",
+      "check": "stop_limit_gap",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "SL"
+        ]
+      },
+      "effective_from": "2023-04-03",
+      "effective_to": null,
+      "parameters": {
+        "max_gap_pct": 3,
+        "min_gap_inr": 1.5,
+        "flat_gap_up_to_trigger_inr": 50
+      },
+      "message": "Stop-loss limit must be within ₹{max_gap} of trigger."
     },
     {
       "id": "bse-stop-limit-gap",
@@ -158,7 +227,9 @@
           "LIMIT",
           "SL"
         ],
-        "underlying": "SENSEX",
+        "underlying": [
+          "SENSEX"
+        ],
         "expiry_day": true
       },
       "effective_from": "2026-03-12",
@@ -198,9 +269,9 @@
     {
       "id": "nse-limit-price-protection-options",
       "authority": "exchange",
-      "level": "warn",
+      "level": "block",
       "source": "Exchange",
-      "description": "NSE rejects option limit orders priced too far from the last traded price.",
+      "description": "NSE refuses an option buy priced above its range, or a sell below it: 40% of the reference price, or ₹20 up to ₹50. The range is worked out from the last price, and for a stop-loss from its trigger. An exit is warned, not blocked.",
       "check": "price_band",
       "scope": {
         "exchange": "NSE",
@@ -211,14 +282,71 @@
           "SL"
         ]
       },
-      "effective_from": "2026-04-28",
+      "effective_from": "2023-03-31",
       "effective_to": null,
       "parameters": {
         "band_pct": 40,
         "min_band_inr": 20
       },
-      "message": "Price may be outside the exchange band (₹{low}–₹{high}).",
+      "message": "Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused.",
       "family": "option_price_band"
+    },
+    {
+      "id": "nse-limit-price-protection-index-futures",
+      "authority": "exchange",
+      "level": "block",
+      "source": "Exchange",
+      "description": "NSE refuses an index future buy priced above its range, or a sell below it: 2% of the reference price, or 200 points up to 10,000. An exit is warned, not blocked.",
+      "check": "price_band",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ],
+        "underlying": [
+          "NIFTY",
+          "BANKNIFTY",
+          "FINNIFTY",
+          "MIDCPNIFTY",
+          "NIFTYNXT50"
+        ]
+      },
+      "effective_from": "2025-04-30",
+      "effective_to": null,
+      "parameters": {
+        "band_pct": 2,
+        "min_band_inr": 200
+      },
+      "message": "Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused.",
+      "family": "future_price_band"
+    },
+    {
+      "id": "nse-limit-price-protection-futures",
+      "authority": "exchange",
+      "level": "block",
+      "source": "Exchange",
+      "description": "NSE refuses a future buy priced above its range, or a sell below it: 3% of the reference price, or ₹1.50 up to ₹50. An exit is warned, not blocked.",
+      "check": "price_band",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ]
+      },
+      "effective_from": "2023-02-06",
+      "effective_to": null,
+      "parameters": {
+        "band_pct": 3,
+        "min_band_inr": 1.5
+      },
+      "message": "Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused.",
+      "family": "future_price_band"
     },
     {
       "id": "order-rate-threshold",

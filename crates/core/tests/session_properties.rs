@@ -9,7 +9,7 @@ use flinttrade_core::instrument::symbol::CommodityClass;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{
     Calendar, CashPhase, Contract, Instrument, OrderEntry, Reason, Underlying, Venue,
-    admit_session, derivative_contract_close, is_market_open, session_decision,
+    admit_session, derivative_contract_close, is_market_open, session_decision, standard_hours,
 };
 
 /// Venues with sessions (quote-only segments and Delta have none to sweep).
@@ -129,6 +129,7 @@ const BOUNDARIES: &[Time] = &[
     time!(18:15),
     time!(19:16),
     time!(23:30),
+    time!(23:55),
 ];
 
 #[test]
@@ -381,7 +382,7 @@ fn nco_non_agri_contracts_trade_to_23_55_in_the_2026_winter() {
         );
     }
     // Outside the circular's dates, for agri and unknown commodities, for the
-    // segment as a whole and on MCX, nothing changes.
+    // segment as a whole, nothing changes.
     let unchanged = [
         (Venue::Nco, date!(2026 - 10 - 30), non_agri),
         (Venue::Nco, date!(2027 - 03 - 15), non_agri),
@@ -416,18 +417,68 @@ fn nco_non_agri_contracts_trade_to_23_55_in_the_2026_winter() {
             Some(IstDateTime::new(on, time!(17:00)))
         );
     }
-    let mcx = session_decision(
-        &calendar,
-        Venue::Mcx,
-        at(date!(2026 - 12 - 07), 23 * 60 + 40, 0),
-        &non_agri,
-        true,
-    );
-    assert_eq!(mcx.order_entry, OrderEntry::Closed);
-    assert_eq!(
-        mcx.order_close,
-        Some(IstDateTime::new(date!(2026 - 12 - 07), time!(23:30)))
-    );
+}
+
+/// MCX closes at 23:55 while US daylight saving is off, and the intraday
+/// square-off comes before Upstox's (23:25 then, 23:00 otherwise).
+#[test]
+fn mcx_closes_with_the_us_clock_and_squares_off_before_the_broker() {
+    let calendar = calendar();
+    let agri = commodity(CommodityClass::Agri);
+    let non_agri = commodity(CommodityClass::NonAgri);
+    let unknown = Instrument {
+        contract: Contract::Listed {
+            underlying: Underlying::Other,
+            expiry: None,
+        },
+        ..Instrument::SEGMENT
+    };
+    for (on, instrument, close, square_off) in [
+        (date!(2026 - 10 - 30), non_agri, time!(23:30), time!(22:55)),
+        (date!(2026 - 11 - 02), non_agri, time!(23:55), time!(23:20)),
+        (
+            date!(2027 - 03 - 12),
+            Instrument::SEGMENT,
+            time!(23:55),
+            time!(23:20),
+        ),
+        (date!(2027 - 03 - 12), unknown, time!(23:55), time!(23:20)),
+        (date!(2027 - 03 - 15), non_agri, time!(23:30), time!(22:55)),
+        (
+            date!(2027 - 03 - 15),
+            Instrument::SEGMENT,
+            time!(23:30),
+            time!(22:55),
+        ),
+        // Cotton, in either season.
+        (date!(2026 - 12 - 07), agri, time!(21:00), time!(20:25)),
+        (date!(2027 - 03 - 15), agri, time!(21:00), time!(20:25)),
+    ] {
+        let minutes = u32::from(close.hour()) * 60 + u32::from(close.minute());
+        let entry =
+            |minute| session_decision(&calendar, Venue::Mcx, at(on, minute, 0), &instrument, true);
+        assert_eq!(entry(minutes - 1).order_entry, OrderEntry::Open, "{on}");
+        let closed = entry(minutes);
+        assert_eq!(closed.order_entry, OrderEntry::Closed, "{on}");
+        assert_eq!(closed.order_close, Some(IstDateTime::new(on, close)));
+        assert_eq!(closed.square_off, Some(IstDateTime::new(on, square_off)));
+        assert_eq!(
+            calendar.market_session(Venue::Mcx, on, &instrument),
+            Some((time!(09:00), close))
+        );
+        assert_eq!(
+            derivative_contract_close(calendar.specials(), Venue::Mcx, on, &instrument, true),
+            Some(close)
+        );
+    }
+    for (on, close) in [
+        (date!(2026 - 12 - 07), time!(23:55)),
+        (date!(2027 - 03 - 15), time!(23:30)),
+    ] {
+        for venue in [Venue::Mcx, Venue::McxIndex] {
+            assert_eq!(standard_hours(venue, on), Some((time!(09:00), close)));
+        }
+    }
 }
 
 #[test]

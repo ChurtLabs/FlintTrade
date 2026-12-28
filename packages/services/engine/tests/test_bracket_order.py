@@ -457,8 +457,8 @@ class TestPlaceBracket:
         assert exit_order.action == "SELL"
         assert exit_order.pricetype == PriceType.SL
         assert exit_order.trigger_price == "22000.0"
-        # No exchange gap or band covers futures: the table's 5% default buffer.
-        assert exit_order.price == "20900.00"
+        # NSE's range for an index future is 2%, tighter than its 3% stop gap.
+        assert exit_order.price == "21560.00"
 
     @pytest.mark.parametrize(
         ("symbol", "exchange", "entry_action", "trigger", "limit"),
@@ -469,9 +469,9 @@ class TestPlaceBracket:
             # BSE option above ₹50: 20% of the trigger, rounded down to the tick.
             ("SENSEX27NOV2680000CE", "BFO", "BUY", 250.35, "200.30"),
             ("SENSEX27NOV2680000CE", "BFO", "SELL", 120.0, "144.00"),
-            # NSE option: inside the price-protection band measured from the trigger.
-            ("NIFTY25NOV2624000CE", "NFO", "BUY", 30.0, "10.00"),
-            ("NIFTY25NOV2624000CE", "NFO", "SELL", 250.35, "350.45"),
+            # NSE option: the same gap.
+            ("NIFTY25NOV2624000CE", "NFO", "BUY", 30.0, "20.00"),
+            ("NIFTY25NOV2624000CE", "NFO", "SELL", 250.35, "300.40"),
         ],
     )
     def test_stoploss_limit_sits_past_the_trigger_within_the_rules(

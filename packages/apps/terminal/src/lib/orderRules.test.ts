@@ -139,6 +139,24 @@ describe("order rules mirror", () => {
     expect(hasBlockingRule(results)).toBe(true);
   });
 
+  it("only warns when an exit, or an order that names no side, is outside the exchange range", () => {
+    const order = { symbol: "NIFTY25NOV2624000CE", exchange: "NFO", orderType: "LIMIT", price: 50, lastPrice: 100 };
+    const on = "2026-11-20";
+    expect(evaluateOrderRules({ ...order, action: "SELL" }, on).map((row) => row.level)).toEqual(["block"]);
+    expect(evaluateOrderRules({ ...order, action: "SELL", exitOnly: true }, on).map((row) => row.level)).toEqual(["warn"]);
+    expect(evaluateOrderRules(order, on).map((row) => row.level)).toEqual(["warn"]);
+    expect(evaluateOrderRules({ ...order, action: "BUY" }, on)).toEqual([]);
+  });
+
+  it("ranges a stop from its trigger, and an index future more tightly than a stock's", () => {
+    const stop = { exchange: "NFO", orderType: "SL", action: "SELL", lastPrice: 100 };
+    const ids = (symbol: string, triggerPrice: number, price: number) =>
+      evaluateOrderRules({ ...stop, symbol, triggerPrice, price }, "2026-11-20").map((row) => row.rule_id);
+    expect(ids("NIFTY25NOV2624000CE", 50, 45)).toEqual([]);
+    expect(ids("NIFTY25NOVFUT", 26000, 25400)).toEqual(["nse-limit-price-protection-index-futures"]);
+    expect(ids("RELIANCE25NOVFUT", 1000, 975)).toEqual([]);
+  });
+
   it("never blocks an equity limit order", () => {
     const results = evaluateOrderRules(
       { symbol: "RELIANCE", exchange: "NSE", orderType: "LIMIT", price: 1500, lastPrice: 1500 },

@@ -133,7 +133,10 @@ fn order_rules_evaluate(
     open_quantity: Option<i64>,
 ) -> PyResult<Vec<RuleResultOut>> {
     let order_type = OrderType::from_code(order_type).map_err(code_error("unknown_order_type"))?;
-    let mut facts = OrderFacts::new(symbol, exchange, order_type, side(action)?);
+    // A change to an order may name no side.
+    let named = (!action.is_empty()).then(|| side(action)).transpose()?;
+    let mut facts = OrderFacts::new(symbol, exchange, order_type, named.unwrap_or(Side::Buy));
+    facts.side_known = named.is_some();
     facts.price = optional_decimal(price)?;
     facts.trigger_price = optional_decimal(trigger_price)?;
     facts.last_price = optional_decimal(last_price)?;

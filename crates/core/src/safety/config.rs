@@ -261,6 +261,7 @@ impl SafetyConfig {
     pub fn order_limits(&self) -> order::Limits {
         order::Limits {
             price_deviation_pct: self.price_deviation_pct,
+            price_guard: order::PriceGuard::BadSide,
             qty_limits: self.qty_limits.clone(),
             check_market_hours: self.check_market_hours,
         }

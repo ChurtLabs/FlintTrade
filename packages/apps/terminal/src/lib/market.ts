@@ -13,6 +13,7 @@ import {
   nseCashSchedule,
   resolveNseCashSession,
 } from "@/lib/nseSession";
+import { toIstIsoDate } from "@/lib/ist";
 import {
   muhuratCashSession,
   shippedMuhuratHolidays,
@@ -52,6 +53,7 @@ const EXCHANGE_HOURS: Record<string, ExchangeHours> = {
   BFO:          { open: 9 * 60 + 15, close: NSE_FO_CLOSE_MIN },
   CDS:          { open: 9 * 60,      close: 17 * 60 },        // 9:00–17:00
   BCD:          { open: 9 * 60,      close: 17 * 60 },
+  // The close outside US winter time: mcxCloseMin has the day's own.
   MCX:          { open: 9 * 60,      close: 23 * 60 + 30 },   // 9:00–23:30
   NCDEX:        { open: 10 * 60,     close: 17 * 60 },        // 10:00–17:00
   // NCO session timing retained for imported market history.
@@ -65,6 +67,19 @@ const EXCHANGE_HOURS: Record<string, ExchangeHours> = {
   // "closed" for a US/UK/Asia index quote.
   GLOBAL_INDEX: { open: 0,           close: 23 * 60 + 59 },
 };
+
+/**
+ * MCX's close on `now`'s IST date: 23:55 from 2 Nov 2026 to 12 Mar 2027, while
+ * US daylight saving is off (MCX circular 550/2026), and 23:30 otherwise. The
+ * engine's `commodity_close` holds the same dates. Cotton closes at 21:00.
+ */
+export function mcxCloseMin(now: Date, symbol = ""): number {
+  const day = toIstIsoDate(now);
+  if (day >= "2026-11-02" && /^COTTON(?![A-Z])/.test(symbol.trim().toUpperCase())) return 21 * 60;
+  return day >= "2026-11-02" && day <= "2027-03-12"
+    ? 23 * 60 + 55
+    : 23 * 60 + 30;
+}
 
 const CDS_CROSS_CURRENCY_HOURS: ExchangeHours = {
   open: 9 * 60,
@@ -105,6 +120,9 @@ function resolveMarketHours(target: MarketHoursTarget | undefined, now: Date): {
     const contractClose = derivativeContractCloseMin(now, symbol, expiryCalendar, exchange);
     if (contractClose === null) return { exchange, hours: undefined };
     return { exchange, hours: { open: 9 * 60 + 15, close: contractClose } };
+  }
+  if (exchange === "MCX" || exchange === "MCX_INDEX") {
+    return { exchange, hours: { open: 9 * 60, close: mcxCloseMin(now, symbol) } };
   }
   return { exchange, hours: EXCHANGE_HOURS[exchange] };
 }
@@ -392,7 +410,7 @@ export interface MCXMarketStatusInfo {
 
 /**
  * Get MCX-specific market status.
- * MCX hours: 9:00 AM – 11:30 PM IST (Mon–Fri).
+ * MCX hours: 9:00 AM to 11:30 PM IST (Mon–Fri), 11:55 PM in US winter time.
  */
 export function getMCXStatus(): MCXMarketStatusInfo {
   const ist = new Date(
@@ -404,10 +422,9 @@ export function getMCXStatus(): MCXMarketStatusInfo {
   }
 
   const mins = ist.getHours() * 60 + ist.getMinutes();
-  const mcx = EXCHANGE_HOURS.MCX;
 
-  if (mins < mcx.open) return { status: "pre-market", label: "MCX Pre-Market" };
-  if (mins <= mcx.close) return { status: "open", label: "MCX Open" };
+  if (mins < EXCHANGE_HOURS.MCX.open) return { status: "pre-market", label: "MCX Pre-Market" };
+  if (mins <= mcxCloseMin(new Date())) return { status: "open", label: "MCX Open" };
   return { status: "closed", label: "MCX Closed" };
 }
 

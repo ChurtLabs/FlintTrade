@@ -262,10 +262,10 @@ def test_api_returns_warnings_with_an_accepted_practice_order(flask_app, client)
     }
     flask_app.config["DATA_SANDBOX_ENGINE"] = sandbox
     body = {
-        "symbol": NIFTY_CE,
-        "exchange": "NFO",
+        "symbol": "SENSEX27NOV2680000CE",
+        "exchange": "BFO",
         "action": "BUY",
-        "quantity": 75,
+        "quantity": 20,
         "price": 200,
         "product": "MIS",
         "order_type": "LIMIT",

@@ -17188,11 +17188,11 @@
      "result": {
       "order_id": 0,
       "status": "REJECTED",
-      "message": "FlintTrade · Stop-market orders aren't accepted on options. Use stop-limit.",
+      "message": "Exchange · Stop-market orders aren't accepted on options. Use stop-limit.",
       "code": "order_rule_blocked",
       "rule_results": [
        [
-        "options-stop-market-not-sent",
+        "nse-options-stop-market-discontinued",
         "block"
        ]
       ]
@@ -23775,11 +23775,11 @@
      "result": {
       "order_id": 0,
       "status": "REJECTED",
-      "message": "FlintTrade · Stop-market orders aren't accepted on options. Use stop-limit.",
+      "message": "Exchange · Stop-market orders aren't accepted on options. Use stop-limit.",
       "code": "order_rule_blocked",
       "rule_results": [
        [
-        "options-stop-market-not-sent",
+        "nse-options-stop-market-discontinued",
         "block"
        ]
       ]

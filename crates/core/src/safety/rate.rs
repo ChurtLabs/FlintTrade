@@ -12,14 +12,15 @@
 //! a higher value, zero or a negative value becomes the cap
 //! ([`cap_order_rate`]), and a broker with no configured rate gets the cap.
 //!
-//! This is the order half of the gateway's `BrokerRateLimiter`: a token
-//! bucket per broker and exchange that holds at least one token, refills at
-//! the rate and starts full. The clock is the caller's monotonic seconds,
-//! from any fixed origin. Python counted tokens in floats with a slack of
-//! 1e-9; here they are exact decimals with the same slack, so a refill that
-//! lands within the slack of a whole token still admits.
+//! The count is over the last second at every instant, not a token bucket: a
+//! bucket refills while it empties, so ten at once and a steady ten a second
+//! put nineteen inside one second of the exchange's clock. Here no second,
+//! wherever it starts, holds more than the cap. A rate that is not whole
+//! counts its whole part a second, and a rate under one spaces writes by its
+//! inverse. The clock is the caller's monotonic seconds, from any fixed
+//! origin.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use rust_decimal::Decimal;
 
@@ -28,9 +29,6 @@ use crate::brokers::reads::pyvalue::py_strip;
 /// Order writes a second for each broker on each exchange. Not
 /// configurable above this value.
 pub const ORDER_RATE_LIMIT: Decimal = Decimal::from_parts(10, 0, 0, false, 0);
-
-/// The slack a refill may fall short of a whole token by and still admit.
-const TOKEN_EPSILON: Decimal = Decimal::from_parts(1, 0, 0, false, 9);
 
 /// The budgets a write with an unknown exchange spends from.
 const UNKNOWN_VENUES: [&str; 2] = ["NSE", "BSE"];
@@ -79,57 +77,40 @@ impl OrderRateExceeded {
     }
 }
 
-/// One broker's budget on one exchange.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Bucket {
-    rate: Decimal,
-    tokens: Decimal,
-    updated: Decimal,
+/// One broker's writes on one exchange that still count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Window {
+    sent: VecDeque<Decimal>,
 }
 
-impl Bucket {
-    fn ceiling(rate: Decimal) -> Decimal {
-        rate.max(Decimal::ONE)
-    }
-
-    fn new(rate: Decimal, now: Decimal) -> Self {
-        Self {
-            rate,
-            tokens: Self::ceiling(rate),
-            updated: now,
-        }
-    }
-
-    /// Refills without spending a token.
-    fn refill(&mut self, now: Decimal) {
-        let ceiling = Self::ceiling(self.rate);
-        let refilled = now
-            .checked_sub(self.updated)
-            .and_then(|elapsed| elapsed.checked_mul(self.rate))
-            .and_then(|credit| self.tokens.checked_add(credit));
-        self.tokens = match refilled {
-            Some(tokens) => tokens.min(ceiling),
-            // Past the decimal range: a clock far ahead fills the bucket, one
-            // far behind empties it.
-            None if now > self.updated => ceiling,
-            None => Decimal::MIN,
+impl Window {
+    /// Whether one more write at `now` stays within `rate`.
+    fn has_room(&mut self, rate: Decimal, now: Decimal) -> bool {
+        // A rate under one admits one write in each longer window.
+        let whole = rate.floor();
+        let (most, span) = if whole >= Decimal::ONE {
+            (whole, Decimal::ONE)
+        } else {
+            let span = Decimal::ONE.checked_div(rate).unwrap_or(Decimal::MAX);
+            (Decimal::ONE, span)
         };
-        self.updated = now;
-    }
-
-    /// Accounts for the time elapsed at the old rate without minting credit.
-    fn set_rate(&mut self, rate: Decimal, now: Decimal) {
-        self.refill(now);
-        self.rate = rate;
-        self.tokens = self.tokens.min(Self::ceiling(rate));
+        while let Some(&oldest) = self.sent.front()
+            && now
+                .checked_sub(oldest)
+                .map_or(now > oldest, |age| age >= span)
+        {
+            self.sent.pop_front();
+        }
+        Decimal::from(self.sent.len()) < most
     }
 }
 
-/// The per-second order cap's state: each broker's rate and its buckets.
+/// The per-second order cap's state: each broker's rate and its recent
+/// writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrderRateLimiter {
     limits: BTreeMap<String, Decimal>,
-    buckets: BTreeMap<(String, String), Bucket>,
+    windows: BTreeMap<(String, String), Window>,
 }
 
 impl OrderRateLimiter {
@@ -146,7 +127,7 @@ impl OrderRateLimiter {
                 .into_iter()
                 .filter_map(|(broker, rate)| rate.map(|rate| (broker.into(), cap_order_rate(rate))))
                 .collect(),
-            buckets: BTreeMap::new(),
+            windows: BTreeMap::new(),
         }
     }
 
@@ -156,12 +137,12 @@ impl OrderRateLimiter {
         self.limits.get(broker).copied().unwrap_or(ORDER_RATE_LIMIT)
     }
 
-    /// Spends one token from every budget the write uses, or refuses and
-    /// spends none.
+    /// Counts the write against every budget it uses, or refuses and counts
+    /// it against none.
     ///
     /// # Errors
     ///
-    /// [`OrderRateExceeded`] when a budget has no whole token left.
+    /// [`OrderRateExceeded`] when a budget is full for the second.
     pub fn admit(
         &mut self,
         broker: &str,
@@ -176,40 +157,29 @@ impl OrderRateLimiter {
         let mut keys = Vec::with_capacity(venues.len());
         for venue in venues {
             let key = (broker.to_owned(), venue);
-            let bucket = self
-                .buckets
-                .entry(key.clone())
-                .or_insert_with(|| Bucket::new(rate, now));
-            bucket.refill(now);
-            if bucket.tokens + TOKEN_EPSILON < Decimal::ONE {
+            let window = self.windows.entry(key.clone()).or_default();
+            if !window.has_room(rate, now) {
                 return Err(OrderRateExceeded);
             }
             keys.push(key);
         }
         for key in keys {
-            if let Some(bucket) = self.buckets.get_mut(&key) {
-                bucket.tokens -= Decimal::ONE;
+            if let Some(window) = self.windows.get_mut(&key) {
+                window.sent.push_back(now);
             }
         }
         Ok(())
     }
 
-    /// Changes `broker`'s order rate at `now`, clamped by
-    /// [`cap_order_rate`]. Its buckets refill at the old rate first and keep
-    /// the credit already spent.
-    pub fn set_limit(&mut self, broker: &str, rate: Decimal, now: Decimal) {
-        let rate = cap_order_rate(rate);
-        for ((owner, _), bucket) in &mut self.buckets {
-            if owner == broker {
-                bucket.set_rate(rate, now);
-            }
-        }
-        self.limits.insert(broker.to_owned(), rate);
+    /// Changes `broker`'s order rate, clamped by [`cap_order_rate`]. The
+    /// writes already counted still count.
+    pub fn set_limit(&mut self, broker: &str, rate: Decimal) {
+        self.limits.insert(broker.to_owned(), cap_order_rate(rate));
     }
 
-    /// Drops every bucket, so the next write on each starts full.
+    /// Forgets every write counted so far.
     pub fn clear(&mut self) {
-        self.buckets.clear();
+        self.windows.clear();
     }
 }
 
@@ -235,5 +205,46 @@ mod tests {
             Err(OrderRateExceeded)
         );
         assert!(limiter.admit("dhan", Some("BSE"), Decimal::ZERO).is_ok());
+    }
+
+    /// Writes tried every 50 ms for five seconds: no second, wherever it
+    /// starts, holds more than ten.
+    #[test]
+    fn no_second_holds_more_than_ten() {
+        let mut limiter = OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new());
+        let step = |n: i64| Decimal::new(n * 5, 2);
+        let sent: Vec<Decimal> = (0..100)
+            .map(step)
+            .filter(|&now| limiter.admit("upstox", Some("NFO"), now).is_ok())
+            .collect();
+        assert_eq!(sent.len(), 50, "ten a second is still reached");
+        for &start in &sent {
+            let inside = sent
+                .iter()
+                .filter(|&&at| at >= start && at < start + Decimal::ONE)
+                .count();
+            assert!(inside <= 10, "{inside} from {start}");
+        }
+    }
+
+    #[test]
+    fn a_slow_rate_spaces_writes_and_a_part_rate_counts_whole() {
+        let at = |text: &str| text.parse::<Decimal>().expect("number");
+        let mut limiter =
+            OrderRateLimiter::new([("slow", Some(at("0.5"))), ("part", Some(at("2.5")))]);
+        for (now, ok) in [("0", true), ("1.9", false), ("2", true)] {
+            assert_eq!(
+                limiter.admit("slow", Some("NSE"), at(now)).is_ok(),
+                ok,
+                "{now}"
+            );
+        }
+        for (now, ok) in [("0", true), ("0.1", true), ("0.9", false), ("1", true)] {
+            assert_eq!(
+                limiter.admit("part", Some("NSE"), at(now)).is_ok(),
+                ok,
+                "{now}"
+            );
+        }
     }
 }

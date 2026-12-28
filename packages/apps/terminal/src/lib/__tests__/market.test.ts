@@ -358,6 +358,28 @@ describe("MCX market hours (9:00–23:30 IST)", () => {
     expect(isMarketHours("MCX")).toBe(true);
   });
 
+  it("closes cotton at 21:00, and nothing else", () => {
+    vi.setSystemTime(istToUtc(2026, 12, 21, 21, 1));
+    expect(isMarketHours({ exchange: "MCX", symbol: "COTTON31DEC26FUT" })).toBe(false);
+    expect(isMarketHours({ exchange: "MCX", symbol: "GOLD05FEB27FUT" })).toBe(true);
+    expect(isMarketHours({ exchange: "MCX", symbol: "COTTONOIL31DEC26FUT" })).toBe(true);
+    vi.setSystemTime(istToUtc(2026, 12, 21, 21, 0));
+    expect(isMarketHours({ exchange: "MCX", symbol: "COTTON31DEC26FUT" })).toBe(true);
+  });
+
+  it.each([
+    [2026, 10, 30, 23, 31, false],
+    [2026, 11, 2, 23, 55, true],
+    [2026, 11, 2, 23, 56, false],
+    [2027, 3, 12, 23, 55, true],
+    [2027, 3, 15, 23, 31, false],
+  ])("follows the US clock on %i-%i-%i at %i:%i", (y, m, d, h, min, open) => {
+    vi.setSystemTime(istToUtc(y, m, d, h, min));
+    expect(isMarketHours("MCX")).toBe(open);
+    expect(isMarketHours("MCX_INDEX")).toBe(open);
+    expect(getMCXStatus().status).toBe(open ? "open" : "closed");
+  });
+
   it("returns false at 23:31 IST (one minute after MCX close)", () => {
     vi.setSystemTime(istToUtc(TUE.y, TUE.m, TUE.d, 23, 31));
     expect(isMarketHours("MCX")).toBe(false);
@@ -714,6 +736,6 @@ describe("Order Pad badge versus resolveNseCashSession", () => {
     expect(resolveNseCashSession(evening).isGreenOpen).toBe(false);
     expect(orderPadSessionBadge(evening, "NSE").greenContinuous).toBe(false);
     expect(orderPadSessionBadge(evening, "MCX").greenContinuous).toBe(true);
-    expect(orderPadSessionBadge(istToUtc(2026, 12, 7, 23, 40), "MCX").greenContinuous).toBe(false);
+    expect(orderPadSessionBadge(istToUtc(2026, 12, 7, 23, 56), "MCX").greenContinuous).toBe(false);
   });
 });

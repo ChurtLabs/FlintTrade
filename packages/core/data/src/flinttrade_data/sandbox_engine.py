@@ -134,6 +134,7 @@ def _practice_rule_refusal(
     order_type: str,
     price: Any,
     trigger_price: Any,
+    exit_only: bool = False,
 ) -> dict[str, Any] | None:
     """Refuse a Practice order the shared order rules block, in the rules' own words.
 
@@ -149,6 +150,7 @@ def _practice_rule_refusal(
             "pricetype": order_type,
             "price": price,
             "trigger_price": trigger_price,
+            "exit_only": exit_only,
         },
         broker="practice",
         broker_name="Practice",
@@ -784,6 +786,7 @@ class SandboxEngine:
             order_type=order_type,
             price=price,
             trigger_price=trigger_price,
+            exit_only=exit_only,
         )
         if rule_refusal is not None:
             return rule_refusal
@@ -1154,6 +1157,8 @@ class SandboxEngine:
                 new_type = "SL-M"
             if new_type not in {"LIMIT", "SL", "SL-M"}:
                 return {"order_id": "", "status": "REJECTED", "message": "Invalid modification"}
+            position = self._get_position(str(symbol), str(exchange), str(product))
+            net = int(position["net_qty"]) if position else 0
             rule_refusal = _practice_rule_refusal(
                 symbol=str(symbol),
                 exchange=str(exchange),
@@ -1161,6 +1166,7 @@ class SandboxEngine:
                 order_type=new_type,
                 price=new_price,
                 trigger_price=new_trigger,
+                exit_only=(net if str(action) == "SELL" else -net) >= new_qty,
             )
             if rule_refusal is not None:
                 return rule_refusal

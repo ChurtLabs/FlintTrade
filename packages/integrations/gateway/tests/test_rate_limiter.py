@@ -66,6 +66,22 @@ async def test_orders_are_held_to_ten_per_second_without_configured_limits():
     assert clock.slept == []
 
 
+def test_no_second_holds_more_than_ten_orders():
+    """A write tried every 1/16 s for four seconds: ten in any second, and no fewer."""
+    clock = _FakeClock()
+    rl = BrokerRateLimiter({}, clock=clock.time, sleep=clock.sleep)
+    sent = []
+    for tick in range(64):
+        clock.now = tick / 16
+        try:
+            rl.admit_order("upstox", exchange="NFO")
+        except OrderBudgetExceeded:
+            continue
+        sent.append(clock.now)
+    assert len(sent) == 40
+    assert max(sum(start <= at < start + 1 for at in sent) for start in sent) == 10
+
+
 @pytest.mark.parametrize("configured", [20, 0, -1])
 def test_order_override_above_the_limit_or_disabled_is_clamped(configured, caplog):
     with caplog.at_level("WARNING", logger="flinttrade.gateway.rate_limiter"):
@@ -114,6 +130,9 @@ async def test_refuses_once_the_order_burst_is_exhausted():
     with pytest.raises(OrderBudgetExceeded) as excinfo:
         await rl.acquire("dhan", "order")
     _assert_order_rate_refused(excinfo)
+    clock.now += 0.5  # half a second later both still count
+    with pytest.raises(OrderBudgetExceeded):
+        await rl.acquire("dhan", "order")
     clock.now += 0.5
     await rl.acquire("dhan", "order")
     assert clock.slept == []
@@ -188,8 +207,7 @@ async def test_override_takes_effect_on_the_next_acquire():
     clock = _FakeClock()
     rl = BrokerRateLimiter({"x": {"order": 100.0}}, clock=clock.time, sleep=clock.sleep)
     await rl.acquire("x", "order")
-    rl.apply_override("x", order=1.0)
-    await rl.acquire("x", "order")  # Existing credit is capped to the new capacity.
+    rl.apply_override("x", order=1.0)  # The write already sent still counts.
     with pytest.raises(OrderBudgetExceeded) as excinfo:
         await rl.acquire("x", "order")
     _assert_order_rate_refused(excinfo)
@@ -456,7 +474,7 @@ async def test_order_override_applies_to_every_exchange_bucket():
     await rl.acquire("dhan", "order", exchange="NSE")
     await rl.acquire("dhan", "order", exchange="BSE")
     rl.apply_override("dhan", order=2)
-    assert {key[2]: bucket.rate for key, bucket in rl._buckets.items()} == {"NSE": 2.0, "BSE": 2.0}
+    assert {venue: window.rate for (_, venue), window in rl._order_windows.items()} == {"NSE": 2.0, "BSE": 2.0}
 
 
 @pytest.mark.asyncio
@@ -469,7 +487,7 @@ async def test_an_order_with_no_exchange_is_refused_when_either_budget_is_spent(
     with pytest.raises(OrderBudgetExceeded) as excinfo:
         await rl.acquire("dhan", "order")
     _assert_order_rate_refused(excinfo)
-    assert {key[2] for key in rl._buckets} == {"NSE", "BSE"}
+    assert {venue: len(window.sent) for (_, venue), window in rl._order_windows.items()} == {"NSE": 0, "BSE": 10}
     assert clock.slept == []
 
 

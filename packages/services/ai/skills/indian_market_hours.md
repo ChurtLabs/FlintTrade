@@ -89,12 +89,11 @@ does not compute that price.
 
 | Commodity | Session (IST) |
 |---|---|
-| Agri (non-perishable) | 09:00–21:00 / 09:00–17:00 (Fridays) |
-| Metals (Gold, Silver, Copper) | 09:00–23:30 |
-| Energy (Crude, NG) | 09:00–23:30 |
-| MCX iCOMDEX | 09:00–23:30 |
+| Cotton, cotton seed wash oil, kapas | 09:00–21:00 |
+| Other agri | 09:00–17:00 |
+| Metals, energy and MCX iCOMDEX | 09:00–23:30, or 23:55 in US winter time |
 
-Note: MCX hours follow US/international market hours — crude oil and metals trade until 23:30 IST on weekdays.
+Note: the evening close follows the US clock. It is 23:55 IST from 2 November 2026 to 12 March 2027, and 23:30 IST again from 15 March 2027.
 
 ## Market Holidays
 

@@ -796,7 +796,7 @@ def record_order() -> None:
     # Market hours.
     l1_case(cases, "MCX before the open", order(exchange="MCX", symbol="CRUDEOIL"), at=ist(2026, 12, 21, 8, 30))
     l1_case(cases, "MCX at the open", order(exchange="MCX", symbol="CRUDEOIL"), at=ist(2026, 12, 21, 9, 0))
-    l1_case(cases, "MCX after the close", order(exchange="MCX", symbol="CRUDEOIL"), at=ist(2026, 12, 21, 23, 45))
+    l1_case(cases, "MCX after the close", order(exchange="MCX", symbol="CRUDEOIL"), at=ist(2026, 12, 21, 23, 56))
     l1_case(cases, "CDS after the close", order(exchange="CDS", symbol="USDINR"), at=ist(2026, 12, 21, 17, 30))
     l1_case(cases, "BCD before the open", order(exchange="BCD", symbol="USDINR"), at=ist(2026, 12, 21, 7, 5))
     l1_case(cases, "NCO after the close", order(exchange="NCO", symbol="GUARSEED"), at=ist(2026, 12, 21, 23, 59))

@@ -30,6 +30,7 @@ use flinttrade_core::orders::lots::{LotLimits, Trader};
 use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
 use flinttrade_core::safety::daily::{Effect, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::order::PriceGuard;
 use flinttrade_core::safety::overtrading::{OvertradingGuards, OvertradingRefusal};
 use flinttrade_core::safety::position::is_strict_reduction;
 use flinttrade_core::safety::{
@@ -364,9 +365,14 @@ impl OrderBody {
         })
     }
 
-    /// The order as the safety layers read it, with its `quantity` and
-    /// `price` as text.
-    fn fields<'a>(&'a self, quantity: &'a str, price: &'a str) -> OrderFields<'a> {
+    /// The order as the safety layers read it, with its `quantity`, `price`
+    /// and `trigger` as text.
+    fn fields<'a>(
+        &'a self,
+        quantity: &'a str,
+        price: &'a str,
+        trigger: &'a str,
+    ) -> OrderFields<'a> {
         OrderFields {
             exchange: &self.exchange,
             symbol: &self.symbol,
@@ -375,6 +381,7 @@ impl OrderBody {
             price_type: self.order_type.code(),
             quantity,
             price,
+            trigger_price: Some(trigger),
             quantity1: None,
             validity: self.validity.as_deref(),
         }
@@ -408,6 +415,7 @@ pub fn rule_refusal(order: &OrderBody, broker: &str, on: Date, minutes: u32) -> 
     facts.broker = rules_broker(broker);
     facts.product = order.product.code().to_owned();
     facts.quantity = Some(order.quantity);
+    facts.exit_only = order.exit_only;
     facts.at_minutes = Some(minutes);
     let results = match evaluate(&facts, on) {
         Ok(results) => results,
@@ -594,7 +602,7 @@ pub fn reduces(order: &OrderBody, positions: &[LivePosition], resting: &[OpenOrd
         .to_string();
     let price = order.price.to_string();
     let positions: Vec<PositionFields<'_>> = positions.iter().map(LivePosition::fields).collect();
-    is_strict_reduction(Some(&order.fields(&quantity, &price)), &positions)
+    is_strict_reduction(Some(&order.fields(&quantity, &price, "0")), &positions)
 }
 
 /// One open position as the broker reports it.
@@ -790,10 +798,12 @@ pub fn safety_refusal(
 ) -> Option<Response> {
     let quantity = order.quantity.to_string();
     let price = order.price.to_string();
-    let fields = order.fields(&quantity, &price);
+    let trigger = order.trigger_price.to_string();
+    let fields = order.fields(&quantity, &price, &trigger);
     let positions: Vec<PositionFields<'_>> =
         inputs.positions.iter().map(LivePosition::fields).collect();
     let check_inputs = OrderCheckInputs {
+        price_guard: PriceGuard::BadSide,
         selector,
         ltp: inputs.ltp.or(order.last_price),
         positions: &positions,

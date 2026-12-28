@@ -162,14 +162,30 @@ pub const NCO_WINTER_2026: (Date, Date) = (date!(2026 - 11 - 02), date!(2027 - 0
 /// [`NCO_WINTER_2026`].
 pub const NCO_NON_AGRI_WINTER_CLOSE: Time = hm(23, 55);
 
+/// First and last session dates of MCX's 2026–27 winter hours (MCX circular
+/// 550/2026, read in three brokers' notices: MCX's own site refuses
+/// automated reading).
+pub const MCX_WINTER_2026: (Date, Date) = (date!(2026 - 11 - 02), date!(2027 - 03 - 12));
+
+/// MCX's close in [`MCX_WINTER_2026`], for all but its agri contracts.
+pub const MCX_WINTER_CLOSE: Time = hm(23, 55);
+
+/// MCX's close for cotton, the one agri contract of MCX's that FlintTrade
+/// can name. It does not move with the US clock.
+pub const MCX_AGRI_CLOSE: Time = hm(21, 0);
+
 /// The close a commodity contract's class sets on `on`, when it differs from
 /// the venue's own.
 ///
 /// NCO non-agri contracts trade 09:00–23:55 from 2 Nov 2026 to 12 Mar 2027
 /// (NSE/COM/76446). Every other NCO contract, an NCO contract whose class is
 /// unknown, the NCO segment as a whole, and every other date keep the
-/// venue's 17:00 close. MCX is unchanged: its own circular has not been
-/// checked.
+/// venue's 17:00 close.
+///
+/// MCX trades to 23:55 in [`MCX_WINTER_2026`], its segment as a whole and a
+/// contract whose class is unknown included (nearly all of MCX is non-agri,
+/// and MCX refuses the rest itself). Agri contracts close at
+/// [`MCX_AGRI_CLOSE`] from the same date on.
 #[must_use]
 pub fn commodity_close(venue: Venue, on: Date, contract: Contract) -> Option<Time> {
     let non_agri = matches!(
@@ -179,6 +195,21 @@ pub fn commodity_close(venue: Venue, on: Date, contract: Contract) -> Option<Tim
             ..
         }
     );
+    if matches!(venue, Venue::Mcx | Venue::McxIndex) {
+        let agri = matches!(
+            contract,
+            Contract::Listed {
+                underlying: Underlying::Commodity(CommodityClass::Agri),
+                ..
+            }
+        );
+        let (first, last) = MCX_WINTER_2026;
+        return if agri {
+            (on >= first).then_some(MCX_AGRI_CLOSE)
+        } else {
+            (first..=last).contains(&on).then_some(MCX_WINTER_CLOSE)
+        };
+    }
     let (first, last) = NCO_WINTER_2026;
     (venue == Venue::Nco && non_agri && (first..=last).contains(&on))
         .then_some(NCO_NON_AGRI_WINTER_CLOSE)
@@ -198,7 +229,7 @@ pub fn fno_segment_close(on: Date) -> Time {
 
 /// A venue's ordinary (open, close) on `on`, with no special session.
 ///
-/// NFO and BFO close by session date; every other venue has fixed hours.
+/// NFO, BFO and MCX close by session date; every other venue has fixed hours.
 /// `None` for a venue with no listed hours (Delta).
 #[must_use]
 pub fn standard_hours(venue: Venue, on: Date) -> Option<(Time, Time)> {
@@ -206,7 +237,9 @@ pub fn standard_hours(venue: Venue, on: Date) -> Option<(Time, Time)> {
     if venue.is_equity_derivatives() {
         return Some((FNO_OPEN, fno_segment_close(on)));
     }
-    Some(hours)
+    let (open, close) = hours;
+    let close = commodity_close(venue, on, Contract::Segment).unwrap_or(close);
+    Some((open, close))
 }
 
 /// A venue's (open, close) on `on`: a special session's hours when one

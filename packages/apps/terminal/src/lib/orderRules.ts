@@ -27,7 +27,7 @@ interface RuleScope {
   instrument: string;
   order_types: string[];
   expiry_day?: boolean | null;
-  underlying?: string | null;
+  underlying?: string[] | null;
   product?: string | null;
   unless_broker?: string[] | null;
 }
@@ -243,7 +243,7 @@ function scopeMatches(row: RuleRow, facts: Facts): boolean {
     if (facts.kind !== "option" && facts.kind !== "future") return false;
   } else if (scope.instrument !== "all" && scope.instrument !== facts.kind) return false;
   if (scope.product && String(facts.product ?? "").toUpperCase() !== scope.product.toUpperCase()) return false;
-  if (scope.underlying && underlyingOf(facts.symbol) !== scope.underlying.toUpperCase()) return false;
+  if (scope.underlying?.length && !scope.underlying.includes(underlyingOf(facts.symbol))) return false;
   if (!scope.order_types.includes("all") && !scope.order_types.includes(facts.orderType)) return false;
   if (scope.expiry_day !== undefined && scope.expiry_day !== null && Boolean(facts.expiryDay) !== scope.expiry_day) {
     return false;
@@ -267,13 +267,20 @@ function evaluateRow(row: RuleRow, facts: Facts): RuleResult | null {
       return result(fill(row.message, { max_gap: money(gap) }));
     }
     case "price_band": {
-      const reference = positive(facts.lastPrice);
+      // The exchange ranges a stop's limit when the stop triggers, so from its trigger.
+      const reference = positive(facts.orderType === "SL" ? facts.triggerPrice : facts.lastPrice);
       const limit = positive(facts.price);
       if (reference === null || limit === null) return null;
       const [low, high] = priceBandPaise(reference, params);
       const limitPaise = paise(limit);
-      if (low <= limitPaise && limitPaise <= high) return null;
-      return result(fill(row.message, { low: money(low), high: money(high) }));
+      // Only a buy above the range or a sell below it is refused.
+      const side = String(facts.action ?? "").toUpperCase();
+      const outside = (side !== "BUY" && limitPaise < low) || (side !== "SELL" && limitPaise > high);
+      if (!outside) return null;
+      const found = result(fill(row.message, { low: money(low), high: money(high) }));
+      // The range is an estimate: it never holds an exit back, nor an order whose side isn't known.
+      const mayBlock = !facts.exitOnly && (side === "BUY" || side === "SELL");
+      return found.level === "block" && !mayBlock ? { ...found, level: "warn" } : found;
     }
     case "exit_position_closed":
       if (!facts.exitOnly || facts.openQuantity == null) return null;
@@ -324,7 +331,11 @@ function evaluateRow(row: RuleRow, facts: Facts): RuleResult | null {
 
 /** Every rule result for one order, most serious first. ``on`` is ``YYYY-MM-DD`` (IST). */
 
-const OPTION_TYPE_REFUSAL_IDS = new Set(["options-market-order-not-sent", "options-stop-market-not-sent"]);
+const OPTION_TYPE_REFUSAL_IDS = new Set([
+  "options-market-order-not-sent",
+  "nse-options-stop-market-discontinued",
+  "options-stop-market-not-sent",
+]);
 const REFUSED_FILL_INFO_IDS = new Set([
   "practice-market-price-cap",
   "dhan-market-price-protection",
@@ -362,7 +373,7 @@ export function evaluateOrderRules(input: OrderRuleInput, on: string = istToday(
     if (!inForce(row, on) || !scopeMatches(row, facts)) return;
     if (row.family) settled.add(row.family);
     const result = evaluateRow(row, facts);
-    if (result) scored.push({ key: [LEVELS.indexOf(row.level), AUTHORITIES.indexOf(row.authority), index], result });
+    if (result) scored.push({ key: [LEVELS.indexOf(result.level), AUTHORITIES.indexOf(row.authority), index], result });
   });
   scored.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2]);
   return withoutRefusedFillInfo(scored.map((entry) => entry.result));

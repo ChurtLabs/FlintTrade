@@ -291,6 +291,8 @@ pub fn run(request: &Request, calendar: &Calendar) -> Result<Answer, RequestErro
         price_type: &request.order.pricetype,
         quantity: &request.order.quantity,
         price: &request.order.price,
+        // The engine does not send it and its rule does not read it.
+        trigger_price: None,
         quantity1: request.order.quantity1.as_deref(),
         validity: request.order.validity.as_deref(),
     };
@@ -318,6 +320,7 @@ pub fn run(request: &Request, calendar: &Calendar) -> Result<Answer, RequestErro
         }),
     };
     let inputs = OrderCheckInputs {
+        price_guard: super::order::PriceGuard::EitherSide,
         selector: &request.selector,
         ltp: request.ltp,
         positions: &positions,

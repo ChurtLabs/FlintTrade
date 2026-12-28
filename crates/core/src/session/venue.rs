@@ -59,7 +59,7 @@ pub enum DeploySegment {
     Equity,
     /// Currency derivatives: 09:00–17:00.
     Currency,
-    /// Commodity derivatives: 09:00–23:55.
+    /// Commodity derivatives: 09:00–23:55, the later of MCX's two closes.
     Mcx,
     /// Around the clock: always frozen, a deploy needs a position check.
     Crypto,
@@ -80,8 +80,8 @@ impl DeploySegment {
 
 /// The strategy runner's timetable for a venue.
 ///
-/// `close` is when the runner's session ends, which is not always when
-/// orders stop: MCX runs to 23:55 while order entry closes at 23:30.
+/// `close` is when the runner's session ends, exits included, before any dated
+/// change ([`super::commodity_close`] moves MCX's).
 /// `square_off` is the intraday square-off on an ordinary day; on any other
 /// day the square-off keeps the same lead before that day's close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,8 +204,10 @@ impl Venue {
             Self::Cds | Self::Bcd | Self::Nco => {
                 RunnerSchedule::new(hm(9, 0), hm(17, 0), hm(16, 45))
             }
-            // 23:55 is the runner's session end; order entry closes at 23:30.
-            Self::Mcx => RunnerSchedule::new(hm(9, 0), hm(23, 55), hm(23, 30)),
+            // 35 minutes before the close, whichever close is in force: five
+            // minutes before Upstox's own square-off (23:25 in winter hours,
+            // 23:00 otherwise).
+            Self::Mcx => RunnerSchedule::new(hm(9, 0), hm(23, 30), hm(22, 55)),
             Self::Ncdex => RunnerSchedule::new(hm(10, 0), hm(17, 0), hm(16, 45)),
             Self::NseIndex | Self::BseIndex => {
                 RunnerSchedule::new(hm(9, 15), hm(15, 30), hm(15, 30))
@@ -256,7 +258,7 @@ mod tests {
         );
         assert_eq!(
             Venue::Mcx.runner_schedule().square_off_lead(),
-            Duration::minutes(25)
+            Duration::minutes(35)
         );
         assert_eq!(
             Venue::Nse.runner_schedule().square_off_lead(),

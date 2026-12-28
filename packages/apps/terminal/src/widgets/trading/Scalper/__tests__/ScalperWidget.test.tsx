@@ -768,7 +768,7 @@ describe("ScalperWidget", () => {
     expect(screen.queryByText("MARKET")).not.toBeInTheDocument();
   });
 
-  it("shows the preset's refusal and warning on the rule line before any order", async () => {
+  it("shows the preset's refusal on the rule line before any order", async () => {
     mockTicks.current = new Proxy(
       {},
       { get: () => ({ ltp: 100, close: 100 }) },
@@ -778,8 +778,8 @@ describe("ScalperWidget", () => {
     const line = document.getElementById("scalper-rule-line") as HTMLElement;
 
     setLimit("200");
-    await waitFor(() => expect(line).toHaveTextContent("Price may be outside the exchange band (₹60–₹140)."));
-    expect(line).toHaveAttribute("data-level", "warn");
+    await waitFor(() => expect(line).toHaveTextContent("Exchange range is ₹60 to ₹140. A buy above it or a sell below it is refused."));
+    expect(line).toHaveAttribute("data-level", "block");
     expect(mockPlaceOrder).not.toHaveBeenCalled();
   });
 

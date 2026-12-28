@@ -173,8 +173,8 @@ pub struct Rule {
     pub order_types: Option<Vec<OrderType>>,
     /// Only on (true) or off (false) the contract's expiry day, or either.
     pub expiry_day: Option<bool>,
-    /// Only this underlying, upper-cased.
-    pub underlying: Option<String>,
+    /// Only these underlyings, upper-cased.
+    pub underlying: Option<Vec<String>>,
     /// Only this product, upper-cased.
     pub product: Option<String>,
     /// Alternatives share a family; the first matching row decides.
@@ -270,9 +270,10 @@ impl RuleResult {
 
 /// What the evaluator needs to know about one order.
 ///
-/// `last_price` is the desk's last traded price. The exchange measures its
-/// band from a reference it does not publish, so the band is a warning worked
-/// out from this price, never a hard refusal.
+/// `last_price` is the last traded price. The exchange measures a limit
+/// price's range from its own reference, an average of the last trades, so a
+/// range worked out from this price is close to the exchange's, not equal to
+/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderFacts {
     /// Contract symbol, such as `NIFTY25NOV2624000CE`.
@@ -283,6 +284,10 @@ pub struct OrderFacts {
     pub order_type: OrderType,
     /// Buy or sell.
     pub action: Side,
+    /// Whether the order said which side it is on. A change to an order may
+    /// not; [`Self::action`] is then a stand-in, and no rule that reads the
+    /// side refuses the change.
+    pub side_known: bool,
     /// Limit price.
     pub price: Option<Decimal>,
     /// Stop-loss trigger.
@@ -325,6 +330,7 @@ impl OrderFacts {
             exchange: exchange.to_owned(),
             order_type,
             action,
+            side_known: true,
             price: None,
             trigger_price: None,
             last_price: None,
@@ -382,7 +388,7 @@ struct RawScope {
     #[serde(default)]
     expiry_day: Option<bool>,
     #[serde(default)]
-    underlying: Option<String>,
+    underlying: Option<Vec<String>>,
     #[serde(default)]
     product: Option<String>,
     #[serde(default)]
@@ -445,8 +451,8 @@ fn parse_rule(raw: RawRule) -> Result<Rule, OrderError> {
         underlying: raw
             .scope
             .underlying
-            .filter(|u| !u.is_empty())
-            .map(|u| u.to_uppercase()),
+            .filter(|names| !names.is_empty())
+            .map(|names| names.iter().map(|name| name.to_uppercase()).collect()),
         product: raw
             .scope
             .product
@@ -961,7 +967,7 @@ fn scope_matches(row: &Rule, facts: &OrderFacts, context: &Context, order_type: 
     if row
         .underlying
         .as_ref()
-        .is_some_and(|underlying| underlying_of(&facts.symbol) != *underlying)
+        .is_some_and(|names| !names.contains(&underlying_of(&facts.symbol)))
     {
         return false;
     }
@@ -1026,20 +1032,42 @@ fn evaluate_row(
             _ => Ok(None),
         },
         Check::PriceBand => {
+            // The exchange ranges a stop's limit when the stop triggers, and
+            // the price then is the trigger's.
+            let reference = match facts.order_type {
+                OrderType::StopLimit => facts.trigger_price,
+                _ => facts.last_price,
+            };
             let (Some(reference), Some(limit)) = (
-                priced(facts.last_price, context.sign),
+                priced(reference, context.sign),
                 priced(facts.price, context.sign),
             ) else {
                 return Ok(None);
             };
             let (low, high) = price_band(reference, &PriceBand::of(row)?)?;
-            if low <= limit && limit <= high {
+            // Only a buy above the range or a sell below it is refused; the
+            // other side waits in the book.
+            let outside = match facts.action {
+                _ if !facts.side_known => limit < low || limit > high,
+                Side::Buy => limit > high,
+                Side::Sell => limit < low,
+            };
+            if !outside {
                 return Ok(None);
             }
-            hit(vec![
-                ("low", RuleValue::Rupees(low)),
-                ("high", RuleValue::Rupees(high)),
-            ])
+            let mut result = RuleResult::new(
+                row,
+                vec![
+                    ("low", RuleValue::Rupees(low)),
+                    ("high", RuleValue::Rupees(high)),
+                ],
+            );
+            if (facts.exit_only || !facts.side_known) && result.level == Level::Block {
+                // The range here is an estimate, and an estimate never keeps
+                // a position open.
+                result.level = Level::Warn;
+            }
+            Ok(Some(result))
         }
         Check::Note | Check::MarketPriceCap => hit(row.parameter_values()),
         Check::SeparateStopLossTarget => {
@@ -1115,6 +1143,7 @@ fn evaluate_row(
 /// market-fill notes moot, so they are dropped.
 const OPTION_TYPE_REFUSALS: &[&str] = &[
     "options-market-order-not-sent",
+    "nse-options-stop-market-discontinued",
     "options-stop-market-not-sent",
 ];
 const REFUSED_FILL_INFO: &[&str] = &[
@@ -1155,7 +1184,7 @@ pub fn evaluate(facts: &OrderFacts, on: Date) -> Result<Vec<RuleResult>, OrderEr
         }
         if let Some(result) = evaluate_row(row, facts, &context)? {
             let key = (
-                rank(Level::ALL, row.level),
+                rank(Level::ALL, result.level),
                 rank(Authority::ALL, row.authority),
                 index,
             );
@@ -1462,7 +1491,7 @@ mod tests {
                 d("0.05"),
                 on,
             ),
-            Ok(d("0.95"))
+            Ok(d("0.05"))
         );
         assert_eq!(
             stop_loss_limit_price(

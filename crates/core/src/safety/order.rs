@@ -5,8 +5,8 @@
 //! market order now if this is one; the symbol is not blank; the quantity is
 //! a positive whole number inside the exchange's single-order limit, and so
 //! is an advanced order's second-leg quantity; the validity, when given, is
-//! one the adapters know; and a LIMIT or SL price lies inside the band
-//! around the last traded price.
+//! one the adapters know; and a LIMIT or SL price passes the price guard
+//! ([`PriceGuard`]).
 //!
 //! The exchange's own tick, lot, freeze and price-band rules are
 //! [`crate::orders`]; this layer is the engine's coarser guard in front of
@@ -20,11 +20,46 @@ use time::Time;
 
 use super::{InputError, LayerResult, MarketContext, MarketHours, OrderFields, Refusal, ratio};
 use crate::brokers::reads::pyvalue::{is_blank, parse_float};
+use crate::codes::Side;
 use crate::schedule::pytext::parse_int;
 use crate::session::{self, Contract, Instrument, OrderEntry, Reason, SessionDecision, Venue};
 
-/// The engine's price band: 5 % either side of the LTP.
+/// The price guard's width, in percent of the reference price.
 pub const DEFAULT_PRICE_DEVIATION_PCT: f64 = 5.0;
+
+/// The price guard is never narrower than this many rupees, so a cheap
+/// option can still be priced through its spread.
+pub const PRICE_GUARD_FLOOR_INR: Decimal = Decimal::TWO;
+
+/// Which limit prices the guard refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceGuard {
+    /// Only the side that fills badly: a buy too far above its reference, or
+    /// a sell too far below it, by the percentage or
+    /// [`PRICE_GUARD_FLOOR_INR`], whichever is larger. A LIMIT is measured
+    /// from the last traded price and an SL from its trigger. An SL that
+    /// strictly reduces a position is not guarded: the exchange's own gap
+    /// between trigger and limit still holds it, and a protective stop needs
+    /// that room to fill.
+    BadSide,
+    /// The percentage on either side of the last traded price, whatever the
+    /// order's side: the Python engine's rule, which its shadow compares.
+    EitherSide,
+}
+
+/// The worst limit price the guard allows on `side`, `pct` percent or
+/// [`PRICE_GUARD_FLOOR_INR`] from `reference`. `None` past the decimal range.
+#[must_use]
+pub fn worst_price(side: Side, reference: Decimal, pct: Decimal) -> Option<Decimal> {
+    let width = reference
+        .checked_mul(pct)?
+        .checked_div(Decimal::ONE_HUNDRED)?
+        .max(PRICE_GUARD_FLOOR_INR);
+    match side {
+        Side::Buy => reference.checked_add(width),
+        Side::Sell => reference.checked_sub(width),
+    }
+}
 
 /// The limit for an exchange the quantity table does not list.
 pub const FALLBACK_QTY_LIMIT: i64 = 50_000;
@@ -41,8 +76,10 @@ pub const ALLOWED_VALIDITIES: [&str; 5] = ["DAY", "EOS", "GTC", "GTD", "IOC"];
 /// L1's settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Limits {
-    /// The band around the LTP, in percent of the LTP.
+    /// The price guard's width, in percent of the reference price.
     pub price_deviation_pct: f64,
+    /// Which side of the reference the guard refuses.
+    pub price_guard: PriceGuard,
     /// Single-order quantity limits by exchange code. An empty map means the
     /// engine's defaults, as in the Python.
     pub qty_limits: BTreeMap<String, i64>,
@@ -54,6 +91,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             price_deviation_pct: DEFAULT_PRICE_DEVIATION_PCT,
+            price_guard: PriceGuard::BadSide,
             qty_limits: super::default_qty_limits(),
             check_market_hours: true,
         }
@@ -164,7 +202,56 @@ fn quantity_refusal(
     })
 }
 
-fn price_band(limit_pct: f64, price: &str, ltp: Decimal) -> Result<Option<Refusal>, InputError> {
+/// Whether the guard on the bad side lets `price` through. A percentage no
+/// decimal holds is compared as the band compares it, without the floor.
+fn within_bad_side(side: Side, limit_pct: f64, price: Decimal, reference: Decimal) -> bool {
+    let past = match side {
+        Side::Buy => price - reference,
+        Side::Sell => reference - price,
+    };
+    past <= PRICE_GUARD_FLOOR_INR
+        || ratio::compare_pct(past, reference, limit_pct) != Some(Ordering::Greater)
+}
+
+/// The price an order's limit is guarded from, and the side it may not pass;
+/// `None` for an order the guard does not read.
+fn guarded_from(
+    order: &OrderFields<'_>,
+    ltp: Option<Decimal>,
+    guard: PriceGuard,
+    risk_increasing: bool,
+) -> Option<(Decimal, Option<Side>)> {
+    let positive = |price: Option<Decimal>| price.filter(|price| *price > Decimal::ZERO);
+    if guard == PriceGuard::EitherSide {
+        return positive(ltp).map(|ltp| (ltp, None));
+    }
+    // Anything but SELL is read as a BUY, as the position layer reads it.
+    let side = if order.action.trim().eq_ignore_ascii_case("SELL") {
+        Side::Sell
+    } else {
+        Side::Buy
+    };
+    let reference = if order.price_type == "SL" {
+        if !risk_increasing {
+            return None;
+        }
+        let trigger = order
+            .trigger_price
+            .and_then(parse_float)
+            .and_then(ratio::decimal_of);
+        positive(trigger).or_else(|| positive(ltp))
+    } else {
+        positive(ltp)
+    };
+    reference.map(|reference| (reference, Some(side)))
+}
+
+fn price_band(
+    limit_pct: f64,
+    price: &str,
+    ltp: Decimal,
+    side: Option<Side>,
+) -> Result<Option<Refusal>, InputError> {
     let price = parse_float(price).ok_or(InputError::PriceNotNumber)?;
     // NaN and anything not above zero are not banded, as in the Python.
     if price.is_nan() || price <= 0.0 {
@@ -173,6 +260,9 @@ fn price_band(limit_pct: f64, price: &str, ltp: Decimal) -> Result<Option<Refusa
     let Some(price) = ratio::decimal_of(price) else {
         return Ok(Some(Refusal::PriceUnbounded { ltp, limit_pct }));
     };
+    if side.is_some_and(|side| within_bad_side(side, limit_pct, price, ltp)) {
+        return Ok(None);
+    }
     let distance = (price - ltp).abs();
     Ok(
         (ratio::compare_pct(distance, ltp, limit_pct) == Some(Ordering::Greater)).then(|| {
@@ -186,8 +276,8 @@ fn price_band(limit_pct: f64, price: &str, ltp: Decimal) -> Result<Option<Refusa
     )
 }
 
-/// L1's verdict on an order. `ltp` bands LIMIT and SL prices when it is
-/// above zero.
+/// L1's verdict on an order. `ltp` guards LIMIT prices when it is above
+/// zero ([`PriceGuard`] says how, and what an SL is measured from).
 ///
 /// # Errors
 ///
@@ -251,8 +341,9 @@ pub fn check(
     }
 
     if matches!(order.price_type, "LIMIT" | "SL")
-        && let Some(ltp) = ltp.filter(|ltp| *ltp > Decimal::ZERO)
-        && let Some(refusal) = price_band(limits.price_deviation_pct, order.price, ltp)?
+        && let Some((reference, side)) =
+            guarded_from(order, ltp, limits.price_guard, market.risk_increasing)
+        && let Some(refusal) = price_band(limits.price_deviation_pct, order.price, reference, side)?
     {
         return fail(refusal);
     }
