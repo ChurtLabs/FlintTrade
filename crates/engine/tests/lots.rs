@@ -103,7 +103,7 @@ fn an_order_from_automation_is_held_to_one_lot() {
             "order_lots_limit",
             TOO_MANY_AI,
         );
-        let inside = engine.handle(&in_process(post(path, Some(&bearer), &call_buy(130))));
+        let inside = engine.handle(&independent_run(post(path, Some(&bearer), &call_buy(130))));
         refused(&inside, "order_lots_limit", TOO_MANY_AI);
         let one = from_automation(&call_buy(65));
         assert!(passed(&one), "{path}: {:?}", one.body);
@@ -447,7 +447,7 @@ fn a_live_modify_that_changes_the_quantity_is_checked_like_a_new_order() {
         &to(390),
     );
     refused(&routed, "order_lots_limit", TOO_MANY);
-    let by_ai = engine.handle(&in_process(post(MODIFY, Some(&live), &to(195))));
+    let by_ai = engine.handle(&independent_run(post(MODIFY, Some(&live), &to(195))));
     refused(&by_ai, "order_lots_limit", TOO_MANY_AI);
 
     // A new price alone is no change of size, whatever the file says.

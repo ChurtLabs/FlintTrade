@@ -112,7 +112,8 @@ desk running in the tray when the window is closed, or ask to quit), the desk
 order gate's limits (the lots in one order, the MTM breaker at a ₹25,000
 day loss) shown read only under Risk and safety, below the engine's order
 limits, which are changed there with the PIN when the engine's Rust order
-routes are on, the desk's own files under
+routes are on, as is AI's permission to trade Live (one AI, one account, a last
+day, with Stop), the desk's own files under
 Data, and the graphics adapter under System.
 
 ## Counts

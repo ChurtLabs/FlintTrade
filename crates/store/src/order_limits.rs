@@ -13,12 +13,14 @@
 //! - `kill_switch`: the kill switch's last press while it is on: why, when,
 //!   and what it still has to close. Whether it is on is the emergency
 //!   journal's to say ([`crate::EmergencyJournal`]).
+//! - `ai_permission`: the one AI allowed to trade Live, on which account and
+//!   until when.
 //! - `guard_state`: each account's overtrading guard
 //!   ([`GuardRecord`]), so a restart does not end a wait or a day's count.
 //!
 //! Anything unreadable is an error, never a default: the caller then refuses
 //! new entries. Times come from the caller. Rust owns the schema from the
-//! start (`user_version` 1), and a commit waits for the disk.
+//! start (`user_version` 2), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -26,6 +28,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::ai_orders::AiSource;
+use flinttrade_core::orders::parse_date;
 use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::overtrading::GuardRecord;
@@ -39,7 +43,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "order_limits.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 1;
+pub const USER_VERSION: i64 = 2;
 
 /// How long a statement waits for another process's lock. An order or a tick
 /// waits with it, so it is short.
@@ -72,6 +76,14 @@ CREATE TABLE IF NOT EXISTS kill_switch (
     live       INTEGER NOT NULL CHECK (live IN (0, 1)),
     journalled INTEGER NOT NULL CHECK (journalled IN (0, 1))
 );
+CREATE TABLE IF NOT EXISTS ai_permission (
+    id       INTEGER PRIMARY KEY CHECK (id = 1),
+    ai       TEXT NOT NULL,
+    account  TEXT NOT NULL,
+    until    TEXT NOT NULL,
+    given_ms INTEGER NOT NULL,
+    presses  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS guard_state (
     account TEXT PRIMARY KEY,
     record  TEXT NOT NULL
@@ -91,7 +103,9 @@ pub enum OrderLimitsError {
     #[error("order_limits.sqlite holds an unreadable {0}")]
     Unreadable(&'static str),
     /// The file holds a newer schema than this store knows.
-    #[error("order_limits.sqlite has schema version {0}; this FlintTrade knows version 1")]
+    #[error(
+        "order_limits.sqlite has schema version {0}; this FlintTrade knows version {USER_VERSION}"
+    )]
     Newer(i64),
 }
 
@@ -121,6 +135,22 @@ pub struct KillPress {
     pub live: bool,
     /// The emergency journal has it.
     pub journalled: bool,
+}
+
+/// Which AI may trade Live, where and until when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiPermission {
+    /// The AI.
+    pub ai: AiSource,
+    /// The account, as `broker:account`.
+    pub account: String,
+    /// The last day it may open anything (IST).
+    pub until: Date,
+    /// When it was given, in milliseconds since the Unix epoch.
+    pub given_ms: i64,
+    /// The newest kill switch press in the emergency journal when it was
+    /// given; any other there now ends it.
+    pub presses: i64,
 }
 
 /// The order limits' database.
@@ -379,6 +409,72 @@ impl OrderLimitsDb {
             )?,
             None => self.connection.execute("DELETE FROM kill_switch", [])?,
         };
+        Ok(())
+    }
+
+    /// The AI permission given last, when it was not ended since.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or it does not read.
+    pub fn ai_permission(&self) -> Result<Option<AiPermission>> {
+        let saved: Option<(String, String, String, i64, i64)> = self
+            .connection
+            .query_row(
+                "SELECT ai, account, until, given_ms, presses FROM ai_permission",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        saved
+            .map(|(ai, account, until, given_ms, presses)| {
+                let unreadable = || OrderLimitsError::Unreadable("AI permission");
+                Ok(AiPermission {
+                    ai: AiSource::from_code(&ai).ok_or_else(unreadable)?,
+                    account,
+                    until: parse_date(&until).ok_or_else(unreadable)?,
+                    given_ms,
+                    presses,
+                })
+            })
+            .transpose()
+    }
+
+    /// Saves `permission` in place of any other.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; the earlier one stays.
+    pub fn save_ai_permission(&self, permission: &AiPermission) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO ai_permission (id, ai, account, until, given_ms, presses)
+             VALUES (1, ?, ?, ?, ?, ?)",
+            rusqlite::params![
+                permission.ai.code(),
+                permission.account,
+                permission.until.to_string(),
+                permission.given_ms,
+                permission.presses
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Ends the AI permission.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn end_ai_permission(&self) -> Result<()> {
+        self.connection.execute("DELETE FROM ai_permission", [])?;
         Ok(())
     }
 

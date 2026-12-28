@@ -79,6 +79,8 @@ pub struct World {
     /// Runs once while the writes' owner is asked for a reset, before it
     /// ends anything.
     pub at_reset: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs once while the decision model is asked.
+    pub while_asked: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
@@ -129,6 +131,9 @@ impl Clock for Shared {
 
 impl DecisionModel for Shared {
     fn admit(&self, proposal: &Proposal) -> Verdict {
+        if let Some(meanwhile) = self.with(|w| w.while_asked.take()) {
+            meanwhile();
+        }
         self.with(|w| {
             w.proposals.push(proposal.clone());
             w.decision.clone().unwrap_or(Verdict {
@@ -460,6 +465,12 @@ pub fn post(path: &str, bearer: Option<&str>, body: &Value) -> Request {
 
 pub fn in_process(mut request: Request) -> Request {
     request.in_process = Some(InProcess::PracticeAgent);
+    request
+}
+
+/// The same request from an independent run of the engine's own.
+pub fn independent_run(mut request: Request) -> Request {
+    request.in_process = Some(InProcess::ExecutionBinding);
     request
 }
 

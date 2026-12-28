@@ -385,6 +385,20 @@ impl EmergencyJournal {
         )?)
     }
 
+    /// The id of the newest latch `source` ever made, ended or not; 0 when it
+    /// made none. A different answer later means there was a press since.
+    ///
+    /// # Errors
+    ///
+    /// When it could not be read.
+    pub fn newest(&self, source: EmergencySource) -> Result<i64> {
+        Ok(self.connect()?.query_row(
+            "SELECT COALESCE(MAX(episode_id), 0) FROM emergency_episodes WHERE source = ?1",
+            [source.code()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Adds the accounts the latch's writes go to, before they are sent.
     ///
     /// # Errors

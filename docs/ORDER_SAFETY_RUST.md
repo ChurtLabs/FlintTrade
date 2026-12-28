@@ -128,6 +128,11 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   hands its emergency writes to the Python engine and is audited. The
   decision model is asked through Unsloth Studio (row 36); until one is
   connected, a new AI entry is refused.
+- **AI's Live permission.** `engine::ai_permission` keeps which AI may trade
+  Live, on which account and until when, given on the desk with the PIN and
+  ended by the kill switch; `engine::orders` checks it before and after the
+  other checks. The Python has nothing like it. No AI is connected to these
+  routes yet, and the rules under AI orders below are still to come.
 - **The mode change in Rust, behind its own switch.** With
   `FLINTTRADE_RUST_SIGN_IN` on (off by default), the host makes the session
   itself (`engine::signin`): Live needs a screen, the PIN and a confirmed

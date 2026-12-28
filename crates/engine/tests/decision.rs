@@ -128,7 +128,7 @@ fn place_ai(
     body: &Value,
 ) -> flinttrade_engine::Response {
     world.with(|w| w.monotonic += flinttrade_core::Decimal::ONE);
-    engine.handle(&in_process(post(PLACE, Some(bearer), body)))
+    engine.handle(&independent_run(post(PLACE, Some(bearer), body)))
 }
 
 #[test]
