@@ -378,6 +378,10 @@ class _BookLock:
         finally:
             self._inner.release()
 
+    def _is_owned(self) -> bool:
+        """Whether this thread holds the lock, as ``RLock._is_owned`` answers."""
+        return self._inner._is_owned()  # type: ignore[attr-defined]
+
 
 class SandboxEngine:
     """Virtual paper trading engine backed by SQLite ``state.sqlite``.
