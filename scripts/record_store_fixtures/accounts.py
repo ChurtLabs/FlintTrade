@@ -284,11 +284,17 @@ def ledger(path: Path) -> dict[str, list]:
 
 
 def copied(name: str, file: str = "credentials.db") -> Path:
+    """A recorded workspace, copied as it is into a new temporary folder.
+
+    The settings writer will not create settings that already belong to a
+    ledger, and recovery checks their exact bytes, so this is a plain copy.
+    Nothing has the new folder open yet.
+    """
     path = Path(tempfile.mkdtemp(prefix="accounts-fixture-")).resolve() / "workspace"
-    path.mkdir()
+    shutil.copytree(OUT / name, path)
     harden_directory(path)
-    shutil.copyfile(OUT / name / file, path / "credentials.db")
-    shutil.copyfile(OUT / name / "workspace.json", path / "workspace.json")
+    if file != "credentials.db":
+        (path / file).replace(path / "credentials.db")
     harden(path / "credentials.db")
     harden(path / "workspace.json")
     return path
