@@ -65,6 +65,15 @@ impl ScreenPick {
     }
 }
 
+/// Says `event` once this desk is no longer being changed: a notice records
+/// the mode, which it reads from here, and reading it any sooner stops the
+/// desk.
+fn say(event: Event, cx: &mut App) {
+    cx.defer(move |cx| {
+        notices::announce(&event, None, cx);
+    });
+}
+
 /// The desk's mode and what the engine said about Practice.
 pub struct PracticeDesk {
     mode: Option<Mode>,
@@ -169,14 +178,13 @@ impl PracticeDesk {
                 if !self.in_practice() {
                     self.mode = Some(Mode::Practice);
                     logbook::note("mode: Practice");
-                    notices::announce(
-                        &Event::new(
+                    say(
+                        Event::new(
                             Category::System,
                             Tone::Info,
                             w::ENTERED_PRACTICE,
                             w::ENTERED_PRACTICE_DETAIL,
                         ),
-                        None,
                         cx,
                     );
                     self.busy = None;
@@ -200,15 +208,14 @@ impl PracticeDesk {
         self.mode = None;
         self.book = None;
         logbook::note(&format!("mode: left Practice ({why:?}); {NO_MODE}"));
-        notices::announce(
-            &Event::new(
+        say(
+            Event::new(
                 Category::Safety,
                 Tone::Warning,
                 w::LEFT_PRACTICE,
                 why.words(),
             )
             .link(WidgetKind::Safety),
-            None,
             cx,
         );
         cx.notify();
@@ -322,5 +329,17 @@ mod tests {
         }
         assert_eq!(picked_in.len(), 1, "{picked_in:?}");
         assert!(picked_in[0].ends_with("top_bar.rs"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_notice_waits_until_the_mode_can_be_read() {
+        // `announce` reads the mode from `PracticeDesk`, so nothing here may
+        // call it while the desk is being changed.
+        let source = include_str!("practice.rs");
+        let call = concat!("notices::", "announce(");
+        assert_eq!(source.matches(call).count(), 1);
+        assert!(source.contains(&format!(
+            "cx.defer(move |cx| {{\n        {call}&event, None, cx);"
+        )));
     }
 }
