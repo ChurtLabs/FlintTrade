@@ -11,7 +11,7 @@ use flinttrade_screens::tracking::{
     calculator::{Calculator, KeyLook, PadKey},
     news::{News, Stories, Story},
     pomodoro::{FieldRow, Pomodoro, SettingsSection},
-    safety::{Card, Line, Safety, Word},
+    safety::{Card, KillButton, KillPress, Line, Safety, Word},
 };
 use nsh_core::{Size, prelude::px};
 use nsh_engine::{EngineConfig, HostChannel};
@@ -149,6 +149,13 @@ fn an_empty_board_says_where_figures_come_from() {
     app.wait_for("text:Not read yet").expect("the note");
 }
 
+fn kill_button(label: &str, press: KillPress) -> KillButton {
+    KillButton {
+        label: label.into(),
+        press,
+    }
+}
+
 fn safety(on: bool) -> Safety {
     Safety {
         practice: None,
@@ -157,9 +164,15 @@ fn safety(on: bool) -> Safety {
                 title: "Kill switch".into(),
                 alert: on,
                 lines: vec![
-                    Line::Switch {
-                        label: if on { "Turn off" } else { "Turn on" }.into(),
-                        on,
+                    Line::KillSwitch {
+                        buttons: if on {
+                            vec![kill_button("Turn off", KillPress::TurnOff)]
+                        } else {
+                            vec![
+                                kill_button("Stop new orders", KillPress::Stop),
+                                kill_button("Stop and close everything", KillPress::Close),
+                            ]
+                        },
                     },
                     Line::Note {
                         text: "Refuses every new order.".into(),
@@ -206,10 +219,14 @@ fn the_safety_widget_asks_the_host_to_turn_the_kill_switch() {
         app.wait_for(&format!("text:{shown}"))
             .unwrap_or_else(|e| panic!("{shown}: {e}"));
     }
-    app.press("label:Turn on").expect("press the switch");
+    app.press("label:Stop new orders").expect("press to stop");
+    app.press("label:Stop and close everything")
+        .expect("press to close");
     assert_eq!(
-        actions(&acts_after(&mut app, &acts, 1)),
-        vec![Action::KillSwitch { on: true }]
+        actions(&acts_after(&mut app, &acts, 2)),
+        [KillPress::Stop, KillPress::Close]
+            .map(|press| Action::KillSwitch { press })
+            .to_vec()
     );
     // The screen shows what the host says, not what was pressed.
     show(&host, Screen::Safety(safety(true)));

@@ -863,6 +863,39 @@ def test_restarted_l5_reset_authorises_persisted_affected_selectors(tmp_path) ->
     assert not restarted.is_active
 
 
+def test_an_l5_latch_made_and_ended_by_the_rust_engine_is_followed(tmp_path) -> None:
+    from flinttrade_engine.emergency_intents import EmergencyIntentJournal
+
+    path = tmp_path / "emergency_intents.sqlite"
+    switch = KillSwitch()
+    switch.bind_emergency_journal(EmergencyIntentJournal(path))
+    assert not switch.is_active
+
+    elsewhere = EmergencyIntentJournal(path)
+    elsewhere.activate_episode(source="l5", selector="*", session_key="manual", reason_hash="0" * 64)
+    assert switch.is_active
+    assert switch.validate().verdict.name == "FAIL"
+
+    episode = elsewhere.active_episode(source="l5", selector="*")
+    elsewhere.deactivate_episode(expected=episode)
+    assert not switch.is_active
+    with switch.broker_write_admission(False, "upstox:A1"):
+        pass
+
+
+def test_an_l5_press_made_here_ends_only_with_a_reset_here(tmp_path) -> None:
+    from flinttrade_engine.emergency_intents import EmergencyIntentJournal
+
+    path = tmp_path / "emergency_intents.sqlite"
+    switch = KillSwitch()
+    switch.bind_emergency_journal(EmergencyIntentJournal(path))
+    switch.activate("pressed here")
+    elsewhere = EmergencyIntentJournal(path)
+    episode = elsewhere.active_episode(source="l5", selector="*")
+    elsewhere.deactivate_episode(expected=episode)
+    assert switch.is_active
+
+
 def test_mtm_episode_restores_only_its_account_after_restart(tmp_path) -> None:
     from flinttrade_engine.emergency_intents import EmergencyIntentJournal
     from flinttrade_engine.safety import SafetySystem

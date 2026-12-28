@@ -26,7 +26,7 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
-use flinttrade_view::engine::route;
+use flinttrade_view::engine::{PracticePositions, route};
 use serde::Serialize;
 
 use crate::live::book::Contract;
@@ -67,6 +67,10 @@ pub struct Ticket {
     /// Why the user places it, in their own words, for the engine's decision
     /// model; empty when they wrote none. The desk never writes one itself.
     pub note: String,
+    /// It only closes what the Practice account holds, as last read. The
+    /// engine decides that for itself; the desk lets such an order through
+    /// while new ones are stopped.
+    pub closes: bool,
 }
 
 /// The body the engine reads.
@@ -104,7 +108,31 @@ impl Ticket {
             },
             price,
             note: String::new(),
+            closes: false,
         }
+    }
+
+    /// The ticket, marked as one that only closes when `held`, the open
+    /// Practice positions, has one on the other side at least as large as
+    /// this and the `unread` lots already sent that `held` may not show.
+    #[must_use]
+    pub fn against(mut self, held: Option<&PracticePositions>, unread: u32) -> Self {
+        let unread = u64::from(unread) * u64::from(self.lot_size);
+        let quantity = i64::try_from(self.quantity().saturating_add(unread)).unwrap_or(i64::MAX);
+        self.closes = held.is_some_and(|held| {
+            held.positions.iter().any(|open| {
+                let other_side = match self.side {
+                    Side::Buy => open.net_qty < 0,
+                    Side::Sell => open.net_qty > 0,
+                };
+                other_side
+                    && open.symbol == self.symbol
+                    && open.exchange == self.exchange
+                    && open.product == PRODUCT
+                    && open.net_qty.saturating_abs() >= quantity
+            })
+        });
+        self
     }
 
     /// Units: the lots times the lot.
@@ -455,5 +483,25 @@ mod tests {
         };
         assert!(text.starts_with("a b"));
         assert_eq!(text.chars().count(), 300);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_second_exit_counts_the_one_already_sent() {
+        let held: PracticePositions = serde_json::from_value(serde_json::json!({
+            "positions": [{
+                "symbol": "NIFTY29DEC26FUT", "exchange": "NFO", "product": PRODUCT,
+                "net_qty": 150, "avg_price": "100", "realised_pnl": "0",
+                "unrealised_pnl": "0", "updated_at": "",
+            }],
+        }))
+        .expect("positions");
+        let exit = Ticket::new(&future(), Side::Sell, 1, d("100"));
+        assert_eq!(exit.quantity(), 75);
+        assert!(exit.clone().against(Some(&held), 0).closes);
+        assert!(exit.clone().against(Some(&held), 1).closes);
+        assert!(
+            !exit.against(Some(&held), 2).closes,
+            "it would open a short"
+        );
     }
 }

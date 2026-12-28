@@ -373,19 +373,21 @@ pub fn edit_name(prefs: &settings::Prefs, typed: &str) -> NameEdit {
     }
 }
 
-/// The desk order gate's fixed limits, as the Risk section lists them.
+/// The desk order gate's own checks, as the Risk section lists them. Its
+/// breaker is off when the engine `watches` the day's loss.
 #[must_use]
-pub fn desk_limits() -> Vec<Row> {
-    vec![
-        Row {
-            label: w::LOTS_PER_ORDER,
-            value: SafetyView::lots_text(),
-        },
-        Row {
+pub fn desk_limits(watches: bool) -> Vec<Row> {
+    let mut rows = vec![Row {
+        label: w::LOTS_PER_ORDER,
+        value: SafetyView::lots_text(),
+    }];
+    if !watches {
+        rows.push(Row {
             label: w::BREAKER_LOSS,
             value: en_in::rupees(order_gate::MTM_LIMIT, 0),
-        },
-    ]
+        });
+    }
+    rows
 }
 
 /// The desk's own files for the layout file `layout`, as the Data section
@@ -581,7 +583,8 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn desk_limits_read_as_the_gate_enforces_them() {
-        let rows = desk_limits();
+        assert_eq!(desk_limits(true).len(), 1, "the engine watches the loss");
+        let rows = desk_limits(false);
         assert_eq!(rows[0].label, w::LOTS_PER_ORDER);
         assert_eq!(rows[0].value, "1 to 5");
         assert_eq!(rows[1].label, w::BREAKER_LOSS);

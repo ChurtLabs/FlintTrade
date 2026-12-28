@@ -277,7 +277,7 @@ mod tests {
         // through the gate.
         let safety = sources[1].1;
         assert!(!safety.contains("order_gate::submit("));
-        assert!(safety.contains("order_gate::kill_switch("));
+        assert!(safety.contains("order_gate::stop_orders("));
         // The basket hands its legs to the gate, one submit per leg of the
         // orders the basket worked out; the gate decides what is sent.
         let basket = sources[11].1;

@@ -14,7 +14,9 @@ use flinttrade_core::Decimal;
 use flinttrade_view::engine::Condition;
 use serde_json::Value;
 
-use super::client::{Client, LimitsChange, LinkError, Listed, Lookup, Part, Session, SignInError};
+use super::client::{
+    Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, Part, Session, SignInError,
+};
 use super::http::{Address, Limits};
 use super::{LinkState, now_ist, state_without_session};
 
@@ -600,6 +602,48 @@ fn the_order_limits_are_read_and_changed_with_the_pin() {
         sent,
         serde_json::json!({"pin": "4821", "limits": {"lots_per_order": "3"}})
     );
+}
+
+#[test]
+fn the_kill_switch_is_read_pressed_and_turned_off() {
+    let page = r#"{"status":"success","data":{"is_active":true,"readable":true,"closing":true,
+        "reason":"x","pressed_ms":1,"practice":{"positions":1,"orders":2},"reset_needs":"pin"}}"#;
+    let partial = r#"{"status":"partial","message":"Some are open.","data":{}}"#;
+    let wrong = r#"{"status":"error","code":"pin_wrong","message":"Not changed. Wrong PIN."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(405, "{}".to_owned()),
+        Reply::Sized(200, page.to_owned()),
+        Reply::Sized(207, partial.to_owned()),
+        Reply::Sized(401, wrong.to_owned()),
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    // An engine on the old order routes has no such read.
+    assert_eq!(client.kill_switch(&session), Ok(None));
+    let Ok(Some(Part::Read(page))) = client.kill_switch(&session) else {
+        panic!("kill switch");
+    };
+    assert!(page.is_active && page.closing);
+    assert_eq!(page.practice.map(|left| left.orders), Some(2));
+    assert_eq!(
+        client.press_kill_switch(&session, true),
+        Ok(KillAnswer::Done(Some("Some are open.".to_owned())))
+    );
+    let off = || client.turn_off_kill_switch(&session, b"4821");
+    assert_eq!(
+        off(),
+        Ok(KillAnswer::Refused(Some(
+            "Not changed. Wrong PIN.".to_owned()
+        )))
+    );
+    assert_eq!(off(), Err(LinkError::SessionEnded));
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 5, "nothing retried");
+    assert!(seen[2].starts_with("POST /api/v1/safety/kill-switch HTTP/1.1"));
+    assert!(seen[2].contains(r#""action":"close""#));
+    assert!(seen[3].starts_with("DELETE /api/v1/safety/kill-switch HTTP/1.1"));
+    assert!(seen[3].ends_with(r#"{"pin":"4821"}"#));
 }
 
 #[test]

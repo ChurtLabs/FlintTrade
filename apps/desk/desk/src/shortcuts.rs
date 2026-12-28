@@ -23,6 +23,8 @@ gpui_kit::actions!(
         LockDesk,
         /// Opens the Settings window, or brings it to the front.
         OpenSettings,
+        /// Presses the kill switch's first button: no new orders.
+        StopNewOrders,
         /// Asks whether to quit the desk.
         QuitDesk,
         /// Closes the Settings window.
@@ -107,6 +109,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-shift-u",
         what: desk::SHORTCUT_STUDIO,
         action: Some(|| Box::new(OpenStudio)),
+        context: None,
+    },
+    Shortcut {
+        keys: "secondary-shift-k",
+        what: desk::SHORTCUT_KILL_STOP,
+        action: Some(|| Box::new(StopNewOrders)),
         context: None,
     },
     Shortcut {

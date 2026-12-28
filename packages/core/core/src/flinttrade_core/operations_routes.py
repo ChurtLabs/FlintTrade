@@ -822,6 +822,8 @@ def kill_switch_activate() -> tuple[Any, int]:
 
     Request JSON:
         reason (str, optional): Human-readable reason for activation.
+        action (str, optional): ``close``. This engine always closes everything, so
+            the Rust engine's ``stop`` is refused rather than read as a close.
 
     L5 is process-global and always targets every registered execution account.
     Per-account ``broker`` / ``account_id`` narrowing is refused so a successful
@@ -858,6 +860,13 @@ def kill_switch_activate() -> tuple[Any, int]:
 
     raw_body = request.get_json(silent=True)
     body: dict[str, Any] = raw_body if isinstance(raw_body, dict) else {}
+    if body.get("action", "close") != "close":
+        return jsonify(
+            {
+                "status": "error",
+                "message": "This engine can't stop new orders without closing everything. Nothing was changed",
+            }
+        ), 400
     reason = str(body.get("reason") or "Manual kill switch via API").strip()
     reason = reason[:500] or "Manual kill switch via API"
     explicit_adapter = str(body.get("broker") or "").strip().lower()

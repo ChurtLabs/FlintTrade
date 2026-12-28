@@ -2,16 +2,16 @@
 //! day's loss limit and the limits the desk order gate enforces, as cards;
 //! in Practice, the Practice account's card above them.
 //!
-//! The host words every card. The kill switch's switch only posts
-//! [`Action::KillSwitch`](super::Action::KillSwitch): the host turns the
-//! desk's switch through its order gate, and the card shows what the gate
-//! then says.
+//! The host words every card. The kill switch's buttons only post
+//! [`Action::KillSwitch`](super::Action::KillSwitch): the host presses the
+//! switch through its order gate, and the card shows what the gate then
+//! says.
 
-use nsh_base::theme;
+use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Tone, ink, labelled_switch, numbers, post};
+use super::{Action, Tone, ink, numbers, post};
 use crate::parts;
 
 /// What the widget draws.
@@ -57,6 +57,27 @@ pub struct Word {
     pub tone: Tone,
 }
 
+/// What a button of the kill switch asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KillPress {
+    /// Stop new orders.
+    Stop,
+    /// Stop new orders and close everything.
+    Close,
+    /// Take new orders again.
+    TurnOff,
+}
+
+/// A button of the kill switch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillButton {
+    /// Its words.
+    pub label: String,
+    /// What it asks for.
+    pub press: KillPress,
+}
+
 /// One line of a card.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "line", rename_all = "snake_case")]
@@ -82,12 +103,10 @@ pub enum Line {
         #[serde(default)]
         small: bool,
     },
-    /// The kill switch, with what pressing it does.
-    Switch {
-        /// What pressing it does: Turn on, Turn off.
-        label: String,
-        /// It is on.
-        on: bool,
+    /// The kill switch's buttons.
+    KillSwitch {
+        /// Each button, in order.
+        buttons: Vec<KillButton>,
     },
     /// A bar filled to `share` (0 to 1).
     Bar {
@@ -209,18 +228,13 @@ fn line(key: &str, line: Line) -> AnyElement {
             .when(!small, |t| t.text_sm())
             .text_color(move || theme().muted_foreground)
             .into_element(),
-        Line::Switch { label, on } => {
-            let key = key.to_owned();
-            view()
-                .flex_row()
-                .items_center()
-                .child(labelled_switch(
-                    label,
-                    move || on,
-                    move |next| post(&key, Action::KillSwitch { on: next }),
-                ))
-                .into_element()
-        }
+        Line::KillSwitch { buttons } => view()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(buttons.into_iter().map(|b| kill_button(key, b)))
+            .into_element(),
         Line::Bar { share, tone } => view()
             .h(px(6.0))
             .w_full()
@@ -237,19 +251,56 @@ fn line(key: &str, line: Line) -> AnyElement {
     }
 }
 
+/// A button of the kill switch: the two that stop orders in the alarm's
+/// colour.
+fn kill_button(key: &str, kill: KillButton) -> AnyElement {
+    let key = key.to_owned();
+    let KillButton { label, press } = kill;
+    let alarm = press != KillPress::TurnOff;
+    button()
+        .accessibility_label(label.clone())
+        .rounded_full()
+        .px_3()
+        .py_1()
+        .border_1()
+        .border_color(move || {
+            if alarm {
+                ink(Tone::Bad)
+            } else {
+                theme().border
+            }
+        })
+        .hover(|s| s.bg(move || theme().accent))
+        .active(|s| s.bg(move || theme().accent))
+        .on_press(move || post(&key, Action::KillSwitch { press }))
+        .child(text(label).text_sm().text_color(move || {
+            if alarm {
+                ink(Tone::Bad)
+            } else {
+                theme().foreground
+            }
+        }))
+        .into_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn lines_name_themselves_in_words() {
-        let line = Line::Switch {
-            label: "Turn on".into(),
-            on: false,
+        let line = Line::KillSwitch {
+            buttons: vec![KillButton {
+                label: "Stop new orders".into(),
+                press: KillPress::Stop,
+            }],
         };
         assert_eq!(
             serde_json::to_value(&line).unwrap(),
-            serde_json::json!({ "line": "switch", "label": "Turn on", "on": false })
+            serde_json::json!({
+                "line": "kill_switch",
+                "buttons": [{ "label": "Stop new orders", "press": "stop" }],
+            })
         );
     }
 }

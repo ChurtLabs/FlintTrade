@@ -12,10 +12,10 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
     AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
     BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
-    JournalPage, Latency, LiveQualification, ModelFilePage, OperatorStatus, OrderLimitsPage, Ping,
-    PracticeFundsAnswer, PracticeOrders, PracticePositions, PriceInstruments, RateLimits, Refusal,
-    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog,
-    TickStatus, Trial, VaultAccounts, route,
+    JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, OperatorStatus,
+    OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
+    PriceInstruments, RateLimits, Refusal, RetrainingPage, RunnerList, ScanAlertList, SignedIn,
+    StoreSummary, StrategyList, StrategyLog, TickStatus, Trial, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -275,6 +275,17 @@ pub enum LimitsChange {
     Refused(Option<String>),
 }
 
+/// What the engine answered to a press of the kill switch, or to turning it
+/// off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KillAnswer {
+    /// Done, with the engine's words on what came of it.
+    Done(Option<String>),
+    /// Refused, with the engine's reason in words when it gave one; nothing
+    /// was changed.
+    Refused(Option<String>),
+}
+
 /// The client for one engine address.
 #[derive(Debug, Clone, Copy)]
 pub struct Client {
@@ -517,6 +528,86 @@ impl Client {
             return Ok(None);
         }
         part_of(&answer, "order limits").map(Some)
+    }
+
+    /// The kill switch. `None` when the engine keeps one of its own that a
+    /// Practice session has no part in: its order routes are the old ones,
+    /// which have no such read.
+    pub fn kill_switch(
+        &self,
+        session: &Session,
+    ) -> Result<Option<Part<KillSwitchPage>>, LinkError> {
+        let answer = self
+            .get(route::KILL_SWITCH, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if matches!(answer.status, 404 | 405) {
+            return Ok(None);
+        }
+        part_of(&answer, "kill switch").map(Some)
+    }
+
+    /// Presses the kill switch: stops new orders and, when `close`, closes
+    /// everything. Pressing it twice does no harm.
+    pub fn press_kill_switch(
+        &self,
+        session: &Session,
+        close: bool,
+    ) -> Result<KillAnswer, LinkError> {
+        let body: &[u8] = if close {
+            b"{\"action\":\"close\",\"reason\":\"Pressed on the desk\"}"
+        } else {
+            b"{\"action\":\"stop\",\"reason\":\"Pressed on the desk\"}"
+        };
+        self.kill_switch_change(session, Method::Post, body)
+    }
+
+    /// Turns the kill switch off, once the engine has checked the account's
+    /// `pin`. The PIN is not kept: the body is built in a buffer wiped when
+    /// dropped.
+    pub fn turn_off_kill_switch(
+        &self,
+        session: &Session,
+        pin: &[u8],
+    ) -> Result<KillAnswer, LinkError> {
+        // Room for the whole body, so that it never moves and leaves a copy.
+        let mut body = Zeroizing::new(Vec::with_capacity(6 * pin.len() + 16));
+        body.extend_from_slice(b"{\"pin\":");
+        http::json_string(&mut body, pin);
+        body.push(b'}');
+        self.kill_switch_change(session, Method::Delete, &body)
+    }
+
+    fn kill_switch_change(
+        &self,
+        session: &Session,
+        method: Method,
+        body: &[u8],
+    ) -> Result<KillAnswer, LinkError> {
+        let answer = http::send(
+            self.address,
+            &Request {
+                method,
+                path: route::KILL_SWITCH,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                practice_only: false,
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        let words = serde_json::from_slice::<Refusal>(&answer.body).ok();
+        match answer.status {
+            200 | 207 => Ok(KillAnswer::Done(words.and_then(|w| w.message))),
+            401 if words.as_ref().and_then(|w| w.code.as_deref()) != Some("pin_wrong") => {
+                Err(LinkError::SessionEnded)
+            }
+            400 | 401 | 403 | 404 | 405 | 409 | 429 | 503 => {
+                Ok(KillAnswer::Refused(words.and_then(|w| w.message)))
+            }
+            502 | 504 => Err(LinkError::NotRunning),
+            status => Err(unexpected("kill switch", status)),
+        }
     }
 
     /// Changes the limits named in `changes`, once the engine has checked

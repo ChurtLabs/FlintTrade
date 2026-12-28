@@ -94,7 +94,13 @@ def scoped_runs(desk, tmp_path, monkeypatch):
                         reduction = asyncio.run(owner.run.adapter.route_order(_order(action=Action.SELL)))
                     assert reduction.passed, reduction.response
                     assert owner.sandbox.get_positions() == []
-                sessions.close_positions(scope, expected_generation=sessions.status(scope)["generation"])
+                try:
+                    sessions.close_positions(scope, expected_generation=sessions.status(scope)["generation"])
+                except ValueError:
+                    # A stop on every account ends a flat run by itself, and it
+                    # can end between the check above and this request.
+                    if owner.run.thread.is_alive():
+                        raise
         _wait_for(lambda: all(not owner.run.thread.is_alive() for owner in sessions.owners.values()))
         assert all(sessions.status(scope)["books"]["positions"] == [] for scope in scopes)
         assert sessions.shutdown(timeout=5)

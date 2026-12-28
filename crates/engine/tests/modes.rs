@@ -214,12 +214,6 @@ fn the_kill_switch_post_latches_layer_5_first_and_delete_resets_it() {
         engine.handle(&post(KILL, None, &json!({}))).status,
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(
-        engine
-            .handle(&post(KILL, Some(&practice_token()), &json!({})))
-            .status,
-        StatusCode::FORBIDDEN
-    );
     let anonymous = token(&json!({"mode": "live"}));
     assert_eq!(
         engine
@@ -461,17 +455,20 @@ fn a_journal_that_cannot_be_read_refuses_live_writes_and_resets_but_no_press() {
         reset_with(&engine, &plain).status,
         StatusCode::SERVICE_UNAVAILABLE
     );
-    // Usable again, but it holds no record of the press: press again.
-    std::fs::remove_file(&path).expect("repair");
-    assert_eq!(reset_with(&engine, &plain).status, StatusCode::CONFLICT);
     assert_eq!(
         world.with(|w| w.reset_asks),
         0,
         "the writes' owner is asked only once the reset may go ahead"
     );
-    let again = engine.handle(&post(KILL, Some(&locked_live_token()), &plain));
-    assert_eq!(again.body["data"]["journal_recorded"], true);
+    // Usable again: the press is written there first, then ended.
+    std::fs::remove_file(&path).expect("repair");
     assert_eq!(reset_with(&engine, &plain).status, StatusCode::OK);
+    assert!(
+        EmergencyJournal::new(dir.path())
+            .all_active()
+            .expect("journal")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -518,6 +515,7 @@ fn a_host_hands_the_engine_exactly_the_routes_it_answers() {
         (Method::POST, SMART),
         (Method::POST, "/api/v1/orders/options-strategy"),
         (Method::POST, EXIT_ALL),
+        (Method::GET, KILL),
         (Method::POST, KILL),
         (Method::DELETE, KILL),
         (Method::POST, "/v1/auth/mode"),
@@ -534,7 +532,6 @@ fn a_host_hands_the_engine_exactly_the_routes_it_answers() {
         );
     }
     let left = [
-        (Method::GET, KILL),
         (Method::GET, "/api/v1/orders/brackets"),
         (Method::GET, "/api/v1/orders/smart-route"),
         (Method::POST, "/api/v1/orders/gtt-place"),

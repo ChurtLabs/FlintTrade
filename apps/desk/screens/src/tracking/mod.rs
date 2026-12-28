@@ -227,10 +227,10 @@ pub struct Act {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
-    /// Safety: the kill switch, asked to turn on or off.
+    /// Safety: one of the kill switch's buttons.
     KillSwitch {
-        /// On.
-        on: bool,
+        /// What it asks for.
+        press: safety::KillPress,
     },
     /// News: a topic tab, by its index in [`News::topics`].
     Topic {

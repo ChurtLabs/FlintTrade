@@ -277,7 +277,9 @@ changes how or whether an order is sent.
   lots in one order; the MTM breaker trips at a ₹25,000 day loss), and the
   engine's limits: the daily-loss pause and hard stop, MTM stop-loss and
   target, opening risk capital, and the most open positions, margin in use,
-  net delta and net vega. The kill switch is in the Safety widget.
+  net delta and net vega. With an engine on the Rust order routes it instead
+  shows the order limits to change with the PIN, and the kill switch, which
+  the PIN turns off here.
 - **Practice:** Practice capital, reset, export and import, and the price
   feed for Practice exits, set in the engine for now.
 - **Brokers:** read from the engine on this computer once signed in: the
@@ -698,8 +700,16 @@ live prices. Nothing reaches a broker.
   futures and options and 23:25 for MCX, unless changed), it closes open MIS positions at their live price, so the desk's
   MIS orders are not carried overnight. A position with no fresh price stays
   open and is tried again.
-- **Kill switch and breaker.** The Safety widget's kill switch works in
-  Practice. The MTM breaker watches the Practice account's realised and open
+- **Kill switch and breaker.** The kill switch is in the top bar, in the
+  Safety widget and on Ctrl+Shift+K (Cmd+Shift+K on a Mac), which only stops
+  new orders. An engine on the Rust order routes shares one switch with the
+  desk, for Practice and Live, with two buttons: **Stop new orders**, and
+  **Stop and close everything** (which the widget asks for twice, and which
+  closes the Practice account only). It is
+  turned off in Settings, Risk and safety, with the PIN, and that engine also
+  watches the day's loss in place of the breaker. On the older routes the
+  switch is this desk's own. Orders that only close a Practice position go through
+  while either is on. The MTM breaker watches the Practice account's realised and open
   P&L (the Practice MTM) each time the account is read and before every
   order, and trips at a ₹25,000 day loss. Before the account has been read
   there is no Practice MTM, so the breaker does not trip on nothing. Hotkeys

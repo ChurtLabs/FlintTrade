@@ -17,7 +17,7 @@ use flinttrade_screens::shell::{
 };
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action as Pressed, SCREEN_EVENT, Screen, Shown,
-    safety::{Card, Line, Safety},
+    safety::{Card, KillButton, KillPress, Line, Safety},
 };
 use nsh_base::dock::{DockAreaLayout, DockLayout, PanelKeys};
 use nsh_core::{Bounds, Points, Size, prelude::px};
@@ -453,15 +453,25 @@ fn practice_frames_the_window_and_the_host_adds_widgets() {
     assert_eq!(app.screen().count("id:practice-band"), Ok(0));
 }
 
+fn kill_button(on: bool) -> KillButton {
+    KillButton {
+        label: if on { "Turn off" } else { "Stop new orders" }.into(),
+        press: if on {
+            KillPress::TurnOff
+        } else {
+            KillPress::Stop
+        },
+    }
+}
+
 fn kill_switch(on: bool) -> Screen {
     Screen::Safety(Safety {
         practice: None,
         cards: vec![Card {
             title: "Kill switch".into(),
             alert: on,
-            lines: vec![Line::Switch {
-                label: if on { "Turn off" } else { "Turn on" }.into(),
-                on,
+            lines: vec![Line::KillSwitch {
+                buttons: vec![kill_button(on)],
             }],
             ..Card::default()
         }],
@@ -486,13 +496,16 @@ fn a_widget_sent_as_a_screen_is_drawn_by_the_shell_in_its_place() {
     app.wait_for("id:panel-w3").expect("the widget's place");
     app.wait_for("text:KILL SWITCH")
         .expect("the screen, drawn by NSH");
-    app.press("label:Turn on").expect("press the switch");
+    app.press("label:Stop new orders")
+        .expect("press the switch");
     let act: Act = serde_json::from_value(wait_for_post(&mut app, &posts, ACT_POST)).unwrap();
     assert_eq!(
         act,
         Act {
             key: "w3".into(),
-            action: Pressed::KillSwitch { on: true },
+            action: Pressed::KillSwitch {
+                press: KillPress::Stop
+            },
         }
     );
     // What the host says next replaces it in place; once the widget is

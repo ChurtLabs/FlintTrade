@@ -52,11 +52,13 @@ use gpui_kit::*;
 
 mod brokers;
 mod data;
+mod kill;
 mod risk;
 mod system;
 
 use brokers::BrokersRead;
 use data::DataRead;
+use kill::KillForm;
 use risk::RiskForm;
 use system::SystemForm;
 
@@ -95,6 +97,8 @@ mod press {
     pub const LIMIT: &str = "limit:";
     pub const LIMITS_PIN: &str = "limits-pin";
     pub const SAVE_LIMITS: &str = "save-limits";
+    pub const KILL_PIN: &str = "kill-pin";
+    pub const KILL_OFF: &str = "kill-off";
     pub const ENGINE_PASSWORD: &str = "engine-password";
     pub const ENGINE_CODE: &str = "engine-code";
     pub const ENGINE_SIGN_IN: &str = "engine-sign-in";
@@ -242,6 +246,8 @@ pub struct SettingsView {
     data: DataRead,
     /// What was typed over the order limits in Risk and safety.
     risk: RiskForm,
+    /// What was typed to turn the kill switch off.
+    kill: KillForm,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -255,6 +261,7 @@ impl SettingsView {
         let desk_lock = desk.read(cx).desk_lock.clone();
         let engine = desk.read(cx).engine.clone();
         let practice = desk.read(cx).practice.clone();
+        let account = desk.read(cx).account.clone();
         let subs = vec![
             cx.observe(&practice, |this, _, cx| {
                 this.sync_risk(cx);
@@ -267,6 +274,7 @@ impl SettingsView {
                 this.sync_risk(cx);
                 cx.notify();
             }),
+            cx.observe(&account, |_, _, cx| cx.notify()),
             cx.observe(&engine, |this, _, cx| {
                 this.follow_brokers(cx);
                 this.follow_data(cx);
@@ -289,6 +297,7 @@ impl SettingsView {
             brokers: BrokersRead::default(),
             data: DataRead::default(),
             risk: RiskForm::new(),
+            kill: KillForm::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -878,6 +887,7 @@ impl SettingsView {
                 press::BROKERS_REFRESH => self.refresh_brokers(cx),
                 press::DATA_REFRESH => self.refresh_data(cx),
                 press::SAVE_LIMITS => self.save_limits(cx),
+                press::KILL_OFF => self.turn_kill_off(cx),
                 press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
                 press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
                 press::ENGINE_REFRESH => {
@@ -909,6 +919,7 @@ impl ScreenPanel for SettingsView {
                 press::ENGINE_PASSWORD => self.secret_typed(Kind::Password, text, cx),
                 press::ENGINE_CODE => self.secret_typed(Kind::Code, text, cx),
                 press::LIMITS_PIN => self.limits_pin_typed(text, cx),
+                press::KILL_PIN => self.kill_pin_typed(text, cx),
                 id => {
                     if let Some(name) = id.strip_prefix(press::LIMIT) {
                         self.limit_typed(name, &text, cx);

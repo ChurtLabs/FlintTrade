@@ -30,18 +30,18 @@ use std::time::Duration;
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::Category;
-use flinttrade_view::engine::OrderLimitsPage;
+use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticePositions};
 use flinttrade_view::practice::{self, Blocked, ModeReading};
-use flinttrade_view::words::practice as w;
 use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
+use flinttrade_view::words::{desk, practice as w};
 use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 
 use crate::{
     app::Desk,
     engine::{
         EngineLink, Reader,
-        client::{LinkError, Part, PracticeSnapshot},
+        client::{KillAnswer, LinkError, Part, PracticeSnapshot},
         now_ist,
     },
     logbook,
@@ -86,8 +86,12 @@ pub struct PracticeDesk {
     limits: Option<OrderLimitsPage>,
     /// The engine keeps limits and can't read them now.
     limits_lost: bool,
+    /// The engine's kill switch, when it shares it with the desk.
+    kill: Option<KillSwitchPage>,
     engine: Entity<EngineLink>,
     busy: Option<Task<()>>,
+    /// A press of the kill switch on its way to the engine.
+    pressing: Option<Task<()>>,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -110,7 +114,9 @@ impl PracticeDesk {
                 this.book = None;
                 this.set_limits(None);
                 this.limits_lost = false;
+                this.kill = None;
                 this.busy = None;
+                this.lose_close(cx);
                 this.follow(cx);
                 cx.notify();
             }
@@ -121,8 +127,10 @@ impl PracticeDesk {
             book: None,
             limits: None,
             limits_lost: false,
+            kill: None,
             engine,
             busy: None,
+            pressing: None,
             _poll: poll,
             _subs: vec![on_engine],
         }
@@ -164,6 +172,154 @@ impl PracticeDesk {
     #[must_use]
     pub const fn limits(&self) -> Option<&OrderLimitsPage> {
         self.limits.as_ref()
+    }
+
+    /// The engine's kill switch, one for Practice, Live and this desk.
+    /// `None` while signed out, before it is read, and on an engine that
+    /// does not share it: the desk's switch is then its own.
+    #[must_use]
+    pub const fn kill_switch(&self) -> Option<&KillSwitchPage> {
+        self.kill.as_ref()
+    }
+
+    /// The open Practice positions, as last read.
+    #[must_use]
+    pub fn positions(&self) -> Option<&PracticePositions> {
+        self.book.as_ref()?.positions.read()
+    }
+
+    /// Takes the engine's kill switch and the desk's follows it.
+    fn take_kill_switch(
+        &mut self,
+        answer: Option<Part<KillSwitchPage>>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match answer {
+            Some(Part::Read(page)) => self.kill = Some(page),
+            // It can't say now: what was read before stands.
+            Some(Part::NotAllowed | Part::NotOpen) => {}
+            None => self.kill = None,
+        }
+        // A record the engine can't read does not say the switch is off.
+        let shared = self
+            .kill
+            .as_ref()
+            .filter(|page| page.readable || page.is_active)
+            .map(|page| page.is_active);
+        let watches = self.limits.is_some();
+        cx.defer(move |cx| order_gate::follow_kill_switch(shared, watches, cx));
+    }
+
+    /// A press that closes everything can't be given to the engine now, or
+    /// its answer was lost: it is not sent later, when the person may no
+    /// longer want it, and they are told.
+    fn lose_close(&self, cx: &mut Context<'_, Self>) {
+        let Some(app) = Desk::try_global(cx) else {
+            return;
+        };
+        if self.pressing.is_some() {
+            return;
+        }
+        let account = app.read(cx).account.clone();
+        let lapsed = account.update(cx, |a, cx| {
+            let lapsed = order_gate::close_lapsed(a);
+            if lapsed {
+                cx.notify();
+            }
+            lapsed
+        });
+        if lapsed {
+            logbook::note("safety: closing everything was not confirmed; not sent again");
+            order_gate::say_closed(desk::KILL_CLOSE_LOST.to_owned(), cx);
+        }
+    }
+
+    /// Tells the engine of a press of the kill switch it has not taken. One
+    /// that stops new orders goes with the next read when it can't be told
+    /// now; one that closes everything goes now or not at all.
+    pub fn send_kill_press(&mut self, cx: &mut Context<'_, Self>) {
+        if self.pressing.is_some() {
+            return;
+        }
+        let account = Desk::global(cx).read(cx).account.clone();
+        let Some(close) = account.read(cx).waiting() else {
+            return;
+        };
+        let Some(reader) = self
+            .engine
+            .read(cx)
+            .reader()
+            .filter(|_| self.kill.is_some())
+        else {
+            self.lose_close(cx);
+            return;
+        };
+        let Reader {
+            client,
+            session,
+            generation,
+        } = reader;
+        let job = cx
+            .background_executor()
+            .spawn(async move { client.press_kill_switch(&session, close) });
+        self.pressing = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pressing = None;
+                match result {
+                    Ok(KillAnswer::Done(words)) => {
+                        account.update(cx, |a, cx| {
+                            order_gate::kill_switch_answered(a, close);
+                            cx.notify();
+                        });
+                        if let Some(page) = &mut this.kill {
+                            page.is_active = true;
+                            page.closing |= close;
+                        }
+                        logbook::note("safety: the engine took the kill switch");
+                        if let Some(words) = words.filter(|_| close) {
+                            order_gate::say_closed(words, cx);
+                        }
+                        // A larger press made meanwhile goes now.
+                        this.send_kill_press(cx);
+                    }
+                    Ok(KillAnswer::Refused(why)) => {
+                        logbook::note(&format!(
+                            "safety: the engine refused the kill switch: {}",
+                            why.unwrap_or_default()
+                        ));
+                        this.lose_close(cx);
+                    }
+                    Err(error) => {
+                        logbook::note("safety: the engine did not answer the kill switch");
+                        this.lose_close(cx);
+                        let engine = this.engine.clone();
+                        engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));
+                        cx.notify();
+                        return;
+                    }
+                }
+                this.reread(cx);
+            });
+        }));
+    }
+
+    /// The engine turned its kill switch off for this desk.
+    pub fn kill_switch_is_off(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(page) = &mut self.kill {
+            *page = KillSwitchPage {
+                readable: page.readable,
+                ..KillSwitchPage::default()
+            };
+        }
+        self.reread(cx);
+    }
+
+    /// Reads again, dropping a read that began before a change.
+    fn reread(&mut self, cx: &mut Context<'_, Self>) {
+        self.busy = None;
+        self.refresh(cx);
+        cx.notify();
     }
 
     /// Whether the engine can't read the limits it keeps: it then places no
@@ -313,17 +469,22 @@ impl PracticeDesk {
             };
             // Limits that can't be read leave what was read before standing.
             let limits = client.order_limits(&session);
-            Ok::<_, LinkError>((reading, book, limits))
+            // So does the kill switch.
+            let kill = client.kill_switch(&session);
+            Ok::<_, LinkError>((reading, book, limits, kill))
         });
         self.busy = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
-                    Ok((reading, book, limits)) => {
+                    Ok((reading, book, limits, kill)) => {
                         this.reading = Some(reading);
                         if let Ok(limits) = limits {
                             this.take_limits(limits, cx);
+                        }
+                        if let Ok(kill) = kill {
+                            this.take_kill_switch(kill, cx);
                         }
                         if this.in_practice() {
                             this.book = book;

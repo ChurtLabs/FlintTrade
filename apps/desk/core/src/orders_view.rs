@@ -212,6 +212,7 @@ mod tests {
                 order_id: "SB-1".to_owned(),
                 warning: String::new(),
             },
+            at(day(15), 11, 4, 1),
         );
         a
     }

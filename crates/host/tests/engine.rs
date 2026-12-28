@@ -459,7 +459,9 @@ async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
         &json!({"reason": "test"}),
     )
     .await;
-    assert_eq!(status, 200, "{body}");
+    // The Practice positions have no price here, so they are closed later.
+    assert_eq!(status, 207, "{body}");
+    assert_ne!(body["data"]["practice"]["positions"], 0);
     assert_eq!(body["data"]["is_active"], true);
     assert_eq!(body["data"]["emergency_actions"]["complete"], true);
     assert_eq!(body["data"]["audit_recorded"], true);
@@ -509,6 +511,7 @@ async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
         .collect();
     assert_eq!(records[0]["event_type"], "KILL_SWITCH_ACTIVATED");
     assert_eq!(records[0]["reason"], "test");
+    assert_eq!(records[0]["action"], "close");
     assert_eq!(records[0]["actor_id"], "owner");
     assert_eq!(records[1]["event_type"], "KILL_SWITCH_RESET");
     let journal = EmergencyJournal::new(running.dir.path());

@@ -41,6 +41,7 @@ use flinttrade_core::{
 };
 use flinttrade_view::{
     en_in,
+    engine::PracticePositions,
     practice::Blocked,
     words::{self, desk, practice as practice_words, ticket as w, top_bar},
 };
@@ -488,6 +489,9 @@ pub struct Context<'a> {
     pub check: Result<(), Blocked>,
     /// The account's halt, if any.
     pub halt: Option<Halt>,
+    /// The open Practice positions, as last read: an order that only closes
+    /// one goes while new orders are stopped.
+    pub held: Option<&'a PracticePositions>,
     /// The live prices.
     pub live: &'a LivePrices,
     /// Now, IST.
@@ -723,7 +727,8 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             let send = w::send(side_word, practice);
             match order(form, cx.mode) {
                 Ok(o) => {
-                    let priced = order_gate::ticket_for(cx.live, o.intent, cx.now);
+                    let priced = order_gate::ticket_for(cx.live, o.intent, cx.now)
+                        .map(|ticket| ticket.against(cx.held, 0));
                     match order_gate::preview(&o, cx.mode, cx.check, priced, cx.halt) {
                         Ok(_) => (w::READY.to_owned(), true, send, true),
                         Err(why) => (ready_words(why).to_owned(), false, send, true),

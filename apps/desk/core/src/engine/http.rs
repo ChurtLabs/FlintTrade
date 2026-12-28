@@ -166,17 +166,19 @@ pub enum Method {
     Post,
     /// Saving the day's journal note and the order limits only.
     Put,
+    /// Turning the kill switch off only.
+    Delete,
 }
 
 /// One request.
 pub struct Request<'a> {
-    /// GET, POST or PUT.
+    /// GET, POST, PUT or DELETE.
     pub method: Method,
     /// The path and query, starting with `/`.
     pub path: &'a str,
     /// The session, sent as `Authorization: Bearer`.
     pub bearer: Option<&'a str>,
-    /// A body, for POST and PUT: JSON unless `content_type` says otherwise.
+    /// A body, for all but GET: JSON unless `content_type` says otherwise.
     pub json: Option<&'a [u8]>,
     /// The body's type when it is not JSON: only Studio's dataset upload,
     /// which is multipart.
@@ -311,6 +313,7 @@ pub(super) fn encode_accepting(
         Method::Get => "GET",
         Method::Post => "POST",
         Method::Put => "PUT",
+        Method::Delete => "DELETE",
     };
     let mut put = |text: &str| head.extend_from_slice(text.as_bytes());
     put(method);

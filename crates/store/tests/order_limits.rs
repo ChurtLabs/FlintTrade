@@ -5,7 +5,9 @@ use flinttrade_core::Decimal;
 use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::overtrading::{GuardRecord, SymbolRecord};
-use flinttrade_store::order_limits::{DB_NAME, OrderLimitsDb, OrderLimitsError, SavedLimits};
+use flinttrade_store::order_limits::{
+    DB_NAME, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits,
+};
 use time::macros::date;
 
 fn file() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -147,4 +149,26 @@ fn a_close_that_is_not_finished_is_remembered_until_it_is() {
     db.close_finished("a").expect("finished");
     assert!(db.unfinished_closes().expect("read").is_empty());
     assert!(db.day("a", day).expect("read").expect("day").killed);
+}
+
+#[test]
+fn a_press_of_the_kill_switch_is_kept_until_it_is_turned_off() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    assert_eq!(db.kill_press().expect("read"), None);
+    let mut press = KillPress {
+        reason: "Pressed on the desk".to_owned(),
+        pressed_ms: 1_800_000_000_000,
+        closing: false,
+        live: false,
+        journalled: false,
+    };
+    db.save_kill_press(Some(&press)).expect("stop");
+    press.closing = true;
+    db.save_kill_press(Some(&press)).expect("close");
+    drop(db);
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.kill_press().expect("read"), Some(press));
+    db.save_kill_press(None).expect("off");
+    assert_eq!(db.kill_press().expect("read"), None);
 }

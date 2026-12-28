@@ -178,6 +178,8 @@ pub struct Entry {
     pub price: Option<Decimal>,
     /// What became of it.
     pub outcome: Outcome,
+    /// When the engine's answer came, once it has.
+    pub answered: Option<IstDateTime>,
 }
 
 /// The most journal lines kept; older ones are dropped first.
@@ -326,6 +328,11 @@ impl Refusal {
 pub struct Account {
     journal: Vec<Entry>,
     halt: Option<Halt>,
+    /// A press of the kill switch the engine has not taken yet, and whether
+    /// it closes everything.
+    waiting: Option<bool>,
+    /// How often the kill switch was pressed here.
+    presses: u64,
     next_id: u64,
 }
 
@@ -343,6 +350,37 @@ impl Account {
         self.halt
     }
 
+    /// A press of the kill switch the engine has not taken yet: whether it
+    /// closes everything.
+    #[must_use]
+    pub const fn waiting(&self) -> Option<bool> {
+        self.waiting
+    }
+
+    /// How often the kill switch was pressed here, to tell a press made
+    /// while it was being turned off ([`switched_off`]).
+    #[must_use]
+    pub const fn presses(&self) -> u64 {
+        self.presses
+    }
+
+    /// The lots of `instrument` sent on `side` that an account read at
+    /// `read_at` may not show yet: no answer, or one that came since.
+    #[must_use]
+    pub fn unread_lots(&self, instrument: Instrument, side: Side, read_at: IstDateTime) -> u32 {
+        self.journal
+            .iter()
+            .filter(|e| e.instrument == instrument && e.side == side)
+            .filter(|e| match e.outcome {
+                Outcome::Sent => true,
+                Outcome::Filled { .. } | Outcome::Resting { .. } | Outcome::Unknown => {
+                    e.answered.is_some_and(|at| at >= read_at)
+                }
+                Outcome::Refused(_) | Outcome::EngineRefused(_) => false,
+            })
+            .fold(0, |lots, e| lots.saturating_add(e.lots))
+    }
+
     fn note(&mut self, entry: Entry) {
         if self.journal.len() == MAX_JOURNAL {
             self.journal.remove(0);
@@ -352,11 +390,12 @@ impl Account {
 
     /// Records what became of the order on journal line `id`: the engine's
     /// answer, or a refusal at the send. Only a line still waiting changes.
-    /// Returns whether one did.
-    pub fn answer(&mut self, id: u64, outcome: Outcome) -> bool {
+    /// Returns whether one did. `at` is when it came.
+    pub fn answer(&mut self, id: u64, outcome: Outcome, at: IstDateTime) -> bool {
         match self.journal.iter_mut().rev().find(|e| e.id == id) {
             Some(entry) if entry.outcome == Outcome::Sent => {
                 entry.outcome = outcome;
+                entry.answered = Some(at);
                 true
             }
             _ => false,
@@ -371,7 +410,68 @@ pub fn set_kill_switch(account: &mut Account, on: bool) -> bool {
     let next = on.then_some(Halt::KillSwitch);
     let changed = account.halt != next;
     account.halt = next;
+    account.waiting = None;
     changed
+}
+
+/// Presses the kill switch: this desk refuses new orders from now, and the
+/// engine is to be told. A press that closes everything is not taken back
+/// by a later one that only stops new orders.
+pub fn press_kill_switch(account: &mut Account, close: bool) {
+    account.halt = Some(Halt::KillSwitch);
+    account.waiting = Some(close || account.waiting == Some(true));
+    account.presses += 1;
+}
+
+/// A press that closes everything could not be given to the engine, or its
+/// answer was lost. Closing is only ever done at the moment it was asked
+/// for, so what waits from now is a press that stops new orders. Returns
+/// whether such a press was waiting.
+pub fn close_lapsed(account: &mut Account) -> bool {
+    let lapsed = account.waiting == Some(true);
+    if lapsed {
+        account.waiting = Some(false);
+    }
+    lapsed
+}
+
+/// The engine turned its switch off, asked when [`Account::presses`] read
+/// `presses`: the desk's goes off too, unless it was pressed since. That
+/// press may have reached the engine first, so it is told again. Returns
+/// whether the desk's went off.
+pub fn switched_off(account: &mut Account, presses: u64) -> bool {
+    if account.presses == presses {
+        return set_kill_switch(account, false);
+    }
+    account.halt = Some(Halt::KillSwitch);
+    account.waiting = account.waiting.or(Some(false));
+    false
+}
+
+/// The engine answered the press that `close`d everything or not: it need
+/// not be told again. A later, larger press still waits.
+pub fn kill_switch_answered(account: &mut Account, close: bool) {
+    if close || account.waiting == Some(false) {
+        account.waiting = None;
+    }
+}
+
+/// Takes the engine's word on the kill switch both share, and on the day's
+/// loss when it `watches` that. A press it has not taken yet stays on.
+/// Returns whether anything changed.
+pub fn follow_engine(account: &mut Account, active: Option<bool>, watches: bool) -> bool {
+    let before = account.halt;
+    match active {
+        Some(true) => account.halt = Some(Halt::KillSwitch),
+        Some(false) if account.halt == Some(Halt::KillSwitch) && account.waiting.is_none() => {
+            account.halt = None;
+        }
+        _ => {}
+    }
+    if watches && account.halt == Some(Halt::Breaker) {
+        account.halt = None;
+    }
+    account.halt != before
 }
 
 /// Trips the MTM breaker when `mtm`, the day's marked-to-market P&L, is a
@@ -428,6 +528,7 @@ pub fn order_gate(
         lots,
         price,
         outcome,
+        answered: None,
     });
     match decided {
         Ok(ticket) => Decision::Send { id, ticket },
@@ -466,7 +567,10 @@ fn decide(
         return Err(Refusal::NoMode);
     }
     check.map_err(Refusal::Practice)?;
-    if let Some(halt) = halt {
+    // What only closes a position still goes.
+    if let Some(halt) = halt
+        && !priced.as_ref().is_ok_and(|ticket| ticket.closes)
+    {
         return Err(Refusal::Halted(halt));
     }
     let Intent::Trade { lots, .. } = order.intent;
@@ -784,12 +888,12 @@ mod tests {
                 .words()
                 .ends_with(" Decision model: note shows tilt or revenge.")
         );
-        assert!(account.answer(1, filled.clone()));
+        assert!(account.answer(1, filled.clone(), placed()));
         // An answer comes once; a line not waiting does not change.
-        assert!(!account.answer(1, Outcome::Unknown));
-        assert!(!account.answer(99, Outcome::Unknown));
-        assert!(account.answer(0, Outcome::of(Answer::Refused("No.".to_owned()))));
-        assert!(account.answer(2, Outcome::of(Answer::Unknown)));
+        assert!(!account.answer(1, Outcome::Unknown, placed()));
+        assert!(!account.answer(99, Outcome::Unknown, placed()));
+        assert!(account.answer(0, Outcome::of(Answer::Refused("No.".to_owned())), placed()));
+        assert!(account.answer(2, Outcome::of(Answer::Unknown), placed()));
         let outcomes: Vec<&Outcome> = account.journal().iter().map(|e| &e.outcome).collect();
         assert_eq!(
             outcomes,
@@ -809,7 +913,7 @@ mod tests {
             placed(),
             &mut account,
         );
-        assert!(!account.answer(3, filled));
+        assert!(!account.answer(3, filled, placed()));
     }
 
     #[test]
@@ -883,6 +987,111 @@ mod tests {
         }
         assert_eq!(account.journal().len(), MAX_JOURNAL);
         assert_eq!(account.journal()[0].id, 3);
+    }
+
+    #[test]
+    fn the_switch_follows_the_engine_except_while_a_press_waits() {
+        let mut account = Account::default();
+        assert!(follow_engine(&mut account, Some(true), true));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        assert!(follow_engine(&mut account, Some(false), true));
+        assert_eq!(account.halt(), None);
+
+        press_kill_switch(&mut account, true);
+        press_kill_switch(&mut account, false);
+        assert_eq!(account.waiting(), Some(true), "still to close everything");
+        assert!(!follow_engine(&mut account, Some(false), true));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        kill_switch_answered(&mut account, false);
+        assert_eq!(account.waiting(), Some(true));
+        kill_switch_answered(&mut account, true);
+        assert_eq!(account.waiting(), None);
+        // An engine without the read leaves the desk's own switch alone.
+        assert!(!follow_engine(&mut account, None, false));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+
+        // The engine's own loss steps take the place of the breaker.
+        let mut account = Account::default();
+        check_breaker(&mut account, d("-30000"), MTM_LIMIT);
+        assert!(follow_engine(&mut account, Some(false), true));
+        assert_eq!(account.halt(), None);
+    }
+
+    #[test]
+    fn a_close_that_could_not_be_sent_waits_as_a_stop() {
+        let mut account = Account::default();
+        press_kill_switch(&mut account, true);
+        assert!(close_lapsed(&mut account));
+        assert_eq!(account.waiting(), Some(false));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        assert!(!close_lapsed(&mut account), "said once");
+    }
+
+    #[test]
+    fn a_press_while_the_switch_is_turned_off_stays() {
+        let mut account = Account::default();
+        press_kill_switch(&mut account, false);
+        kill_switch_answered(&mut account, false);
+        let asked = account.presses();
+        press_kill_switch(&mut account, false);
+        kill_switch_answered(&mut account, false);
+        assert!(!switched_off(&mut account, asked));
+        assert_eq!(account.halt(), Some(Halt::KillSwitch));
+        assert_eq!(account.waiting(), Some(false), "told again");
+        let asked = account.presses();
+        assert!(switched_off(&mut account, asked));
+        assert_eq!((account.halt(), account.waiting()), (None, None));
+    }
+
+    #[test]
+    fn lots_sent_since_the_account_was_read_are_counted() {
+        let later = |seconds| {
+            IstDateTime::from_offset(placed().as_offset() + time::Duration::seconds(seconds))
+        };
+        let mut account = Account::default();
+        let order = trade(CALL, Side::Sell, 2);
+        let _ = order_gate(
+            &order,
+            Some(Mode::Practice),
+            confirmed(),
+            priced(&order),
+            placed(),
+            &mut account,
+        );
+        let unread = |a: &Account, at| a.unread_lots(CALL, Side::Sell, at);
+        assert_eq!(unread(&account, later(5)), 2, "no answer yet");
+        account.answer(0, Outcome::Unknown, later(3));
+        assert_eq!(unread(&account, later(1)), 2);
+        assert_eq!(unread(&account, later(5)), 0, "read since");
+        assert_eq!(account.unread_lots(CALL, Side::Buy, later(1)), 0);
+        assert_eq!(account.unread_lots(PUT, Side::Sell, later(1)), 0);
+    }
+
+    #[test]
+    fn an_order_that_only_closes_still_goes_while_halted() {
+        let order = trade(CALL, Side::Sell, 1);
+        for halt in [Halt::KillSwitch, Halt::Breaker] {
+            for (closes, sent) in [(false, false), (true, true)] {
+                let mut account = Account {
+                    halt: Some(halt),
+                    ..Account::default()
+                };
+                let ticket = priced(&order).map(|ticket| Ticket { closes, ..ticket });
+                let decision = order_gate(
+                    &order,
+                    Some(Mode::Practice),
+                    confirmed(),
+                    ticket,
+                    placed(),
+                    &mut account,
+                );
+                assert_eq!(
+                    decision != Decision::Refused(Refusal::Halted(halt)),
+                    sent,
+                    "{halt:?} {closes}"
+                );
+            }
+        }
     }
 
     #[test]
