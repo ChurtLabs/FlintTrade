@@ -211,7 +211,8 @@ def test_python_workers_do_not_multiply_native_numerical_threads():
     assert len(PYTEST_NATIVE_THREAD_ENV) == 5
     assert set(PYTEST_NATIVE_THREAD_ENV.values()) == {"1"}
     for name in ("python-invariants", "python-shards", "python-tests"):
-        assert jobs[name]["env"] == PYTEST_NATIVE_THREAD_ENV
+        # A subset: a job may also set variables that are not thread counts.
+        assert PYTEST_NATIVE_THREAD_ENV.items() <= jobs[name]["env"].items()
     nightly = yaml.safe_load((_WORKFLOW_PATH.parent / "nightly-cross-platform.yml").read_text(encoding="utf-8"))
     assert all(nightly["env"].get(name) == value for name, value in PYTEST_NATIVE_THREAD_ENV.items())
 
