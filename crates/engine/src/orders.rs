@@ -291,6 +291,7 @@ pub fn practice_place(
         exit_only: order.exit_only,
         fill_price: None,
         unit_margin: None,
+        trader,
     };
     if let Err(refused) = state.practice.sync(now) {
         return refused;
@@ -370,7 +371,7 @@ pub fn practice_place(
         }
         let blocks = state.practice.book.margin_for(&request).unwrap_or_default();
         let used = state.practice.book.capital.used_margin + blocks;
-        if let Some(refused) = practice_limits(state, services, &order, used, now) {
+        if let Some(refused) = practice_limits(state, services, &order, trader, used, now) {
             return refused;
         }
         warnings.one_percent = practice_move_warning(state, &order, now);
@@ -380,6 +381,7 @@ pub fn practice_place(
         exit,
         admitted,
         unit_margin,
+        trader,
         services.market.as_ref(),
         services.feed.as_ref(),
         now,
@@ -399,6 +401,7 @@ fn practice_limits(
     state: &mut State,
     services: &Services,
     order: &OrderBody,
+    trader: Trader,
     used: Decimal,
     now: IstDateTime,
 ) -> Option<Response> {
@@ -408,7 +411,7 @@ fn practice_limits(
     if let Err(refused) = state.limits_ready(now) {
         return Some(refused);
     }
-    let loss = state.practice_loss(now);
+    let loss = state.practice_loss(now, trader);
     let book = &state.practice.book;
     let inputs = LiveInputs {
         ltp: state.practice.ticks.fresh(
@@ -439,33 +442,41 @@ fn practice_limits(
         calendar: Calendar::default(),
         expiry_calendar: None,
     };
+    let day = (loss.stored, loss.unsaved);
     // Practice takes an order at any hour, to rest for the next session.
     let config = SafetyConfig {
         check_market_hours: false,
-        ..state.safety.clone()
+        ..state.safety_for(trader)
     };
     let (refused, effect) = safety_refusal(
         &config,
         &state.kill.switch,
         &mut state.live_guards,
-        PRACTICE_ACCOUNT,
+        (PRACTICE_ACCOUNT, trader),
         order,
         &inputs,
-        &(loss.stored, loss.unsaved),
+        &day,
         false,
         now,
         Check::Layers,
     );
-    let kept = state
-        .remembered
-        .keep_day(PRACTICE_ACCOUNT, now.date(), effect);
+    let kept = state.keep_check(
+        (PRACTICE_ACCOUNT, trader),
+        now.date(),
+        effect,
+        &day.0,
+        inputs.daily_pnl,
+    );
     refused.or_else(|| (!kept).then(state_unavailable))
 }
 
 /// The warning about a 1% move for a Practice entry.
 fn practice_move_warning(state: &mut State, order: &OrderBody, now: IstDateTime) -> Option<String> {
     let opening = state.practice.book.day(now.date()).opening;
-    let (pause, _) = loss_steps(state.remembered.limits(), opening);
+    let ((Some(step), _) | (None, Some(step))) = loss_steps(state.remembered.limits(), opening)
+    else {
+        return None;
+    };
     let ticks = &state.practice.ticks;
     let held = state
         .practice
@@ -483,7 +494,7 @@ fn practice_move_warning(state: &mut State, order: &OrderBody, now: IstDateTime)
             delta: ticks.delta(&held.exchange, &held.symbol),
         })
         .collect();
-    one_percent_warning(held, order_leg(state, order), pause)
+    one_percent_warning(held, order_leg(state, order), step)
 }
 
 /// `order` as the position it would add, at the last price the feed gave, or
@@ -670,7 +681,7 @@ fn practice_modify_check(
     else {
         return Ok(None);
     };
-    match practice_limits(state, services, &order, used, now) {
+    match practice_limits(state, services, &order, trader, used, now) {
         Some(refused) => Err(refused),
         None => Ok(Some(order)),
     }
@@ -724,6 +735,7 @@ fn practice_resize_refusal(
         exit_only: order.exit_only,
         fill_price: None,
         unit_margin: None,
+        trader,
     };
     let sizing = sizing(
         state,
@@ -850,12 +862,13 @@ pub fn admit_live(
     if !exit {
         state.limits_ready(now)?;
     }
-    if let Some(refused) = live_layers(state, selector, order, &inputs, exit, now, check) {
+    let account = (selector, trader);
+    if let Some(refused) = live_layers(state, account, order, &inputs, exit, now, check) {
         return Err(refused);
     }
     if !exit && check == Check::Entry {
         let opening = inputs.starting_capital.unwrap_or_default();
-        let (pause, _) = loss_steps(state.remembered.limits(), opening);
+        let steps = loss_steps(state.remembered.limits(), opening);
         let ticks = &state.practice.ticks;
         let held = inputs
             .positions
@@ -867,7 +880,12 @@ pub fn admit_live(
                 delta: ticks.delta(&held.exchange, &held.symbol),
             })
             .collect();
-        warnings.one_percent = one_percent_warning(held, order_leg(state, order), pause);
+        warnings.one_percent = match steps {
+            (Some(step), _) | (None, Some(step)) => {
+                one_percent_warning(held, order_leg(state, order), step)
+            }
+            (None, None) => None,
+        };
     }
     Ok(warnings)
 }
@@ -877,7 +895,7 @@ pub fn admit_live(
 /// guard could not be saved is refused.
 fn live_layers(
     state: &mut State,
-    selector: &str,
+    (selector, trader): (&str, Trader),
     order: &OrderBody,
     inputs: &LiveInputs,
     exit: bool,
@@ -885,10 +903,7 @@ fn live_layers(
     check: Check,
 ) -> Option<Response> {
     let today = now.date();
-    let day = (
-        state.remembered.day(selector, today),
-        state.remembered.unsaved(selector, today),
-    );
+    let day = state.remembered.day_for((selector, trader), today);
     if !exit
         && check == Check::Entry
         && let Ok(guard) = state.live_guards.guard(selector)
@@ -907,10 +922,10 @@ fn live_layers(
         guard.follow_results(&closed_results(&inputs.carried, &inputs.fills, &held));
     }
     let (refused, effect) = safety_refusal(
-        &state.safety,
+        &state.safety_for(trader),
         &state.kill.switch,
         &mut state.live_guards,
-        selector,
+        (selector, trader),
         order,
         inputs,
         &day,
@@ -921,7 +936,7 @@ fn live_layers(
     if exit {
         return refused;
     }
-    let mut kept = state.remembered.keep_day(selector, today, effect);
+    let mut kept = state.keep_check((selector, trader), today, effect, &day.0, inputs.daily_pnl);
     if check == Check::Entry
         && let Some(guard) = state.live_guards.get(selector)
     {
@@ -1294,7 +1309,7 @@ fn live_modify(
         }
         if let Some(refused) = live_layers(
             state,
-            selector,
+            (selector, trader),
             &proposed,
             &inputs,
             exit,

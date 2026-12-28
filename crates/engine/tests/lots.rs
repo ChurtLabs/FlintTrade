@@ -599,16 +599,17 @@ fn a_smaller_quantity_is_taken_when_the_lot_is_not_known() {
 }
 
 #[test]
-fn a_share_order_keeps_its_cap_in_practice_too() {
+fn a_share_order_of_ais_keeps_its_cap_in_practice_too() {
     let (engine, world) = engine();
     world.with(|w| w.ltp = Some(d("2500")));
-    let answer = send(
-        &engine,
-        &world,
+    world.with(|w| w.monotonic += flinttrade_core::Decimal::ONE);
+    let answer = engine.handle(&request(
+        http::Method::POST,
         PLACE,
-        &practice_token(),
+        Some(&practice_token()),
+        &[("X-API-Key", "k")],
         &limit_buy(50_001),
-    );
+    ));
     refused(
         &answer,
         "quantity_admission",

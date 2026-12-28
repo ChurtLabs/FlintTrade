@@ -8,7 +8,10 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_view::engine::{KillSwitchPage, LossDay};
-use flinttrade_view::{en_in, words::desk};
+use flinttrade_view::{
+    en_in,
+    words::{desk, settings},
+};
 
 use crate::order_gate::{self, Account, Halt};
 
@@ -88,12 +91,15 @@ impl SafetyView {
     /// The lots one order may carry, in words: `1 to 5`.
     #[must_use]
     pub fn lots_text() -> String {
-        format!(
-            "{} {} {}",
-            order_gate::MIN_LOTS,
-            desk::TO,
-            en_in::quantity(i64::from(order_gate::max_lots()))
-        )
+        match order_gate::max_lots() {
+            order_gate::NO_LIMIT_LOTS => settings::LIMIT_OFF.to_owned(),
+            most => format!(
+                "{} {} {}",
+                order_gate::MIN_LOTS,
+                desk::TO,
+                en_in::quantity(i64::from(most))
+            ),
+        }
     }
 }
 

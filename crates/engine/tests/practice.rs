@@ -568,9 +568,16 @@ fn an_exit_whose_position_closed_meanwhile_is_not_placed_as_an_entry() {
             flinttrade_engine::live::OrderBody::read(limit_buy(1).as_object().expect("object"))
                 .expect("order");
         let (_, world) = engine_trading(&path);
-        let answer = state
-            .practice
-            .place(&order, true, false, None, &world, &world, now);
+        let answer = state.practice.place(
+            &order,
+            true,
+            false,
+            None,
+            flinttrade_core::orders::lots::Trader::User,
+            &world,
+            &world,
+            now,
+        );
         assert_eq!(answer.status, StatusCode::CONFLICT);
         assert_eq!(answer.code(), "practice_position_changed");
     });

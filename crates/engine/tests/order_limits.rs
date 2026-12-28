@@ -98,11 +98,11 @@ fn a_limit_changes_only_from_a_screen_with_the_pin() {
 
     assert_eq!(change(&engine, "0000", &more).code(), "pin_wrong");
     assert_eq!(engine.with_state(|state| state.lots.user), 5);
-    let zero = change(&engine, PIN, &json!({"lots_per_order": 0}));
+    let zero = change(&engine, PIN, &json!({"ai_lots_per_order": 0}));
     assert_eq!(zero.code(), "limit_out_of_range");
     assert_eq!(
         zero.message(),
-        "Not changed. Lots per order must be from 1 to 500."
+        "Not changed. Lots per AI order must be from 1 to 500."
     );
 
     let changed = change(&engine, PIN, &more);
@@ -470,4 +470,324 @@ fn a_resting_entry_that_grows_is_warned_about_a_one_percent_move() {
     let grown = engine.handle(&post(MODIFY, Some(&practice_token()), &grown));
     assert_eq!(grown.status, StatusCode::OK, "{:?}", grown.body);
     assert!(grown.body["one_percent_move"]["warning"].is_string());
+}
+
+/// `body` sent by automation: an API key with the session.
+fn place_as_ai(engine: &Engine, world: &Shared, body: &Value) -> Response {
+    world.with(|w| w.monotonic += Decimal::ONE);
+    engine.handle(&request(
+        Method::POST,
+        PLACE,
+        Some(&practice_token()),
+        &[("X-API-Key", "k")],
+        body,
+    ))
+}
+
+fn buy(symbol: &str, quantity: i64) -> Value {
+    let mut body = market("BUY", quantity);
+    body["symbol"] = json!(symbol);
+    body
+}
+
+/// Every one of FlintTrade's limits on the user's own orders, off.
+fn all_off() -> Value {
+    json!({
+        "lots_per_order": 0, "loss_pause_pct": 0, "loss_close_pct": 0, "loss_close_rupees": 0,
+        "open_positions": 0, "margin_pct": 0, "entry_wait_seconds": 0,
+        "entries_per_contract": 0, "losses_in_a_row": 0,
+        "price_guard_pct": 0, "price_guard_rupees": 0,
+    })
+}
+
+#[test]
+fn a_limit_switched_off_holds_ai_at_its_starting_value_only() {
+    let (engine, world) = engine();
+    let off = change(&engine, PIN, &all_off());
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.body);
+    for symbol in ["RELIANCE", "TCS", "INFY"] {
+        engine.on_tick("NSE", symbol, d("2500"), open_market());
+    }
+    // No wait between the user's own entries, however many.
+    for _ in 0..12 {
+        let bought = place(&engine, &world, &buy("RELIANCE", 1));
+        assert_eq!(bought.status, StatusCode::OK, "{:?}", bought.body);
+    }
+    let ai = place_as_ai(&engine, &world, &buy("RELIANCE", 1));
+    assert_eq!(ai.code(), "overtrading_cooldown", "{:?}", ai.body);
+
+    // ₹7 lakh of ₹10 lakh: past the 60% AI is held to.
+    let big = place(&engine, &world, &buy("TCS", 280));
+    assert_eq!(big.status, StatusCode::OK, "{:?}", big.body);
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "margin_at_limit", "{:?}", ai.body);
+}
+
+#[test]
+fn with_no_position_limit_an_eleventh_opens_for_the_user_and_not_for_ai() {
+    let (engine, world) = engine();
+    assert_eq!(
+        change(&engine, PIN, &json!({"open_positions": 0})).status,
+        StatusCode::OK
+    );
+    for number in 0..11 {
+        let bought = hold(&engine, &world, &format!("SHARE{number}"), 1, "100");
+        assert_eq!(bought.status, StatusCode::OK, "{:?}", bought.body);
+    }
+    engine.on_tick("NSE", "INFY", d("100"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "positions_at_limit", "{:?}", ai.body);
+}
+
+#[test]
+fn with_the_loss_steps_off_a_losing_day_stops_ai_and_closes_nothing() {
+    let (engine, world) = engine();
+    let off = json!({"loss_pause_pct": 0, "loss_close_pct": 0, "loss_close_rupees": 0});
+    assert_eq!(change(&engine, PIN, &off).status, StatusCode::OK);
+    let bought = hold(&engine, &world, "RELIANCE", 200, "2500");
+    assert_eq!(bought.status, StatusCode::OK, "{:?}", bought.body);
+    // About ₹1,00,000 down on ₹10 lakh.
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2000"), open_market());
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "daily_loss_hard_stop", "{:?}", ai.body);
+
+    // What stopped AI stops nothing of the user's, and closes nothing.
+    let _ = engine.on_tick("NSE", "RELIANCE", d("1990"), open_market());
+    assert_eq!(engine.practice_loss_check(), None);
+    assert_eq!(standing(&engine).0, [("RELIANCE".to_owned(), 200)]);
+    let own = hold(&engine, &world, "INFY", 1, "1500");
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+    let day = day(&engine);
+    assert_eq!(day["pauses_at_loss"], Value::Null);
+    assert_eq!(day["closes_at_loss"], Value::Null);
+    assert_eq!(
+        (&day["paused"], &day["closed"]),
+        (&json!(false), &json!(false))
+    );
+    let ai = place_as_ai(&engine, &world, &buy("TCS", 1));
+    assert_eq!(ai.code(), "daily_loss_pause_active", "{:?}", ai.body);
+}
+
+#[test]
+fn switching_a_loss_step_off_lifts_what_it_stopped_today() {
+    let (engine, world) = engine();
+    assert_eq!(
+        hold(&engine, &world, "RELIANCE", 200, "2500").status,
+        StatusCode::OK
+    );
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2340"), open_market());
+    let entry = hold(&engine, &world, "INFY", 1, "1500");
+    assert_eq!(entry.code(), "daily_loss_pause_active", "{:?}", entry.body);
+    assert_eq!(
+        change(&engine, PIN, &json!({"loss_pause_pct": 0})).status,
+        StatusCode::OK
+    );
+    let entry = hold(&engine, &world, "INFY", 1, "1500");
+    assert_eq!(entry.status, StatusCode::OK, "{:?}", entry.body);
+    // The close step is still on.
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2200"), open_market());
+    assert!(standing(&engine).0.is_empty());
+    let entry = hold(&engine, &world, "TCS", 1, "1500");
+    assert_eq!(
+        entry.code(),
+        "daily_loss_hard_stop_active",
+        "{:?}",
+        entry.body
+    );
+
+    // Closed once, it does not close what is bought after it is off.
+    let off = json!({"loss_close_pct": 0, "loss_close_rupees": 0});
+    assert_eq!(change(&engine, PIN, &off).status, StatusCode::OK);
+    let entry = hold(&engine, &world, "TCS", 1, "1500");
+    assert_eq!(entry.status, StatusCode::OK, "{:?}", entry.body);
+    let _ = engine.on_tick("NSE", "TCS", d("1400"), open_market());
+    assert_eq!(standing(&engine).0, [("TCS".to_owned(), 1)]);
+}
+
+#[test]
+fn a_losing_streak_pauses_only_ai_once_the_user_switched_it_off() {
+    let (engine, world) = engine();
+    let off = json!({"losses_in_a_row": 0, "entry_wait_seconds": 0});
+    assert_eq!(change(&engine, PIN, &off).status, StatusCode::OK);
+    for _ in 0..3 {
+        assert_eq!(
+            hold(&engine, &world, "RELIANCE", 1, "2500").status,
+            StatusCode::OK
+        );
+        engine.on_tick("NSE", "RELIANCE", d("2400"), open_market());
+        assert_eq!(
+            place(&engine, &world, &market("SELL", 1)).status,
+            StatusCode::OK
+        );
+    }
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "overtrading_paused", "{:?}", ai.body);
+    let own = place(&engine, &world, &buy("INFY", 1));
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+}
+
+#[test]
+fn the_price_guard_and_the_share_cap_are_the_users_to_lift() {
+    let (engine, world) = engine();
+    let live = |body: &Value, ai: bool| {
+        world.with(|w| w.monotonic += Decimal::ONE);
+        let headers: &[(&'static str, &str)] = if ai { &[("X-API-Key", "k")] } else { &[] };
+        engine.handle(&request(
+            Method::POST,
+            PLACE,
+            Some(&live_token()),
+            headers,
+            body,
+        ))
+    };
+    let ltp = d("2500");
+    let mut far = limit_buy(1);
+    far["price"] = json!((ltp * d("1.08")).round().to_string());
+    far["symbol"] = json!("TCS");
+    assert_eq!(live(&far, false).code(), "price_outside_band");
+    let wider = json!({"price_guard_pct": 10});
+    assert_eq!(change(&engine, PIN, &wider).status, StatusCode::OK);
+    assert_eq!(live(&far, false).code(), "live_path_locked");
+    assert_eq!(change(&engine, PIN, &all_off()).status, StatusCode::OK);
+    far["price"] = json!((ltp * d("1.15")).round().to_string());
+    assert_eq!(live(&far, false).code(), "live_path_locked");
+    assert_eq!(live(&far, true).code(), "price_outside_band");
+    // Shares are not counted in lots: no size limit on the user's own.
+    let many = live(&limit_buy(60_000), false);
+    assert_eq!(many.code(), "live_path_locked", "{:?}", many.body);
+    assert_eq!(live(&limit_buy(60_000), true).code(), "quantity_admission");
+}
+
+/// An account that lost about 6% on 200 RELIANCE, with INFY quoted.
+fn six_percent_down(limits: &Value) -> (Engine, Shared) {
+    let (engine, world) = engine();
+    let changed = change(&engine, PIN, limits);
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    let bought = hold(&engine, &world, "RELIANCE", 200, "2500");
+    assert_eq!(bought.status, StatusCode::OK, "{:?}", bought.body);
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2200"), open_market());
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    (engine, world)
+}
+
+#[test]
+fn ai_reaching_its_own_loss_step_stops_and_closes_nothing_of_the_users() {
+    for limits in [
+        json!({"loss_pause_pct": 0, "loss_close_pct": 0, "loss_close_rupees": 200_000}),
+        json!({"loss_pause_pct": 0, "loss_close_pct": 20, "loss_close_rupees": 0}),
+        json!({"loss_pause_pct": 20, "loss_close_pct": 0, "loss_close_rupees": 0}),
+    ] {
+        let (engine, world) = six_percent_down(&limits);
+        let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+        assert_eq!(ai.code(), "daily_loss_hard_stop", "{:?}", ai.body);
+        let _ = engine.on_tick("NSE", "RELIANCE", d("2201"), open_market());
+        assert_eq!(standing(&engine).0, [("RELIANCE".to_owned(), 200)]);
+        let own = hold(&engine, &world, "TCS", 1, "100");
+        assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+        let ai = place_as_ai(&engine, &world, &buy("TCS", 1));
+        assert_eq!(ai.code(), "daily_loss_pause_active", "{:?}", ai.body);
+    }
+}
+
+#[test]
+fn a_loss_step_switched_on_again_starts_afresh() {
+    // The close step, after it closed the account.
+    let (engine, world) = engine();
+    assert_eq!(
+        hold(&engine, &world, "RELIANCE", 200, "2500").status,
+        StatusCode::OK
+    );
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2200"), open_market());
+    assert!(standing(&engine).0.is_empty());
+    let off = json!({"loss_pause_pct": 0, "loss_close_pct": 0, "loss_close_rupees": 0});
+    assert_eq!(change(&engine, PIN, &off).status, StatusCode::OK);
+    assert_eq!(
+        hold(&engine, &world, "TCS", 10, "100").status,
+        StatusCode::OK
+    );
+    let far = json!({"loss_close_pct": 40});
+    assert_eq!(change(&engine, PIN, &far).status, StatusCode::OK);
+    let _ = engine.on_tick("NSE", "TCS", d("101"), open_market());
+    assert_eq!(standing(&engine).0, [("TCS".to_owned(), 10)]);
+    // What it had stopped still stops AI that day.
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "daily_loss_pause_active", "{:?}", ai.body);
+
+    // The pause step, after AI alone was paused.
+    let (engine, world) = six_percent_down(
+        &json!({"loss_pause_pct": 0, "loss_close_pct": 40, "loss_close_rupees": 0}),
+    );
+    assert_eq!(
+        place_as_ai(&engine, &world, &buy("INFY", 1)).status,
+        StatusCode::FORBIDDEN
+    );
+    let pause = json!({"loss_pause_pct": 20});
+    assert_eq!(change(&engine, PIN, &pause).status, StatusCode::OK);
+    let own = hold(&engine, &world, "TCS", 1, "100");
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+}
+
+#[test]
+fn an_ai_order_that_meets_the_users_own_close_step_still_records_it() {
+    let (engine, world) = engine();
+    assert_eq!(
+        hold(&engine, &world, "RELIANCE", 200, "2500").status,
+        StatusCode::OK
+    );
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2340"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "daily_loss_pause_active", "{:?}", ai.body);
+    assert_eq!(day(&engine)["paused"], json!(true));
+}
+
+#[test]
+fn a_pause_length_of_nothing_is_the_users_alone() {
+    let (engine, world) = engine();
+    let off = json!({"losses_pause_seconds": 0, "entry_wait_seconds": 0});
+    assert_eq!(change(&engine, PIN, &off).status, StatusCode::OK);
+    for _ in 0..3 {
+        assert_eq!(
+            hold(&engine, &world, "RELIANCE", 1, "2500").status,
+            StatusCode::OK
+        );
+        engine.on_tick("NSE", "RELIANCE", d("2400"), open_market());
+        assert_eq!(
+            place(&engine, &world, &market("SELL", 1)).status,
+            StatusCode::OK
+        );
+    }
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "overtrading_paused", "{:?}", ai.body);
+    let own = place(&engine, &world, &buy("INFY", 1));
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+}
+
+#[test]
+fn a_restart_keeps_ai_stopped_and_the_user_free() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("order_limits.sqlite");
+    let (engine, world) = engine_keeping(&path);
+    let off = json!({"loss_pause_pct": 0, "loss_close_pct": 0, "loss_close_rupees": 0});
+    assert_eq!(change(&engine, PIN, &off).status, StatusCode::OK);
+    let bought = hold(&engine, &world, "RELIANCE", 200, "2500");
+    assert_eq!(bought.status, StatusCode::OK, "{:?}", bought.body);
+    let _ = engine.on_tick("NSE", "RELIANCE", d("2200"), open_market());
+    engine.on_tick("NSE", "INFY", d("1500"), open_market());
+    let ai = place_as_ai(&engine, &world, &buy("INFY", 1));
+    assert_eq!(ai.code(), "daily_loss_hard_stop", "{:?}", ai.body);
+    drop(engine);
+
+    let db = flinttrade_store::order_limits::OrderLimitsDb::open(&path).expect("db");
+    let state = |account: &str| {
+        let day = db.day(account, open_market().date()).expect("read");
+        day.map(|day| (day.paused, day.killed))
+    };
+    assert_eq!(state("practice:default"), Some((false, false)));
+    assert_eq!(state("ai/practice:default"), Some((true, false)));
+    assert!(db.unfinished_closes().expect("read").is_empty());
 }

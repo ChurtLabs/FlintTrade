@@ -34,21 +34,24 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 Rules this check added to the Rust, each stricter than before. Those the
 engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 
-- **One order size limit, in lots.** On the engine's order routes an F&O
-  order that adds risk is held to 5 lots from the user and 1 lot from AI (an
-  API-key or in-process caller counts as AI, and so does the web terminal
-  while it has an API key set), and never above the exchange's
-  freeze quantity. It is refused with 400 `order_lots_limit`. This replaces
-  the unit caps of L1 for those contracts and the decision model's 100 units;
-  shares keep L1's 50,000. An exit the open position proves is not held to it.
+- **One order size limit, in lots.** On the engine's order routes an F&O order
+  that adds risk is held to 5 lots from the user, unless they change that or
+  switch it off, and 1 lot from AI (an API-key or in-process caller counts as
+  AI, and so does the web terminal while it has an API key set), and never
+  above the exchange's freeze quantity. It is refused with 400
+  `order_lots_limit`. This replaces the unit caps of L1 for those contracts and
+  the decision model's 100 units; AI's share orders keep L1's 50,000 and the
+  user's have no cap. An exit the open position proves is not held to it.
 - **The limits are saved settings behind the PIN.** The engine's order routes
   read them from `order_limits.sqlite` (`store::order_limits`,
   `core::safety::limits`), not from the environment, and refuse a new entry
   with 503 `order_limits_unavailable` while they cannot be read. They start at
   10 open positions, 60% margin with the order's own margin counted, a pause at
   3% of the day's loss and closing at 5% or ₹50,000, whichever is lower. The
-  Python's 5 positions, 15% hard stop and margin without the order still apply
-  on its own routes, as rows 49 and 58 say.
+  user can switch any of them off with 0, and AI is then held to its starting
+  value (`OrderLimits::for_trader`). The Python's 5 positions, 15% hard stop
+  and margin without the order still apply on its own routes, as rows 49 and 58
+  say.
 - **The second loss step closes the Practice account.** It cancels every
   resting order and closes every position at its live price, on each check
   until none is left, the next day too (`engine::order_limits`); a position it
@@ -222,10 +225,10 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 | 51 | L4 latches until a manual reset; a day's P&L that cannot be read refuses. | `daily::check`, `daily::reset` | `l4_latches_hold_until_a_manual_reset`, `l4_refuses_when_the_days_pnl_cannot_be_read` | matches |
 | 52 | L1: a tradeable exchange (no index segment) and the market open for it. | `core::safety::order::check`, `session::admit_session` | `order_vectors`, `l1_refuses_an_index_segment_and_a_closed_market` | matches |
 | 53 | L1: market and stop-market orders refused while entry is limit only. | `order::check` (`limit_orders_only`) | `order_vectors` | matches |
-| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS`. Differs: on the engine's routes only the NSE and BSE share caps apply; every other exchange is held to the limit in lots (`engine::live::quantity_refusal`) | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones` | deliberate difference (`order-lots-limit`) |
+| 54 | L1: a symbol and a positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000). | `order::check`, `safety::DEFAULT_QTY_LIMITS`. Differs: on the engine's routes only the NSE and BSE share caps apply, and only to AI; every other exchange is held to the limit in lots (`engine::live::quantity_refusal`) | `order_vectors`, `defaults_match_the_engine`, `l1_exchange_quantity_caps_are_the_documented_ones` | deliberate difference (`order-lots-limit`) |
 | 55 | L1: the same cap on a second leg. | `order::check` | `order_vectors`, `l1_holds_a_second_leg_to_the_same_cap` | matches |
 | 56 | L1: validity is `DAY`, `IOC`, `GTC`, `GTD` or `EOS`. | `order::ALLOWED_VALIDITIES` | `order_vectors`, `l1_takes_only_day_ioc_gtc_gtd_and_eos` | matches |
-| 57 | L1: a LIMIT or SL price within 5 % of the last price. | `order::check`, `PriceGuard::BadSide`: only a buy above or a sell below its reference is refused, by more than 5 % or ₹2, whichever is larger. A LIMIT is measured from the last price and an SL from its trigger; an SL that strictly reduces a position is not guarded. The shadow still compares the Python's rule (`PriceGuard::EitherSide`). | `order_vectors`, `l1_guards_a_limit_only_on_the_side_that_fills_badly`, `l1_lets_a_cheap_contract_price_2_rupees_past_the_last_price`, `l1_measures_a_stop_from_its_trigger_and_never_holds_back_a_protective_one` | deliberate difference (`price-guard-bad-side`; `safety-exact-ratio`: a price exactly at the edge passes) |
+| 57 | L1: a LIMIT or SL price within 5 % of the last price. | `order::check`, `PriceGuard::BadSide`: only a buy above or a sell below its reference is refused, by more than 5 % or ₹2, whichever is larger; on the engine's routes the user can widen that or switch it off for their own orders. A LIMIT is measured from the last price and an SL from its trigger; an SL that strictly reduces a position is not guarded. The shadow still compares the Python's rule (`PriceGuard::EitherSide`). | `order_vectors`, `l1_guards_a_limit_only_on_the_side_that_fills_badly`, `l1_lets_a_cheap_contract_price_2_rupees_past_the_last_price`, `l1_measures_a_stop_from_its_trigger_and_never_holds_back_a_protective_one` | deliberate difference (`price-guard-bad-side`; `safety-exact-ratio`: a price exactly at the edge passes) |
 | 58 | L2: at most five open positions and a 60 % margin-use guard; a strict reduction passes. | `core::safety::position::check`, `is_strict_reduction` | `position_vectors`, `l2_allows_five_open_positions_and_a_strict_reduction_past_them`, `l2_refuses_at_60_percent_margin_in_use` | matches |
 | 59 | L3: net delta within ±500 and net vega within ±10,000. | `core::safety::greeks::check` | `portfolio_vectors`, `l3_holds_net_delta_within_500_and_net_vega_within_10000` | matches |
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
@@ -278,7 +281,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 90 | On Live, MARKET and SL-M are refused for every instrument and actor; a LIMIT needs a positive price and last price, an SL a positive price and trigger, and neither may be worse than that reference by more than 5 % or ₹2; nothing is converted. | `brokers::live::check`, `LiveBand::l1_default` | `default_is_l1s_band`, `a_limit_is_guarded_only_on_the_side_that_fills_badly`, `a_stop_is_guarded_from_its_trigger_and_an_exits_stop_is_not`, `a_change_that_names_no_side_is_held_to_both`, `no_price_or_reference_is_refused` (`brokers/src/live.rs`), `live_limits_need_a_last_price_and_the_band`, `a_live_modify_goes_as_a_banded_limit` | deliberate difference (`live-limit-band`) |
+| 90 | On Live, MARKET and SL-M are refused for every instrument and actor; a LIMIT needs a positive price and last price, an SL a positive price and trigger, and neither may be worse than that reference by more than 5 % or ₹2; nothing is converted. | `brokers::live::check`, `LiveBand::l1_default`. Still fixed here: the broker's order path has to take the user's own price guard when it is wired. | `default_is_l1s_band`, `a_limit_is_guarded_only_on_the_side_that_fills_badly`, `a_stop_is_guarded_from_its_trigger_and_an_exits_stop_is_not`, `a_change_that_names_no_side_is_held_to_both`, `no_price_or_reference_is_refused` (`brokers/src/live.rs`), `live_limits_need_a_last_price_and_the_band`, `a_live_modify_goes_as_a_banded_limit` | deliberate difference (`live-limit-band`) |
 | 91 | The write router runs: broker lock, read-only session, gate, Practice refused, the Live LIMIT-with-band rule, order rules and budget, exit cap, algo tag, rate cap, then the write. | `WriteRouter::place`, `modify`, `cancel` | the router tests in `brokers/tests/router.rs` | matches |
 | 92 | The shadow is observe-only and runs the Rust check on the same inputs as the Python's. | `core::safety::shadow::run` | `shadow_requests_answer_as_the_composite_vectors`, the four tests in `core/src/safety/shadow.rs` | matches |
 | 93 | A context expires 10 seconds after it is minted and is signed with HMAC-SHA256. | `gate::DEFAULT_TTL_SECONDS`, `SafetyContext::verify` | `boundary_vectors`, `mint_vectors`, `contexts_the_engine_minted_verify_here` | matches |
