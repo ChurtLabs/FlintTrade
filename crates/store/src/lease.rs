@@ -11,8 +11,11 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::workspace::Workspace;
+
+const LOCK_RETRY: Duration = Duration::from_millis(20);
 
 /// The workspace could not be claimed.
 #[derive(Debug, thiserror::Error)]
@@ -123,6 +126,19 @@ pub(crate) fn lock(path: &Path) -> Result<File, LeaseError> {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(LeaseError::Busy(path.to_path_buf())),
         Err(TryLockError::Error(error)) => Err(io_error(error)),
+    }
+}
+
+/// [`lock`], waiting up to `wait` for whoever holds it.
+pub(crate) fn lock_within(path: &Path, wait: Duration) -> Result<File, LeaseError> {
+    let started = Instant::now();
+    loop {
+        match lock(path) {
+            Err(LeaseError::Busy(_)) if started.elapsed() < wait => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            other => return other,
+        }
     }
 }
 

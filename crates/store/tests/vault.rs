@@ -277,7 +277,7 @@ fn a_wrong_password_opens_a_current_vault_but_reads_nothing() {
 }
 
 #[test]
-fn an_enrolled_schema_three_vault_is_left_to_the_account_code() {
+fn an_enrolled_schema_three_vault_with_a_broken_ledger_is_left_alone() {
     let (dir, lease) = workspace(Some("v3.db"));
     let path = dir.path().join("credentials.db");
     {
@@ -294,7 +294,7 @@ fn an_enrolled_schema_three_vault_is_left_to_the_account_code() {
     let before = fs::read(&path).expect("read");
     assert!(matches!(
         Vault::open(&lease, PASSWORD),
-        Err(VaultError::LedgerUpgrade)
+        Err(VaultError::Ledger)
     ));
     assert_eq!(fs::read(&path).expect("read"), before);
 }

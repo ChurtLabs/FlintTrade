@@ -48,6 +48,26 @@ impl Value {
         }
     }
 
+    /// The value under `key` to change, if this is an object holding it.
+    pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match self {
+            Value::Object(entries) => entries
+                .iter_mut()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    /// Sets `key` in an object, keeping its place if it is there already.
+    pub(crate) fn set(&mut self, key: &str, value: Value) {
+        if let Some(held) = self.get_mut(key) {
+            *held = value;
+        } else if let Value::Object(entries) = self {
+            entries.push((key.to_owned(), value));
+        }
+    }
+
     /// The string inside, if this is a string.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
@@ -148,6 +168,14 @@ fn read(text: &str, any_float: bool) -> Result<Value, JsonError> {
 pub fn dumps(value: &Value, style: Style) -> String {
     let mut out = String::new();
     write_value(&mut out, value, style);
+    out
+}
+
+/// Write a value as `json.dumps(value, indent=2, sort_keys=True)` would.
+#[must_use]
+pub fn dumps_indented(value: &Value) -> String {
+    let mut out = String::new();
+    write_indented(&mut out, value, 0);
     out
 }
 
@@ -434,6 +462,44 @@ fn write_value(out: &mut String, value: &Value, style: Style) {
     }
 }
 
+fn write_indented(out: &mut String, value: &Value, level: usize) {
+    let line = |out: &mut String, level: usize| {
+        out.push('\n');
+        out.extend(std::iter::repeat_n("  ", level));
+    };
+    match value {
+        Value::Array(items) if !items.is_empty() => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                line(out, level + 1);
+                write_indented(out, item, level + 1);
+            }
+            line(out, level);
+            out.push(']');
+        }
+        Value::Object(entries) if !entries.is_empty() => {
+            let mut ordered: Vec<&(String, Value)> = entries.iter().collect();
+            ordered.sort_by(|left, right| left.0.cmp(&right.0));
+            out.push('{');
+            for (index, (key, item)) in ordered.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                line(out, level + 1);
+                write_string(out, key, true);
+                out.push_str(": ");
+                write_indented(out, item, level + 1);
+            }
+            line(out, level);
+            out.push('}');
+        }
+        _ => write_value(out, value, Style::DEFAULT),
+    }
+}
+
 fn write_string(out: &mut String, text: &str, ensure_ascii: bool) {
     out.push('"');
     for character in text.chars() {
@@ -567,6 +633,15 @@ mod tests {
                 Style::DEFAULT
             ),
             "123456789012345678901234567890"
+        );
+    }
+
+    #[test]
+    fn indented_text_is_laid_out_as_python_lays_it_out() {
+        let value = parse(r#"{"b":[1,{"z":[],"a":{}}],"a":"é"}"#).expect("reads");
+        assert_eq!(
+            dumps_indented(&value),
+            "{\n  \"a\": \"\\u00e9\",\n  \"b\": [\n    1,\n    {\n      \"a\": {},\n      \"z\": []\n    }\n  ]\n}"
         );
     }
 

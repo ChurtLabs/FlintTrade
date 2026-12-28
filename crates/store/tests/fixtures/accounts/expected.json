@@ -1,0 +1,736 @@
+{
+ "recovered": {
+  "connect-abandoned": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "fc2227e7-dc4c-4427-9079-461ba2b0126f",
+      "7ab1b705-3c4a-4077-97c4-19b4c24ee581",
+      "{\"actor_ref\":\"dbda7fef476b5918974a7de9344a6ce53d76dab5e128d3746211a1a8ca43db16\",\"broker_generation\":null,\"credential_generation\":null,\"event_id\":\"7ab1b705-3c4a-4077-97c4-19b4c24ee581\",\"evidence_digest\":\"c4d4b82ad1b5c973c76de57850c9327ce1fee23996ba8bf6c18526b529004ebe\",\"expected_broker_generation\":1,\"expected_credential_generation\":0,\"expected_workspace_generation\":2,\"kind\":\"connect\",\"operation_ref\":\"75e0cd4a05e35367fdaf740826a66decd0085b79706340d9bfa836190bdb0295\",\"schema\":1,\"selector_ref\":\"587430958b91843bc6f1ce6722c51c7afd5381b9c8e112a132ae8e3ee11024b1\",\"session_ref\":\"676b5fe3f8bc354d6692fc04b2287fef8b668d36c641442a0537fdf083d59633\",\"state\":\"rejected\",\"workspace_generation\":null}",
+      0,
+      "fc11c44915a13fd456ad9157ce73f359f46036d281d7553ebf6133e9950ae2b8"
+     ]
+    ],
+    "account_operations": [
+     [
+      "fc2227e7-dc4c-4427-9079-461ba2b0126f",
+      "{\"abandoned\":true,\"abandonment_committed\":false,\"abandonment_reason\":\"caller_cancelled\",\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\",\"ticks\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"9ad723bc-ce96-4574-b53d-3841e5466d09\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"fc2227e7-dc4c-4427-9079-461ba2b0126f\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":null,\"commit_workspace\":null,\"credential_version\":null,\"kind\":\"connect\",\"operation_id\":\"fc2227e7-dc4c-4427-9079-461ba2b0126f\",\"reason\":\"operation_abandoned\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"rejected\"},\"stage\":\"rejected\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+      "2a340006ec34b31ab634dc082031fbeade5b67883692bb45bdd71f14c4ffe6eb",
+      null,
+      null,
+      null,
+      null,
+      "e1a98e3a2845ffa808a4f23dfcee9651ced067d5bacb4702a27f519c3cefcf99"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"fc2227e7-dc4c-4427-9079-461ba2b0126f\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"operation_id\":\"2a73939a-9532-46b5-af49-c885e72bd47b\",\"vault_incarnation\":\"9ad723bc-ce96-4574-b53d-3841e5466d09\",\"workspace_instance\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"operation_count\":1,\"operations_digest\":\"8b308cd9b4a9d716d38f70dad2e0f6c5e09c73cd9e6e4f56457974a916d12f5c\",\"witness\":{\"after_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":1,\"instance_id\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"commit_workspace\":{\"generation\":2,\"instance_id\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"},\"epoch\":0,\"operation_id\":\"2a73939a-9532-46b5-af49-c885e72bd47b\",\"schema\":1,\"vault_incarnation\":\"9ad723bc-ce96-4574-b53d-3841e5466d09\",\"workspace_instance\":\"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"}}",
+      "7c9f362a461a10ed074898f0045b8b9b4c5109691de42d67ae38b1eab031162e"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": null,
+    "commit_workspace": null,
+    "credential_version": null,
+    "kind": "connect",
+    "operation_id": "fc2227e7-dc4c-4427-9079-461ba2b0126f",
+    "reason": "operation_abandoned",
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "rejected"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 1,\n      \"instance_id\": \"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"\n    },\n    \"epoch\": 0,\n    \"operation_id\": \"2a73939a-9532-46b5-af49-c885e72bd47b\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"9ad723bc-ce96-4574-b53d-3841e5466d09\",\n    \"workspace_instance\": \"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"\n  },\n  \"broker_authority_generation\": 1,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": []\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 2,\n  \"workspace_instance_id\": \"a8e5fdf2-0bdf-4d2b-80af-a75751d7673a\"\n}"
+  },
+  "connect-admitted": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [],
+    "account_operations": [
+     [
+      "6f9ed8c1-76d5-4c4e-9d72-6ed2b49b070a",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":null,\"before_digest\":null,\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\",\"ticks\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"fdab6ec9-a498-4444-a839-f8cbfae7d686\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"6f9ed8c1-76d5-4c4e-9d72-6ed2b49b070a\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":null,\"stage\":\"admitted\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+      "9b6e6af798ae29547728d6e9646a1889debab085f874fb457b0b79879b6dcef6",
+      "X2OjeELi32XmulnWM/veuw==",
+      "Z0FBQUFBQnJNVU9ZVDI3bGhMbTVhZEIxX0UwZkZldUNrcVI5c2RadkY2RDZwQkNkSFFwMFUxd3JubmREQjNGb09OaUVQODROVEVGRGJPb1hpWnFpNnJrZ3YtNi1PSEVuSjlxM2VYalZiRTQ1anVPZlctUXlSN0V1U245X0luV3hfNGFHZk1zVm5EYllmV3VqMlBUcndoRUt2Z195NVg0TlZtRnJtdGFCUGNFYUVyYVRPdkY0RXJtNW5KR1pvSF94cTBKbGpEQW50clFsYWY0clM4b2k3TE44bHhGX2l6ZDE3SWlaUzRWZUw4SlJUakFKTW5MWTF1cGpiYUJKMHkyUzZESDVVNFZBY1d4V05nZmk2VXNkbXpBZUV4bmpFT052N2x4Vm1wQTFhNGwwV2JmVXkyUnhOeXVlSjE5dW9tcG9RS0l1Y0FGLWx6aWdKS2kwa1h5YnlSLXdkQWVHSjlYM0Z0YWhZNmxuVWc3UHVIYzJRY3VzcnI3dlVGeXd1aExJZURuNjlPekY1TmpaNXNGYm1wS19iUlpZelZ1dldNbndCMzF5QndqM1BZNmZXWHFiLWJsZEt1RmJzYTk2dXhnek0xaHZnempfTzNMODB6Y3hsNzhiUzgtM1dmQWxOMDRWbUppMmlvSmJYVWt5WlNmeFlUNHlpd0drM2NHUkI4cmlqWkNXdkNxMlR6VmxnQy1IWmdsU1hoVmFiZ0pBZ1ZQWGN4ZkJiaS16UEJfdVdwWkN4Ni1LbDdOeVcxQUxraFhTM1k4LUJsTjFXXzRvYkRpaU1KOVpqNkMtc2hMYUtSS09GYjhkUTlHcTBFR3cyV2ZxWmFPNE9HSG53ZmNJY2tHNFE2S2Z1eldLUDFMOTdnR2p6WUtoVng2ZWxOQTl1eVUxUVE0Yzl1ZnFTOF9BeWZzSy1IdEJUbkJkRlBIbUlyVWxqakp4MldzRGJ6LWRjOXJmOUJtZUJOWGZmeDVrYjNEUG81TG9QVl9HNHdZdEJnWkUxYWI3amVDX2RMOHN3bklBZmRQZXhxX1dqdnF0WUlqQlhiNm1iVkV0MUF4VlRDbUhGR3pZazVHS2pQcngtQzBJbERGZXZnUUVNY3NIQ3VHdkZDWlV3SlJlS2IyQ3c2aVk5WHQ1OTJJaXVyc3dISHY2RUstLWt5T0VscGx1UlhKVGI5MTR6VXNIOVRqX2tlbENYcTR0OHEtWEFzbGptZDN4NGp3Z21DQk5vemFqbWpZMzRVY0o5azB2TFU0UTZHM21Ibi1DaVcwTzZSWjJwTXN1SVdMLWFJX2gxUG54YlBKSHVrcklZdk5Hb3JVYkp1X3dLY19oNVh3dE5TbEJ0SUlWTUdKajhyclU2TThDemNZWVhVUXYtYnA4OG1fSVJTUHhIVVFua3lOZ3Z0S3FtS1drbTRDSmNQMGNZNF94dzFuSllpc3dyX1E9",
+      null,
+      null,
+      "cd7e2e46bc9f11bb038497f3f7dc2228c304cd2f08d2adc59a5fc7a9a164799d"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"6f9ed8c1-76d5-4c4e-9d72-6ed2b49b070a\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"operation_id\":\"3b11b0fb-7c54-4a3a-8420-d8808842db82\",\"vault_incarnation\":\"fdab6ec9-a498-4444-a839-f8cbfae7d686\",\"workspace_instance\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"operation_count\":1,\"operations_digest\":\"4f5a529287ad973b7d4c51c03823d5dd47b6f2168bb5b634fecdcf8ee6c35d56\",\"witness\":{\"after_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":1,\"instance_id\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"commit_workspace\":{\"generation\":2,\"instance_id\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"},\"epoch\":0,\"operation_id\":\"3b11b0fb-7c54-4a3a-8420-d8808842db82\",\"schema\":1,\"vault_incarnation\":\"fdab6ec9-a498-4444-a839-f8cbfae7d686\",\"workspace_instance\":\"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"}}",
+      "7de1d208c8518a1d4963c3035c0fdb506bb53f89126c37356b774fb3f854b761"
+     ]
+    ]
+   },
+   "receipt": null,
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 1,\n      \"instance_id\": \"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"\n    },\n    \"epoch\": 0,\n    \"operation_id\": \"3b11b0fb-7c54-4a3a-8420-d8808842db82\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"fdab6ec9-a498-4444-a839-f8cbfae7d686\",\n    \"workspace_instance\": \"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"\n  },\n  \"broker_authority_generation\": 1,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": []\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 2,\n  \"workspace_instance_id\": \"e78eaad0-b5f8-449a-a2e0-990f72dffb9b\"\n}"
+  },
+  "connect-attempted": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [],
+    "account_operations": [
+     [
+      "2b17241a-804a-44d6-9af3-51712769e7a1",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\",\"ticks\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"636938c3-259e-443c-988b-81230517faa6\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"a6ca3902-b033-475e-af49-814f56a36167\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"636938c3-259e-443c-988b-81230517faa6\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"2b17241a-804a-44d6-9af3-51712769e7a1\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":null,\"stage\":\"plan_ready\",\"witness\":null,\"workspace_attempted\":true,\"workspace_conflicted\":true}",
+      "d42c517032256b04da5ca6c0b2e26732a691d319bb0e2cc37b52b2f9a9325ed3",
+      "FyhIJcXrsXYpTCcReo5+1g==",
+      "Z0FBQUFBQnJNVU9aVVl5LWNLeHFubWM2cDkyV1o4WXZlRmpEaFlvM2k5VmNVWGhhVE5kN1JuSkFtdlAtdnVFQUltRlpCZkNaYU1aUHkyV25RSThPanVQTGRidVdFTXZaYXN4eUFDUDM2OFNxbWN6dDNjREFZR0NmN1VNOV8xMFg3M2xaekotdVdmUkhxWnNRc2pvcEQ3U2N4N0ZVY3djWVRacmtjNVlKcGlwWXR6R3JiV3RIOWIxTVdlQTZOclh5WnJDRUQ2YS0tYlRaUGU5NVJvVDBVRUl5QkZKbER5cnlKN3lwUUEzbC1jaHlrM1h5dXIyT2twTVRaV2dYUV9WYzU1TG5nQVkwSE40d0NVWGZVbDVQYU1KZGVJandIY1d1V1RfOGtlU09HbW8ycC12TWFfd1QtczZoSmJ2VUNoR0F3cDJvUThHSHR6dDR6TmVodEdMV1FSaktLTFNqdms5WG15Wm9JU3JtTU1NazBKYXVHamxOYjJZMnpPNUphcGVMMUZQc093ZzJ3TjFvM2ZNQjMxZ1J1S0dhTzczZkVSWmN2RkNLXy1YVmJRd0RPWmpGQVBJbGxubjNlTlhhZUpJN3NjdlFhcWZKYjIxMXNpTUZxQ0ZwU1RyMTE3RnhONGlNZzVReXYzb2YtSG9BXzlyMGp4eXBJMmZVRU9EQUZrb3JDeVVwekg0UF8wSUV2ZENwQVZ1RG1xcHJTNktIb0h0ZkFFVGtkc2V3RHUxeEJDc3ZiMUNSRjA1bXp1WFJmVmFGTmxCMFJsbm1xQjJjYjEzUnl4b1NJWTNMRDhmOExKbTNaLVk1NEc2MFpKNkNrT2hwbGpuazczMmFBVTFlcDVfR0M4UHNodDhVODdJcktqeWN0Mk5UU01OR1dURU1KUklGSHJDZlhLQ0otX3VRYjI5SkJqaU9ySC1INUNJRURUVER2ZWlyTTAxMTJnMGFpWi1MWm9YcjdxdUdSSXdpai11SE9aeUdES091UGFuME1hdThZTlV0dy1ZMmpKU01lN0JrLTlta3oybkxRZjRCSGRwOUEwal9IYUVDOTZ5ZnZEaVQ0SE94dFRNMGhxZlYyYTVLQ2NoWWpaMkx2MTZjSUtPN2xXLThDYTU3bkdPY1MxZy1XRExRaHNVN3k5R3VBSzR6WmNHRldLeVhnN2JJWEZBcUJ0SnJjZFp2VW9pbkttUUhEUWNNVnEzTTRKU09MZ2NjQmpvU2FST3VBQkRwMElFVl9OeUZaNEV4cTlEMmZGdnp2T3FTSlVUdkVsMU15RGxQMVB6ZkRmZDlTeGx6VzVIb3NYSXlya3RxZ29WX085eVNLTXhrdzRkSzYxcmlIaUFtYzUzQ2tPTWNqckVqVk9YWUxvVjRkamZCZVJIRy15dnE1Vkg2OTdBXzJCTkxDZjlKaTEyWjVDU0NfOFhSdlRCbWJGSXM5UEE9",
+      "zJi5glcCFSq5BUqwLGdX6g==",
+      "Z0FBQUFBQnJNVU9aLXczUFJEbkFhNDJEZWZQVXBRaGJBcW11TWJ3LUVGX1MzVkNESWttQnpjV3lfX1FObzQ0R3ZqR2VEU3I4TTdablU1Q1Zrbm9mMGY2Rmt3VVp1c284U2lLeEVVaUFYMGtMWks2SjBiUldGbS1MeC1lNEZULWNmUkVWcjEyYUhZSVRHcFpmanFFSEx5cFB2N2NDZkRRSUU3SnIxVTVpVFBaYTFaZzIzQS0yTFNqZjJWeTlTXzl2MHJ0WEg4U1ZqbDFoQVlrb0xvOTV3NWFKX3NXWFdkenQ1Zz09",
+      "5240cdb88618ef70fe0e0faa04687fa364d739a0fffaa70f301565ba09255324"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"2b17241a-804a-44d6-9af3-51712769e7a1\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"636938c3-259e-443c-988b-81230517faa6\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"636938c3-259e-443c-988b-81230517faa6\"},\"operation_id\":\"05ade4e0-c5cb-432f-921b-588ef3cc5534\",\"vault_incarnation\":\"a6ca3902-b033-475e-af49-814f56a36167\",\"workspace_instance\":\"636938c3-259e-443c-988b-81230517faa6\"},\"operation_count\":1,\"operations_digest\":\"06f3108373921384d7a3359fcabcc45b201069b880318dbd71c46bc768199842\",\"witness\":{\"after_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":1,\"instance_id\":\"636938c3-259e-443c-988b-81230517faa6\"},\"commit_workspace\":{\"generation\":2,\"instance_id\":\"636938c3-259e-443c-988b-81230517faa6\"},\"epoch\":0,\"operation_id\":\"05ade4e0-c5cb-432f-921b-588ef3cc5534\",\"schema\":1,\"vault_incarnation\":\"a6ca3902-b033-475e-af49-814f56a36167\",\"workspace_instance\":\"636938c3-259e-443c-988b-81230517faa6\"}}",
+      "30958876fd7908bbd98ef196256ef22beac01f88f49f9492772001dc86a5406d"
+     ]
+    ]
+   },
+   "refused": "broker_account_workspace_unavailable",
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 1,\n      \"instance_id\": \"636938c3-259e-443c-988b-81230517faa6\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"636938c3-259e-443c-988b-81230517faa6\"\n    },\n    \"epoch\": 0,\n    \"operation_id\": \"05ade4e0-c5cb-432f-921b-588ef3cc5534\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"a6ca3902-b033-475e-af49-814f56a36167\",\n    \"workspace_instance\": \"636938c3-259e-443c-988b-81230517faa6\"\n  },\n  \"broker_authority_generation\": 1,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": []\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 2,\n  \"workspace_instance_id\": \"636938c3-259e-443c-988b-81230517faa6\"\n}"
+  },
+  "connect-planned": {
+   "credentials": {
+    "session": {
+     "id": 7
+    },
+    "token": "kept-é-₹"
+   },
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "faabff98-41aa-4580-ad8c-2f4dbbd935bb",
+      "4a0ba9b8-bae5-4269-8ba7-7979b355f6b5",
+      "{\"actor_ref\":\"401e6d73892c59a50f89ad4549fd866019a42f270588b6db988244df7ef83504\",\"broker_generation\":2,\"credential_generation\":1,\"event_id\":\"4a0ba9b8-bae5-4269-8ba7-7979b355f6b5\",\"evidence_digest\":\"1b94abec9c5e38de2b22df48e5db9faef6b027a4e234d336aa889976f6bf2e96\",\"expected_broker_generation\":1,\"expected_credential_generation\":0,\"expected_workspace_generation\":2,\"kind\":\"connect\",\"operation_ref\":\"b9663eda05d654945e89d104e7d8078af59d0689c8f4b7b50d96d8a41f0afc8d\",\"schema\":1,\"selector_ref\":\"e71a8b559d188df24d514a3f214d5373e9a5836a5c5f7e42a87dffaa72b4ee58\",\"session_ref\":\"e5765627d8fdc363d06757dfbd9a1434f013f44808e15e6fa2ee7465a5b3798d\",\"state\":\"committed\",\"workspace_generation\":3}",
+      0,
+      "d995f1dfe047e2841f2f0734d2a40a0f830a44e4f3f5ccda816d424980d633bf"
+     ]
+    ],
+    "account_operations": [
+     [
+      "faabff98-41aa-4580-ad8c-2f4dbbd935bb",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\",\"ticks\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"c9dc3518-3b83-4632-9464-b64504a86cfe\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"faabff98-41aa-4580-ad8c-2f4dbbd935bb\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"credential_version\":{\"generation\":1,\"vault_incarnation\":\"c9dc3518-3b83-4632-9464-b64504a86cfe\"},\"kind\":\"connect\",\"operation_id\":\"faabff98-41aa-4580-ad8c-2f4dbbd935bb\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"epoch\":1,\"operation_id\":\"faabff98-41aa-4580-ad8c-2f4dbbd935bb\",\"schema\":1,\"vault_incarnation\":\"c9dc3518-3b83-4632-9464-b64504a86cfe\",\"workspace_instance\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "9ce8fe78fd525f5a25ddd9b19306bbf79844131ad1ca4e53cf5117e35340e625",
+      null,
+      null,
+      null,
+      null,
+      "aba762f8ddf47e85b7dd776520756fbd980eafdef82c3a946e54fd9f61b07032"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"faabff98-41aa-4580-ad8c-2f4dbbd935bb\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"operation_id\":\"89c4d928-8e72-4b21-adb1-72ba45a22e93\",\"vault_incarnation\":\"c9dc3518-3b83-4632-9464-b64504a86cfe\",\"workspace_instance\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"operation_count\":1,\"operations_digest\":\"6d91f91fb89c4ff19b1427b36bb82ed4e0e39149c68d95c46d95e4a7a3d4b6bc\",\"witness\":{\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"},\"epoch\":1,\"operation_id\":\"faabff98-41aa-4580-ad8c-2f4dbbd935bb\",\"schema\":1,\"vault_incarnation\":\"c9dc3518-3b83-4632-9464-b64504a86cfe\",\"workspace_instance\":\"9caf14b5-2697-4161-90e1-6e6bc5483509\"}}",
+      "3548eff0a369ddfd7f46e6ab8811c0b45d4895a36312f427446a80f8b77857d9"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": {
+     "generation": 2,
+     "instance_id": "9caf14b5-2697-4161-90e1-6e6bc5483509"
+    },
+    "commit_workspace": {
+     "generation": 3,
+     "instance_id": "9caf14b5-2697-4161-90e1-6e6bc5483509"
+    },
+    "credential_version": {
+     "generation": 1,
+     "vault_incarnation": "c9dc3518-3b83-4632-9464-b64504a86cfe"
+    },
+    "kind": "connect",
+    "operation_id": "faabff98-41aa-4580-ad8c-2f4dbbd935bb",
+    "reason": null,
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "committed"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"9caf14b5-2697-4161-90e1-6e6bc5483509\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 3,\n      \"instance_id\": \"9caf14b5-2697-4161-90e1-6e6bc5483509\"\n    },\n    \"epoch\": 1,\n    \"operation_id\": \"faabff98-41aa-4580-ad8c-2f4dbbd935bb\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"c9dc3518-3b83-4632-9464-b64504a86cfe\",\n    \"workspace_instance\": \"9caf14b5-2697-4161-90e1-6e6bc5483509\"\n  },\n  \"broker_authority_generation\": 2,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"dhan:SAMPLE-1\",\n      \"ticks\": \"dhan:SAMPLE-1\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": [\n      \"dhan:SAMPLE-1\"\n    ]\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 3,\n  \"workspace_instance_id\": \"9caf14b5-2697-4161-90e1-6e6bc5483509\"\n}"
+  },
+  "connect-started": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "d05884f2-759d-45e7-b604-81e13e5e04c0",
+      "c6a430a3-2e93-4b93-bb09-1f58e418eec6",
+      "{\"actor_ref\":\"18bc81649f4af1fe158dd7f53462bd5d83d7f44c495b90ee01e9089bd86c36dc\",\"broker_generation\":null,\"credential_generation\":null,\"event_id\":\"c6a430a3-2e93-4b93-bb09-1f58e418eec6\",\"evidence_digest\":\"65c3a5d1c12fc9fd9774a117c687137053cf6de629c6bebf827886dba30efe7a\",\"expected_broker_generation\":1,\"expected_credential_generation\":0,\"expected_workspace_generation\":2,\"kind\":\"connect\",\"operation_ref\":\"b70abf4ffea9532f7b1dbac1ffd49cdf5589a3ba70ef57aba560dac01a45c29d\",\"schema\":1,\"selector_ref\":\"47add46051203bd877d1f55a520801615b8f34bccf3a9b7d7b961a158251e982\",\"session_ref\":\"e54422f9936091c3f777c090a7c7896a4bd9b91306e7060adeff3a949c1b0423\",\"state\":\"authentication_unknown\",\"workspace_generation\":null}",
+      0,
+      "99bce1dde924118cf651c7a6de44c9ecba95ce2b8683f5dfbeda7af25b040963"
+     ]
+    ],
+    "account_operations": [
+     [
+      "d05884f2-759d-45e7-b604-81e13e5e04c0",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":null,\"before_digest\":null,\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\",\"ticks\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"5fdeda0b-ca37-403f-894a-3e3feb499c01\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"d05884f2-759d-45e7-b604-81e13e5e04c0\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":null,\"commit_workspace\":null,\"credential_version\":null,\"kind\":\"connect\",\"operation_id\":\"d05884f2-759d-45e7-b604-81e13e5e04c0\",\"reason\":\"authentication_outcome_unknown\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"authentication_unknown\"},\"stage\":\"authentication_unknown\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+      "dc1fcdc64e828cb9b7dd870c0f54866ecac59599daa2874e65338b2f10cb9bc8",
+      null,
+      null,
+      null,
+      null,
+      "f90980f8ed397271103b37a6b0c2139d68c628e956fcfe369ac3d0387c2c0648"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"d05884f2-759d-45e7-b604-81e13e5e04c0\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"operation_id\":\"01ffe760-1876-44b1-a890-dbf7b2ec9290\",\"vault_incarnation\":\"5fdeda0b-ca37-403f-894a-3e3feb499c01\",\"workspace_instance\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"operation_count\":1,\"operations_digest\":\"1e509389ed04a53b0616de251081d2f42952c33d368bd2c8bb652fa2d2e6564f\",\"witness\":{\"after_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":1,\"instance_id\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"commit_workspace\":{\"generation\":2,\"instance_id\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"},\"epoch\":0,\"operation_id\":\"01ffe760-1876-44b1-a890-dbf7b2ec9290\",\"schema\":1,\"vault_incarnation\":\"5fdeda0b-ca37-403f-894a-3e3feb499c01\",\"workspace_instance\":\"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"}}",
+      "6ac8eba884ebd1f12f9215d4e72baea48bbb8b89e0369852e3de98c1827d6666"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": null,
+    "commit_workspace": null,
+    "credential_version": null,
+    "kind": "connect",
+    "operation_id": "d05884f2-759d-45e7-b604-81e13e5e04c0",
+    "reason": "authentication_outcome_unknown",
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "authentication_unknown"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 1,\n      \"instance_id\": \"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"\n    },\n    \"epoch\": 0,\n    \"operation_id\": \"01ffe760-1876-44b1-a890-dbf7b2ec9290\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"5fdeda0b-ca37-403f-894a-3e3feb499c01\",\n    \"workspace_instance\": \"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"\n  },\n  \"broker_authority_generation\": 1,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": []\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 2,\n  \"workspace_instance_id\": \"f44a77d3-3acd-4c5d-a8f0-6fc438c3708a\"\n}"
+  },
+  "connect-written": {
+   "credentials": {
+    "session": {
+     "id": 7
+    },
+    "token": "kept-é-₹"
+   },
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "a8fa1eb3-54f4-4fba-87cf-920fb9f77465",
+      "8038d7ec-d4db-4722-aa4f-a8fa9c2021bc",
+      "{\"actor_ref\":\"9b94c1192ab95f9b7cca8cee85e086f7361f86f547bf677a51f246180ab695a3\",\"broker_generation\":2,\"credential_generation\":1,\"event_id\":\"8038d7ec-d4db-4722-aa4f-a8fa9c2021bc\",\"evidence_digest\":\"ac59c7acd0f6745ec82d1d0c4291950f830aab5783e1a677294184ba1a044d45\",\"expected_broker_generation\":1,\"expected_credential_generation\":0,\"expected_workspace_generation\":2,\"kind\":\"connect\",\"operation_ref\":\"ea096bb60727a3dea00421823a2bfe00190060b9979244467002efd74f44ded6\",\"schema\":1,\"selector_ref\":\"899e8fe1a2aaa26e28d37b986fb94c77a2aaffbd8b702eedf5928deb800f9ecb\",\"session_ref\":\"f7633314f6dc7fa928f3f37accbf5568986e44cb5176bb98894de37b26bc5b0d\",\"state\":\"committed\",\"workspace_generation\":3}",
+      0,
+      "765f6cec9e59943a76a3dd51470ee50abe9ebea8bfe6e5ffd06fb1c47a677c9c"
+     ]
+    ],
+    "account_operations": [
+     [
+      "a8fa1eb3-54f4-4fba-87cf-920fb9f77465",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\",\"ticks\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"a8c59577-d27c-4e9f-a2f4-b1fbc9f92411\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"a8fa1eb3-54f4-4fba-87cf-920fb9f77465\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"credential_version\":{\"generation\":1,\"vault_incarnation\":\"a8c59577-d27c-4e9f-a2f4-b1fbc9f92411\"},\"kind\":\"connect\",\"operation_id\":\"a8fa1eb3-54f4-4fba-87cf-920fb9f77465\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"epoch\":1,\"operation_id\":\"a8fa1eb3-54f4-4fba-87cf-920fb9f77465\",\"schema\":1,\"vault_incarnation\":\"a8c59577-d27c-4e9f-a2f4-b1fbc9f92411\",\"workspace_instance\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "92c4491ac585d6826dec299d66d87b75b9b9953723d7db3575efa178dd8a06fd",
+      null,
+      null,
+      null,
+      null,
+      "5b5a97aa908e1bcd38ff5911f395cb2b182ce42b1549e4095abe6b99d8f00737"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"a8fa1eb3-54f4-4fba-87cf-920fb9f77465\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"operation_id\":\"5d7e3ce9-4e95-4df6-acdc-4838ade79418\",\"vault_incarnation\":\"a8c59577-d27c-4e9f-a2f4-b1fbc9f92411\",\"workspace_instance\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"operation_count\":1,\"operations_digest\":\"b0764ea8e62e976c69a8b65f80ab3fc297ad680a046e6a3d72568c865ca58115\",\"witness\":{\"after_digest\":\"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"},\"epoch\":1,\"operation_id\":\"a8fa1eb3-54f4-4fba-87cf-920fb9f77465\",\"schema\":1,\"vault_incarnation\":\"a8c59577-d27c-4e9f-a2f4-b1fbc9f92411\",\"workspace_instance\":\"01a0e0e0-9106-46ba-a331-82baed7af8e2\"}}",
+      "829009b4b367c9e7c7d9b19669489876b7d83d3985790f33e684345274adc47d"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": {
+     "generation": 2,
+     "instance_id": "01a0e0e0-9106-46ba-a331-82baed7af8e2"
+    },
+    "commit_workspace": {
+     "generation": 3,
+     "instance_id": "01a0e0e0-9106-46ba-a331-82baed7af8e2"
+    },
+    "credential_version": {
+     "generation": 1,
+     "vault_incarnation": "a8c59577-d27c-4e9f-a2f4-b1fbc9f92411"
+    },
+    "kind": "connect",
+    "operation_id": "a8fa1eb3-54f4-4fba-87cf-920fb9f77465",
+    "reason": null,
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "committed"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"5a38c3185b26380d33380ef63843ff759930bb3a0707d40bd0b60bae01837688\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"01a0e0e0-9106-46ba-a331-82baed7af8e2\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 3,\n      \"instance_id\": \"01a0e0e0-9106-46ba-a331-82baed7af8e2\"\n    },\n    \"epoch\": 1,\n    \"operation_id\": \"a8fa1eb3-54f4-4fba-87cf-920fb9f77465\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"a8c59577-d27c-4e9f-a2f4-b1fbc9f92411\",\n    \"workspace_instance\": \"01a0e0e0-9106-46ba-a331-82baed7af8e2\"\n  },\n  \"broker_authority_generation\": 2,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"dhan:SAMPLE-1\",\n      \"ticks\": \"dhan:SAMPLE-1\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": [\n      \"dhan:SAMPLE-1\"\n    ]\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 3,\n  \"workspace_instance_id\": \"01a0e0e0-9106-46ba-a331-82baed7af8e2\"\n}"
+  },
+  "enrolment-begun": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [],
+    "account_operations": [],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":null,\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"0d47dbfa-e42b-46ca-93bb-bf695411e796\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"0d47dbfa-e42b-46ca-93bb-bf695411e796\"},\"operation_id\":\"3f642fbe-7dab-461d-bdd8-4beacc04d83e\",\"vault_incarnation\":\"f4268f98-991b-450d-ae46-ef9862c31c52\",\"workspace_instance\":\"0d47dbfa-e42b-46ca-93bb-bf695411e796\"},\"operation_count\":0,\"operations_digest\":\"3d2821fa6882fb3d946652b68276c7bd66c1ebf293fb37bbabb358a8c78632b3\",\"witness\":{\"after_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":1,\"instance_id\":\"0d47dbfa-e42b-46ca-93bb-bf695411e796\"},\"commit_workspace\":{\"generation\":2,\"instance_id\":\"0d47dbfa-e42b-46ca-93bb-bf695411e796\"},\"epoch\":0,\"operation_id\":\"3f642fbe-7dab-461d-bdd8-4beacc04d83e\",\"schema\":1,\"vault_incarnation\":\"f4268f98-991b-450d-ae46-ef9862c31c52\",\"workspace_instance\":\"0d47dbfa-e42b-46ca-93bb-bf695411e796\"}}",
+      "71d444cbabeb9f88a30c7e822d21594b3a95e0fdab6ed479c1d0b06e1b0d6932"
+     ]
+    ]
+   },
+   "receipt": null,
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 1,\n      \"instance_id\": \"0d47dbfa-e42b-46ca-93bb-bf695411e796\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"0d47dbfa-e42b-46ca-93bb-bf695411e796\"\n    },\n    \"epoch\": 0,\n    \"operation_id\": \"3f642fbe-7dab-461d-bdd8-4beacc04d83e\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"f4268f98-991b-450d-ae46-ef9862c31c52\",\n    \"workspace_instance\": \"0d47dbfa-e42b-46ca-93bb-bf695411e796\"\n  },\n  \"broker_authority_generation\": 1,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": []\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 2,\n  \"workspace_instance_id\": \"0d47dbfa-e42b-46ca-93bb-bf695411e796\"\n}"
+  },
+  "enrolment-marked": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [],
+    "account_operations": [],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":null,\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"},\"operation_id\":\"06036c4f-ab3d-430e-8272-d1ca6f1a1906\",\"vault_incarnation\":\"bf9887e4-ed73-491f-85cc-5b96bf3a72f0\",\"workspace_instance\":\"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"},\"operation_count\":0,\"operations_digest\":\"c5ae261645f668d69222fe72209276c7335f9e760ef39be212f41b5c0981d5e0\",\"witness\":{\"after_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":1,\"instance_id\":\"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"},\"commit_workspace\":{\"generation\":2,\"instance_id\":\"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"},\"epoch\":0,\"operation_id\":\"06036c4f-ab3d-430e-8272-d1ca6f1a1906\",\"schema\":1,\"vault_incarnation\":\"bf9887e4-ed73-491f-85cc-5b96bf3a72f0\",\"workspace_instance\":\"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"}}",
+      "cdb14e7d448594ef518ac58c7d75ef78eab402ed051dbce25014a0df6b313df6"
+     ]
+    ]
+   },
+   "receipt": null,
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"before_digest\": \"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\n    \"commit_broker_workspace\": {\n      \"generation\": 1,\n      \"instance_id\": \"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"\n    },\n    \"epoch\": 0,\n    \"operation_id\": \"06036c4f-ab3d-430e-8272-d1ca6f1a1906\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"bf9887e4-ed73-491f-85cc-5b96bf3a72f0\",\n    \"workspace_instance\": \"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"\n  },\n  \"broker_authority_generation\": 1,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": []\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 2,\n  \"workspace_instance_id\": \"77745e2b-9e0c-4c4f-9e6d-47d00d03b885\"\n}"
+  },
+  "read-only-planned": {
+   "credentials": {
+    "session": {
+     "id": 7
+    },
+    "token": "kept-é-₹"
+   },
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "c560ee0b-8dba-40f7-a568-416ed191926d",
+      "e0ad2d49-4978-4569-a192-92635d4d5772",
+      "{\"actor_ref\":\"ab2803fd2d5a15df42b6039502e6aa473cee56e7d50f45e076d971afac2f1ebf\",\"broker_generation\":3,\"credential_generation\":2,\"event_id\":\"e0ad2d49-4978-4569-a192-92635d4d5772\",\"evidence_digest\":\"511a0b3afe6ed5637baa98b07107bc04e44ed751ce317a93e96d5bf59e7ba15c\",\"expected_broker_generation\":2,\"expected_credential_generation\":1,\"expected_workspace_generation\":3,\"kind\":\"reconnect\",\"operation_ref\":\"f74d0b6aab9bef0239e28d67940823b2d202ef77603fc33961be5ef2927fbe7b\",\"schema\":1,\"selector_ref\":\"e1efc00d8357b9d96b00e3a7f863a62abace5be8516c8a6af05d4aa48107650d\",\"session_ref\":\"387c3f2dcaa398f52ae0f5cbd3507eb25c07d9cdd02ca1bbae660c8305b44cf9\",\"state\":\"committed\",\"workspace_generation\":4}",
+      0,
+      "b73e5d69634e21ce0530e25dce19eeef24057a432ed6c0f3384bf469fb21c3af"
+     ]
+    ],
+    "account_operations": [
+     [
+      "c560ee0b-8dba-40f7-a568-416ed191926d",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"0a1b8011fb6d50b2a400d785ffc74db17949c0fc894a03340c42897542038e6c\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"d9da9179-2525-4b23-a944-8f820e63e322\"},\"expected_workspace\":{\"generation\":3,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"kind\":\"reconnect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"c560ee0b-8dba-40f7-a568-416ed191926d\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"d9da9179-2525-4b23-a944-8f820e63e322\"},\"kind\":\"reconnect\",\"operation_id\":\"c560ee0b-8dba-40f7-a568-416ed191926d\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"0a1b8011fb6d50b2a400d785ffc74db17949c0fc894a03340c42897542038e6c\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"epoch\":1,\"operation_id\":\"c560ee0b-8dba-40f7-a568-416ed191926d\",\"schema\":1,\"vault_incarnation\":\"d9da9179-2525-4b23-a944-8f820e63e322\",\"workspace_instance\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "e681988823379a36aa08a70c21c17f1751c6ca3b21ae681a6af7a4cc23c4986d",
+      null,
+      null,
+      null,
+      null,
+      "d751858b4eb450c00eaf825b7a48408a8fe7d2d77842c1dc38ee4f0f49f51d95"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"c560ee0b-8dba-40f7-a568-416ed191926d\",\"intent\":{\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"operation_id\":\"5bb0c26d-6caa-4cbb-a5d8-4c93a9d2def1\",\"vault_incarnation\":\"d9da9179-2525-4b23-a944-8f820e63e322\",\"workspace_instance\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"operation_count\":1,\"operations_digest\":\"cc69f88947edfdc28fd0ba4a148888864acb000c0a4eace0119d8fee6d79dbbd\",\"witness\":{\"after_digest\":\"0a1b8011fb6d50b2a400d785ffc74db17949c0fc894a03340c42897542038e6c\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"},\"epoch\":1,\"operation_id\":\"c560ee0b-8dba-40f7-a568-416ed191926d\",\"schema\":1,\"vault_incarnation\":\"d9da9179-2525-4b23-a944-8f820e63e322\",\"workspace_instance\":\"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"}}",
+      "4ad5e72f9ab78ece151f2bf898681bd1184c3ab877f06a2f15f41d354ce84cb6"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": {
+     "generation": 3,
+     "instance_id": "ac5113d3-6bab-4f38-ada7-a3efbb2305e4"
+    },
+    "commit_workspace": {
+     "generation": 4,
+     "instance_id": "ac5113d3-6bab-4f38-ada7-a3efbb2305e4"
+    },
+    "credential_version": {
+     "generation": 2,
+     "vault_incarnation": "d9da9179-2525-4b23-a944-8f820e63e322"
+    },
+    "kind": "reconnect",
+    "operation_id": "c560ee0b-8dba-40f7-a568-416ed191926d",
+    "reason": null,
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "committed"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"0a1b8011fb6d50b2a400d785ffc74db17949c0fc894a03340c42897542038e6c\",\n    \"before_digest\": \"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\n    \"commit_broker_workspace\": {\n      \"generation\": 3,\n      \"instance_id\": \"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 4,\n      \"instance_id\": \"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"\n    },\n    \"epoch\": 1,\n    \"operation_id\": \"c560ee0b-8dba-40f7-a568-416ed191926d\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"d9da9179-2525-4b23-a944-8f820e63e322\",\n    \"workspace_instance\": \"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"\n  },\n  \"broker_authority_generation\": 3,\n  \"brokers\": {\n    \"account_acls\": {\n      \"dhan\": {\n        \"SAMPLE-1\": [\n          \"sample-operator\"\n        ]\n      },\n      \"upstox\": {\n        \"SAMPLE-2\": [\n          \"sample-operator\"\n        ]\n      }\n    },\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"dhan:SAMPLE-1\",\n      \"ticks\": \"upstox:SAMPLE-2\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": [\n        \"upstox:SAMPLE-2\"\n      ]\n    },\n    \"registered\": [\n      \"dhan:SAMPLE-1\",\n      \"upstox:SAMPLE-2\"\n    ]\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 4,\n  \"workspace_instance_id\": \"ac5113d3-6bab-4f38-ada7-a3efbb2305e4\"\n}"
+  },
+  "remove-planned": {
+   "credentials": null,
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "730f6181-d519-4ab3-aa2d-6c58f123f64d",
+      "254c843f-34ff-4b18-9860-7cd520ea8156",
+      "{\"actor_ref\":\"932f224f98cc2d2e83f20a6f41865f6455807ef4d1691ad14feeed3ec71a9e19\",\"broker_generation\":3,\"credential_generation\":2,\"event_id\":\"254c843f-34ff-4b18-9860-7cd520ea8156\",\"evidence_digest\":\"6ac750e6dfd7f10cc03e87d3db3aa29d9a4650dd790512bbed1dfeeca0d77acc\",\"expected_broker_generation\":2,\"expected_credential_generation\":1,\"expected_workspace_generation\":3,\"kind\":\"remove\",\"operation_ref\":\"42d7cdc32864fe21f2e05fa7dd261312a1fc63f7ccf59cb8250ade1c15abd45b\",\"schema\":1,\"selector_ref\":\"102aa3a70c407331b5dec7df18ba4494a6c2d5d8fdbd4c771ec7834ee762121c\",\"session_ref\":\"d0b0381455f27b7659a06cc7bab39f27eb524be685fd0925629174202beec9e0\",\"state\":\"committed\",\"workspace_generation\":4}",
+      0,
+      "66893bbea83ac8185de7ef7c9d7e0261529fc88585eef7cc804ffa414bc50cad"
+     ]
+    ],
+    "account_operations": [
+     [
+      "730f6181-d519-4ab3-aa2d-6c58f123f64d",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"4c5526d10da0b6bd43d0fe05a5948cd956483d4c032cf00dad018e87f675dc5b\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2\"},\"expected_workspace\":{\"generation\":3,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"kind\":\"remove\",\"label\":\"Sample ₹ é\",\"operation_id\":\"730f6181-d519-4ab3-aa2d-6c58f123f64d\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2\"},\"kind\":\"remove\",\"operation_id\":\"730f6181-d519-4ab3-aa2d-6c58f123f64d\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"4c5526d10da0b6bd43d0fe05a5948cd956483d4c032cf00dad018e87f675dc5b\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"epoch\":1,\"operation_id\":\"730f6181-d519-4ab3-aa2d-6c58f123f64d\",\"schema\":1,\"vault_incarnation\":\"dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2\",\"workspace_instance\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "3b438ead98adba701f535f876f239b6a08c9603eef3c06ed6d0e1720ff730929",
+      null,
+      null,
+      null,
+      null,
+      "3af1c41169fa6a7a992e44d050ea13623a735aad786f7330d744b35ff03a7e16"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"730f6181-d519-4ab3-aa2d-6c58f123f64d\",\"intent\":{\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"operation_id\":\"470b6b22-755d-48b8-972f-8e4752e3e2bd\",\"vault_incarnation\":\"dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2\",\"workspace_instance\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"operation_count\":1,\"operations_digest\":\"0a550a7b3b6566f58d74f7d5fde7a4cc9f6c3c4965b22845c0c229f4efaccaed\",\"witness\":{\"after_digest\":\"4c5526d10da0b6bd43d0fe05a5948cd956483d4c032cf00dad018e87f675dc5b\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"},\"epoch\":1,\"operation_id\":\"730f6181-d519-4ab3-aa2d-6c58f123f64d\",\"schema\":1,\"vault_incarnation\":\"dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2\",\"workspace_instance\":\"27abd288-1182-4921-b93a-e17afc4b58d2\"}}",
+      "1bf8e622fe4a1d115e13fba54e4a937081dc5c5fc484c9b9bddc8e0ded31dc15"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": {
+     "generation": 3,
+     "instance_id": "27abd288-1182-4921-b93a-e17afc4b58d2"
+    },
+    "commit_workspace": {
+     "generation": 4,
+     "instance_id": "27abd288-1182-4921-b93a-e17afc4b58d2"
+    },
+    "credential_version": {
+     "generation": 2,
+     "vault_incarnation": "dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2"
+    },
+    "kind": "remove",
+    "operation_id": "730f6181-d519-4ab3-aa2d-6c58f123f64d",
+    "reason": null,
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "committed"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"4c5526d10da0b6bd43d0fe05a5948cd956483d4c032cf00dad018e87f675dc5b\",\n    \"before_digest\": \"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\n    \"commit_broker_workspace\": {\n      \"generation\": 3,\n      \"instance_id\": \"27abd288-1182-4921-b93a-e17afc4b58d2\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 4,\n      \"instance_id\": \"27abd288-1182-4921-b93a-e17afc4b58d2\"\n    },\n    \"epoch\": 1,\n    \"operation_id\": \"730f6181-d519-4ab3-aa2d-6c58f123f64d\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"dca03dc9-cbc8-4cd6-8bf2-9b1a0b81bfd2\",\n    \"workspace_instance\": \"27abd288-1182-4921-b93a-e17afc4b58d2\"\n  },\n  \"broker_authority_generation\": 3,\n  \"brokers\": {\n    \"account_acls\": {\n      \"upstox\": {\n        \"SAMPLE-2\": [\n          \"sample-operator\"\n        ]\n      }\n    },\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"\",\n      \"ticks\": \"upstox:SAMPLE-2\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": [\n        \"upstox:SAMPLE-2\"\n      ]\n    },\n    \"registered\": [\n      \"upstox:SAMPLE-2\"\n    ]\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 4,\n  \"workspace_instance_id\": \"27abd288-1182-4921-b93a-e17afc4b58d2\"\n}"
+  },
+  "rotate-written": {
+   "credentials": {
+    "session": {
+     "id": 7
+    },
+    "token": "kept-é-₹"
+   },
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "d58732ad-5394-4270-b878-47fb5617f406",
+      "54cb3fe8-e952-4816-9c3f-a17c41db5e3e",
+      "{\"actor_ref\":\"7043b7c7f831c42269d27f749fe3edc6dbf9301d3926736d7392b5d3c7f8ee3e\",\"broker_generation\":2,\"credential_generation\":2,\"event_id\":\"54cb3fe8-e952-4816-9c3f-a17c41db5e3e\",\"evidence_digest\":\"ef18e4d216ded71f2d41b65b13e81e6cf547adb74cedd3d0c682c9db302f6293\",\"expected_broker_generation\":2,\"expected_credential_generation\":1,\"expected_workspace_generation\":3,\"kind\":\"rotate\",\"operation_ref\":\"bc987fddd048932419b39265b0a478d5ecd2812b926a58767fbe79637a6161de\",\"schema\":1,\"selector_ref\":\"9653f9fc443a9c35e5797ea72ca4493dc39c58f4df0620769e07ae9acf6af0a8\",\"session_ref\":\"ab377297a889fc5027d77ace2c80bfa7116b804c9e3d6cfe807ebd0fe9af6324\",\"state\":\"committed\",\"workspace_generation\":4}",
+      0,
+      "d6bfbaec5492be9e07d28e6401b9c5011b744f2281ce37f17707195bc9bbf2e9"
+     ]
+    ],
+    "account_operations": [
+     [
+      "d58732ad-5394-4270-b878-47fb5617f406",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"bc0de654-4b6e-4550-823b-98adeaaf2d00\"},\"expected_workspace\":{\"generation\":3,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"kind\":\"rotate\",\"label\":\"Sample ₹ é\",\"operation_id\":\"d58732ad-5394-4270-b878-47fb5617f406\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"bc0de654-4b6e-4550-823b-98adeaaf2d00\"},\"kind\":\"rotate\",\"operation_id\":\"d58732ad-5394-4270-b878-47fb5617f406\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"epoch\":1,\"operation_id\":\"d58732ad-5394-4270-b878-47fb5617f406\",\"schema\":1,\"vault_incarnation\":\"bc0de654-4b6e-4550-823b-98adeaaf2d00\",\"workspace_instance\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "79006a4921f377a5cc11b3e3aef9e8f2223cb1b3961be37d0ba6b070f3f47b50",
+      null,
+      null,
+      null,
+      null,
+      "1fad1c24c7ff156176973779416d27c825f1964ebb133cc4d0ea8e9e4cf39b96"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"d58732ad-5394-4270-b878-47fb5617f406\",\"intent\":{\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"operation_id\":\"32860a9f-8e79-4c9c-8e6a-ec2564465448\",\"vault_incarnation\":\"bc0de654-4b6e-4550-823b-98adeaaf2d00\",\"workspace_instance\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"operation_count\":1,\"operations_digest\":\"bb511ae8f1cc7aad0619eca976d460d17b4c14f693f06366844a76b1e9c262c9\",\"witness\":{\"after_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"before_digest\":\"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"},\"epoch\":1,\"operation_id\":\"d58732ad-5394-4270-b878-47fb5617f406\",\"schema\":1,\"vault_incarnation\":\"bc0de654-4b6e-4550-823b-98adeaaf2d00\",\"workspace_instance\":\"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"}}",
+      "6152e30a02f80052bd285b2a91b3c8661309f26b9628fc7b9f6a2393d452313d"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": {
+     "generation": 2,
+     "instance_id": "5128ddc9-f86f-45b5-ac79-41fe1a87641f"
+    },
+    "commit_workspace": {
+     "generation": 4,
+     "instance_id": "5128ddc9-f86f-45b5-ac79-41fe1a87641f"
+    },
+    "credential_version": {
+     "generation": 2,
+     "vault_incarnation": "bc0de654-4b6e-4550-823b-98adeaaf2d00"
+    },
+    "kind": "rotate",
+    "operation_id": "d58732ad-5394-4270-b878-47fb5617f406",
+    "reason": null,
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "committed"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\n    \"before_digest\": \"9f03ce2f154af9c7cd8d5543fdbe971b681b006496b16940d5fb23da5449c9ed\",\n    \"commit_broker_workspace\": {\n      \"generation\": 2,\n      \"instance_id\": \"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 4,\n      \"instance_id\": \"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"\n    },\n    \"epoch\": 1,\n    \"operation_id\": \"d58732ad-5394-4270-b878-47fb5617f406\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"bc0de654-4b6e-4550-823b-98adeaaf2d00\",\n    \"workspace_instance\": \"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"\n  },\n  \"broker_authority_generation\": 2,\n  \"brokers\": {\n    \"account_acls\": {\n      \"dhan\": {\n        \"SAMPLE-1\": [\n          \"sample-operator\"\n        ]\n      },\n      \"upstox\": {\n        \"SAMPLE-2\": [\n          \"sample-operator\"\n        ]\n      }\n    },\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"dhan:SAMPLE-1\",\n      \"ticks\": \"upstox:SAMPLE-2\"\n    },\n    \"execution\": {\n      \"default\": \"dhan:SAMPLE-1\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": [\n        \"dhan:SAMPLE-1\",\n        \"upstox:SAMPLE-2\"\n      ]\n    },\n    \"registered\": [\n      \"dhan:SAMPLE-1\",\n      \"upstox:SAMPLE-2\"\n    ]\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 4,\n  \"workspace_instance_id\": \"5128ddc9-f86f-45b5-ac79-41fe1a87641f\"\n}"
+  },
+  "settled": {
+   "credentials": {
+    "session": {
+     "id": 7
+    },
+    "token": "kept-é-₹"
+   },
+   "ledger": {
+    "account_audit_outbox": [
+     [
+      "3e426c33-88c7-4d27-9e6d-fc2ddeae7832",
+      "6075fa9b-4a25-4ebb-8026-aec1a7ec0c0c",
+      "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":2,\"credential_generation\":1,\"event_id\":\"6075fa9b-4a25-4ebb-8026-aec1a7ec0c0c\",\"evidence_digest\":\"390cfd63e1a66a68128351d3d2c87cf798868441d6dc42b29f63e9974861ee5e\",\"expected_broker_generation\":1,\"expected_credential_generation\":0,\"expected_workspace_generation\":2,\"kind\":\"connect\",\"operation_ref\":\"ef366e1c2cda69c3c3e923d169f87276afa40cba3d8395f0675eb7988eb04e50\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":3}",
+      0,
+      "c475facabba623faac986c9da67a30dc485f1263f4f54f5eaf5a56456fa68aef"
+     ],
+     [
+      "9287d157-a606-416a-80a3-5e77b04e522e",
+      "de6faf56-3c25-45e0-8128-d7a96f7f5bc2",
+      "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":3,\"credential_generation\":1,\"event_id\":\"de6faf56-3c25-45e0-8128-d7a96f7f5bc2\",\"evidence_digest\":\"f8bd14497df5e2bd707bfd8f4f3db129eca18fd5100f7b6af2d875af87bc82d8\",\"expected_broker_generation\":2,\"expected_credential_generation\":0,\"expected_workspace_generation\":3,\"kind\":\"connect\",\"operation_ref\":\"c47f4f70ee699caf90242339bf3ffe70e907ec0da777d87928036596eb7b19ed\",\"schema\":1,\"selector_ref\":\"763f7413514f7f8776054fbb35983f33252ae4e75a149c67181d11b915d4b539\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":4}",
+      0,
+      "a57ee03f3d1b24029524f9c46b61a8f09ed2492c6cab79a02315b000888c8adb"
+     ],
+     [
+      "406ca401-6956-4027-9767-dc7c4e93e032",
+      "02583bda-fd55-4717-b2c7-d0a57a511293",
+      "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":3,\"credential_generation\":2,\"event_id\":\"02583bda-fd55-4717-b2c7-d0a57a511293\",\"evidence_digest\":\"9ad5b3fd1a4cde77158efae88de8a34797267c959becd45c11d6a1de81f5990c\",\"expected_broker_generation\":3,\"expected_credential_generation\":1,\"expected_workspace_generation\":4,\"kind\":\"rotate\",\"operation_ref\":\"bc9dfc50c3e47265233bc6c7c3eb409fe982a7694b1f845f286d9b04617a2e9a\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":5}",
+      0,
+      "b9f815d623cfc778a2e04fc88ceb59823a7e6a0e801602785d9375ecc36ce135"
+     ],
+     [
+      "4d7e774e-2fa8-469e-a372-6c5147f3d744",
+      "45166272-2906-4dc0-8d8e-24abe6a070e7",
+      "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":4,\"credential_generation\":2,\"event_id\":\"45166272-2906-4dc0-8d8e-24abe6a070e7\",\"evidence_digest\":\"972cb7816e8f4452ecbfd715c5bf3df2bb93e6c2077c13b43ccfd97a0355ade8\",\"expected_broker_generation\":3,\"expected_credential_generation\":1,\"expected_workspace_generation\":5,\"kind\":\"remove\",\"operation_ref\":\"3b1ba2739822c09af51a7c38ef49501c1dbaef5a70382f9f4a9e43b01fad5780\",\"schema\":1,\"selector_ref\":\"763f7413514f7f8776054fbb35983f33252ae4e75a149c67181d11b915d4b539\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":6}",
+      0,
+      "5ada64bb0dbb8930cfb7e6543171d0e62c7397de31e3546a719ac7d776252793"
+     ],
+     [
+      "41030dae-b8a5-4be9-b8ae-910b3a3b1106",
+      "505d2207-6350-4237-a15d-92784d5cd2ab",
+      "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":null,\"credential_generation\":null,\"event_id\":\"505d2207-6350-4237-a15d-92784d5cd2ab\",\"evidence_digest\":\"10e3b8b6be91f48d9110d300fc8ac1826a48153f028be1fb8643b6fd652b45e3\",\"expected_broker_generation\":4,\"expected_credential_generation\":2,\"expected_workspace_generation\":6,\"kind\":\"reconnect\",\"operation_ref\":\"e56b318640d1020779387d551789bb462942ae0064f08420d3aeb5357a932845\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"rejected\",\"workspace_generation\":null}",
+      0,
+      "f54254ace5646f823f66c25ea33a46628ce4862d7e41ae3b34e68399a6b69912"
+     ],
+     [
+      "48698a6d-55c3-4c7c-8344-3f9ebca52faf",
+      "1d5b1821-40ff-4d26-aa59-998594142b6d",
+      "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":null,\"credential_generation\":null,\"event_id\":\"1d5b1821-40ff-4d26-aa59-998594142b6d\",\"evidence_digest\":\"938a11b358ad9d5324a70c8d2863c80b4dc8c2a169ba668aa6cb8d684d447a58\",\"expected_broker_generation\":4,\"expected_credential_generation\":2,\"expected_workspace_generation\":6,\"kind\":\"reconnect\",\"operation_ref\":\"ddd7620e7d55a504a1871249deda4ec7efad929dd2f4e160a739554c2fd5f931\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"authentication_unknown\",\"workspace_generation\":null}",
+      0,
+      "5cc096251fc6a67dbf0a0f403d3172004aca9fbc9ea9682ba1889d0071aceec4"
+     ]
+    ],
+    "account_operations": [
+     [
+      "3e426c33-88c7-4d27-9e6d-fc2ddeae7832",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"3e426c33-88c7-4d27-9e6d-fc2ddeae7832\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"connect\",\"operation_id\":\"3e426c33-88c7-4d27-9e6d-fc2ddeae7832\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":1,\"operation_id\":\"3e426c33-88c7-4d27-9e6d-fc2ddeae7832\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "2bc8cc2d84715235eeae6337540358e559ba6fe45c74657e431b0bb431ea171a",
+      null,
+      null,
+      null,
+      null,
+      "1c3a06e7654801210c45bae2846fc115846ddd6182b482f185c8e90079ed216b"
+     ],
+     [
+      "9287d157-a606-416a-80a3-5e77b04e522e",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"upstox\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"9287d157-a606-416a-80a3-5e77b04e522e\",\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"connect\",\"operation_id\":\"9287d157-a606-416a-80a3-5e77b04e522e\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":2,\"operation_id\":\"9287d157-a606-416a-80a3-5e77b04e522e\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "87dcec117431fc64c11ad3ee46e8b6f99fcc5c034c83c60bf4f6d6f92bf2d5b0",
+      null,
+      null,
+      null,
+      null,
+      "ef51ebeb9609523c03457d2ca76ee1eaaf39884f2ca21107e9fc990f3c0e8fe3"
+     ],
+     [
+      "406ca401-6956-4027-9767-dc7c4e93e032",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"rotate\",\"label\":\"Sample ₹ é\",\"operation_id\":\"406ca401-6956-4027-9767-dc7c4e93e032\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":5,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"rotate\",\"operation_id\":\"406ca401-6956-4027-9767-dc7c4e93e032\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":5,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":3,\"operation_id\":\"406ca401-6956-4027-9767-dc7c4e93e032\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "628ac7e3e7e674f2e46c66b9623aa127b869e110325d1b25e6f364d7d656bee8",
+      null,
+      null,
+      null,
+      null,
+      "340aed6438985b0456b4568831b3878d8748892191f7a2cde8007b6f5966d355"
+     ],
+     [
+      "4d7e774e-2fa8-469e-a372-6c5147f3d744",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"upstox\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":5,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"remove\",\"label\":\"Sample ₹ é\",\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"remove\",\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"commit_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":4,\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+      "fe5db2d2f92511350a6364f85fb84ee7962c599016fe9e6a11e735f0eac33006",
+      null,
+      null,
+      null,
+      null,
+      "0a0b4f8d4bd41c49b647a46b183208db4559a5d49ae796599aba507315931f00"
+     ],
+     [
+      "41030dae-b8a5-4be9-b8ae-910b3a3b1106",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":null,\"before_digest\":null,\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"reconnect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"41030dae-b8a5-4be9-b8ae-910b3a3b1106\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":null,\"commit_workspace\":null,\"credential_version\":null,\"kind\":\"reconnect\",\"operation_id\":\"41030dae-b8a5-4be9-b8ae-910b3a3b1106\",\"reason\":\"authentication_rejected\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"rejected\"},\"stage\":\"rejected\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+      "ae68b2d8f39299a7eca98391cb27158770d795138c70b1ac039492c1e4c32bcb",
+      null,
+      null,
+      null,
+      null,
+      "e5821bdd3ced1acedca57434f21e6f524d33ee80c16965748d4aa7645029142c"
+     ],
+     [
+      "48698a6d-55c3-4c7c-8344-3f9ebca52faf",
+      "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":null,\"before_digest\":null,\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"reconnect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"48698a6d-55c3-4c7c-8344-3f9ebca52faf\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":null,\"commit_workspace\":null,\"credential_version\":null,\"kind\":\"reconnect\",\"operation_id\":\"48698a6d-55c3-4c7c-8344-3f9ebca52faf\",\"reason\":\"authentication_outcome_unknown\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"authentication_unknown\"},\"stage\":\"authentication_unknown\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+      "7d95683093b89196827d9e7cf797a96977de50b7ca5e3e933d2b46ffcefdee66",
+      null,
+      null,
+      null,
+      null,
+      "5a5262370ea9917f15e3b9e9e23281657c9ec1ee2097cae514b0c4d1744657eb"
+     ]
+    ],
+    "account_store_head": [
+     [
+      1,
+      "{\"claim\":\"48698a6d-55c3-4c7c-8344-3f9ebca52faf\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"operation_id\":\"21041313-6269-48f2-a791-1c4f47b3bf5c\",\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"operation_count\":6,\"operations_digest\":\"290dc6b6d0141b11cbc5f3d47e71dba94848bd032b73efa74fd7fb64bc310329\",\"witness\":{\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"commit_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":4,\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"}}",
+      "a69d7326b0c1910e02c0f5893ec52f152c3d3b4e7ca43674cdf1165f9118de60"
+     ]
+    ]
+   },
+   "receipt": {
+    "commit_broker_workspace": null,
+    "commit_workspace": null,
+    "credential_version": null,
+    "kind": "reconnect",
+    "operation_id": "48698a6d-55c3-4c7c-8344-3f9ebca52faf",
+    "reason": "authentication_outcome_unknown",
+    "selector": {
+     "account_id": "SAMPLE-1",
+     "adapter_id": "dhan"
+    },
+    "state": "authentication_unknown"
+   },
+   "settings": "{\n  \"_broker_account_store\": {\n    \"after_digest\": \"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\n    \"before_digest\": \"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\n    \"commit_broker_workspace\": {\n      \"generation\": 4,\n      \"instance_id\": \"b5d7554c-0abf-4795-b978-e4cac903cfa6\"\n    },\n    \"commit_workspace\": {\n      \"generation\": 6,\n      \"instance_id\": \"b5d7554c-0abf-4795-b978-e4cac903cfa6\"\n    },\n    \"epoch\": 4,\n    \"operation_id\": \"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\n    \"schema\": 1,\n    \"vault_incarnation\": \"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\n    \"workspace_instance\": \"b5d7554c-0abf-4795-b978-e4cac903cfa6\"\n  },\n  \"broker_authority_generation\": 4,\n  \"brokers\": {\n    \"account_acls\": {},\n    \"cost_aware\": {\n      \"enabled\": false,\n      \"tasks\": []\n    },\n    \"data\": {\n      \"global_indices\": \"\",\n      \"historical\": \"\",\n      \"option_chains\": \"\",\n      \"quote\": \"dhan:SAMPLE-1\",\n      \"ticks\": \"\"\n    },\n    \"execution\": {\n      \"default\": \"\"\n    },\n    \"failover\": {\n      \"enabled\": false,\n      \"order\": []\n    },\n    \"registered\": [\n      \"dhan:SAMPLE-1\"\n    ]\n  },\n  \"compliance\": {\n    \"ai_disclosure_banner\": true,\n    \"personal_use_mode\": true,\n    \"static_ip\": \"\"\n  },\n  \"initialized\": false,\n  \"llm\": {\n    \"api_key_ref\": \"\",\n    \"host\": \"\",\n    \"model\": \"\",\n    \"provider\": \"\"\n  },\n  \"markets\": [],\n  \"modules\": {\n    \"ai\": false,\n    \"automation\": false,\n    \"backtest\": true,\n    \"dashboard\": true,\n    \"ditto\": false,\n    \"screener\": true,\n    \"terminal\": true\n  },\n  \"notifications\": {\n    \"telegram_bot_token_ref\": \"\",\n    \"telegram_chat_id\": \"\",\n    \"telegram_enabled\": false\n  },\n  \"safety\": {\n    \"check_market_hours\": true,\n    \"max_margin_pct\": 60.0,\n    \"max_net_delta\": 500.0,\n    \"max_net_vega\": 10000.0,\n    \"max_positions\": 5,\n    \"pnl_kill_pct\": 15.0,\n    \"pnl_pause_pct\": 3.0,\n    \"price_deviation_pct\": 5.0,\n    \"qty_limits\": {\n      \"BCD\": 10000,\n      \"BFO\": 5000,\n      \"BSE\": 50000,\n      \"CDS\": 10000,\n      \"MCX\": 1000,\n      \"NCDEX\": 5000,\n      \"NCO\": 5000,\n      \"NFO\": 5000,\n      \"NSE\": 50000\n    }\n  },\n  \"sebi\": {\n    \"audit_retention_years\": 5,\n    \"kill_switch_enabled\": true,\n    \"max_ops_per_second\": 10\n  },\n  \"services\": {\n    \"access_grants\": {},\n    \"budgets\": {},\n    \"connection_epoch\": 0,\n    \"connections\": [],\n    \"routing\": {}\n  },\n  \"storage\": {\n    \"archive\": \"~/.flinttrade/archive\",\n    \"fast\": \"~/.flinttrade/data\"\n  },\n  \"ui\": {\n    \"default_exchange\": \"NSE\",\n    \"theme\": \"dark\",\n    \"timezone\": \"Asia/Kolkata\"\n  },\n  \"version\": \"1.4.0\",\n  \"workspace_generation\": 6,\n  \"workspace_instance_id\": \"b5d7554c-0abf-4795-b978-e4cac903cfa6\"\n}"
+  }
+ },
+ "upgraded": {
+  "account_audit_outbox": [
+   [
+    "3e426c33-88c7-4d27-9e6d-fc2ddeae7832",
+    "6075fa9b-4a25-4ebb-8026-aec1a7ec0c0c",
+    "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":2,\"credential_generation\":1,\"event_id\":\"6075fa9b-4a25-4ebb-8026-aec1a7ec0c0c\",\"evidence_digest\":\"390cfd63e1a66a68128351d3d2c87cf798868441d6dc42b29f63e9974861ee5e\",\"expected_broker_generation\":1,\"expected_credential_generation\":0,\"expected_workspace_generation\":2,\"kind\":\"connect\",\"operation_ref\":\"ef366e1c2cda69c3c3e923d169f87276afa40cba3d8395f0675eb7988eb04e50\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":3}",
+    0,
+    "c475facabba623faac986c9da67a30dc485f1263f4f54f5eaf5a56456fa68aef"
+   ],
+   [
+    "9287d157-a606-416a-80a3-5e77b04e522e",
+    "de6faf56-3c25-45e0-8128-d7a96f7f5bc2",
+    "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":3,\"credential_generation\":1,\"event_id\":\"de6faf56-3c25-45e0-8128-d7a96f7f5bc2\",\"evidence_digest\":\"f8bd14497df5e2bd707bfd8f4f3db129eca18fd5100f7b6af2d875af87bc82d8\",\"expected_broker_generation\":2,\"expected_credential_generation\":0,\"expected_workspace_generation\":3,\"kind\":\"connect\",\"operation_ref\":\"c47f4f70ee699caf90242339bf3ffe70e907ec0da777d87928036596eb7b19ed\",\"schema\":1,\"selector_ref\":\"763f7413514f7f8776054fbb35983f33252ae4e75a149c67181d11b915d4b539\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":4}",
+    0,
+    "a57ee03f3d1b24029524f9c46b61a8f09ed2492c6cab79a02315b000888c8adb"
+   ],
+   [
+    "406ca401-6956-4027-9767-dc7c4e93e032",
+    "02583bda-fd55-4717-b2c7-d0a57a511293",
+    "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":3,\"credential_generation\":2,\"event_id\":\"02583bda-fd55-4717-b2c7-d0a57a511293\",\"evidence_digest\":\"9ad5b3fd1a4cde77158efae88de8a34797267c959becd45c11d6a1de81f5990c\",\"expected_broker_generation\":3,\"expected_credential_generation\":1,\"expected_workspace_generation\":4,\"kind\":\"rotate\",\"operation_ref\":\"bc9dfc50c3e47265233bc6c7c3eb409fe982a7694b1f845f286d9b04617a2e9a\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":5}",
+    0,
+    "b9f815d623cfc778a2e04fc88ceb59823a7e6a0e801602785d9375ecc36ce135"
+   ],
+   [
+    "4d7e774e-2fa8-469e-a372-6c5147f3d744",
+    "45166272-2906-4dc0-8d8e-24abe6a070e7",
+    "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":4,\"credential_generation\":2,\"event_id\":\"45166272-2906-4dc0-8d8e-24abe6a070e7\",\"evidence_digest\":\"972cb7816e8f4452ecbfd715c5bf3df2bb93e6c2077c13b43ccfd97a0355ade8\",\"expected_broker_generation\":3,\"expected_credential_generation\":1,\"expected_workspace_generation\":5,\"kind\":\"remove\",\"operation_ref\":\"3b1ba2739822c09af51a7c38ef49501c1dbaef5a70382f9f4a9e43b01fad5780\",\"schema\":1,\"selector_ref\":\"763f7413514f7f8776054fbb35983f33252ae4e75a149c67181d11b915d4b539\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"committed\",\"workspace_generation\":6}",
+    0,
+    "5ada64bb0dbb8930cfb7e6543171d0e62c7397de31e3546a719ac7d776252793"
+   ],
+   [
+    "41030dae-b8a5-4be9-b8ae-910b3a3b1106",
+    "505d2207-6350-4237-a15d-92784d5cd2ab",
+    "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":null,\"credential_generation\":null,\"event_id\":\"505d2207-6350-4237-a15d-92784d5cd2ab\",\"evidence_digest\":\"10e3b8b6be91f48d9110d300fc8ac1826a48153f028be1fb8643b6fd652b45e3\",\"expected_broker_generation\":4,\"expected_credential_generation\":2,\"expected_workspace_generation\":6,\"kind\":\"reconnect\",\"operation_ref\":\"e56b318640d1020779387d551789bb462942ae0064f08420d3aeb5357a932845\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"rejected\",\"workspace_generation\":null}",
+    0,
+    "f54254ace5646f823f66c25ea33a46628ce4862d7e41ae3b34e68399a6b69912"
+   ],
+   [
+    "48698a6d-55c3-4c7c-8344-3f9ebca52faf",
+    "1d5b1821-40ff-4d26-aa59-998594142b6d",
+    "{\"actor_ref\":\"d6bfe08c00a4228a8a8e9846b9e047ee043ca2d2f75247b4158fb09ac3b9bf5d\",\"broker_generation\":null,\"credential_generation\":null,\"event_id\":\"1d5b1821-40ff-4d26-aa59-998594142b6d\",\"evidence_digest\":\"938a11b358ad9d5324a70c8d2863c80b4dc8c2a169ba668aa6cb8d684d447a58\",\"expected_broker_generation\":4,\"expected_credential_generation\":2,\"expected_workspace_generation\":6,\"kind\":\"reconnect\",\"operation_ref\":\"ddd7620e7d55a504a1871249deda4ec7efad929dd2f4e160a739554c2fd5f931\",\"schema\":1,\"selector_ref\":\"70bd59d5047d499570b9cda914439e3399cb3aa45f04ca8e60554401a14be30e\",\"session_ref\":\"48fdd4c38842fd262219a4567f4b6c4e8bacaa13c2cf733f1e14419796ad1b15\",\"state\":\"authentication_unknown\",\"workspace_generation\":null}",
+    0,
+    "5cc096251fc6a67dbf0a0f403d3172004aca9fbc9ea9682ba1889d0071aceec4"
+   ]
+  ],
+  "account_operations": [
+   [
+    "3e426c33-88c7-4d27-9e6d-fc2ddeae7832",
+    "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[\"quote\"],\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"3e426c33-88c7-4d27-9e6d-fc2ddeae7832\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"connect\",\"operation_id\":\"3e426c33-88c7-4d27-9e6d-fc2ddeae7832\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"commit_broker_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":1,\"operation_id\":\"3e426c33-88c7-4d27-9e6d-fc2ddeae7832\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+    "2bc8cc2d84715235eeae6337540358e559ba6fe45c74657e431b0bb431ea171a",
+    null,
+    null,
+    null,
+    null,
+    "1c3a06e7654801210c45bae2846fc115846ddd6182b482f185c8e90079ed216b"
+   ],
+   [
+    "9287d157-a606-416a-80a3-5e77b04e522e",
+    "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"upstox\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":2,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":0,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"connect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"9287d157-a606-416a-80a3-5e77b04e522e\",\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"connect\",\"operation_id\":\"9287d157-a606-416a-80a3-5e77b04e522e\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":2,\"operation_id\":\"9287d157-a606-416a-80a3-5e77b04e522e\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+    "87dcec117431fc64c11ad3ee46e8b6f99fcc5c034c83c60bf4f6d6f92bf2d5b0",
+    null,
+    null,
+    null,
+    null,
+    "ef51ebeb9609523c03457d2ca76ee1eaaf39884f2ca21107e9fc990f3c0e8fe3"
+   ],
+   [
+    "406ca401-6956-4027-9767-dc7c4e93e032",
+    "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"rotate\",\"label\":\"Sample ₹ é\",\"operation_id\":\"406ca401-6956-4027-9767-dc7c4e93e032\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":5,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"rotate\",\"operation_id\":\"406ca401-6956-4027-9767-dc7c4e93e032\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"commit_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":5,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":3,\"operation_id\":\"406ca401-6956-4027-9767-dc7c4e93e032\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+    "628ac7e3e7e674f2e46c66b9623aa127b869e110325d1b25e6f364d7d656bee8",
+    null,
+    null,
+    null,
+    null,
+    "340aed6438985b0456b4568831b3878d8748892191f7a2cde8007b6f5966d355"
+   ],
+   [
+    "4d7e774e-2fa8-469e-a372-6c5147f3d744",
+    "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"upstox\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":3,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":5,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"remove\",\"label\":\"Sample ₹ é\",\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"}},\"receipt\":{\"commit_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"credential_version\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"kind\":\"remove\",\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"reason\":null,\"selector\":{\"account_id\":\"SAMPLE-2\",\"adapter_id\":\"upstox\"},\"state\":\"committed\"},\"stage\":\"committed\",\"witness\":{\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"commit_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":4,\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"workspace_attempted\":true,\"workspace_conflicted\":false}",
+    "fe5db2d2f92511350a6364f85fb84ee7962c599016fe9e6a11e735f0eac33006",
+    null,
+    null,
+    null,
+    null,
+    "0a0b4f8d4bd41c49b647a46b183208db4559a5d49ae796599aba507315931f00"
+   ],
+   [
+    "41030dae-b8a5-4be9-b8ae-910b3a3b1106",
+    "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":null,\"before_digest\":null,\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"reconnect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"41030dae-b8a5-4be9-b8ae-910b3a3b1106\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":null,\"commit_workspace\":null,\"credential_version\":null,\"kind\":\"reconnect\",\"operation_id\":\"41030dae-b8a5-4be9-b8ae-910b3a3b1106\",\"reason\":\"authentication_rejected\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"rejected\"},\"stage\":\"rejected\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+    "ae68b2d8f39299a7eca98391cb27158770d795138c70b1ac039492c1e4c32bcb",
+    null,
+    null,
+    null,
+    null,
+    "e5821bdd3ced1acedca57434f21e6f524d33ee80c16965748d4aa7645029142c"
+   ],
+   [
+    "48698a6d-55c3-4c7c-8344-3f9ebca52faf",
+    "{\"abandoned\":false,\"abandonment_committed\":false,\"abandonment_reason\":null,\"after_digest\":null,\"before_digest\":null,\"identity\":{\"actor\":{\"actor\":\"sample-operator\",\"session_binding\":\"session:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"},\"broker\":\"dhan\",\"data_roles\":[],\"expected_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_credential\":{\"generation\":2,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\"},\"expected_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"kind\":\"reconnect\",\"label\":\"Sample ₹ é\",\"operation_id\":\"48698a6d-55c3-4c7c-8344-3f9ebca52faf\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"}},\"receipt\":{\"commit_broker_workspace\":null,\"commit_workspace\":null,\"credential_version\":null,\"kind\":\"reconnect\",\"operation_id\":\"48698a6d-55c3-4c7c-8344-3f9ebca52faf\",\"reason\":\"authentication_outcome_unknown\",\"selector\":{\"account_id\":\"SAMPLE-1\",\"adapter_id\":\"dhan\"},\"state\":\"authentication_unknown\"},\"stage\":\"authentication_unknown\",\"witness\":null,\"workspace_attempted\":false,\"workspace_conflicted\":false}",
+    "7d95683093b89196827d9e7cf797a96977de50b7ca5e3e933d2b46ffcefdee66",
+    null,
+    null,
+    null,
+    null,
+    "5a5262370ea9917f15e3b9e9e23281657c9ec1ee2097cae514b0c4d1744657eb"
+   ]
+  ],
+  "account_store_head": [
+   [
+    1,
+    "{\"claim\":\"48698a6d-55c3-4c7c-8344-3f9ebca52faf\",\"intent\":{\"before_digest\":\"72d29dc274358e42507c44cec5d4ce779d4691af7e41bfcf87553bf7973d5e9c\",\"expected_broker_workspace\":{\"generation\":1,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"expected_workspace\":{\"generation\":1,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"operation_id\":\"21041313-6269-48f2-a791-1c4f47b3bf5c\",\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"operation_count\":6,\"operations_digest\":\"290dc6b6d0141b11cbc5f3d47e71dba94848bd032b73efa74fd7fb64bc310329\",\"witness\":{\"after_digest\":\"231b7feccda2d6ae7736f954ce941095940e644501c960a722dbe4f5563eef55\",\"before_digest\":\"8f0e6c95be0f3abc5a12d6889260de10e38001c33f120ec2b7e45740af50033f\",\"commit_broker_workspace\":{\"generation\":4,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"commit_workspace\":{\"generation\":6,\"instance_id\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"},\"epoch\":4,\"operation_id\":\"4d7e774e-2fa8-469e-a372-6c5147f3d744\",\"schema\":1,\"vault_incarnation\":\"d398ff39-ee62-4d16-abf0-902a01cee5b7\",\"workspace_instance\":\"b5d7554c-0abf-4795-b978-e4cac903cfa6\"}}",
+    "a69d7326b0c1910e02c0f5893ec52f152c3d3b4e7ca43674cdf1165f9118de60"
+   ]
+  ]
+ }
+}

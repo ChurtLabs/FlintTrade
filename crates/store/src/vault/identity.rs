@@ -94,6 +94,12 @@ pub(crate) fn account_valid(value: &str) -> bool {
 pub(crate) fn new_uuid() -> String {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).expect("the operating system's random source");
+    uuid4_from(bytes)
+}
+
+/// The version-4 UUID made of these bytes, as Python's
+/// `UUID(bytes=..., version=4)` makes it.
+pub(crate) fn uuid4_from(mut bytes: [u8; 16]) -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -111,13 +117,18 @@ pub(crate) fn new_uuid() -> String {
 /// `str(UUID(...))` writes it.
 pub(crate) fn is_canonical_uuid4(value: &str) -> bool {
     let bytes = value.as_bytes();
+    is_canonical_uuid(value) && bytes[14] == b'4' && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+}
+
+/// Whether text is a UUID of any version, written as Python's
+/// `str(UUID(...))` writes it.
+pub(crate) fn is_canonical_uuid(value: &str) -> bool {
+    let bytes = value.as_bytes();
     bytes.len() == 36
         && bytes.iter().enumerate().all(|(index, byte)| match index {
             8 | 13 | 18 | 23 => *byte == b'-',
             _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(byte),
         })
-        && bytes[14] == b'4'
-        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
 }
 
 /// The canonical text of a bridge setup record, or `None` if it is not one

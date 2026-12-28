@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use flinttrade_core::ist::IST;
 use sha2::{Digest as _, Sha256};
@@ -31,11 +31,12 @@ use crate::workspace::{self, Workspace};
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const LOCK_FILE: &str = ".audit-chain.lock";
 const LOCK_WAIT: Duration = Duration::from_secs(10);
-const LOCK_RETRY: Duration = Duration::from_millis(25);
 /// The archive folder Python writes into the settings when none is chosen.
 const DEFAULT_ARCHIVE: &str = "~/.flinttrade/archive";
 /// The names every record carries, which an event's own fields may not use.
 const RESERVED: [&str; 5] = ["ts", "event_type", "seq", "prev_hash", "hash"];
+/// The id of an event that is recorded once.
+const EVENT_ID: &str = "event_id";
 
 /// How a record is hashed: sorted keys, no spaces, UTF-8 as it is.
 const CANONICAL: Style = Style {
@@ -65,6 +66,9 @@ pub enum AuditError {
     /// A field uses a name the record keeps for itself, or one twice.
     #[error("the audit event's field {0:?} is not allowed")]
     Field(String),
+    /// The chain holds another event under this id, or the same one twice.
+    #[error("the audit log already holds something else as event {0}")]
+    Repeated(String),
     /// The old audit folder has not been moved into this workspace yet.
     #[error("the audit log in {0} has not been moved into this workspace yet")]
     NotMoved(PathBuf),
@@ -178,7 +182,37 @@ impl AuditChain {
         fields: Vec<(String, Value)>,
         now: impl FnOnce() -> OffsetDateTime,
     ) -> Result<String, AuditError> {
-        let mut entries: Vec<(String, Value)> = Vec::with_capacity(fields.len() + 5);
+        self.record(event_type, None, fields, now)
+    }
+
+    /// Appends an event that has its own id, unless the chain holds it
+    /// already. Answers its hash once it is on the disk, so an append whose
+    /// answer was lost can be asked for again.
+    ///
+    /// # Errors
+    ///
+    /// As [`append`](Self::append), and [`AuditError::Repeated`] when the
+    /// chain holds something else under that id.
+    pub fn append_once(
+        &self,
+        event_type: &str,
+        event_id: &str,
+        fields: Vec<(String, Value)>,
+    ) -> Result<String, AuditError> {
+        self.record(event_type, Some(event_id), fields, OffsetDateTime::now_utc)
+    }
+
+    fn record(
+        &self,
+        event_type: &str,
+        event_id: Option<&str>,
+        fields: Vec<(String, Value)>,
+        now: impl FnOnce() -> OffsetDateTime,
+    ) -> Result<String, AuditError> {
+        let mut entries: Vec<(String, Value)> = Vec::with_capacity(fields.len() + 6);
+        if let Some(id) = event_id {
+            entries.push((EVENT_ID.to_owned(), Value::Str(id.to_owned())));
+        }
         for (name, value) in fields {
             if RESERVED.contains(&name.as_str()) || entries.iter().any(|(had, _)| *had == name) {
                 return Err(AuditError::Field(name));
@@ -199,6 +233,18 @@ impl AuditChain {
         }
         if report.checked == 1 && !report.anchored_at_genesis {
             return Err(AuditError::NoPredecessor);
+        }
+        if let Some(id) = event_id
+            && let Some((path, held)) = find(&files, id)?
+        {
+            let hash = held.get("hash").and_then(Value::as_str).unwrap_or("");
+            if hash.is_empty() || !is_same_event(&held, event_type, &entries) {
+                return Err(AuditError::Repeated(id.to_owned()));
+            }
+            // Whoever wrote it may have stopped before it was on the disk.
+            File::open(path)?.sync_all()?;
+            sync_dir(&self.dir)?;
+            return Ok(hash.to_owned());
         }
 
         let now = now().to_offset(IST);
@@ -258,16 +304,7 @@ impl AuditChain {
     }
 
     fn lock(&self) -> Result<File, AuditError> {
-        let path = self.dir.join(LOCK_FILE);
-        let started = Instant::now();
-        loop {
-            match lease::lock(&path) {
-                Err(LeaseError::Busy(_)) if started.elapsed() < LOCK_WAIT => {
-                    std::thread::sleep(LOCK_RETRY);
-                }
-                other => return Ok(other?),
-            }
-        }
+        Ok(lease::lock_within(&self.dir.join(LOCK_FILE), LOCK_WAIT)?)
     }
 
     /// One file per day. While Python compresses a day both forms can be
@@ -461,6 +498,40 @@ fn check(files: &BTreeMap<Date, PathBuf>) -> (ChainReport, Tail) {
         next: 0,
     });
     (report, tail)
+}
+
+/// The record of the event `id` and the file it is in. The chain has been
+/// checked, so every line reads.
+fn find(files: &BTreeMap<Date, PathBuf>, id: &str) -> Result<Option<(PathBuf, Value)>, AuditError> {
+    let mut found = None;
+    for path in files.values() {
+        for line in read(path)?.lines().filter(|line| line.contains(id)) {
+            let Ok(record) = pyjson::parse_any_float(line) else {
+                continue;
+            };
+            if record.get(EVENT_ID).and_then(Value::as_str) == Some(id)
+                && found.replace((path.clone(), record)).is_some()
+            {
+                return Err(AuditError::Repeated(id.to_owned()));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a stored record is this event: its type and its own fields.
+fn is_same_event(record: &Value, event_type: &str, fields: &[(String, Value)]) -> bool {
+    let Value::Object(entries) = record else {
+        return false;
+    };
+    let kept = entries
+        .iter()
+        .filter(|(name, _)| !RESERVED.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    record.get("event_type").and_then(Value::as_str) == Some(event_type)
+        && pyjson::dumps(&Value::Object(kept), CANONICAL)
+            == pyjson::dumps(&Value::Object(fields.to_vec()), CANONICAL)
 }
 
 /// Cuts off a last line a crash left half written. A whole record always

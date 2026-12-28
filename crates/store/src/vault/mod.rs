@@ -15,9 +15,9 @@
 //!
 //! The account ledger in schema 3 and 4 (`account_store_*`,
 //! `account_operations`, `account_audit_outbox`) belongs to broker account
-//! enrolment. This module checks its shape and leaves its contents to the
-//! code that owns it: writes to an enrolled vault, and the schema 3 to 4
-//! upgrade of an enrolled vault, are refused here until that code moves.
+//! enrolment ([`crate::broker_accounts`]). Once a workspace is enrolled its
+//! vault is written only through that ledger: the plain writes here are
+//! refused with [`VaultError::Conflict`].
 
 mod ddl;
 pub(crate) mod fernet;
@@ -49,8 +49,10 @@ pub const ORIGINS: [&str; 4] = [
     "legacy_interim_writer",
     "managed",
 ];
-const CANDIDATE: &str = "legacy_interim_candidate";
-const MANAGED: &str = "managed";
+/// Made before workspaces had an identity; a fresh sign-in adopts it.
+pub(crate) const LEGACY: &str = ORIGINS[0];
+const CANDIDATE: &str = ORIGINS[1];
+pub(crate) const MANAGED: &str = ORIGINS[3];
 
 /// Why a vault operation failed. [`VaultError::code`] gives the same stable
 /// code the Python vault raises.
@@ -77,10 +79,9 @@ pub enum VaultError {
     /// A credential did not decrypt with this password.
     #[error("credential_operation_failed")]
     Unreadable,
-    /// An enrolled vault's account ledger needs upgrading from schema 3,
-    /// which only the account enrolment code may do.
-    #[error("credential_vault_ledger_upgrade_unsupported")]
-    LedgerUpgrade,
+    /// The enrolled vault's account ledger does not hold together.
+    #[error("account_transaction_unavailable")]
+    Ledger,
     /// The snapshot before a migration failed, so nothing was changed.
     #[error("credential_vault_snapshot_failed: {0}")]
     Snapshot(#[from] SnapshotError),
@@ -103,7 +104,7 @@ impl VaultError {
             VaultError::Validation => "credential_validation_failed",
             VaultError::Invalid => "credential_vault_invalid",
             VaultError::HardeningRequired => "credential_vault_hardening_required",
-            VaultError::LedgerUpgrade => "credential_vault_ledger_upgrade_unsupported",
+            VaultError::Ledger => "account_transaction_unavailable",
             VaultError::Snapshot(_) => "credential_vault_snapshot_failed",
             VaultError::Unreadable | VaultError::Sqlite(_) | VaultError::Io(_) => {
                 "credential_operation_failed"
@@ -234,8 +235,8 @@ impl Vault {
     /// [`VaultError::Invalid`] for anything the Python vault would refuse,
     /// [`VaultError::HardeningRequired`] if its files are not private,
     /// [`VaultError::Unreadable`] if a migration finds a credential this
-    /// password does not open, and [`VaultError::LedgerUpgrade`] for an
-    /// enrolled schema-3 vault.
+    /// password does not open, and [`VaultError::Ledger`] if an enrolled
+    /// schema-3 vault's ledger does not hold together.
     pub fn open(lease: &WorkspaceLease, password: &str) -> Result<(Vault, Opened)> {
         let path = lease.workspace().join(VAULT_FILE);
         let mut vault = Vault {
@@ -296,28 +297,34 @@ impl Vault {
         write: bool,
         work: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
+        self.transact(write, false, work)
+    }
+
+    /// [`Self::transaction`]; `ledger` says the account ledger is the one
+    /// asking, which alone writes to an enrolled vault.
+    pub(crate) fn transact<T, E: From<VaultError>>(
+        &self,
+        write: bool,
+        ledger: bool,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
         let mut connection = self.connect()?;
         let behavior = if write {
             TransactionBehavior::Immediate
         } else {
             TransactionBehavior::Deferred
         };
-        let transaction = connection.transaction_with_behavior(behavior)?;
+        let transaction = connection
+            .transaction_with_behavior(behavior)
+            .map_err(VaultError::from)?;
         self.check(&transaction)?;
-        if write
-            && transaction
-                .query_row("SELECT 1 FROM account_store_head", [], |_| Ok(()))
-                .optional()?
-                .is_some()
-        {
-            // An enrolled vault's writes go through account enrolment, which
-            // proves it holds the backend's lease. That code has not moved.
-            return Err(VaultError::Conflict);
+        if write && !ledger && enrolled(&transaction)? {
+            return Err(VaultError::Conflict.into());
         }
         let value = work(&transaction)?;
         self.check(&transaction)?;
-        files::check_family(&self.path)?;
-        transaction.commit()?;
+        files::check_family(&self.path).map_err(VaultError::from)?;
+        transaction.commit().map_err(VaultError::from)?;
         Ok(value)
     }
 
@@ -337,7 +344,11 @@ impl Vault {
         }
     }
 
-    fn state(&self, connection: &Connection, selector: &BrokerSelector) -> Result<SelectorState> {
+    pub(crate) fn state(
+        &self,
+        connection: &Connection,
+        selector: &BrokerSelector,
+    ) -> Result<SelectorState> {
         let row: Option<(i64, i64, String)> = connection
             .query_row(
                 "SELECT generation,present,origin FROM credential_selector_versions WHERE adapter_id=? AND account_id=?",
@@ -370,7 +381,7 @@ impl Vault {
         Ok(())
     }
 
-    fn expect(
+    pub(crate) fn expect(
         &self,
         connection: &Connection,
         selector: &BrokerSelector,
@@ -387,14 +398,18 @@ impl Vault {
         self.available(connection, selector)
     }
 
-    fn check_bump(&self, connection: &Connection, selector: &BrokerSelector) -> Result<()> {
+    pub(crate) fn check_bump(
+        &self,
+        connection: &Connection,
+        selector: &BrokerSelector,
+    ) -> Result<()> {
         if self.state(connection, selector)?.version.generation == GENERATION_MAX {
             return Err(VaultError::Conflict);
         }
         Ok(())
     }
 
-    fn bump(
+    pub(crate) fn bump(
         &self,
         connection: &Connection,
         selector: &BrokerSelector,
@@ -668,25 +683,35 @@ impl Vault {
         mutable(selector)?;
         self.transaction(true, |connection| {
             self.expect(connection, selector, expected)?;
-            self.check_bump(connection, selector)?;
-            if credentials {
-                connection.execute(
-                    "DELETE FROM accounts WHERE adapter_id=? AND account_id=?",
-                    params![selector.adapter_id(), selector.account_id()],
-                )?;
-            }
-            if setup {
-                connection.execute(
-                    "INSERT INTO broker_selector_setup VALUES(?,?,0,NULL)
-                            ON CONFLICT(adapter_id,account_id) DO UPDATE SET present=0,setup_json=NULL",
-                    params![selector.adapter_id(), selector.account_id()],
-                )?;
-            }
-            self.bump(connection, selector)
+            self.clear(connection, selector, credentials, setup)
         })
     }
 
-    fn put(
+    pub(crate) fn clear(
+        &self,
+        connection: &Connection,
+        selector: &BrokerSelector,
+        credentials: bool,
+        setup: bool,
+    ) -> Result<CredentialVersion> {
+        self.check_bump(connection, selector)?;
+        if credentials {
+            connection.execute(
+                "DELETE FROM accounts WHERE adapter_id=? AND account_id=?",
+                params![selector.adapter_id(), selector.account_id()],
+            )?;
+        }
+        if setup {
+            connection.execute(
+                "INSERT INTO broker_selector_setup VALUES(?,?,0,NULL)
+                        ON CONFLICT(adapter_id,account_id) DO UPDATE SET present=0,setup_json=NULL",
+                params![selector.adapter_id(), selector.account_id()],
+            )?;
+        }
+        self.bump(connection, selector)
+    }
+
+    pub(crate) fn put(
         &self,
         connection: &Connection,
         selector: &BrokerSelector,
@@ -696,17 +721,7 @@ impl Vault {
     ) -> Result<()> {
         metadata(selector, broker, label)?;
         if account_row(connection, selector)?.is_none() {
-            // One account id belongs to one adapter at a time.
-            let taken = connection
-                .query_row(
-                    "SELECT 1 FROM credential_selector_versions WHERE account_id=? AND adapter_id!=? AND present=1 LIMIT 1",
-                    params![selector.account_id(), selector.adapter_id()],
-                    |_| Ok(()),
-                )
-                .optional()?;
-            if taken.is_some() {
-                return Err(VaultError::Conflict);
-            }
+            not_taken(connection, selector)?;
         }
         let (salt, encrypted) = self.encrypt(credentials)?;
         connection.execute(
@@ -755,6 +770,29 @@ impl Vault {
         }
         Ok(value)
     }
+}
+
+/// Whether the account ledger has taken over this vault's writes.
+fn enrolled(connection: &Connection) -> Result<bool> {
+    Ok(connection
+        .query_row("SELECT 1 FROM account_store_head", [], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+/// One account id belongs to one adapter at a time.
+pub(crate) fn not_taken(connection: &Connection, selector: &BrokerSelector) -> Result<()> {
+    let taken = connection
+        .query_row(
+            "SELECT 1 FROM credential_selector_versions WHERE account_id=? AND adapter_id!=? AND present=1 LIMIT 1",
+            params![selector.account_id(), selector.adapter_id()],
+            |_| Ok(()),
+        )
+        .optional()?;
+    if taken.is_some() {
+        return Err(VaultError::Conflict);
+    }
+    Ok(())
 }
 
 fn mutable(selector: &BrokerSelector) -> Result<()> {

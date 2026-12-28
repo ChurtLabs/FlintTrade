@@ -14,6 +14,7 @@ use super::validate::{self, ACCOUNT_COLUMNS, Cell, Row};
 use super::{
     ORIGINS, Opened, Result, SCHEMA_VERSION, Vault, VaultError, ddl, files, snapshot_before,
 };
+use crate::broker_accounts::Ledger;
 use crate::lease::WorkspaceLease;
 use crate::pyjson::Value;
 
@@ -72,15 +73,6 @@ pub(super) fn initialise(
 fn check_before_migrating(vault: &Vault, connection: &Connection, before: &Found) -> Result<()> {
     if !matches!(before.marker, 1..=3) && !is_legacy(before) {
         return Err(VaultError::Invalid);
-    }
-    if before.marker == 3
-        && connection
-            .prepare("SELECT 1 FROM account_store_head")?
-            .exists([])?
-    {
-        // An enrolled schema-3 vault carries account ledger history whose
-        // upgrade belongs with the account code, which has not moved yet.
-        return Err(VaultError::LedgerUpgrade);
     }
     for row in validate::rows(connection, "SELECT salt,encrypted_creds FROM accounts", &[])? {
         let (Some(Cell::Blob(salt)), Some(Cell::Blob(token))) =
@@ -180,53 +172,17 @@ fn account_ledger(vault: &Vault, connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Schema 3 to 4 for a vault with no enrolled account: check the ledger key
-/// opens and belongs to this vault, then add the audit outbox
-/// (`_migrate_account_audit`).
+/// Schema 3 to 4: check the ledger holds together, then add the audit
+/// outbox with an event for every settled operation (`_migrate_account_audit`).
 fn account_audit(vault: &Vault, connection: &Connection) -> Result<()> {
     let incarnation = validate::authority(connection, 3, false)?;
-    let (salt, encrypted): (Vec<u8>, Vec<u8>) = connection.query_row(
-        "SELECT salt,encrypted_creds FROM account_store_key",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let secret = vault.decrypt(&salt, &encrypted)?;
-    let Value::Object(entries) = &secret else {
-        return Err(VaultError::Invalid);
-    };
-    let keys: BTreeSet<&str> = entries.iter().map(|(key, _)| key.as_str()).collect();
-    let mac_key = secret
-        .get("mac_key")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if keys != BTreeSet::from(["schema", "vault_incarnation", "mac_key"])
-        || !matches!(secret.get("schema"), Some(Value::Int(value)) if value == "1")
-        || secret.get("vault_incarnation").and_then(Value::as_str) != Some(incarnation.as_str())
-        || mac_key.len() != 64
-        || !mac_key
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(VaultError::Invalid);
-    }
-    if connection
-        .prepare("SELECT 1 FROM account_store_head")?
-        .exists([])?
-    {
-        return Err(VaultError::LedgerUpgrade);
-    }
-    if connection
-        .prepare("SELECT 1 FROM account_operations")?
-        .exists([])?
-    {
-        return Err(VaultError::Invalid);
-    }
-    connection.execute_batch(ddl::ACCOUNT_AUDIT_OUTBOX)?;
+    let ledger = Ledger::open(vault, connection, &incarnation)?;
+    let enrolled = ledger.upgrade(connection, ddl::ACCOUNT_AUDIT_OUTBOX)?;
     connection.execute_batch("DROP TABLE credential_vault_metadata")?;
     connection.execute_batch(ddl::METADATA_V4)?;
     connection.execute(
-        "INSERT INTO credential_vault_metadata VALUES(1,4,?,0)",
-        [&incarnation],
+        "INSERT INTO credential_vault_metadata VALUES(1,4,?,?)",
+        params![&incarnation, i64::from(enrolled)],
     )?;
     connection.execute_batch("PRAGMA user_version=4")?;
     Ok(())
