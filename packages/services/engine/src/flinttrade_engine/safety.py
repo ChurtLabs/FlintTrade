@@ -2752,8 +2752,10 @@ class KillSwitch:
     def _follow_journal_locked(self) -> None:
         """Take over a durable latch made elsewhere, and let go of one ended there.
 
-        A press made here ends only with a reset here. A journal that cannot be
-        read, or that has fallen back to this process, changes nothing.
+        Only an episode on every account is taken over: one on a single account
+        or run is left to that account's own admission. A press made here ends
+        only with a reset here. A journal that cannot be read, or that has
+        fallen back to this process, changes nothing.
         """
         journal = self._emergency_journal
         if journal is None or getattr(journal, "degraded", False) or (self._active and not self._restored):
@@ -2762,9 +2764,9 @@ class KillSwitch:
             episodes = journal.active_episodes("l5")
         except Exception:  # noqa: BLE001 - admission reads it again and refuses
             return
-        if episodes:
+        if any(episode.selector == "*" for episode in episodes):
             self._restore_locked()
-        elif self._restored:
+        elif self._restored and not episodes:
             self._active = False
             self._restored = False
             self._reason = ""
