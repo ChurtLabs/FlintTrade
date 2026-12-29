@@ -1,0 +1,32 @@
+//@version=5
+strategy("Own functions", overlay=true, initial_capital=1000000)
+len = input.int(10, "Length")
+weighted(src, n) =>
+    sum = 0.0
+    weights = 0.0
+    for i = 0 to n - 1
+        w = math.pow(n - i, 2)
+        sum := sum + src[i] * w
+        weights += w
+    sum / weights
+smooth(src, n) =>
+    var float held = na
+    held := na(held[1]) ? src : held[1] + (src - held[1]) / n
+    held
+streak(up) =>
+    var count = 0
+    if up
+        count += 1
+    else
+        count := 0
+    count
+fast = weighted(close, len)
+slow = smooth(close, 30)
+rises = streak(close > open)
+falls = streak(close < open)
+if fast > slow and rises >= 2
+    strategy.entry("L", strategy.long)
+if fast < slow and falls >= 2
+    strategy.entry("S", strategy.short)
+if rises >= 4 or falls >= 4
+    strategy.close_all()

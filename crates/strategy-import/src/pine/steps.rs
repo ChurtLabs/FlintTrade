@@ -32,11 +32,21 @@ impl Reader<'_> {
             self.line = first;
         }
         let kept = out.steps.len();
+        let remembered = self.file.remembered.len();
+        let before = std::mem::take(&mut self.before);
+        let standing = std::mem::replace(&mut self.standing, self.conditions);
         let done = match self.refused.get(&first) {
             Some(reason) if !calls => Err(reason.clone()),
             _ => self.act(statement, out, first, last, depth),
         };
         self.naming = None;
+        self.standing = standing;
+        let first_steps = std::mem::replace(&mut self.before, before);
+        if done.is_ok() {
+            out.put_before(kept, first_steps);
+        } else {
+            self.file.remembered.truncate(remembered);
+        }
         match done {
             // Inside a function the caller's line is the one that counts.
             Ok(()) if calls => {}
@@ -230,8 +240,10 @@ impl Reader<'_> {
         }
         let bound = if self.is_fixed(&value) || matches!(value, Expr::Name(_)) {
             value
-        } else if self.scopes.len() == 1 && self.conditions == 0 && self.is_prices(&value) {
+        } else if self.is_top() && self.is_prices(&value) {
             Expr::Name(self.calculation(&name.name, value, comment))
+        } else if self.conditions == 0 && self.is_prices(&value) {
+            self.helper(&name.name, value)
         } else {
             let target = self.fresh(&name.name);
             self.remember_name(&target, self.kind(&value), Place::Rules);
@@ -254,15 +266,14 @@ impl Reader<'_> {
         comment: Option<String>,
         out: &mut Block,
     ) -> Read<()> {
-        if self.calls > 0 {
-            return Err("a function keeps a value from candle to candle".to_owned());
-        }
-        if !self.is_top() {
-            return Err("a value kept from candle to candle starts inside a block".to_owned());
-        }
         let value = self.value(given)?;
         let value = self.expr(value)?;
-        let fixed = self.is_fixed(&value);
+        let fixed = self.is_fixed(&value) || value == Expr::Missing;
+        // Where it starts is known only for a line that every candle reaches,
+        // or that a function reaches with a value that stays the same.
+        if self.conditions > 0 && !(self.calls > 0 && fixed) {
+            return Err("a value kept from candle to candle starts inside a block".to_owned());
+        }
         let target = self.fresh(&name.name);
         self.remember_name(&target, self.kind(&value), Place::Rules);
         self.file.remembered.push(Remembered {
@@ -301,6 +312,21 @@ impl Reader<'_> {
             (names::from_label(label), None)
         });
         let name = self.fresh(&wanted);
+        if self.stays.contains(&name) {
+            let number = match kind {
+                #[allow(clippy::cast_precision_loss)] // Pine's numbers are doubles
+                SettingKind::Whole { value, .. } => Some(value as f64),
+                SettingKind::Number { value, .. } => Some(value),
+                _ => None,
+            };
+            if let Some(number) = number {
+                self.known.insert(name, (Kind::Number, Place::Setting));
+                self.note(format!(
+                    "it stays {number}, because a loop is written out for it; to change it, change the script and import it again"
+                ));
+                return value::negative(number);
+            }
+        }
         let holds = match &kind {
             SettingKind::Whole { .. } | SettingKind::Number { .. } => Kind::Number,
             SettingKind::YesNo { .. } => Kind::Truth,

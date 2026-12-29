@@ -203,8 +203,8 @@ fn risky_lines_are_never_guessed() {
             "arrays",
         ),
         (
-            "strategy.entry('L', strategy.long, qty=strategy.equity / close)",
-            "strategy.equity",
+            "strategy.entry('L', strategy.long, qty=strategy.netprofit / close)",
+            "strategy.netprofit",
         ),
         (
             "strategy.entry('L', strategy.long, qty=undefined)",
@@ -215,6 +215,10 @@ fn risky_lines_are_never_guessed() {
             "length",
         ),
         ("strategy.close('Q')", "no entry is called"),
+        (
+            "strategy.risk.allow_entry_in(strategy.direction.long)",
+            "after others",
+        ),
     ] {
         let import = convert(&format!("strategy.entry('L', strategy.long)\n{line}\n"));
         assert_eq!(marks(&import)[0], Mark::Converted, "{line}");
@@ -226,6 +230,43 @@ fn risky_lines_are_never_guessed() {
         );
         assert!(!import.report.can_start(), "{line}");
         assert_eq!(import.strategy.unwrap().check(), Ok(()), "{line}");
+    }
+}
+
+#[test]
+fn functions_that_change_what_they_keep_are_not_guessed() {
+    for (body, order, why) in [
+        (
+            "var n = 0\n    n += 1\n    n",
+            "strategy.entry('L', strategy.long, qty=close > open ? f() : 1)",
+            "only on some candles",
+        ),
+        (
+            "var n = 0\n    n += 1\n    n",
+            "strategy.entry('L', strategy.long, qty=ta.sma(f(), 3))",
+            "the rules change",
+        ),
+        (
+            "x = 0.0\n    x := nz(x[1]) + 1\n    x",
+            "if close > open\n    strategy.entry('L', strategy.long, qty=f())",
+            "only on some candles",
+        ),
+        (
+            "x = 0.0\n    for i = 0 to int(close)\n        x += 1\n    x",
+            "strategy.entry('L', strategy.long, qty=f())",
+            "how often its loop goes round",
+        ),
+        (
+            "x = 0.0\n    for i = 0 to 9\n        if close[i] > open\n            break\n        x += 1\n    x",
+            "strategy.entry('L', strategy.long, qty=f())",
+            "stop early",
+        ),
+    ] {
+        let import = convert(&format!("f() =>\n    {body}\n{order}\n"));
+        let last = import.report.lines.last().unwrap();
+        assert_eq!(last.mark, Mark::NotConverted, "{body}");
+        assert!(last.reasons.join(" ").contains(why), "{:?}", last.reasons);
+        assert!(!import.report.can_start(), "{body}");
     }
 }
 
@@ -252,16 +293,45 @@ fn leaving_a_loop_early_is_never_lost() {
     assert!(import.report.can_start(), "{:#?}", import.report);
 }
 
+/// A loop is written out turn by turn, so what it counts with can't stay a
+/// setting an optimiser may change.
+#[test]
+fn a_loop_in_a_function_fixes_its_length() {
+    let import = convert(
+        "len = input.int(3, 'Length')\nf(n) =>\n    x = 0.0\n    for i = 0 to n - 1\n        x += close[i] * (n - i)\n    x\nif f(len) > close\n    strategy.entry('L', strategy.long)",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    assert!(reason(&import, 3).contains("stays 3"));
+    let text = written(&import);
+    assert!(!text.contains("setting("), "{text}");
+    assert!(
+        text.contains("x = close * 3 + close[1] * 2 + close[2]\n"),
+        "{text}"
+    );
+}
+
+/// A function that keeps a value has one of its own wherever it is called.
+#[test]
+fn functions_that_keep_values_keep_them_apart() {
+    let import = convert(
+        "f(up) =>\n    var n = 0\n    n := up ? n + 1 : 0\n    n\na = f(close > open)\nb = f(close > close[1])\nif a > 2 and b > 1\n    strategy.entry('L', strategy.long)",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let file = import.strategy.unwrap();
+    assert_eq!(file.remembered.len(), 2);
+    assert_eq!(file.rules.len(), 3);
+}
+
 #[test]
 fn a_choice_that_cannot_be_converted_is_taken_away() {
     let script = |default: &str| {
         convert(&format!(
             "h = input(false, 'Heikin Ashi')
-kind = input.string('{default}', 'Type', options=['EMA', 'SMA', 'ALMA'])
+kind = input.string('{default}', 'Type', options=['EMA', 'SMA', 'RCI'])
 src = h ? request.security(ticker.heikinashi(syminfo.tickerid), timeframe.period, close) : close
 line = switch kind
     'EMA' => ta.ema(src, 9)
-    'ALMA' => ta.alma(src, 9, 0.85, 6)
+    'RCI' => ta.rci(src, 9)
     => ta.sma(src, 9)
 if close > line
     strategy.entry('L', strategy.long)"
@@ -278,12 +348,12 @@ if close > line
     assert_eq!(import.report.lines[4].mark, Mark::Changed);
     assert!(reason(&import, 5).starts_with("only the way it goes while h stays as it is"));
     assert!(
-        reason(&import, 6).starts_with("the choice \"ALMA\" of kind was left out"),
+        reason(&import, 6).starts_with("the choice \"RCI\" of kind was left out"),
         "{:#?}",
         import.report.lines[5]
     );
     // The way the script goes as it stands is never swapped for another.
-    assert!(!script("ALMA").report.can_start());
+    assert!(!script("RCI").report.can_start());
 }
 
 #[test]
@@ -338,7 +408,9 @@ const SCRIPTS: &[&str] = &[
     include_str!("pine/breakout_stops.pine"),
     include_str!("pine/loops.pine"),
     include_str!("pine/oscillators.pine"),
+    include_str!("pine/own_functions.pine"),
     include_str!("pine/sessions.pine"),
+    include_str!("pine/statistics.pine"),
     include_str!("pine/trail_ticks.pine"),
     include_str!("pine/version_four.pine"),
 ];

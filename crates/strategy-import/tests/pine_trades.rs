@@ -54,16 +54,22 @@ same_trades!(
     limit_adds,
     linked_entries,
     loops,
+    more_oscillators,
+    one_side,
     opening_range,
     oscillators,
+    own_functions,
     partial_exits,
     percent_exits,
     pivots,
+    risk_size,
     same_close,
     sessions,
+    statistics,
     trail,
     trail_ticks,
     trend_state,
+    volume_flow,
     yesterday,
 );
 
@@ -73,6 +79,14 @@ same_trades!(
 fn supertrend_after_its_first_trade() {
     let source = include_str!("pine/supertrend.pine");
     same(source, source, 1);
+}
+
+/// PineWASM smooths ADX over the first length; Pine's manual says the second,
+/// so it is given the manual's own formula.
+#[test]
+fn adx_smoothing() {
+    let source = include_str!("pine/adx_smoothing.pine");
+    same(source, include_str!("pine/adx_smoothing.long"), 0);
 }
 
 #[test]

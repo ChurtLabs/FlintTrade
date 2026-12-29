@@ -16,8 +16,8 @@ use crate::orders::{
     OrderUpdate, Part, Quantity, TrailLevel,
 };
 use crate::program::{
-    ACCOUNT_COLUMN, Code, Do, Enter, LargerValue, Measure, PartOf, Placed, Prepare, Program,
-    Protect, Share, Sheet, Table, Unit, Value,
+    ACCOUNT_COLUMN, Code, Do, EQUITY_COLUMN, Enter, LargerValue, Measure, PartOf, Placed, Prepare,
+    Program, Protect, Share, Sheet, Table, Unit, Value,
 };
 use crate::series::{Bar, Engine};
 
@@ -226,6 +226,8 @@ struct Progress {
     requests: u64,
     /// Entries filled on the day of the last candle.
     entries_today: u32,
+    /// Entries, and parts of entries, closed so far.
+    closed_trades: u64,
     /// When the open position was opened, and the candles since.
     trade: Option<(IstDateTime, u64)>,
 }
@@ -472,6 +474,12 @@ impl Runner {
     fn read_account(&mut self, candle: &Candle, account: &Account, updates: &[OrderUpdate]) {
         let today = candle.open_time.date();
         self.progress.entries_today += count_entries(updates, today);
+        self.progress.closed_trades += count_exits(updates);
+        let equity = account.equity.map(to_f64);
+        self.table.set(EQUITY_COLUMN, Value::from_number(equity));
+        #[allow(clippy::cast_precision_loss)] // far below 2^53
+        let closed = self.progress.closed_trades as f64;
+        self.table.set(EQUITY_COLUMN + 1, Value::Number(closed));
         let Some(position) = &account.position else {
             self.progress.trade = None;
             self.table.set(ACCOUNT_COLUMN, Value::Number(0.0));
@@ -860,6 +868,14 @@ fn count_entries(updates: &[OrderUpdate], day: Date) -> u32 {
             if fill.reason == FillReason::Entry && fill.time.date() == day)
     });
     u32::try_from(entries.count()).unwrap_or(u32::MAX)
+}
+
+/// Entries, or parts of them, that were closed.
+fn count_exits(updates: &[OrderUpdate]) -> u64 {
+    let exits = updates.iter().filter(|update| {
+        matches!(&update.state, OrderState::Filled(fill) if fill.reason != FillReason::Entry)
+    });
+    u64::try_from(exits.count()).unwrap_or(u64::MAX)
 }
 
 fn minute_of(moment: IstDateTime) -> u16 {

@@ -534,6 +534,8 @@ pub struct Program {
 
 /// The first of the account's columns.
 pub const ACCOUNT_COLUMN: usize = CANDLE_WORDS.len();
+/// Where the account's money is, with the closed trades after it.
+pub const EQUITY_COLUMN: usize = ACCOUNT_COLUMN + 4;
 
 impl Program {
     /// Checks a strategy and resolves every name in it.

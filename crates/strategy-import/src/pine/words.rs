@@ -2,11 +2,16 @@
 
 use flinttrade_strategy::file::{CompareOp, Expr, MathOp, SettingKind, Side};
 use flinttrade_strategy::words::Kind;
-use pinewasm_syntax::ast::{BinaryOp, Expr as Pine, IfExpr, Stmt, SwitchStmt, UnaryOp};
+use pinewasm_syntax::ast::{BinaryOp, Expr as Pine, ForStmt, IfExpr, Stmt, SwitchStmt, UnaryOp};
 
 use super::calls::NO_LISTS;
 use super::value::{self, Moment, Unit, Val, name, num};
 use super::{Bound, MOST_PARTS, Read, Reader, names, steps};
+
+/// The most turns of a function's loop that are written out.
+const MOST_TURNS: i64 = 200;
+/// How long a value may grow inside such a loop before it gets a name.
+const MOST_IN_TURNS: usize = 1_000;
 
 impl Reader<'_> {
     /// Converts a value.
@@ -196,6 +201,59 @@ impl Reader<'_> {
             "ta.tr" => self.true_range(false),
             "ta.obv" => value::call("obv", []),
             "ta.vwap" => value::call("vwap", []),
+            "ta.accdist" | "ta.iii" | "ta.wvad" => {
+                let height = value::sub(name("high"), name("low"));
+                let twice = value::mul(num(2.0), name("close"));
+                let place = value::sub(value::sub(twice, name("low")), name("high"));
+                match word {
+                    "ta.iii" => value::div(place, value::mul(height, name("volume"))),
+                    "ta.wvad" => {
+                        let rise = value::sub(name("close"), name("open"));
+                        value::mul(value::div(rise, height), name("volume"))
+                    }
+                    _ => {
+                        let flat = value::equal(name("high"), name("low"));
+                        let part = value::mul(value::div(place, height), name("volume"));
+                        value::call("total_so_far", [value::choose(flat, num(0.0), part)])
+                    }
+                }
+            }
+            "ta.pvt" | "ta.pvi" | "ta.nvi" => {
+                let last = value::before(name("close"));
+                if word == "ta.pvt" {
+                    let change = value::div(value::call("change", [name("close")]), last);
+                    let part = value::mul(change, name("volume"));
+                    value::call("total_so_far", [part])
+                } else {
+                    // It is multiplied by the price's move on some candles,
+                    // which is adding up logarithms.
+                    let op = if word == "ta.pvi" {
+                        CompareOp::Above
+                    } else {
+                        CompareOp::Below
+                    };
+                    let counts = value::compare(op, name("volume"), value::before(name("volume")));
+                    let change = value::call("log", [value::div(name("close"), last)]);
+                    let part = value::choose(counts, change, num(0.0));
+                    value::call("exp", [value::call("total_so_far", [part])])
+                }
+            }
+            "ta.wad" => {
+                let last = value::before(name("close"));
+                let gain = |edge, word| {
+                    value::sub(name("close"), value::call(edge, [name(word), last.clone()]))
+                };
+                let part = value::choose(
+                    value::above(name("close"), last.clone()),
+                    gain("min", "low"),
+                    value::choose(
+                        value::below(name("close"), last.clone()),
+                        gain("max", "high"),
+                        num(0.0),
+                    ),
+                );
+                value::call("total_so_far", [part])
+            }
             "math.pi" => num(std::f64::consts::PI),
             "math.e" => num(std::f64::consts::E),
             "dayofweek" => return Ok(Val::Weekday),
@@ -229,6 +287,15 @@ impl Reader<'_> {
             "strategy.short" => return Ok(Val::Side(Side::Sell)),
             "strategy.position_size" => name("position"),
             "strategy.position_avg_price" => name("entry_price"),
+            "strategy.equity" => name("equity"),
+            "strategy.closedtrades" => name("closed_trades"),
+            "strategy.initial_capital" => {
+                self.note(
+                    "it stays the script's own starting money, whatever the strategy is given",
+                );
+                let money = self.start_money.to_string().parse();
+                num(money.map_err(|_| "the starting money is not a number".to_owned())?)
+            }
             "strategy.openprofit" => value::call("or_else", [name("open_profit"), num(0.0)]),
             "strategy.opentrades" => {
                 if self.file.exits.open_entries > 1 {
@@ -666,17 +733,141 @@ impl Reader<'_> {
             Stmt::Assign { .. } | Stmt::Once(_) => {
                 Err("a function keeps a value from candle to candle".to_owned())
             }
-            Stmt::For(_) | Stmt::While(_) | Stmt::Break { .. } | Stmt::Continue { .. } => {
-                Err("a function works out its value in a loop".to_owned())
+            Stmt::For(repeat) => self.turns(repeat),
+            Stmt::While(_) | Stmt::Break { .. } | Stmt::Continue { .. } => {
+                Err("a function works out its value in a loop that may stop early".to_owned())
             }
             Stmt::ForIn(_) => Err(NO_LISTS.to_owned()),
         }
     }
 
+    /// Writes out a loop inside a function, turn by turn. How often it goes
+    /// round must be known.
+    fn turns(&mut self, repeat: &ForStmt) -> Read<Val> {
+        let from = self.number(&repeat.start)?;
+        let to = self.number(&repeat.end)?;
+        let from = self.whole_as_it_stands(&from)?;
+        let to = self.whole_as_it_stands(&to)?;
+        let step = match &repeat.step {
+            Some(step) => {
+                let step = self.number(step)?;
+                self.whole_as_it_stands(&step)?.abs()
+            }
+            None => 1,
+        };
+        if step == 0 || (to - from).abs() / step >= MOST_TURNS {
+            return Err(format!("its loop goes round more than {MOST_TURNS} times"));
+        }
+        let step = if from <= to { step } else { -step };
+        let mut last = Expr::Missing.into();
+        let mut at = from;
+        self.turns += 1;
+        while (from <= to && at <= to) || (from > to && at >= to) {
+            #[allow(clippy::cast_precision_loss)] // small
+            let counter = Bound::Value(value::negative(at as f64).into());
+            self.scopes
+                .push([(repeat.counter.name.clone(), counter)].into());
+            let turn = self.body(&repeat.body);
+            self.scopes.pop();
+            match turn {
+                Ok(value) => last = value,
+                Err(reason) => {
+                    self.turns -= 1;
+                    return Err(reason);
+                }
+            }
+            at += step;
+        }
+        self.turns -= 1;
+        // What the loop left is used from here on, so it gets its name.
+        if self.turns == 0 {
+            let mut changed = std::collections::HashSet::new();
+            super::note_reassigned(&repeat.body, &mut changed);
+            let mut changed: Vec<_> = changed.into_iter().collect();
+            changed.sort();
+            for name in changed {
+                let own = self.base.max(1)..self.scopes.len();
+                for scope in own.rev() {
+                    if let Some(Bound::Value(value)) = self.scopes[scope].get(&name).cloned() {
+                        let value = self.tidy(&name, value);
+                        self.scopes[scope].insert(name, Bound::Value(value));
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(last)
+    }
+
+    /// A whole number made of settings, with the settings as they are now.
+    fn whole_as_it_stands(&mut self, expr: &Expr) -> Read<i64> {
+        const CHANGES: &str = "how often its loop goes round changes from candle to candle";
+        if !self.is_fixed(expr) {
+            return Err(CHANGES.to_owned());
+        }
+        let number = self.number_as_it_stands(expr).ok_or(CHANGES)?;
+        if number.fract() != 0.0 || number.abs() > 1e6 {
+            return Err("its loop does not count in whole numbers".to_owned());
+        }
+        let counts = &mut self.counts;
+        value::each(expr, &mut |part| {
+            if let Expr::Name(name) = part {
+                counts.insert(name.clone());
+            }
+        });
+        #[allow(clippy::cast_possible_truncation)] // checked above
+        Ok(number as i64)
+    }
+
+    /// A number made of settings, with the settings as they are now.
+    fn number_as_it_stands(&self, expr: &Expr) -> Option<f64> {
+        let of = |expr: &Expr| self.number_as_it_stands(expr);
+        Some(match expr {
+            Expr::Number(number) => *number,
+            Expr::Minus(inner) => -of(inner)?,
+            Expr::Name(name) => {
+                let setting = self.file.settings.iter().find(|s| s.name == *name)?;
+                match &setting.kind {
+                    #[allow(clippy::cast_precision_loss)] // Pine's numbers are doubles
+                    SettingKind::Whole { value, .. } => *value as f64,
+                    SettingKind::Number { value, .. } => *value,
+                    _ => return None,
+                }
+            }
+            Expr::Math { op, left, right } => {
+                let (left, right) = (of(left)?, of(right)?);
+                match op {
+                    MathOp::Add => left + right,
+                    MathOp::Subtract => left - right,
+                    MathOp::Multiply => left * right,
+                    MathOp::Divide => left / right,
+                    MathOp::Remainder => return None,
+                }
+            }
+            Expr::Call { name, inputs } => {
+                let first = of(inputs.first()?)?;
+                match (name.as_str(), inputs.get(1)) {
+                    ("floor", None) => first.floor(),
+                    ("ceil", None) => first.ceil(),
+                    ("round", None) => first.round(),
+                    ("sqrt", None) => first.sqrt(),
+                    ("abs", None) => first.abs(),
+                    ("min", Some(second)) => first.min(of(second)?),
+                    ("max", Some(second)) => first.max(of(second)?),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        })
+    }
+
     /// Names a long value inside a function, so it is written once.
     fn tidy(&mut self, name: &str, value: Val) -> Val {
         match value {
-            Val::Expr(expr) if value::size(&expr) > 6 && !self.is_fixed(&expr) => {
+            Val::Expr(expr)
+                if value::size(&expr) > if self.turns > 0 { MOST_IN_TURNS } else { 6 }
+                    && !self.is_fixed(&expr) =>
+            {
                 self.helper(name, expr).into()
             }
             value => value,

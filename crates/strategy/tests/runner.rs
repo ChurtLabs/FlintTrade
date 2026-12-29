@@ -101,6 +101,14 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
         &["", "2", "2", "1"],
     );
     check("", "total_today(close)", &["10", "21", "34", "46"]);
+    check("", "total_so_far(close)", &["10", "21", "34", "46"]);
+    check("", "mean_deviation(close, 2)", &["", "0.5", "1", "0.5"]);
+    check("", "percentile(close, 2, 50)", &["", "10.5", "12", "12.5"]);
+    check("", "percentile(close, 3, 25)", &["", "", "10.5", "11.5"]);
+    check("", "percentile(close, 3, 100)", &["", "", "13", "13"]);
+    check("", "percent_rank(close, 2)", &["", "", "100", "50"]);
+    check("", "alma(close, 1)", &["10", "11", "13", "12"]);
+    check("", "alma(close, 2, 0.5)", &["", "10.5", "12", "12.5"]);
     check("", "10 + change(close)", &["", "11", "12", "9"]);
     check("", "candles_since(close > 12) + 1", &["", "", "1", "2"]);
     check("", "value_when(close > 10, close)", &["", "11", "13", "12"]);
@@ -113,6 +121,28 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
         "2 if crosses_above(close, 12) else 3 if crosses_below(close, 12.5) else 1",
         &["1", "1", "2", "3"],
     );
+}
+
+#[test]
+fn the_account_s_money_and_closed_trades_can_be_read() {
+    let file = strategy(
+        "exits(open_entries=1)",
+        "    if closed_trades < 1:\n        if position == 0:\n            buy(units=equity / 100)\n        else:\n            close_position()",
+    );
+    let rules = PlainRules::of(&file, Decimal::ONE, Some(dec("1000")));
+    let ran = run_with(&file, rules, &flat(&["10", "11", "13", "12", "12", "12"]));
+    // One trade of 1000 / 100 units, and none after it closed.
+    assert_eq!(
+        fills(&ran),
+        [
+            filled(FillReason::Entry, Side::Buy, "11"),
+            filled(FillReason::Close, Side::Sell, "13"),
+        ]
+    );
+    // Without money of its own, a size made from it is no size.
+    let rules = PlainRules::of(&file, Decimal::ONE, None);
+    let ran = run_with(&file, rules, &flat(&["10", "11"]));
+    assert_eq!(ran.decisions[0].skipped[0].reason, SkipReason::NoSize);
 }
 
 #[test]

@@ -1,8 +1,10 @@
 //! Calls: Pine's own calculations and the user's functions.
 
+use std::collections::HashMap;
+
 use flinttrade_strategy::file::{CompareOp, Expr, MathOp, Setting, SettingKind};
 use flinttrade_strategy::words::Kind;
-use pinewasm_syntax::ast::{CallArg, Expr as Pine, FuncDef};
+use pinewasm_syntax::ast::{CallArg, Expr as Pine, FuncDef, Stmt};
 
 use super::value::{
     self, Moment, Val, above, add, below, call, choose, compare, div, mul, name, num, past, sub,
@@ -579,26 +581,24 @@ impl Reader<'_> {
             }
             "stdev" | "variance" => {
                 let mut given = self.given(word, args, &["source", "length", "biased"])?;
-                if !matches!(
-                    given.take("biased"),
-                    None | Some(Val::Expr(Expr::Truth(true)))
-                ) {
-                    return Err(format!("FlintTrade has only the usual form of {word}"));
-                }
+                let is_whole = match given.take("biased") {
+                    None | Some(Val::Expr(Expr::Truth(true))) => true,
+                    Some(Val::Expr(Expr::Truth(false))) => false,
+                    Some(_) => return Err(format!("{word} is asked for in a way that changes")),
+                };
                 let source = self.source(&mut given, "source")?;
                 let length = self.fixed(&mut given, "length", None)?;
-                let all = [source, length, num(1.0)];
-                let deviation = sub(
-                    call("bollinger_upper", all.clone()),
-                    call("bollinger_middle", all),
-                );
-                if calculation == "stdev" {
-                    deviation
-                } else {
-                    call("power", [deviation, num(2.0)])
+                let spread = deviation(source, length.clone());
+                // Of a sample, it divides by one less than the length.
+                let more = div(length.clone(), sub(length, num(1.0)));
+                match (calculation, is_whole) {
+                    ("stdev", true) => spread,
+                    ("stdev", false) => mul(spread, call("sqrt", [more])),
+                    (_, true) => call("power", [spread, num(2.0)]),
+                    (_, false) => mul(call("power", [spread, num(2.0)]), more),
                 }
             }
-            "kc" => {
+            "kc" | "kcw" => {
                 let inputs = ["series", "length", "mult", "useTrueRange"];
                 let mut given = self.given(word, args, &inputs)?;
                 let source = self.source(&mut given, "series")?;
@@ -611,6 +611,9 @@ impl Reader<'_> {
                 };
                 let middle = call("ema", [source, length.clone()]);
                 let width = mul(call("ema", [range, length]), mult);
+                if calculation == "kcw" {
+                    return Ok(div(mul(num(2.0), width), middle).into());
+                }
                 return Ok(Val::Tuple(vec![
                     middle.clone().into(),
                     add(middle.clone(), width.clone()).into(),
@@ -620,14 +623,20 @@ impl Reader<'_> {
             "dmi" => {
                 let mut given = self.given(word, args, &["diLength", "adxSmoothing"])?;
                 let length = self.fixed(&mut given, "diLength", None)?;
-                if self.fixed(&mut given, "adxSmoothing", None)? != length {
-                    return Err("FlintTrade's ADX uses one length for both of its parts".to_owned());
-                }
-                return Ok(Val::Tuple(
-                    ["plus_di", "minus_di", "adx"]
-                        .map(|line| call(line, [length.clone()]).into())
-                        .to_vec(),
-                ));
+                let smoothing = self.fixed(&mut given, "adxSmoothing", None)?;
+                let [up, down, usual] =
+                    ["plus_di", "minus_di", "adx"].map(|line| call(line, [length.clone()]));
+                let strength = if smoothing == length {
+                    usual
+                } else {
+                    let up = self.helper("plus_di_line", up.clone());
+                    let down = self.helper("minus_di_line", down.clone());
+                    let sum = add(up.clone(), down.clone());
+                    let sum = choose(value::equal(sum.clone(), num(0.0)), num(1.0), sum);
+                    let apart = div(call("abs", [sub(up, down)]), sum);
+                    mul(num(100.0), call("rma", [apart, smoothing]))
+                };
+                return Ok(Val::Tuple([up, down, strength].map(Val::from).to_vec()));
             }
             "supertrend" => {
                 let mut given = self.given(word, args, &["factor", "atrPeriod"])?;
@@ -711,10 +720,22 @@ impl Reader<'_> {
                 let when = self.truth(when)?;
                 let when = self.prices(when, word)?;
                 let source = self.source(&mut given, "source")?;
-                if self.fixed(&mut given, "occurrence", Some(0.0))? != num(0.0) {
-                    return Err("FlintTrade remembers only the last time".to_owned());
+                let back = self.fixed(&mut given, "occurrence", Some(0.0))?;
+                let mut found = call("value_when", [when.clone(), source]);
+                // One time further back is what was remembered just before
+                // the last one.
+                let times = match back {
+                    Expr::Number(back) if (0.0..=20.0).contains(&back) => back,
+                    _ => return Err("how many times back it looks can't be a setting".to_owned()),
+                };
+                let mut done = 0.0;
+                while done < times {
+                    let when = self.helper("happened", when.clone());
+                    found = self.helper("last_value", found);
+                    found = call("value_when", [when, value::before(found)]);
+                    done += 1.0;
                 }
-                call("value_when", [when, source])
+                found
             }
             "hma" => {
                 let mut given = self.given(word, args, &["source", "length"])?;
@@ -820,6 +841,86 @@ impl Reader<'_> {
                     choose(only_up, num(100.0), usual)
                 }
             }
+            "cum" => {
+                let mut given = self.given(word, args, &["source"])?;
+                call("total_so_far", [self.source(&mut given, "source")?])
+            }
+            "dev" | "percentrank" | "median" | "cog" | "cci" => {
+                let mut given = self.given(word, args, &["source", "length"])?;
+                let source = self.source(&mut given, "source")?;
+                let length = self.fixed(&mut given, "length", None)?;
+                let both = [source.clone(), length.clone()];
+                match calculation {
+                    "dev" => call("mean_deviation", both),
+                    "percentrank" => call("percent_rank", both),
+                    "median" => call("percentile", [source, length, num(50.0)]),
+                    "cci" => {
+                        let apart = sub(source, call("sma", both.clone()));
+                        div(apart, mul(num(0.015), call("mean_deviation", both)))
+                    }
+                    // The newest counts once and the oldest `length` times:
+                    // the weights of a weighted average the other way round.
+                    _ => {
+                        let twice = mul(num(2.0), call("sma", both.clone()));
+                        let place = sub(div(call("wma", both), twice), num(1.0));
+                        mul(add(length, num(1.0)), place)
+                    }
+                }
+            }
+            "percentile_linear_interpolation" | "percentile_nearest_rank" => {
+                let mut given = self.given(word, args, &["source", "length", "percentage"])?;
+                let source = self.source(&mut given, "source")?;
+                let length = self.fixed(&mut given, "length", None)?;
+                let mut percent = self.fixed(&mut given, "percentage", None)?;
+                if calculation == "percentile_nearest_rank" {
+                    // The place of a value of the window, as a percent.
+                    let place = mul(div(percent, num(100.0)), length.clone());
+                    let place = call("max", [call("ceil", [place]), num(1.0)]);
+                    let of = sub(length.clone(), num(1.0));
+                    percent = mul(div(sub(place, num(1.0)), of), num(100.0));
+                }
+                call("percentile", [source, length, percent])
+            }
+            "alma" => {
+                let inputs = ["series", "length", "offset", "sigma", "floor"];
+                let mut given = self.given(word, args, &inputs)?;
+                let source = self.source(&mut given, "series")?;
+                let length = self.fixed(&mut given, "length", None)?;
+                let mut offset = self.fixed(&mut given, "offset", None)?;
+                let sigma = self.fixed(&mut given, "sigma", None)?;
+                match given.take("floor") {
+                    None | Some(Val::Expr(Expr::Truth(false))) => {}
+                    Some(Val::Expr(Expr::Truth(true))) => {
+                        let last = sub(length.clone(), num(1.0));
+                        offset = div(call("floor", [mul(offset, last.clone())]), last);
+                    }
+                    Some(_) => return Err(format!("{word} is asked for in a way that changes")),
+                }
+                call("alma", [source, length, offset, sigma])
+            }
+            "tsi" => {
+                let inputs = ["source", "short_length", "long_length"];
+                let mut given = self.given(word, args, &inputs)?;
+                let source = self.source(&mut given, "source")?;
+                let short = self.fixed(&mut given, "short_length", None)?;
+                let long = self.fixed(&mut given, "long_length", None)?;
+                let change = call("change", [source]);
+                let smooth = |of| call("ema", [call("ema", [of, long.clone()]), short.clone()]);
+                div(smooth(change.clone()), smooth(call("abs", [change])))
+            }
+            "correlation" => {
+                let mut given = self.given(word, args, &["source1", "source2", "length"])?;
+                let a = self.source(&mut given, "source1")?;
+                let b = self.source(&mut given, "source2")?;
+                let length = self.fixed(&mut given, "length", None)?;
+                let average = |of| call("sma", [of, length.clone()]);
+                let together = sub(
+                    average(mul(a.clone(), b.clone())),
+                    mul(average(a.clone()), average(b.clone())),
+                );
+                let spread = mul(deviation(a, length.clone()), deviation(b, length));
+                div(together, spread)
+            }
             "pivothigh" | "pivotlow" => self.pivot(word, calculation == "pivothigh", args)?,
             _ => return Err(format!("FlintTrade has no {word} yet")),
         };
@@ -902,7 +1003,48 @@ impl Reader<'_> {
         if self.live.ordering.contains(&function.name.name) {
             return Err("it takes a value from a function that places orders".to_owned());
         }
-        self.enter(function, args, |reader| reader.body(&function.body))
+        if !keeps(function, &self.text.text) {
+            return self.enter(function, args, |reader| reader.body(&function.body));
+        }
+        let called = &function.name.name;
+        if self.conditions > self.standing || self.turns > 0 {
+            return Err(format!(
+                "{called} keeps a value from candle to candle, and is called only on some candles"
+            ));
+        }
+        if self.conditions > 0 && looks_back(&function.body, &self.text.text) {
+            return Err(format!(
+                "{called} reads its own earlier values, and is called only on some candles"
+            ));
+        }
+        self.enter(function, args, |reader| {
+            let Some((last, others)) = function.body.split_last() else {
+                return Err(format!("{called} is empty"));
+            };
+            let mut steps = Block::default();
+            for statement in others {
+                reader.statement(statement, &mut steps, 1);
+            }
+            // The last line is what the function gives.
+            let gives = match last {
+                Stmt::Expr { expr, .. } => reader.value(expr),
+                Stmt::Assign { name, .. } | Stmt::Reassign { name, .. } => {
+                    reader.statement(last, &mut steps, 1);
+                    reader.value(&Pine::Ident(name.clone()))
+                }
+                _ => Err(format!("{called} ends with a block, not with a value")),
+            };
+            if let Some(reason) = reader.broken.take() {
+                return Err(reason);
+            }
+            // Functions called by the last line come after the lines above it.
+            let inner = std::mem::take(&mut reader.before);
+            let at = reader.before.steps.len();
+            reader.before.put_before(at, steps);
+            let at = reader.before.steps.len();
+            reader.before.put_before(at, inner);
+            gives
+        })
     }
 
     /// Writes out a function that places orders.
@@ -923,6 +1065,59 @@ impl Reader<'_> {
             }
         })
     }
+}
+
+/// Whether a function keeps a value from one candle to the next: a `var`, or
+/// a value it changes and reads from an earlier candle.
+fn keeps(function: &FuncDef, source: &str) -> bool {
+    fn has_var(statements: &[Stmt]) -> bool {
+        statements.iter().any(|statement| {
+            let mut found = matches!(
+                statement,
+                Stmt::Assign { is_var, is_varip, .. } if *is_var || *is_varip
+            );
+            super::live::each_block(statement, &mut |block| found |= has_var(block));
+            found
+        })
+    }
+    has_var(&function.body) || looks_back(&function.body, source)
+}
+
+/// Whether statements change a value after, or while, reading what it was on
+/// an earlier candle.
+fn looks_back(statements: &[Stmt], source: &str) -> bool {
+    let mut last_change = HashMap::new();
+    for statement in statements {
+        let end = statement.span().end;
+        statement.for_each_reassigned_name(&mut |name| {
+            last_change.insert(name.name.clone(), end);
+        });
+    }
+    let mut found = false;
+    for statement in statements {
+        statement.for_each_read_ident(&mut |word| {
+            let after = usize::try_from(word.span.end).unwrap_or(usize::MAX);
+            let mut rest = source.get(after..).unwrap_or("").trim_start().chars();
+            // `x[1]`, or `(x + y)[1]`, which is looked at less closely.
+            let reads_past = match rest.next() {
+                Some('[') => true,
+                Some(')') => rest.next() == Some('['),
+                _ => false,
+            };
+            let changes = last_change.get(&word.name);
+            found |= reads_past && changes.is_some_and(|end| word.span.start < *end);
+        });
+    }
+    found
+}
+
+/// The standard deviation of the last few values.
+fn deviation(source: Expr, length: Expr) -> Expr {
+    let all = [source, length, num(1.0)];
+    sub(
+        call("bollinger_upper", all.clone()),
+        call("bollinger_middle", all),
+    )
 }
 
 /// Whether `barmerge.gaps_on` or `barmerge.lookahead_on`, or the yes and no

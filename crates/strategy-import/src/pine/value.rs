@@ -78,10 +78,23 @@ pub fn name(name: &str) -> Expr {
     Expr::Name(name.to_owned())
 }
 
+/// A call; the usual functions of plain numbers are worked out at once.
 pub fn call(name: &str, inputs: impl Into<Vec<Expr>>) -> Expr {
+    let inputs = inputs.into();
+    let answer = match (name, inputs.as_slice()) {
+        ("floor", [Expr::Number(a)]) => Some(a.floor()),
+        ("ceil", [Expr::Number(a)]) => Some(a.ceil()),
+        ("max", [Expr::Number(a), Expr::Number(b)]) => Some(a.max(*b)),
+        ("min", [Expr::Number(a), Expr::Number(b)]) => Some(a.min(*b)),
+        ("power", [Expr::Number(a), Expr::Number(b)]) => Some(a.powf(*b)),
+        _ => None,
+    };
+    if let Some(answer) = answer.filter(|answer| answer.is_finite()) {
+        return num(answer);
+    }
     Expr::Call {
         name: name.to_owned(),
-        inputs: inputs.into(),
+        inputs,
     }
 }
 
@@ -101,6 +114,14 @@ pub fn math(op: MathOp, left: Expr, right: Expr) -> Expr {
             let close = (short - answer).abs() <= answer.abs() * 4.0 * f64::EPSILON;
             return negative(if close { short } else { answer });
         }
+    }
+    let is = |side: &Expr, number| *side == num(number);
+    match op {
+        MathOp::Add if is(&left, 0.0) => return right,
+        MathOp::Multiply if is(&left, 1.0) => return right,
+        MathOp::Add | MathOp::Subtract if is(&right, 0.0) => return left,
+        MathOp::Multiply | MathOp::Divide if is(&right, 1.0) => return left,
+        _ => {}
     }
     Expr::Math {
         op,

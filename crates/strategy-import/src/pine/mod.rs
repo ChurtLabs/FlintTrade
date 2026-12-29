@@ -21,7 +21,8 @@ use std::collections::{HashMap, HashSet};
 use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::{
-    Action, Calculation, CandleSize, Expr, FillTime, Larger, PricePath, Problem, SettingKind, Step,
+    Action, Calculation, CandleSize, Expr, FillTime, Larger, PricePath, Problem, SettingKind, Side,
+    Step,
 };
 use flinttrade_strategy::words::Kind;
 use pinewasm_span::{SourceFile, SourceId, Span};
@@ -87,9 +88,17 @@ pub fn convert(source: &str, options: &Options) -> Import {
     // the finished file is checked. The line it came from is then refused,
     // and the script is read again without it.
     let mut refused = HashMap::new();
+    let mut fixed = HashSet::new();
     for _ in 0..ROUNDS {
-        let mut reader = Reader::new(source, &text, program, options, &refused);
+        let mut reader = Reader::new(source, &text, program, options, &refused, &fixed);
         let rules = reader.program(program);
+        // A loop is written out for the settings as they are, so those stop
+        // being settings.
+        let more = std::mem::take(&mut reader.counts);
+        if !more.is_subset(&fixed) {
+            fixed.extend(more);
+            continue;
+        }
         let has_orders = has_orders(&rules.steps);
         let origins = rules.origins;
         reader.file.rules = rules.steps;
@@ -166,6 +175,12 @@ impl Block {
         self.origins.push(Origin { line, blocks });
     }
 
+    /// Puts other steps in front of the one at `index`.
+    fn put_before(&mut self, index: usize, block: Self) {
+        self.steps.splice(index..index, block.steps);
+        self.origins.splice(index..index, block.origins);
+    }
+
     fn cut(&mut self, len: usize) {
         self.steps.truncate(len);
         self.origins.truncate(len);
@@ -199,6 +214,10 @@ struct Reader<'a> {
     enums: HashMap<String, &'a EnumDecl>,
     live: Live,
     refused: &'a HashMap<usize, Refusal>,
+    /// Settings that stay as they are, because a loop counts with them.
+    stays: &'a HashSet<String>,
+    /// Settings a loop was found to count with.
+    counts: HashSet<String>,
     /// Names given a new value somewhere with `:=`.
     reassigned: HashSet<String>,
 
@@ -236,6 +255,17 @@ struct Reader<'a> {
     broken: Option<Refusal>,
     /// The name and comment for a setting made by the value being read.
     naming: Option<(String, Option<String>)>,
+    /// Steps that must run before the statement being read, from functions
+    /// that keep values.
+    before: Block,
+    /// `conditions` where the statement being read stands.
+    standing: u32,
+    /// Loops being written out turn by turn.
+    turns: u32,
+    /// The only side the script lets entries take.
+    only: Option<Side>,
+    /// Whether an entry was read already.
+    entered: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -245,6 +275,7 @@ impl<'a> Reader<'a> {
         program: &'a Program,
         options: &'a Options,
         refused: &'a HashMap<usize, Refusal>,
+        stays: &'a HashSet<String>,
     ) -> Self {
         let mut functions = HashMap::new();
         let mut enums = HashMap::new();
@@ -282,6 +313,8 @@ impl<'a> Reader<'a> {
             enums,
             live,
             refused,
+            stays,
+            counts: HashSet::new(),
             reassigned,
             file,
             known: HashMap::new(),
@@ -303,6 +336,11 @@ impl<'a> Reader<'a> {
             parts: 0,
             broken: None,
             naming: None,
+            before: Block::default(),
+            standing: 0,
+            turns: 0,
+            only: None,
+            entered: false,
         }
     }
 

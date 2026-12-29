@@ -248,6 +248,7 @@ impl Reader<'_> {
             "strategy.close_all" => &["comment", "alert_message", "immediately", "disable_alert"],
             "strategy.cancel" => &["id", "when"],
             "strategy.cancel_all" => &["when"],
+            "strategy.risk.allow_entry_in" => return self.allow(args),
             _ if callee.starts_with("strategy.risk.") => {
                 return Err(format!(
                     "{callee} has no match; set FlintTrade's own limits instead"
@@ -294,6 +295,32 @@ impl Reader<'_> {
                 out.steps.extend(steps.steps);
                 out.origins.extend(steps.origins);
             }
+        }
+        Ok(())
+    }
+
+    /// Lets entries take one side only. An entry the other way closes what is
+    /// open and goes no further.
+    fn allow(&mut self, args: &[CallArg]) -> Read<()> {
+        let mut args = Args::new("strategy.risk.allow_entry_in", args, &["value"])?;
+        let side = match args.need("value")? {
+            Pine::Ident(side) => match side.name.as_str() {
+                "strategy.direction.long" => Some(Side::Buy),
+                "strategy.direction.short" => Some(Side::Sell),
+                "strategy.direction.all" => None,
+                _ => return Err("the side it allows changes".to_owned()),
+            },
+            _ => return Err("the side it allows changes".to_owned()),
+        };
+        args.done()?;
+        if self.conditions > 0 || self.calls > 0 || self.entered {
+            return Err("it limits entries to one side after others were allowed".to_owned());
+        }
+        if side.is_some() {
+            if self.only.is_some_and(|only| Some(only) != side) {
+                return Err("it allows entries on neither side".to_owned());
+            }
+            self.only = side;
         }
         Ok(())
     }
@@ -392,7 +419,28 @@ impl Reader<'_> {
         {
             self.note("on a candle where its price can't be worked out, such as the first few, it waits; Pine sends a market order");
         }
+        self.entered = true;
+        let refused = self.only.map(|only| match only {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        });
+        let takes_refused = match &way {
+            Val::Side(side) => Some(*side) == refused,
+            Val::SideIf(_, first, second) => [Some(*first), Some(*second)].contains(&refused),
+            _ => false,
+        };
+        if takes_refused && (limit.is_some() || trigger.is_some()) {
+            return Err(
+                "it waits for a price on a side strategy.risk.allow_entry_in refuses".to_owned(),
+            );
+        }
         let order = |side| {
+            if Some(side) == refused {
+                return Action::Close {
+                    id: None,
+                    part: None,
+                };
+            }
             Action::Enter(Box::new(Entry {
                 side,
                 size: size.clone(),
@@ -403,6 +451,11 @@ impl Reader<'_> {
                 protection: Protection::default(),
             }))
         };
+        if takes_refused {
+            self.note(
+                "an entry on the side this script does not allow closes the position instead",
+            );
+        }
         match way {
             Val::Side(side) => out.push(self.line, order(side)),
             Val::SideIf(when, first, second) => {

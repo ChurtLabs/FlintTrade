@@ -142,6 +142,16 @@ pub const ACCOUNT_WORDS: &[ValueWord] = &[
         Kind::Number,
         "candles since the one the position opened in; missing without one",
     ),
+    value(
+        "equity",
+        Kind::Number,
+        "the strategy's money with the position valued at this close; missing when it was given none",
+    ),
+    value(
+        "closed_trades",
+        Kind::Number,
+        "how many times an entry, or a part of one, was closed since the strategy started",
+    ),
 ];
 
 const fn number(name: &'static str) -> Input {
@@ -184,6 +194,14 @@ const fn period_or(name: &'static str, default: f64) -> Input {
     }
 }
 
+const fn fixed(name: &'static str) -> Input {
+    Input {
+        name,
+        takes: Takes::Fixed,
+        default: None,
+    }
+}
+
 const fn fixed_or(name: &'static str, default: f64) -> Input {
     Input {
         name,
@@ -223,6 +241,13 @@ const BOLLINGER: &[Input] = &[
 ];
 const SUPERTREND: &[Input] = &[period_or("period", 10.0), fixed_or("multiplier", 3.0)];
 const STOCHASTIC: &[Input] = &[period_or("period", 14.0), period_or("smooth", 3.0)];
+const PERCENTILE: &[Input] = &[number("source"), period("period"), fixed("percent")];
+const ALMA: &[Input] = &[
+    number("source"),
+    period("period"),
+    fixed_or("offset", 0.85),
+    fixed_or("sigma", 6.0),
+];
 const SAR: &[Input] = &[fixed_or("step", 0.02), fixed_or("max", 0.2)];
 
 use Kind::{Number as N, Truth as T, Unknown as U};
@@ -255,6 +280,36 @@ pub const CALL_WORDS: &[CallWord] = &[
         &[number("source")],
         N,
         "the values added up since the day began",
+    ),
+    call(
+        "total_so_far",
+        &[number("source")],
+        N,
+        "the values added up since the first candle",
+    ),
+    call(
+        "mean_deviation",
+        SOURCE_PERIOD,
+        N,
+        "how far the values are from their average, on average",
+    ),
+    call(
+        "percentile",
+        PERCENTILE,
+        N,
+        "the value this percent of the way from the lowest to the highest, in order; 50 is the middle one",
+    ),
+    call(
+        "percent_rank",
+        SOURCE_PERIOD,
+        N,
+        "the percent of the values before this one that are no higher",
+    ),
+    call(
+        "alma",
+        ALMA,
+        N,
+        "Arnaud Legoux moving average, its centre not rounded to a candle",
     ),
     call("macd", MACD, N, "MACD line"),
     call("macd_signal", MACD, N, "MACD's signal line"),
