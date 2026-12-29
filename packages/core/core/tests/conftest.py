@@ -195,6 +195,14 @@ def _no_reconnect_cooldown(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_holiday_read(monkeypatch):
+    """Booting an app reads the year's holidays; no test may reach the network for them."""
+    from flinttrade_core import broker_client
+
+    monkeypatch.setattr(broker_client, "HOLIDAYS_URL", "http://127.0.0.1:9/v2/market/holidays")
+
+
+@pytest.fixture(autouse=True)
 def _isolated_auth_state(tmp_path_factory):
     """Point AuthState at per-test SQLite so OTP/JWT state is fresh."""
     from flinttrade_core import auth_state as auth_state_mod
