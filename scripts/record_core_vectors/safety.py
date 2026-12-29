@@ -128,6 +128,9 @@ def ratio_pct(numerator: Decimal, denominator: Decimal) -> Decimal:
 
 class Episode:
     def __init__(self, selectors: tuple[str, ...] = ()) -> None:
+        # One account's episode: only an episode on every account is taken over
+        # before an admission asks (``KillSwitch._follow_journal_locked``).
+        self.selector = "dhan:main"
         self.affected_selectors = selectors
 
 
@@ -1284,6 +1287,17 @@ def record_check_order() -> None:
     case("daily hard stop stops at L4", order(), pnl=-20_000.0)
     case("daily P&L unavailable", order(), pnl=math.nan)
     case("opening capital unavailable", order(), capital=0.0)
+    held = [pos("RELIANCE", "100")]
+    closing = order(symbol="RELIANCE", action="SELL", quantity="100")
+    case("daily pause, an exit passes and the pause latches", closing, pnl=-3500.0, positions=held)
+    case("daily hard stop, an exit passes and the stop latches", closing, pnl=-20_000.0, positions=held)
+    case("daily P&L unavailable, an exit passes", closing, pnl=math.nan, positions=held)
+    case(
+        "daily pause, selling more than is held stops at L4",
+        order(symbol="RELIANCE", action="SELL", quantity="101"),
+        pnl=-3500.0,
+        positions=held,
+    )
     case("L1 refuses the exchange", order(exchange="NSE_INDEX"))
     case("L1 refuses the band", order(price="2700"), ltp=2450.0)
     case("L1 raises on the quantity", order(quantity="ten"))

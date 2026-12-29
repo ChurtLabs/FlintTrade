@@ -1,8 +1,8 @@
-"""Server price feed for Practice exits, under an explicit bounded read grant.
+"""Server price feed for Practice, under an explicit bounded read grant.
 
-Practice exits live in the Practice book and fire on any live price that
-reaches it. With no terminal open and no tick capture, nothing would. This
-owner closes that gap with one operator-approved grant:
+Practice exits and resting orders live in the Practice book and act on any
+live price that reaches it. With no terminal open and no tick capture, nothing
+would. This owner closes that gap with one operator-approved grant:
 
 * ``selector`` — the exact connected broker account whose quotes are read.
 * ``valid_until`` — the grant ends by itself, at most 24 hours ahead.
@@ -10,10 +10,10 @@ owner closes that gap with one operator-approved grant:
 * ``interval_seconds`` — how often each watched instrument is read.
 
 While the grant is current, a worker reads the live price of every instrument
-an active Practice exit watches, during market hours only, and hands it to
-:meth:`SandboxEngine.apply_exit_marks`. Each read binds an exact read port,
+an active Practice exit or a resting Practice order watches, during market
+hours only, and hands it to :meth:`SandboxEngine.apply_live_marks`. Each read binds an exact read port,
 is audited as ``PRACTICE_EXIT_QUOTE`` and is revoked before the price is used.
-The grant is reads only. It can never place a broker order: the exit fill is a
+The grant is reads only. It can never place a broker order: every fill is a
 Practice book fill. Granting and revoking need a fresh full operator session
 on this machine, the same check as protection grants.
 """
@@ -274,18 +274,21 @@ class PracticeExitFeed:
     # -- worker ------------------------------------------------------------
 
     def run_once(self) -> list[str]:
-        """Read every watched instrument once and apply the prices. Returns exit order ids."""
+        """Read every watched instrument once and apply the prices.
+
+        Returns the ids of the resting orders filled and the exit orders placed.
+        """
         _, value = self._read()
         grant = self._current(value)
         if grant is None or self.app.config.get("RUNTIME_ACCEPTING_REQUESTS") is not True:
             return []
         engine = self.app.config.get("DATA_SANDBOX_ENGINE")
-        if engine is None or not callable(getattr(engine, "exit_instruments", None)):
+        if engine is None or not callable(getattr(engine, "watched_instruments", None)):
             return []
         from flinttrade_data.practice_price import practice_market_is_open
 
         placed: list[str] = []
-        for item in engine.exit_instruments():
+        for item in engine.watched_instruments():
             if self._stop.is_set():
                 break
             exchange, symbol = item["exchange"], item["symbol"]
@@ -301,7 +304,8 @@ class PracticeExitFeed:
                 continue
             self.last_read_at = time.time()
             self.last_error = ""
-            placed.extend(engine.apply_exit_marks({f"{exchange}:{symbol}": ltp}))
+            done = engine.apply_live_marks({f"{exchange}:{symbol}": ltp})
+            placed.extend(done["filled"] + done["exits"])
         return placed
 
     def _loop(self) -> None:

@@ -564,7 +564,8 @@ pub struct CheckError {
 }
 
 /// Runs the five layers in the engine's order, L5, L4, L1, L2, L3, and
-/// stops at the first refusal.
+/// stops at the first refusal. L4 does not refuse an order that only reduces
+/// an open position, though it still latches the losing day.
 ///
 /// # Errors
 ///
@@ -600,8 +601,17 @@ pub fn check_order(
         },
     );
     daily_effect = l4.effect;
-    let stop = !l4.result.passed();
-    results.push(l4.result);
+    // L4 always runs, so a losing day latches whatever the order, but it
+    // never blocks a strict reduction: a losing day is when a position most
+    // needs closing.
+    let reducing = position::is_strict_reduction(Some(order), inputs.positions);
+    let l4 = if reducing {
+        LayerResult::pass(Layer::DailyPnl)
+    } else {
+        l4.result
+    };
+    let stop = !l4.passed();
+    results.push(l4);
     if stop {
         return Ok(OrderCheck {
             results,
@@ -611,7 +621,6 @@ pub fn check_order(
 
     // The symbol carries the contract's expiry; an exit is not blocked when
     // the calendar does not confirm it.
-    let reducing = position::is_strict_reduction(Some(order), inputs.positions);
     let market = MarketContext {
         risk_increasing: !reducing,
         ..inputs.market

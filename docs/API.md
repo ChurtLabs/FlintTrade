@@ -341,7 +341,8 @@ Practice simulated fills. The session claim for this book is `practice`. Source:
 | `sandbox/exits` (**GET**) | Active Practice exits. `?all=1` adds triggered, closed and removed ones, newest first. |
 | `sandbox/exits` (**POST**) | Set or edit a server-side exit. One position: `{"scope": "leg", "symbol", "exchange", "product", "stop", "target", "trail", "ltp"}`. Stop and target are prices; trail is a distance in points from the best price since it was set. Several positions together: `{"scope": "position", "legs": [{"symbol", "exchange", "product"}], "stop", "target", "trail", "marks": {"NSE:INFY": 100.5}}`, in rupees of combined open P&L. Set at least one. Levels are checked against the live price (`ltp` / `marks`, else the last recorded mark). A refusal is HTTP 400 `exit_refused` with one sentence, for example `Stop loss must be below the live price for a long position.` The same position or leg set edits its one active exit in place. When tick capture runs, the instruments are subscribed. |
 | `sandbox/exits/<exit_id>` (**DELETE**) | Remove one active exit. A triggered exit is HTTP 400 `Only an active exit can be removed.` |
-| `sandbox/exits/marks` (**POST**) | `{"marks": {"EXCHANGE:SYMBOL": price}}` from the open terminal. Only instruments an active exit watches are used: they are marked and checked. Pending orders are not filled here. Returns `exit_order_ids`. |
+| `sandbox/exits/marks` (**GET**) | `instruments`: what the resting orders and active exits need prices for. |
+| `sandbox/exits/marks` (**POST**) | `{"marks": {"EXCHANGE:SYMBOL": price}}` from the open terminal. Only instruments a resting order or an active exit watches are used. A resting order fills only while its market is open; exits are checked at any time. Returns `filled_order_ids` and `exit_order_ids`. |
 | `sandbox/export` (**GET**) · `sandbox/import` (**POST**) | Export sandbox state, or restore it. Restore requires a Practice session JWT. Any other session, including an API key, is HTTP 403 `Restore is available in Practice Mode only.` Restored fills are stored with strategy `Restored from backup`. They are not sent to a broker and do not re-enter the order path. The desk shows a **Restored** tag whose tooltip is `Restored from backup. Not sent to a broker or checked by the decision model.` the decision model, strategy, benchmark, and training readers omit them. P&L still counts them. Performance shows `Excludes 1 restored fill` or `Excludes N restored fills`, and hides that line when the count is 0. |
 
 ### Strategies (`/api/v1/strategies/*`; Vite proxy `/ft-api/api/v1/strategies/*`)
@@ -430,7 +431,11 @@ requested price and quantity as an executed trade. Authoritative native fill
 ingestion is not connected to this store yet, so new live submissions do not
 populate the execution journal. Existing rows are retained unchanged; older
 submission-derived rows are not retroactively verified as fills. Practice fills
-remain owned by the local sandbox. Live P&L is computed client-side in the MTM
+remain owned by the local sandbox, and the journal reads them from there on
+each request, so fills made since the last reset are all listed. They carry
+`mode` `practice` and strategy names as stored; a closing fill also carries its
+entry, its exit and its P&L before charges, and an opening fill has no `pnl`. A
+session with Live unlocked does not receive them. Live P&L is computed client-side in the MTM
 Monitor widget from real positions.
 
 | Endpoint | Purpose |
@@ -577,9 +582,10 @@ An invalid body is HTTP 400 `protection_request_invalid`. An operator error
 is HTTP 403. Custody that cannot be read is HTTP 503
 `protection_custody_unavailable`.
 
-### Practice exit price feed (`/api/v1/practice/exit-feed`)
+### Practice price feed (`/api/v1/practice/exit-feed`)
 
-Lets the server read live prices for Practice exits while no terminal is open.
+Lets the server read live prices for resting Practice orders and Practice exits
+while no terminal is open.
 Same operator check as protection grants: a loopback full operator session
 with `admin.accounts.read` and `admin.accounts.write`. Responses use
 `Cache-Control: no-store`. The grant is reads only and never places a broker
@@ -592,7 +598,7 @@ order.
 | `POST /api/v1/practice/exit-feed/revoke` | Body is exactly `expected_revision`. HTTP 200. |
 
 While the grant is current, the server reads the quote of every instrument an
-active Practice exit watches through an exact read port on that account, during
+active Practice exit or resting Practice order watches through an exact read port on that account, during
 market hours only. Each read spends one of `max_reads`, is audited as
 `PRACTICE_EXIT_QUOTE`, and is revoked before the price is used. The grant ends
 at `valid_until`, when the reads run out, when it is revoked, or when the
@@ -970,7 +976,8 @@ Request fields:
 | `variety` | string | no | `gtt` is refused with HTTP 422 `gtt_unsupported`. |
 
 A `MARKET` order with no live price is refused with HTTP 400. `LIMIT`, `SL` and
-`SL-M` orders rest in Practice until a live tick matches them.
+`SL-M` orders rest in Practice until a live price matches them. That price comes
+from the open terminal or the server price feed, so a broker must be connected.
 
 Responses.
 
@@ -983,7 +990,7 @@ Responses.
 | `price_basis` `ltp`, no broker connected, and not a MARKET exit | 400 | `status` `error`, `message` `No live price for {symbol}. Connect a broker.` |
 | MARKET exit with no live price, or a MARKET exit that carries a last price while no broker is connected | 400 | `status` `error`, `code` `practice_exit_no_live_price`, `message` `No live price for {symbol}. Use a limit exit.` |
 | Option outside market hours | 400 | `message` `Option prices go stale outside market hours. Try again when the market opens.` |
-| LIMIT or stop order, tick capture off | 503 | `message` `Practice LIMIT and stop orders require tick capture to be running`. |
+| LIMIT or stop order, no broker connected | 400 | `status` `error`, `message` `No live price for {symbol}. Connect a broker.` |
 | No JWT with a `mode` claim | 401 | `message` `Authentication required. Provide a valid JWT with a mode claim`. |
 | Example session | 403 | `code` `mode_blocked`. See [Error responses](#7-error-responses). |
 

@@ -16,6 +16,7 @@ import { useBrokerAccounts } from "@/hooks/useBrokerAccounts";
 import { useNotificationFeed } from "@/components/NotificationCentre/useNotificationFeed";
 import { NoConnectionOverlay } from "@/components/NoConnectionOverlay";
 import { LockScreen } from "@/components/LockScreen";
+import { PracticePriceRelay } from "@/components/PracticePriceRelay";
 import CommandPalette from "@/components/CommandPalette/CommandPalette";
 import DocsSearch, { type DocSearchResult } from "@/components/DocsSearch/DocsSearch";
 import ChangelogViewer from "@/components/Changelog/ChangelogViewer";
@@ -246,6 +247,7 @@ export default function AppLayout() {
         Skip to main content
       </a>
       {operatorProbesEnabled() ? <OperatorIncidentProbes /> : null}
+      {liveMarketDataEnabled && mode === "practice" ? <PracticePriceRelay /> : null}
       <header className="relative z-20 flex flex-col shrink-0">
         <TopBarV2 chromeTarget={setWorkspaceChrome} />
         {primaryBannerKind ? (

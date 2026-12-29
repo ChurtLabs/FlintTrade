@@ -40,8 +40,9 @@ locally. Orders never reach a broker. A fresh login opens in Practice.
 Example runs on sample data without a broker.
 
 An order is admitted by the decision model first. Then Practice fills a market
-order at the live price. LIMIT and stop orders are refused today, because they
-need tick capture, which this version does not have.
+order at the live price. LIMIT and stop orders rest until a live price matches
+them, while FlintTrade is open or the server price feed is on. Without a
+connected broker there is no live price, so they are refused.
 See [Exercise the practice order path](API.md#61-exercise-the-practice-order-path).
 
 ### What is Example?

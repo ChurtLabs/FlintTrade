@@ -189,7 +189,6 @@ const mockPracticeExits = vi.hoisted(() => ({ exits: [] as unknown[], refetch: (
 vi.mock("@/hooks/usePracticeExits", () => ({
   usePracticeExits: () => ({ exits: mockPracticeExits.exits, refetch: mockPracticeExits.refetch }),
   useFiredExitNotices: () => undefined,
-  PracticeExitPriceRelay: () => null,
 }));
 const mockPracticeExitDialog = vi.fn();
 vi.mock("../PracticeExitDialog", () => ({

@@ -927,10 +927,12 @@ full-width line under the position, with no notification. The Practice
 review dialog also shows the refusal. **Limit exit** opens the exit ticket as
 **LIMIT** for the full open quantity, with the price empty.
 
-In Practice, every **LIMIT** or stop order returns 503 with
-`Practice LIMIT and stop orders require tick capture to be running`. Tick
-capture is not available in this version, so today that also stops
-**Limit exit**, **Exit now** and every option order in Practice.
+In Practice, a **LIMIT** or stop order rests until a live price matches it.
+The price comes from FlintTrade while it is open, or from the server price feed
+(**Settings → Practice Mode → Server price feed for Practice**) while it is
+closed. Orders fill during market hours only. With no broker connected there is
+no live price, so the order is refused with
+`No live price for {symbol}. Connect a broker.`
 
 **Stop-loss and target.** A Live bracket goes out as separate orders through
 `POST /api/v1/orders/bracket`: the entry plus exactly one stop-loss or one
@@ -1129,9 +1131,9 @@ position closed by hand retires its exit. The desk says
 `Practice · INFY closed on its trailing stop.`
 
 Exits fire on live prices from the open terminal or the server price feed. To keep them working while FlintTrade is
-closed, open **Settings → Practice Mode → Server price feed for exits**, choose an
+closed, open **Settings → Practice Mode → Server price feed for Practice**, choose an
 account, how long (up to 24 hours), how often and the most reads, and choose
-**Turn on**. The server reads only the instruments an active exit watches,
+**Turn on**. The server reads only the instruments an active exit or a resting order watches,
 during market hours, and never places a broker order. Live has no server-side
 exits: a Live bracket still takes exactly one stop-loss or one target.
 

@@ -127,6 +127,19 @@ class TestWorker:
         assert len(placed) == 1
         assert engine.get_positions() == []
 
+    def test_prices_fill_resting_orders(
+        self, feed: PracticeExitFeed, app: Flask, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = app.config["DATA_SANDBOX_ENGINE"]
+        resting = engine.place_order("INFY", "NSE", "BUY", 1, 99.0, order_type="LIMIT")
+        feed.configure(_policy(), 0, subject="op", actor="actor:op")
+        prices = iter([99.5, 98.5])
+        monkeypatch.setattr(feed, "read_ltp", lambda *_: next(prices))
+        monkeypatch.setattr("flinttrade_data.practice_price.practice_market_is_open", lambda *_: True)
+        assert feed.run_once() == []
+        assert feed.run_once() == [resting["order_id"]]
+        assert feed.run_once() == []
+
     def test_no_reads_without_a_grant_or_outside_market_hours(
         self, feed: PracticeExitFeed, app: Flask, monkeypatch: pytest.MonkeyPatch
     ) -> None:
