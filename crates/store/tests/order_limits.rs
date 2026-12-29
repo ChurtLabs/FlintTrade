@@ -7,7 +7,7 @@ use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::overtrading::{GuardRecord, SymbolRecord};
 use flinttrade_store::order_limits::{
-    AiPermission, DB_NAME, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits,
+    AiPermission, DB_NAME, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits, ai_account,
 };
 use time::macros::date;
 
@@ -29,9 +29,11 @@ fn the_last_change_is_in_force() {
 
     let mut limits = OrderLimits::START;
     limits.lots.user = 8;
-    db.save_limits(&limits, 1).expect("save");
+    db.save_limits(&limits, 1, date!(2026 - 07 - 28))
+        .expect("save");
     limits.loss_pause_pct = Decimal::new(25, 1);
-    db.save_limits(&limits, 2).expect("save");
+    db.save_limits(&limits, 2, date!(2026 - 07 - 28))
+        .expect("save");
     drop(db);
 
     let db = OrderLimitsDb::open(&path).expect("open again");
@@ -48,7 +50,7 @@ fn limits_that_do_not_read_are_an_error() {
     let db = OrderLimitsDb::open(&path).expect("open");
     db.connection()
         .execute(
-            "INSERT INTO limits_changes (limits, changed_ms) VALUES ('{\"lots_per_order\": 0}', 1)",
+            "INSERT INTO limits_changes (limits, changed_ms) VALUES ('{\"lots_per_order\": 501}', 1)",
             [],
         )
         .expect("write");
@@ -203,7 +205,8 @@ fn a_file_from_before_the_ai_permission_is_brought_up_to_date() {
     let db = OrderLimitsDb::open(&path).expect("open");
     let mut limits = OrderLimits::START;
     limits.lots.user = 8;
-    db.save_limits(&limits, 1).expect("save");
+    db.save_limits(&limits, 1, date!(2026 - 07 - 28))
+        .expect("save");
     db.connection()
         .execute_batch("DROP TABLE ai_permission; PRAGMA user_version = 1")
         .expect("as it was");
@@ -211,4 +214,49 @@ fn a_file_from_before_the_ai_permission_is_brought_up_to_date() {
     let db = OrderLimitsDb::open(&path).expect("open again");
     assert_eq!(db.limits().expect("read").limits, limits);
     assert_eq!(db.ai_permission().expect("read"), None);
+}
+
+#[test]
+fn a_loss_step_switched_off_is_lifted_for_that_day_and_kept_for_ai() {
+    let db = OrderLimitsDb::in_memory().expect("open");
+    let (today, before) = (date!(2026 - 07 - 28), date!(2026 - 07 - 27));
+    let latch = |latch| Effect {
+        freeze: Some(Decimal::ONE_HUNDRED),
+        latch: Some(latch),
+    };
+    for account in ["practice:default", "upstox:A"] {
+        db.apply_day(account, today, latch(Latch::Pause))
+            .expect("ok");
+        db.apply_day(account, today, latch(Latch::HardStop))
+            .expect("ok");
+    }
+    db.apply_day("upstox:A", before, latch(Latch::Pause))
+        .expect("ok");
+    let state = |account: &str, day| {
+        let state = db.day(account, day).expect("read");
+        state.map(|state| (state.paused, state.killed))
+    };
+
+    let mut limits = OrderLimits::START;
+    db.save_limits(&limits, 1, today).expect("save");
+    assert_eq!(state("upstox:A", today), Some((true, true)));
+    assert_eq!(state(&ai_account("upstox:A"), today), None);
+
+    limits.loss_pause_pct = Decimal::ZERO;
+    db.save_limits(&limits, 2, today).expect("save");
+    for account in ["practice:default", "upstox:A"] {
+        assert_eq!(state(account, today), Some((false, true)));
+        assert_eq!(state(&ai_account(account), today), Some((true, false)));
+    }
+    limits.loss_close_pct = Decimal::ZERO;
+    db.save_limits(&limits, 3, today).expect("save");
+    assert_eq!(state("upstox:A", today), Some((false, true)));
+    limits.loss_close_rupees = Decimal::ZERO;
+    db.save_limits(&limits, 4, today).expect("save");
+    assert_eq!(state("upstox:A", today), Some((false, false)));
+    assert_eq!(state(&ai_account("upstox:A"), today), Some((true, false)));
+    assert_eq!(state("upstox:A", before), Some((true, false)));
+    // What is being closed is still being closed.
+    let closing = db.unfinished_closes().expect("read");
+    assert_eq!(closing, ["practice:default", "upstox:A"]);
 }

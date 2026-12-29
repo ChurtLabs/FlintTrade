@@ -211,12 +211,14 @@ pub fn breach(limits: &Limits, capital: Decimal, pnl: Decimal) -> Option<Breach>
         return None;
     }
     let loss = -pnl;
+    // A limit past every number is none.
     let reached = |limit: f64| {
-        capital <= Decimal::ZERO
-            || matches!(
-                ratio::compare_pct(loss, capital, limit),
-                Some(Ordering::Greater | Ordering::Equal)
-            )
+        limit.is_finite()
+            && (capital <= Decimal::ZERO
+                || matches!(
+                    ratio::compare_pct(loss, capital, limit),
+                    Some(Ordering::Greater | Ordering::Equal)
+                ))
     };
     let stop = |limit_pct| {
         Some(Breach {

@@ -7,7 +7,8 @@
 //!   with when it was made; the last one is in force, and with none the
 //!   starting limits are.
 //! - `day_state`: for each account and IST day, the money it opened with and
-//!   whether the day's loss has paused entries or closed everything.
+//!   whether the day's loss has paused entries or closed everything. What
+//!   stops only AI has a row of its own ([`ai_account`]).
 //! - `unfinished_close`: each account the day's loss is closing that still
 //!   holds something, so the close goes on after midnight and a restart.
 //! - `kill_switch`: the kill switch's last press while it is on: why, when,
@@ -111,6 +112,16 @@ pub enum OrderLimitsError {
 
 /// A `Result` with [`OrderLimitsError`].
 pub type Result<T> = std::result::Result<T, OrderLimitsError>;
+
+/// What an AI account's name begins with here. No broker account's does: the
+/// part before its `:` is an adapter's name.
+const AI: &str = "ai/";
+
+/// The name under which the day of AI's orders on `account` is kept.
+#[must_use]
+pub fn ai_account(account: &str) -> String {
+    format!("{AI}{account}")
+}
 
 /// The limits in force, and when they were set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,16 +254,40 @@ impl OrderLimitsDb {
             .ok_or(OrderLimitsError::Unreadable("limit"))
     }
 
-    /// Puts `limits` in force.
+    /// Puts `limits` in force. What a loss step that is now off stopped on
+    /// `today` is lifted from every account, so switching it on again starts
+    /// afresh; AI stays stopped until the next day. A close that is not
+    /// finished goes on.
     ///
     /// # Errors
     ///
     /// When SQLite fails; the earlier limits stay in force.
-    pub fn save_limits(&self, limits: &OrderLimits, now_ms: i64) -> Result<()> {
-        self.connection.execute(
+    pub fn save_limits(&self, limits: &OrderLimits, now_ms: i64, today: Date) -> Result<()> {
+        let off = rusqlite::params![
+            today.to_string(),
+            !limits.pauses_on_loss(),
+            !limits.closes_on_loss(),
+            AI
+        ];
+        let change = self.connection.unchecked_transaction()?;
+        change.execute(
+            "INSERT INTO day_state (account, day, opening_capital, paused)
+             SELECT ?4 || account, day, opening_capital, 1 FROM day_state
+             WHERE day = ?1 AND substr(account, 1, length(?4)) <> ?4
+                 AND ((?2 AND paused) OR (?3 AND closed))
+             ON CONFLICT (account, day) DO UPDATE SET paused = 1",
+            off,
+        )?;
+        change.execute(
+            "UPDATE day_state SET paused = paused AND NOT ?2, closed = closed AND NOT ?3
+             WHERE day = ?1 AND substr(account, 1, length(?4)) <> ?4",
+            off,
+        )?;
+        change.execute(
             "INSERT INTO limits_changes (limits, changed_ms) VALUES (?, ?)",
             rusqlite::params![Value::Object(limits.to_json()).to_string(), now_ms],
         )?;
+        change.commit()?;
         Ok(())
     }
 
@@ -326,16 +361,16 @@ impl OrderLimitsDb {
         Ok(())
     }
 
-    /// Forgets the day `account` was having: a Practice account that was
-    /// started again.
+    /// Forgets the day `account` was having, and AI's on it: a Practice
+    /// account that was started again.
     ///
     /// # Errors
     ///
     /// When SQLite fails.
     pub fn clear_day(&self, account: &str, day: Date) -> Result<()> {
         self.connection.execute(
-            "DELETE FROM day_state WHERE account = ? AND day = ?",
-            [account, &day.to_string()],
+            "DELETE FROM day_state WHERE account IN (?, ?) AND day = ?",
+            [account, &ai_account(account), &day.to_string()],
         )?;
         self.close_finished(account)
     }

@@ -267,12 +267,14 @@ fn kill_card(v: &SafetyView, asked: bool) -> Card {
 /// much of the way to closing everything it has gone.
 fn day_card(day: &LossDay) -> Card {
     let stopped = risk_limits::day_words(day);
-    let used = safety_view::used(day.pnl, day.closes_at_loss);
     let mut lines: Vec<Line> = risk_limits::day_rows(day)
         .into_iter()
         .map(|(label, value)| figure(label, value, Tone::Plain))
         .collect();
-    lines.push(bar(used, stopped.is_some()));
+    if let Some(limit) = day.closes_at_loss {
+        let used = safety_view::used(day.pnl, limit.0);
+        lines.push(bar(used, stopped.is_some()));
+    }
     lines.extend(stopped.map(note));
     Card {
         title: desk::DAY_LOSS.to_owned(),
@@ -382,7 +384,7 @@ impl Render for SafetyPanel {
 mod tests {
     use super::*;
     use crate::order_gate::Account;
-    use flinttrade_view::engine::KillSwitchPage;
+    use flinttrade_view::engine::{KillSwitchPage, LimitValue};
     use std::str::FromStr;
 
     fn d(text: &str) -> Decimal {
@@ -406,8 +408,8 @@ mod tests {
         let day = LossDay {
             opening: d("1000000"),
             pnl: d("-31000"),
-            pauses_at_loss: d("30000"),
-            closes_at_loss: d("50000"),
+            pauses_at_loss: Some(LimitValue(d("30000"))),
+            closes_at_loss: Some(LimitValue(d("50000"))),
             paused: true,
             closed: false,
         };
@@ -423,6 +425,12 @@ mod tests {
             share: 0.62,
             tone: Tone::Bad
         }));
+        let off = LossDay {
+            closes_at_loss: None,
+            ..day.clone()
+        };
+        let no_bar = day_card(&off);
+        assert!(!no_bar.lines.iter().any(|l| matches!(l, Line::Bar { .. })));
         assert_eq!(
             presses(&desk_cards(&v, true)[0])[1].0,
             desk::KILL_CLOSE_AGAIN

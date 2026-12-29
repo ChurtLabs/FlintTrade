@@ -38,10 +38,10 @@ impl Trader {
     }
 }
 
-/// The most lots one derivative order may carry.
+/// The most lots one derivative order may carry; 0 is no limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LotLimits {
-    /// The user's own orders.
+    /// The user's own orders; 0 is no limit but the exchange's freeze.
     pub user: u32,
     /// Orders from AI or other automation.
     pub ai: u32,

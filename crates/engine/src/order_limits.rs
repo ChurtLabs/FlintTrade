@@ -28,13 +28,14 @@ use std::path::PathBuf;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::{IntradaySquareOff, PracticeStatus};
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::limits::{FIELDS, LimitsError, OrderLimits};
 use flinttrade_core::safety::overtrading::{GuardRecord, OvertradingGuard};
 use flinttrade_store::order_limits::{
-    AiPermission, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits,
+    AiPermission, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits, ai_account,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -123,6 +124,35 @@ impl Remembered {
         self.unsaved
             .get(&(account.to_owned(), day))
             .and_then(|effect| effect.latch)
+    }
+
+    /// The day `account` is having as an order from `trader` meets it, and
+    /// a latch of it that could not be saved. Whatever stops the user stops
+    /// AI; what stopped only AI stops nothing of the user's.
+    #[must_use]
+    pub fn day_for(
+        &self,
+        (account, trader): (&str, Trader),
+        day: Date,
+    ) -> (StoredState, Option<Latch>) {
+        let own = (self.day(account, day), self.unsaved(account, day));
+        if trader == Trader::User {
+            return own;
+        }
+        let ai = ai_account(account);
+        let stored = match (own.0, self.day(&ai, day)) {
+            (StoredState::Unavailable, _) | (_, StoredState::Unavailable) => {
+                StoredState::Unavailable
+            }
+            (StoredState::Present(own), StoredState::Present(ai)) => {
+                StoredState::Present(daily::State {
+                    paused: own.paused || ai.paused,
+                    ..own
+                })
+            }
+            (StoredState::Missing, other) | (other, StoredState::Missing) => other,
+        };
+        (stored, own.1.or_else(|| self.unsaved(&ai, day)))
     }
 
     /// Whether a day's loss, today's or an earlier one, is still closing
@@ -330,7 +360,18 @@ impl State {
         let limits = saved.limits;
         self.remembered.saved = saved;
         self.lots = limits.lots;
-        self.safety = limits.safety(self.remembered.base.clone());
+        let base = self.remembered.base.clone();
+        let own = SafetyConfig {
+            // No cap on shares either: a derivative's is the freeze.
+            qty_limits: base
+                .qty_limits
+                .keys()
+                .map(|on| (on.clone(), i64::MAX))
+                .collect(),
+            ..base.clone()
+        };
+        self.safety = limits.for_trader(Trader::User).safety(own);
+        self.ai_safety = limits.for_trader(Trader::Ai).safety(base);
         self.live_guards.set_config(limits.overtrading());
         self.practice
             .book
@@ -369,12 +410,13 @@ impl State {
 
     /// The Practice account's stored day. A day kept from before the account
     /// was started again is forgotten.
-    fn practice_day(&mut self, day: Date) -> StoredState {
-        let stored = self.remembered.day(PRACTICE_ACCOUNT, day);
+    fn practice_day(&mut self, trader: Trader, day: Date) -> (StoredState, Option<Latch>) {
+        let account = (PRACTICE_ACCOUNT, trader);
+        let stored = self.remembered.day_for(account, day);
         let book = &self.practice.book;
         let new = book.trades.is_empty() && book.orders.is_empty() && book.positions.is_empty();
         if new
-            && let StoredState::Present(state) = &stored
+            && let StoredState::Present(state) = &stored.0
             && (state.paused || state.killed || state.opening_risk_capital != book.day(day).opening)
         {
             let forgotten = self
@@ -384,19 +426,20 @@ impl State {
                 .is_some_and(|db| db.clear_day(PRACTICE_ACCOUNT, day).is_ok());
             if forgotten {
                 self.remembered.closing.remove(PRACTICE_ACCOUNT);
-                self.remembered
-                    .unsaved
-                    .remove(&(PRACTICE_ACCOUNT.to_owned(), day));
-                return StoredState::Missing;
+                for kept in [PRACTICE_ACCOUNT.to_owned(), ai_account(PRACTICE_ACCOUNT)] {
+                    self.remembered.unsaved.remove(&(kept, day));
+                }
+                return (StoredState::Missing, None);
             }
         }
         stored
     }
 
-    /// What L4 reads about the Practice account's day at `now`.
-    pub fn practice_loss(&mut self, now: IstDateTime) -> DayLoss {
+    /// What L4 reads about the Practice account's day at `now`, for an order
+    /// from `trader`.
+    pub fn practice_loss(&mut self, now: IstDateTime, trader: Trader) -> DayLoss {
         let day = now.date();
-        let mut stored = self.practice_day(day);
+        let (mut stored, unsaved) = self.practice_day(trader, day);
         let money = self.practice.book.day(day);
         let closing = self.remembered.closing(PRACTICE_ACCOUNT);
         if closing && self.remembered.is_read() {
@@ -415,9 +458,53 @@ impl State {
             opening: money.opening,
             pnl: money.pnl,
             stored,
-            unsaved: self.remembered.unsaved(PRACTICE_ACCOUNT, day),
+            unsaved,
             closing,
         }
+    }
+
+    /// The safety layers' settings for an order from `trader`.
+    #[must_use]
+    pub fn safety_for(&self, trader: Trader) -> SafetyConfig {
+        match trader {
+            Trader::User => self.safety.clone(),
+            Trader::Ai => self.ai_safety.clone(),
+        }
+    }
+
+    /// Keeps what a check of an order from `trader` on `account` asked for;
+    /// `false` when it could not be saved.
+    ///
+    /// AI's own steps can come sooner than the user's. What they stop is kept
+    /// apart and stops only AI: the user's day gets the step of their own
+    /// that this loss has reached, if any.
+    pub fn keep_check(
+        &mut self,
+        (account, trader): (&str, Trader),
+        today: Date,
+        effect: Effect,
+        stored: &StoredState,
+        pnl: Option<Decimal>,
+    ) -> bool {
+        let capital = match stored {
+            StoredState::Present(day) => Some(day.opening_risk_capital),
+            StoredState::Missing | StoredState::Unavailable => effect.freeze,
+        };
+        let (Trader::Ai, Some(_), Some(capital), Some(pnl)) = (trader, effect.latch, capital, pnl)
+        else {
+            return self.remembered.keep_day(account, today, effect);
+        };
+        let own = Effect {
+            freeze: Some(capital),
+            latch: daily::breach(&self.safety.daily_limits(), capital, pnl)
+                .map(|breach| breach.latch),
+        };
+        let ai = Effect {
+            freeze: Some(capital),
+            latch: Some(Latch::Pause),
+        };
+        let kept = self.remembered.keep_day(account, today, own);
+        self.remembered.keep_day(&ai_account(account), today, ai) && kept
     }
 
     /// Whether the Practice account has an open position or a resting order.
@@ -447,7 +534,7 @@ impl State {
             self.remembered.close_finished(PRACTICE_ACCOUNT);
             return None;
         }
-        let loss = self.practice_loss(now);
+        let loss = self.practice_loss(now, Trader::User);
         // Not `daily::check`: that stops at a pause already set, and a day
         // that was paused must still be closed when it goes on losing.
         let (capital, freeze) = match &loss.stored {
@@ -507,12 +594,18 @@ impl DayLoss {
 }
 
 /// The loss at which each step comes, in rupees, for a day begun with
-/// `opening`: entries stop, then everything closes.
+/// `opening`: entries stop, then everything closes. `None` for a step that
+/// is off.
 #[must_use]
-pub fn loss_steps(limits: &OrderLimits, opening: Decimal) -> (Decimal, Decimal) {
-    let share = |pct: Decimal| (opening * pct / Decimal::ONE_HUNDRED).max(Decimal::ZERO);
-    let close = share(limits.loss_close_pct).min(limits.loss_close_rupees);
-    (share(limits.loss_pause_pct).min(close), close)
+pub fn loss_steps(limits: &OrderLimits, opening: Decimal) -> (Option<Decimal>, Option<Decimal>) {
+    let on = |value: Decimal| (!value.is_zero()).then_some(value);
+    let share =
+        |pct: Decimal| on(pct).map(|pct| (opening * pct / Decimal::ONE_HUNDRED).max(Decimal::ZERO));
+    let least = |one: Option<Decimal>, other: Option<Decimal>| one.into_iter().chain(other).min();
+    let close = least(share(limits.loss_close_pct), on(limits.loss_close_rupees));
+    let pause =
+        share(limits.loss_pause_pct).map(|pause| close.map_or(pause, |close| pause.min(close)));
+    (pause, close)
 }
 
 fn refusal_words(error: &LimitsError) -> String {
@@ -552,13 +645,15 @@ pub fn label(name: &str) -> &'static str {
         "entry_wait_seconds" => "The wait between entries",
         "entries_per_contract" => "Entries per contract a day",
         "losses_in_a_row" => "Losses in a row",
-        _ => "The pause after losses",
+        "losses_pause_seconds" => "The pause after losses",
+        "price_guard_pct" => "How far past the market a price may be",
+        _ => "How far past the market a price may be in rupees",
     }
 }
 
 /// The limits in force as the routes answer them.
 fn report(state: &mut State, now: IstDateTime) -> Response {
-    let loss = state.practice_loss(now);
+    let loss = state.practice_loss(now, Trader::User);
     let opening = match &loss.stored {
         StoredState::Present(day) => day.opening_risk_capital,
         _ => loss.opening,
@@ -588,8 +683,8 @@ fn report(state: &mut State, now: IstDateTime) -> Response {
                 "practice_day": {
                     "opening": opening.round_dp(2).to_string(),
                     "pnl": loss.pnl.round_dp(2).to_string(),
-                    "pauses_at_loss": pause.round_dp(2).to_string(),
-                    "closes_at_loss": close.round_dp(2).to_string(),
+                    "pauses_at_loss": pause.map(|loss| loss.round_dp(2).to_string()),
+                    "closes_at_loss": close.map(|loss| loss.round_dp(2).to_string()),
                     "paused": loss.paused(),
                     "closed": loss.closed(),
                 },
@@ -663,7 +758,9 @@ pub fn save(state: &mut State, services: &Services, request: &Request) -> Respon
             "Not changed. Your order limits could not be saved. Try again in a moment.",
         )
     };
-    if !state.open_limits() {
+    let now = services.clock.now();
+    // What a step stopped has to be saved before it can be lifted.
+    if !state.open_limits() || !state.remembered.save_again(now.date()) {
         return not_saved();
     }
     let body = request.json_object();
@@ -676,13 +773,12 @@ pub fn save(state: &mut State, services: &Services, request: &Request) -> Respon
         Ok(limits) => limits,
         Err(error) => return refused(&error),
     };
-    let now = services.clock.now();
     let changed_ms = now.unix_millis();
     let kept = state
         .remembered
         .db
         .as_ref()
-        .is_some_and(|db| db.save_limits(&limits, changed_ms).is_ok());
+        .is_some_and(|db| db.save_limits(&limits, changed_ms, now.date()).is_ok());
     if !kept {
         return not_saved();
     }

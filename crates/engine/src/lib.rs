@@ -245,6 +245,8 @@ pub struct State {
     pub remembered: Remembered,
     /// The safety layers' limits.
     pub safety: SafetyConfig,
+    /// The same for AI's orders, which keep a limit the user switched off.
+    pub ai_safety: SafetyConfig,
     /// FlintTrade's own limit on an order's size, in lots.
     pub lots: LotLimits,
     /// One overtrading guard per Live account.
@@ -324,6 +326,7 @@ impl Engine {
                 kill: KillState::default(),
                 remembered,
                 safety: safety_limits(),
+                ai_safety: safety_limits(),
                 lots: LotLimits::START,
                 live_guards: OvertradingGuards::new(OvertradingConfig::default()),
                 practice: PracticeDesk {

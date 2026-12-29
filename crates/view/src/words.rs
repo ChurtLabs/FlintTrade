@@ -1644,7 +1644,8 @@ pub mod settings {
     /// Risk: under the order limits.
     pub const ORDER_LIMITS_DETAIL: &str = "Checked on every new order, in Practice and Live. \
         They never stop you closing a position. An order from this desk still carries at \
-        most your lots, so a larger position closes in several orders.";
+        most your lots, so a larger position closes in several orders. You can change any of \
+        them, or turn it off with 0. AI keeps the starting value of one you turn off.";
     /// Risk: the PIN's box beside Turn off.
     pub const KILL_PIN: &str = "PIN to turn it off";
     /// The switch is being turned off.
@@ -1667,8 +1668,13 @@ pub mod settings {
     }
     /// Risk: after a count of seconds.
     pub const SECONDS: &str = "seconds";
+    /// Risk: a limit that is switched off.
+    pub const LIMIT_OFF: &str = "Off";
     /// Risk: a limit that 0 switches off.
     pub const ZERO_IS_OFF: &str = "0 turns it off.";
+    /// Risk: beside [`ZERO_IS_OFF`]'s place, for a limit that has a percent
+    /// and an amount in rupees.
+    pub const BOTH_ZERO_IS_OFF: &str = "It is off when both the percent and the rupees are 0.";
     /// Risk: the PIN box.
     pub const LIMITS_PIN: &str = "Your PIN";
     /// Risk: saves the limits that were changed.

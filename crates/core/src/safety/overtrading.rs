@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, Duration, Time};
 
 use crate::ist::IstDateTime;
+use crate::orders::lots::Trader;
 use crate::safety::mtm::canonical_selector;
 
 /// The guard's thresholds.
@@ -37,6 +38,20 @@ pub struct OvertradingConfig {
     pub max_hold_hours: Decimal,
     /// Orders per symbol per IST date; zero or less is no limit.
     pub daily_trade_limit_per_symbol: i64,
+    /// Which of these the user's own entries are not held to. AI's always
+    /// are.
+    pub off_for_user: OffForUser,
+}
+
+/// The guard's rules the user switched off for their own entries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OffForUser {
+    /// The wait between entries in one symbol.
+    pub wait: bool,
+    /// The day's count of entries in one symbol.
+    pub count: bool,
+    /// The pause after losing trades in a row.
+    pub losses: bool,
 }
 
 impl Default for OvertradingConfig {
@@ -47,6 +62,7 @@ impl Default for OvertradingConfig {
             loss_pause_seconds: 300,
             max_hold_hours: Decimal::from(6),
             daily_trade_limit_per_symbol: 10,
+            off_for_user: OffForUser::default(),
         }
     }
 }
@@ -258,7 +274,17 @@ impl OvertradingGuard {
     /// [`OvertradingRefusal`]: the pause, the cooldown or the daily count,
     /// checked in that order.
     pub fn can_trade(&mut self, symbol: &str, at: IstDateTime) -> Result<(), OvertradingRefusal> {
-        if let Some(until) = self.pause_until.filter(|&until| at < until) {
+        self.may_trade(OffForUser::default(), symbol, at)
+    }
+
+    /// [`Self::can_trade`] without the rules in `off`.
+    fn may_trade(
+        &mut self,
+        off: OffForUser,
+        symbol: &str,
+        at: IstDateTime,
+    ) -> Result<(), OvertradingRefusal> {
+        if let Some(until) = self.pause_until.filter(|&until| at < until && !off.losses) {
             return Err(OvertradingRefusal::Paused {
                 losses: self.consecutive_losses,
                 remaining_seconds: whole_seconds(until.as_offset() - at.as_offset()),
@@ -267,7 +293,7 @@ impl OvertradingGuard {
         let config = self.config;
         let state = self.symbols.entry(symbol.to_owned()).or_default();
         state.roll_day(at);
-        if let Some(last) = state.last_order_at {
+        if let Some(last) = state.last_order_at.filter(|_| !off.wait) {
             let elapsed = at.as_offset() - last.as_offset();
             let cooldown = Duration::seconds(config.cooldown_seconds);
             if elapsed < cooldown {
@@ -277,7 +303,10 @@ impl OvertradingGuard {
             }
         }
         let limit = config.daily_trade_limit_per_symbol;
-        if limit > 0 && i64::try_from(state.daily_trade_count).unwrap_or(i64::MAX) >= limit {
+        if limit > 0
+            && !off.count
+            && i64::try_from(state.daily_trade_count).unwrap_or(i64::MAX) >= limit
+        {
             return Err(OvertradingRefusal::DailyLimit { limit });
         }
         Ok(())
@@ -294,6 +323,27 @@ impl OvertradingGuard {
     /// [`OvertradingRefusal`], as [`can_trade`](Self::can_trade) answers it.
     pub fn admit(&mut self, symbol: &str, at: IstDateTime) -> Result<(), OvertradingRefusal> {
         self.can_trade(symbol, at)?;
+        self.record_order(symbol, at);
+        Ok(())
+    }
+
+    /// [`Self::admit`] for an entry from `trader`: the user's own is not held
+    /// to a rule they switched off, and still counts.
+    ///
+    /// # Errors
+    ///
+    /// [`OvertradingRefusal`], as [`can_trade`](Self::can_trade) answers it.
+    pub fn admit_from(
+        &mut self,
+        trader: Trader,
+        symbol: &str,
+        at: IstDateTime,
+    ) -> Result<(), OvertradingRefusal> {
+        let off = match trader {
+            Trader::User => self.config.off_for_user,
+            Trader::Ai => OffForUser::default(),
+        };
+        self.may_trade(off, symbol, at)?;
         self.record_order(symbol, at);
         Ok(())
     }
@@ -439,7 +489,7 @@ impl OvertradingGuards {
     }
 
     /// Checks and counts one new entry for `symbol` on `selector`'s guard
-    /// ([`OvertradingGuard::admit`]).
+    /// ([`OvertradingGuard::admit_from`]).
     ///
     /// # Errors
     ///
@@ -449,10 +499,11 @@ impl OvertradingGuards {
     pub fn admit(
         &mut self,
         selector: &str,
+        trader: Trader,
         symbol: &str,
         at: IstDateTime,
     ) -> Result<(), OvertradingRefusal> {
-        self.guard(selector)?.admit(symbol, at)
+        self.guard(selector)?.admit_from(trader, symbol, at)
     }
 
     /// Feeds one closed trade's realised P&L to `selector`'s loss streak.

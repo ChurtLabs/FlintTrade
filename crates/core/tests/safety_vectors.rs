@@ -572,6 +572,7 @@ fn order_vectors() {
     for case in cases {
         let name = s(&case["name"]);
         let limits = order::Limits {
+            price_guard_inr: order::PRICE_GUARD_FLOOR_INR,
             price_deviation_pct: case["limits"]["price_deviation_pct"].as_f64().expect("pct"),
             price_guard: order::PriceGuard::EitherSide,
             qty_limits: qty_limits(&case["limits"]["qty_limits"]),
