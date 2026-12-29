@@ -10,6 +10,7 @@
 //! engine's English message.
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_strategy::StrategyFile;
 use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::engine::{
@@ -20,9 +21,11 @@ use flinttrade_view::engine::{
     ModelFilePage, OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders,
     PracticePositions, PriceInstruments, PriceShares, RateLimits, ReadingRefused, Refusal,
     RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyFiles, StrategyList,
-    StrategyLog, StrategySaved, TickStatus, Trial, VaultAccount, VaultAccounts, route,
+    StrategyLog, StrategySaved, StrategyVersions, TickStatus, Trial, VaultAccount, VaultAccounts,
+    route,
 };
 use flinttrade_view::evaluation;
+use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use time::Date;
 use zeroize::Zeroizing;
@@ -597,6 +600,33 @@ impl<T> Kept<T> {
             Self::Unknown => Kept::Unknown,
         }
     }
+}
+
+/// A saved strategy, opened.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct OpenedStrategy {
+    /// Its number.
+    pub id: i64,
+    /// The version it is.
+    pub version: i64,
+    /// The strategy as that version has it.
+    pub strategy: StrategyFile,
+}
+
+/// What became of a change to a saved strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrategyChange {
+    /// It is saved as this version.
+    Saved(StrategySaved),
+    /// Nothing was saved: this newer version was saved in the meantime.
+    Newer(i64),
+}
+
+/// The refusal of a change made on an older version.
+#[derive(Deserialize)]
+struct NewerVersion {
+    code: String,
+    latest: i64,
 }
 
 /// The client for one engine address.
@@ -1249,6 +1279,51 @@ impl Client {
         kept_refusal(&answer)
     }
 
+    fn strategy_read<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        path: &str,
+    ) -> Result<Kept<T>, LinkError> {
+        let answer = self
+            .get(path, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if answer.status == 200 {
+            return read::<Answer<T>>(&answer, "saved strategy").map(|a| Kept::Done(a.data));
+        }
+        kept_refusal(&answer)
+    }
+
+    /// Strategy `id`: version `number`, or the latest.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_file(
+        &self,
+        session: &Session,
+        id: i64,
+        number: Option<i64>,
+    ) -> Result<Kept<OpenedStrategy>, LinkError> {
+        let path = number.map_or_else(
+            || route::strategy_file(id),
+            |number| route::strategy_version(id, number),
+        );
+        self.strategy_read(session, &path)
+    }
+
+    /// The versions of strategy `id`, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_versions(
+        &self,
+        session: &Session,
+        id: i64,
+    ) -> Result<Kept<StrategyVersions>, LinkError> {
+        self.strategy_read(session, &route::strategy_versions(id))
+    }
+
     /// Asks for a change to the saved strategies, once.
     fn strategy_change<T: DeserializeOwned>(
         &self,
@@ -1284,6 +1359,40 @@ impl Client {
         body: &[u8],
     ) -> Result<Kept<StrategySaved>, LinkError> {
         self.strategy_change(session, Method::Post, route::STRATEGY_FILES, body)
+    }
+
+    /// Saves `strategy` as the version of strategy `id` after version
+    /// `after`, once. Saving never starts it, and every older version is
+    /// kept.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save_strategy`].
+    pub fn change_strategy(
+        &self,
+        session: &Session,
+        id: i64,
+        after: i64,
+        strategy: &StrategyFile,
+    ) -> Result<Kept<StrategyChange>, LinkError> {
+        let path = route::strategy_file(id);
+        let body = serde_json::json!({ "after": after, "strategy": strategy }).to_string();
+        let answer = match self.account_send(session, Method::Put, &path, body.as_bytes(), None) {
+            Ok(answer) => answer,
+            Err(LinkError::NotRunning) => return Err(LinkError::NotRunning),
+            Err(_) => return Ok(Kept::Unknown),
+        };
+        if answer.status == 200 {
+            return Ok(read::<Answer<StrategySaved>>(&answer, "saved strategy")
+                .map_or(Kept::Unknown, |a| Kept::Done(StrategyChange::Saved(a.data))));
+        }
+        if let Ok(newer) = serde_json::from_slice::<NewerVersion>(&answer.body)
+            && answer.status == 409
+            && newer.code == "strategy_changed"
+        {
+            return Ok(Kept::Done(StrategyChange::Newer(newer.latest)));
+        }
+        kept_refusal(&answer)
     }
 
     /// Takes strategy `id` off the list. It can be brought back.

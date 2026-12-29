@@ -75,6 +75,7 @@ pub mod share_find;
 pub mod signals;
 pub mod sound;
 pub mod straddle_view;
+pub mod strategy_edit;
 pub mod strategy_view;
 pub mod studio;
 pub mod ticket_view;

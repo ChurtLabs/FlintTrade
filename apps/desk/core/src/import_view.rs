@@ -204,7 +204,7 @@ impl Reading {
             let mut count = 0;
             for line in self.report.lines.iter().filter(|line| line.mark == mark) {
                 count += 1;
-                let reasons: Vec<String> = line.reasons.iter().map(|r| sentence(r)).collect();
+                let reasons: Vec<String> = line.reasons.iter().map(|r| w::sentence(r)).collect();
                 match entries.last_mut() {
                     Some(entry) if entry.last + 1 == line.number && entry.reasons == reasons => {
                         entry.last = line.number;
@@ -252,19 +252,6 @@ impl Reading {
             },
         });
         Ok(Some(body.to_string().into_bytes()))
-    }
-}
-
-/// A reason with a capital first, unless it starts with a name from the
-/// script.
-fn sentence(reason: &str) -> String {
-    let first = reason.split_whitespace().next().unwrap_or_default();
-    let mut letters = reason.chars();
-    match letters.next() {
-        Some(letter) if !first.contains(['.', '_', '(', '`']) => {
-            letter.to_uppercase().chain(letters).collect()
-        }
-        _ => reason.to_owned(),
     }
 }
 
@@ -371,13 +358,13 @@ mod tests {
 
     #[test]
     fn a_reason_reads_as_a_sentence_unless_it_starts_with_code() {
-        assert_eq!(sentence("it counts in ticks"), "It counts in ticks");
+        assert_eq!(w::sentence("it counts in ticks"), "It counts in ticks");
         assert_eq!(
-            sentence("strategy.risk has no match"),
+            w::sentence("strategy.risk has no match"),
             "strategy.risk has no match"
         );
-        assert_eq!(sentence("ta_x() differs"), "ta_x() differs");
-        assert_eq!(sentence(""), "");
+        assert_eq!(w::sentence("ta_x() differs"), "ta_x() differs");
+        assert_eq!(w::sentence(""), "");
     }
 
     #[test]

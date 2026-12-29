@@ -164,6 +164,7 @@ pub fn theme_json(tokens: &Tokens) -> String {
     for (key, value) in &tokens.extra {
         colours.insert(key.clone(), Value::String(value.clone()));
     }
+    colours.insert("syntax".to_owned(), syntax(is_dark(&tokens.background)));
     let mut faces = Map::new();
     if let Some(sans) = &tokens.font_sans {
         faces.insert("font-sans".to_owned(), Value::String(sans.clone()));
@@ -172,6 +173,39 @@ pub fn theme_json(tokens: &Tokens) -> String {
         faces.insert("font-mono".to_owned(), Value::String(mono.clone()));
     }
     json!({ "cssVars": { "theme": faces, "light": colours.clone(), "dark": colours } }).to_string()
+}
+
+/// Whether `colour`, `#rrggbb`, is a dark one.
+fn is_dark(colour: &str) -> bool {
+    let part = |at: usize| {
+        colour
+            .get(at..at + 2)
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .unwrap_or(0)
+    };
+    // Weighed as the eye does, in thousandths.
+    part(1) * 299 + part(3) * 587 + part(5) * 114 < 128_000
+}
+
+/// The colours of code. The interface's own light or dark mode says nothing
+/// here, as the desk's palette already followed the desk's.
+fn syntax(dark: bool) -> Value {
+    let mut keys = Map::new();
+    for (key, light, on_dark) in [
+        ("comment", "#6e7781", "#8b949e"),
+        ("keyword", "#8250df", "#c4a7ff"),
+        ("string", "#116329", "#9fd68a"),
+        ("number", "#953800", "#f5b27a"),
+        ("title", "#0550ae", "#82b8ff"),
+        ("attribute", "#7d4e00", "#f0c674"),
+        ("type", "#0a7285", "#6fd3d8"),
+    ] {
+        keys.insert(
+            key.to_owned(),
+            json!({ "color": if dark { on_dark } else { light } }),
+        );
+    }
+    Value::Object(keys)
 }
 
 #[cfg(test)]
@@ -227,5 +261,22 @@ mod tests {
         assert_eq!(theme.font_mono, None);
         let band = theme.color("practice-band").expect("an extra token");
         assert_eq!(hex(band.dark), 0x7c_3a_ed);
+    }
+
+    #[test]
+    fn code_is_coloured_for_the_ground_it_stands_on() {
+        let on = |background: &str| {
+            let tokens = Tokens {
+                background: background.into(),
+                ..sample()
+            };
+            let theme: Value = serde_json::from_str(&theme_json(&tokens)).expect("json");
+            assert_eq!(theme["cssVars"]["light"], theme["cssVars"]["dark"]);
+            theme["cssVars"]["light"]["syntax"]["title"]["color"].clone()
+        };
+        assert_eq!(on("#050709"), "#82b8ff");
+        assert_eq!(on("#ffffff"), "#0550ae");
+        let theme = nsh_base::Theme::from_json(&theme_json(&sample())).expect("theme parses");
+        assert!(theme.color("syntax-title").is_some());
     }
 }

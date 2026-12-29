@@ -56,6 +56,7 @@ mod shortcuts;
 mod signals;
 mod stats;
 mod strategies_window;
+mod strategy_editor;
 mod studio;
 mod studio_window;
 mod top_bar;

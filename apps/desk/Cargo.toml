@@ -49,7 +49,7 @@ flinttrade-screens = { path = "screens" }
 # which draws the icons (screens/src/icons.rs) as shapes, sharp at every
 # size, through the resvg already in this lock.
 nsh-core = { version = "=0.11.1", default-features = false, features = ["svg"] }
-nsh-base = { version = "=0.11.1", default-features = false }
+nsh-base = { version = "=0.11.1", default-features = false, features = ["editor"] }
 nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-platform-gpui = { version = "=0.11.1", default-features = false }
 nsh-testing = { version = "=0.11.1", default-features = false }
