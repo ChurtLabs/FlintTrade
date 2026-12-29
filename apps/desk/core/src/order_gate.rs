@@ -135,6 +135,9 @@ pub struct DeskOrder {
     /// Why the user places it, for the engine's decision model; empty when
     /// they wrote none.
     pub note: String,
+    /// At the market rather than at the live price: an option then goes as a
+    /// limit just past the best price.
+    pub at_market: bool,
 }
 
 impl DeskOrder {
@@ -145,7 +148,15 @@ impl DeskOrder {
             intent,
             source,
             note: String::new(),
+            at_market: false,
         }
+    }
+
+    /// The same order at the market.
+    #[must_use]
+    pub const fn at_market(mut self, at_market: bool) -> Self {
+        self.at_market = at_market;
+        self
     }
 
     /// The same order with the user's `note`.
@@ -608,6 +619,28 @@ pub fn ticket_for(
         .ok_or(PriceRefusal::NoContract)?;
     let price = live.order_price(instrument, now)?;
     Ok(Ticket::new(&contract, side, lots, price))
+}
+
+/// `order` as a Practice order on the live market at `now`: [`ticket_for`],
+/// and at the market when it asks for that.
+///
+/// # Errors
+///
+/// Why there is no such order to send.
+pub fn ticket_of(
+    live: &LivePrices,
+    order: &DeskOrder,
+    now: IstDateTime,
+) -> Result<Ticket, PriceRefusal> {
+    let ticket = ticket_for(live, order.intent, now)?;
+    if !order.at_market {
+        return Ok(ticket);
+    }
+    let Intent::Trade { instrument, .. } = order.intent;
+    let best = live
+        .best_against(instrument, ticket.side, now)
+        .unwrap_or(ticket.price);
+    Ok(ticket.at_market(best))
 }
 
 /// The day's loss at which the MTM breaker trips: ₹25,000.

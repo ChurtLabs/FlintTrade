@@ -1682,6 +1682,59 @@ pub mod settings {
         you place an order.";
     /// Risk: the engine refused the change without saying why.
     pub const LIMITS_REFUSED: &str = "The limits were not changed.";
+    /// Risk: the heading over AI's Live permission.
+    pub const AI_LIVE: &str = "AI trading in Live";
+    /// Risk: under it.
+    pub const AI_LIVE_DETAIL: &str = "Lets one AI trade one Live account until a day you choose, \
+        even on a morning you have not signed in. Your order limits still apply, and the kill \
+        switch ends it. Live orders are locked in this version, so no AI trades Live yet.";
+    /// Risk: no AI has the permission.
+    pub const AI_LIVE_NONE: &str = "No AI may trade Live.";
+    /// Risk: the engine can't read the permission.
+    pub const AI_LIVE_LOST: &str = "Not known. The engine can't read it now, so no AI can trade \
+        Live.";
+    /// Risk: the cloud model.
+    pub const AI_CODEX: &str = "ChatGPT (Codex)";
+    /// Risk: the local model.
+    pub const AI_STUDIO: &str = "Unsloth Studio";
+    /// Risk: the permission in force.
+    #[must_use]
+    pub fn ai_live_until(ai: &str, account: &str, until: &str) -> String {
+        format!("{ai} may trade Live on {account} until the end of {until}.")
+    }
+    /// Risk: the permission after its last day.
+    #[must_use]
+    pub fn ai_live_over(ai: &str, account: &str, until: &str) -> String {
+        format!(
+            "{ai}'s permission on {account} ended on {until}. It can still close or cancel what \
+             is open there. Stop it to end that too."
+        )
+    }
+    /// Risk: over the choice of AI.
+    pub const AI_LIVE_WHICH: &str = "Which AI";
+    /// Risk: over the choice of account.
+    pub const AI_LIVE_ACCOUNT: &str = "Which account";
+    /// Risk: over the choice of last day.
+    pub const AI_LIVE_LAST_DAY: &str = "Last day";
+    /// Risk: there is no account to choose.
+    pub const AI_LIVE_NO_ACCOUNT: &str = "No broker account is connected, so there is nothing to \
+        allow. Connect one first.";
+    /// Risk: the accounts can't be read.
+    pub const AI_LIVE_ACCOUNTS_LOST: &str = "Your broker accounts can't be read now, so none can \
+        be chosen.";
+    /// Risk: gives the permission.
+    pub const AI_LIVE_GIVE: &str = "Allow";
+    /// Risk: gives the permission in place of the one there.
+    pub const AI_LIVE_REPLACE: &str = "Allow this instead";
+    /// Risk: ends the permission.
+    pub const AI_LIVE_STOP: &str = "Stop AI trading in Live";
+    /// Risk: the change is on its way.
+    pub const AI_LIVE_ASKING: &str = "Asking the engine...";
+    /// Risk: the engine refused without saying why.
+    pub const AI_LIVE_REFUSED: &str = "Nothing was changed. The engine gave no reason.";
+    /// Risk: the engine did not answer.
+    pub const AI_LIVE_NOT_KNOWN: &str = "The engine did not answer. Look at this again in a few \
+        seconds. The kill switch stops every AI.";
     /// Risk: the heading over the Practice account's day.
     pub const PRACTICE_DAY: &str = "Practice today";
     /// Risk: the money the day began with.
@@ -3710,6 +3763,9 @@ pub mod ticket {
     /// A Practice option: a limit at the live price.
     pub const LIMIT_AT_LIVE: &str =
         "LIMIT at the live price, prefilled. It follows the live price until sent.";
+    /// A Practice option at the market: a limit past the best price.
+    pub const LIMIT_PAST_BEST: &str = "Goes as a LIMIT just past the best price, so it fills at \
+        once unless the price runs away.";
     /// The Live layout: a limit within the band.
     pub const LIVE_LIMIT: &str =
         "Every Live order is a LIMIT within the price band. Prices move to the 0.05 tick.";
@@ -6146,6 +6202,15 @@ mod tests {
             s::BREAKER_LOSS,
             s::ORDER_LIMITS,
             s::LIMITS_PIN,
+            s::AI_LIVE,
+            s::AI_CODEX,
+            s::AI_STUDIO,
+            s::AI_LIVE_WHICH,
+            s::AI_LIVE_ACCOUNT,
+            s::AI_LIVE_LAST_DAY,
+            s::AI_LIVE_GIVE,
+            s::AI_LIVE_REPLACE,
+            s::AI_LIVE_STOP,
             s::SAVE_LIMITS,
             s::PRACTICE_DAY,
             s::DAY_OPENING,
@@ -7840,6 +7905,7 @@ mod tests {
             t::PRICE_STALE,
             t::MARKET_AT_LIVE,
             t::LIMIT_AT_LIVE,
+            t::LIMIT_PAST_BEST,
             t::LIVE_LIMIT,
             t::BAND_UNKNOWN,
             t::OUTSIDE_BAND,

@@ -469,6 +469,24 @@ impl PracticeBook {
         self.overtrading.admit(&clean(&request.symbol), now)
     }
 
+    /// What a limit order placed now fills at when `ltp`, the live price, has
+    /// already met it: the market, [`Self::slippage`] against the trader, and
+    /// never past the limit. `None` when it rests.
+    #[must_use]
+    pub fn crossing_fill(
+        &self,
+        exchange: &str,
+        side: Side,
+        limit: Decimal,
+        ltp: Decimal,
+    ) -> Option<Decimal> {
+        let market = slipped(ltp, &clean(exchange), side, self.slippage);
+        match side {
+            Side::Buy => (ltp <= limit).then(|| market.min(limit)),
+            Side::Sell => (ltp >= limit).then(|| market.max(limit)),
+        }
+    }
+
     /// [`Self::admit_entry`], then [`Self::place`]. An entry the book then
     /// refuses stays counted: the guard is never given an entry back.
     ///

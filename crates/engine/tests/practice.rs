@@ -208,6 +208,30 @@ fn practice_options_rest_as_limit_orders_and_fill_from_ticks() {
 }
 
 #[test]
+fn a_limit_past_the_live_price_fills_at_once_at_the_market() {
+    let mut body = json!({
+        "symbol": "NIFTY29DEC2624500CE", "exchange": "NFO", "action": "BUY", "quantity": 65,
+        "product": "MIS", "order_type": "LIMIT", "lot_size": 65
+    });
+    // 0.1% past ₹118, on the tick; never past the limit; resting below it.
+    for (limit, status, filled) in [
+        ("119.20", "COMPLETE", Some("118.15")),
+        ("118.05", "COMPLETE", Some("118.05")),
+        ("117.95", "PENDING", None),
+    ] {
+        let (engine, _world) = engine();
+        engine.on_tick("NFO", "NIFTY29DEC2624500CE", d("118"), open_market());
+        body["price"] = json!(limit);
+        let answer = engine.handle(&post(PLACE, Some(&practice_token()), &body));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        assert_eq!(answer.body["order_status"], status, "{limit}");
+        let id = order_id(&answer);
+        let price = engine.with_state(|s| s.practice.book.order(id).expect("order").fill_price);
+        assert_eq!(price, filled.map(d), "{limit}");
+    }
+}
+
+#[test]
 fn a_practice_quantity_off_the_lot_or_over_the_freeze_is_refused() {
     let (engine, _world) = engine();
     let mut body = json!({
@@ -732,6 +756,37 @@ fn a_practice_market_order_asks_for_a_price_and_waits_for_it() {
         assert_eq!(answer.body["price"], "2502.50");
     });
     assert_eq!(world.with(|w| w.subscribed.clone()), ["NSE:RELIANCE"]);
+}
+
+#[test]
+fn a_limit_on_a_contract_not_watched_yet_waits_for_the_price_it_already_meets() {
+    let (engine, world) = engine();
+    let mut body = call_buy(65);
+    body["instrument"] = json!("NFO:50110");
+    body["price"] = json!("119.20");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while world.with(|w| w.subscribed.is_empty()) {
+                std::thread::yield_now();
+            }
+            engine.on_tick("NFO", NIFTY_CALL, d("118"), open_market());
+        });
+        let answer = engine.handle(&post(PLACE, Some(&practice_token()), &body));
+        assert_eq!(answer.body["order_status"], "COMPLETE", "{:?}", answer.body);
+        assert_eq!(answer.body["price"], "118.15");
+    });
+}
+
+#[test]
+fn a_limit_out_of_hours_rests_without_waiting_for_a_price() {
+    let (engine, world) = engine();
+    let mut body = call_buy(65);
+    body["instrument"] = json!("NFO:50110");
+    world.with(|w| w.session_open = false);
+    let asked = std::time::Instant::now();
+    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &body));
+    assert_eq!(answer.body["order_status"], "PENDING", "{:?}", answer.body);
+    assert!(asked.elapsed() < flinttrade_engine::practice::FIRST_PRICE_WAIT);
 }
 
 #[test]

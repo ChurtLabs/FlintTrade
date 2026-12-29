@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -352,6 +353,30 @@ def _event_from_body(body: str) -> MemoryEvent:
     )
 
 
+@lru_cache(maxsize=512)
+def _validated_event(
+    identity: str, body: str, digest: str, domain: str, as_of: str, scope: str, search_text: str
+) -> MemoryEvent:
+    """Decode one stored row, checking its digest and every derived column.
+
+    The result depends only on these exact column values and is immutable, so
+    a row already checked in this process is not decoded again. Any changed
+    byte in any column is a different key and is checked in full; a failed
+    check raises, and exceptions are never cached.
+    """
+    event = _event_from_body(body)
+    if event.event_id != identity or event.digest != digest:
+        raise ValueError("memory event digest mismatch")
+    if (domain, as_of, scope, search_text) != (
+        event.domain.value,
+        _stamp(event.as_of),
+        event.rights.rights.max_evidence_use_scope.value,
+        _canonical(_thaw(event.payload)).casefold(),
+    ):
+        raise ValueError("memory selection metadata mismatch")
+    return event
+
+
 class MemoryLedger:
     """Owner-only FULL-durability authority with no update/delete API.
 
@@ -478,17 +503,7 @@ class MemoryLedger:
         if row is None:
             raise KeyError(identity)
         try:
-            event = _event_from_body(row[0])
-            if event.event_id != identity or event.digest != row[1]:
-                raise ValueError("memory event digest mismatch")
-            if row[2:] != (
-                event.domain.value,
-                _stamp(event.as_of),
-                event.rights.rights.max_evidence_use_scope.value,
-                _canonical(_thaw(event.payload)).casefold(),
-            ):
-                raise ValueError("memory selection metadata mismatch")
-            return event
+            return _validated_event(identity, *row)
         except (ValueError, TypeError, KeyError) as exc:
             raise MemoryUnavailable("invalid stored memory event") from exc
 

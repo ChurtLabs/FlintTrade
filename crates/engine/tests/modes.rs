@@ -518,6 +518,9 @@ fn a_host_hands_the_engine_exactly_the_routes_it_answers() {
         (Method::GET, KILL),
         (Method::POST, KILL),
         (Method::DELETE, KILL),
+        (Method::GET, "/api/v1/safety/ai-permission"),
+        (Method::PUT, "/api/v1/safety/ai-permission"),
+        (Method::DELETE, "/api/v1/safety/ai-permission"),
         (Method::POST, "/v1/auth/mode"),
         (Method::POST, "/v1/auth/live"),
     ];

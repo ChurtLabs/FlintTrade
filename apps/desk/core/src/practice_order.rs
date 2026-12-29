@@ -17,8 +17,10 @@
 //! seconds. The future goes at market with that price marked as the live
 //! price (`price_basis: ltp`); an option goes as a limit at that price,
 //! since FlintTrade never sends a plain market order on an option, and
-//! rests in the Practice account until a price reaches it. The quantity is
-//! the lots times the lot. Prices go as exact decimal text.
+//! rests in the Practice account until a price reaches it, unless the live
+//! price has already met it when it arrives. At the market
+//! ([`Ticket::at_market`]) its limit is just past the best price instead,
+//! so it fills at once. The quantity is the lots times the lot. Prices go as exact decimal text.
 //!
 //! [`read_answer`] turns the engine's answer into an [`Answer`]: placed
 //! (filled or resting), refused with the engine's own sentence, or unknown
@@ -26,10 +28,13 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
+use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
+use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{PracticePositions, route};
 use serde::Serialize;
 
 use crate::live::book::Contract;
+use crate::ticket_view::TICK;
 
 /// The product every desk Practice order uses: intraday.
 pub const PRODUCT: &str = "MIS";
@@ -51,6 +56,9 @@ pub enum Pricing {
 pub struct Ticket {
     /// FlintTrade's symbol for the contract.
     pub symbol: String,
+    /// FlintTrade's id for its live prices: the engine watches them by it,
+    /// and fills the order from them.
+    pub instrument: InstrumentId,
     /// The exchange segment.
     pub exchange: &'static str,
     /// Buy or sell.
@@ -73,6 +81,24 @@ pub struct Ticket {
     pub closes: bool,
 }
 
+/// How far past the best price the Market button's limit goes: 1%, and no
+/// less than two ticks.
+const PAST_BEST: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+
+/// The Market button's limit on `side` when `best` is the best price on the
+/// other side of the book: just past it, on the tick, so it fills at once
+/// unless the price runs away. FlintTrade sends no plain market order on an
+/// option.
+#[must_use]
+pub fn market_limit(side: Side, best: Decimal) -> Decimal {
+    let past = (best * PAST_BEST).max(TICK + TICK);
+    let (limit, way) = match side {
+        Side::Buy => (best + past, TickRounding::Up),
+        Side::Sell => (best - past, TickRounding::Down),
+    };
+    round_to_tick(limit, TICK, way).unwrap_or(limit).max(TICK)
+}
+
 /// The body the engine reads.
 #[derive(Serialize)]
 struct Body<'a> {
@@ -86,6 +112,7 @@ struct Body<'a> {
     price: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     price_basis: Option<&'a str>,
+    instrument: String,
     #[serde(skip_serializing_if = "str::is_empty")]
     note: &'a str,
 }
@@ -97,6 +124,7 @@ impl Ticket {
     pub fn new(contract: &Contract, side: Side, lots: u32, price: Decimal) -> Self {
         Self {
             symbol: contract.symbol.clone(),
+            instrument: contract.instrument.clone(),
             exchange: contract.exchange,
             side,
             lots,
@@ -110,6 +138,16 @@ impl Ticket {
             note: String::new(),
             closes: false,
         }
+    }
+
+    /// The ticket at the market: a limit just past `best`, the best price on
+    /// the other side of the book, in place of one at the live price.
+    #[must_use]
+    pub fn at_market(mut self, best: Decimal) -> Self {
+        if self.pricing == Pricing::Limit {
+            self.price = market_limit(self.side, best);
+        }
+        self
     }
 
     /// The ticket, marked as one that only closes when `held`, the open
@@ -150,6 +188,7 @@ impl Ticket {
         };
         let body = Body {
             symbol: &self.symbol,
+            instrument: self.instrument.to_string(),
             exchange: self.exchange,
             action: self.side.code(),
             quantity: self.quantity(),
@@ -292,6 +331,7 @@ mod tests {
             exchange: "NFO",
             lot_size: 75,
             option: false,
+            instrument: "NFO:49229".parse().expect("id"),
         }
     }
 
@@ -301,6 +341,7 @@ mod tests {
             exchange: "NFO",
             lot_size: 75,
             option: true,
+            instrument: "NFO:50110".parse().expect("id"),
         }
     }
 
@@ -326,6 +367,7 @@ mod tests {
                 "order_type": "MARKET",
                 "price": "24012.50",
                 "price_basis": "ltp",
+                "instrument": "NFO:49229",
             })
         );
         let opt = Ticket::new(&call(), Side::Buy, 1, d("112.35"));
@@ -341,6 +383,7 @@ mod tests {
                 "product": "MIS",
                 "order_type": "LIMIT",
                 "price": "112.35",
+                "instrument": "NFO:50110",
             })
         );
         // Lots times the lot, a sell, and the price exactly as streamed.
@@ -483,6 +526,25 @@ mod tests {
         };
         assert!(text.starts_with("a b"));
         assert_eq!(text.chars().count(), 300);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_market_button_sends_a_limit_just_past_the_best_price() {
+        for (side, best, limit) in [
+            (Side::Buy, "118", "119.20"),
+            (Side::Sell, "118", "116.80"),
+            (Side::Buy, "2.05", "2.15"),
+            (Side::Sell, "2.05", "1.95"),
+            (Side::Sell, "0.05", "0.05"),
+        ] {
+            assert_eq!(market_limit(side, d(best)), d(limit), "{side:?} {best}");
+        }
+        let option = Ticket::new(&call(), Side::Buy, 1, d("117")).at_market(d("118"));
+        assert_eq!(json(&option)["order_type"], "LIMIT");
+        assert_eq!(json(&option)["price"], "119.20");
+        // The future already goes at market.
+        let future = Ticket::new(&future(), Side::Buy, 1, d("24000")).at_market(d("24001"));
+        assert_eq!(future.price, d("24000"));
     }
 
     #[::core::prelude::v1::test]

@@ -13,6 +13,7 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::practice::PracticeConfig;
+use flinttrade_core::safety::closed::Fill;
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
@@ -78,10 +79,16 @@ pub struct World {
     /// Runs once while the writes' owner is asked for a reset, before it
     /// ends anything.
     pub at_reset: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs once while the decision model is asked.
+    pub while_asked: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
     /// The stocks in the F&O ban.
     pub banned: Vec<String>,
+    /// The day's Live fills.
+    pub fills: Vec<Fill>,
+    /// The shares Upstox does not take intraday.
+    pub no_intraday: Vec<String>,
     /// The broker's margin for each unit sold first; `None` when it cannot
     /// be read.
     pub unit_margin: Option<Decimal>,
@@ -124,6 +131,9 @@ impl Clock for Shared {
 
 impl DecisionModel for Shared {
     fn admit(&self, proposal: &Proposal) -> Verdict {
+        if let Some(meanwhile) = self.with(|w| w.while_asked.take()) {
+            meanwhile();
+        }
         self.with(|w| {
             w.proposals.push(proposal.clone());
             w.decision.clone().unwrap_or(Verdict {
@@ -149,6 +159,8 @@ impl LiveAccounts for Shared {
                 net_vega: 0.0,
                 daily_pnl: Some(Decimal::ZERO),
                 starting_capital: Some(d("1000000")),
+                carried: Vec::new(),
+                fills: w.fills.clone(),
                 calendar: Calendar::default(),
                 expiry_calendar: None,
             })
@@ -189,6 +201,10 @@ impl ContractListings for Shared {
 
     fn banned(&self, underlying: &str, _at: IstDateTime) -> bool {
         self.with(|w| w.banned.iter().any(|name| name == underlying))
+    }
+
+    fn no_intraday(&self, _exchange: &str, symbol: &str, _at: IstDateTime) -> bool {
+        self.with(|w| w.no_intraday.iter().any(|name| name == symbol))
     }
 }
 
@@ -366,6 +382,8 @@ fn build(
         margin_per_unit: Decimal::ONE,
         open_orders: Some(Vec::new()),
         banned: Vec::new(),
+        no_intraday: Vec::new(),
+        fills: Vec::new(),
         terms: BTreeMap::from([(
             format!("NFO:{NIFTY_CALL}"),
             ContractTerms {
@@ -447,6 +465,12 @@ pub fn post(path: &str, bearer: Option<&str>, body: &Value) -> Request {
 
 pub fn in_process(mut request: Request) -> Request {
     request.in_process = Some(InProcess::PracticeAgent);
+    request
+}
+
+/// The same request from an independent run of the engine's own.
+pub fn independent_run(mut request: Request) -> Request {
+    request.in_process = Some(InProcess::ExecutionBinding);
     request
 }
 

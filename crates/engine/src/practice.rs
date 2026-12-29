@@ -36,7 +36,7 @@
 use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::Product;
+use flinttrade_core::codes::{OrderType, Product};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::{
@@ -520,7 +520,7 @@ impl PracticeDesk {
             fill_price: None,
             unit_margin,
         };
-        if order.order_type == flinttrade_core::codes::OrderType::Market {
+        if order.order_type == OrderType::Market {
             if parse_option_symbol(&order.symbol).is_some()
                 && !market.session_open(&order.exchange, &order.symbol, now)
             {
@@ -550,6 +550,22 @@ impl PracticeDesk {
                     );
                 }
             }
+        }
+        // A limit the live price has already met is filled as the market would
+        // fill it. The rest wait for a price that meets them.
+        if order.order_type == OrderType::Limit
+            && market.session_open(&order.exchange, &order.symbol, now)
+            && let Some(ltp) = self.ticks.fresh(
+                &order.exchange,
+                &order.symbol,
+                now,
+                MARKET_TICK_MAX_AGE_SECONDS,
+            )
+        {
+            request.fill_price =
+                self.book
+                    .crossing_fill(&order.exchange, order.side, order.price, ltp);
+            request.price_source = request.fill_price.map(|_| PriceSource::Ltp);
         }
         let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
             let exit = book.is_exit(&request);

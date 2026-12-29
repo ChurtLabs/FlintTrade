@@ -302,7 +302,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     let now = crate::engine::now_ist();
     let mode = practice.read(cx).mode();
     let check = practice.read(cx).check(now, cx);
-    let priced = ticket_for(&market.read(cx).live, order.intent, now).map(|ticket| {
+    let priced = ticket_of(&market.read(cx).live, &order, now).map(|ticket| {
         let Intent::Trade {
             instrument, side, ..
         } = order.intent;
@@ -800,8 +800,9 @@ mod tests {
         assert_eq!(client.matches("Method::Post").count(), 4);
         // The kill switch, pressed and turned off.
         assert_eq!(client.matches("path: route::KILL_SWITCH").count(), 1);
-        // The day's note and the order limits.
-        assert_eq!(client.matches("Method::Put").count(), 2);
+        // The day's note, the order limits and AI's Live permission.
+        assert_eq!(client.matches("Method::Put").count(), 3);
+        assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
         assert_eq!(client.matches("practice_only: true").count(), 1);
         assert_eq!(client.matches("practice_order::ROUTE").count(), 1);

@@ -38,6 +38,7 @@ DESK_FUTURE = {
     "order_type": "MARKET",
     "price": "24012.50",
     "price_basis": "ltp",
+    "instrument": "NFO:49229",
 }
 DESK_CALL = {
     "symbol": "NIFTY22DEC2624000CE",
@@ -48,6 +49,7 @@ DESK_CALL = {
     "product": "MIS",
     "order_type": "LIMIT",
     "price": "112.35",
+    "instrument": "NFO:50110",
 }
 
 

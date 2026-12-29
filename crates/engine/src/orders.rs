@@ -9,30 +9,32 @@
 use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::ai_orders::AiSource;
 use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::SafetyConfig;
+use flinttrade_core::safety::closed::{Net, closed_results};
 use flinttrade_core::safety::kill::WriteRefusal;
 use flinttrade_core::safety::shock::Leg;
 use flinttrade_core::session::Calendar;
 use http::StatusCode;
 use serde_json::Value;
 
-use crate::http::{Request, Response};
+use crate::http::{InProcess, Request, Response};
 use crate::live::{
-    Check, LiveInputs, LivePosition, OrderBody, Sizing, Warnings, decision_check, live_path_locked,
-    live_target, one_percent_warning, order_type_of, price_of, quantity_of, quantity_refusal,
-    reduces, rule_refusal, safety_refusal, state_unavailable, with_warnings,
+    Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Warnings, decision_check,
+    live_path_locked, live_target, one_percent_warning, order_type_of, price_of, quantity_of,
+    quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warnings,
 };
 use crate::margins::{self, Opening};
 use crate::mode_switch::trader;
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
 use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
-use crate::{Body, Held, Services, State, bracket, gtt, words};
+use crate::{Body, Held, Services, State, ai_permission, bracket, gtt, words};
 
 /// Every order route starts with this.
 pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
@@ -40,7 +42,7 @@ pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
 /// The exit-all route.
 pub const EXIT_ALL_PATH: &str = "/api/v1/positions/exit-all";
 
-/// How often a waiting market order looks for its first price.
+/// How often a waiting order looks for its first price.
 const PRICE_LOOK: Duration = Duration::from_millis(50);
 
 /// The answer to a route this engine does not start yet.
@@ -67,6 +69,13 @@ pub fn rate_identity(services: &Services, request: &Request) -> String {
 /// Routes one POST under the order paths.
 pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     let path = request.path.as_str();
+    match request.in_process {
+        Some(InProcess::Ai(ai)) => return by_ai(state, services, request, ai),
+        Some(InProcess::PracticeAgent) if live_claim(services, request) => {
+            return ai_permission::not_permitted();
+        }
+        _ => {}
+    }
     if path == EXIT_ALL_PATH {
         return exit_all(state, services, request);
     }
@@ -84,13 +93,7 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         "smart-route" => smart_route(state, services, request),
         "options-strategy" => options_strategy(state, services, request),
         _ => match rest.split_once('/') {
-            Some((broker, action))
-                if !broker.is_empty()
-                    && broker
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                    && matches!(action, "place" | "modify" | "cancel") =>
-            {
+            Some((broker, action)) if routed_write(broker, action) => {
                 limited(state, services, request, |state| {
                     routed(state, services, request, broker, action)
                 })
@@ -114,6 +117,123 @@ fn limited(
         return refused;
     }
     then(state)
+}
+
+/// Whether `<broker>/<action>` is one of the routed order paths.
+fn routed_write(broker: &str, action: &str) -> bool {
+    !broker.is_empty()
+        && broker
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && matches!(action, "place" | "modify" | "cancel")
+}
+
+/// Whether the session on `request` is a Live one.
+fn live_claim(services: &Services, request: &Request) -> bool {
+    session(services.verifier.as_ref(), request)
+        .is_some_and(|session| session.mode_text() == Mode::Live.code())
+}
+
+/// An order `ai` sends on its own: placed, changed or cancelled, and nothing
+/// that reaches across an account. There is no session, so it says its mode
+/// itself. Practice needs no more; Live needs the permission given to this
+/// AI for this account ([`crate::ai_permission`]), in place of the person's
+/// sign-in and unlock. The kill switch is looked at first, and the
+/// permission again once the checks are done, as they may wait for the
+/// decision model.
+fn by_ai(state: &mut Held<'_>, services: &Services, request: &Request, ai: AiSource) -> Response {
+    let rest = request.path.strip_prefix(ORDERS_PREFIX).unwrap_or_default();
+    let (broker, action) = match rest.split_once('/') {
+        Some((broker, action)) if routed_write(broker, action) => (Some(broker), action),
+        None if matches!(rest, "place" | "modify" | "cancel") => (None, rest),
+        _ => {
+            return Response::coded(
+                StatusCode::FORBIDDEN,
+                "ai_route_closed",
+                "Not sent. An AI can place, change and cancel single orders only.",
+            );
+        }
+    };
+    if let Err(refused) = state
+        .order_limiter
+        .check(ai.code(), services.clock.monotonic())
+    {
+        return refused;
+    }
+    let body = request.json_object();
+    if action == "place"
+        && let Some(refused) = gtt::body_refusal(&body)
+    {
+        return refused;
+    }
+    match (
+        request.header("X-FlintTrade-Mode").to_lowercase().as_str(),
+        broker,
+    ) {
+        ("practice", None) if action == "place" => {
+            return practice_place(state, services, &body, Trader::Ai);
+        }
+        ("practice", None) => return practice_change(state, services, &body, action, Trader::Ai),
+        ("live", _) => {}
+        _ => {
+            return Response::coded(
+                StatusCode::BAD_REQUEST,
+                "mode_invalid",
+                "Not sent. The order must say whether it is for practice or live.",
+            );
+        }
+    }
+    let selector = match live_target(&body, broker) {
+        Ok(selector) => selector,
+        Err(refused) => return refused,
+    };
+    if !state.open_limits() {
+        return ai_permission::unavailable();
+    }
+    if let Some(refused) = kill_block(state, services, &selector) {
+        return refused;
+    }
+    match action {
+        "cancel" => match ai_permission::check(state, services, ai, &selector, || true) {
+            Some(refused) => refused,
+            None => live_cancel(state, services, &body, &selector),
+        },
+        "modify" => {
+            if let Some(refused) = ai_permission::check(state, services, ai, &selector, || false) {
+                return refused;
+            }
+            match ai_change(state, services, &body, &selector) {
+                Ok(answer) => {
+                    ai_permission::check(state, services, ai, &selector, || false).unwrap_or(answer)
+                }
+                Err(refused) => refused,
+            }
+        }
+        _ => {
+            let order = match OrderBody::read(&body) {
+                Ok(order) => order,
+                Err(refused) => return refused,
+            };
+            let closes = || reduces_live(services, &selector, &order, None);
+            if let Some(refused) = ai_permission::check(state, services, ai, &selector, closes) {
+                return refused;
+            }
+            let admitted = admit_live(
+                state,
+                services,
+                &selector,
+                &order,
+                Check::Entry,
+                Trader::Ai,
+                None,
+            );
+            match admitted {
+                Ok(warnings) => ai_permission::check(state, services, ai, &selector, closes)
+                    .unwrap_or_else(|| with_warnings(live_path_locked(), warnings)),
+                Err(refused) => refused,
+            }
+        }
+    }
 }
 
 /// `POST /api/v1/orders/place`: the GTT refusal, the mode guard, then
@@ -181,7 +301,7 @@ pub fn practice_place(
         order.exit_only = true;
         request.exit_only = true;
     }
-    let sizing = sizing(state, services, &order, trader, true);
+    let sizing = sizing(state, services, &order, trader, true, true);
     if let Some(refused) =
         quantity_refusal(&order, sizing, || state.practice.book.is_exit(&request))
     {
@@ -314,6 +434,8 @@ fn practice_limits(
         net_vega: 0.0,
         daily_pnl: Some(loss.pnl),
         starting_capital: Some(loss.opening),
+        carried: Vec::new(),
+        fills: Vec::new(),
         calendar: Calendar::default(),
         expiry_calendar: None,
     };
@@ -387,11 +509,22 @@ fn order_leg<'a>(state: &State, order: &'a OrderBody) -> Leg<'a> {
 }
 
 /// Asks for the prices of a market order's contract when it has none to fill
-/// at; until when to wait for the first, or `None` for no wait.
+/// at, and of a limit's in market hours, which may already be met; until when
+/// to wait for the first, or `None` for no wait. A limit that names no
+/// instrument has no prices to ask for.
 fn first_price(state: &mut Held<'_>, services: &Services, order: &OrderBody) -> Option<Instant> {
-    if order.order_type != OrderType::Market
-        || state.practice.has_market_price(order, services.clock.now())
-    {
+    let now = services.clock.now();
+    let wanted = match order.order_type {
+        OrderType::Market => true,
+        OrderType::Limit => {
+            order.instrument.is_some()
+                && services
+                    .market
+                    .session_open(&order.exchange, &order.symbol, now)
+        }
+        _ => false,
+    };
+    if !wanted || state.practice.has_market_price(order, now) {
         return None;
     }
     // Not while the state is held: the feed may answer with a price at once.
@@ -404,24 +537,39 @@ fn first_price(state: &mut Held<'_>, services: &Services, order: &OrderBody) -> 
         .then(|| Instant::now() + FIRST_PRICE_WAIT)
 }
 
-/// What `order`'s quantity is checked against now.
+/// Whether `selector` names an Upstox account, whose own intraday list then
+/// applies.
+fn upstox(selector: &str) -> bool {
+    selector.split(':').next() == Some("upstox")
+}
+
+/// What `order`'s quantity is checked against now. `upstox` is whether
+/// Upstox's intraday list applies: on its own accounts, and in Practice,
+/// which follows Upstox.
 fn sizing(
     state: &State,
     services: &Services,
     order: &OrderBody,
     trader: Trader,
     adds: bool,
+    upstox: bool,
 ) -> Sizing {
+    let now = services.clock.now();
     Sizing {
         terms: services
             .contracts
-            .terms(&order.exchange, &order.symbol, services.clock.now()),
+            .terms(&order.exchange, &order.symbol, now),
         limits: state.lots,
         trader,
         adds,
         banned: contract_underlying(&order.symbol) == Ok(ContractUnderlying::Stock)
             && underlying_name(&order.symbol)
-                .is_some_and(|name| services.contracts.banned(&name, services.clock.now())),
+                .is_some_and(|name| services.contracts.banned(&name, now)),
+        no_intraday: upstox
+            && order.product == flinttrade_core::codes::Product::Mis
+            && services
+                .contracts
+                .no_intraday(&order.exchange, &order.symbol, now),
     }
 }
 
@@ -577,7 +725,14 @@ fn practice_resize_refusal(
         fill_price: None,
         unit_margin: None,
     };
-    let sizing = sizing(state, services, order, trader, quantity > held_quantity);
+    let sizing = sizing(
+        state,
+        services,
+        order,
+        trader,
+        quantity > held_quantity,
+        true,
+    );
     quantity_refusal(order, sizing, || state.practice.book.is_exit(&added))
 }
 
@@ -606,7 +761,15 @@ pub fn live_place(
         Ok(order) => order,
         Err(refused) => return refused,
     };
-    match admit_live(state, services, &selector, &order, Check::Entry, trader) {
+    match admit_live(
+        state,
+        services,
+        &selector,
+        &order,
+        Check::Entry,
+        trader,
+        None,
+    ) {
         Ok(warnings) => with_warnings(live_path_locked(), warnings),
         Err(refused) => refused,
     }
@@ -617,7 +780,8 @@ pub fn live_place(
 /// reduces a position skips the model, and so does a bracket's exit leg
 /// ([`Check::Layers`]): the note is about its entry. The state is let go while the model is
 /// asked, and the account is read again after, so the layers check it as it
-/// is then.
+/// is then. `replaces` is the resting order this one takes the place of, with
+/// its id: it closes nothing more by itself, and gives its margin back.
 ///
 /// # Errors
 ///
@@ -629,22 +793,24 @@ pub fn admit_live(
     order: &OrderBody,
     check: Check,
     trader: Trader,
+    replaces: Option<(&str, &OrderBody)>,
 ) -> Result<Warnings, Response> {
+    let replaced = replaces.map(|(id, _)| id);
     let now = services.clock.now();
     let broker = selector.split(':').next().unwrap_or_default();
     if let Some(refused) = rule_refusal(order, broker, now.date(), minutes_of(now)) {
         return Err(refused);
     }
-    let sizing = sizing(state, services, order, trader, true);
+    let sizing = sizing(state, services, order, trader, true, upstox(selector));
     if let Some(refused) = quantity_refusal(order, sizing, || {
-        reduces_live(services, selector, order, None)
+        reduces_live(services, selector, order, replaced)
     }) {
         return Err(refused);
     }
     if services.live.safety_inputs(selector, order).is_none() {
         return Err(state_unavailable());
     }
-    let exit = reduces_live(services, selector, order, None);
+    let exit = reduces_live(services, selector, order, replaced);
     let model = if exit || check == Check::Layers {
         None
     } else {
@@ -663,10 +829,17 @@ pub fn admit_live(
         let Some(margin) = services.live.required_margin(selector, order) else {
             return Err(state_unavailable());
         };
-        inputs.used_margin += margin;
+        let back = match replaces {
+            Some((_, held)) => services
+                .live
+                .required_margin(selector, held)
+                .ok_or_else(state_unavailable)?,
+            None => Decimal::ZERO,
+        };
+        inputs.used_margin += (margin - back).max(Decimal::ZERO);
     }
     // The position may have closed since: this is no longer an exit.
-    if exit && !reduces_live(services, selector, order, None) {
+    if exit && !reduces_live(services, selector, order, replaced) {
         return Err(state_unavailable());
     }
     let now = services.clock.now();
@@ -716,6 +889,23 @@ fn live_layers(
         state.remembered.day(selector, today),
         state.remembered.unsaved(selector, today),
     );
+    if !exit
+        && check == Check::Entry
+        && let Ok(guard) = state.live_guards.guard(selector)
+    {
+        // A quantity that doesn't read leaves its contract out.
+        let held: Vec<Net<'_>> = inputs
+            .positions
+            .iter()
+            .map(|held| Net {
+                exchange: &held.exchange,
+                symbol: &held.symbol,
+                product: &held.product,
+                quantity: held.quantity.trim().parse().unwrap_or(i64::MAX),
+            })
+            .collect();
+        guard.follow_results(&closed_results(&inputs.carried, &inputs.fills, &held));
+    }
     let (refused, effect) = safety_refusal(
         &state.safety,
         &state.kill.switch,
@@ -789,6 +979,35 @@ fn routed(
     }
 }
 
+/// `modify`, `cancel` or `cancel-all` in Practice.
+fn practice_change(
+    state: &mut State,
+    services: &Services,
+    body: &Body,
+    action: &str,
+    trader: Trader,
+) -> Response {
+    let now = services.clock.now();
+    if action != "cancel-all" {
+        if let Err(refused) = state.practice.sync(now) {
+            return refused;
+        }
+        let exchange = state.practice.exchange_of(body);
+        if let Err(refused) =
+            state
+                .practice
+                .spend_rate(exchange.as_deref(), action, services.clock.monotonic())
+        {
+            return refused;
+        }
+    }
+    match action {
+        "modify" => practice_modify(state, services, body, trader, now),
+        "cancel" => state.practice.cancel(body, now),
+        _ => state.practice.cancel_all(now),
+    }
+}
+
 /// `POST /api/v1/orders/modify|cancel|cancel-all`.
 fn dispatch(state: &mut State, services: &Services, request: &Request, action: &str) -> Response {
     let (mode, session) = match order_mode(services.verifier.as_ref(), request) {
@@ -796,26 +1015,8 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
         Err(refused) => return refused,
     };
     let body = request.json_object();
-    let now = services.clock.now();
     if mode == Mode::Practice {
-        if action != "cancel-all" {
-            if let Err(refused) = state.practice.sync(now) {
-                return refused;
-            }
-            let exchange = state.practice.exchange_of(&body);
-            if let Err(refused) =
-                state
-                    .practice
-                    .spend_rate(exchange.as_deref(), action, services.clock.monotonic())
-            {
-                return refused;
-            }
-        }
-        return match action {
-            "modify" => practice_modify(state, services, &body, trader(request), now),
-            "cancel" => state.practice.cancel(&body, now),
-            _ => state.practice.cancel_all(now),
-        };
+        return practice_change(state, services, &body, action, trader(request));
     }
     if !session.live_unlocked() {
         return Response::error(
@@ -964,6 +1165,76 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
     })
 }
 
+/// `current` as an order body, with what a broker does not report taken from
+/// `proposed`.
+fn as_held(current: &OpenOrder, proposed: &OrderBody) -> OrderBody {
+    OrderBody {
+        symbol: current.symbol.clone(),
+        exchange: current.exchange.clone(),
+        side: current.side,
+        quantity: current.quantity,
+        product: current.product,
+        order_type: current.order_type,
+        price: current.price,
+        trigger_price: current.trigger_price,
+        ..proposed.clone()
+    }
+}
+
+/// An AI's Live modify. Unlike a person's ([`live_modify`]), nobody looks at
+/// it, so it can do no more than a new order from the AI could: the contract,
+/// side and product stay, and unless it only takes units off, the whole order
+/// as it would rest passes every check a new one does. The order must still
+/// rest as it was once they are done.
+fn ai_change(
+    state: &mut Held<'_>,
+    services: &Services,
+    body: &Body,
+    selector: &str,
+) -> Result<Response, Response> {
+    let order_id = order_id_text(body)
+        .ok_or_else(|| Response::error(StatusCode::BAD_REQUEST, "order_id is required"))?;
+    let current = services
+        .live
+        .open_order(selector, &order_id)
+        .ok_or_else(state_unavailable)?;
+    let proposed = proposed(&current, body)?;
+    let held = as_held(&current, &proposed);
+    if held.symbol != proposed.symbol
+        || held.exchange != proposed.exchange
+        || held.side != proposed.side
+        || held.product != proposed.product
+    {
+        return Err(Response::coded(
+            StatusCode::FORBIDDEN,
+            "ai_change_refused",
+            "Not sent. An AI can change only the quantity, type and prices of an order. For anything else it must cancel it and place a new one.",
+        ));
+    }
+    let only_fewer = proposed.quantity <= held.quantity
+        && proposed.order_type == held.order_type
+        && proposed.price == held.price
+        && proposed.trigger_price == held.trigger_price;
+    if only_fewer {
+        return Ok(live_modify(state, services, body, selector, Trader::Ai));
+    }
+    let warnings = admit_live(
+        state,
+        services,
+        selector,
+        &proposed,
+        Check::Entry,
+        Trader::Ai,
+        Some((&order_id, &held)),
+    )?;
+    if services.live.open_order(selector, &order_id).as_ref() != Some(&current) {
+        return Err(state_unavailable());
+    }
+    let mut locked = live_path_locked();
+    locked.body["risk_increasing"] = Value::Bool(true);
+    Ok(with_warnings(locked, warnings))
+}
+
 /// A Live modify (row 30): blocked while Layer 5 is latched; then the
 /// resting order is read. A changed quantity, contract, side or product is
 /// checked as a new order's is. Then the replacement is classified. A replacement
@@ -990,23 +1261,13 @@ fn live_modify(
         Ok(proposed) => proposed,
         Err(refused) => return refused,
     };
-    let held = OrderBody {
-        symbol: current.symbol.clone(),
-        exchange: current.exchange.clone(),
-        side: current.side,
-        quantity: current.quantity,
-        product: current.product,
-        order_type: current.order_type,
-        price: current.price,
-        trigger_price: current.trigger_price,
-        ..proposed.clone()
-    };
+    let held = as_held(&current, &proposed);
     let same_contract = held.symbol == proposed.symbol && held.exchange == proposed.exchange;
     let same_exposure =
         same_contract && held.side == proposed.side && held.product == proposed.product;
     if !same_exposure || proposed.quantity != held.quantity {
         let adds = !same_exposure || proposed.quantity > held.quantity;
-        let sizing = sizing(state, services, &proposed, trader, adds);
+        let sizing = sizing(state, services, &proposed, trader, adds, upstox(selector));
         if let Some(refused) = quantity_refusal(&proposed, sizing, || {
             reduces_live(services, selector, &proposed, Some(&order_id))
         }) {

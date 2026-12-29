@@ -3,7 +3,7 @@ use crate::live::book::{IdBook, testing::engine_answer};
 use crate::live::source::Stage;
 use crate::order_gate::{Account, Decision, Outcome, order_gate, set_kill_switch, ticket_for};
 use flinttrade_core::codes::OptionKind;
-use flinttrade_view::engine::PriceQuote;
+use flinttrade_view::engine::{PriceLevel, PriceQuote};
 use flinttrade_view::practice as practice_view;
 
 fn d(text: &str) -> Decimal {
@@ -100,6 +100,58 @@ fn view(form: &Form, mode: Option<Mode>) -> TicketView {
 }
 
 #[test]
+fn an_option_at_the_market_goes_just_past_the_best_price() {
+    let practice = Some(Mode::Practice);
+    let mut f = form(CALL, Side::Buy, "1");
+    assert!(f.set_order_type(Layout::Practice, 1));
+    assert!(!f.set_order_type(Layout::Practice, 9));
+    // With no bid or ask streamed, past the last price: ₹181.10 and 1%.
+    let v = view(&f, practice);
+    assert_eq!(
+        (v.order_type, v.price.as_str()),
+        (OrderType::Market, "182.95")
+    );
+    assert_eq!(v.price_note, w::LIMIT_PAST_BEST);
+    // With them, past the ask for a buy and the bid for a sale.
+    let mut market = live();
+    let mut book = PriceQuote {
+        instrument: "NFO:50112".to_owned(),
+        detail: Some("greeks".to_owned()),
+        snapshot: false,
+        last_price: Some(d("181.10")),
+        last_quantity: None,
+        last_traded_at: Some(later(-1)),
+        previous_close: None,
+        volume: None,
+        open_interest: None,
+        greeks: None,
+        depth: vec![PriceLevel {
+            bid_price: Some(d("180.00")),
+            bid_quantity: 65,
+            ask_price: Some(d("183.00")),
+            ask_quantity: 65,
+        }],
+    };
+    market.apply(&book, later(-1));
+    assert_eq!(build(&f, &context(practice, &market, None)).price, "184.85");
+    f.side = Side::Sell;
+    assert_eq!(build(&f, &context(practice, &market, None)).price, "178.20");
+    // A book as old as a price an order may not use is not used either.
+    let mut old = live();
+    book.last_price = None;
+    old.apply(&book, later(-31));
+    assert_eq!(build(&f, &context(practice, &old, None)).price, "179.25");
+    // It is for one order: another instrument or a sent order drops it.
+    let asked = order(&f, practice).expect("order");
+    assert!(asked.at_market);
+    f.sent();
+    assert!(!f.at_market);
+    f.at_market = true;
+    f.pick(Instrument::Future);
+    assert!(!f.at_market && !f.set_order_type(Layout::Practice, 0));
+}
+
+#[test]
 fn practice_defaults_follow_the_instrument_type() {
     // A new ticket: the future, a buy of one lot.
     let fresh = Form::default();
@@ -130,7 +182,7 @@ fn practice_defaults_follow_the_instrument_type() {
 
     // An option: intraday, a LIMIT at the live price, prefilled.
     let call = view(&form(CALL, Side::Buy, "2"), Some(Mode::Practice));
-    assert_eq!(call.order_types, vec![OrderType::Limit]);
+    assert_eq!(call.order_types, [OrderType::Limit, OrderType::Market]);
     assert_eq!(call.order_type, OrderType::Limit);
     assert_eq!(call.price, "181.10");
     assert!(!call.price_editable);
@@ -283,7 +335,10 @@ fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
     );
     // Practice never offers a typed price; only Live does.
     for layout in [Layout::NoMode, Layout::Practice] {
-        assert_eq!(order_types(layout, CALL), vec![OrderType::Limit]);
+        assert_eq!(
+            order_types(layout, CALL),
+            [OrderType::Limit, OrderType::Market]
+        );
         assert_eq!(
             order_types(layout, Instrument::Future),
             vec![OrderType::Market]

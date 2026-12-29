@@ -155,6 +155,9 @@ def test_non_public_routes_reject_missing_and_invalid_credentials(monkeypatch) -
     incidents = app.config.pop("SYSTEM_INCIDENTS", None)
     if incidents is not None:
         incidents.close()
+    # The same goes for the traffic log: it commits to disk once for each of
+    # the thousands of requests below, about a third of this test's time.
+    monkeypatch.setattr(app.config["TRAFFIC_LOGGER"], "log", lambda **_request: "")
 
     try:
         registered: set[tuple[str, str]] = set()

@@ -218,6 +218,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         &entry_order,
         Check::Entry,
         trader(request),
+        None,
     ) {
         Ok(warnings) => warnings,
         Err(refused) => return refused,
@@ -229,6 +230,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         &exit_order,
         Check::Layers,
         trader(request),
+        None,
     ) {
         return refused;
     }

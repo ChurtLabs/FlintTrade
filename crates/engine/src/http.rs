@@ -3,6 +3,7 @@
 //! be tested without a server and later served by the host's own hyper loop
 //! the way its price service is.
 
+use flinttrade_core::ai_orders::AiSource;
 use http::{HeaderMap, Method, StatusCode};
 use serde_json::{Map, Value, json};
 
@@ -18,6 +19,9 @@ pub enum InProcess {
     ProtectionPrincipal,
     /// A Practice agent's order context.
     PracticeAgent,
+    /// An AI on its own, with no session of the person's: it names its mode
+    /// in `X-FlintTrade-Mode`, and Live needs the permission given to it.
+    Ai(AiSource),
 }
 
 /// One HTTP request, as the routes read it.

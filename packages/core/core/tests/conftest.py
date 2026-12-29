@@ -241,8 +241,13 @@ def _per_module_workspace(request):
     # encrypted stores under yesterday's master password fail with InvalidTag
     # (see 82d7e17f, which removed the same reusable-path pattern).
     base = scratch.acquire_workspace()
-    mod_dir = base / Path(request.module.__file__).stem
-    mod_dir.mkdir(parents=True, exist_ok=True)
+    # Fresh each time: pytest-xdist can bring a worker back to a module it has
+    # left, while the module's first app still holds its stores open.
+    stem = Path(request.module.__file__).stem
+    visit = 1
+    while (mod_dir := base / (stem if visit == 1 else f"{stem}-{visit}")).exists():
+        visit += 1
+    mod_dir.mkdir(parents=True)
     scratch.clean_legacy_scratch_dbs(mod_dir)
     scratch.seed_master_password(mod_dir)
     os.environ["FLINTTRADE_WORKSPACE_DIR"] = str(mod_dir)

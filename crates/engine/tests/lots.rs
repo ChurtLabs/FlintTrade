@@ -103,7 +103,7 @@ fn an_order_from_automation_is_held_to_one_lot() {
             "order_lots_limit",
             TOO_MANY_AI,
         );
-        let inside = engine.handle(&in_process(post(path, Some(&bearer), &call_buy(130))));
+        let inside = engine.handle(&independent_run(post(path, Some(&bearer), &call_buy(130))));
         refused(&inside, "order_lots_limit", TOO_MANY_AI);
         let one = from_automation(&call_buy(65));
         assert!(passed(&one), "{path}: {:?}", one.body);
@@ -217,6 +217,39 @@ fn only_an_order_that_reduces_goes_on_in_a_banned_stock() {
         "fno_ban",
         IN_BAN,
     );
+}
+
+#[test]
+fn a_share_upstox_does_not_take_intraday_is_refused_as_intraday_only() {
+    const NOT_INTRADAY: &str = "Not placed. Upstox doesn't allow intraday orders in SAIL today. \
+                                Use delivery (CNC) instead.";
+    let mut order = limit_buy(10);
+    order["symbol"] = json!("SAIL");
+    for (path, bearer) in places() {
+        let (engine, world) = engine();
+        world.with(|w| w.no_intraday = vec!["SAIL".to_owned()]);
+        order["product"] = json!("MIS");
+        refused(
+            &send(&engine, &world, path, &bearer, &order),
+            "intraday_blocked",
+            NOT_INTRADAY,
+        );
+        order["product"] = json!("CNC");
+        let delivery = send(&engine, &world, path, &bearer, &order);
+        assert_ne!(delivery.code(), "intraday_blocked", "{:?}", delivery.body);
+    }
+    // An open intraday position can still be closed.
+    let (engine, world) = engine();
+    world.with(|w| w.no_intraday = vec!["SAIL".to_owned()]);
+    hold(&world, "10");
+    world.with(|w| {
+        w.positions[0].symbol = "SAIL".to_owned();
+        w.positions[0].exchange = "NSE".to_owned();
+    });
+    order["product"] = json!("MIS");
+    order["action"] = json!("SELL");
+    let exit = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(exit.code(), "live_path_locked", "{:?}", exit.body);
 }
 
 #[test]
@@ -414,7 +447,7 @@ fn a_live_modify_that_changes_the_quantity_is_checked_like_a_new_order() {
         &to(390),
     );
     refused(&routed, "order_lots_limit", TOO_MANY);
-    let by_ai = engine.handle(&in_process(post(MODIFY, Some(&live), &to(195))));
+    let by_ai = engine.handle(&independent_run(post(MODIFY, Some(&live), &to(195))));
     refused(&by_ai, "order_lots_limit", TOO_MANY_AI);
 
     // A new price alone is no change of size, whatever the file says.

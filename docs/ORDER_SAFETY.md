@@ -557,9 +557,13 @@ The count starts again on each IST date.
   square-off, Practice exits and expiry settlement never reach the guard.
 - **Loss streak.** Practice feeds the streak from every fill that closes
   quantity in its book (orders, resting fills, exits, square-off and
-  settlement), with that fill's gross realised P&L. Live does not feed it
-  yet: no broker fill or trade-result stream reaches the engine, so on Live
-  the pause never starts and only the cooldown and daily count apply.
+  settlement), with that fill's gross realised P&L. The Rust order routes
+  work a Live account's streak out again before each entry, from the
+  positions the day began with and every fill since, one result for each
+  order that closed something. A contract whose fills don't add up to what
+  the account holds is left out, such as one moved from intraday to
+  delivery. No broker's fills are read yet, so on Live the pause does not
+  start until they are; the Python engine never feeds it.
 - If the guard itself fails, the entry is refused with
   `overtrading_unavailable` and nothing is sent. The guard keeps its state in
   memory: a restart clears every cooldown, count and pause.
@@ -632,7 +636,9 @@ position checks, and manual review of live-mode settings.
 
 AI is off by default. Once the operator turns it on, AI may place orders,
 Live included, without waiting for the operator's approval on each one
-("Full Autonomy"). These limits always apply:
+("Full Autonomy"). On the Rust order routes Live also needs
+[a permission given on the desk](#ai-trading-in-live). These limits always
+apply:
 
 - Every AI order runs the AI policy, then the five safety layers and the
   order gate, then the broker write router. No step can be skipped.
@@ -775,6 +781,40 @@ that enforces it, the test that proves it and what is still missing, in
 Upstox Live comes first. Every other broker stays locked until its own
 write path passes. Every Live order, AI's included, is a LIMIT with a price
 band, and MARKET is refused on Live.
+
+### AI trading in Live
+
+With the Rust order routes on, an AI places no Live order without a permission
+given on the desk, under Settings, Risk and safety, with the PIN. It names one
+AI (ChatGPT through Codex, or Unsloth Studio), one broker account and a last
+day, at most 30 days ahead; giving another replaces it. An API key, an AI or an
+in-process caller cannot give one.
+
+- It stands in for the sign-in and the morning's Live unlock, so the AI can
+  trade on a day nobody signed in. Everything else still runs on each order:
+  the lots limit, the decision model, the five layers and the overtrading
+  guard.
+- The AI can place, change and cancel single orders. Brackets, cancel-all,
+  exit-all and the smart routes are closed to it (`ai_route_closed`).
+- It can change the quantity, type and prices of a resting order, and nothing
+  else about it (`ai_change_refused`). Unless a change only takes units off,
+  the whole order as it would rest passes every check a new one does, your own
+  resting orders included. A change therefore counts as an entry, with the
+  overtrading guard's wait.
+- After the last day it can still close or cancel what is open on that
+  account, and nothing else (`ai_live_permission_ended`).
+- **Stop** ends it at once, with no PIN, and so does either kill switch
+  button. The AI can then do nothing on that account
+  (`ai_live_not_permitted`), closing included, and turning the switch off does
+  not bring the permission back. A press counts wherever it was made, even one
+  that was turned off again while this engine was not running, and a stop made
+  while the file cannot be read holds once it can.
+- It is kept in `order_limits.sqlite`, so a restart keeps it. One that cannot
+  be read is none.
+
+Practice needs no permission. Live orders are still locked in this version, so
+a permission changes nothing yet. An automation that sends the API key with a
+person's own unlocked session is not covered by it: it keeps to that session.
 
 ## Audit Logging
 

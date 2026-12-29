@@ -395,12 +395,27 @@ async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_banned_stock_comes_from_the_exchanges_list() {
-    let running = host(true).await;
-    let practice = format!("Bearer {}", session("practice", false, "j1"));
     let order = json!({
         "symbol": "SAIL30DEC36150CE", "exchange": "NFO", "action": "BUY", "quantity": 1,
         "product": "NRML", "order_type": "LIMIT", "price": "1"
     });
+    refused_once_read(&order, "fno_ban").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_not_taken_intraday_comes_from_upstoxs_list() {
+    let order = json!({
+        "symbol": "SAIL", "exchange": "NSE", "action": "BUY", "quantity": 1,
+        "product": "MIS", "order_type": "LIMIT", "price": "1"
+    });
+    refused_once_read(&order, "intraday_blocked").await;
+}
+
+/// Sends `order` in Practice until the day's lists are read and it is refused
+/// with `code`.
+async fn refused_once_read(order: &Value, code: &str) {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
     let mut last = Value::Null;
     for _ in 0..100 {
         let (_, body) = send(
@@ -408,16 +423,16 @@ async fn a_banned_stock_comes_from_the_exchanges_list() {
             "POST",
             "/api/v1/orders/place",
             &[("Authorization", &practice)],
-            &order,
+            order,
         )
         .await;
         last = body["code"].clone();
-        if last == "fno_ban" {
+        if last == code {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(last, "fno_ban");
+    assert_eq!(last, code);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -188,6 +188,7 @@ impl SettingsView {
             }
             None => engine_part(b, Section::Risk),
         }
+        self.ai_part(b, cx);
         section_heading(b, "desk-limits", w::DESK_LIMITS);
         rows(
             b,

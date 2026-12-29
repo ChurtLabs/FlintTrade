@@ -70,6 +70,18 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   (`engine::contracts::BanList`). Any other order on that stock's futures and
   options is refused with 400 `fno_ban`, in Practice too. With no list for the
   day nothing is refused here; the exchange still refuses the order.
+- **Losing Live trades pause Live entries.** On each Live entry the account's
+  losing streak is worked out afresh from the broker's own fills of the day
+  and the positions it began with (`core::safety::closed`). A fill made outside
+  FlintTrade counts, an order filled in parts is one trade, and a restart
+  changes nothing. The broker reads themselves come with the broker stage.
+- **Intraday orders only in the shares Upstox takes intraday.** Upstox
+  publishes them each day for NSE and BSE (`NSE_MIS.json.gz`,
+  `BSE_MIS.json.gz`), and the engine uses a list on its own day only
+  (`engine::contracts::IntradayShares`). An MIS entry in a share the list
+  leaves out is refused with 400 `intraday_blocked`, on an Upstox account and
+  in Practice; delivery and exits go on. With no list for the day nothing is
+  refused here; Upstox still refuses the order.
 - **Commodity orders are refused at every broker.** Whether each broker counts
   an MCX, NCDEX or NCO quantity in lots or in units is not proven, so the
   router refuses to place or resize one (`quantity_unit_unproven`). Emergency
@@ -95,7 +107,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   modify, the kill switch's latch and reset, the 429 order-cap answer,
   Practice's own budget and the smart-order budget. Practice LIMIT and
   stop orders rest and fill from live ticks (the engine's route refused
-  them with 503), and the MIS square-off prices every open MIS position
+  them with 503), a LIMIT the live price has already met fills at once, and the MIS square-off prices every open MIS position
   from its latest tick. Every Live write stops after its admission with
   `live_path_locked`.
 - **The engine's routes in the host, behind a switch.** With
@@ -116,6 +128,11 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   hands its emergency writes to the Python engine and is audited. The
   decision model is asked through Unsloth Studio (row 36); until one is
   connected, a new AI entry is refused.
+- **AI's Live permission.** `engine::ai_permission` keeps which AI may trade
+  Live, on which account and until when, given on the desk with the PIN and
+  ended by the kill switch; `engine::orders` checks it before and after the
+  other checks. The Python has nothing like it. No AI is connected to these
+  routes yet, and the rules under AI orders below are still to come.
 - **The mode change in Rust, behind its own switch.** With
   `FLINTTRADE_RUST_SIGN_IN` on (off by default), the host makes the session
   itself (`engine::signin`): Live needs a screen, the PIN and a confirmed
@@ -214,7 +231,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
 | 61 | An MTM latch also stops ordinary writes at the broker router. | `WriteRouter` write latches (added) | `an_mtm_latch_refuses_every_write_for_its_account_only` | matches |
 | 62 | The MTM breaker flattens through the gated emergency path. In the Python, `live_loss_watch` measures each Live account and trips it; nothing calls the Rust function yet, and it needs such a caller before Live orders use the Rust path. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. On Upstox the steps come from `brokers::upstox::flatten`. | `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`), `the_kill_switch_waits_for_an_exit_the_loss_limit_sent` (`brokers/tests/upstox_close_all.rs`) | deliberate difference (`emergency-intents-in-memory`) |
-| 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
+| 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python; the engine's routes use Upstox's daily list instead) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
 
 ## Overtrading guard
 
@@ -229,7 +246,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 | 70 | A refusal is 403 with `code` (`overtrading_paused`, `overtrading_cooldown`, `overtrading_daily_limit`) and `Order blocked by safety system [OVERTRADE]: <reason>`. | `OvertradingRefusal::code`; the HTTP answer and its words are the engine's. | `overtrading` (the reasons are worded as the Python did) | matches |
 | 71 | A guard that fails refuses with `overtrading_unavailable` and sends nothing. | The Rust guard has no failure path, so an entry is never sent unchecked. | `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
 | 72 | Practice: the same guard after the decision model, one per Practice book; an entry the sandbox rejects is given back. | `PracticeBook::overtrading`, `admit_entry`, `place_entry`, `is_exit` (added); the decision model before it is the engine's. | `practice_runs_the_same_guard_one_per_book_on_entries_only`, `practice_exits_are_proved_by_the_book_and_a_flip_is_an_entry` | deliberate difference (`overtrading-no-give-back`: a refused entry stays counted; `practice-exit-proof`) |
-| 73 | The loss streak is fed from every Practice fill that closes quantity, with its gross realised P&L. | `PracticeBook` feeds its guard from every fill that closes quantity (orders, resting fills, exits, square-off, settlement) with the fill's gross realised P&L (added). | `practice_fills_that_close_quantity_feed_the_loss_streak` | matches |
+| 73 | The loss streak is fed from every Practice fill that closes quantity, with its gross realised P&L. | `PracticeBook` feeds its guard from every fill that closes quantity (orders, resting fills, exits, square-off, settlement) with the fill's gross realised P&L (added). On Live, `core::safety::closed` works the streak out from the day's fills, once a broker's are read (added). | `practice_fills_that_close_quantity_feed_the_loss_streak` | matches |
 
 ## Kill switch
 

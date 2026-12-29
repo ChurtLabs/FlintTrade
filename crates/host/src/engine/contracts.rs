@@ -11,7 +11,9 @@
 //! not downloaded again. Nothing is kept on disk.
 //!
 //! The stocks in the day's F&O ban come from NSE's own list, asked for at the
-//! same times. Its heading says the day it is for.
+//! same times. Its heading says the day it is for. The shares Upstox takes
+//! intraday come from its `NSE_MIS.json.gz` and `BSE_MIS.json.gz`, read as the
+//! contract files are.
 
 use std::io::Read as _;
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use std::time::{Duration, SystemTime};
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractListing;
-use flinttrade_engine::contracts::{BanList, LoadedListings, file_day};
+use flinttrade_engine::contracts::{BanList, IntradayShares, LoadedListings, file_day};
 use flinttrade_engine::market::Exchange;
 use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
 use time::{Date, OffsetDateTime};
@@ -55,9 +57,9 @@ pub struct ContractFiles {
 
 /// What asking for a file answered.
 #[derive(Debug)]
-pub enum Fetched {
+pub enum Fetched<T> {
     /// A file, the day it is for and when it changed, as the server wrote it.
-    File(Date, HeaderValue, ContractListing),
+    File(Date, HeaderValue, T),
     /// The file read before has not changed.
     Unchanged,
     /// No file, one that cannot be read, or one with no date.
@@ -95,13 +97,24 @@ impl ContractFiles {
         })
     }
 
-    /// `exchange`'s contracts, unless they have not changed since `held`.
-    pub async fn fetch(&self, exchange: Exchange, held: Option<&HeaderValue>) -> Fetched {
-        self.read(exchange, held).await.unwrap_or(Fetched::Failed)
+    /// What `read` makes of the file `name`, unless it has not changed since
+    /// `held`.
+    async fn fetch<T: Send + 'static>(
+        &self,
+        name: &str,
+        held: Option<&HeaderValue>,
+        read: impl FnOnce(&[u8]) -> Option<T> + Send + 'static,
+    ) -> Fetched<T> {
+        self.ask(name, held, read).await.unwrap_or(Fetched::Failed)
     }
 
-    async fn read(&self, exchange: Exchange, held: Option<&HeaderValue>) -> Option<Fetched> {
-        let url = format!("{}/{}.json.gz", self.base, exchange.code());
+    async fn ask<T: Send + 'static>(
+        &self,
+        name: &str,
+        held: Option<&HeaderValue>,
+        read: impl FnOnce(&[u8]) -> Option<T> + Send + 'static,
+    ) -> Option<Fetched<T>> {
+        let url = format!("{}/{name}.json.gz", self.base);
         let mut request = self.http.get(url);
         if let Some(held) = held {
             request = request.header(IF_MODIFIED_SINCE, held);
@@ -121,12 +134,10 @@ impl ContractFiles {
             }
             packed.extend_from_slice(&chunk);
         }
-        let listing = tokio::task::spawn_blocking(move || {
-            ContractListing::from_upstox(&unpack(&packed, FILE_LIMIT)?).ok()
-        })
-        .await
-        .ok()??;
-        Some(Fetched::File(day, changed, listing))
+        let file = tokio::task::spawn_blocking(move || read(&unpack(&packed, FILE_LIMIT)?))
+            .await
+            .ok()??;
+        Some(Fetched::File(day, changed, file))
     }
 }
 
@@ -197,12 +208,48 @@ fn is_due(now: IstDateTime, held: Option<Date>, asked: Option<IstDateTime>) -> b
     passed.is_negative() || passed >= wait
 }
 
-/// Loads `exchange`'s file into `listings`, and keeps doing so, forever.
+/// Loads `exchange`'s contracts into `listings`, and keeps doing so, forever.
 pub async fn keep_loaded(
     files: ContractFiles,
     exchange: Exchange,
     listings: Arc<LoadedListings>,
     clock: Arc<dyn Clock>,
+) {
+    keep(
+        files,
+        exchange.code().to_owned(),
+        clock,
+        |file| ContractListing::from_upstox(file).ok(),
+        move |day, listing| listings.load(exchange, day, listing),
+    )
+    .await;
+}
+
+/// Loads the shares Upstox takes intraday on `exchange` into `listings`, and
+/// keeps doing so, forever.
+pub async fn keep_intraday_loaded(
+    files: ContractFiles,
+    exchange: Exchange,
+    listings: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+) {
+    keep(
+        files,
+        format!("{}_MIS", exchange.code()),
+        clock,
+        move |file| IntradayShares::from_upstox(exchange, file),
+        move |day, shares| listings.load_intraday(exchange, day, shares),
+    )
+    .await;
+}
+
+/// Hands `load` what `read` makes of the file `name`, each time it changes.
+async fn keep<T: Send + 'static>(
+    files: ContractFiles,
+    name: String,
+    clock: Arc<dyn Clock>,
+    read: impl Fn(&[u8]) -> Option<T> + Copy + Send + 'static,
+    load: impl Fn(Date, T),
 ) {
     let mut held: Option<(Date, HeaderValue)> = None;
     let mut asked = None;
@@ -211,8 +258,8 @@ pub async fn keep_loaded(
         if is_due(now, held.as_ref().map(|(day, _)| *day), asked) {
             asked = Some(now);
             let changed = held.as_ref().map(|(_, changed)| changed);
-            if let Fetched::File(day, changed, listing) = files.fetch(exchange, changed).await {
-                listings.load(exchange, day, listing);
+            if let Fetched::File(day, changed, file) = files.fetch(&name, changed, read).await {
+                load(day, file);
                 held = Some((day, changed));
             }
         }

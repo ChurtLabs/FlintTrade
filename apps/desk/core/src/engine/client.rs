@@ -10,10 +10,10 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
-    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Alive, Answer, AuditDay, AuthStatus,
-    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
-    JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, OperatorStatus,
-    OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
+    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer,
+    AuditDay, AuthStatus, BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage,
+    Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage,
+    OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
     PriceInstruments, RateLimits, Refusal, RetrainingPage, RunnerList, ScanAlertList, SignedIn,
     StoreSummary, StrategyList, StrategyLog, TickStatus, Trial, VaultAccounts, route,
 };
@@ -266,10 +266,13 @@ pub struct PracticeSnapshot {
 }
 
 /// What came of a change to the order limits.
+pub type LimitsChange = Change<OrderLimitsPage>;
+
+/// What came of a change made with the PIN.
 #[derive(Debug, Clone, PartialEq)]
-pub enum LimitsChange {
-    /// Saved: the limits now in force.
-    Saved(OrderLimitsPage),
+pub enum Change<T> {
+    /// Saved: what is in force now.
+    Saved(T),
     /// Refused, with the engine's reason in words when it gave one; nothing
     /// was changed.
     Refused(Option<String>),
@@ -650,21 +653,86 @@ impl Client {
             self.limits,
         )
         .map_err(link_failure)?;
-        let refusal = || serde_json::from_slice::<Refusal>(&answer.body).ok();
-        match answer.status {
-            200 => read::<Answer<OrderLimitsPage>>(&answer, "order limits")
-                .map(|a| LimitsChange::Saved(a.data)),
-            // A wrong PIN and an ended session share a status; the code
-            // tells them apart.
-            401 if refusal().and_then(|r| r.code).as_deref() != Some("pin_wrong") => {
-                Err(LinkError::SessionEnded)
-            }
-            400 | 401 | 403 | 404 | 405 | 409 | 429 | 503 => {
-                Ok(LimitsChange::Refused(refusal().and_then(|r| r.message)))
-            }
-            502 | 504 => Err(LinkError::NotRunning),
-            status => Err(unexpected("order limits", status)),
+        change_of(&answer, "order limits")
+    }
+
+    /// AI's Live permission. `None` when the engine has no such thing: its
+    /// order routes are the old ones.
+    pub fn ai_permission(
+        &self,
+        session: &Session,
+    ) -> Result<Option<Part<AiPermissionPage>>, LinkError> {
+        let answer = self
+            .get(route::AI_PERMISSION, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if matches!(answer.status, 404 | 405) {
+            return Ok(None);
         }
+        part_of(&answer, "AI permission").map(Some)
+    }
+
+    /// Lets `ai` trade Live on `account_id` at `broker` up to and including
+    /// `until`, in place of any other permission, once the engine has checked
+    /// the account's `pin`. The PIN is not kept: the body is built in a
+    /// buffer wiped when dropped.
+    pub fn give_ai_permission(
+        &self,
+        session: &Session,
+        pin: &[u8],
+        ai: Ai,
+        (broker, account_id): (&str, &str),
+        until: time::Date,
+    ) -> Result<Change<AiPermissionPage>, LinkError> {
+        let until = route::iso_date(until);
+        let rest = [
+            ("ai", ai.code()),
+            ("broker", broker),
+            ("account_id", account_id),
+            ("until", &until),
+        ];
+        // Room for the whole body, so that it never moves and leaves a copy.
+        let room: usize = rest.iter().map(|(n, v)| 6 * (n.len() + v.len()) + 8).sum();
+        let mut body = Zeroizing::new(Vec::with_capacity(6 * pin.len() + room + 32));
+        body.extend_from_slice(b"{\"pin\":");
+        http::json_string(&mut body, pin);
+        for (name, value) in rest {
+            body.push(b',');
+            http::json_string(&mut body, name.as_bytes());
+            body.push(b':');
+            http::json_string(&mut body, value.as_bytes());
+        }
+        body.push(b'}');
+        self.ai_permission_change(session, Method::Put, &body)
+    }
+
+    /// Ends the AI permission at once.
+    pub fn end_ai_permission(
+        &self,
+        session: &Session,
+    ) -> Result<Change<AiPermissionPage>, LinkError> {
+        self.ai_permission_change(session, Method::Delete, b"{}")
+    }
+
+    fn ai_permission_change(
+        &self,
+        session: &Session,
+        method: Method,
+        body: &[u8],
+    ) -> Result<Change<AiPermissionPage>, LinkError> {
+        let answer = http::send(
+            self.address,
+            &Request {
+                method,
+                path: route::AI_PERMISSION,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                practice_only: false,
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        change_of(&answer, "AI permission")
     }
 
     /// Sends one Practice order to the engine's one place route. The only
@@ -1107,6 +1175,27 @@ impl Client {
             audit: self.order_audit(session)?,
             read_at: now,
         })
+    }
+}
+
+/// What an answer to a change made with the PIN means.
+fn change_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Change<T>, LinkError> {
+    let refusal = || serde_json::from_slice::<Refusal>(&answer.body).ok();
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Change::Saved(a.data)),
+        // A wrong PIN and an ended session share a status; the code tells
+        // them apart.
+        401 if refusal().and_then(|r| r.code).as_deref() != Some("pin_wrong") => {
+            Err(LinkError::SessionEnded)
+        }
+        400 | 401 | 403 | 404 | 405 | 409 | 429 | 503 => {
+            Ok(Change::Refused(refusal().and_then(|r| r.message)))
+        }
+        502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
     }
 }
 

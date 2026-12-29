@@ -180,8 +180,9 @@ def test_recursive_registry_prunes_all_sensitive_families_before_walk(tmp_path, 
             pytest.fail("collector traversed a complete secret namespace")
         return original_scandir(path)
 
-    monkeypatch.setattr(os, "scandir", refuse_secret_traversal)
-    output = backup.create_backup(tmp_path / "ordinary.tar.gz")
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "scandir", refuse_secret_traversal)
+        output = backup.create_backup(tmp_path / "ordinary.tar.gz")
     with open_backup_archive(output) as tar:
         contents = []
         for member in tar:

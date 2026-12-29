@@ -176,7 +176,8 @@ impl OvertradingGuard {
     }
 
     /// Changes the thresholds; what it has counted stays. A pause already
-    /// running ends when it was to end.
+    /// running ends when it was to end, unless [`Self::follow_results`] then
+    /// works it out again with these.
     pub const fn set_config(&mut self, config: OvertradingConfig) {
         self.config = config;
     }
@@ -323,6 +324,16 @@ impl OvertradingGuard {
             }
         } else {
             self.consecutive_losses = 0;
+        }
+    }
+
+    /// Takes the day's `results`, oldest first, in place of the losing streak
+    /// and its pause, so reading the same day again changes nothing.
+    pub fn follow_results(&mut self, results: &[(Decimal, IstDateTime)]) {
+        self.consecutive_losses = 0;
+        self.pause_until = None;
+        for &(pnl, at) in results {
+            self.record_trade_result(pnl, at);
         }
     }
 

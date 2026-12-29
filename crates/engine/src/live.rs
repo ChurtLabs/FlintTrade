@@ -28,6 +28,7 @@ use flinttrade_core::orders::freeze::{QuantityRefusal, admit_quantity};
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::orders::lots::{LotLimits, Trader};
 use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
+use flinttrade_core::safety::closed::{Carried, Fill};
 use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::order::PriceGuard;
@@ -516,10 +517,14 @@ pub struct Sizing {
     pub adds: bool,
     /// Whether the contract is on a stock in the F&O ban.
     pub banned: bool,
+    /// Whether this is an intraday order in a share the broker does not take
+    /// intraday today.
+    pub no_intraday: bool,
 }
 
 /// The quantity admission: an order that adds risk in a stock in the F&O
-/// ban, HTTP 400 `fno_ban`; then a derivative whose lot is not known, then over
+/// ban, HTTP 400 `fno_ban`, or intraday in a share Upstox does not take
+/// intraday, HTTP 400 `intraday_blocked`; then a derivative whose lot is not known, then over
 /// the freeze's cap, then not a lot multiple, then no known freeze on a
 /// segment that has one, each HTTP 400 `quantity_admission`; then
 /// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`. Nothing is
@@ -549,6 +554,17 @@ pub fn quantity_refusal(
             &format!(
                 "Not placed. {} is in the F&O ban today. \
                  Only orders that reduce your position can go through.",
+                label()
+            ),
+        ));
+    }
+    if sizing.adds && sizing.no_intraday && !exit() {
+        return Some(Response::coded(
+            StatusCode::BAD_REQUEST,
+            "intraday_blocked",
+            &format!(
+                "Not placed. Upstox doesn't allow intraday orders in {} today. \
+                 Use delivery (CNC) instead.",
                 label()
             ),
         ));
@@ -701,6 +717,12 @@ pub struct LiveInputs {
     pub daily_pnl: Option<Decimal>,
     /// The opening capital seen now.
     pub starting_capital: Option<Decimal>,
+    /// The positions the day began with, delivery holdings included when
+    /// [`Self::positions`] has them.
+    pub carried: Vec<Carried>,
+    /// Every fill of the day, oldest first, FlintTrade's or not: closing ones
+    /// feed the account's losing streak.
+    pub fills: Vec<Fill>,
     /// Holidays and special sessions.
     pub calendar: Calendar,
     /// Listed expiry dates, when known.

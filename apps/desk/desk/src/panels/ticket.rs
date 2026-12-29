@@ -15,6 +15,8 @@
 //! future, or the call or put at the money). The widget asks the live
 //! prices to stream it, as a chart does.
 
+use std::collections::BTreeSet;
+
 use flinttrade_core::codes::{Mode, Side};
 use flinttrade_view::{
     theme::LinkColour,
@@ -128,6 +130,8 @@ pub struct TicketPanel {
     /// The form; its instrument is the widget's own pick, kept for when it
     /// is not linked.
     form: Form,
+    /// What it last showed: MARKET is for that instrument only.
+    followed: Instrument,
     /// The journal line of the ticket's last order.
     last: Option<u64>,
     mount: Option<Mount>,
@@ -148,19 +152,26 @@ impl TicketPanel {
         let id = cx.entity_id().as_u64();
         let bus = h.links.downgrade();
         cx.on_release(move |_, cx| {
-            let _ = bus.update(cx, |l, cx| l.chart_shows(id, None, cx));
+            let _ = bus.update(cx, |l, cx| {
+                l.chart_shows(id, None, cx);
+                l.chain_shows(id, None, cx);
+            });
         })
         .detach();
         let mut this = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             form: Form::saved(saved),
+            followed: Instrument::Future,
             last: None,
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
                 cx.observe(&h.market, |_, _, cx| cx.notify()),
-                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+                cx.observe(&h.practice, |this, practice, cx| {
+                    this.form.at_market &= practice.read(cx).mode() == Some(Mode::Practice);
+                    cx.notify();
+                }),
                 cx.observe(&h.account, |_, _, cx| cx.notify()),
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
                 cx.observe(&h.links, |this, _, cx| this.follow(cx)),
@@ -192,10 +203,15 @@ impl TicketPanel {
     /// Asks the live prices to stream what the ticket shows.
     fn follow(&mut self, cx: &mut Context<'_, Self>) {
         let shown = self.shown(cx);
+        self.form.at_market &= self.followed == shown;
+        self.followed = shown;
         let id = cx.entity_id().as_u64();
-        self.h
-            .links
-            .update(cx, |l, cx| l.chart_shows(id, Some(shown), cx));
+        self.h.links.update(cx, |l, cx| {
+            l.chart_shows(id, Some(shown), cx);
+            // An option's best bid and ask, which the Market button uses.
+            let option = shown.as_option().is_some();
+            l.chain_shows(id, option.then(|| BTreeSet::from([shown])), cx);
+        });
         cx.notify();
     }
 
@@ -255,6 +271,10 @@ impl TicketPanel {
                 SideChoice::Buy => Side::Buy,
                 SideChoice::Sell => Side::Sell,
             }),
+            TicketAction::OrderType { index } => {
+                let layout = ticket_view::Layout::of(self.h.practice.read(cx).mode());
+                self.form.set_order_type(layout, index)
+            }
             TicketAction::Lots { text } => self.form.set_lots(&text),
             TicketAction::StepLots { by } => self.form.step_lots(i64::from(by)),
             TicketAction::Price { text } => self.form.set_limit(&text),
@@ -463,7 +483,7 @@ mod tests {
             ..Form::default()
         };
         let call = form_for(&call, Some(Mode::Practice));
-        assert_eq!(call.order_types, vec!["LIMIT".to_owned()]);
+        assert_eq!(call.order_types, ["LIMIT", "MARKET"]);
         assert_eq!(call.order_type, "LIMIT");
         assert_eq!(call.price, "181.10");
         assert_eq!(call.note.text, "", "the desk writes no note itself");

@@ -121,6 +121,10 @@ pub struct Form {
     /// Moves each time the ticket, not the user, empties the note.
     #[serde(default)]
     pub note_reset: u64,
+    /// At the market rather than at the live price. Never saved: it belongs
+    /// to this order.
+    #[serde(default)]
+    pub at_market: bool,
 }
 
 impl Default for Form {
@@ -132,6 +136,7 @@ impl Default for Form {
             limit: String::new(),
             note: String::new(),
             note_reset: 0,
+            at_market: false,
         }
     }
 }
@@ -189,6 +194,7 @@ impl Form {
         }
         self.instrument = instrument;
         self.limit.clear();
+        self.at_market = false;
         self.drop_note();
         true
     }
@@ -199,9 +205,24 @@ impl Form {
     }
 
     /// The order went to the engine: its note went with it, and the next
-    /// order needs a reason of its own.
+    /// order needs a reason of its own and goes at the live price again.
     pub fn sent(&mut self) {
+        self.at_market = false;
         self.drop_note();
+    }
+
+    /// Picks the order type at `index` of [`order_types`]. Returns whether
+    /// it changed.
+    pub fn set_order_type(&mut self, layout: Layout, index: usize) -> bool {
+        let Some(&kind) = order_types(layout, self.instrument).get(index) else {
+            return false;
+        };
+        let at_market = layout != Layout::Live
+            && self.instrument.as_option().is_some()
+            && kind == OrderType::Market;
+        let changed = self.at_market != at_market;
+        self.at_market = at_market;
+        changed
     }
 
     /// The note as typed. Returns whether it changed.
@@ -329,12 +350,16 @@ pub const fn practice_order_type(instrument: Instrument) -> OrderType {
     }
 }
 
-/// The order types a layout offers for `instrument`: Practice's one, and
-/// in Live a LIMIT only.
+/// The order types a layout offers for `instrument`: for an option in
+/// Practice a LIMIT at the live price or at the market, for the future
+/// MARKET, and in Live a LIMIT only.
 #[must_use]
 pub fn order_types(layout: Layout, instrument: Instrument) -> Vec<OrderType> {
     match layout {
         Layout::Live => vec![OrderType::Limit],
+        Layout::NoMode | Layout::Practice if instrument.as_option().is_some() => {
+            vec![OrderType::Limit, OrderType::Market]
+        }
         Layout::NoMode | Layout::Practice => vec![practice_order_type(instrument)],
     }
 }
@@ -379,7 +404,11 @@ pub fn intent(form: &Form, mode: Option<Mode>) -> Result<Intent, Block> {
 ///
 /// Why there is no order to send.
 pub fn order(form: &Form, mode: Option<Mode>) -> Result<DeskOrder, Block> {
-    intent(form, mode).map(|i| DeskOrder::new(i, Source::Button).with_note(&form.note))
+    intent(form, mode).map(|i| {
+        DeskOrder::new(i, Source::Button)
+            .with_note(&form.note)
+            .at_market(form.at_market)
+    })
 }
 
 /// An instrument the ticket offers to switch to.
@@ -634,17 +663,16 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             // What the gate would build: its contract, its pricing and the
             // live price it would send with.
             let preview = lots.map(|l| {
-                order_gate::ticket_for(
-                    cx.live,
-                    Intent::Trade {
-                        instrument,
-                        side: form.side,
-                        lots: l,
-                    },
-                    cx.now,
-                )
+                let intent = Intent::Trade {
+                    instrument,
+                    side: form.side,
+                    lots: l,
+                };
+                let order = DeskOrder::new(intent, Source::Button).at_market(form.at_market);
+                order_gate::ticket_of(cx.live, &order, cx.now)
             });
             let order_type = match &preview {
+                _ if form.at_market => OrderType::Market,
                 Some(Ok(t)) => order_type_of(t.pricing),
                 _ => practice_order_type(instrument),
             };
@@ -653,6 +681,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                 _ => live_snapped,
             };
             let note = match order_type {
+                _ if form.at_market => w::LIMIT_PAST_BEST,
                 OrderType::Limit => w::LIMIT_AT_LIVE,
                 _ => w::MARKET_AT_LIVE,
             };
@@ -727,7 +756,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             let send = w::send(side_word, practice);
             match order(form, cx.mode) {
                 Ok(o) => {
-                    let priced = order_gate::ticket_for(cx.live, o.intent, cx.now)
+                    let priced = order_gate::ticket_of(cx.live, &o, cx.now)
                         .map(|ticket| ticket.against(cx.held, 0));
                     match order_gate::preview(&o, cx.mode, cx.check, priced, cx.halt) {
                         Ok(_) => (w::READY.to_owned(), true, send, true),

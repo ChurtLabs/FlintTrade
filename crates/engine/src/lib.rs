@@ -58,6 +58,7 @@
 //! Prices, P&L and margins are exact [`Decimal`](flinttrade_core::Decimal)s,
 //! read from the JSON number's own text; a float never carries money.
 
+pub mod ai_permission;
 pub mod bracket;
 pub mod contracts;
 pub mod decision;
@@ -358,6 +359,7 @@ impl Engine {
                 | mode_switch::LIVE_PATH
                 | kill::KILL_SWITCH_PATH
                 | order_limits::LIMITS_PATH
+                | ai_permission::PERMISSION_PATH
         ) || path == orders::EXIT_ALL_PATH
             || path.starts_with(orders::ORDERS_PREFIX)
     }
@@ -373,6 +375,9 @@ impl Engine {
         }
         if path == order_limits::LIMITS_PATH {
             return *method == Method::GET || *method == Method::PUT;
+        }
+        if path == ai_permission::PERMISSION_PATH {
+            return matches!(*method, Method::GET | Method::PUT | Method::DELETE);
         }
         if *method == Method::GET {
             return practice::read_of(path).is_some();
@@ -432,6 +437,20 @@ impl Engine {
                 Method::PUT => order_limits::change(services, request, || {
                     self.with_state(|state| order_limits::save(state, services, request))
                 }),
+                _ => not_allowed(),
+            };
+        }
+        if path == ai_permission::PERMISSION_PATH {
+            let with = |route: fn(&mut State, &Services, &Request) -> Response| {
+                self.with_state(|state| route(state, services, request))
+            };
+            return match *method {
+                Method::GET => with(ai_permission::read),
+                // Nor for this one's PIN.
+                Method::PUT => ai_permission::give(services, request, |permission| {
+                    self.with_state(|state| ai_permission::save(state, services, permission))
+                }),
+                Method::DELETE => with(ai_permission::stop),
                 _ => not_allowed(),
             };
         }

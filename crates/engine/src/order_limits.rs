@@ -33,7 +33,9 @@ use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::limits::{FIELDS, LimitsError, OrderLimits};
 use flinttrade_core::safety::overtrading::{GuardRecord, OvertradingGuard};
-use flinttrade_store::order_limits::{KillPress, OrderLimitsDb, SavedLimits};
+use flinttrade_store::order_limits::{
+    AiPermission, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits,
+};
 use http::StatusCode;
 use serde_json::{Value, json};
 use time::Date;
@@ -65,6 +67,10 @@ pub struct Remembered {
     closing: BTreeSet<String>,
     /// The kill switch's press as last saved, once anything was.
     press: Option<Option<KillPress>>,
+    /// The AI permission given last.
+    permission: Option<AiPermission>,
+    /// The AI permission was ended and its record could not be removed.
+    permission_to_end: bool,
 }
 
 impl Remembered {
@@ -84,6 +90,8 @@ impl Remembered {
             unsaved: BTreeMap::new(),
             closing: BTreeSet::new(),
             press: None,
+            permission: None,
+            permission_to_end: false,
         }
     }
 
@@ -186,6 +194,47 @@ impl Remembered {
         kept
     }
 
+    /// The AI permission, which may be past its last day.
+    #[must_use]
+    pub const fn ai_permission(&self) -> Option<&AiPermission> {
+        self.permission.as_ref()
+    }
+
+    /// Gives `permission` in place of any other; `false`, and nothing given,
+    /// when it could not be saved.
+    pub fn give_ai(&mut self, permission: AiPermission) -> bool {
+        let kept = self
+            .db
+            .as_ref()
+            .is_some_and(|db| db.save_ai_permission(&permission).is_ok());
+        if kept {
+            self.permission = Some(permission);
+            self.permission_to_end = false;
+        }
+        kept
+    }
+
+    /// Ends the AI permission at once; `false` when its record could not be
+    /// removed. One in a file not read yet is ended when it is.
+    pub fn end_ai(&mut self) -> bool {
+        if self.permission.take().is_some() || self.db.is_none() {
+            self.permission_to_end = true;
+        }
+        self.end_ai_again()
+    }
+
+    /// Tries again to remove the record of a permission that was ended.
+    pub fn end_ai_again(&mut self) -> bool {
+        if self.permission_to_end {
+            let ended = self
+                .db
+                .as_ref()
+                .is_some_and(|db| db.end_ai_permission().is_ok());
+            self.permission_to_end = !ended;
+        }
+        !self.permission_to_end
+    }
+
     /// Saves `account`'s guard when it changed; `false` when it could not.
     pub fn keep_guard(
         &mut self,
@@ -225,10 +274,15 @@ impl State {
                 db.guards()?,
                 db.unfinished_closes()?,
                 db.kill_press()?,
+                match db.ai_permission() {
+                    // It must be given again.
+                    Err(OrderLimitsError::Unreadable(_)) => None,
+                    read => read?,
+                },
             );
             Ok((read, db))
         });
-        let Ok(((saved, guards, closing, press), db)) = read else {
+        let Ok(((saved, guards, closing, press, permission), db)) = read else {
             return false;
         };
         let config = saved.limits.overtrading();
@@ -250,6 +304,11 @@ impl State {
         self.remembered.closing.extend(closing);
         self.remembered.db = Some(db);
         self.remembered.press = Some(press.clone());
+        // Ended here before the file could be read, it stays ended.
+        if !self.remembered.permission_to_end {
+            self.remembered.permission = permission;
+        }
+        let _ = self.remembered.end_ai_again();
         match (&mut self.kill.press, press) {
             // Pressed here before the file could be read. What an earlier
             // press closed on Live still needs Live to turn it off.
@@ -259,6 +318,9 @@ impl State {
             }
             (None, Some(before)) => self.kill.remember(before),
             (None, None) => {}
+        }
+        if self.kill.press.is_some() || self.kill.switch.is_active() {
+            let _ = self.remembered.end_ai();
         }
         self.put_in_force(saved);
         true
@@ -536,7 +598,7 @@ fn report(state: &mut State, now: IstDateTime) -> Response {
     )
 }
 
-fn signed_in(services: &Services, request: &Request) -> bool {
+pub(crate) fn signed_in(services: &Services, request: &Request) -> bool {
     session(services.verifier.as_ref(), request).is_some_and(|session| session.is_full_session())
 }
 
