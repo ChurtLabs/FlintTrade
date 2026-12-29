@@ -20,6 +20,9 @@
 //! 2. It reads NIFTY's instruments once a day
 //!    ([`EngineSide::instruments`]): the index, the nearest future and the
 //!    nearest expiry's options, by FlintTrade's ids.
+//!    The shares the desk shows are read apart ([`EngineSide::shares`]), as
+//!    it comes to show them. When that read fails, the shares have no price
+//!    and it is tried again after [`SHARES_RETRY`]; the rest carry on.
 //! 3. It opens one stream for the index, the future and what the
 //!    watchlists, the link colours, the charts, the option chains and the
 //!    depth widgets show, each at its detail ([`IdBook::wanted`]): the
@@ -47,16 +50,18 @@
 //! 6. [`Control::Stop`] (Practice ended, the desk signed out or locked)
 //!    closes the stream and ends the thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::{
-    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
+    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, PriceShares,
+    StopReason, route::PRICE_SHARES_MOST,
 };
 
 use super::book::{IdBook, Shown};
+use crate::share::Share;
 
 /// The longest wait between two attempts.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -75,6 +80,9 @@ pub const STEADY: Duration = Duration::from_secs(30);
 /// the engine said Upstox refused a session whose details have not changed
 /// since.
 pub const REFUSED_RETRY: Duration = Duration::from_secs(10 * 60);
+/// How long to wait before the shares are asked for again after the engine
+/// could not name them.
+pub const SHARES_RETRY: Duration = Duration::from_secs(60);
 /// How long one read of the stream waits before the thread looks at the
 /// desk's orders.
 pub const READ_STEP: Duration = Duration::from_secs(1);
@@ -181,6 +189,14 @@ pub trait EngineSide: Send {
     ///
     /// [`EngineFailure`].
     fn instruments(&mut self, account: &Account) -> Result<PriceInstruments, EngineFailure>;
+
+    /// The listed `shares`, at most [`PRICE_SHARES_MOST`]: each one's id and
+    /// company. One no exchange lists is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineFailure`].
+    fn shares(&mut self, shares: &[Share]) -> Result<PriceShares, EngineFailure>;
 
     /// Opens the price stream for `instruments` through `account`, each at
     /// its detail.
@@ -308,6 +324,10 @@ struct Feed<E> {
     engine: E,
     watch: Shown,
     book: Option<(IdBook, time::Date)>,
+    /// The shares asked about today, whether or not one was listed.
+    asked: BTreeSet<Share>,
+    /// When shares may be asked for again, after a read that failed.
+    shares_after: Option<IstDateTime>,
     backoff: Option<Duration>,
     halt: Option<Halt>,
     /// Until when the market is closed, as the engine last said.
@@ -336,6 +356,8 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
         engine,
         watch,
         book: None,
+        asked: BTreeSet::new(),
+        shares_after: None,
         backoff: None,
         halt: None,
         closed_until: None,
@@ -497,6 +519,48 @@ impl<E: EngineSide> Feed<E> {
             .unwrap_or_default()
     }
 
+    /// Asks the engine for the shares the desk shows that it has not asked
+    /// about today, and tells the desk. A failed read leaves them without a
+    /// price until [`SHARES_RETRY`]; only an engine that is gone ends the
+    /// thread.
+    fn name_shares<P: Pilot>(&mut self, pilot: &mut P) -> Option<Ended> {
+        let now = pilot.now();
+        if self.shares_after.is_some_and(|after| now < after) {
+            return None;
+        }
+        let new: Vec<Share> = self
+            .watch
+            .all
+            .iter()
+            .filter_map(|instrument| instrument.as_share())
+            .filter(|share| !self.asked.contains(share))
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        let (book, _) = self.book.as_mut()?;
+        let mut named = false;
+        self.shares_after = None;
+        for some in new.chunks(PRICE_SHARES_MOST) {
+            match self.engine.shares(some) {
+                Ok(read) => {
+                    book.take_shares(&read);
+                    self.asked.extend(some);
+                    named = true;
+                }
+                Err(EngineFailure::Gone) => return Some(Ended::EngineGone),
+                Err(_) => {
+                    self.shares_after = Some(later(now, SHARES_RETRY));
+                    break;
+                }
+            }
+        }
+        if named {
+            pilot.emit(Event::Book(book.clone()));
+        }
+        None
+    }
+
     /// One stream, from opening it to its end.
     fn stream<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> After {
         let today = pilot.now().date();
@@ -506,9 +570,13 @@ impl<E: EngineSide> Feed<E> {
                     let book = IdBook::from_engine(&read);
                     pilot.emit(Event::Book(book.clone()));
                     self.book = Some((book, today));
+                    self.asked.clear();
                 }
                 Err(failure) => return self.failed(failure, pilot).unwrap_or(After::Again),
             }
+        }
+        if let Some(ended) = self.name_shares(pilot) {
+            return After::Ended(ended);
         }
         let wanted = self.wanted();
         if wanted.is_empty() {
@@ -526,10 +594,14 @@ impl<E: EngineSide> Feed<E> {
         };
         let steady_at = later(pilot.now(), STEADY);
         loop {
-            match self.take_orders(pilot) {
-                Some(true) => return After::Stop,
-                Some(false) if self.wanted() != wanted => return After::Again,
-                _ => {}
+            if self.take_orders(pilot) == Some(true) {
+                return After::Stop;
+            }
+            if let Some(ended) = self.name_shares(pilot) {
+                return After::Ended(ended);
+            }
+            if self.wanted() != wanted {
+                return After::Again;
             }
             if self.backoff.is_some() && pilot.now() >= steady_at {
                 self.backoff = None;

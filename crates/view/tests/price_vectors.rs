@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use flinttrade_view::engine::{
-    Answer, FeedState, PriceEvent, PriceInstruments, SseReader, StopReason, route,
+    Answer, FeedState, PriceEvent, PriceInstruments, PriceShares, SseReader, StopReason, route,
 };
 
 fn vector(name: &str) -> String {
@@ -195,4 +195,25 @@ fn reads_the_instruments_by_flinttrades_ids() {
             ("26000", "PE", "NFO:50113"),
         ]
     );
+}
+
+#[test]
+fn reads_listed_shares_by_flinttrades_ids() {
+    assert_eq!(
+        route::price_shares(&["NSE:RELIANCE".to_owned(), "NSE:M&M".to_owned()]),
+        "/api/v1/prices/shares?symbols=NSE%3ARELIANCE,NSE%3AM%26M"
+    );
+    assert_eq!(
+        route::find_shares("tata mo"),
+        "/api/v1/prices/shares?find=tata%20mo"
+    );
+    let body = serde_json::json!({ "status": "ok", "data": { "shares": [{
+        "exchange": "NSE",
+        "symbol": "RELIANCE",
+        "company": "RELIANCE INDUSTRIES LTD",
+        "instrument": "NSE:INE002A01018",
+    }] } });
+    let answer: Answer<PriceShares> = serde_json::from_value(body.clone()).expect("shares");
+    assert_eq!(answer.data.shares[0].instrument, "NSE:INE002A01018");
+    assert_eq!(serde_json::to_value(&answer).expect("json"), body);
 }

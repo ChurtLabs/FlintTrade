@@ -357,7 +357,7 @@ mod tests {
         let alert = ScanAlert {
             id: 4,
             name: "RSI strong".to_owned(),
-            matches: (0..8).map(|index| Instrument::Stock { index }).collect(),
+            matches: (0..8).map(Instrument::test_share).collect(),
         };
         let shown = page(std::slice::from_ref(&alert), None);
         let matches = shown

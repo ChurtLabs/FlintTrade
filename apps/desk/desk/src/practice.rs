@@ -142,6 +142,12 @@ impl PracticeDesk {
         Desk::try_global(cx).map(|desk| desk.read(cx).practice.clone())
     }
 
+    /// The desk's engine link.
+    #[must_use]
+    pub const fn engine(&self) -> &Entity<EngineLink> {
+        &self.engine
+    }
+
     /// The desk's mode: Practice, or `None` while no mode is in effect.
     /// Never Live.
     #[must_use]

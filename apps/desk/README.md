@@ -153,7 +153,7 @@ always the shared `signal_model`'s.
   heatmap, the option chain, open interest and the depth widget read them;
   the other price widgets say they have no market data. The tick
   simulator in `core/src/feed.rs` (a seeded walk for a NIFTY future, its
-  options, ten stocks, open interest and a five-level book) is test data: it
+  options, ten shares, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
   runs in the app.
 - **Practice orders only.** Every desk order, from a button, a hotkey or
@@ -1128,14 +1128,19 @@ its link colour and its own settings in the saved layout.
   scan views (a saved scan's matches, evaluated with `flinttrade_core::scan`
   on the closed one-minute candles), saved in `desk-watchlists.json`. In
   Practice with Upstox connected each row shows its live last price and its
-  change from the previous close; a symbol with no live price (one of the
-  test market's made-up stocks, or a strike Upstox does not list for the
-  nearest expiry) shows dashes. Scan views read only the test market's
+  change from the previous close; a symbol with no live price (a share the
+  engine does not know, or a strike Upstox does not list for the nearest
+  expiry) shows dashes. Any share on NSE or BSE can join a list: **Find a
+  share** looks up its code or company through the engine
+  (`GET /api/v1/prices/shares`), which also gives the id its prices stream
+  under. A new desk starts with NIFTY's future and five large NSE shares.
+  Shares can be watched and charted; the order gate refuses an order for
+  one until the engine takes share orders. Scan views read only the test market's
   candles, so with live prices they list no matches yet. With no prices at
   all the widget shows the empty state; the saved lists are kept.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
-  close in seven steps of the theme's colours, of every symbol in the market
-  or of a watchlist (a scan view's matches included). In Practice with
+  close in seven steps of the theme's colours, of NIFTY's future
+  and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with
   Upstox connected the tiles show the live prices the watchlists and link
   colours already read (it asks for no instrument of its own); a symbol
   with no live price shows dashes on the flat step. With no prices at all
@@ -1679,7 +1684,7 @@ basis (spot carried back to the future by the core, the basis
 shrinking to nothing at expiry, and the view's words), every desk order
 going only through the order gate and journalled with what became of it,
 the
-test stocks leaving the future's walk as it was, the
+test shares leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before

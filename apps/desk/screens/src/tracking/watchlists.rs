@@ -55,6 +55,9 @@ pub struct Lists {
     pub renaming: Option<String>,
     /// The Add symbol menu, on a fixed list.
     pub add: Option<AddMenu>,
+    /// The field that finds a share to add, on a fixed list with room.
+    #[serde(default)]
+    pub find: Option<Find>,
     /// The scan's conditions, on a scan view.
     pub scan: Option<String>,
     /// The rows, or what shows in their place.
@@ -99,6 +102,18 @@ pub struct AddMenu {
     pub full: String,
     /// The choices under their headings (the key is the symbol's).
     pub groups: Vec<Group>,
+}
+
+/// The field that finds a share, and what it found.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Find {
+    /// What the empty field says, and what it is called.
+    pub hint: String,
+    /// What is said in place of the shares: looking, none, or why it could
+    /// not look. Empty otherwise.
+    pub note: String,
+    /// The shares found, best first (the key is the symbol's).
+    pub found: Vec<Item>,
 }
 
 /// A heading of a menu and its items.
@@ -223,6 +238,7 @@ pub(super) fn draw(key: String, watch: Memo<Watchlists>) -> AnyElement {
                 WatchBody::Empty { .. } => WatchTable::default(),
             })
         });
+        let find = computed(move || lists.with(|l| l.find.clone()));
         let (k1, k2, k3) = (key.clone(), key.clone(), key);
         let body = dynamic(move || match shape.get() {
             Shape::Table => rows(k3.clone(), table),
@@ -241,10 +257,7 @@ pub(super) fn draw(key: String, watch: Memo<Watchlists>) -> AnyElement {
                 let (names, open, renaming, menu) = tabs.get();
                 tab_bar(k1.clone(), names, open, renaming, menu)
             }))
-            .child(dynamic(move || {
-                let (add, scan) = bar.get();
-                symbol_bar(k2.clone(), add, scan)
-            }))
+            .child(symbol_bar(k2, bar, find))
             .child(view().flex_1().min_h_0().child(body))
             .into_element()
     })
@@ -401,9 +414,145 @@ fn list_menu(key: String, m: ListMenu) -> AnyElement {
         .into_element()
 }
 
-/// The bar over the rows: Add symbol on a fixed list, the scan's
-/// conditions on a scan view.
-fn symbol_bar(key: String, add: Option<AddMenu>, scan: Option<String>) -> AnyElement {
+/// The bar over the rows: Add symbol and the field that finds a share on a
+/// fixed list, the scan's conditions on a scan view. The field is drawn
+/// apart from the menu, whose strikes move with the market, so a tick never
+/// takes what was typed.
+fn symbol_bar(
+    key: String,
+    bar: Memo<(Option<AddMenu>, Option<String>)>,
+    find: Memo<Option<Find>>,
+) -> AnyElement {
+    let finds = computed(move || find.with(Option::is_some));
+    let typed = signal(String::new());
+    let (k1, k2, k3) = (key.clone(), key.clone(), key);
+    view()
+        .flex_none()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(dynamic(move || {
+                    let (add, scan) = bar.get();
+                    add_or_scan(k1.clone(), add, scan)
+                }))
+                .child(dynamic(move || {
+                    if finds.get() {
+                        find_field(k2.clone(), find, typed)
+                    } else {
+                        view().into_element()
+                    }
+                })),
+        )
+        .child(dynamic(move || {
+            find.get().map_or_else(
+                || view().into_element(),
+                |f| found_shares(k3.clone(), f, typed),
+            )
+        }))
+        .into_element()
+}
+
+/// The field that finds a share.
+fn find_field(key: String, find: Memo<Option<Find>>, typed: Signal<String>) -> AnyElement {
+    let hint = move || find.with(|f| f.as_ref().map(|f| f.hint.clone()).unwrap_or_default());
+    input()
+        .test_id("watch-find")
+        .label(hint())
+        .value(move || typed.get())
+        .placeholder(hint)
+        .auto_correct(false)
+        .flex_1()
+        .min_w_0()
+        .h(px(24.0))
+        .px_2()
+        .rounded_md()
+        .border_1()
+        .border_color(move || theme().input)
+        .text_xs()
+        .text_color(move || theme().foreground)
+        .on_change(move |text: &str| {
+            typed.set(text.to_owned());
+            post(
+                &key,
+                Action::FindShare {
+                    text: text.to_owned(),
+                },
+            );
+        })
+        .into_element()
+}
+
+/// The shares found, each a button that adds it, or what is said in their
+/// place.
+fn found_shares(key: String, find: Find, typed: Signal<String>) -> AnyElement {
+    if find.found.is_empty() && find.note.is_empty() {
+        return view().into_element();
+    }
+    let rows = find.found.into_iter().enumerate().map(|(i, it)| {
+        let key = key.clone();
+        let (symbol, enabled) = (it.key, it.enabled);
+        button()
+            .test_id(&format!("watch-found-{i}"))
+            .accessibility_label(it.label.clone())
+            .disabled(!enabled)
+            .items_start()
+            .rounded_sm()
+            .px_2()
+            .py_1()
+            .hover(|s| s.bg(move || theme().accent))
+            .on_press(move || {
+                post(
+                    &key,
+                    Action::AddSymbol {
+                        key: symbol.clone(),
+                    },
+                );
+                typed.set(String::new());
+                post(
+                    &key,
+                    Action::FindShare {
+                        text: String::new(),
+                    },
+                );
+            })
+            .child(
+                text(it.label)
+                    .text_xs()
+                    .number_of_lines(1)
+                    .text_color(move || {
+                        if enabled {
+                            theme().foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    }),
+            )
+            .into_element()
+    });
+    scroll()
+        .test_id("watch-found")
+        .max_h(px(200.0))
+        .px_2()
+        .pb_1()
+        .children(rows)
+        .children((!find.note.is_empty()).then(|| {
+            text(find.note)
+                .px_2()
+                .py_1()
+                .text_xs()
+                .text_color(move || theme().muted_foreground)
+        }))
+        .into_element()
+}
+
+/// Add symbol on a fixed list, or the scan's conditions on a scan view.
+fn add_or_scan(key: String, add: Option<AddMenu>, scan: Option<String>) -> AnyElement {
     let add = add.map(|a| {
         if a.full.is_empty() {
             let mut children = Vec::new();
@@ -443,14 +592,9 @@ fn symbol_bar(key: String, add: Option<AddMenu>, scan: Option<String>) -> AnyEle
         }
     });
     view()
-        .flex_none()
         .flex_row()
         .items_center()
         .gap_2()
-        .px_2()
-        .py_1()
-        .border_b_1()
-        .border_color(move || theme().border)
         .children(add)
         .children(scan.map(|words| {
             text(words)
