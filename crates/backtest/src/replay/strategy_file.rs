@@ -936,14 +936,23 @@ impl Orders {
             self.refuse(number, Refusal::NothingToClose.code());
             return Ok(());
         };
+        let mut part = close.part;
         let parts: Vec<(u64, u64)> = wanted
             .iter()
             .map(|open| {
-                let units = match close.part {
+                let units = match &mut part {
                     None => open.units,
+                    // Shared out from the oldest entry on.
+                    Some(all @ Part::TotalUnits(_)) => {
+                        let units = units_of(*all, open.units, lot);
+                        if let Part::TotalUnits(left) = all {
+                            *left -= Decimal::from(units);
+                        }
+                        units
+                    }
                     // Each is a part of every entry by itself.
                     Some(part @ (Part::Percent(_) | Part::Units(_) | Part::Lots(_))) => {
-                        units_of(part, open.units, lot)
+                        units_of(*part, open.units, lot)
                     }
                 };
                 (open.number, units)

@@ -515,6 +515,31 @@ fn closing_several_entries_is_one_order_and_they_share_its_cost() {
 }
 
 #[test]
+fn a_close_of_units_in_all_takes_the_oldest_entries_first() {
+    let rules = |units: u32| {
+        format!(
+            "    if candle_number == 0:\n        buy(units=30, id=\"a\")\n        buy(units=10, id=\"b\")\n    if candle_number == 1:\n        close_position(total_units={units})"
+        )
+    };
+    let closed = |units: u32| {
+        let file = intraday("exits(open_entries=2)", &rules(units));
+        let ran = run(&file, &flat(&["100", "100", "100"]));
+        assert!(ran.replay.fills.len() >= 3);
+        let filled = fills(&ran);
+        let closes = filled
+            .iter()
+            .filter(|fill| fill.reason == FillReason::Close);
+        closes
+            .map(|fill| (fill.entry, fill.units))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (1, 2);
+    assert_eq!(closed(20), [(a, d("20"))]);
+    assert_eq!(closed(35), [(a, d("30")), (b, d("5"))]);
+    assert_eq!(closed(99), [(a, d("30")), (b, d("10"))]);
+}
+
+#[test]
 fn sizes_from_equity_count_charges_and_the_open_position() {
     let rules = "    if candle_number == 0:\n        buy(units=100, id=\"a\")\n    if candle_number == 2:\n        buy(equity_percent=50, id=\"b\")";
     let file = intraday("exits(open_entries=2)", rules);
