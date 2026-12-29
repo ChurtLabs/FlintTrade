@@ -96,7 +96,7 @@ impl SettingsView {
     ) {
         let entry = match kind {
             Kind::Password => &mut self.system.password,
-            Kind::Code => &mut self.system.code,
+            Kind::Code | Kind::Key => &mut self.system.code,
         };
         entry.fill(&text);
         text.zeroize();

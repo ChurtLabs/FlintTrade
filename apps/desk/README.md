@@ -348,13 +348,13 @@ locked.
 Settings > Brokers replaces the React terminal's Brokers page and its Accounts
 screen (the one that took over from Ditto), which are frozen and take fixes
 only. [Desk Brokers](../../docs/desk-brokers.md) lists every React feature as
-kept, merged or cut, and which writes stay in the terminal for now.
+kept, merged or cut.
 
 - **Where it reads.** The engine on this computer, through the same link and
   session as System: `GET /api/v1/native/brokers`, `/api/v1/native/accounts`,
   `/api/v1/accounts/status` and `/v1/rate-limits`, every 30 seconds while the
   section is open and on **Refresh**. None of these answers carries a
-  credential, a broker session or a secret, and nothing is written.
+  credential, a broker session or a secret.
 - **What it shows.** The number of accounts, how many are signed in and how
   many need a fresh sign-in, and how many brokers are open for sign-in; every
   account in the vault with its label, Primary and Read only tags, broker,
@@ -364,9 +364,18 @@ kept, merged or cut, and which writes stay in the terminal for now.
   session), with when the session ends; each broker, open or coming soon,
   with what keeps it closed, how it signs in, its exchanges and its SDK; and
   the order, data and quote limits by broker.
-- **What stays in the terminal.** Connecting an account, signing in again,
-  setting the primary account, removing an account and changing rate limits.
-  The section lists them so nobody looks for them here.
+- **Signing in.** **Connect** beside a broker asks for what that broker needs,
+  one form for each of its ways in. Where the broker has its own page, the desk
+  opens it in the browser and moves on by itself once the person has signed in.
+  It ends with what works: sign-in, funds, holdings and positions, each tried
+  just then. **Sign in again** uses the keys the engine keeps and asks for new
+  ones only when those will not do. **Remove** asks first, and changes nothing
+  at the broker.
+- **Keys.** They go to the engine on this computer, which keeps them encrypted.
+  The desk never saves, logs or shows them, and wipes them after a sign-in, on
+  leaving the form and when it locks.
+- **What stays in the terminal.** Setting the primary account and changing rate
+  limits.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
   account at all, and never a made-up one. Practice needs a connected broker

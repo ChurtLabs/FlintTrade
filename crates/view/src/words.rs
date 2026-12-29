@@ -2682,9 +2682,268 @@ pub mod journal {
     }
 }
 
+/// Signing in to a broker, signing in again and removing an account.
+pub mod broker_sign_in {
+    /// Goes back to the list of brokers.
+    pub const BACK: &str = "Back to brokers";
+    /// Starts signing in to a broker.
+    pub const CONNECT: &str = "Connect";
+    /// Signs an account in again.
+    pub const SIGN_IN_AGAIN: &str = "Sign in again";
+    /// Starts removing an account.
+    pub const REMOVE: &str = "Remove";
+
+    /// The address to give the broker.
+    pub const REDIRECT_URL: &str = "Redirect URL";
+    /// Copies [`REDIRECT_URL`].
+    pub const COPY_URL: &str = "Copy URL";
+    /// After copying.
+    pub const COPIED: &str = "Copied";
+    /// Step 1's words.
+    pub const APP_DETAIL: &str = "Brokers call it an app, but nothing is installed. It gives \
+        you the key and secret that let FlintTrade in. When its page asks for a redirect \
+        URL, give it this one:";
+    /// Step 2's heading.
+    pub const KEYS_HEADING: &str = "2. Copy the key and secret here";
+    /// The heading over the boxes when there is no page of the broker's.
+    pub const DETAILS_HEADING: &str = "Your details";
+    /// Over the boxes of an account FlintTrade has keys for.
+    pub const KEEP_KEYS: &str = "Leave these empty to use the ones FlintTrade keeps.";
+    /// The account's name in FlintTrade.
+    pub const LABEL: &str = "Name to show (optional)";
+    /// In the name's box while empty.
+    pub const LABEL_HINT: &str = "For example, My F&O account";
+    /// Under the boxes: where they go.
+    pub const KEPT_NOTE: &str = "FlintTrade keeps these encrypted on this computer.";
+    /// The client id has something in it that is not taken.
+    pub const BAD_ID: &str = "Use letters, digits and . _ : @ + - only.";
+    /// While the engine asks the broker.
+    pub const SIGNING_IN: &str = "Signing in";
+    /// Signs in with what was typed.
+    pub const SIGN_IN: &str = "Sign in";
+
+    /// While the broker's page is open.
+    pub const WAITING_DETAIL: &str = "Your browser has opened the broker's own page. Type your \
+        number, code and PIN there: FlintTrade never sees them. This screen moves on by \
+        itself when you are signed in.";
+    /// The page did not open.
+    pub const OPEN_AGAIN: &str = "Open the page again";
+    /// Stops waiting.
+    pub const STOP_WAITING: &str = "Stop waiting";
+
+    /// The heading over what works.
+    pub const WORKS_HEADING: &str = "What works";
+    /// While reading it.
+    pub const CHECKING: &str = "Checking what works";
+    /// It could not be read.
+    pub const NOT_CHECKED: &str = "You are signed in, but FlintTrade could not check what works. \
+        Open the Portfolio widget to look again.";
+    /// A column: what was tried.
+    pub const PART: &str = "Part";
+    /// A column: how it went.
+    pub const RESULT: &str = "Result";
+    /// A row: the sign-in.
+    pub const ROW_SIGN_IN: &str = "Sign-in";
+    /// A row: funds.
+    pub const ROW_FUNDS: &str = "Funds";
+    /// A row: holdings.
+    pub const ROW_HOLDINGS: &str = "Holdings";
+    /// A row: positions.
+    pub const ROW_POSITIONS: &str = "Positions";
+    /// A row: live orders.
+    pub const ROW_LIVE: &str = "Live orders";
+    /// It worked.
+    pub const WORKS: &str = "Works";
+    /// The broker does not give it to FlintTrade.
+    pub const NOT_OFFERED: &str = "Not offered";
+    /// It did not work now.
+    pub const NO_ANSWER: &str = "No answer";
+    /// The broker closes it for a while.
+    pub const CLOSED: &str = "Closed now";
+    /// Beside [`CLOSED`].
+    pub const CLOSED_DETAIL: &str = "The broker closes this at night. Try in the morning.";
+    /// Live orders.
+    pub const LOCKED: &str = "Locked";
+    /// Beside [`LOCKED`].
+    pub const LOCKED_DETAIL: &str = "Signing in never turns these on.";
+    /// Beside a read the broker answered.
+    pub const READ_DETAIL: &str = "Read just now";
+    /// Leaves the last step.
+    pub const DONE: &str = "Done";
+
+    /// Removes the account.
+    pub const REMOVE_YES: &str = "Remove account";
+    /// Keeps it.
+    pub const REMOVE_NO: &str = "Keep it";
+    /// Under the question.
+    pub const REMOVE_DETAIL: &str = "FlintTrade forgets its keys and its sign-in on this \
+        computer. Nothing changes at your broker: orders, positions and holdings stay as \
+        they are.";
+
+    // Why it was not done.
+    /// The vault has no password yet, or did not open.
+    pub const VAULT_CLOSED: &str = "FlintTrade's store for keys is not open yet. Finish \
+        setting FlintTrade up, then try again.";
+    /// Something is missing or malformed.
+    pub const INVALID: &str = "Something is missing or not in the right form. Check each box, \
+        then try again.";
+    /// Another change is on its way.
+    pub const BUSY: &str = "Another change to your accounts is still going on. Try again in a \
+        moment.";
+    /// No such account.
+    pub const NOT_FOUND: &str = "FlintTrade has no keys for this account. Fill in the boxes.";
+    /// What is kept cannot sign in.
+    pub const FRESH_NEEDED: &str = "The keys FlintTrade keeps cannot sign in by themselves. \
+        Fill in the boxes.";
+    /// The page was open too long.
+    pub const PAGE_EXPIRED: &str = "No sign-in came back within 10 minutes, so that page no \
+        longer counts. Start again.";
+    /// The person came back without agreeing.
+    pub const CANCELLED: &str = "The sign-in was not finished. Start again when you are ready.";
+    /// Another account here is the same user.
+    pub const ALREADY_CONNECTED: &str = "This broker user is connected already, under another \
+        account. Nothing was changed.";
+    /// The name is another broker's account's.
+    pub const NAME_TAKEN: &str = "An account at another broker has this client ID. Give this \
+        one another.";
+    /// It could not be kept.
+    pub const NOT_SAVED: &str = "FlintTrade could not save this. Nothing was changed. Try again.";
+    /// The desk's session may not change accounts.
+    pub const NOT_ALLOWED: &str = "This engine session may not change broker accounts.";
+    /// Asked too soon.
+    pub const TOO_SOON: &str = "Too soon after the last try. Wait a minute, then try again.";
+    /// No answer reached the desk.
+    pub const NO_REPLY: &str = "No answer came, so FlintTrade does not know if this went \
+        through. Try again: it will not be done twice.";
+    /// A code the desk does not know.
+    pub const UNKNOWN: &str = "The engine did not do this and gave no reason the desk knows.";
+    /// The engine sent an address the desk does not open.
+    pub const BAD_PAGE: &str = "The engine gave a page address the desk will not open.";
+
+    /// `User ID (optional)`.
+    #[must_use]
+    pub fn optional(label: &str) -> String {
+        format!("{label} (optional)")
+    }
+
+    /// `Connect Upstox`.
+    #[must_use]
+    pub fn connect(broker: &str) -> String {
+        format!("{CONNECT} {broker}")
+    }
+
+    /// `Sign in to Upstox again`.
+    #[must_use]
+    pub fn again(broker: &str) -> String {
+        format!("Sign in to {broker} again")
+    }
+
+    /// `1. Create an app on Upstox's site`.
+    #[must_use]
+    pub fn app_heading(broker: &str) -> String {
+        format!("1. Create an app on {broker}'s site")
+    }
+
+    /// `Open Upstox's site`.
+    #[must_use]
+    pub fn open_site(broker: &str) -> String {
+        format!("Open {broker}'s site")
+    }
+
+    /// `3. Sign in on Upstox's page`.
+    #[must_use]
+    pub fn page_heading(broker: &str) -> String {
+        format!("3. Sign in on {broker}'s page")
+    }
+
+    /// `Continue to Upstox`.
+    #[must_use]
+    pub fn go_on(broker: &str) -> String {
+        format!("Continue to {broker}")
+    }
+
+    /// `Your browser opens Upstox's own page.`
+    #[must_use]
+    pub fn page_detail(broker: &str) -> String {
+        format!(
+            "Your browser opens {broker}'s own page. You type your number, code and PIN there. \
+             FlintTrade never sees them."
+        )
+    }
+
+    /// `Your client ID at Upstox`.
+    #[must_use]
+    pub fn client_id(broker: &str) -> String {
+        format!("Your client ID at {broker}")
+    }
+
+    /// `Finish signing in on Upstox's page`.
+    #[must_use]
+    pub fn waiting(broker: &str) -> String {
+        format!("Finish signing in on {broker}'s page")
+    }
+
+    /// `The page is at api.upstox.com.`
+    #[must_use]
+    pub fn page_at(host: &str) -> String {
+        format!("The page is at {host}. Check that your browser shows the broker's address.")
+    }
+
+    /// `Upstox is connected`.
+    #[must_use]
+    pub fn connected(broker: &str) -> String {
+        format!("{broker} is connected")
+    }
+
+    /// `6 holdings`.
+    #[must_use]
+    pub fn holdings(n: usize) -> String {
+        super::brokers::counted(n, "holding", "holdings")
+    }
+
+    /// `2 positions`.
+    #[must_use]
+    pub fn positions(n: usize) -> String {
+        super::brokers::counted(n, "position", "positions")
+    }
+
+    /// `Remove Upstox ••••4821?`
+    #[must_use]
+    pub fn remove(account: &str) -> String {
+        format!("{REMOVE} {account}?")
+    }
+
+    /// The broker said no.
+    #[must_use]
+    pub fn refused(broker: &str) -> String {
+        format!(
+            "{broker} did not accept these. Check that you copied all of each one, with no \
+             space at the start or end."
+        )
+    }
+
+    /// The broker gave no answer.
+    #[must_use]
+    pub fn unconfirmed(broker: &str) -> String {
+        format!(
+            "{broker} gave no clear answer, so FlintTrade does not know if you are signed in. \
+             Try again."
+        )
+    }
+
+    /// Another user signed in.
+    #[must_use]
+    pub fn wrong_user(broker: &str) -> String {
+        format!(
+            "You signed in to {broker} as a different user from the one this account belongs \
+             to. Nothing was changed."
+        )
+    }
+}
+
 /// The Brokers section of Settings: the broker accounts in the engine's
 /// vault, the brokers FlintTrade has adapters for and their API rate
-/// limits, read only.
+/// limits.
 pub mod brokers {
     use crate::en_in;
 
@@ -2727,9 +2986,6 @@ pub mod brokers {
     /// Above everything: what signing in to a broker means.
     pub const LIVE_NOTE: &str = "Signing in to a broker does not turn on live orders. \
         Trading permissions and safety checks still apply, and Live stays locked here.";
-    /// Under the figures: read only for now.
-    pub const READ_ONLY_NOTE: &str = "Read only. Signing in, adding and removing accounts \
-        and changing limits stay in the FlintTrade terminal for now.";
     /// A tile: every account in the vault.
     pub const ACCOUNTS: &str = "Accounts";
     /// A tile: accounts signed in now.
@@ -2746,8 +3002,8 @@ pub mod brokers {
     pub const ACCOUNTS_DETAIL: &str = "Every account in FlintTrade's vault. Account ids \
         are shown by their last characters only. No credential is read or shown.";
     /// No account in the vault.
-    pub const NO_ACCOUNTS: &str = "No broker account is kept in FlintTrade yet. Connect \
-        one from the Brokers page of the FlintTrade terminal.";
+    pub const NO_ACCOUNTS: &str = "No broker account yet. Connect one below: you need an \
+        account at the broker already.";
     /// A tag: the account orders would go to.
     pub const PRIMARY: &str = "Primary";
     /// A tag: the session reads only.
@@ -2770,9 +3026,8 @@ pub mod brokers {
     pub const NO_SESSION: &str = "No live session";
     /// Kotak Neo's sessions read only.
     pub const NEO_READ_ONLY: &str = "Read only. Live orders cannot be sent to the broker.";
-    /// Where the sign-in still happens.
-    pub const SIGN_IN_IN_TERMINAL: &str = "Sign in again from the Brokers page of the \
-        FlintTrade terminal for now.";
+    /// What to do about an account that is not signed in.
+    pub const SIGN_IN_AGAIN_LINE: &str = "Sign in again to read it.";
     /// A broker the catalogue does not list.
     pub const UNKNOWN_BROKER: &str = "Broker";
 
@@ -2835,17 +3090,10 @@ pub mod brokers {
     /// The heading over what is not here yet.
     pub const LATER_HEADING: &str = "Still in the FlintTrade terminal";
     /// Under the heading.
-    pub const LATER_DETAIL: &str = "These change accounts or credentials, so they stay \
-        in the terminal's Brokers page until they move into the desk.";
-    /// Later: connecting an account.
-    pub const LATER_CONNECT: &str = "Connect a broker account, with a token, a PIN and \
-        code, or the broker's own page";
-    /// Later: signing in again.
-    pub const LATER_RECONNECT: &str = "Sign in again and reconnect";
+    pub const LATER_DETAIL: &str = "These stay in the terminal's Brokers page until they \
+        move into the desk.";
     /// Later: the primary account.
     pub const LATER_PRIMARY: &str = "Set the primary account";
-    /// Later: removing an account.
-    pub const LATER_DISCONNECT: &str = "Disconnect and remove an account";
     /// Later: changing limits.
     pub const LATER_LIMITS: &str = "Change rate limits";
 
@@ -2892,7 +3140,12 @@ pub mod brokers {
     /// `2 accounts`.
     #[must_use]
     pub fn accounts(n: usize) -> String {
-        let unit = if n == 1 { "account" } else { "accounts" };
+        counted(n, "account", "accounts")
+    }
+
+    /// `1 holding`, `6 holdings`.
+    pub(super) fn counted(n: usize, one: &str, many: &str) -> String {
+        let unit = if n == 1 { one } else { many };
         format!(
             "{} {unit}",
             en_in::quantity(i64::try_from(n).unwrap_or(i64::MAX))
@@ -7825,6 +8078,41 @@ mod tests {
     }
 
     #[test]
+    fn sign_in_words_are_plain_and_say_where_a_key_goes() {
+        use super::broker_sign_in as s;
+        for sentence in [
+            s::KEEP_KEYS,
+            s::KEPT_NOTE,
+            s::BAD_ID,
+            s::WAITING_DETAIL,
+            s::CLOSED_DETAIL,
+            s::LOCKED_DETAIL,
+            s::REMOVE_DETAIL,
+            s::VAULT_CLOSED,
+            s::INVALID,
+            s::BUSY,
+            s::NOT_FOUND,
+            s::FRESH_NEEDED,
+            s::PAGE_EXPIRED,
+            s::CANCELLED,
+            s::ALREADY_CONNECTED,
+            s::NAME_TAKEN,
+            s::NOT_SAVED,
+            s::NOT_ALLOWED,
+            s::TOO_SOON,
+            s::NO_REPLY,
+            s::UNKNOWN,
+            s::BAD_PAGE,
+        ] {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        assert!(s::LOCKED_DETAIL.contains("never"));
+        assert_eq!(s::connect("Upstox"), "Connect Upstox");
+        assert_eq!(s::remove("Upstox ••••4821"), "Remove Upstox ••••4821?");
+    }
+
+    #[test]
     fn broker_words_are_plain_and_promise_no_live_orders() {
         use super::brokers as b;
         let sentences = [
@@ -7836,11 +8124,10 @@ mod tests {
             b::NOT_OPEN,
             b::VAULT_CLOSED,
             b::LIVE_NOTE,
-            b::READ_ONLY_NOTE,
             b::ACCOUNTS_DETAIL,
             b::NO_ACCOUNTS,
             b::NEO_READ_ONLY,
-            b::SIGN_IN_IN_TERMINAL,
+            b::SIGN_IN_AGAIN_LINE,
             b::BROKERS_DETAIL,
             b::NO_BROKERS,
             b::LIMITS_DETAIL,
@@ -7893,10 +8180,7 @@ mod tests {
             b::NO_LIMIT,
             b::NOT_SET,
             b::LATER_HEADING,
-            b::LATER_CONNECT,
-            b::LATER_RECONNECT,
             b::LATER_PRIMARY,
-            b::LATER_DISCONNECT,
             b::LATER_LIMITS,
         ];
         for label in labels {

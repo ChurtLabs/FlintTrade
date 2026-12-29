@@ -15,6 +15,7 @@ flinttrade-feed = { workspace = true }
 flinttrade-models = { workspace = true }
 flinttrade-studio = { workspace = true }
 flinttrade-view = { workspace = true }
+getrandom = { workspace = true }
 log = { workspace = true }
 pbkdf2 = { workspace = true }
 rusqlite = { workspace = true }

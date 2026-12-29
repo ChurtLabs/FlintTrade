@@ -9,15 +9,16 @@
 //! engine's English message.
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::engine::{
-    AccountFunds, AccountHolding, AccountList, AccountPosition, AccountStatusPage, ActionLogPage,
-    Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer, AuditDay, AuthStatus,
-    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
-    JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, OperatorStatus,
-    OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
-    PriceInstruments, PriceShares, RateLimits, ReadingRefused, Refusal, RetrainingPage, RunnerList,
-    ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, Trial,
-    VaultAccount, VaultAccounts, route,
+    AccountChanged, AccountFunds, AccountHolding, AccountList, AccountPosition, AccountRefusal,
+    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer,
+    AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue, Experiment,
+    ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification,
+    ModelFilePage, OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders,
+    PracticePositions, PriceInstruments, PriceShares, RateLimits, ReadingRefused, Refusal,
+    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog,
+    TickStatus, Trial, VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -111,6 +112,124 @@ pub enum BrokerRead<T> {
     /// The account is signed out or another broker's, the broker refused
     /// (409), or the engine has not opened its accounts (503).
     Unavailable,
+}
+
+/// A sign-in to a broker the person asked for.
+pub struct SignInAsk<'a> {
+    /// The account.
+    pub id: &'a AccountId,
+    /// The name to show, or empty.
+    pub label: &'a str,
+    /// The engine does not have this account yet.
+    pub fresh: bool,
+    /// What was typed, by the names the engine gave the boxes. Empty: use
+    /// what the engine keeps.
+    pub given: &'a [(String, Zeroizing<Vec<u8>>)],
+}
+
+// What was typed never reaches a log.
+impl std::fmt::Debug for SignInAsk<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInAsk")
+            .field("adapter", &self.id.adapter)
+            .field("fresh", &self.fresh)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SignInAsk<'_> {
+    /// The open body, with whose account it is when `named`, and room for
+    /// all of it, so that it never moves and leaves a copy.
+    fn start(&self, named: bool) -> Zeroizing<Vec<u8>> {
+        let typed: usize = self
+            .given
+            .iter()
+            .map(|(name, value)| 6 * (name.len() + value.len()) + 8)
+            .sum();
+        let whose = [
+            ("adapter_id", self.id.adapter.as_str()),
+            ("account_id", self.id.account.as_str()),
+            ("label", self.label),
+        ];
+        let names: usize = whose.iter().map(|(n, v)| 6 * (n.len() + v.len()) + 8).sum();
+        let mut body = Zeroizing::new(Vec::with_capacity(typed + names + 32));
+        body.push(b'{');
+        if named {
+            for (i, (name, value)) in whose
+                .iter()
+                .filter(|(name, value)| *name != "label" || !value.is_empty())
+                .enumerate()
+            {
+                if i > 0 {
+                    body.push(b',');
+                }
+                http::json_string(&mut body, name.as_bytes());
+                body.push(b':');
+                http::json_string(&mut body, value.as_bytes());
+            }
+        }
+        body
+    }
+}
+
+/// What came of a change to a broker account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountChange<T> {
+    /// Done.
+    Done(T),
+    /// Not done, and why.
+    Refused(Problem),
+}
+
+/// A fresh number for one change to a broker account, a version-4 UUID.
+///
+/// `None` when the operating system gives no randomness.
+#[must_use]
+pub fn new_change() -> Option<String> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut text = String::with_capacity(36);
+    for (i, byte) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{byte:02x}"));
+    }
+    Some(text)
+}
+
+/// Why the engine did not change a broker account. Only its code is read:
+/// its own words can quote a broker.
+fn refusal_of<T>(answer: &Response, what: &str) -> Result<AccountChange<T>, LinkError> {
+    let refusal = serde_json::from_slice::<AccountRefusal>(&answer.body).ok();
+    let problem = refusal.as_ref().map_or(Problem::Unknown, Problem::of);
+    match answer.status {
+        401 => Err(LinkError::SessionEnded),
+        502 | 504 if problem == Problem::Unknown => Err(LinkError::NotRunning),
+        403 if problem == Problem::Unknown => Ok(AccountChange::Refused(Problem::NotAllowed)),
+        400..=599 => Ok(AccountChange::Refused(problem)),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// The receipt of a change, `done` when it says so.
+fn changed_of(
+    answer: &Response,
+    done: impl FnOnce(&AccountChanged) -> bool,
+) -> Result<AccountChange<()>, LinkError> {
+    if !matches!(answer.status, 200..=202) {
+        return refusal_of(answer, "broker account");
+    }
+    let changed: AccountChanged = read(answer, "broker account")?;
+    Ok(if done(&changed) {
+        AccountChange::Done(())
+    } else if changed.receipt.state == "rejected" {
+        AccountChange::Refused(Problem::Refused)
+    } else {
+        AccountChange::Refused(Problem::Unconfirmed)
+    })
 }
 
 /// One reading of a broker account, or why there is none.
@@ -407,6 +526,7 @@ impl Client {
                 json: None,
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -452,6 +572,7 @@ impl Client {
                 json: Some(&body),
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -496,6 +617,7 @@ impl Client {
                 json: None,
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -595,6 +717,7 @@ impl Client {
                 json: Some(&body),
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -680,6 +803,7 @@ impl Client {
                 json: Some(body),
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -734,6 +858,7 @@ impl Client {
                 json: Some(&body),
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -813,6 +938,7 @@ impl Client {
                 json: Some(body),
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.limits,
         )
@@ -847,6 +973,7 @@ impl Client {
                 json: Some(&body),
                 content_type: None,
                 practice_only: true,
+                once: None,
             },
             self.broker_limits(),
         );
@@ -954,6 +1081,7 @@ impl Client {
                 json: None,
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
             self.broker_limits(),
         )
@@ -1017,6 +1145,105 @@ impl Client {
     ) -> Result<Held<T>, LinkError> {
         let path = route::account_reading(&id.adapter, &id.account, what);
         held_of(&self.broker_get(&path, session)?, what)
+    }
+
+    /// Asks for the broker's own sign-in page for the account in `ask`. What
+    /// was typed goes to the engine on this computer in a buffer wiped when
+    /// dropped; with nothing typed the engine uses the keys it keeps.
+    pub fn broker_page(
+        &self,
+        session: &Session,
+        ask: &SignInAsk<'_>,
+    ) -> Result<AccountChange<String>, LinkError> {
+        let mut body = ask.start(true);
+        for (name, value) in ask.given {
+            body.push(b',');
+            http::json_string(&mut body, name.as_bytes());
+            body.push(b':');
+            http::json_string(&mut body, value);
+        }
+        body.push(b'}');
+        let answer = self.account_send(session, Method::Post, route::BROKER_PAGE, &body, None)?;
+        if answer.status != 200 {
+            return refusal_of(&answer, "broker page");
+        }
+        let page: Answer<BrokerPage> = read(&answer, "broker page")?;
+        Ok(AccountChange::Done(page.data.auth_url))
+    }
+
+    /// Signs the account in `ask` in at once, with what was typed or, for an
+    /// account the engine has, with the keys it keeps. `once` is the change's
+    /// own number ([`new_change`]): sent again, the engine answers with what
+    /// came of it and does nothing twice.
+    pub fn sign_in_account(
+        &self,
+        session: &Session,
+        ask: &SignInAsk<'_>,
+        once: &str,
+    ) -> Result<AccountChange<()>, LinkError> {
+        let mut body = ask.start(ask.fresh);
+        if !ask.given.is_empty() {
+            if ask.fresh {
+                body.push(b',');
+            }
+            body.extend_from_slice(b"\"credentials\":{");
+            for (i, (name, value)) in ask.given.iter().enumerate() {
+                if i > 0 {
+                    body.push(b',');
+                }
+                http::json_string(&mut body, name.as_bytes());
+                body.push(b':');
+                http::json_string(&mut body, value);
+            }
+            body.push(b'}');
+        }
+        body.push(b'}');
+        let path = if ask.fresh {
+            route::BROKER_ACCOUNTS.to_owned()
+        } else {
+            route::account_reading(&ask.id.adapter, &ask.id.account, "login")
+        };
+        let answer = self.account_send(session, Method::Post, &path, &body, Some(once))?;
+        changed_of(&answer, |changed| {
+            changed.runtime_status == "session_present"
+        })
+    }
+
+    /// Removes the account from FlintTrade: its keys and its session.
+    /// Nothing changes at the broker.
+    pub fn remove_account(
+        &self,
+        session: &Session,
+        id: &AccountId,
+        once: &str,
+    ) -> Result<AccountChange<()>, LinkError> {
+        let path = route::broker_account(&id.adapter, &id.account);
+        let answer = self.account_send(session, Method::Delete, &path, b"{}", Some(once))?;
+        changed_of(&answer, |changed| changed.receipt.state == "committed")
+    }
+
+    fn account_send(
+        &self,
+        session: &Session,
+        method: Method,
+        path: &str,
+        body: &[u8],
+        once: Option<&str>,
+    ) -> Result<Response, LinkError> {
+        http::send(
+            self.address,
+            &Request {
+                method,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                practice_only: false,
+                once,
+            },
+            self.broker_limits(),
+        )
+        .map_err(link_failure)
     }
 
     /// The Portfolio widget's reads: the accounts, then what the one shown

@@ -132,6 +132,7 @@ fn page(note_reset: u64) -> Page {
             ),
         ],
         dense: false,
+        place: String::new(),
     }
 }
 

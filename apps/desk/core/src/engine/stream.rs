@@ -130,6 +130,7 @@ pub fn open(
             json: None,
             content_type: None,
             practice_only: false,
+            once: None,
         },
         "text/event-stream",
     );

@@ -28,7 +28,8 @@
 //! ([`system`], through [`crate::engine`]): its health, order latency and
 //! audit log, read only. Brokers reads it too ([`brokers`]): the broker
 //! accounts, whether each is signed in, the brokers FlintTrade has adapters
-//! for and their rate limits, read only, with account ids masked. Data
+//! for and their rate limits, with account ids masked; it signs an account
+//! in, signs it in again and removes it ([`broker_sign_in`]). Data
 //! reads it too ([`data`]): the engine's stores and disk, tick capture, the
 //! local price store and the recorded datasets, read only.
 //!
@@ -51,6 +52,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 mod ai;
+mod broker_sign_in;
 mod brokers;
 mod data;
 mod kill;
@@ -95,6 +97,8 @@ mod press {
     pub const OPEN_FOLDER: &str = "open-folder";
     pub const OPEN_SYSTEM: &str = "open-system";
     pub const BROKERS_REFRESH: &str = "brokers-refresh";
+    pub const BROKER: &str = "broker:";
+    pub const BROKER_FIELD: &str = "broker-box:";
     pub const DATA_REFRESH: &str = "data-refresh";
     pub const LIMIT: &str = "limit:";
     pub const LIMITS_PIN: &str = "limits-pin";
@@ -248,6 +252,8 @@ pub struct SettingsView {
     system: SystemForm,
     /// What the Brokers section read, and its reading loop.
     brokers: BrokersRead,
+    /// The broker sign-in or removal being done there.
+    sign_in: Option<broker_sign_in::SignIn>,
     /// What the Data section read, and its reading loop.
     data: DataRead,
     /// What was typed over the order limits in Risk and safety.
@@ -291,7 +297,10 @@ impl SettingsView {
                 cx.notify();
             }),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe(&desk_lock, |_, _, cx| cx.notify()),
+            cx.observe(&desk_lock, |this, _, cx| {
+                this.lock_sign_in(cx);
+                cx.notify();
+            }),
         ];
         let name = desk.read(cx).prefs.display_name.clone();
         let focus = cx.focus_handle();
@@ -305,6 +314,7 @@ impl SettingsView {
             focus,
             system: SystemForm::new(),
             brokers: BrokersRead::default(),
+            sign_in: None,
             data: DataRead::default(),
             risk: RiskForm::new(),
             ai: AiForm::new(),
@@ -807,6 +817,7 @@ impl SettingsView {
     fn page(&self, cx: &App) -> Page {
         let current = self.section(cx);
         let mut b = Builder::window();
+        b.place(current.name());
         for (group, sections) in settings_panel::grouped() {
             let mut row = vec![note(group.name(), Tone::Muted)];
             row.extend(sections.into_iter().map(|section| {
@@ -820,7 +831,8 @@ impl SettingsView {
             b.controls(&format!("group-{}", group.name()), row);
         }
         b.rule("sections-rule").title("title", current.name());
-        if current.owner() == Owner::Engine && current != Section::Risk {
+        if current.owner() == Owner::Engine && !matches!(current, Section::Risk | Section::Brokers)
+        {
             b.quiet("in-the-engine", w::IN_THE_ENGINE);
         }
         match current {
@@ -877,6 +889,8 @@ impl SettingsView {
             {
                 self.set_idle(m, cx);
             }
+        } else if let Some(id) = id.strip_prefix(press::BROKER) {
+            self.press_broker(id, cx);
         } else if let Some(choice) = id.strip_prefix(press::AI) {
             self.choose_ai(choice, cx);
         } else if let Some(i) = id.strip_prefix(press::SOUND) {
@@ -941,6 +955,8 @@ impl ScreenPanel for SettingsView {
                 id => {
                     if let Some(name) = id.strip_prefix(press::LIMIT) {
                         self.limit_typed(name, &text, cx);
+                    } else if let Some(name) = id.strip_prefix(press::BROKER_FIELD) {
+                        self.broker_typed(name, text, cx);
                     }
                 }
             },

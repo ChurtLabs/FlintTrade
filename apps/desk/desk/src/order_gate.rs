@@ -797,7 +797,14 @@ mod tests {
         // such request carries the Practice mode header; no other request
         // does.
         let client = include_str!("../../core/src/engine/client.rs");
-        assert_eq!(client.matches("Method::Post").count(), 4);
+        // Besides that order: the engine's sign-in and sign-out, the kill
+        // switch, and a broker account signed in, by its page or without.
+        assert_eq!(client.matches("Method::Post").count(), 6);
+        assert_eq!(
+            client.matches("Method::Post, route::BROKER_PAGE").count(),
+            1
+        );
+        assert_eq!(client.matches("Method::Post, &path").count(), 1);
         // The kill switch, pressed and turned off.
         assert_eq!(client.matches("path: route::KILL_SWITCH").count(), 1);
         // The day's note, the order limits and AI's Live permission.
