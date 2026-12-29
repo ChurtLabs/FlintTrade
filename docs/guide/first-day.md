@@ -80,7 +80,9 @@ Do this between 09:15 and 15:30 on a trading day.
 3. Choose **Practice Buy**, read the review, and choose **Confirm simulation**.
 4. Find it under **Orders** and **Positions**. Close it before the day ends.
 
-Limit, stop and option orders are refused in Practice at the moment. A repair is [being reviewed](https://github.com/churtlabs/FlintTrade/pull/707). We checked steps 1 to 4 of this page in the running app. We could not check steps 5 and 6 with a real broker account.
+A limit or stop order waits until a live price reaches it. FlintTrade has to be open for that, unless you turn on **Settings**, **Practice Mode**, **Server price feed for Practice**.
+
+We checked steps 1 to 4 of this page in the running app. We could not check steps 5 and 6 with a real broker account.
 
 You start with ₹10,00,000 of pretend money. Change it under **Settings**, **Practice Mode**, to the amount you would really use.
 

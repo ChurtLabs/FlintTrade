@@ -38,8 +38,8 @@ If you have an open position with real money, use your broker's own app first. F
 
 | You see | What it means | What to do |
 |---|---|---|
-| A limit, stop or option order is refused in Practice | This doesn't work yet | Use market orders on stocks or futures until the [repair](https://github.com/churtlabs/FlintTrade/pull/707) is in |
-| The app says the market is shut on a trading day | FlintTrade could not read the holiday list | The same repair fixes this |
+| A limit or stop order in Practice doesn't fill | No live price has reached it, or FlintTrade is closed | Keep FlintTrade open during market hours, or turn on **Server price feed for Practice** under **Settings**, **Practice Mode** |
+| The app says the market is shut on a trading day | FlintTrade could not read the holiday list | Check your internet connection and start FlintTrade again. If it repeats, report it |
 | Mode: Unavailable | FlintTrade can't confirm which mode you are in | Sign in again. Orders stay blocked until then |
 | Enrol 2FA and connect a broker | A reason why Live is locked | Live is locked for everyone today, even when you have done both |
 | An exit is already pending | You already asked to close this position | Wait for it, or cancel it and try again |

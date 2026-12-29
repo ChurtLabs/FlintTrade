@@ -9,7 +9,7 @@ FlintTrade runs on your own computer and works with your own broker account. It 
 | Install without developer tools | Not yet. The one-line installer is broken, so you run it from source |
 | Look around with sample data | Works |
 | Connect a broker to read your account | Dhan and Kotak Neo |
-| Practice with pretend money | Partly. It needs a connected broker, and only market orders on stocks and futures fill |
+| Practice with pretend money | Works with a connected broker, during market hours. Tested with a stand-in for the broker, not a real account |
 | Live, with real money | Locked for everyone |
 
 1. [Your first day](first-day.md): install, look around, set up, try Practice.
