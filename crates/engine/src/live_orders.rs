@@ -17,7 +17,7 @@
 //!   open is closed too.
 
 use std::collections::BTreeSet;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
@@ -77,6 +77,30 @@ pub trait LiveOrders: Send + Sync {
     fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response;
     /// Cancels every resting order.
     fn cancel_all(&self, write: &LiveWrite<'_>) -> Response;
+}
+
+impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
+    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
+        (**self).place(write, order, last)
+    }
+
+    fn modify(
+        &self,
+        write: &LiveWrite<'_>,
+        current: &OpenOrder,
+        to: &OrderBody,
+        last: Option<Decimal>,
+    ) -> Response {
+        (**self).modify(write, current, to, last)
+    }
+
+    fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response {
+        (**self).cancel(write, order_id)
+    }
+
+    fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
+        (**self).cancel_all(write)
+    }
 }
 
 /// Live is locked: every write answers `live_path_locked` and sends nothing.

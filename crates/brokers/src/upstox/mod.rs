@@ -17,7 +17,7 @@ mod order_reads;
 mod reads;
 mod sdk;
 
-pub use account::UpstoxAccount;
+pub use account::{UpstoxAccount, live_configuration};
 pub use sdk::SdkTransport;
 
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};

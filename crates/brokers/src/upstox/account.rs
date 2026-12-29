@@ -65,6 +65,21 @@ const WAYS: &[Way] = &[
     },
 ];
 
+/// Upstox's own address, each call given up after `limit`. A redirect is not
+/// followed, so no secret goes on to another address.
+///
+/// # Errors
+///
+/// When the HTTP client cannot be made.
+pub fn live_configuration(limit: Duration) -> Result<Configuration, reqwest::Error> {
+    let mut configuration = Configuration::new();
+    configuration.client = reqwest::Client::builder()
+        .timeout(limit)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    Ok(configuration)
+}
+
 /// Upstox's sign-in and account reads.
 ///
 /// Two ways in: `browser`, Upstox's own page with the person's API app, and
@@ -87,19 +102,13 @@ impl UpstoxAccount {
         }
     }
 
-    /// Over Upstox's own address, each call with a time limit. A redirect is
-    /// not followed, so no secret goes on to another address.
+    /// Over Upstox's own address ([`live_configuration`]).
     ///
     /// # Errors
     ///
     /// When the HTTP client cannot be made.
     pub fn live() -> Result<Self, reqwest::Error> {
-        let mut configuration = Configuration::new();
-        configuration.client = reqwest::Client::builder()
-            .timeout(CALL_LIMIT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self::new(configuration))
+        Ok(Self::new(live_configuration(CALL_LIMIT)?))
     }
 
     async fn read(&self, token: &AccessToken, path: &'static str) -> Result<Value, ReadError> {

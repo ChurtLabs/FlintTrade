@@ -8,8 +8,9 @@
 //! - place, modify, cancel and cancel-all, the routed writes, a bracket,
 //!   the smart-route start, the named option strategies and exit-all: a
 //!   Practice order goes to the Rust Practice book; a Live one runs its
-//!   whole admission and stops with 403 `live_path_locked`. There is no
-//!   Live dispatch in the host.
+//!   whole admission and stops with 403 `live_path_locked`. The host's
+//!   sender ([`LiveWriter`]) is not bound while [`LIVE_ORDERS_OPEN`] is
+//!   false.
 //! - the mode switch (`POST /v1/auth/mode`, `/v1/auth/live`): the Rust
 //!   screen-only guard runs first, and a request from a screen then goes to
 //!   Flask unchanged, which mints the new session.
@@ -60,8 +61,8 @@
 //!   connected ([`studio`]). Until the desk hands one over, and whenever it
 //!   is not ready, a new AI entry is refused ("Decision model is down") while
 //!   a Practice exit goes on;
-//! - Live account reads and the screen mode switch keep their refusing
-//!   defaults.
+//! - Live account reads: [`LiveReads`], over the accounts signed in here;
+//! - the screen mode switch keeps its refusing default.
 //!
 //! The Practice book is the saved account Flask keeps
 //! (`sandbox/state.sqlite`), so an order placed here is on every screen, a
@@ -84,6 +85,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_brokers::upstox::live_configuration;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::decision::NoteModel;
@@ -114,6 +116,7 @@ use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::brokers::Accounts;
 use crate::brokers::live::LiveReads;
+use crate::brokers::orders::{LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -376,13 +379,21 @@ pub fn services(
     services.feed = Box::new(Arc::clone(&ticks));
     services.contracts = Box::new(Arc::clone(&listings));
     if let Some(accounts) = &wiring.accounts {
-        services.live = Box::new(LiveReads::new(
+        let reads = Arc::new(LiveReads::new(
             Arc::clone(accounts),
             Arc::clone(&listings),
             Arc::clone(&market),
             Arc::new(HostClock),
             runtime.clone(),
         ));
+        if LIVE_ORDERS_OPEN {
+            services.live_orders = Box::new(LiveWriter::new(
+                Arc::clone(&reads),
+                live_configuration(WRITE_LIMIT)?,
+                EmergencyJournal::new(root),
+            )?);
+        }
+        services.live = Box::new(reads);
     }
     services.margins = Box::new(UpstoxMargins::new(
         Arc::clone(&wiring.prices),
