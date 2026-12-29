@@ -328,6 +328,17 @@ function evaluateRow(row: RuleRow, facts: Facts, on: string): RuleResult | null 
       if (paise(low) <= paise(limit) && paise(limit) <= paise(high)) return null;
       return result(fill(row.message, { low: money(paise(low)), high: money(paise(high)) }));
     }
+    case "session_band": {
+      // The exchange keeps this band on both sides, in one session only.
+      const at = facts.atMinutes;
+      const reference = positive(facts.lastPrice);
+      const limit = positive(facts.price);
+      if (at === null || at === undefined || reference === null || limit === null) return null;
+      if (at < minutesOf(String(params.from)) || at >= minutesOf(String(params.to))) return null;
+      const [low, high] = priceBandPaise(reference, { band_pct: params.band_pct ?? 3, min_band_inr: 0 });
+      if (low <= paise(limit) && paise(limit) <= high) return null;
+      return result(fill(row.message, { low: money(low), high: money(high), to: String(params.to) }));
+    }
     case "market_band": {
       const reference = positive(facts.lastPrice);
       if (reference === null) return null;

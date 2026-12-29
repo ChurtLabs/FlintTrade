@@ -838,6 +838,61 @@
       "expected": []
     },
     {
+      "name": "nse future far below the closing band",
+      "on": "2026-12-07",
+      "order": {
+        "symbol": "NIFTY27JANFUT",
+        "exchange": "NFO",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "24249"
+      },
+      "context": {
+        "last_price": "25000",
+        "at_minutes": 930
+      },
+      "expected": [
+        {
+          "level": "warn",
+          "source": "Exchange",
+          "rule_id": "nse-futures-closing-band",
+          "message": "Until 15:45, price may be outside the exchange band (₹24250–₹25750)."
+        }
+      ]
+    },
+    {
+      "name": "nse future far below the market before the closing session",
+      "on": "2026-12-07",
+      "order": {
+        "symbol": "NIFTY27JANFUT",
+        "exchange": "NFO",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "24249"
+      },
+      "context": {
+        "last_price": "25000",
+        "at_minutes": 929
+      },
+      "expected": []
+    },
+    {
+      "name": "nse future inside the closing band",
+      "on": "2026-12-07",
+      "order": {
+        "symbol": "NIFTY27JANFUT",
+        "exchange": "NFO",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "24250"
+      },
+      "context": {
+        "last_price": "25000",
+        "at_minutes": 930
+      },
+      "expected": []
+    },
+    {
       "name": "nse share market after the closing auction stops taking them",
       "on": "2026-12-21",
       "order": {

@@ -5,7 +5,7 @@
 use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::{
-    Level, OrderFacts, blocking, evaluate, rule_by_id, stop_loss_limit_price,
+    Level, OrderFacts, RuleValue, blocking, evaluate, rule_by_id, stop_loss_limit_price,
 };
 use flinttrade_core::practice::{ModifyRequest, PlaceRequest, PracticeBook, PracticeConfig};
 use rust_decimal::Decimal;
@@ -477,4 +477,56 @@ fn the_live_message_shows_the_undertaking_in_full() {
          knowledge, we shall have no recourse to the Investor Grievance mechanism of the Exchange \
          in the event of losses incurred on account of the logic of Algo used.”"
     ));
+}
+
+/// From 15:30 to 15:45 NSE keeps a future within 3% of its closing reference
+/// price, on both sides (questions and answers of 6 November 2026, 27 to 36).
+#[test]
+fn nse_futures_have_a_closing_band_on_both_sides() {
+    let hits = |price: i64, side: Side, at: Option<u32>, on: Date| {
+        let mut facts = OrderFacts::new("NIFTY27JANFUT", "NFO", OrderType::Limit, side);
+        facts.price = Some(Decimal::from(price));
+        facts.last_price = Some(Decimal::from(25_000));
+        facts.at_minutes = at;
+        evaluate(&facts, on)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.rule_id == "nse-futures-closing-band")
+    };
+    let day = date!(2026 - 12 - 7);
+    // A buy far below waits in the book all day, but not in this session.
+    let found = hits(24_249, Side::Buy, Some(hm(15, 30)), day).unwrap();
+    assert_eq!(found.level, Level::Warn);
+    assert_eq!(
+        found.values,
+        vec![
+            ("low", RuleValue::Rupees(Decimal::from(24_250))),
+            ("high", RuleValue::Rupees(Decimal::from(25_750))),
+            ("to", RuleValue::Parameter("15:45".to_owned())),
+        ]
+    );
+    assert!(hits(25_751, Side::Sell, Some(hm(15, 44)), day).is_some());
+    assert!(hits(24_250, Side::Buy, Some(hm(15, 30)), day).is_none());
+    assert!(hits(24_249, Side::Buy, Some(hm(15, 29)), day).is_none());
+    assert!(hits(24_249, Side::Buy, Some(hm(15, 45)), day).is_none());
+    assert!(hits(24_249, Side::Buy, None, day).is_none());
+    assert!(hits(24_249, Side::Buy, Some(hm(15, 30)), date!(2026 - 12 - 4)).is_none());
+}
+
+/// The day's range on a future comes from its circuit limits.
+#[test]
+fn nse_futures_warn_outside_the_days_range() {
+    let mut facts = OrderFacts::new("NIFTY27JANFUT", "NFO", OrderType::Limit, Side::Buy);
+    facts.price = Some(Decimal::from(22_499));
+    facts.circuit_low = Some(Decimal::from(22_500));
+    facts.circuit_high = Some(Decimal::from(27_500));
+    let warned = |facts: &OrderFacts| {
+        evaluate(facts, date!(2026 - 12 - 29))
+            .unwrap()
+            .iter()
+            .any(|r| r.rule_id == "nse-futures-operating-range" && r.level == Level::Warn)
+    };
+    assert!(warned(&facts));
+    facts.price = Some(Decimal::from(22_500));
+    assert!(!warned(&facts));
 }
