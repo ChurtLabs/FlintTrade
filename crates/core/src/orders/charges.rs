@@ -52,6 +52,12 @@ crate::codes::codes! {
         EquityDelivery => "equity_delivery",
         /// Cash intraday.
         EquityIntraday => "equity_intraday",
+        /// Delivery of an exchange-traded fund that holds Indian shares.
+        EquityFundDelivery => "equity_fund_delivery",
+        /// Delivery of any other exchange-traded fund.
+        OtherFundDelivery => "other_fund_delivery",
+        /// Intraday in any other exchange-traded fund.
+        OtherFundIntraday => "other_fund_intraday",
         /// Index and stock futures.
         EquityFutures => "equity_futures",
         /// Index and stock options other than the BSE index options below.
@@ -70,6 +76,43 @@ crate::codes::codes! {
         CommodityFutures => "commodity_futures",
         /// MCX options.
         CommodityOptions => "commodity_options",
+    }
+}
+
+crate::codes::codes! {
+    /// What an exchange-traded fund holds, as the transaction tax sees it.
+    FundKind, "fund kind" {
+        /// An equity-oriented fund: mostly shares listed in India.
+        Equity => "equity",
+        /// Gold, silver, debt, liquid and overseas funds.
+        Other => "other",
+    }
+}
+
+impl Segment {
+    /// The segment for a trade in an exchange-traded fund, from the share
+    /// segment [`classify_fill`] gives. Other segments stay as they are.
+    ///
+    /// A symbol does not say that it is a fund. A caller that does not know
+    /// keeps the share segment, whose tax is never lower.
+    #[must_use]
+    pub const fn of_fund(self, kind: FundKind) -> Self {
+        match (self, kind) {
+            (Self::EquityDelivery, FundKind::Equity) => Self::EquityFundDelivery,
+            (Self::EquityDelivery, FundKind::Other) => Self::OtherFundDelivery,
+            (Self::EquityIntraday, FundKind::Other) => Self::OtherFundIntraday,
+            _ => self,
+        }
+    }
+
+    /// The segment whose rows price what the table does not list for this
+    /// one: a fund is charged as a share is, but for the transaction tax.
+    const fn otherwise(self) -> Self {
+        match self {
+            Self::EquityFundDelivery | Self::OtherFundDelivery => Self::EquityDelivery,
+            Self::OtherFundIntraday => Self::EquityIntraday,
+            _ => self,
+        }
     }
 }
 
@@ -233,11 +276,20 @@ pub fn rates() -> Result<&'static [ChargeRate], OrderError> {
         .map_err(Clone::clone)
 }
 
+/// The segment whose rows hold `component` for `segment`.
+fn priced_as(segment: Segment, component: Component) -> Result<Segment, OrderError> {
+    let own = rates()?
+        .iter()
+        .any(|row| row.component == component && row.segment == segment);
+    Ok(if own { segment } else { segment.otherwise() })
+}
+
 fn candidates(
     exchange: ChargeExchange,
     segment: Segment,
     component: Component,
 ) -> Result<impl Iterator<Item = &'static ChargeRate>, OrderError> {
+    let segment = priced_as(segment, component)?;
     Ok(rates()?.iter().filter(move |row| {
         row.component == component
             && (row.exchange == exchange || row.exchange == ChargeExchange::Any)
@@ -262,6 +314,7 @@ pub fn lookup_rate(
     side: RateSide,
     on: Date,
 ) -> Result<Option<&'static ChargeRate>, OrderError> {
+    let segment = priced_as(segment, component)?;
     let pool: Vec<&ChargeRate> = candidates(exchange, segment, component)?
         .filter(|row| row.side == side || row.side == RateSide::Both)
         .collect();
@@ -733,6 +786,60 @@ mod tests {
         // Two places always, as the contract note writes it.
         assert_eq!(stt("100000").scale(), 2);
         assert_eq!(stt("100000"), paise("25.00"));
+    }
+
+    /// NSE's charges page (updated 17 April 2026): an equity fund held
+    /// overnight pays nothing on the purchase and 0.001% on the sale. The tax
+    /// is on shares and equity funds only, so gold, silver, debt and overseas
+    /// funds pay none. Everything else is charged as on shares.
+    #[test]
+    fn exchange_traded_funds_pay_their_own_transaction_tax() {
+        let on = time::macros::date!(2026 - 12 - 29);
+        let leg = |segment: Segment, side: Side| {
+            calculate_leg(
+                ChargeExchange::Nse,
+                segment,
+                "1000000".parse().expect("decimal"),
+                side,
+                on,
+                Decimal::ZERO,
+                0,
+            )
+            .expect("charges")
+        };
+        for (kind, shares, buy, sell) in [
+            (FundKind::Equity, Segment::EquityDelivery, "0.00", "10.00"),
+            (FundKind::Equity, Segment::EquityIntraday, "0.00", "250.00"),
+            (FundKind::Other, Segment::EquityDelivery, "0.00", "0.00"),
+            (FundKind::Other, Segment::EquityIntraday, "0.00", "0.00"),
+        ] {
+            let fund = shares.of_fund(kind);
+            for (side, stt) in [(Side::Buy, buy), (Side::Sell, sell)] {
+                let found = leg(fund, side);
+                let share = leg(shares, side);
+                let stt: Decimal = stt.parse().expect("decimal");
+                assert_eq!(found.stt, stt, "{fund:?} {side:?}");
+                assert_eq!(
+                    ChargeBreakdown {
+                        stt: share.stt,
+                        total: found.total - found.stt + share.stt,
+                        ..found
+                    },
+                    share,
+                    "{fund:?} {side:?}"
+                );
+            }
+        }
+    }
+
+    /// A fund kind says nothing about a contract.
+    #[test]
+    fn a_fund_kind_changes_cash_segments_only() {
+        for segment in Segment::ALL {
+            if !matches!(segment, Segment::EquityDelivery | Segment::EquityIntraday) {
+                assert_eq!(segment.of_fund(FundKind::Other), *segment);
+            }
+        }
     }
 
     /// BSE notices 20261217-21 and 20261217-22: Sensex and Bankex options go
