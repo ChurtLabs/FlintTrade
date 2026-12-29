@@ -80,6 +80,8 @@ impl Workspace {
 
 /// The snapshots directory's name inside the workspace.
 pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";
+/// The backups directory's name inside the workspace.
+pub(crate) const BACKUPS_DIR: &str = "backups";
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
     // Python's Path.home(): HOME on POSIX, USERPROFILE on Windows.

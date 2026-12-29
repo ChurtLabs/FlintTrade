@@ -17,7 +17,7 @@
 //! Both need a [`WorkspaceLease`], so neither can run while a backend has the
 //! workspace open.
 //!
-//! Left out of a snapshot: the `snapshots` directory itself, `logs`, lock
+//! Left out of a snapshot: the `snapshots` and `backups` directories, `logs`, lock
 //! files, and SQLite's `-wal`, `-shm` and `-journal` files, whose contents
 //! the online backup already folds into each database.
 
@@ -33,15 +33,19 @@ use time::macros::format_description;
 
 use crate::lease::WorkspaceLease;
 use crate::sqlite;
-use crate::workspace::SNAPSHOTS_DIR;
+use crate::swap::{self, Change};
+use crate::workspace::{BACKUPS_DIR, SNAPSHOTS_DIR};
 
 /// The manifest's file name inside a snapshot.
 const MANIFEST: &str = "manifest.json";
 /// The manifest format this code writes and reads.
 const FORMAT: u32 = 1;
-/// Top-level workspace entries a snapshot leaves out. The recorded prices
-/// (`recordings`) can be many gigabytes, and no migration changes them.
-const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, "logs", "recordings"];
+/// Top-level workspace entries neither a snapshot nor a backup copies.
+const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, BACKUPS_DIR, "logs"];
+/// The recorded prices. They can be many gigabytes, and no migration changes
+/// them, so a snapshot leaves them out. A backup takes them when asked for
+/// prices.
+const RECORDINGS: &str = "recordings";
 /// File-name endings a snapshot leaves out: locks and SQLite sidecars.
 const SKIPPED_SUFFIXES: &[&str] = &[".lock", "-wal", "-shm", "-journal"];
 
@@ -182,7 +186,9 @@ impl Snapshot {
         create_private_dir(&staging)?;
 
         let mut files = Vec::new();
-        for relative in workspace_files(workspace.root())? {
+        for relative in snapshot_files(workspace.root(), &mut |path| {
+            Err(SnapshotError::Unsupported(workspace.root().join(path)))
+        })? {
             let source = workspace.root().join(&relative);
             let target = staging.join(&relative);
             if let Some(parent) = target.parent() {
@@ -374,14 +380,17 @@ impl Snapshot {
     ///
     /// # Errors
     ///
-    /// When verification fails, or a move or copy fails part way; the files
-    /// moved so far are then in the replaced directory, named in the error.
+    /// When verification fails, or a move or copy fails part way; the
+    /// workspace is then put back as it was. A restore the computer stopped
+    /// is undone the same way by the next [`WorkspaceLease`].
     pub fn restore(&self, lease: &WorkspaceLease) -> Result<Restored, SnapshotError> {
         self.verify()?;
         let root = lease.workspace().root();
         let listed: BTreeSet<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
         let mut to_replace: BTreeSet<PathBuf> = BTreeSet::new();
-        for relative in workspace_files(root)? {
+        for relative in snapshot_files(root, &mut |path| {
+            Err(SnapshotError::Unsupported(root.join(path)))
+        })? {
             if !listed.contains(slash_path(&relative).as_str()) {
                 to_replace.insert(relative);
             }
@@ -400,49 +409,23 @@ impl Snapshot {
             }
         }
 
-        let stamp = OffsetDateTime::now_utc()
-            .format(format_description!(
-                "[year][month][day]T[hour][minute][second]Z"
-            ))
-            .unwrap_or_default();
-        let snapshots = lease.workspace().snapshots_dir();
-        let replaced_dir = (!to_replace.is_empty())
-            .then(|| snapshots.join(unique_name(&snapshots, &format!(".replaced-{stamp}"))));
-        let mut replaced = Vec::new();
-        if let Some(dir) = &replaced_dir {
-            create_private_dir_all(dir)?;
-            for relative in &to_replace {
-                let target = dir.join(relative);
-                if let Some(parent) = target.parent() {
-                    create_private_dir_all(parent)?;
-                }
-                let source = root.join(relative);
-                fs::rename(&source, &target).map_err(io_at("cannot move aside", &source))?;
-                replaced.push(slash_path(relative));
-            }
-            sync_tree(dir)?;
-        }
-
-        let mut restored = Vec::new();
-        for file in &self.files {
-            let Some(relative) = safe_relative(&file.path) else {
-                continue;
-            };
-            let target = root.join(&relative);
-            if let Some(parent) = target.parent() {
-                create_private_dir_all(parent)?;
-            }
-            let staging = sibling(&target, ".restoring");
-            copy_private(&self.dir.join(&relative), &staging)?;
-            sync_file(&staging)?;
-            fs::rename(&staging, &target).map_err(io_at("cannot restore", &target))?;
-            if let Some(parent) = target.parent() {
-                sync_dir(parent)?;
-            }
-            restored.push(file.path.clone());
-        }
+        let changes: Vec<Change> = to_replace
+            .iter()
+            .filter(|path| !listed.contains(slash_path(path).as_str()))
+            .map(|path| (slash_path(path), None))
+            .chain(self.files.iter().filter_map(|file| {
+                let source = self.dir.join(safe_relative(&file.path)?);
+                Some((file.path.clone(), Some(source)))
+            }))
+            .map(|(path, source)| Change {
+                target: root.join(&path),
+                aside: path,
+                source,
+            })
+            .collect();
+        let (replaced_dir, replaced) = swap::swap(lease, &changes)?;
         Ok(Restored {
-            restored,
+            restored: self.files.iter().map(|file| file.path.clone()).collect(),
             replaced_dir,
             replaced,
         })
@@ -463,7 +446,7 @@ fn check_tag(tag: &str) -> Result<(), SnapshotError> {
     }
 }
 
-fn unique_name(dir: &Path, base: &str) -> String {
+pub(crate) fn unique_name(dir: &Path, base: &str) -> String {
     let taken =
         |name: &str| dir.join(name).exists() || dir.join(format!(".{name}.partial")).exists();
     if !taken(base) {
@@ -475,9 +458,23 @@ fn unique_name(dir: &Path, base: &str) -> String {
         .unwrap_or_else(|| base.to_owned())
 }
 
-/// Every plain file in the workspace a snapshot copies, relative to `root`,
-/// in a stable order.
-fn workspace_files(root: &Path) -> Result<Vec<PathBuf>, SnapshotError> {
+/// The files a snapshot copies and puts back ([`workspace_files`]).
+fn snapshot_files(
+    root: &Path,
+    odd: &mut dyn FnMut(&Path) -> Result<(), SnapshotError>,
+) -> Result<Vec<PathBuf>, SnapshotError> {
+    let mut files = workspace_files(root, odd)?;
+    files.retain(|path| !path.starts_with(RECORDINGS));
+    Ok(files)
+}
+
+/// Every plain file in the workspace worth a copy, relative to `root`, in a
+/// stable order. `odd` is told of each link and special file, and may
+/// refuse it.
+pub(crate) fn workspace_files(
+    root: &Path,
+    odd: &mut dyn FnMut(&Path) -> Result<(), SnapshotError>,
+) -> Result<Vec<PathBuf>, SnapshotError> {
     let mut files = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
@@ -507,7 +504,7 @@ fn workspace_files(root: &Path) -> Result<Vec<PathBuf>, SnapshotError> {
                     files.push(child);
                 }
             } else {
-                return Err(SnapshotError::Unsupported(root.join(child)));
+                odd(&child)?;
             }
         }
     }
@@ -515,7 +512,7 @@ fn workspace_files(root: &Path) -> Result<Vec<PathBuf>, SnapshotError> {
     Ok(files)
 }
 
-fn slash_path(path: &Path) -> String {
+pub(crate) fn slash_path(path: &Path) -> String {
     path.components()
         .map(|part| part.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
@@ -523,7 +520,7 @@ fn slash_path(path: &Path) -> String {
 }
 
 /// The manifest path as a relative path that stays inside the workspace.
-fn safe_relative(path: &str) -> Option<PathBuf> {
+pub(crate) fn safe_relative(path: &str) -> Option<PathBuf> {
     if path.is_empty() || path.contains('\\') {
         return None;
     }
@@ -534,7 +531,7 @@ fn safe_relative(path: &str) -> Option<PathBuf> {
     (normal && path.split('/').all(|part| !part.is_empty())).then_some(relative)
 }
 
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path
         .file_name()
         .map(std::ffi::OsStr::to_os_string)
@@ -543,7 +540,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn digest(path: &Path) -> Result<(u64, String), SnapshotError> {
+pub(crate) fn digest(path: &Path) -> Result<(u64, String), SnapshotError> {
     let mut file = File::open(path).map_err(io_at("cannot read", path))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 1 << 16];
@@ -564,7 +561,7 @@ fn digest(path: &Path) -> Result<(u64, String), SnapshotError> {
     Ok((size, hex))
 }
 
-fn io_at(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> SnapshotError {
+pub(crate) fn io_at(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> SnapshotError {
     let path = path.to_path_buf();
     move |source| SnapshotError::Io {
         action,
@@ -573,7 +570,7 @@ fn io_at(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> Snapsho
     }
 }
 
-fn create_private_dir(path: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn create_private_dir(path: &Path) -> Result<(), SnapshotError> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -584,7 +581,7 @@ fn create_private_dir(path: &Path) -> Result<(), SnapshotError> {
     }
 }
 
-fn create_private_dir_all(path: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn create_private_dir_all(path: &Path) -> Result<(), SnapshotError> {
     if path.is_dir() {
         return Ok(());
     }
@@ -594,7 +591,7 @@ fn create_private_dir_all(path: &Path) -> Result<(), SnapshotError> {
     create_private_dir(path)
 }
 
-fn private_new_file(path: &Path) -> Result<File, SnapshotError> {
+pub(crate) fn private_new_file(path: &Path) -> Result<File, SnapshotError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -602,7 +599,7 @@ fn private_new_file(path: &Path) -> Result<File, SnapshotError> {
     options.open(path).map_err(io_at("cannot create", path))
 }
 
-fn copy_private(source: &Path, target: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn copy_private(source: &Path, target: &Path) -> Result<(), SnapshotError> {
     let mut from = File::open(source).map_err(io_at("cannot read", source))?;
     let mut to = private_new_file(target)?;
     io::copy(&mut from, &mut to).map_err(io_at("cannot copy to", target))?;
@@ -610,13 +607,13 @@ fn copy_private(source: &Path, target: &Path) -> Result<(), SnapshotError> {
     Ok(())
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SnapshotError> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SnapshotError> {
     let mut file = private_new_file(path)?;
     file.write_all(bytes).map_err(io_at("cannot write", path))?;
     file.sync_all().map_err(io_at("cannot sync", path))
 }
 
-fn set_private(path: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn set_private(path: &Path) -> Result<(), SnapshotError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -628,13 +625,13 @@ fn set_private(path: &Path) -> Result<(), SnapshotError> {
     Ok(())
 }
 
-fn sync_file(path: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn sync_file(path: &Path) -> Result<(), SnapshotError> {
     File::open(path)
         .and_then(|file| file.sync_all())
         .map_err(io_at("cannot sync", path))
 }
 
-fn sync_dir(path: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn sync_dir(path: &Path) -> Result<(), SnapshotError> {
     // Directories can be synced on Unix; Windows has no handle for it and
     // its renames are durable once the call returns.
     #[cfg(unix)]
@@ -646,7 +643,7 @@ fn sync_dir(path: &Path) -> Result<(), SnapshotError> {
     Ok(())
 }
 
-fn sync_tree(root: &Path) -> Result<(), SnapshotError> {
+pub(crate) fn sync_tree(root: &Path) -> Result<(), SnapshotError> {
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(&dir).map_err(io_at("cannot read", &dir))? {

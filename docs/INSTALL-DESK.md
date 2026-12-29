@@ -113,9 +113,9 @@ is replaced and the workspace, layouts and log are kept.
   the new one).
 - **macOS:** drag the newer app to **Applications** and choose **Replace**.
 
-Before an update, copying the workspace folder (table above) is a cheap way
-to be able to go back exactly, in case the newer version changes how it
-stores something.
+Before an update, [make a backup](setup/backup.md), or copy the workspace
+folder (table above). That is how you go back exactly if the newer version
+changes how it stores something.
 
 ## Roll back
 
@@ -132,7 +132,7 @@ kept, as for an update. Keep the previous release's installer and its
   **Replace**.
 
 If the newer version had already changed how it stores something, quit the
-desk and put back the workspace copy you made before updating.
+desk and restore the backup, or put back the copy, you made before updating.
 
 ## Uninstall
 
