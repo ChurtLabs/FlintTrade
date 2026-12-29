@@ -49,6 +49,8 @@ const NATIVE_INPUT_FILES = [
   "crates/store/Cargo.toml",
   "crates/store/schemas/catalogue.json",
   "crates/store/src/lib.rs",
+  "crates/strategy/Cargo.toml",
+  "crates/strategy/src/lib.rs",
   "crates/view/Cargo.toml",
   "crates/view/src/lib.rs",
   "packages/core/native/pyproject.toml",

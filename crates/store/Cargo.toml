@@ -33,6 +33,8 @@ clap = { version = "4.6.10", features = ["derive"], optional = true }
 flinttrade-core = { workspace = true }
 # The scan alerts' definition, which scan_alerts.db stores as JSON.
 flinttrade-automation = { workspace = true }
+# The strategy file, which strategies.db stores as JSON once it passes its checks.
+flinttrade-strategy = { workspace = true }
 # Base32, as authenticator secrets are written.
 data-encoding = "2.11.1"
 # The DuckDB files and Parquet export: the same DuckDB release (2.0.1) as the

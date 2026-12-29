@@ -22,6 +22,8 @@
 //! trades. [`order_limits`] is the third database Rust owns: the order limits
 //! the user set, each account's day of loss and its overtrading guard.
 //! [`tries`] is the fourth: every backtest version that was tried, for good.
+//! [`strategies`] is the fifth: the user's strategies with every version saved
+//! and the original of each import.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -43,6 +45,7 @@ pub mod pyjson;
 pub mod scan_alerts;
 pub mod snapshot;
 pub mod sqlite;
+pub mod strategies;
 pub mod tries;
 pub mod vault;
 pub mod watchlist;

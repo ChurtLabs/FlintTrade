@@ -473,6 +473,28 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `safety/ai-permission` (**DELETE**) | End it at once. Any signed-in session may, with no PIN. |
 | `safety/shadow` (**GET**) | Read the observe-only Rust safety shadow: totals since the first shadowed order, per-mode totals (`live`, `practice`), daily counters (`checked`, `agreed`, `mismatched`, `errored`) for the last `days` days (default 14, at most 60) and the latest `latest` disagreements and errors (default 20, at most 200), each with the IST time, mode, order fingerprint (contract, side, quantity, price; the account selector only as a 12-character hash), both decisions and the inputs the Rust check read. Requires an authenticated session with `admin.observability.read`. 503 when no shadow is bound; 400 for an out-of-range query. Read-only: the shadow never changes an order's outcome. |
 
+### Saved strategies (`/api/v1/strategy-files`)
+
+Source: `crates/engine/src/strategies.rs`. Answered only with the Rust order
+routes on, for a signed-in session. Saving a strategy never starts it. Every
+version is kept, and so is the original of an import.
+
+| Endpoint | Purpose |
+|---|---|
+| `strategy-files` (**GET**) | `strategies`, the one saved last first: `id`, `name`, `latest` (its newest version), `platform` (null when it was made here), `created_ms`, `updated_ms`. |
+| `strategy-files` (**POST**) | Save a new one: `{ "strategy": {…}, "origin": { "platform": "pine", "source": "…", "report": {…} } }`, with `origin` only for an import. `201` with its `id` and `version` 1. `400 strategy_mistakes` lists `problems`, each with its `place` and `message`; `400 bad_origin`; `413 origin_too_large` over 4 MB. |
+| `strategy-files/{id}` (**GET**) | The latest version: `id`, `version`, `strategy`. |
+| `strategy-files/{id}` (**PUT**) | Save a change made on version `after`: `{ "after": 1, "strategy": {…} }`. Answers the new `version`, or the same one when nothing changed. `409 strategy_changed`, with the `latest` version, when a newer one was saved in the meantime. |
+| `strategy-files/{id}` (**DELETE**) | Take it off the list. It can be brought back. |
+| `strategy-files/{id}/versions` (**GET**) | `versions`, the newest first: `number` and `saved_ms`. |
+| `strategy-files/{id}/versions/{number}` (**GET**) | One version, as the latest is given. |
+| `strategy-files/{id}/origin` (**GET**) | What it was imported from: `platform`, `source` as it was, and `report`; null when it was made here. |
+| `strategy-files/removed` (**GET**) | The ones taken off the list, the last one first. |
+| `strategy-files/{id}/restore` (**POST**) | Bring one back. |
+
+`404 strategy_not_found` when a strategy or version is not there, or was
+removed; `503 strategies_unavailable` when they cannot be read or saved.
+
 ### Cron / Schedules (`/api/v1/cron/*`)
 
 Source: `packages/core/core/src/flinttrade_core/operations_routes.py`.
