@@ -87,8 +87,8 @@ use flinttrade_core::safety::gate::{
 };
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::lifecycle::{
-    AttemptRecord, Decision, DispatchIntent, FieldValue, LifecycleError, LifecycleLedger,
-    ObservedOrder, OrderIntent, Resolution, RouterClearReceipt,
+    AttemptRecord, Decision, DispatchAttempt, DispatchIntent, FieldValue, LifecycleError,
+    LifecycleLedger, ObservedOrder, OrderIntent, Resolution, RouterClearReceipt,
 };
 use flinttrade_core::safety::mtm::{MtmLatches, MtmWriteRefusal};
 use flinttrade_core::safety::rate::{OrderRateExceeded, OrderRateLimiter};
@@ -103,8 +103,12 @@ use crate::live::{self, LiveBand, LiveOrder, LiveRefusal};
 use crate::number::parse_decimal;
 
 /// The brokers whose write path has passed. Every other broker is refused.
-pub const UNLOCKED_BROKERS: [BrokerId; 3] =
-    [BrokerId::Upstox, BrokerId::Zerodha, BrokerId::TradeSmart];
+pub const UNLOCKED_BROKERS: [BrokerId; 4] = [
+    BrokerId::Upstox,
+    BrokerId::Zerodha,
+    BrokerId::TradeSmart,
+    BrokerId::Delta,
+];
 
 /// Placed orders remembered so a later modify or cancel is charged to the
 /// order's exchange, and a modify is guarded as the order it changes.
@@ -343,6 +347,14 @@ impl WriteRouter {
             faults: BTreeMap::new(),
             generation: format!("router-{}", NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)),
             clear_receipts: BTreeMap::new(),
+        }
+    }
+
+    /// The Live price guard for `broker`. Delta Exchange prices in dollars.
+    fn band(&self, broker: BrokerId) -> LiveBand {
+        match broker {
+            BrokerId::Delta => self.live_band.not_in_rupees(),
+            _ => self.live_band,
         }
     }
 
@@ -623,7 +635,7 @@ impl WriteRouter {
         live::check(
             &input.live_order(&fields.pricetype, input.exit_only),
             call.last_price,
-            self.live_band,
+            self.band(broker.id()),
         )
         .map_err(RouterRefusal::Live)?;
         admit_rules(&input, call)?;
@@ -701,7 +713,8 @@ impl WriteRouter {
             .is_some_and(|units| input.quantity.is_none_or(|quantity| quantity <= units));
         let mut order_read = input.live_order(&order_type, exit);
         order_read.side = order_read.side.or(placed.side);
-        live::check(&order_read, call.last_price, self.live_band).map_err(RouterRefusal::Live)?;
+        live::check(&order_read, call.last_price, self.band(broker.id()))
+            .map_err(RouterRefusal::Live)?;
         admit_rules(&input, call)?;
         self.check_budget(call, Some(&order_id))?;
         // A modify's tag is relayed to the session only; Upstox's modify
@@ -930,9 +943,12 @@ impl WriteRouter {
     }
 
     /// Lets go of the attempts of earlier days
-    /// ([`LifecycleLedger::end_past_days`]), and of their faults.
+    /// ([`LifecycleLedger::end_past_days`]), and of their faults. Delta has no
+    /// order for the day: one stays until it fills or is cancelled, so what is
+    /// unknown there is held until it is settled.
     pub fn end_past_days(&mut self, today: Date) {
-        for attempt in self.lifecycle.end_past_days(today) {
+        let lasts = |attempt: &DispatchAttempt| attempt.intent.adapter_id == BrokerId::Delta.code();
+        for attempt in self.lifecycle.end_past_days(today, lasts) {
             if self.faults.remove(&attempt).is_some() {
                 self.forget(&attempt);
             }

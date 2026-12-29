@@ -28,13 +28,15 @@ pub struct Names {
 
 impl Names {
     /// `broker`'s; `None` for one whose names are not read here yet.
-    pub(super) const fn of(&self, broker: Broker) -> Option<&Arc<LoadedListings>> {
-        match broker {
-            Broker::Upstox => Some(&self.upstox),
-            Broker::Zerodha => Some(&self.zerodha),
-            Broker::TradeSmart => Some(&self.tradesmart),
-            _ => None,
-        }
+    pub(super) fn of(&self, broker: Broker) -> Option<Called> {
+        let file = match broker {
+            Broker::Upstox => &self.upstox,
+            Broker::Zerodha => &self.zerodha,
+            Broker::TradeSmart => &self.tradesmart,
+            Broker::Delta => return Some(Called::Itself),
+            _ => return None,
+        };
+        Some(Called::File(Arc::clone(file)))
     }
 
     /// The most units of `key` in one order, as `theirs` names it: the
@@ -50,6 +52,42 @@ impl Names {
         let terms = self.upstox.terms(exchange.code(), &symbol, at)?;
         let lots = terms.freeze?.checked_div(terms.lot_size)?;
         lots.checked_mul(terms.lot_size).filter(|most| *most > 0)
+    }
+}
+
+/// What one broker calls a contract.
+#[derive(Debug, Clone)]
+pub(super) enum Called {
+    /// As its own daily file says.
+    File(Arc<LoadedListings>),
+    /// By FlintTrade's symbol: Delta Exchange, which lists its own contracts
+    /// under `CRYPTO`.
+    Itself,
+}
+
+impl Called {
+    /// The broker's key for FlintTrade's `symbol`.
+    pub(super) fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
+        match self {
+            Self::File(names) => names.key(exchange, symbol, at),
+            Self::Itself => (exchange == Exchange::Crypto.code()).then(|| symbol.to_owned()),
+        }
+    }
+
+    /// FlintTrade's symbol for the broker's `key`.
+    pub(super) fn symbol(&self, exchange: &str, key: &str, at: IstDateTime) -> Option<String> {
+        match self {
+            Self::File(names) => names.symbol(exchange, key, at),
+            Self::Itself => (exchange == Exchange::Crypto.code()).then(|| key.to_owned()),
+        }
+    }
+
+    /// The broker's key for what an index or share option is on.
+    pub(super) fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
+        match self {
+            Self::File(names) => names.underlying_key(exchange, underlying),
+            Self::Itself => None,
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use time::{Date, Duration, OffsetDateTime, Time};
 
-use super::client::{Client, Failed, Key};
+use super::client::{CALL_LIMIT, DeltaWire, Failed, http, rows};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
@@ -19,19 +19,14 @@ use crate::account::{
 use crate::row;
 use crate::secret::AccessToken;
 use crate::signin::{BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required};
-use crate::transport::encode;
 
 const WALLETS_PATH: &str = "/v2/wallet/balances";
 /// Every open position. `/v2/positions` answers for one contract only.
-const POSITIONS_PATH: &str = "/v2/positions/margined";
-const ORDERS_PATH: &str = "/v2/orders";
+pub(super) const POSITIONS_PATH: &str = "/v2/positions/margined";
+pub(super) const ORDERS_PATH: &str = "/v2/orders";
 const HISTORY_PATH: &str = "/v2/orders/history";
-const FILLS_PATH: &str = "/v2/fills";
+pub(super) const FILLS_PATH: &str = "/v2/fills";
 
-/// The most rows Delta gives at once.
-const PAGE: &str = "50";
-/// The most pages read of one list.
-const MOST_PAGES: usize = 100;
 /// Delta's keys have no end of their own; FlintTrade asks again in a year.
 const KEPT_FOR: Duration = Duration::days(365);
 
@@ -72,7 +67,7 @@ const WAYS: &[Way] = &[Way {
 /// secret joined by `:`.
 #[derive(Debug, Clone)]
 pub struct DeltaAccount {
-    client: Client,
+    client: reqwest::Client,
     /// Where to ask instead of Delta's own sites.
     stand_in: Option<String>,
     now: fn() -> OffsetDateTime,
@@ -80,7 +75,7 @@ pub struct DeltaAccount {
 
 fn read_error(failed: &Failed) -> ReadError {
     let (status, code, message) = match failed {
-        Failed::NoAnswer => return ReadError::NoAnswer,
+        Failed::NotSent | Failed::NoAnswer => return ReadError::NoAnswer,
         Failed::Unreadable => return ReadError::Unreadable,
         Failed::Refused {
             status,
@@ -105,7 +100,7 @@ fn read_error(failed: &Failed) -> ReadError {
 /// failure too.
 fn sign_in_error(failed: Failed) -> SignInError {
     let broker_code = match failed {
-        Failed::NoAnswer => "no_answer".to_owned(),
+        Failed::NotSent | Failed::NoAnswer => "no_answer".to_owned(),
         Failed::Unreadable => "unreadable".to_owned(),
         Failed::Refused { status, code, .. } if code.is_empty() => status.to_string(),
         Failed::Refused { code, .. } => code,
@@ -113,12 +108,8 @@ fn sign_in_error(failed: Failed) -> SignInError {
     SignInError::Refused { broker_code }
 }
 
-fn result(answer: &Value) -> Result<&Value, ReadError> {
-    answer.get("result").ok_or(ReadError::Unreadable)
-}
-
-fn rows(answer: &Value) -> Result<&Vec<Value>, ReadError> {
-    result(answer)?.as_array().ok_or(ReadError::Unreadable)
+fn listed(answer: &Value) -> Result<&Vec<Value>, ReadError> {
+    rows(answer).map_err(|failed| read_error(&failed))
 }
 
 /// The one user `wallets` belong to.
@@ -142,7 +133,7 @@ impl DeltaAccount {
     /// When the HTTP client cannot be made.
     pub fn new(base: &str, now: fn() -> OffsetDateTime) -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::new()?,
+            client: http(CALL_LIMIT)?,
             stand_in: Some(base.to_owned()),
             now,
         })
@@ -155,7 +146,7 @@ impl DeltaAccount {
     /// When the HTTP client cannot be made.
     pub fn live() -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::new()?,
+            client: http(CALL_LIMIT)?,
             stand_in: None,
             now: OffsetDateTime::now_utc,
         })
@@ -167,53 +158,57 @@ impl DeltaAccount {
         Some(self.stand_in.as_deref().unwrap_or(base))
     }
 
-    async fn answer(
-        &self,
-        session: &BrokerSession,
-        path: &str,
-        query: &[(&str, String)],
-    ) -> Result<Value, ReadError> {
-        let mut parts = session.token.expose_secret().splitn(3, ':');
-        let key = || {
-            Some(Key {
-                base: self.base(parts.next()?)?,
-                id: parts.next()?,
-                secret: parts.next()?,
-            })
-        };
-        let key = { key }().ok_or(ReadError::SignInNeeded)?;
-        self.client
-            .read(key, path, query, (self.now)())
-            .await
-            .map_err(|failed| read_error(&failed))
+    /// The same, giving each answer up after `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn within(self, limit: std::time::Duration) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: http(limit)?,
+            ..self
+        })
     }
 
-    /// Every row of a list Delta gives page by page. One whose end is not
-    /// reached is refused, never cut short.
+    /// A session's calls, to write orders through a
+    /// [`DeltaAdapter`](super::DeltaAdapter).
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::SignInNeeded`] for a token this did not make. Nothing
+    /// has been sent.
+    pub fn wire(&self, session: &BrokerSession) -> Result<DeltaWire, ReadError> {
+        let mut parts = session.token.expose_secret().splitn(3, ':');
+        let mut next = || parts.next().ok_or(ReadError::SignInNeeded);
+        let (place, id, secret) = (next()?, next()?, next()?);
+        self.signed(place, id, secret)
+            .ok_or(ReadError::SignInNeeded)
+    }
+
+    /// Calls with one key; `None` for a place Delta does not have.
+    fn signed(&self, place: &str, id: &str, secret: &str) -> Option<DeltaWire> {
+        Some(DeltaWire {
+            client: self.client.clone(),
+            base: self.base(place)?.to_owned(),
+            id: id.to_owned(),
+            secret: AccessToken::new(secret.to_owned()),
+            now: self.now,
+        })
+    }
+
+    async fn answer(&self, session: &BrokerSession, path: &str) -> Result<Value, ReadError> {
+        let answer = self.wire(session)?.read(path, &[]).await;
+        answer.map_err(|failed| read_error(&failed))
+    }
+
     async fn pages(
         &self,
         session: &BrokerSession,
         path: &str,
         filter: (&str, String),
     ) -> Result<Vec<Value>, ReadError> {
-        let mut query = vec![filter, ("page_size", PAGE.to_owned())];
-        let first = query.len();
-        let mut seen = BTreeSet::new();
-        let mut all = Vec::new();
-        for _ in 0..MOST_PAGES {
-            let answer = self.answer(session, path, &query).await?;
-            all.extend(rows(&answer)?.iter().cloned());
-            let after = answer.get("meta").and_then(|meta| meta.get("after"));
-            match after.ok_or(ReadError::Unreadable)? {
-                Value::Null => return Ok(all),
-                Value::String(after) if seen.insert(after.clone()) => {
-                    query.truncate(first);
-                    query.push(("after", after.clone()));
-                }
-                _ => break,
-            }
-        }
-        Err(ReadError::Unreadable)
+        let rows = self.wire(session)?.pages(path, filter).await;
+        rows.map_err(|failed| read_error(&failed))
     }
 
     /// The day in India as a filter, in Delta's microseconds.
@@ -232,10 +227,8 @@ impl DeltaAccount {
         symbol: &str,
     ) -> Result<Value, ReadError> {
         let symbol = to_delta_symbol(symbol).map_err(|_| ReadError::Unsupported)?;
-        let answer = self
-            .answer(session, &format!("{path}/{}", encode(symbol)), &[])
-            .await?;
-        result(&answer).cloned()
+        let answer = self.wire(session)?.one(path, symbol).await;
+        answer.map_err(|failed| read_error(&failed))
     }
 }
 
@@ -266,15 +259,10 @@ impl BrokerSignIn for DeltaAccount {
             }
             let secret = required(given, "api_secret")?;
             let place = required(given, "environment")?;
-            let base = self
-                .base(place)
+            let wire = self
+                .signed(place, id, secret)
                 .ok_or(SignInError::Missing("environment"))?;
-            let key = Key { base, id, secret };
-            let answer = self
-                .client
-                .read(key, WALLETS_PATH, &[], (self.now)())
-                .await
-                .map_err(sign_in_error)?;
+            let answer = wire.read(WALLETS_PATH, &[]).await.map_err(sign_in_error)?;
             let user_id = rows(&answer).ok().and_then(|wallets| user(wallets));
             Ok(Step::Done(BrokerSession {
                 user_id: user_id.ok_or_else(|| SignInError::Refused {
@@ -302,23 +290,23 @@ impl BrokerSignIn for DeltaAccount {
 impl AccountReads for DeltaAccount {
     fn funds<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Funds, ReadError> {
         Box::pin(async move {
-            let answer = self.answer(session, WALLETS_PATH, &[]).await?;
-            reads::funds(rows(&answer)?).map_err(|_| ReadError::Unreadable)
+            let answer = self.answer(session, WALLETS_PATH).await?;
+            reads::funds(listed(&answer)?).map_err(|_| ReadError::Unreadable)
         })
     }
 
     fn holdings<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Holding>, ReadError> {
         Box::pin(async move {
-            let answer = self.answer(session, WALLETS_PATH, &[]).await?;
-            Ok(reads::coins(rows(&answer)?))
+            let answer = self.answer(session, WALLETS_PATH).await?;
+            Ok(reads::coins(listed(&answer)?))
         })
     }
 
     /// Delta says a change may take ten seconds to show here.
     fn positions<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Position>, ReadError> {
         Box::pin(async move {
-            let answer = self.answer(session, POSITIONS_PATH, &[]).await?;
-            let mut rows = rows(&answer)?.clone();
+            let answer = self.answer(session, POSITIONS_PATH).await?;
+            let mut rows = listed(&answer)?.clone();
             for row in &mut rows {
                 // Delta's page leaves the contract out of the row, and its
                 // answers have it.

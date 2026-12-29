@@ -1289,6 +1289,14 @@ fn an_order_is_on_disk_before_it_is_sent_and_until_it_is_answered() {
 
     // The same after a crash while the broker had not answered yet.
     kept[0].state = DispatchState::Invoked;
+    // Delta's orders last until they are cancelled, so one is held for longer.
+    kept[0].intent.adapter_id = "deltaexchange".to_owned();
+    let mut at_delta = router();
+    at_delta.restore_lifecycle(LifecycleLedger::of_kept(kept.clone()), now());
+    at_delta.end_past_days(now().date().next_day().unwrap());
+    assert_eq!(at_delta.lifecycle_faults().len(), 1);
+    kept[0].intent.adapter_id = "upstox".to_owned();
+
     let mut after = router();
     after.keep_attempts(Box::new(record));
     after.restore_lifecycle(LifecycleLedger::of_kept(kept), now());

@@ -1527,6 +1527,8 @@ fn writer(dir: &Path, upstox: &Upstox, reads: &Arc<LiveReads>) -> Arc<LiveWriter
             upstox: configuration,
             zerodha: ZerodhaAccount::new(&upstox.base),
             tradesmart: TradeSmartAccount::new(&upstox.base),
+            delta: DeltaAccount::new(&upstox.base, || datetime!(2026-12-29 10:00 +5:30))
+                .expect("client"),
         },
         EmergencyJournal::new(dir),
         &dir.join(live_attempts::DB_NAME),
@@ -2467,6 +2469,119 @@ async fn tradesmarts_refusal_is_said_in_its_name() {
 }
 
 /// The engine's clock on the test's own.
+const DELTA_ORDERS: &str = "/v2/orders";
+
+fn coins_resting() -> Value {
+    json!({"id": 7, "product_id": 27, "product_symbol": "BTCUSD", "size": 10, "side": "buy",
+        "unfilled_size": 10, "order_type": "limit_order", "stop_order_type": null,
+        "limit_price": "89000", "stop_price": null, "trail_amount": null,
+        "time_in_force": "gtc", "state": "open", "created_at": "2026-12-28T04:00:00Z"})
+}
+
+fn coins(side: Side) -> OrderBody {
+    let mut order = call(side, 10);
+    order.symbol = "BTCUSD".to_owned();
+    order.exchange = "CRYPTO".to_owned();
+    order.product = Product::Nrml;
+    order.price = number("89000.5");
+    order
+}
+
+async fn delta_writing() -> Writing {
+    let (dir, delta, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &delta, &clock).await;
+    let wallet = json!({"asset_symbol": "USD", "user_id": 42, "balance": "1200",
+        "available_balance": "1000", "blocked_margin": "200"});
+    let said = |result: Value| {
+        json!({"success": true, "result": result, "meta": {"after": null}}).to_string()
+    };
+    delta.will("/v2/wallet/balances", 200, &said(json!([wallet])));
+    for empty in ["/v2/positions/margined", "/v2/fills", "/v2/orders/history"] {
+        delta.will(empty, 200, &said(json!([])));
+    }
+    delta.will(DELTA_ORDERS, 200, &said(json!([coins_resting()])));
+    delta.will("/v2/orders/7", 200, &said(coins_resting()));
+    let asked = json!({
+        "adapter_id": "deltaexchange", "account_id": "coins", "label": "Coins",
+        "credentials": {"api_key": "key", "api_secret": "delta-secret",
+            "environment": "india_prod"},
+    });
+    assert_eq!(desk.change("POST", ACCOUNTS, &asked).await.0, 200);
+    let reads = reads(&desk, &clock);
+    written_to("deltaexchange:coins", dir, delta, desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_order_goes_to_delta_by_its_own_names() {
+    let live = delta_writing().await;
+    let resting = ask(&live.reads, |r| r.open_order("deltaexchange:coins", "7")).await;
+    let resting = resting.expect("the resting order");
+    assert_eq!(
+        (resting.symbol.as_str(), resting.exchange.as_str()),
+        ("BTCUSD", "CRYPTO")
+    );
+
+    let taken = json!({"success": true, "result": {"id": 51}}).to_string();
+    live.upstox.will(DELTA_ORDERS, 200, &taken);
+    let order = coins(Side::Buy);
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.place(write, &order, Some(number("89500")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "51");
+    assert_eq!(answer.body["message"], "Order sent to Delta Exchange.");
+
+    let taken = json!({"success": true, "result": {"id": 7}}).to_string();
+    live.upstox.will(DELTA_ORDERS, 200, &taken);
+    let mut to = coins(Side::Buy);
+    to.price = number("88000");
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.modify(write, &resting, &to, Some(number("89500")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    let answer = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+
+    let sent = live.upstox.sent(DELTA_ORDERS);
+    let bodies: Vec<Value> = sent
+        .iter()
+        .filter_map(|(_, body)| serde_json::from_str(body).ok())
+        .collect();
+    assert_eq!(bodies.len(), 3, "{sent:?}");
+    assert_eq!(bodies[0]["product_symbol"], "BTCUSD");
+    assert_eq!(bodies[0]["limit_price"], "89000.5");
+    assert_eq!(bodies[1]["limit_price"], "88000");
+    assert_eq!(bodies[2], json!({"id": 7, "product_id": 27}));
+    live.desk.stop().await;
+}
+
+/// Its money is in dollars and it has no calendar here, so the checks a new
+/// order needs cannot be made: the engine gets nothing to check it with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_order_at_delta_has_no_checks_yet_so_the_engine_refuses_it() {
+    let live = delta_writing().await;
+    let order = coins(Side::Buy);
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("deltaexchange:coins", &order)
+    })
+    .await;
+    assert!(inputs.is_none());
+    // Another exchange's contract is not one of its.
+    let price = call(Side::Buy, 65);
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("deltaexchange:coins", &price)
+    })
+    .await;
+    assert_eq!(margin, None);
+    live.desk.stop().await;
+}
+
 impl flinttrade_engine::Clock for Hands {
     fn now(&self) -> IstDateTime {
         Clock::now(self)

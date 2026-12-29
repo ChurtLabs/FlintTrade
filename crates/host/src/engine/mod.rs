@@ -86,6 +86,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_brokers::delta::DeltaAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::live_configuration;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -404,6 +405,7 @@ pub fn services(
                     upstox: live_configuration(WRITE_LIMIT)?,
                     zerodha: ZerodhaAccount::default().within(WRITE_LIMIT),
                     tradesmart: TradeSmartAccount::default().within(WRITE_LIMIT),
+                    delta: DeltaAccount::live()?.within(WRITE_LIMIT)?,
                 },
                 EmergencyJournal::new(root),
                 &root.join(live_attempts::DB_NAME),

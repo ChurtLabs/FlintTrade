@@ -28,6 +28,7 @@ static STYLE: Style = Style {
     tag_joint: "N",
     commodity: is_commodity,
     swept: |_| None,
+    only_closes: false,
 };
 
 /// Kite's commodity exchanges: MCX, and NSE's (`NCO`).

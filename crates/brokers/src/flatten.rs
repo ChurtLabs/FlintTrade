@@ -73,6 +73,10 @@ pub(crate) struct Style {
     /// The segment of an instrument that the broker's own exit-all closes;
     /// `None` when it has none.
     pub swept: fn(&str) -> Option<&str>,
+    /// Whether the broker refuses whatever of an exit would do more than
+    /// close, and its positions are read as they are now, after its orders.
+    /// It then need not say how much was traded in the day.
+    pub only_closes: bool,
 }
 
 impl Style {
@@ -281,6 +285,9 @@ impl Snapshot {
     /// instrument. Counted over all its products, as a conversion moves
     /// units between them.
     fn caught_up(&self, token: &str) -> bool {
+        if self.style.only_closes {
+            return true;
+        }
         let (mut bought, mut sold) = (0_i64, 0_i64);
         for order in self.orders.iter().filter(|o| o.contract.token == token) {
             if order.buys {

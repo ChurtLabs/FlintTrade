@@ -23,7 +23,6 @@ use flinttrade_core::instrument::symbol::{ContractExpiry, parse_contract};
 use flinttrade_core::instrument::{InstrumentKind, SymbolStyle};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::closed::{Carried, Fill};
-use flinttrade_engine::contracts::{ContractListings as _, LoadedListings};
 use flinttrade_engine::live::{
     LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, reduces,
 };
@@ -34,7 +33,7 @@ use time::{OffsetDateTime, PrimitiveDateTime};
 use tokio::runtime::Handle;
 
 use super::Accounts;
-use super::names::Names;
+use super::names::{Called, Names};
 use crate::link::AccountRef;
 use crate::prices::hub::Clock;
 
@@ -70,7 +69,7 @@ pub(super) struct Desk {
     /// Which broker it is at.
     pub(super) at: Broker,
     /// What that broker calls each contract.
-    names: Arc<LoadedListings>,
+    names: Called,
 }
 
 /// When an account's books were read, in which session, and the books.
@@ -214,7 +213,7 @@ impl LiveReads {
     pub(super) fn desk(&self, selector: &str) -> Option<Desk> {
         let (adapter, name) = selector.split_once(':')?;
         let at = Broker::from_code(adapter)?;
-        let names = Arc::clone(self.names.of(at)?);
+        let names = self.names.of(at)?;
         let account = AccountRef::parse(&format!("{adapter}/{name}"))?;
         let broker = Arc::clone(self.accounts.broker(adapter)?);
         self.runtime.block_on(self.accounts.wake());
@@ -311,7 +310,7 @@ impl LiveReads {
     /// FlintTrade's symbol for a broker's instrument, else the broker's own:
     /// it still counts as held, and matches no order's.
     fn symbol(
-        names: &LoadedListings,
+        names: &Called,
         exchange: Exchange,
         key: &str,
         brokers: &str,
@@ -322,7 +321,7 @@ impl LiveReads {
             .unwrap_or_else(|| brokers.to_owned())
     }
 
-    fn held(names: &LoadedListings, added: &Added, at: IstDateTime) -> Vec<LivePosition> {
+    fn held(names: &Called, added: &Added, at: IstDateTime) -> Vec<LivePosition> {
         let row =
             |exchange: Exchange, key: &str, symbol: &str, product: Product, units: Decimal| {
                 LivePosition {
@@ -361,7 +360,7 @@ impl LiveReads {
         nets.chain(odd).collect()
     }
 
-    fn resting(names: &LoadedListings, books: &Books, at: IstDateTime) -> Option<Vec<OpenOrder>> {
+    fn resting(names: &Called, books: &Books, at: IstDateTime) -> Option<Vec<OpenOrder>> {
         books
             .orders
             .as_ref()?
@@ -393,7 +392,7 @@ impl LiveReads {
     /// it is not known, as once it has traded today, the previous close
     /// stands in, as in the day's profit or loss.
     fn carried(
-        names: &LoadedListings,
+        names: &Called,
         nets: &[Net],
         prices: &BTreeMap<String, Price>,
         at: IstDateTime,
@@ -414,7 +413,7 @@ impl LiveReads {
             .collect()
     }
 
-    fn fills(names: &LoadedListings, books: &Books, at: IstDateTime) -> Option<Vec<Fill>> {
+    fn fills(names: &Called, books: &Books, at: IstDateTime) -> Option<Vec<Fill>> {
         let mut fills = books
             .trades
             .as_ref()?

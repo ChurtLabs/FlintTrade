@@ -18,6 +18,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use flinttrade_brokers::delta::{DeltaAccount, DeltaAdapter};
 use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
     AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
@@ -77,6 +78,8 @@ pub struct Doors {
     pub zerodha: ZerodhaAccount,
     /// TradeSmart's.
     pub tradesmart: TradeSmartAccount,
+    /// Delta Exchange's.
+    pub delta: DeltaAccount,
 }
 
 /// One write, before it is signed.
@@ -129,6 +132,7 @@ pub struct LiveWriter {
     upstox: SdkTransport,
     zerodha: ZerodhaAccount,
     tradesmart: TradeSmartAccount,
+    delta: DeltaAccount,
     journal: EmergencyJournal,
     secret: GateSecret,
     incarnation: String,
@@ -442,6 +446,7 @@ impl LiveWriter {
             upstox: SdkTransport::new(doors.upstox),
             zerodha: doors.zerodha,
             tradesmart: doors.tradesmart,
+            delta: doors.delta,
             journal,
             secret,
             incarnation,
@@ -533,7 +538,6 @@ impl LiveWriter {
         let account = desk.account.account.as_str();
         let acls = Self::allowed(write, desk.at, account);
         let now = self.reads.now();
-        // Every order sent here is good for the day at most.
         router.end_past_days(now.date());
         let context = self.sign(order, write, (desk.at, account), now)?;
         let mut mtm = MtmLatches::new();
@@ -590,6 +594,12 @@ impl LiveWriter {
                     let wire = wire.map_err(|_| Failed::NotConnected)?;
                     let keys = TradeSmartKeys { names, at: now };
                     let adapter = TradeSmartAdapter::new(wire, keys, read_only);
+                    through(&mut router, &adapter, context, order, &call).await
+                }
+                Broker::Delta => {
+                    let wire = self.delta.wire(&desk.session);
+                    let wire = wire.map_err(|_| Failed::NotConnected)?;
+                    let adapter = DeltaAdapter::new(wire, read_only);
                     through(&mut router, &adapter, context, order, &call).await
                 }
                 _ => Err(Failed::NotConnected),

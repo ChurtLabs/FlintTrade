@@ -24,6 +24,7 @@ static STYLE: Style = Style {
     tag_joint: "-",
     commodity: |token| commodity_segment(token).is_some(),
     swept: commodity_segment,
+    only_closes: false,
 };
 
 /// The Upstox segment an instrument key names, when it is a commodity's.

@@ -33,6 +33,7 @@ static STYLE: Style = Style {
     tag_joint: "N",
     commodity: is_commodity,
     swept: |_| None,
+    only_closes: false,
 };
 
 fn is_commodity(key: &str) -> bool {
