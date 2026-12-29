@@ -28,6 +28,7 @@ const DIALOG_PATH: &str = "/v2/login/authorization/dialog";
 const TOKEN_PATH: &str = "/v2/login/authorization/token";
 const FUNDS_PATH: &str = "/v3/user/get-funds-and-margin";
 const HOLDINGS_PATH: &str = "/v2/portfolio/long-term-holdings";
+const PRICE_PATH: &str = "/v3/market-quote/ltp";
 const TRADES_PATH: &str = "/v2/order/trades/get-trades-for-day";
 
 /// How long one call may take.
@@ -101,13 +102,22 @@ impl UpstoxAccount {
     }
 
     async fn read(&self, token: &AccessToken, path: &'static str) -> Result<Value, ReadError> {
+        self.ask(token, path, Vec::new()).await
+    }
+
+    pub(super) async fn ask(
+        &self,
+        token: &AccessToken,
+        path: &'static str,
+        query: Vec<(&'static str, String)>,
+    ) -> Result<Value, ReadError> {
         if token.is_empty() {
             return Err(ReadError::SignInNeeded);
         }
         let request = Request {
             method: Method::Get,
             path,
-            query: Vec::new(),
+            query,
             body: None,
         };
         let response = self
@@ -160,8 +170,10 @@ impl UpstoxAccount {
         })
     }
 
-    /// Checks a pasted token with one read of the holdings, which every
-    /// kind of token may make.
+    /// Checks a pasted token with one price, which every kind of token may
+    /// read. An analytics token reads the account only from an address
+    /// registered with Upstox, so asking for the holdings would refuse a
+    /// token that is good for live prices.
     async fn paste(
         &self,
         given: &Given,
@@ -175,8 +187,8 @@ impl UpstoxAccount {
         let token = AccessToken::new(token.to_owned());
         let request = Request {
             method: Method::Get,
-            path: HOLDINGS_PATH,
-            query: Vec::new(),
+            path: PRICE_PATH,
+            query: vec![("instrument_key", "NSE_INDEX|Nifty 50".to_owned())],
             body: None,
         };
         let response = self

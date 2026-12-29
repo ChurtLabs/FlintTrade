@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use base64::Engine as _;
-use flinttrade_brokers::account::{AccountReads, ReadError};
+use flinttrade_brokers::account::{AccountReads, MarketReads, ReadError};
 use flinttrade_brokers::signin::{BrokerSignIn, Given, Secret, SignInError, Step};
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::{AccessToken, BrokerSession};
@@ -227,8 +227,7 @@ fn a_refusal_and_an_unknown_outcome_are_told_apart() {
         run(stand_in(answers)
             .account()
             .finish("browser", &app(), REDIRECT, &returned("c"), NOW))
-        .err()
-        .expect("no session")
+        .expect_err("no session")
     };
     let refused = r#"{"status":"error","errors":[{"errorCode":"UDAPI100057","message":"Invalid Auth code"}]}"#;
     assert_eq!(
@@ -263,7 +262,7 @@ fn a_pasted_year_long_token_is_checked_and_may_only_read() {
         ends.unix_timestamp()
     ));
     let given: Given = [("access_token".to_owned(), Secret::new(token.clone()))].into();
-    let server = stand_in(&[(200, r#"{"status":"success","data":[]}"#)]);
+    let server = stand_in(&[(200, r#"{"status":"success","data":{}}"#)]);
     let step = run(server
         .account()
         .begin("token", &given, REDIRECT, "abc", NOW))
@@ -275,7 +274,8 @@ fn a_pasted_year_long_token_is_checked_and_may_only_read() {
     assert!(signed_in.read_only);
     assert_eq!(signed_in.expires_at, ends);
     let sent = server.sent();
-    assert!(sent[0].starts_with("GET /v2/portfolio/long-term-holdings"));
+    // A price, which every token may read from any internet address.
+    assert!(sent[0].starts_with("GET /v3/market-quote/ltp?instrument_key=NSE_INDEX%7CNifty%2050 "));
     assert!(sent[0].contains(&format!("Bearer {token}")));
 }
 
@@ -511,9 +511,7 @@ fn trades_keep_their_exact_price() {
 #[test]
 fn each_failure_says_what_to_do_about_it() {
     let read = |status: u16, body: &str| {
-        run(stand_in(&[(status, body)]).account().trades(&session()))
-            .err()
-            .expect("refused")
+        run(stand_in(&[(status, body)]).account().trades(&session())).expect_err("refused")
     };
     assert_eq!(read(401, "{}"), ReadError::SignInNeeded);
     assert_eq!(read(429, "{}"), ReadError::TooFast);
@@ -527,4 +525,80 @@ fn each_failure_says_what_to_do_about_it() {
         read(500, "{}"),
         ReadError::Broker(BrokerErrorKind::BrokerInternal | BrokerErrorKind::Unclassified)
     ));
+}
+
+// ---------------------------------------------------------- live contracts
+
+fn option(strike: &str, kind: &str, expiry: &str, key: u32, lot: u32) -> String {
+    format!(
+        r#"{{"instrument_key":"NSE_FO|{key}","underlying_key":"NSE_INDEX|Nifty 50",
+            "instrument_type":"{kind}","strike_price":{strike},"expiry":"{expiry}","lot_size":{lot}}}"#
+    )
+}
+
+fn page(rows: &[String], number: u32, pages: u32, records: u32) -> String {
+    format!(
+        r#"{{"status":"success","data":[{}],"meta_data":{{"page":{{"page_number":{number},
+            "total_pages":{pages},"records":30,"total_records":{records}}}}}}}"#,
+        rows.join(",")
+    )
+}
+
+#[test]
+fn an_indexs_nearest_future_and_options_are_found_over_every_page() {
+    let options = format!(
+        r#"{{"status":"success","data":[{}]}}"#,
+        [
+            option("24600.0", "PE", "2026-12-29", 4, 65),
+            option("24500.0", "PE", "2026-12-29", 3, 65),
+            option("24500.0", "CE", "2026-12-29", 2, 65),
+            // Over already, and a later one.
+            option("24500.0", "CE", "2026-12-22", 1, 65),
+            option("24500.0", "CE", "2027-01-05", 9, 65),
+        ]
+        .join(",")
+    );
+    let future = |expiry: &str, key: u32| option("0", "FUT", expiry, key, 65);
+    let server = stand_in(&[
+        (200, &options),
+        (200, &page(&[future("2027-01-28", 71)], 1, 2, 2)),
+        (200, &page(&[future("2026-12-29", 70)], 2, 2, 2)),
+    ]);
+    let today = time::macros::date!(2026 - 12 - 29);
+    let found =
+        run(server.account().index_contracts(&session(), "NIFTY", today)).expect("contracts");
+    assert_eq!(
+        serde_json::to_value(&found).expect("json"),
+        serde_json::json!({
+            "underlying": "NIFTY",
+            "index": {"instrument_key": "NSE_INDEX|Nifty 50"},
+            "future": {"instrument_key": "NSE_FO|70", "expiry": "2026-12-29", "lot_size": 65},
+            "options": {"expiry": "2026-12-29", "lot_size": 65, "contracts": [
+                {"strike": "24500", "kind": "CE", "instrument_key": "NSE_FO|2"},
+                {"strike": "24500", "kind": "PE", "instrument_key": "NSE_FO|3"},
+                {"strike": "24600", "kind": "PE", "instrument_key": "NSE_FO|4"},
+            ]},
+        })
+    );
+    let sent = server.sent();
+    assert!(
+        sent[0].starts_with("GET /v2/option/contract?instrument_key=NSE_INDEX%7CNifty%2050 "),
+        "{}",
+        sent[0]
+    );
+    assert!(sent[2].contains("page_number=2"));
+}
+
+#[test]
+fn contracts_with_two_lot_sizes_are_refused_not_guessed() {
+    let options = format!(
+        r#"{{"status":"success","data":[{},{}]}}"#,
+        option("24500", "CE", "2026-12-29", 2, 65),
+        option("24600", "CE", "2026-12-29", 3, 75)
+    );
+    let future = page(&[option("0", "FUT", "2026-12-29", 70, 65)], 1, 1, 1);
+    let server = stand_in(&[(200, &options), (200, &future)]);
+    let today = time::macros::date!(2026 - 12 - 29);
+    let found = run(server.account().index_contracts(&session(), "NIFTY", today));
+    assert_eq!(found.err(), Some(ReadError::Unreadable));
 }

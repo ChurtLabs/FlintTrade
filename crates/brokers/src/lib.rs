@@ -57,7 +57,7 @@ pub mod upstox;
 
 mod number;
 
-pub use account::{AccountReads, ReadError};
+pub use account::{AccountReads, BrokerAccount, MarketReads, ReadError};
 pub use broker::{Broker, PlaceAck, WriteSummary};
 pub use error::WriteError;
 pub use gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};

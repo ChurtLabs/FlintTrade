@@ -5,6 +5,8 @@ use std::pin::Pin;
 
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
 use flinttrade_core::brokers::BrokerErrorKind;
+use serde::Serialize;
+use time::Date;
 
 use crate::signin::BrokerSession;
 
@@ -28,6 +30,8 @@ pub enum ReadError {
     NoAnswer,
     /// An answer came that could not be read.
     Unreadable,
+    /// Not something FlintTrade reads from this broker.
+    Unsupported,
 }
 
 impl ReadError {
@@ -41,6 +45,7 @@ impl ReadError {
             Self::Broker(kind) => kind.code(),
             Self::NoAnswer => "no_answer",
             Self::Unreadable => "unreadable",
+            Self::Unsupported => "unsupported",
         }
     }
 }
@@ -67,3 +72,73 @@ pub trait AccountReads: Send + Sync {
     /// The day's fills.
     fn trades<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Trade>, ReadError>;
 }
+
+/// One instrument by the broker's key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstrumentKey {
+    /// The key.
+    pub instrument_key: String,
+}
+
+/// A future.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FutureContract {
+    /// The broker's key.
+    pub instrument_key: String,
+    /// Its expiry, `2026-12-29`.
+    pub expiry: String,
+    /// Units in one lot.
+    pub lot_size: u32,
+}
+
+/// One option.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OptionContract {
+    /// The strike in whole rupees.
+    pub strike: String,
+    /// `CE` or `PE`.
+    pub kind: &'static str,
+    /// The broker's key.
+    pub instrument_key: String,
+}
+
+/// One expiry's options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OptionExpiry {
+    /// The expiry, `2026-12-29`.
+    pub expiry: String,
+    /// Units in one lot of each.
+    pub lot_size: u32,
+    /// The options: lowest strike first, the call before the put.
+    pub contracts: Vec<OptionContract>,
+}
+
+/// What the live prices of one index are read from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IndexContracts {
+    /// The index, by FlintTrade's name: `NIFTY`.
+    pub underlying: String,
+    /// The index itself.
+    pub index: InstrumentKey,
+    /// The nearest future.
+    pub future: FutureContract,
+    /// The nearest expiry's options.
+    pub options: OptionExpiry,
+}
+
+/// What FlintTrade reads of the market with an account.
+pub trait MarketReads: Send + Sync {
+    /// The index `underlying`, its nearest future and its nearest options,
+    /// each expiring on or after `today` in India.
+    fn index_contracts<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        underlying: &'a str,
+        today: Date,
+    ) -> Call<'a, IndexContracts, ReadError>;
+}
+
+/// A broker whose accounts sign in and are read here.
+pub trait BrokerAccount: crate::signin::BrokerSignIn + AccountReads + MarketReads {}
+
+impl<T: crate::signin::BrokerSignIn + AccountReads + MarketReads> BrokerAccount for T {}

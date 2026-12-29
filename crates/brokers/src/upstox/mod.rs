@@ -10,6 +10,7 @@
 //! [`UpstoxAccount`] signs an account in and reads it; it cannot write.
 
 mod account;
+mod contracts;
 mod flatten;
 pub mod mapping;
 mod reads;

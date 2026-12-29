@@ -21,6 +21,7 @@
 //! to Flask. A second switch, also off by default, serves setup, sign-in,
 //! the PIN and sign-out ([`signin`]).
 
+pub mod brokers;
 pub mod child;
 pub mod engine;
 pub mod link;
@@ -42,6 +43,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
 use crate::link::{LINK_HEADER, is_private_path};
 use crate::prices::PriceService;
@@ -57,6 +59,7 @@ pub struct Host {
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
+    brokers: Option<Arc<BrokerRoutes>>,
 }
 
 impl Host {
@@ -68,6 +71,7 @@ impl Host {
             prices: None,
             engine: None,
             sign_in: None,
+            brokers: None,
         }
     }
 
@@ -82,6 +86,13 @@ impl Host {
     #[must_use]
     pub fn with_sign_in(mut self, routes: SignInRoutes) -> Self {
         self.sign_in = Some(Arc::new(routes));
+        self
+    }
+
+    /// Signs in to and reads broker accounts with `routes`.
+    #[must_use]
+    pub fn with_brokers(mut self, routes: BrokerRoutes) -> Self {
+        self.brokers = Some(Arc::new(routes));
         self
     }
 
@@ -120,6 +131,11 @@ impl Host {
             && SignInRoutes::serves(request.method(), request.uri().path())
         {
             return sign_in.handle(request, peer).await;
+        }
+        if let Some(brokers) = &self.brokers
+            && brokers.serves(request.method(), request.uri().path())
+        {
+            return brokers.handle(request, peer, &self.upstream).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
