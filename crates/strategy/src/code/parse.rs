@@ -7,8 +7,8 @@ use flinttrade_core::Decimal;
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
     Action, Branch, Calculation, CandleSize, Clock, CompareOp, EmaStart, Entry, Expr, FillTime,
-    Holding, InstrumentRef, Level, MAX_FILE_BYTES, MathOp, PricePath, Problem, Protection,
-    Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
+    Holding, InstrumentRef, Larger, Level, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem,
+    Protection, Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
 };
 use crate::words;
 
@@ -162,6 +162,23 @@ impl Inputs {
             }
         }
         Ok(found)
+    }
+
+    /// How much of an entry to close.
+    fn part(&mut self) -> Read<Option<Part>> {
+        let mut part = None;
+        for (name, kind) in [
+            ("percent", Part::Percent as fn(Expr) -> Part),
+            ("units", Part::Units),
+            ("lots", Part::Lots),
+        ] {
+            if let Some(size) = self.expr(name)?
+                && part.replace(kind(size)).is_some()
+            {
+                return Err(problem(self.line, "give the size only one way"));
+            }
+        }
+        Ok(part)
     }
 
     fn protection(&mut self) -> Read<Protection> {
@@ -483,15 +500,51 @@ impl Reader {
                 start,
             });
         } else {
-            let value = self.expr()?;
+            let (larger, value) = if self.is_word("larger") {
+                let (larger, value) = self.larger()?;
+                (Some(larger), value)
+            } else {
+                (None, self.expr()?)
+            };
             self.end_line()?;
             file.calculations.push(Calculation {
                 name,
                 comment: self.comment(),
+                larger,
                 value,
             });
         }
         Ok(())
+    }
+
+    /// A calculation on larger candles.
+    fn larger(&mut self) -> Read<(Larger, Expr)> {
+        let mut inputs = self.call()?;
+        let line = inputs.line;
+        let mut given = inputs.unnamed(2)?.into_iter();
+        let (Some(size), Some(value)) = (given.next(), given.next()) else {
+            return Err(problem(
+                line,
+                "larger needs a candle size and a value, such as larger(\"1d\", close)",
+            ));
+        };
+        let candle = into_text(size)
+            .ok()
+            .and_then(|code| CandleSize::from_code(&code))
+            .ok_or_else(|| {
+                problem(
+                    line,
+                    "larger starts with a candle such as \"60m\" or \"1d\"",
+                )
+            })?;
+        let value = value.value.into_expr(value.line)?;
+        let previous = match inputs.expr("previous")? {
+            None => false,
+            Some(Expr::Truth(previous)) => previous,
+            Some(_) => return Err(problem(line, "previous must be True or False")),
+        };
+        inputs.done()?;
+        Ok((Larger { candle, previous }, value))
     }
 
     fn setting(&mut self) -> Read<(SettingKind, Option<String>)> {
@@ -666,16 +719,35 @@ impl Reader {
             "protect" => {
                 let mut inputs = self.call()?;
                 let id = inputs.text("id")?;
+                let name = inputs.text("name")?;
+                let part = inputs.part()?;
                 let protection = inputs.protection()?;
                 inputs.done()?;
-                Action::Protect { id, protection }
+                Action::Protect {
+                    id,
+                    name,
+                    part,
+                    protection,
+                }
             }
-            "close_position" => Action::Close {
-                id: self.only_id()?,
-            },
+            "close_position" => {
+                let (mut inputs, id) = self.id_first()?;
+                let part = inputs.part()?;
+                inputs.done()?;
+                Action::Close { id, part }
+            }
             "cancel" => Action::Cancel {
                 id: self.only_id()?,
             },
+            "not_converted" => {
+                let mut inputs = self.call()?;
+                let source = inputs.unnamed(1)?.pop().map(into_text).transpose()?;
+                let (Some(source), Some(reason)) = (source, inputs.text("reason")?) else {
+                    return Err(problem(line, "not_converted takes the line and a reason"));
+                };
+                inputs.done()?;
+                Action::NotConverted { source, reason }
+            }
             "elif" | "else" => return self.error(format!("there is no if for this {word}")),
             "while" => return self.error("repeat with for i in range(from, to)"),
             _ => {
@@ -757,22 +829,29 @@ impl Reader {
             limit: inputs.expr("limit")?,
             trigger: inputs.expr("trigger")?,
             id: inputs.text("id")?,
+            group: inputs.text("group")?,
             protection: inputs.protection()?,
         };
         inputs.done()?;
         Ok(Action::Enter(Box::new(entry)))
     }
 
-    /// The inputs of a call that takes at most a name.
+    /// The name in a call that takes at most that.
     fn only_id(&mut self) -> Read<Option<String>> {
+        let (inputs, id) = self.id_first()?;
+        inputs.done()?;
+        Ok(id)
+    }
+
+    /// The inputs of a call whose first may be a name.
+    fn id_first(&mut self) -> Read<(Inputs, Option<String>)> {
         let mut inputs = self.call()?;
         let id = inputs.unnamed(1)?.pop().map(into_text).transpose()?;
         let id = match id {
             Some(id) => Some(id),
             None => inputs.text("id")?,
         };
-        inputs.done()?;
-        Ok(id)
+        Ok((inputs, id))
     }
 
     /// A word and the inputs in brackets after it.
@@ -992,6 +1071,7 @@ impl Reader {
                     self.next();
                     Ok(Expr::Missing)
                 }
+                _ if name == "larger" => self.error("give larger(...) a name of its own"),
                 _ if matches!(
                     self.tokens.get(self.at + 1).map(|token| &token.kind),
                     Some(Kind::Mark("("))

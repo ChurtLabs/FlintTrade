@@ -150,6 +150,12 @@ pub const STREAM_CODES: &[&str] = &[
     "obv",
     "vwap",
     "vwap_bands",
+    "hull",
+    "vwma",
+    "cci",
+    "roc",
+    "linreg",
+    "mfi",
 ];
 
 fn values(name: &'static str, v: Vec<f64>) -> (&'static str, Series) {
@@ -689,6 +695,38 @@ pub fn stream(code: &str, bars: &Bars<'_>, params: Params<'_>) -> IndicatorResul
                 }
             }
             two(["vwap", "sigma"], (w, sg))
+        }
+        "hull" => {
+            p.check(&["period"])?;
+            let mut s = average::Hull::new(p.whole("period", 20)?)?;
+            one(c.iter().map(|&x| or_nan(s.update(x))).collect())
+        }
+        "vwma" => {
+            p.check(&["period"])?;
+            let mut s = average::Vwma::new(p.whole("period", 20)?)?;
+            one((0..n).map(|i| or_nan(s.update(c[i], v[i]))).collect())
+        }
+        "cci" => {
+            p.check(&["period"])?;
+            let mut s = momentum::Cci::new(p.whole("period", 20)?)?;
+            one((0..n).map(|i| or_nan(s.update(h[i], l[i], c[i]))).collect())
+        }
+        "roc" => {
+            p.check(&["period"])?;
+            let mut s = momentum::Roc::new(p.whole("period", 12)?)?;
+            one(c.iter().map(|&x| or_nan(s.update(x))).collect())
+        }
+        "linreg" => {
+            p.check(&["period"])?;
+            let mut s = momentum::Linreg::new(p.whole("period", 14)?)?;
+            one(c.iter().map(|&x| or_nan(s.update(x))).collect())
+        }
+        "mfi" => {
+            p.check(&["period"])?;
+            let mut s = volume::Mfi::new(p.whole("period", 14)?)?;
+            one((0..n)
+                .map(|i| or_nan(s.update(h[i], l[i], c[i], v[i])))
+                .collect())
         }
         _ => return Err(IndicatorError::BadParameter),
     })

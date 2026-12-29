@@ -1,0 +1,14 @@
+//@version=6
+strategy(title="Version four", shorttitle="V4", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+r = ta.rsi(close, 14)
+basis = ta.sma(close, 50)
+ok = close > basis
+up = ta.crossover(r, 40)
+down = ta.crossunder(r, 60)
+lowThen = ta.valuewhen(up, low, 0)
+if up and ok
+    strategy.entry("L", strategy.long)
+if down and not ok
+    strategy.entry("S", strategy.short)
+if strategy.position_size > 0
+    strategy.exit("XL", "L", stop=lowThen * 0.99, limit=close * 1.02)

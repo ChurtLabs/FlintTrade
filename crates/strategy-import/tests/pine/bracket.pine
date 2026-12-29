@@ -1,0 +1,6 @@
+//@version=6
+strategy("Bracket", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+up = ta.highest(high, 20)[1]
+if close > up and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+strategy.exit("X", "L", profit=600, loss=300)

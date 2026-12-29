@@ -1,0 +1,7 @@
+//@version=5
+strategy("Linked entries", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+if bar_index % 30 == 15
+    strategy.close_all()
+if bar_index % 30 == 20
+    strategy.entry("up", strategy.long, stop=high + 40, oca_name="pair", oca_type=strategy.oca.cancel)
+    strategy.entry("down", strategy.short, stop=low - 40, oca_name="pair", oca_type=strategy.oca.cancel)

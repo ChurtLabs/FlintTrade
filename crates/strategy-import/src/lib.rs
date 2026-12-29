@@ -1,0 +1,47 @@
+//! Turns strategies from other platforms into FlintTrade's strategy file.
+//!
+//! [`pine`] reads TradingView's Pine Script. An import is a [`StrategyFile`]
+//! and a [`Report`] that marks every line of the original as converted,
+//! changed, not converted or left out. A line that affects orders and could
+//! not be converted stays in the file as
+//! [`Action::NotConverted`](flinttrade_strategy::file::Action::NotConverted),
+//! and a file with one never runs. Nothing is guessed: a difference that can
+//! change a trade is named on its line.
+//!
+//! [`compare`] then sets the import's trades against the trade list of the
+//! platform it came from.
+//!
+//! Nothing here reads a file, the clock or the network, and the original is
+//! only read, never run.
+
+use flinttrade_core::Decimal;
+use flinttrade_strategy::StrategyFile;
+use flinttrade_strategy::file::CandleSize;
+
+pub mod compare;
+pub mod pine;
+mod report;
+
+pub use report::{Line, Mark, Report};
+
+/// What a script does not say about itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    /// The chart's candle.
+    pub candle: CandleSize,
+    /// The price step of the instrument it ran on. Exits given in ticks need
+    /// it.
+    pub tick: Option<Decimal>,
+}
+
+/// An imported strategy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    /// The strategy; `None` when the text is not one.
+    pub strategy: Option<StrategyFile>,
+    /// What happened to each line.
+    pub report: Report,
+    /// The money the original's test starts with, for sizes given as a part
+    /// of the account.
+    pub start_money: Option<Decimal>,
+}

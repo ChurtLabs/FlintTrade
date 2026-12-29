@@ -1,0 +1,6 @@
+//@version=6
+strategy("Fills at the close", process_orders_on_close=true, overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+if ta.crossover(close, ta.sma(close, 10))
+    strategy.entry("L", strategy.long)
+if ta.crossunder(close, ta.sma(close, 10))
+    strategy.close("L")

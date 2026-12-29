@@ -1,0 +1,24 @@
+//@version=5
+strategy("Oscillators", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+[m, sig, hist] = ta.macd(close, 12, 26, 9)
+[mid, top, bot] = ta.bb(close, 20, 2.0)
+k = ta.sma(ta.stoch(close, high, low, 14), 3)
+d = ta.sma(k, 3)
+w = ta.wpr(14)
+r = ta.roc(close, 9)
+flow = ta.mfi(hlc3, 14)
+score = 0
+score := score + (hist > 0 ? 1 : -1)
+score += k > d ? 1 : 0
+if w < -80 or close < bot
+    score := score - 2
+if flow > 60 and r > 0
+    score := score + 2
+if score >= 3
+    strategy.entry("L", strategy.long, comment="up")
+if score <= -3
+    strategy.entry("S", strategy.short)
+if strategy.position_size > 0 and ta.crossunder(k, d)
+    strategy.close("L", comment="k below d")
+if strategy.position_size < 0 and ta.crossover(k, d)
+    strategy.close("S")

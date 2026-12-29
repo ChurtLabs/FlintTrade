@@ -1,0 +1,12 @@
+//@version=5
+strategy("Breakout stops", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+top = ta.highest(high, 12)
+bottom = ta.lowest(low, 12)
+if strategy.position_size == 0 and bar_index >= 11
+    strategy.entry("up", strategy.long, stop=top)
+    strategy.entry("down", strategy.short, stop=bottom)
+if ta.barssince(ta.crossover(close, ta.vwap(hlc3, timeframe.change("D")))) > 30
+    strategy.cancel("up")
+held = strategy.opentrades > 0 ? bar_index - strategy.opentrades.entry_bar_index(0) : 0
+if held >= 10
+    strategy.close_all()

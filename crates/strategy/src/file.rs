@@ -513,8 +513,32 @@ pub struct Calculation {
     /// The user's comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// Works it out on larger candles than the strategy's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub larger: Option<Larger>,
     /// How it is worked out: from prices, settings and calculations above.
+    /// On larger candles, only from calculations on candles of that size.
     pub value: Expr,
+}
+
+/// Which larger candle a [`Calculation`] is worked out on.
+///
+/// Larger candles are built from the strategy's own. Their hours count from
+/// the market's opening time, a day is one session, and a week runs from
+/// Monday to Friday (a session on a weekend belongs to the week after it), or
+/// to Sunday in a market that never closes. A larger candle is finished when
+/// its time is up. Where the close is not certain, it is finished when the
+/// next one begins, so a value may come one candle late but never early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Larger {
+    /// Its size.
+    pub candle: CandleSize,
+    /// False for the last larger candle that has finished, true for the one
+    /// before the candle the strategy is in. They differ only from the close
+    /// of a larger candle until the next one begins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previous: bool,
 }
 
 /// A named value the rules set and keep from candle to candle.
@@ -833,6 +857,14 @@ pub enum Action {
         /// Only the entry with this id; every entry when left out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// The exit's own name, so that an entry can have several. A new one
+        /// replaces the one of the same name, or the one without a name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// How much of the entry it closes; what the exits named before it
+        /// leave when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<Part>,
         /// The new exits, in place of the old.
         protection: Protection,
     },
@@ -841,12 +873,23 @@ pub enum Action {
         /// Only the entry with this id; the whole position when left out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// How much of each entry to close; all of it when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<Part>,
     },
     /// Cancels waiting entries.
     Cancel {
         /// Only the entry with this id; every one when left out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+    },
+    /// A line of an imported strategy that could not be converted. The file
+    /// can be saved and edited, but it never runs while one is left.
+    NotConverted {
+        /// The line as it was.
+        source: String,
+        /// Why, in plain words.
+        reason: String,
     },
     /// A comment at the end of a block, with no step to belong to.
     Note(String),
@@ -885,6 +928,10 @@ pub struct Entry {
     /// left out. A new order replaces a waiting one of the same name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// When one entry of a group fills, the others still waiting are
+    /// cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     /// Its exits; the strategy's own when left out.
     #[serde(default, skip_serializing_if = "Protection::is_empty")]
     pub protection: Protection,
@@ -902,6 +949,19 @@ pub enum Size {
     Money(Expr),
     /// As many whole lots as this percentage of the account buys.
     EquityPercent(Expr),
+}
+
+/// How much of an entry to close. Always whole lots, rounded down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    /// This percentage: of what the entry filled for an exit, of what is
+    /// still open for a close.
+    Percent(Expr),
+    /// Units.
+    Units(Expr),
+    /// Lots.
+    Lots(Expr),
 }
 
 /// The exits attached to an entry.

@@ -441,7 +441,8 @@ def test_charge_rates_are_not_defined_outside_the_shared_table() -> None:
 @pytest.mark.parametrize(
     ("symbol", "exchange", "product", "code"),
     [
-        ("USDINR26DECFUT", "CDS", "NRML", "unknown_exchange"),
+        ("EURUSD26DECFUT", "CDS", "NRML", "unknown_instrument"),
+        ("USDINR26DECFUT", "XYZ", "NRML", "unknown_exchange"),
         ("NIFTY", "NSE_INDEX", "MIS", "quote_only"),
         ("GOLD", "MCX", "NRML", "unknown_instrument"),
         ("NIFTY", "NFO", "NRML", "unknown_instrument"),

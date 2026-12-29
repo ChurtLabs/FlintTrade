@@ -1,0 +1,19 @@
+//@version=5
+strategy("Statistics", overlay=true, initial_capital=1000000)
+line = ta.alma(close, 21, 0.85, 6)
+mid = ta.median(close, 9)
+rank = ta.percentrank(close, 50)
+high80 = ta.percentile_linear_interpolation(close, 40, 80)
+low20 = ta.percentile_nearest_rank(close, 40, 20)
+wide = ta.stdev(close, 20, false) > ta.dev(close, 20)
+moves = ta.correlation(close, volume, 20)
+flow = ta.cum(math.sign(ta.change(close)) * volume)
+before = ta.valuewhen(ta.cross(close, line), close, 1)
+if close > high80 and rank > 80 and wide and close > before
+    strategy.entry("L", strategy.long)
+if close < low20 and rank < 20 and flow < ta.sma(flow, 20)
+    strategy.entry("S", strategy.short)
+if strategy.position_size > 0 and (close < mid or moves < -0.5)
+    strategy.close("L")
+if strategy.position_size < 0 and close > mid
+    strategy.close("S")

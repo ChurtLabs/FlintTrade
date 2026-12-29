@@ -62,6 +62,10 @@ crate::codes::codes! {
         BankexOptions => "bankex_options",
         /// SENSEX 50 options.
         Sensex50Options => "sensex50_options",
+        /// Futures on a rupee currency pair.
+        CurrencyFutures => "currency_futures",
+        /// Options on a rupee currency pair.
+        CurrencyOptions => "currency_options",
         /// MCX futures.
         CommodityFutures => "commodity_futures",
         /// MCX options.
@@ -524,20 +528,45 @@ const NSE_CASH: &[&str] = &["NSE", "NSE_EQ", "NSE_CM"];
 const BSE_CASH: &[&str] = &["BSE", "BSE_EQ"];
 const NSE_DERIVATIVES: &[&str] = &["NFO", "NSE_FO", "NSE_FNO"];
 const BSE_DERIVATIVES: &[&str] = &["BFO", "BSE_FO", "BSE_FNO"];
+const NSE_CURRENCY: &[&str] = &["CDS", "NSE_CURRENCY"];
+const BSE_CURRENCY: &[&str] = &["BCD", "BSE_CURRENCY"];
+
+/// The currency pairs the table's currency rates cover. Pairs quoted in
+/// dollars and interest rate contracts trade in the same segment at other
+/// charges.
+const RUPEE_PAIRS: &[&str] = &["USDINR", "EURINR", "GBPINR", "JPYINR"];
+
+/// The segment of a currency contract, or `None` when it is not one the
+/// table has rates for.
+fn currency_segment(symbol: &str) -> Option<Segment> {
+    let (underlying, segment) = if let Some(option) = parse_option_symbol(symbol) {
+        (option.underlying, Segment::CurrencyOptions)
+    } else {
+        (
+            parse_future_symbol(symbol)?.underlying,
+            Segment::CurrencyFutures,
+        )
+    };
+    RUPEE_PAIRS
+        .contains(&underlying.as_str())
+        .then_some(segment)
+}
 
 /// The rate exchange and segment for a fill.
 ///
 /// A cash name such as RELIANCE ends in CE and stays equity. SENSEX, BANKEX
-/// and SENSEX 50 options on BSE are their own segments. `product` is the
+/// and SENSEX 50 options on BSE are their own segments, and so are currency
+/// contracts on either exchange. `product` is the
 /// product code; blank counts as intraday (MIS).
 ///
 /// # Errors
 ///
 /// [`OrderError::UnknownExchange`] for an exchange the table has no rates
-/// for (currency segments included), [`OrderError::QuoteOnly`] for an index
+/// for, [`OrderError::QuoteOnly`] for an index
 /// segment, [`OrderError::UnknownProduct`] for a product other than MIS, CNC,
 /// NRML or MTF, and [`OrderError::UnknownInstrument`] for a derivatives
-/// symbol that spells neither an option nor a future.
+/// symbol that spells neither an option nor a future, or a currency contract
+/// that is not on a rupee pair.
 pub fn classify_fill(
     symbol: &str,
     exchange: &str,
@@ -549,6 +578,20 @@ pub fn classify_fill(
         other => crate::codes::Product::from_code(other)
             .map_err(|_| OrderError::UnknownProduct(product.to_owned()))?,
     };
+    let sym = symbol.trim().to_uppercase();
+    let unknown = || OrderError::UnknownInstrument {
+        symbol: symbol.to_owned(),
+        exchange: exchange.to_owned(),
+    };
+    for (venues, rate_exchange) in [
+        (NSE_CURRENCY, ChargeExchange::Nse),
+        (BSE_CURRENCY, ChargeExchange::Bse),
+    ] {
+        if venues.contains(&exch.as_str()) {
+            let segment = currency_segment(&sym).ok_or_else(unknown)?;
+            return Ok((rate_exchange, segment));
+        }
+    }
     let rate_exchange =
         if NSE_CASH.contains(&exch.as_str()) || NSE_DERIVATIVES.contains(&exch.as_str()) {
             ChargeExchange::Nse
@@ -561,7 +604,6 @@ pub fn classify_fill(
         } else {
             return Err(OrderError::UnknownExchange(exchange.to_owned()));
         };
-    let sym = symbol.trim().to_uppercase();
     let derivative = NSE_DERIVATIVES.contains(&exch.as_str())
         || BSE_DERIVATIVES.contains(&exch.as_str())
         || exch == "MCX";
@@ -589,10 +631,7 @@ pub fn classify_fill(
     }
     if derivative {
         // A derivatives symbol that spells neither an option nor a future.
-        return Err(OrderError::UnknownInstrument {
-            symbol: symbol.to_owned(),
-            exchange: exchange.to_owned(),
-        });
+        return Err(unknown());
     }
     if product == crate::codes::Product::Mis {
         return Ok((rate_exchange, Segment::EquityIntraday));
@@ -636,11 +675,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_exchanges_and_currency_fail_closed() {
-        assert!(matches!(
-            classify_fill("USDINR26DECFUT", "CDS", "NRML"),
-            Err(OrderError::UnknownExchange(_))
-        ));
+    fn unknown_exchanges_and_contracts_fail_closed() {
+        // Not a rupee currency pair: an interest rate future and a pair
+        // quoted in dollars are charged differently.
+        for symbol in ["10YGS726DECFUT", "EURUSD26DECFUT", "USDINR"] {
+            assert!(
+                matches!(
+                    classify_fill(symbol, "CDS", "NRML"),
+                    Err(OrderError::UnknownInstrument { .. })
+                ),
+                "{symbol}"
+            );
+        }
         assert!(matches!(
             classify_fill("X", "XYZ", "MIS"),
             Err(OrderError::UnknownExchange(_))
@@ -755,5 +801,57 @@ mod tests {
             Decimal::from(10u64)
         );
         assert_eq!(ctt(Segment::CommodityFutures, Side::Buy), Decimal::ZERO);
+    }
+
+    /// Currency pairs pay no transaction tax. The exchange charge is NSE's or
+    /// BSE's own, with NSE's investor-protection contribution on top, and only
+    /// the buyer pays stamp duty.
+    #[test]
+    fn currency_contracts_have_their_own_charges() {
+        let on = time::macros::date!(2026 - 12 - 29);
+        let rows = [
+            ("USDINR26DECFUT", "CDS", Segment::CurrencyFutures, "40.00"),
+            ("USDINR26DECFUT", "BCD", Segment::CurrencyFutures, "45.00"),
+            (
+                "USDINR29DEC2685CE",
+                "NSE_CURRENCY",
+                Segment::CurrencyOptions,
+                "3310.00",
+            ),
+            (
+                "EURINR29DEC2695PE",
+                "BSE_CURRENCY",
+                Segment::CurrencyOptions,
+                "100.00",
+            ),
+        ];
+        for (symbol, venue, segment, charge) in rows {
+            let (exchange, found) = classify_fill(symbol, venue, "NRML").expect(symbol);
+            assert_eq!(found, segment, "{symbol}");
+            let value = Decimal::from(10_000_000u64);
+            let (buy, sell) =
+                round_trip(exchange, segment, value, value, on, Decimal::ZERO, 0).expect(symbol);
+            for leg in [&buy, &sell] {
+                assert_eq!(leg.exchange_charges.to_string(), charge, "{symbol} {venue}");
+                assert_eq!(leg.stt, Decimal::ZERO);
+                assert_eq!(leg.sebi_fee, Decimal::from(10u64));
+            }
+            assert_eq!(buy.stamp_duty, Decimal::from(10u64));
+            assert_eq!(sell.stamp_duty, Decimal::ZERO);
+        }
+    }
+
+    /// Finance Act, 2018: the buyer pays 0.0001% of the settlement price when
+    /// an option on a commodity future is exercised.
+    #[test]
+    fn an_exercised_commodity_option_pays_ctt() {
+        let on = time::macros::date!(2026 - 12 - 29);
+        let tax = option_exercise_stt(
+            ChargeExchange::Mcx,
+            Segment::CommodityOptions,
+            Decimal::from(10_000_000u64),
+            on,
+        );
+        assert_eq!(tax, Ok(Decimal::from(10u64)));
     }
 }

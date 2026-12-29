@@ -1,0 +1,12 @@
+//@version=5
+strategy("Volume flow", overlay=true, initial_capital=1000000)
+a = ta.accdist
+p = ta.pvt
+v = ta.sma(ta.iii, 10)
+w = ta.wvad
+if a > ta.ema(a, 20) and p > ta.ema(p, 20) and v > 0
+    strategy.entry("L", strategy.long)
+if a < ta.ema(a, 20) and p < ta.ema(p, 20) and v < 0
+    strategy.entry("S", strategy.short)
+if ta.crossunder(ta.sma(w, 5), 0)
+    strategy.close("L")

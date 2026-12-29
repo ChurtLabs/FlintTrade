@@ -5,10 +5,16 @@
 //!
 //! - `content/equities/sec_list_DDMMYYYY.csv`: `Symbol,Series,Security
 //!   Name,Band,Remarks`. The band is a percentage of the last close, or `No
-//!   Band` for a share with futures and options.
+//!   Band` for shares with futures and options and for many exchange-traded
+//!   funds, so `No Band` does not say that a share has futures and options.
 //! - `content/cm/REG1_INDDDMMYY.csv`: 63 columns of codes, laid out in
 //!   NSE/SURV/65097 of 14 November 2024. A code of 100 means the share is not
 //!   under that measure.
+//!
+//! The date in each name is the evening NSE made the file. It holds for the
+//! next trading day, so a trading day needs the previous session's files. A
+//! few symbols with a band are not in the surveillance file, and that is
+//! normal.
 //!
 //! The day's F&O ban (`fo_secban.csv`) is read by the engine and the largest
 //! order sizes by [`super::freeze::parse_nse_freeze_file`].

@@ -15,8 +15,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::file::{
-    Action, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding, Level, MathOp,
-    Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail, VERSION,
+    Action, Calculation, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding,
+    Level, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail,
+    VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -231,6 +232,11 @@ impl Table {
         left > 0
     }
 
+    /// Whether no candle has started yet.
+    pub const fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
     pub fn is_spent(&self) -> bool {
         self.work.get() == 0
     }
@@ -366,9 +372,14 @@ impl Code {
     }
 }
 
+/// Numbers this close are equal: they differ only by rounding. Pine uses the
+/// same width.
+const SAME: f64 = 1e-10;
+
 fn compare(op: CompareOp, left: Value, right: Value) -> bool {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let order = match (left, right) {
+        (Value::Number(a), Value::Number(b)) if (a - b).abs() <= SAME => Some(Equal),
         (Value::Number(a), Value::Number(b)) => a.partial_cmp(&b),
         (Value::Clock(a), Value::Clock(b)) => Some(a.cmp(&b)),
         (Value::Truth(a), Value::Truth(b)) => Some(a.cmp(&b)),
@@ -392,6 +403,28 @@ pub enum Prepare {
     Column(usize, Code),
     /// Moves a built-in calculation on by one candle.
     Series(usize),
+    /// Reads a value worked out on larger candles into a column.
+    Larger(usize, LargerValue),
+}
+
+/// A value on a larger candle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LargerValue {
+    /// Its index in [`Program::larger`].
+    pub sheet: usize,
+    pub column: usize,
+    /// Of the candle before the one the strategy is in, rather than of the
+    /// last to finish.
+    pub previous: bool,
+}
+
+/// What is worked out from prices on every candle of one size.
+#[derive(Debug, Clone, Default)]
+pub struct Sheet {
+    pub width: usize,
+    pub depth: usize,
+    pub prepare: Vec<Prepare>,
+    pub series: Vec<Series>,
 }
 
 /// A built-in calculation over several candles.
@@ -420,8 +453,13 @@ pub enum Do {
     },
     Leave,
     Enter(Box<Enter>),
-    Protect(Option<String>, Protect),
-    Close(Option<String>),
+    Protect {
+        id: Option<String>,
+        name: Option<String>,
+        part: Option<PartOf>,
+        exits: Protect,
+    },
+    Close(Option<String>, Option<PartOf>),
     Cancel(Option<String>),
 }
 
@@ -429,6 +467,7 @@ pub enum Do {
 #[derive(Debug, Clone)]
 pub struct Enter {
     pub id: String,
+    pub group: Option<String>,
     pub side: Side,
     pub unit: Unit,
     pub size: Code,
@@ -444,6 +483,17 @@ pub enum Unit {
     Units,
     Money,
     EquityPercent,
+}
+
+/// A [`Part`] with every name resolved.
+pub type PartOf = (Share, Code);
+
+/// What a part counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    Percent,
+    Units,
+    Lots,
 }
 
 /// How a level is measured.
@@ -469,20 +519,23 @@ pub struct Protect {
 /// A checked strategy, ready to run.
 #[derive(Debug, Clone)]
 pub struct Program {
-    pub width: usize,
-    pub depth: usize,
-    pub prepare: Vec<Prepare>,
-    pub series: Vec<Series>,
+    pub main: Sheet,
+    /// What is worked out on each size of larger candle.
+    pub larger: Vec<(CandleSize, Sheet)>,
     /// Remembered values: column and start.
     pub remembered: Vec<(usize, Value)>,
     /// The columns a saved run keeps: everything not worked out from prices.
     pub kept: Vec<usize>,
     pub rules: Vec<Do>,
     pub exits: Exits,
+    /// Lines of an import that must be dealt with before it can run.
+    pub not_converted: Vec<Problem>,
 }
 
 /// The first of the account's columns.
 pub const ACCOUNT_COLUMN: usize = CANDLE_WORDS.len();
+/// Where the account's money is, with the closed trades after it.
+pub const EQUITY_COLUMN: usize = ACCOUNT_COLUMN + 4;
 
 impl Program {
     /// Checks a strategy and resolves every name in it.
@@ -492,25 +545,31 @@ impl Program {
         if !c.problems.is_empty() {
             return Err(c.problems);
         }
-        let depth = c.reach + 1;
-        if depth.saturating_mul(c.columns.len()) > MAX_CELLS {
+        let kept = (0..c.draft.columns.len())
+            .filter(|&column| c.draft.columns[column] != Column::Prices)
+            .collect();
+        let main = c.draft.done();
+        let larger: Vec<_> = c
+            .larger
+            .into_iter()
+            .map(|(size, draft)| (size, draft.done()))
+            .collect();
+        let cells = |sheet: &Sheet| sheet.depth.saturating_mul(sheet.width);
+        let all = larger.iter().map(|(_, sheet)| cells(sheet));
+        if all.fold(cells(&main), usize::saturating_add) > MAX_CELLS {
             return Err(vec![Problem {
                 place: "/".to_owned(),
                 message: "it looks too far back over too many values at once".to_owned(),
             }]);
         }
-        let kept = (0..c.columns.len())
-            .filter(|&column| c.columns[column] != Column::Prices)
-            .collect();
         Ok(Self {
-            width: c.columns.len(),
-            depth,
-            prepare: c.prepare,
-            series: c.series,
+            main,
+            larger,
             remembered: c.remembered,
             kept,
             rules: c.rules,
             exits: file.exits.clone(),
+            not_converted: c.not_converted,
         })
     }
 }
@@ -529,26 +588,60 @@ enum Column {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Named {
     Setting(Value),
-    Calculation(usize),
+    /// Its column, and its place among the larger candles when it has one.
+    Calculation(usize, Option<LargerValue>),
     /// Remembered, or named for one candle.
     Changing(usize),
     Counter(usize),
 }
 
+/// A [`Sheet`] being filled in.
+struct Draft {
+    columns: Vec<Column>,
+    prepare: Vec<Prepare>,
+    series: Vec<Series>,
+    reach: usize,
+}
+
+impl Draft {
+    fn new() -> Self {
+        let mut columns = vec![Column::Prices; CANDLE_WORDS.len()];
+        columns.resize(CANDLE_WORDS.len() + ACCOUNT_WORDS.len(), Column::Rules);
+        Self {
+            columns,
+            prepare: Vec::new(),
+            series: Vec::new(),
+            reach: 0,
+        }
+    }
+
+    fn done(self) -> Sheet {
+        Sheet {
+            width: self.columns.len(),
+            depth: self.reach + 1,
+            prepare: self.prepare,
+            series: self.series,
+        }
+    }
+}
+
 struct Compiler {
     problems: Vec<Problem>,
+    not_converted: Vec<Problem>,
     path: Vec<String>,
     levels: usize,
     names: HashMap<String, (Named, Kind)>,
     texts: Vec<String>,
-    columns: Vec<Column>,
-    prepare: Vec<Prepare>,
-    series: Vec<Series>,
+    /// The sheet being filled in: the strategy's own candles, or the larger
+    /// ones at `on` while one of their calculations is read.
+    draft: Draft,
+    on: Option<usize>,
+    larger: Vec<(CandleSize, Draft)>,
     remembered: Vec<(usize, Value)>,
     rules: Vec<Do>,
-    reach: usize,
     steps: usize,
     entry_ids: Vec<String>,
+    all_converted: bool,
     default_exits: Protect,
     ema_start: EmaStart,
 }
@@ -559,22 +652,21 @@ const NOTHING: Compiled = (Code::Fixed(Value::Missing), Kind::Unknown);
 
 impl Compiler {
     fn new(ema_start: EmaStart) -> Self {
-        let mut columns = vec![Column::Prices; CANDLE_WORDS.len()];
-        columns.resize(CANDLE_WORDS.len() + ACCOUNT_WORDS.len(), Column::Rules);
         Self {
             problems: Vec::new(),
+            not_converted: Vec::new(),
             path: Vec::new(),
             levels: 0,
             names: HashMap::new(),
             texts: Vec::new(),
-            columns,
-            prepare: Vec::new(),
-            series: Vec::new(),
+            draft: Draft::new(),
+            on: None,
+            larger: Vec::new(),
             remembered: Vec::new(),
             rules: Vec::new(),
-            reach: 0,
             steps: 0,
             entry_ids: Vec::new(),
+            all_converted: true,
             default_exits: Protect::default(),
             ema_start,
         }
@@ -583,11 +675,14 @@ impl Compiler {
     fn problem(&mut self, message: impl Into<String>) {
         // Enough to work through; one mistake can cause many more.
         if self.problems.len() < 50 {
-            self.problems.push(Problem {
-                place: format!("/{}", self.path.join("/")),
-                message: message.into(),
-            });
+            let place = self.place();
+            let message = message.into();
+            self.problems.push(Problem { place, message });
         }
+    }
+
+    fn place(&self) -> String {
+        format!("/{}", self.path.join("/"))
     }
 
     /// Runs `work` one part further into the file, `levels` of JSON deeper.
@@ -611,8 +706,8 @@ impl Compiler {
     }
 
     fn column(&mut self, kind: Column) -> usize {
-        self.columns.push(kind);
-        self.columns.len() - 1
+        self.draft.columns.push(kind);
+        self.draft.columns.len() - 1
     }
 
     fn comment(&mut self, comment: Option<&String>) {
@@ -714,18 +809,7 @@ impl Compiler {
             for (index, calculation) in file.calculations.iter().enumerate() {
                 c.within(&index, 1, |c| {
                     c.comment(calculation.comment.as_ref());
-                    let (code, kind) = c.within(&"value", 0, |c| {
-                        let (code, kind) = c.expr(&calculation.value);
-                        if !c.is_prices(&code) {
-                            c.problem(
-                                "a calculation can only read prices, settings and calculations; move this into the rules",
-                            );
-                        }
-                        Some((code, kind))
-                    }).unwrap_or(NOTHING);
-                    let column = c.column(Column::Prices);
-                    c.prepare.push(Prepare::Column(column, code));
-                    c.name(&calculation.name, Named::Calculation(column), kind);
+                    c.calculation(calculation, file.prices.candle);
                 });
             }
         });
@@ -755,8 +839,83 @@ impl Compiler {
                 c.problem("the price step must be above zero");
             }
         });
-        collect_entry_ids(&file.rules, &mut self.entry_ids);
+        self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.rules = self.within(&"rules", 2, |c| c.block(&file.rules, 0));
+    }
+
+    fn calculation(&mut self, calculation: &Calculation, own: CandleSize) {
+        let sheet = calculation
+            .larger
+            .and_then(|larger| self.within(&"larger", 1, |c| c.sheet(larger.candle, own)));
+        if calculation.larger.is_some() && sheet.is_none() {
+            self.name(
+                &calculation.name,
+                Named::Setting(Value::Missing),
+                Kind::Unknown,
+            );
+            return;
+        }
+        self.swap_sheet(sheet);
+        let (code, kind) = self
+            .within(&"value", 0, |c| {
+                let (code, kind) = c.expr(&calculation.value);
+                if !c.is_prices(&code) {
+                    c.problem(
+                        "a calculation can only read prices, settings and calculations; move this into the rules",
+                    );
+                }
+                Some((code, kind))
+            })
+            .unwrap_or(NOTHING);
+        let mut column = self.column(Column::Prices);
+        self.draft.prepare.push(Prepare::Column(column, code));
+        let previous = calculation.larger.is_some_and(|larger| larger.previous);
+        if previous {
+            self.draft.reach = self.draft.reach.max(1);
+        }
+        self.swap_sheet(sheet);
+        let from = sheet.map(|sheet| LargerValue {
+            sheet,
+            column,
+            previous,
+        });
+        if let Some(from) = from {
+            column = self.column(Column::Prices);
+            self.draft.prepare.push(Prepare::Larger(column, from));
+        }
+        self.name(&calculation.name, Named::Calculation(column, from), kind);
+    }
+
+    /// The sheet of a larger candle size, new when it is the first of it.
+    fn sheet(&mut self, size: CandleSize, own: CandleSize) -> Option<usize> {
+        let known = self.larger.iter().position(|(known, _)| *known == size);
+        if known.is_some() {
+            return known;
+        }
+        match (own, size) {
+            (CandleSize::Minutes(own), CandleSize::Minutes(size)) if own < size && size <= 1440 => {
+                if !size.is_multiple_of(own) {
+                    self.problem("a larger candle must hold a whole number of the strategy's own");
+                    return None;
+                }
+            }
+            (CandleSize::Minutes(_), CandleSize::Day | CandleSize::Week)
+            | (CandleSize::Day, CandleSize::Week) => {}
+            _ => {
+                self.problem("this candle must be larger than the strategy's own");
+                return None;
+            }
+        }
+        self.larger.push((size, Draft::new()));
+        Some(self.larger.len() - 1)
+    }
+
+    /// Goes from the strategy's own candles to larger ones, or back.
+    fn swap_sheet(&mut self, sheet: Option<usize>) {
+        if let Some(sheet) = sheet {
+            std::mem::swap(&mut self.draft, &mut self.larger[sheet].1);
+            self.on = if self.on.is_some() { None } else { Some(sheet) };
+        }
     }
 
     fn prices(&mut self, file: &StrategyFile) {
@@ -791,7 +950,7 @@ impl Compiler {
     }
 
     fn is_prices(&self, code: &Code) -> bool {
-        !code.reads(&|column| self.columns[column] != Column::Prices)
+        !code.reads(&|column| self.draft.columns[column] != Column::Prices)
     }
 
     /// An expression used by the rules, of the kind they need.
@@ -808,7 +967,7 @@ impl Compiler {
 
     fn expr(&mut self, expr: &Expr) -> Compiled {
         let (code, kind) = self.expr_inner(expr);
-        self.reach = self.reach.max(code.reach());
+        self.draft.reach = self.draft.reach.max(code.reach());
         (code, kind)
     }
 
@@ -943,9 +1102,18 @@ impl Compiler {
         if let Some((named, kind)) = self.names.get(name) {
             let code = match named {
                 Named::Setting(value) => Code::Fixed(*value),
-                Named::Calculation(column) | Named::Changing(column) | Named::Counter(column) => {
-                    Code::Column(*column)
-                }
+                Named::Calculation(column, from) => match (self.on, from) {
+                    (None, _) => Code::Column(*column),
+                    (Some(on), Some(from)) if from.sheet == on => Code::Column(from.column),
+                    (Some(on), _) => {
+                        let size = self.larger[on].0;
+                        self.problem(format!(
+                            "{name} is not worked out on {size} candles, so this can't read it"
+                        ));
+                        return NOTHING;
+                    }
+                },
+                Named::Changing(column) | Named::Counter(column) => Code::Column(*column),
             };
             return (code, *kind);
         }
@@ -961,7 +1129,7 @@ impl Compiler {
 
     /// A value some candles ago.
     fn past(&mut self, of: Code, back: Code, kind: Kind) -> Compiled {
-        if of.reads(&|column| self.columns[column] == Column::Counter) {
+        if of.reads(&|column| self.draft.columns[column] == Column::Counter) {
             self.problem("a repeat's counter has no value on earlier candles");
             return NOTHING;
         }
@@ -1078,7 +1246,7 @@ impl Compiler {
     ) -> Compiled {
         if inputs
             .iter()
-            .any(|code| code.reads(&|column| self.columns[column] == Column::Counter))
+            .any(|code| code.reads(&|column| self.draft.columns[column] == Column::Counter))
         {
             self.problem("a repeat's counter has no value on earlier candles");
             return NOTHING;
@@ -1114,22 +1282,24 @@ impl Compiler {
             );
             return NOTHING.0;
         }
-        for known in &self.series {
+        for known in &self.draft.series {
             if known.key == key && known.inputs == inputs && known.fixed == fixed {
                 return Code::Column(known.column + output);
             }
         }
-        if self.series.len() == MAX_SERIES {
+        if self.draft.series.len() == MAX_SERIES {
             self.problem(format!("use at most {MAX_SERIES} built-in calculations"));
             return NOTHING.0;
         }
         for input in &inputs {
-            self.reach = self.reach.max(input.reach());
+            self.draft.reach = self.draft.reach.max(input.reach());
         }
-        let column = self.columns.len();
-        self.columns.resize(column + OUTPUTS, Column::Prices);
-        self.prepare.push(Prepare::Series(self.series.len()));
-        self.series.push(Series {
+        let column = self.draft.columns.len();
+        self.draft.columns.resize(column + OUTPUTS, Column::Prices);
+        self.draft
+            .prepare
+            .push(Prepare::Series(self.draft.series.len()));
+        self.draft.series.push(Series {
             engine,
             inputs,
             column,
@@ -1168,6 +1338,15 @@ impl Compiler {
                         "a note goes at the end of a block; make it the next step's comment",
                     );
                 }
+                return None;
+            }
+            Action::NotConverted { source, reason } => {
+                self.text(source, "the line");
+                self.text(reason, "the reason");
+                self.not_converted.push(Problem {
+                    place: self.place(),
+                    message: format!("this line was not converted: {source} ({reason})"),
+                });
                 return None;
             }
             Action::Set { name, value } => self.set(name, value),
@@ -1230,18 +1409,33 @@ impl Compiler {
                 let entry = self.within(&"enter", 1, |c| Some(c.entry(entry)))?;
                 Do::Enter(Box::new(entry))
             }
-            Action::Protect { id, protection } => self.within(&"protect", 1, |c| {
+            Action::Protect {
+                id,
+                name,
+                part,
+                protection,
+            } => self.within(&"protect", 1, |c| {
                 c.known_id(id.as_ref());
+                if let Some(name) = name {
+                    c.short_name(name, "exit");
+                }
+                let part = part.as_ref().map(|part| c.part(part));
                 if protection.is_empty() {
                     c.problem("give a stop, a target or a trailing stop");
                 }
                 let exits = c.within(&"protection", 1, |c| c.protection(protection));
-                Some(Do::Protect(id.clone(), exits))
+                Some(Do::Protect {
+                    id: id.clone(),
+                    name: name.clone(),
+                    part,
+                    exits,
+                })
             })?,
-            Action::Close { id } => {
-                self.known_id(id.as_ref());
-                Do::Close(id.clone())
-            }
+            Action::Close { id, part } => self.within(&"close", 1, |c| {
+                c.known_id(id.as_ref());
+                let part = part.as_ref().map(|part| c.part(part));
+                Some(Do::Close(id.clone(), part))
+            })?,
             Action::Cancel { id } => {
                 self.known_id(id.as_ref());
                 Do::Cancel(id.clone())
@@ -1286,17 +1480,34 @@ impl Compiler {
 
     fn known_id(&mut self, id: Option<&String>) {
         if let Some(id) = id
+            && self.all_converted
             && !self.entry_ids.contains(id)
         {
             self.problem(format!("no entry is called {id:?}"));
         }
     }
 
+    fn short_name(&mut self, name: &str, of: &str) {
+        self.text(name, &format!("the {of}'s name"));
+        if name.is_empty() || name.chars().count() > 100 {
+            self.problem(format!("give the {of} a name of up to 100 characters"));
+        }
+    }
+
+    fn part(&mut self, part: &Part) -> PartOf {
+        let (share, place, expr) = match part {
+            Part::Percent(expr) => (Share::Percent, "part/percent", expr),
+            Part::Units(expr) => (Share::Units, "part/units", expr),
+            Part::Lots(expr) => (Share::Lots, "part/lots", expr),
+        };
+        (share, self.wanted(place, expr, Kind::Number))
+    }
+
     fn entry(&mut self, entry: &Entry) -> Enter {
         let id = entry_id(entry);
-        self.text(&id, "the entry's name");
-        if id.is_empty() || id.chars().count() > 100 {
-            self.problem("give the entry a name of up to 100 characters");
+        self.short_name(&id, "entry");
+        if let Some(group) = &entry.group {
+            self.short_name(group, "group");
         }
         let (unit, part, size) = match &entry.size {
             Size::Lots(size) => (Unit::Lots, "size/lots", size),
@@ -1317,6 +1528,7 @@ impl Compiler {
         };
         Enter {
             id,
+            group: entry.group.clone(),
             side: entry.side,
             unit,
             size,
@@ -1371,13 +1583,16 @@ fn entry_id(entry: &Entry) -> String {
         .unwrap_or_else(|| entry.side.code().to_owned())
 }
 
-fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) {
+/// Adds the entries' names, and answers whether every line was converted. One
+/// that was not may have placed an entry.
+fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) -> bool {
     // Blocks nested past the limit are refused when they are checked; this
     // stops short of them so a hostile file can't use up the stack.
-    fn walk(steps: &[Step], ids: &mut Vec<String>, depth: usize) {
+    fn walk(steps: &[Step], ids: &mut Vec<String>, depth: usize) -> bool {
         if depth > MAX_LEVELS {
-            return;
+            return true;
         }
+        let mut whole = true;
         for step in steps {
             match &step.action {
                 Action::Enter(entry) => {
@@ -1392,16 +1607,18 @@ fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) {
                     otherwise,
                     ..
                 } => {
-                    walk(then, ids, depth + 1);
+                    whole &= walk(then, ids, depth + 1);
                     for branch in otherwise_if {
-                        walk(&branch.then, ids, depth + 1);
+                        whole &= walk(&branch.then, ids, depth + 1);
                     }
-                    walk(otherwise, ids, depth + 1);
+                    whole &= walk(otherwise, ids, depth + 1);
                 }
-                Action::Repeat { body, .. } => walk(body, ids, depth + 1),
+                Action::Repeat { body, .. } => whole &= walk(body, ids, depth + 1),
+                Action::NotConverted { .. } => whole = false,
                 _ => {}
             }
         }
+        whole
     }
-    walk(steps, ids, 0);
+    walk(steps, ids, 0)
 }

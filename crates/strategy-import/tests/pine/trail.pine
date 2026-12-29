@@ -1,0 +1,13 @@
+//@version=6
+strategy("RSI with ATR trail", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+r = ta.rsi(close, 14)
+a = ta.atr(14)
+var float stop = na
+if strategy.position_size == 0
+    stop := na
+if ta.crossover(r, 35) and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+    stop := close - 2 * a
+if strategy.position_size > 0
+    stop := math.max(nz(stop, close - 2 * a), close - 2 * a)
+    strategy.exit("X", "L", stop=stop)

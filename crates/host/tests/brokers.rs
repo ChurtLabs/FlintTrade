@@ -16,7 +16,7 @@ use base64::Engine as _;
 use bytes::Bytes;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_host::brokers::{self, BrokerLink, Wiring};
+use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::link::{
     AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
 };
@@ -155,6 +155,7 @@ struct Desk {
     addr: SocketAddr,
     seen: Seen,
     link: Arc<BrokerLink>,
+    accounts: Arc<Accounts>,
     shutdown: watch::Sender<bool>,
     server: tokio::task::JoinHandle<()>,
     session: String,
@@ -213,6 +214,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
             LinkSecret::generate().expect("secret"),
         )),
     });
+    let accounts = Arc::clone(routes.accounts());
     let host = Host::new(None, flask)
         .with_sign_in(SignInRoutes::open(dir).expect("sign-in"))
         .with_brokers(routes);
@@ -222,6 +224,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
         addr,
         seen,
         link,
+        accounts,
         shutdown,
         server,
         session: String::new(),
@@ -300,6 +303,13 @@ impl Desk {
         let _ = self.shutdown.send(true);
         let _ = self.server.await;
         drop(self.link);
+        // A connection just closed lets go of the workspace a moment later.
+        for _ in 0..500 {
+            if Arc::strong_count(&self.accounts) == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     fn flask_saw(&self, path: &str) -> bool {
