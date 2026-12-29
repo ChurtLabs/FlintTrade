@@ -28,6 +28,20 @@ import pytest
 os.environ.setdefault("NEO_LOG_FILE_ENABLED", "false")
 
 
+@pytest.fixture(autouse=True)
+def _midday_order_rules(monkeypatch):
+    """Give order rules 11:00 IST, so a test never depends on when it runs.
+
+    Some rows only speak at certain times, such as a broker's square-off
+    warning late in the session. A test about those times passes its own.
+    """
+    from flinttrade_core import order_rules
+    from flinttrade_gateway import router
+
+    for module in (order_rules, router):
+        monkeypatch.setattr(module, "ist_minutes", lambda: 11 * 60)
+
+
 @pytest.fixture
 def backend_lease_factory(monkeypatch, tmp_path):
     """Explicit real ownership acquired after the test selects its workspace."""
