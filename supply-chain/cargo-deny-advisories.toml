@@ -26,4 +26,11 @@ ignore = [
     # 31 Mar 2027 (14 Dec 2026). Recheck when duckdb or arrow moves off chrono,
     # or when an advisory names a vulnerability in it.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained chrono, only through duckdb's arrow; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    # basic-toml reaches the workspace only through age, which encrypts the
+    # user's backup. It runs only while FlintTrade is compiled, in the macros
+    # that read age's own translation settings, and is not in the finished
+    # program. No age release is without it. The owner allowed this warning
+    # until 31 Mar 2027 (29 Dec 2026). Recheck when age or i18n-config moves
+    # off it, or when an advisory names a vulnerability in it.
+    { id = "RUSTSEC-2026-0374", reason = "unmaintained basic-toml, only while compiling age; allowed until 31 Mar 2027", expiry = "2027-03-31" },
 ]
