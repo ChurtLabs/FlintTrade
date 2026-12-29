@@ -635,6 +635,8 @@ pub mod desk {
     pub const WIDGET_ORDER_TICKET: &str = "Order ticket";
     /// The positions widget.
     pub const WIDGET_POSITIONS: &str = "Positions";
+    /// The portfolio widget.
+    pub const WIDGET_PORTFOLIO: &str = "Portfolio";
     /// The orders widget.
     pub const WIDGET_ORDERS: &str = "Orders";
     /// The watchlists widget.
@@ -3667,6 +3669,215 @@ pub fn minutes(count: u16) -> String {
     format!("{} {unit}", crate::en_in::quantity(i64::from(count)))
 }
 
+/// The Portfolio widget: what a real broker account holds and can trade
+/// with, read only.
+pub mod portfolio {
+    /// The shares held.
+    pub const HOLDINGS: &str = "Holdings";
+    /// The broker's positions.
+    pub const POSITIONS: &str = "Positions";
+    /// The money for trading.
+    pub const MARGIN: &str = "Margin";
+    /// The holdings pledged for margin.
+    pub const PLEDGED: &str = "Pledged";
+    /// `Holdings (12)`.
+    #[must_use]
+    pub fn counted(name: &str, count: usize) -> String {
+        format!("{name} ({count})")
+    }
+
+    /// In place of a figure the broker leaves out.
+    pub const NOT_GIVEN: &str = "Not given";
+
+    /// What the holdings are worth now.
+    pub const CURRENT_VALUE: &str = "Current value";
+    /// What they cost.
+    pub const INVESTED: &str = "Invested";
+    /// Profit or loss since they were bought.
+    pub const OVERALL_PNL: &str = "Overall P&L";
+    /// The change since the last close.
+    pub const TODAY: &str = "Today";
+    /// A share's column.
+    pub const SHARE: &str = "Share";
+    /// Its quantity.
+    pub const QUANTITY: &str = "Qty";
+    /// Its average price.
+    pub const AVERAGE: &str = "Avg";
+    /// Its last price.
+    pub const LAST: &str = "LTP";
+    /// What it is worth now.
+    pub const VALUE: &str = "Value";
+    /// A profit or a loss.
+    pub const PNL: &str = "P&L";
+    /// How much of a holding is pledged.
+    #[must_use]
+    pub fn pledged(count: &str) -> String {
+        format!("{count} pledged")
+    }
+    /// How much of a holding is bought and not delivered yet.
+    #[must_use]
+    pub fn on_the_way(count: &str) -> String {
+        format!("{count} on the way")
+    }
+    /// The share of the whole a holding is.
+    #[must_use]
+    pub fn of_total(percent: &str) -> String {
+        format!("{percent} of total")
+    }
+
+    /// The positions' profit or loss.
+    #[must_use]
+    pub fn positions_pnl(open: usize) -> String {
+        format!("P&L ({open} open)")
+    }
+    /// The part booked.
+    pub const BOOKED: &str = "Booked";
+    /// The part still open.
+    pub const OPEN: &str = "Open";
+    /// A position's instrument.
+    pub const INSTRUMENT: &str = "Instrument";
+
+    /// What can be traded with now.
+    pub const FREE: &str = "Free to trade";
+    /// The cash part.
+    pub const FREE_CASH: &str = "Cash";
+    /// The part from pledged holdings.
+    pub const FREE_PLEDGE: &str = "From pledged holdings";
+    /// Margin in use.
+    pub const USED: &str = "In use";
+    /// The part of it that funds MTF.
+    pub const USED_MTF: &str = "In use for MTF";
+    /// Profit not settled yet.
+    pub const UNSETTLED: &str = "Not settled yet";
+    /// Added today.
+    pub const ADDED: &str = "Added today";
+    /// Withdrawn today.
+    pub const WITHDRAWN: &str = "Withdrawn today";
+    /// The column of falls.
+    pub const IF_PLEDGED_FALL: &str = "If pledged holdings fall";
+    /// The margin such a fall takes away.
+    pub const MARGIN_LOST: &str = "Margin lost";
+    /// What is left free after it.
+    pub const FREE_AFTER: &str = "Free after";
+    /// Under the table of falls: how it is worked out.
+    pub const FALL_NOTE: &str = "An estimate: every pledged holding falls by the same part \
+        and the haircuts stay as they are. Open positions are not moved.";
+    /// In place of the table of falls when nothing is pledged.
+    pub const NOTHING_PLEDGED_MARGIN: &str = "None of this margin comes from pledged holdings.";
+    /// In place of the table of falls when the broker does not say.
+    pub const PLEDGE_MARGIN_NOT_GIVEN: &str = "This broker does not say how much margin your \
+        pledged holdings give.";
+
+    /// What the pledged holdings are worth now.
+    pub const PLEDGED_VALUE: &str = "Pledged value";
+    /// Margin all pledged holdings give.
+    pub const PLEDGE_MARGIN: &str = "Margin it gives";
+    /// The haircut.
+    pub const HAIRCUT: &str = "Haircut";
+    /// The value left after it.
+    pub const AFTER_HAIRCUT: &str = "After haircut";
+    /// Under the pledged holdings.
+    pub const PLEDGED_NOTE: &str = "Pledge and unpledge with your broker. The broker's \
+        haircuts can change any day.";
+
+    /// No holdings.
+    pub const NO_HOLDINGS: &str = "No holdings";
+    /// Under [`NO_HOLDINGS`].
+    pub const NO_HOLDINGS_DETAIL: &str = "Shares show here once your broker has them.";
+    /// No positions.
+    pub const NO_POSITIONS: &str = "No positions today";
+    /// Under [`NO_POSITIONS`].
+    pub const NO_POSITIONS_DETAIL: &str = "This lists the positions at your broker. Practice \
+        positions are in the Positions widget.";
+    /// Nothing pledged.
+    pub const NO_PLEDGED: &str = "Nothing pledged";
+    /// Under [`NO_PLEDGED`].
+    pub const NO_PLEDGED_DETAIL: &str = "Holdings you pledge with your broker for margin show \
+        here.";
+
+    /// The desk has no session with the engine.
+    pub const NEEDS_ENGINE: &str = "Sign in to see your portfolio";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "Open Settings, then System, and sign in to FlintTrade.";
+    /// No broker account.
+    pub const NO_ACCOUNT: &str = "No broker account yet";
+    /// Under [`NO_ACCOUNT`].
+    pub const NO_ACCOUNT_DETAIL: &str = "Connect one, and its holdings, margin and positions \
+        show here.";
+    /// The vault is closed.
+    pub const VAULT_CLOSED: &str = "Your broker accounts are locked";
+    /// Under [`VAULT_CLOSED`].
+    pub const VAULT_CLOSED_DETAIL: &str = "FlintTrade could not open the store that keeps your \
+        broker sign-ins. Restart FlintTrade and look again.";
+    /// This session may not read accounts.
+    pub const NOT_ALLOWED: &str = "This sign-in can't read accounts";
+    /// Under [`NOT_ALLOWED`].
+    pub const NOT_ALLOWED_DETAIL: &str = "Sign in to FlintTrade as its owner to see them.";
+    /// The broker session ended.
+    #[must_use]
+    pub fn sign_in(broker: &str) -> String {
+        format!("Sign in to {broker} again")
+    }
+    /// Under [`sign_in`].
+    pub const SIGN_IN_DETAIL: &str = "The broker's sign-in has ended. Your holdings show once \
+        you are signed in.";
+    /// No answer came that could be shown.
+    #[must_use]
+    pub fn no_answer(broker: &str) -> String {
+        format!("{broker} didn't answer")
+    }
+    /// Under [`no_answer`].
+    pub const NO_ANSWER_DETAIL: &str = "The desk asks again every 30 seconds.";
+    /// The broker has switched the read off for a while.
+    #[must_use]
+    pub fn closed(broker: &str) -> String {
+        format!("{broker} has this switched off right now")
+    }
+    /// Under [`closed`].
+    pub const CLOSED_DETAIL: &str = "Brokers often do so at night. The desk asks again every \
+        30 seconds.";
+    /// FlintTrade cannot read this from the broker.
+    #[must_use]
+    pub fn unsupported(broker: &str) -> String {
+        format!("FlintTrade can't read this from {broker} yet")
+    }
+    /// Under [`unsupported`].
+    pub const UNSUPPORTED_DETAIL: &str = "See it in the broker's own app.";
+    /// While the first read is on its way.
+    pub const READING: &str = "Reading your account";
+
+    /// Rows the engine could not read.
+    #[must_use]
+    pub fn unread(count: usize) -> String {
+        if count == 1 {
+            "1 row from the broker could not be read and is missing here.".to_owned()
+        } else {
+            format!("{count} rows from the broker could not be read and are missing here.")
+        }
+    }
+    /// Holdings left out of the totals.
+    #[must_use]
+    pub fn not_in_totals(count: usize) -> String {
+        if count == 1 {
+            "1 holding has no price, so it is not in the totals.".to_owned()
+        } else {
+            format!("{count} holdings have no price, so they are not in the totals.")
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn counts_read_right() {
+            assert_eq!(super::counted(super::HOLDINGS, 12), "Holdings (12)");
+            assert!(super::unread(1).starts_with("1 row "));
+            assert!(super::unread(2).starts_with("2 rows "));
+            assert!(super::not_in_totals(1).starts_with("1 holding "));
+            assert!(super::not_in_totals(3).starts_with("3 holdings "));
+        }
+    }
+}
+
 /// Words for Practice on the desk: the Mode chip's menu, why Practice
 /// cannot be chosen, and the Practice book.
 pub mod practice {
@@ -6502,6 +6713,7 @@ mod tests {
             desk::WIDGET_STRADDLE,
             desk::WIDGET_DEPTH,
             desk::WIDGET_POSITIONS,
+            desk::WIDGET_PORTFOLIO,
             desk::WIDGET_ORDERS,
             desk::WIDGET_WATCHLISTS,
             desk::WIDGET_NEWS,

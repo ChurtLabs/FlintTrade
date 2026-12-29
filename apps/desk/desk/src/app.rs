@@ -931,6 +931,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Depth,
         WidgetKind::OrderTicket,
         WidgetKind::Positions,
+        WidgetKind::Portfolio,
         WidgetKind::Orders,
         WidgetKind::Watchlists,
         WidgetKind::News,

@@ -10,6 +10,7 @@ use flinttrade_screens::tracking::{
     board::{Board, Body, Cell, Column, Heading, Table},
     calculator::{Calculator, KeyLook, PadKey},
     news::{News, Stories, Story},
+    options::{Choice, Choices, Group},
     pomodoro::{FieldRow, Pomodoro, SettingsSection},
     safety::{Card, KillButton, KillPress, Line, Safety, Word},
 };
@@ -116,6 +117,44 @@ fn a_board_shows_its_heading_columns_and_rows() {
     }
     show(&host, Screen::Board(next));
     app.wait_for("text:-310.50").expect("the new figure");
+}
+
+#[test]
+fn a_board_picks_its_view_and_its_account() {
+    let choices = |group, labels: &[&str]| {
+        Some(Choices {
+            group,
+            choices: labels
+                .iter()
+                .enumerate()
+                .map(|(i, label)| Choice {
+                    label: (*label).into(),
+                    chosen: i == 0,
+                })
+                .collect(),
+        })
+    };
+    let mut board = positions();
+    board.tabs = choices(Group::Tab, &["Holdings (8)", "Margin"]);
+    board.account = choices(Group::Account, &["Upstox ••••5678", "Zerodha ••••5432"]);
+    if let Body::Table(table) = &mut board.body {
+        // Wider than the surface, so each row is stacked and still keeps
+        // the line under its first cell.
+        table.columns[0].width = 900.0;
+        table.rows[0][0].note = Some("150 pledged".into());
+    }
+    let (mut app, _, acts) = start(Screen::Board(board));
+    app.wait_for("text:150 pledged")
+        .expect("the first cell's line");
+    app.press("text:Margin").expect("the other view");
+    app.press("id:pick-account").expect("the accounts");
+    app.wait_for("id:choice-account-1").expect("the menu");
+    app.press("id:choice-account-1").expect("the other account");
+    let choose = |group| Action::Choose { group, index: 1 };
+    assert_eq!(
+        actions(&acts_after(&mut app, &acts, 2)),
+        vec![choose(Group::Tab), choose(Group::Account)]
+    );
 }
 
 #[test]

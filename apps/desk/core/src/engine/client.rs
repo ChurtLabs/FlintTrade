@@ -10,12 +10,14 @@
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::{
-    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer,
-    AuditDay, AuthStatus, BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage,
-    Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage,
-    OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
-    PriceInstruments, PriceShares, RateLimits, Refusal, RetrainingPage, RunnerList, ScanAlertList,
-    SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, Trial, VaultAccounts, route,
+    AccountFunds, AccountHolding, AccountList, AccountPosition, AccountStatusPage, ActionLogPage,
+    Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer, AuditDay, AuthStatus,
+    BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage, Health, JobList,
+    JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage, OperatorStatus,
+    OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
+    PriceInstruments, PriceShares, RateLimits, ReadingRefused, Refusal, RetrainingPage, RunnerList,
+    ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, Trial,
+    VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -109,6 +111,89 @@ pub enum BrokerRead<T> {
     /// The account is signed out or another broker's, the broker refused
     /// (409), or the engine has not opened its accounts (503).
     Unavailable,
+}
+
+/// One reading of a broker account, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Held<T> {
+    /// What the broker gave.
+    Read(T),
+    /// The broker's sign-in has ended.
+    SignInNeeded,
+    /// The broker has switched this read off for a while.
+    Closed,
+    /// The engine cannot read this from the broker.
+    Unsupported,
+    /// The desk's session may not read accounts (403).
+    NotAllowed,
+    /// No answer came that could be shown.
+    NoAnswer,
+}
+
+impl<T> Held<T> {
+    /// What was read, if it was.
+    #[must_use]
+    pub const fn read(&self) -> Option<&T> {
+        match self {
+            Self::Read(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// A broker account by the ids the engine knows it by. The account's id is
+/// the client's code at the broker: a screen shows it masked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountId {
+    /// The broker: `upstox`.
+    pub adapter: String,
+    /// The account.
+    pub account: String,
+}
+
+/// What one broker account holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountHeld {
+    /// Whose it is.
+    pub id: AccountId,
+    /// Its money for trading.
+    pub funds: Held<AccountFunds>,
+    /// Its holdings.
+    pub holdings: Held<AccountList<AccountHolding>>,
+    /// Its positions.
+    pub positions: Held<AccountList<AccountPosition>>,
+}
+
+/// The broker accounts and what one of them holds, read in one go. Each
+/// part is a read; none places, changes or cancels an order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortfolioSnapshot {
+    /// The brokers, for their names.
+    pub catalogue: Part<BrokerCatalogue>,
+    /// The accounts in the credential vault.
+    pub accounts: Part<VaultAccounts>,
+    /// What the shown one holds; `None` with no account signed in to read.
+    pub held: Option<AccountHeld>,
+    /// When the desk read it.
+    pub read_at: IstDateTime,
+}
+
+/// The account to show of `accounts`: `picked` while it is still there,
+/// else the primary one, else the first signed in, else the first.
+#[must_use]
+pub fn account_shown<'a>(
+    accounts: &'a VaultAccounts,
+    picked: Option<&AccountId>,
+) -> Option<&'a VaultAccount> {
+    let list = &accounts.accounts;
+    picked
+        .and_then(|id| {
+            list.iter()
+                .find(|a| a.adapter_id == id.adapter && a.account_id == id.account)
+        })
+        .or_else(|| list.iter().find(|a| a.is_primary))
+        .or_else(|| list.iter().find(|a| a.has_session == Some(true)))
+        .or_else(|| list.first())
 }
 
 /// A read of one record by its exact id.
@@ -922,6 +1007,53 @@ impl Client {
         })
     }
 
+    /// What one broker account holds, one read of `what` (`funds`,
+    /// `holdings`, `positions`). The engine asks the broker.
+    fn held<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        id: &AccountId,
+        what: &'static str,
+    ) -> Result<Held<T>, LinkError> {
+        let path = route::account_reading(&id.adapter, &id.account, what);
+        held_of(&self.broker_get(&path, session)?, what)
+    }
+
+    /// The Portfolio widget's reads: the accounts, then what the one shown
+    /// holds ([`account_shown`]) when it is signed in. Nothing is written.
+    pub fn portfolio(
+        &self,
+        session: &Session,
+        picked: Option<&AccountId>,
+        now: IstDateTime,
+    ) -> Result<PortfolioSnapshot, LinkError> {
+        let catalogue = self.broker_catalogue(session)?;
+        let accounts = self.broker_accounts(session)?;
+        let shown = accounts
+            .read()
+            .and_then(|list| account_shown(list, picked))
+            .filter(|a| a.has_session == Some(true))
+            .map(|a| AccountId {
+                adapter: a.adapter_id.clone(),
+                account: a.account_id.clone(),
+            });
+        let held = match shown {
+            Some(id) => Some(AccountHeld {
+                funds: self.held(session, &id, "funds")?,
+                holdings: self.held(session, &id, "holdings")?,
+                positions: self.held(session, &id, "positions")?,
+                id,
+            }),
+            None => None,
+        };
+        Ok(PortfolioSnapshot {
+            catalogue,
+            accounts,
+            held,
+            read_at: now,
+        })
+    }
+
     /// Tick capture's state, counts and symbols.
     pub fn tick_status(&self, session: &Session) -> Result<Part<TickStatus>, LinkError> {
         self.part(route::TICK_STATUS, "tick status", session)
@@ -1245,6 +1377,33 @@ fn broker_read_of<T: DeserializeOwned>(
         401 => Err(LinkError::SessionEnded),
         403 => Ok(BrokerRead::NotAllowed),
         502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer to a read of a broker account means.
+fn held_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<Held<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| Held::Read(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        403 => Ok(Held::NotAllowed),
+        // An engine that does not read this broker has no such path.
+        404 | 405 => Ok(Held::Unsupported),
+        409 => {
+            let reason = serde_json::from_slice::<ReadingRefused>(&answer.body)
+                .ok()
+                .and_then(|r| r.reason);
+            Ok(match reason.as_deref() {
+                Some("sign_in_needed") => Held::SignInNeeded,
+                Some("maintenance") => Held::Closed,
+                Some("unsupported") => Held::Unsupported,
+                _ => Held::NoAnswer,
+            })
+        }
+        502..=504 => Ok(Held::NoAnswer),
         status => Err(unexpected(what, status)),
     }
 }

@@ -39,6 +39,8 @@ pub enum Group {
     Instrument,
     /// What a chain's options are written on.
     Underlying,
+    /// The broker account a widget reads.
+    Account,
 }
 
 /// A figure a stepper moves one step at a time.
@@ -78,6 +80,7 @@ impl Group {
             Self::Expiry => "expiry",
             Self::Instrument => "instrument",
             Self::Underlying => "underlying",
+            Self::Account => "account",
         }
     }
 }
@@ -367,9 +370,12 @@ pub(super) fn choices(key: &str, row: Choices) -> AnyElement {
             }))
             .into_element(),
         Group::Side | Group::Outlook | Group::Line => segments(key, row),
-        Group::Strategy | Group::Preset | Group::Expiry | Group::Instrument | Group::Underlying => {
-            pick(key, row)
-        }
+        Group::Strategy
+        | Group::Preset
+        | Group::Expiry
+        | Group::Instrument
+        | Group::Underlying
+        | Group::Account => pick(key, row),
     }
 }
 

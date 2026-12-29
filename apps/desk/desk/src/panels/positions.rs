@@ -140,31 +140,39 @@ pub fn day_board(practice: &crate::practice::PracticeDesk) -> Board {
 }
 
 fn positions_board(practice: &crate::practice::PracticeDesk) -> Board {
-    screen_host::practice_board(
+    let mut board = screen_host::practice_board(
         crate::practice_sheet::positions(practice.book()),
         w::SYMBOL,
         &[
-            (w::PRODUCT, 56.),
             (w::NET, 64.),
             (w::AVERAGE, 84.),
             (w::REALISED, 92.),
             (w::OPEN_PNL, 92.),
         ],
         |row| {
-            let symbol = match row.note {
-                Some(note) => format!("{} · {} · {note}", row.symbol, row.exchange),
-                None => format!("{} · {}", row.symbol, row.exchange),
-            };
+            let under = [
+                Some(row.product),
+                Some(row.exchange),
+                row.note.map(Into::into),
+            ];
             vec![
-                Cell::plain(symbol),
-                Cell::plain(row.product),
+                Cell {
+                    note: Some(under.into_iter().flatten().collect::<Vec<_>>().join(" ")),
+                    ..Cell::plain(row.symbol)
+                },
                 Cell::plain(row.net),
                 Cell::plain(row.average),
                 Cell::plain(row.realised),
                 Cell::toned(row.open, screen_host::tone(row.tone)),
             ]
         },
-    )
+    );
+    if let Body::Table(table) = &mut board.body {
+        for column in table.columns.iter_mut().skip(1) {
+            column.end = true;
+        }
+    }
+    board
 }
 
 impl ScreenPanel for PositionsPanel {

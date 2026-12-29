@@ -58,6 +58,13 @@ One window holds, inside a dock layout:
   futures basis through the session with the IV smile; and a five-level
   order book. See
   [Options widgets](#options-widgets).
+- **Portfolio:** what a real broker account holds, read only: its holdings
+  with what they cost and are worth, its positions, the money free to trade
+  and what a fall in the pledged holdings would take from it, and the pledged
+  holdings with their haircuts. It asks the broker through the engine every 30
+  seconds (`GET /api/v1/native/accounts/<broker>/<account>/{funds,holdings,positions}`).
+  A figure the broker leaves out reads "Not given", never zero, and a holding
+  without a price is left out of the totals and counted under them.
 - **Positions, Orders, Watchlists, Heatmap and News:** the Practice
   account's positions and orders, today's desk orders with the gate's
   reasons, watchlists and scan views, a heatmap of the change from the
@@ -1018,7 +1025,7 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
-- **Tracking:** Positions, Orders, Watchlists, News, Heatmap
+- **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Automation
 - **Tools:** Basket, Payoff, Strategy builder, P&L dashboard

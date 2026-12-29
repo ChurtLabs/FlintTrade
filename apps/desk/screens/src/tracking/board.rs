@@ -1,4 +1,4 @@
-//! Positions, orders and the P&L dashboard: a table of rows under an
+//! Positions, the portfolio, orders and the P&L dashboard: a table of rows under an
 //! optional heading, or an empty state, with an optional note at the foot.
 //!
 //! In Practice the host sends the engine's Practice account (the heading
@@ -27,6 +27,9 @@ pub struct Board {
     /// The lists to choose from.
     #[serde(default)]
     pub tabs: Option<Choices>,
+    /// The account the figures are of, and the others to choose.
+    #[serde(default)]
+    pub account: Option<Choices>,
     /// The rows, or what shows in their place.
     pub body: Body,
     /// The note at the foot.
@@ -168,12 +171,15 @@ impl Cell {
     }
 }
 
+/// The height of a row of one line.
+const ONE_LINE: f32 = 30.0;
+
 /// A row's height: two lines when any cell has a note.
 fn row_height(table: &Table) -> f32 {
     if table.rows.iter().flatten().any(|c| c.note.is_some()) {
         44.0
     } else {
-        30.0
+        ONE_LINE
     }
 }
 
@@ -188,7 +194,7 @@ enum Shape {
 /// The board `board` holds.
 pub(super) fn draw(key: String, board: Memo<Board>) -> AnyElement {
     let summary = computed(move || board.with(|b| b.summary.clone()));
-    let tabs = computed(move || board.with(|b| b.tabs.clone()));
+    let bar = computed(move || board.with(|b| (b.tabs.clone(), b.account.clone())));
     let heading = computed(move || board.with(|b| b.heading.clone()));
     let foot = computed(move || board.with(|b| b.foot.clone()));
     let shape = computed(move || {
@@ -235,13 +241,24 @@ pub(super) fn draw(key: String, board: Memo<Board>) -> AnyElement {
         .flex_col()
         .child(dynamic(move || heading.get().map(strip)))
         .child(dynamic(move || {
-            tabs.get().map(|row| {
+            let (tabs, account) = bar.get();
+            (tabs.is_some() || account.is_some()).then(|| {
                 view()
                     .flex_none()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_x_2()
                     .px_2()
                     .border_b_1()
                     .border_color(move || theme().border)
-                    .child(options::choices(&key, row))
+                    .children(tabs.map(|row| options::choices(&key, row)))
+                    .children(
+                        account.map(|row| {
+                            view().flex_none().py_1().child(options::choices(&key, row))
+                        }),
+                    )
             })
         }))
         .child(dynamic(move || summary.get().map(summary_strip)))
@@ -291,7 +308,7 @@ fn summary_strip(s: Summary) -> AnyElement {
     view()
         .test_id("board-summary")
         .flex_none()
-        .px_3()
+        .px_2()
         .pt_3()
         .pb_2()
         .gap_1()
@@ -439,11 +456,16 @@ fn stacked_row(names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
                 .gap_x_3()
                 .gap_y_0p5()
                 .children(between)
-                .children(last.note.clone().map(|note| {
-                    text(note)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground)
-                })),
+                .children(
+                    [last, first]
+                        .into_iter()
+                        .filter_map(|cell| cell.note.clone())
+                        .map(|note| {
+                            text(note)
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                        }),
+                ),
         )
         .into_element()
 }
@@ -514,7 +536,12 @@ fn table(table: Memo<Table>) -> AnyElement {
             };
             let (cell, look) = found();
             let tone = cell.tone;
+            // In a table of two lines every figure sits on the first.
+            let note = cell
+                .note
+                .or_else(|| (table.with(row_height) > ONE_LINE).then(|| " ".to_owned()));
             let figure = text(cell.text)
+                .number_of_lines(1)
                 .when(look.small, |t| t.text_xs())
                 .when(!look.small, |t| t.text_sm())
                 .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
@@ -525,8 +552,9 @@ fn table(table: Memo<Table>) -> AnyElement {
                 .justify_center()
                 .when(look.end, |v| v.items_end())
                 .child(figure)
-                .children(cell.note.map(|note| {
+                .children(note.map(|note| {
                     text(note)
+                        .number_of_lines(1)
                         .text_xs()
                         .text_color(move || theme().muted_foreground)
                 }))
@@ -547,6 +575,7 @@ mod tests {
             }),
             summary: None,
             tabs: None,
+            account: None,
             body: Body::Table(Table {
                 columns: vec![Column {
                     title: "Open P&L".into(),

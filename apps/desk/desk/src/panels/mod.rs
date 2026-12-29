@@ -16,6 +16,7 @@ pub mod orders;
 pub mod payoff;
 pub mod pnl;
 pub mod pomodoro;
+pub mod portfolio;
 pub mod positions;
 pub mod safety;
 pub mod scalper;
@@ -77,7 +78,7 @@ pub struct WidgetHandles {
 }
 
 /// The option chain, open interest, straddle, depth, order ticket,
-/// positions, orders,
+/// positions, portfolio, orders,
 /// watchlists, news, heatmap, assistant, pomodoro, calculator, video,
 /// safety, automation, basket, payoff, strategy builder or P&L dashboard
 /// widget, restored from `saved` or new on `link`; `None` for any other
@@ -117,6 +118,7 @@ pub fn built_widget(
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Portfolio => panel_handle(cx.new(|cx| portfolio::PortfolioPanel::new(&h, cx))),
         WidgetKind::Orders => {
             panel_handle(cx.new(|cx| orders::OrdersPanel::new(&h, saved, link, cx)))
         }
@@ -256,6 +258,7 @@ mod tests {
             ("payoff", include_str!("payoff.rs")),
             ("strategy", include_str!("strategy.rs")),
             ("pnl", include_str!("pnl.rs")),
+            ("portfolio", include_str!("portfolio.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode

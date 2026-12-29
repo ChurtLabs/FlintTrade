@@ -57,6 +57,7 @@ pub mod pin;
 pub mod plot_scale;
 pub mod pnl_words;
 pub mod pomodoro;
+pub mod portfolio_view;
 pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;

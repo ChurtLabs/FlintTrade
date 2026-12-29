@@ -1,5 +1,5 @@
 //! The widgets drawn by NSH screens ([`flinttrade_screens::tracking`]):
-//! the positions, orders, P&L dashboard, safety, news, calculator,
+//! the positions, portfolio, orders, P&L dashboard, safety, news, calculator,
 //! pomodoro, watchlists and heatmap widgets, the options widgets
 //! (payoff, strategy builder, depth, open interest, basket, straddle), the
 //! chart widget, the Scalper, the option chain, the Assistant, the order
@@ -178,11 +178,15 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
         assistant, automation, basket, calculator, chain, chart, coming, depth, heatmap, news,
-        open_interest, orders, payoff, pnl, pomodoro, positions, safety, scalper, straddle,
-        strategy, ticket, video, watchlists,
+        open_interest, orders, payoff, pnl, pomodoro, portfolio, positions, safety, scalper,
+        straddle, strategy, ticket, video, watchlists,
     };
     let view = panel.view();
     let view = match view.downcast::<positions::PositionsPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    let view = match view.downcast::<portfolio::PortfolioPanel>() {
         Ok(e) => return Some(Rc::new(e)),
         Err(view) => view,
     };
