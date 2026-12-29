@@ -315,6 +315,9 @@ fn router_answer(refusal: &RouterRefusal, action: &str) -> Response {
         RouterRefusal::QuantityUnit { .. } => {
             "Not sent. FlintTrade does not send commodity orders to Upstox yet."
         }
+        RouterRefusal::ExitAlreadyWaiting => {
+            "Not sent. An order to close this position is already waiting. Change or cancel that one first."
+        }
         RouterRefusal::PositionUnreadable => {
             "Not sent. The position this closes could not be read. Try again in a moment."
         }

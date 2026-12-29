@@ -40,8 +40,8 @@
 //!    (`orders::rules`) and the broker's order budget and modification cap
 //!    (`safety::budget`).
 //! 8. **Exit cap**: an exit ticket is cut to the open position, read from
-//!    the broker just before the write; a flat or same-side position
-//!    refuses it.
+//!    the broker just before the write, less what orders already waiting
+//!    would close; a flat or same-side position refuses it.
 //! 9. **Algo tag** (`safety::algo_tag`): a broker whose surface takes a tag
 //!    and that has a configured id gets it, counted against its ceiling;
 //!    every other order goes untagged.
@@ -223,6 +223,8 @@ pub enum RouterRefusal {
     Budget(BudgetRefusal),
     /// An exit ticket found no open position to reduce.
     ExitPositionClosed(Vec<RuleResult>),
+    /// Orders already waiting would close the whole position.
+    ExitAlreadyWaiting,
     /// The open position could not be read, so the exit was not sent.
     PositionUnreadable,
     /// The algo-tag guard refused the order.
@@ -258,6 +260,7 @@ impl RouterRefusal {
             Self::RulesUnreadable(_) => "order_not_readable",
             Self::Budget(refusal) => refusal.code(),
             Self::ExitPositionClosed(_) => "exit_position_closed",
+            Self::ExitAlreadyWaiting => "exit_already_waiting",
             Self::PositionUnreadable => "position_unreadable",
             Self::AlgoTag(refusal) => refusal.code(),
             Self::Rate(refusal) => refusal.code(),
@@ -1329,7 +1332,9 @@ fn admit_rules(input: &RuleInput, call: &WriteCall<'_>) -> Result<(), RouterRefu
 }
 
 /// The exit cap (`_cap_exit_order` and `exit_admission`): reads the net
-/// position and cuts the ticket to what it may still close.
+/// position and cuts the ticket to what it may still close once the exits
+/// already waiting have filled. The orders are read first, so one that fills
+/// in between is never missed.
 async fn cap_exit<B: Broker>(
     broker: &B,
     order: GatedPlace,
@@ -1341,11 +1346,20 @@ async fn cap_exit<B: Broker>(
     } else {
         &input.product
     };
+    let side = input.side().unwrap_or(Side::Buy);
+    let waiting = broker
+        .exiting_units(&input.symbol, &input.exchange, product, side)
+        .await
+        .map_err(|_| RouterRefusal::PositionUnreadable)?;
     let net = broker
         .net_position(&input.symbol, &input.exchange, product)
         .await
         .map_err(|_| RouterRefusal::PositionUnreadable)?;
-    let open = exit_open_quantity(net, input.side().unwrap_or(Side::Buy));
+    let held = exit_open_quantity(net, side);
+    let open = held.saturating_sub(waiting);
+    if held > 0 && open < 1 {
+        return Err(RouterRefusal::ExitAlreadyWaiting);
+    }
     let results = input
         .evaluate("all", call.today, None, Some(open))
         .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;

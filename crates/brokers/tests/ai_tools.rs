@@ -17,7 +17,7 @@ use flinttrade_brokers::router::{AccountAcls, WriteRouter};
 use flinttrade_brokers::{Broker, GatedCancel, GatedModify, GatedPlace, PlaceAck, WriteError};
 use flinttrade_core::ai_orders::{AI_ACTOR_ID, AiOrderPolicy, AiSettings, AiSource, Instrument};
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
-use flinttrade_core::codes::Exchange;
+use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::AlgoTagGuard;
 use flinttrade_core::safety::gate::{ActorType, GateSecret, Mode, RequestIdentity};
@@ -92,6 +92,9 @@ impl Broker for MockBroker {
         Ok(())
     }
 
+    async fn exiting_units(&self, _: &str, _: &str, _: &str, _: Side) -> Result<i64, WriteError> {
+        Ok(0)
+    }
     async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
         Ok(1)
     }

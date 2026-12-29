@@ -3,6 +3,7 @@
 use std::future::Future;
 
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 
 use crate::emergency::Protections;
@@ -101,6 +102,21 @@ pub trait Broker {
         symbol: &str,
         exchange: &str,
         product: &str,
+    ) -> impl Future<Output = Result<i64, WriteError>>;
+
+    /// A read the exit cap needs, made before [`net_position`](Self::net_position):
+    /// the units that orders still waiting on `side` of the contract and
+    /// product would close.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::ReadInvalid`] when the day's orders cannot be read.
+    fn exiting_units(
+        &self,
+        symbol: &str,
+        exchange: &str,
+        product: &str,
+        side: Side,
     ) -> impl Future<Output = Result<i64, WriteError>>;
 
     /// A read after a write: one order's status.

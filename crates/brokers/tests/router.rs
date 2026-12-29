@@ -16,6 +16,7 @@ use flinttrade_brokers::transport::{Method, Request, Response, Transport, Transp
 use flinttrade_brokers::upstox::{InstrumentResolver, UpstoxAdapter, UpstoxSession};
 use flinttrade_brokers::{AccessToken, Broker, PlaceAck, WriteError};
 use flinttrade_core::brokers::{Broker as BrokerId, BrokerErrorKind, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::AlgoTagGuard;
 use flinttrade_core::safety::gate::{
@@ -386,6 +387,15 @@ fn other_brokers_are_locked() {
         async fn cancel(&self, _: flinttrade_brokers::GatedCancel) -> Result<(), WriteError> {
             panic!("a locked broker wrote")
         }
+        async fn exiting_units(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Side,
+        ) -> Result<i64, WriteError> {
+            Ok(0)
+        }
         async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
             panic!("a locked broker read")
         }
@@ -492,10 +502,66 @@ fn exit_order(quantity: &str) -> GateOrder {
     order
 }
 
+/// The day's orders: one to sell, with `filled` of `quantity` done.
+fn waiting(product: &str, side: &str, status: &str, quantity: i64, filled: i64) -> Json {
+    json!({"status": "success", "data": [{
+        "order_id": "250101000000009", "instrument_token": "NSE_EQ|INE000A01011",
+        "trading_symbol": "RELIANCE", "exchange": "NSE", "product": product,
+        "transaction_type": side, "order_type": "SL", "status": status,
+        "quantity": quantity, "filled_quantity": filled, "price": 2300, "trigger_price": 2310
+    }]})
+}
+
+const ORDERS: &str = "/v2/order/retrieve-all";
+
+fn no_orders() -> Json {
+    json!({"status": "success", "data": []})
+}
+
+#[test]
+fn an_exit_leaves_room_for_the_exits_already_waiting() {
+    let sent_for = |orders: &Json, seed: u8| {
+        let mock = Mock::default();
+        mock.answer("/v3/order/place", 200, &ACK());
+        mock.answer(ORDERS, 200, orders);
+        mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
+        let placed = place(
+            &mut router(),
+            &adapter(&mock, false),
+            &exit_order("40"),
+            &Call::live(),
+            seed,
+        );
+        placed.map(|_| body(mock.sent().last().unwrap())["quantity"].clone())
+    };
+    let part = waiting("I", "SELL", "trigger pending", 30, 5);
+    assert_eq!(sent_for(&part, 100).unwrap(), 15);
+    let whole = waiting("I", "SELL", "open", 40, 0);
+    assert_eq!(
+        sent_for(&whole, 101).map_err(|r| r.code()),
+        Err("exit_already_waiting")
+    );
+    // Not an exit of this position: over, the other way, or another product.
+    for (seed, other) in [
+        (102, waiting("I", "SELL", "cancelled", 40, 0)),
+        (103, waiting("I", "BUY", "open", 40, 0)),
+        (104, waiting("D", "SELL", "open", 40, 0)),
+    ] {
+        assert_eq!(sent_for(&other, seed).unwrap(), 40);
+    }
+    // Orders that can't be read prove nothing.
+    let unread = json!({"status": "error"});
+    assert_eq!(
+        sent_for(&unread, 105).map_err(|r| r.code()),
+        Err("position_unreadable")
+    );
+}
+
 #[test]
 fn an_exit_is_cut_to_the_open_position() {
     let mock = Mock::default();
     mock.answer("/v3/order/place", 200, &ACK());
+    mock.answer(ORDERS, 200, &no_orders());
     mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
     let mut router = router();
     place(
@@ -507,10 +573,12 @@ fn an_exit_is_cut_to_the_open_position() {
     )
     .unwrap();
     let sent = mock.sent();
-    assert_eq!(sent[0].path, "/v2/portfolio/short-term-positions");
-    assert_eq!(body(&sent[1])["quantity"], 40);
-    assert_eq!(body(&sent[1])["slice"], true);
-    assert_eq!(body(&sent[1])["transaction_type"], "SELL");
+    // The orders first, so an exit that fills in between is never missed.
+    assert_eq!(sent[0].path, ORDERS);
+    assert_eq!(sent[1].path, "/v2/portfolio/short-term-positions");
+    assert_eq!(body(&sent[2])["quantity"], 40);
+    assert_eq!(body(&sent[2])["slice"], true);
+    assert_eq!(body(&sent[2])["transaction_type"], "SELL");
 }
 
 #[test]
@@ -518,6 +586,7 @@ fn a_protective_stop_placed_as_an_exit_can_be_moved() {
     let mock = Mock::default();
     mock.answer("/v3/order/place", 200, &ACK());
     mock.answer("/v3/order/modify", 200, &ACK());
+    mock.answer(ORDERS, 200, &no_orders());
     mock.answer("/v2/portfolio/short-term-positions", 200, &positions(40));
     let broker = adapter(&mock, false);
     let mut router = router();
@@ -566,6 +635,7 @@ fn an_exit_with_no_open_position_is_refused() {
     mock.answer("/v3/order/place", 200, &ACK());
     let mut router = router();
     for (seed, net) in [(41, 0), (42, -40)] {
+        mock.answer(ORDERS, 200, &no_orders());
         mock.answer("/v2/portfolio/short-term-positions", 200, &positions(net));
         let refused = place(
             &mut router,
@@ -598,6 +668,7 @@ fn an_options_exit_finds_its_position_by_upstoxs_key() {
         row("NSE_FO|43920", "NIFTY 24550 CE 29 DEC 26", 650),
         row("NSE_FO|43919", "NIFTY 24500 CE 29 DEC 26", 65),
     ]});
+    mock.answer(ORDERS, 200, &no_orders());
     mock.answer("/v2/portfolio/short-term-positions", 200, &both);
     let mut order = exit_order("130");
     order.symbol = "NIFTY29DEC2624500CE".into();
@@ -608,8 +679,8 @@ fn an_options_exit_finds_its_position_by_upstoxs_key() {
     call.last_price = Some(d("100"));
     place(&mut router(), &adapter(&mock, false), &order, &call, 44).unwrap();
     let sent = mock.sent();
-    assert_eq!(body(&sent[1])["quantity"], 65);
-    assert_eq!(body(&sent[1])["instrument_token"], "NSE_FO|43919");
+    assert_eq!(body(&sent[2])["quantity"], 65);
+    assert_eq!(body(&sent[2])["instrument_token"], "NSE_FO|43919");
 }
 
 #[test]
@@ -1252,6 +1323,9 @@ impl Broker for Extended {
                 errors: Vec::new(),
             })
         })
+    }
+    async fn exiting_units(&self, _: &str, _: &str, _: &str, _: Side) -> Result<i64, WriteError> {
+        Ok(0)
     }
     async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
         Ok(0)
