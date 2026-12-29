@@ -939,8 +939,13 @@ impl Orders {
         let parts: Vec<(u64, u64)> = wanted
             .iter()
             .map(|open| {
-                let part = close.part;
-                let units = part.map_or(open.units, |part| units_of(part, open.units, lot));
+                let units = match close.part {
+                    None => open.units,
+                    // Each is a part of every entry by itself.
+                    Some(part @ (Part::Percent(_) | Part::Units(_) | Part::Lots(_))) => {
+                        units_of(part, open.units, lot)
+                    }
+                };
                 (open.number, units)
             })
             .filter(|(_, units)| *units > 0)
