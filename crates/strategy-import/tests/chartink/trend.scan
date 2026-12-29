@@ -1,0 +1,1 @@
+( {33619} ( latest close > latest sma( latest close , 50 ) and latest rsi( 14 ) > 60 and 1 day ago close <= 1 day ago ema( latest close , 20 ) and latest volume > latest sma( volume,20 ) * 1.5 ) )

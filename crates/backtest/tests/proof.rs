@@ -315,6 +315,26 @@ fn a_real_repeating_edge_passes_every_check() {
     assert_eq!(report.checks.len(), 8);
 }
 
+/// The same rules as a strategy file and in code are the same version of a
+/// playbook, whatever is done to them.
+#[test]
+fn a_strategy_file_is_examined_like_code() {
+    let days = weekdays(142);
+    let cases = [case(morning_rise(&days, 200))];
+    let text = "strategy(\"Morning\", candle=\"15m\", holding=\"intraday\")\n\ndef on_candle():\n    if close_time == \"10:45\":\n        buy(units=100)\n    if close_time == \"11:45\":\n        close_position()\n";
+    let file = flinttrade_strategy::code::read(text).expect("file");
+    let simple = daily("afternoon", Side::Buy, 12, 16);
+    let report = |version: Version| {
+        let versions = [version];
+        let mut record = Memory::default();
+        let walk = walk_forward("rise", &cases, &versions, &plan(), &mut record).expect("walk");
+        examine(&walk, &cases, &versions, &simple, &marks()).expect("report")
+    };
+    let of_file = report(Version::of_file("morning", file));
+    assert!(of_file.passed(), "{of_file:?}");
+    assert_eq!(of_file, report(daily("morning", Side::Buy, 6, 10)));
+}
+
 #[test]
 fn trades_on_plain_noise_do_not_pass() {
     let days = weekdays(142);
@@ -369,6 +389,86 @@ fn a_rise_that_any_entry_would_have_caught_is_not_a_good_entry() {
     assert!(failed.contains(&CheckKind::RandomEntries), "{report:?}");
     assert!(!report.beats_simple, "{report:?}");
     assert!(!report.passed());
+}
+
+/// A slow strategy's winners are often still open when a round ends. Left
+/// out, only its losers would be judged.
+#[test]
+fn a_trade_still_open_when_a_round_ends_is_judged_at_the_last_price() {
+    let days = weekdays(100);
+    let mut case = case(candles(&days, |day, candle| {
+        100_000 + 200 * day as i64 + noise(day, candle)
+    }));
+    case.setup.product = Product::Cnc;
+    let last = |to: Date| {
+        let mut of_day = case.candles.iter().filter(|c| c.open_at.date() == to);
+        of_day.next_back().expect("candle").bar.close
+    };
+    let ends = [last(days[61]), last(days[81]), last(days[99])];
+    let hold = Version::new("hold", |_: &Instrument| {
+        |view: &View<'_>| match view.position() {
+            None => vec![Request::Place(Order::market(
+                &format!("in{}", view.candles().len()),
+                Side::Buy,
+                Quantity::Units(100),
+            ))],
+            Some(_) => Vec::new(),
+        }
+    });
+    let (cases, versions) = ([case], [hold]);
+    let walk =
+        walk_forward("hold", &cases, &versions, &plan(), &mut Memory::default()).expect("walk");
+    let outcome = walk.outcome(&cases, &versions).expect("outcome");
+    assert_eq!((outcome.trades.len(), outcome.unfinished), (3, 3));
+    let exits: Vec<_> = outcome.trades.iter().map(|trade| trade.exit).collect();
+    assert_eq!(exits, ends);
+    let from_trades: Decimal = outcome.trades.iter().map(|trade| trade.net).sum();
+    assert_eq!(outcome.net, from_trades);
+    assert!(outcome.net > Decimal::ZERO);
+}
+
+/// Half the days fall and half rise, all before candle 6, and stay there.
+/// Buying after a fall and selling after a rise earns nothing. A random entry
+/// earlier on the same day, in the same direction, would walk into the move
+/// that chose the direction, and make nothing look like skill.
+#[test]
+fn random_entries_do_not_know_which_way_the_day_went() {
+    let days = weekdays(142);
+    let falls = |day: usize| day.is_multiple_of(2);
+    let cases = [case(candles(&days, |day, candle| {
+        let moved = 200 * candle.min(5) as i64;
+        100_000 + if falls(day) { -moved } else { moved }
+    }))];
+    let against = Version::new("against the morning", |_: &Instrument| {
+        |view: &View<'_>| {
+            let seen = view.candles().len();
+            let (day, at) = (seen / PER_DAY, seen % PER_DAY);
+            let side = if day.is_multiple_of(2) {
+                Side::Buy
+            } else {
+                Side::Sell
+            };
+            match at {
+                6 => vec![Request::Place(Order::market(
+                    &format!("in{seen}"),
+                    side,
+                    Quantity::Units(100),
+                ))],
+                10 => vec![Request::Close(format!("out{seen}"))],
+                _ => Vec::new(),
+            }
+        }
+    });
+    let versions = [against];
+    let simple = daily("hold", Side::Buy, 1, 19);
+    let walk =
+        walk_forward("fade", &cases, &versions, &plan(), &mut Memory::default()).expect("walk");
+    let report = examine(&walk, &cases, &versions, &simple, &marks()).expect("report");
+    assert!(
+        (0.1..=0.9).contains(&report.random_share),
+        "{}",
+        report.random_share
+    );
 }
 
 #[test]

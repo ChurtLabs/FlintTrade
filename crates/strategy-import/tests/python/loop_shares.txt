@@ -1,0 +1,61 @@
+LeftOut | import pandas as pd
+Blank | 
+Converted | initial_capital = 100000
+Blank | 
+Converted | df = pd.read_csv('data.csv')
+Converted | df['MA10'] = df['Close'].rolling(10).mean()
+Converted | df['MA30'] = df['Close'].rolling(30).mean()
+Blank | 
+Converted | cash = initial_capital
+Converted | shares = 0
+Converted | highest = 0
+Blank | 
+Changed | for i in range(len(df)):
+    -> it works out its size from its own money; here that is the setting called units
+Converted |     price = df['Close'][i]
+Converted |     if shares == 0 and df['MA10'][i] > df['MA30'][i] and price > df['Open'][i]:
+Converted |         shares = cash // price
+Converted |         cash -= shares * price
+Converted |         highest = price
+Converted |     elif shares > 0:
+Converted |         highest = max(highest, price)
+Blank |         # Trailing stop of 1.5%
+Converted |         if price < highest * 0.985 or i == len(df) - 1:
+Converted |             cash += shares * price
+Converted |             shares = 0
+Blank | 
+LeftOut | print('Final value:', cash)
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and keeps its own account of its trades, which is left out. Here it holds as many units as the setting called units, bought or sold at the close of the candle on which shares changes, also where the script counts another price, such as its stop.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+initial_capital = setting(100000)
+# How many units to hold.
+units = setting(1)
+
+MA10 = sma(close, 10)
+MA30 = sma(close, 30)
+
+shares = remember(0)
+cash = remember(initial_capital)
+highest_ = remember(0)
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    if shares == 0 and MA10 > MA30 and close > open:
+        shares = floor(cash / close)
+        cash = cash - shares * close
+        highest_ = close
+    elif shares > 0:
+        highest_ = max(highest_, close)
+        # Trailing stop of 1.5%
+        if close < highest_ * 0.985:
+            cash = cash + shares * close
+            shares = 0
+    if shares > 0:
+        if position == 0:
+            buy(units=units)
+    elif position != 0:
+        close_position()

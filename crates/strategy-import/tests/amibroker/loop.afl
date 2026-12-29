@@ -1,0 +1,22 @@
+function MyAvg(array, len)
+{
+    result = Null;
+    for (i = len; i < BarCount; i++)
+    {
+        result[i] = (array[i] + array[i - 1]) / 2;
+    }
+    return result;
+}
+function Band(array, len)
+{
+    local mid;
+    mid = MA(array, len);
+    return mid + 2 * StDev(array, len);
+}
+x = MyAvg(C, 5);
+top = Band(C, 20);
+unread = LastValue(C);
+Buy = Cross(C, top);
+Sell = C < x;
+xl = CreateObject("Broker.Bridge");
+xl.PlaceOrder("BUY", 1);

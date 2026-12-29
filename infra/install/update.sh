@@ -84,8 +84,8 @@ if [ "$MODE" = "native" ]; then
     fi
 
     # SC-07: hash-verified install only (requirements.lock is fully pinned)
-    $PIP install --require-hashes --only-binary=growwapi -r "$REPO_ROOT/requirements.lock" -q 2>/dev/null || \
-        $PIP install --require-hashes --only-binary=growwapi -r "$REPO_ROOT/requirements.lock" --break-system-packages -q
+    $PIP install --require-hashes --no-deps --only-binary=growwapi -r "$REPO_ROOT/requirements.lock" -q 2>/dev/null || \
+        $PIP install --require-hashes --no-deps --only-binary=growwapi -r "$REPO_ROOT/requirements.lock" --break-system-packages -q
 
     ok "Python dependencies updated"
 

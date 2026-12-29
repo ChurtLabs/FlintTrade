@@ -1,0 +1,48 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class Bracket(bt.Strategy):
+Converted |     params = (('p1', 5), ('p2', 15), ('limit', 0.005), ('stop', 0.004))
+Blank | 
+Converted |     def __init__(self):
+Converted |         ma1, ma2 = bt.ind.SMA(period=self.p.p1), bt.ind.SMA(period=self.p.p2)
+Changed |         self.cross = bt.ind.CrossOver(ma1, ma2)
+    -> when two lines only touch and part again, Backtrader and FlintTrade can count the cross on another candle
+Blank | 
+Converted |     def next(self):
+Converted |         if self.position:
+Converted |             return
+Converted |         if self.cross > 0.0:
+Converted |             close = self.data.close[0]
+Changed |             self.buy_bracket(size=2, exectype=bt.Order.Market,
+    -> Backtrader's stop and target start working on the candle after the entry; here they work at once
+Changed |                              stopprice=close * (1 - self.p.stop),
+    -> Backtrader's stop and target start working on the candle after the entry; here they work at once
+Changed |                              limitprice=close * (1 + self.p.limit))
+    -> Backtrader's stop and target start working on the candle after the entry; here they work at once
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(Bracket)
+Converted | cerebro.broker.set_cash(1000000)
+Blank | 
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Bracket", candle="15m", holding="overnight")
+
+p1 = setting(5)
+p2 = setting(15)
+limit = setting(0.005)
+stop = setting(0.004)
+
+ma1 = sma(close, p1)
+ma2 = sma(close, p2)
+
+def on_candle():
+    if position == 0:
+        if crosses_above(ma1, ma2):
+            buy(units=2, stop_price=close * (1 - stop), target_price=close * (1 + limit))

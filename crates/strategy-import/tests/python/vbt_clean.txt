@@ -1,0 +1,32 @@
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+Blank | 
+Converted | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | close = data['Close']
+Blank | 
+Converted | fast = vbt.MA.run(close, window=12)
+Converted | slow = vbt.MA.run(close, window=48)
+Blank | 
+Converted | entries = fast.ma_above(slow)
+Converted | exits = fast.ma_below(slow)
+Converted | entries, exits = entries.vbt.signals.clean(exits)
+Blank | 
+Converted | pf = vbt.Portfolio.from_signals(close, entries, exits, size=3, init_cash=1_000_000, freq="15m")
+LeftOut | print(pf.sharpe_ratio())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+entries = sma(close, 12) > sma(close, 48)
+exits_ = sma(close, 12) < sma(close, 48)
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    # vectorbt's own rules for signals.
+    if position == 0:
+        if entries:
+            buy(units=3)
+    elif exits_:
+        close_position()

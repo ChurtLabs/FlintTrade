@@ -1,0 +1,54 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class SmaCross(bt.Strategy):
+Converted |     params = dict(
+Converted |         pfast=10,  # period for the fast moving average
+Converted |         pslow=30   # period for the slow moving average
+Converted |     )
+Blank | 
+Converted |     def __init__(self):
+Converted |         sma1 = bt.ind.SMA(period=self.p.pfast)  # fast moving average
+Converted |         sma2 = bt.ind.SMA(period=self.p.pslow)  # slow moving average
+Changed |         self.crossover = bt.ind.CrossOver(sma1, sma2)  # crossover signal
+    -> when two lines only touch and part again, Backtrader and FlintTrade can count the cross on another candle
+Blank | 
+Converted |     def next(self):
+Converted |         if not self.position:  # not in the market
+Converted |             if self.crossover > 0:  # if fast crosses slow to the upside
+Converted |                 self.buy()  # enter long
+Blank | 
+Converted |         elif self.crossover < 0:  # in the market & cross to the downside
+Converted |             self.close()  # close long position
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(SmaCross)
+Converted | cerebro.broker.set_cash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("SmaCross", candle="15m", holding="overnight")
+
+# period for the fast moving average
+pfast = setting(10)
+# period for the slow moving average
+pslow = setting(30)
+
+sma1 = sma(close, pfast)
+sma2 = sma(close, pslow)
+
+def on_candle():
+    # not in the market
+    if position == 0:
+        # if fast crosses slow to the upside
+        if crosses_above(sma1, sma2):
+            # enter long
+            buy(units=1)
+    # in the market & cross to the downside
+    elif crosses_below(sma1, sma2):
+        # close long position
+        close_position()

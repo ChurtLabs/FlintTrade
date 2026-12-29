@@ -19,6 +19,8 @@
 //! - **No guesses.** A contract with no charges in the table, or an expiry
 //!   with no settlement price, stops the run with a [`PlayError`].
 //!
+//! [`StrategyReplay::run`] does the same for a saved strategy file.
+//!
 //! A strategy handed the whole series beforehand could still read ahead.
 //! [`find_peek`] catches it: it hides the later candles and checks that the
 //! earlier decisions stay the same.
@@ -33,9 +35,12 @@
 mod book;
 mod fill;
 mod known;
+mod market;
 mod order;
+mod orders;
 mod peek;
 mod run;
+mod strategy_file;
 
 use std::collections::BTreeMap;
 
@@ -46,12 +51,15 @@ use flinttrade_core::instrument::{Instrument, InstrumentError};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::OrderError;
 use flinttrade_core::orders::brokerage::Fee;
+use flinttrade_strategy::file::Problem;
+use flinttrade_strategy::runner::RunError;
 use thiserror::Error;
 use time::{Date, Time};
 
 pub use known::KnownSeries;
 pub use order::{Order, OrderState, Quantity, Refusal, Request, Update, Validity};
 pub use peek::{Peek, find_peek};
+pub use strategy_file::StrategyReplay;
 
 /// One finished candle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +73,13 @@ pub struct Candle {
     pub known_at: IstDateTime,
     /// Its prices, as traded that day.
     pub bar: Bar,
+}
+
+impl Candle {
+    /// Whether nothing traded in it. A missing volume does not say so.
+    fn is_quiet(&self) -> bool {
+        self.bar.volume.is_some_and(|volume| volume.is_zero())
+    }
 }
 
 /// How far each trade at the market is moved against the trader: the larger
@@ -173,6 +188,8 @@ pub enum Cause {
     Stop,
     /// The target attached to an entry.
     Target,
+    /// The trailing stop of an entry.
+    Trail,
     /// The intraday square-off time.
     SquareOff,
     /// The end of the last candle of the day, for MIS.
@@ -288,6 +305,9 @@ pub struct Replay {
     /// The position still open after the last candle. `net` counts it at
     /// that candle's close, with no charge for closing it.
     pub open: Option<Position>,
+    /// The trade that position belongs to, as if closed at that price and
+    /// moment. It is not among `trades`.
+    pub unfinished: Option<Trade>,
     /// Every change to every order.
     pub updates: Vec<Update>,
     /// Cash and position value at the end of each candle.
@@ -298,9 +318,10 @@ pub struct Replay {
     pub charges: Decimal,
     /// What slippage cost. It is inside the prices, so already in `net`.
     pub slippage: Decimal,
-    /// How often a stop and its target both lay inside one candle and the
-    /// stop was taken. A result that rests on many of these needs smaller
-    /// candles.
+    /// How often one candle could have ended a trade in two ways and the
+    /// worse was taken: its stop and its target both lay inside it, or its
+    /// range could have set off a trailing stop it moved itself. A result
+    /// that rests on many of these needs smaller candles.
     pub assumed_worst: usize,
     /// Fills dated before the charges table's first row for them, charged at
     /// that first rate. Those costs are an estimate.
@@ -312,6 +333,26 @@ pub struct Replay {
     pub brokerage_left_out: usize,
     /// Fills older than the broker's price they were charged.
     pub later_brokerage: usize,
+    /// Candles without a trade that a strategy file was not shown. Its rules
+    /// about the time of day can miss them.
+    pub hidden_candles: usize,
+}
+
+impl Replay {
+    /// Runs `strategy` over `candles`.
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError`] when the input is not something a replay can be honest
+    /// about. An order the market would not take is not an error: it is
+    /// refused, and the strategy is told.
+    pub fn run(
+        setup: &Setup,
+        candles: &[Candle],
+        strategy: &mut impl Strategy,
+    ) -> Result<Self, PlayError> {
+        orders::play(setup, candles, candles.len(), strategy).map(|(replay, _)| replay)
+    }
 }
 
 /// Why a run could not be made.
@@ -362,6 +403,23 @@ pub enum PlayError {
     /// A setting is outside its range.
     #[error("invalid setting: {0}")]
     Setting(&'static str),
+    /// The strategy file has problems.
+    #[error("the strategy has {} problems; the first: {}", .0.len(), .0.first().map_or("", |problem| &problem.message))]
+    Strategy(Vec<Problem>),
+    /// A candle is not of the size the strategy file runs on.
+    #[error("candle {candle} is not of the strategy's size")]
+    CandleSize {
+        /// Its place, from 0.
+        candle: usize,
+    },
+    /// The strategy file's rules had to be stopped.
+    #[error("the strategy was stopped at candle {candle}: {reason}")]
+    Stopped {
+        /// Its place, from 0.
+        candle: usize,
+        /// Why.
+        reason: RunError,
+    },
     /// MIS needs a square-off time.
     #[error("an intraday run needs a square-off time")]
     NoSquareOff,

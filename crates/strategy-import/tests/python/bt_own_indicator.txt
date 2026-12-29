@@ -1,0 +1,60 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class Keltner(bt.Indicator):
+Converted |     lines = ('mid', 'upper', 'lower',)
+Converted |     params = (('period', 20), ('mult', 1.5),)
+LeftOut |     plotinfo = dict(subplot=False)
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.lines.mid = bt.indicators.EMA(self.data.close, period=self.params.period)
+Converted |         atr = bt.indicators.ATR(self.data, period=self.params.period)
+Converted |         self.l.upper = self.l.mid + atr * self.p.mult
+Converted |         self.l.lower = self.l.mid - atr * self.p.mult
+Blank | 
+Blank | 
+Converted | class Breakout(bt.Strategy):
+Converted |     params = dict(stake=2, trail=0.012)
+    -> no order depends on it
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.k = Keltner(self.data, period=15)
+Converted |         self.order = None
+Blank | 
+LeftOut |     def notify_order(self, order):
+LeftOut |         if order.status in [order.Completed, order.Canceled, order.Margin]:
+LeftOut |             self.order = None
+Blank | 
+Converted |     def next(self):
+LeftOut |         if self.order:
+LeftOut |             return
+Converted |         if not self.position:
+Converted |             if self.data.close[0] > self.k.upper[0] and self.data.close[-1] <= self.k.upper[-1]:
+Converted |                 self.order = self.buy(size=self.p.stake)
+Converted |         elif self.data.close[0] < self.k.mid[0]:
+Converted |             self.order = self.close()
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+Converted | cerebro.addstrategy(Breakout)
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1, timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.broker.setcash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Breakout", candle="15m", holding="overnight")
+
+stake = setting(2)
+
+mid = ema(close, 15)
+atr_true_range = max(high, close[1]) - min(low, close[1])
+atr_ = rma(atr_true_range, 15)
+upper = mid + atr_ * 1.5
+
+def on_candle():
+    if position == 0:
+        if close > upper and close[1] <= upper[1]:
+            buy(units=stake)
+    elif close < mid:
+        close_position()

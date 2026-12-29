@@ -169,8 +169,8 @@ TICK_DATA_DIR="${TICK_DATA_DIR:-$DATA_DIR/ticks}"
 header "FlintTrade Python packages"
 
 # SC-07: hash-verified install only (requirements.lock is fully pinned)
-pip3 install --require-hashes --only-binary=growwapi -r "$FLINTTRADE_DIR/requirements.lock" --break-system-packages -q 2>/dev/null || \
-    pip3 install --require-hashes --only-binary=growwapi -r "$FLINTTRADE_DIR/requirements.lock" -q
+pip3 install --require-hashes --no-deps --only-binary=growwapi -r "$FLINTTRADE_DIR/requirements.lock" --break-system-packages -q 2>/dev/null || \
+    pip3 install --require-hashes --no-deps --only-binary=growwapi -r "$FLINTTRADE_DIR/requirements.lock" -q
 ok "Root requirements installed"
 
 # The hash-only requirements export cannot carry Kotak Neo's operator-cleared

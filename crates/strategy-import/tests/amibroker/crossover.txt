@@ -1,0 +1,44 @@
+Blank | // Two averages, long only
+LeftOut | _SECTION_BEGIN("Crossover");
+LeftOut | SetChartOptions(0, chartShowArrows|chartShowDates);
+Converted | FastLen = Param("Fast EMA", 9, 2, 50, 1);
+Converted | SlowLen = Param("Slow EMA", 21, 5, 100, 1);
+Converted | Fast = EMA(C, FastLen);
+Converted | Slow = EMA(C, SlowLen);
+Blank | 
+Converted | SetTradeDelays(1, 1, 1, 1);
+Converted | BuyPrice = Open;
+Converted | SellPrice = Open;
+Converted | Buy = Cross(Fast, Slow);
+Converted | Sell = Cross(Slow, Fast);
+Converted | Buy = ExRem(Buy, Sell);
+Converted | Sell = ExRem(Sell, Buy);
+Converted | Short = Cover = 0;
+Converted | SetPositionSize(10, spsShares);
+Blank | 
+LeftOut | Plot(C, "Close", colorDefault, styleCandle);
+LeftOut | Plot(Fast, "Fast", colorGreen, styleLine);
+LeftOut | shape = Buy * shapeUpArrow + Sell * shapeDownArrow;
+LeftOut | PlotShapes(shape, IIf(Buy, colorGreen, colorRed), 0, IIf(Buy, Low, High));
+LeftOut | _SECTION_END();
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+FastLen = setting(9, min=2, max=50, step=1, label="Fast EMA")
+SlowLen = setting(21, min=5, max=100, step=1, label="Slow EMA")
+
+Fast = ema(close, FastLen)
+Slow = ema(close, SlowLen)
+buy_signal = crosses_above(Fast, Slow)
+sell_signal = crosses_above(Slow, Fast)
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if buy_signal:
+            buy(units=10)
+    elif position > 0:
+        if sell_signal:
+            close_position()

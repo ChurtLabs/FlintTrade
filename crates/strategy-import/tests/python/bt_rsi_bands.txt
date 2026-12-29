@@ -1,0 +1,61 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class RsiBands(bt.Strategy):
+Converted |     params = (('rsi', 14), ('low', 35), ('high', 65), ('bb', 20), ('dev', 2.0), ('stake', 3))
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.rsi = bt.indicators.RSI(self.data.close, period=self.p.rsi)
+Converted |         self.bb = bt.indicators.BollingerBands(self.data.close, period=self.p.bb, devfactor=self.p.dev)
+Converted |         self.oversold = self.rsi < self.p.low
+Blank | 
+Converted |     def next(self):
+Converted |         price = self.data.close[0]
+Converted |         long_ok = self.oversold[0] and price < self.bb.lines.mid[0]
+Converted |         short_ok = self.rsi[0] > self.p.high and price > self.bb.lines.mid[0]
+Converted |         if self.position.size == 0:
+Converted |             if long_ok:
+Converted |                 self.buy(size=self.p.stake)
+Converted |             elif short_ok:
+Converted |                 self.sell(size=self.p.stake)
+Converted |         elif self.position.size > 0 and price > self.bb.lines.top[0]:
+Converted |             self.close()
+Converted |         elif self.position.size < 0 and price < self.bb.lines.bot[0]:
+Converted |             self.close()
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(RsiBands)
+Converted | cerebro.broker.set_cash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("RsiBands", candle="15m", holding="overnight")
+
+rsi_ = setting(14)
+low_ = setting(35)
+high_ = setting(65)
+bb = setting(20)
+dev = setting(2.0)
+stake = setting(3)
+
+rsi_value = rsi(close, rsi_)
+bb_mid = bollinger_middle(close, bb, dev)
+bb_top = bollinger_upper(close, bb, dev)
+bb_bot = bollinger_lower(close, bb, dev)
+oversold = rsi_value < low_
+
+def on_candle():
+    short_ok = rsi_value > high_ and close > bb_mid
+    if position == 0:
+        if oversold and close < bb_mid:
+            buy(units=stake)
+        elif short_ok:
+            sell(units=stake)
+    elif position > 0 and close > bb_top:
+        close_position()
+    elif position < 0 and close < bb_bot:
+        close_position()

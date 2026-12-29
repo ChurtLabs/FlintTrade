@@ -162,73 +162,8 @@ const ULTIMATE: &str = "period1 = setting(7)\nperiod2 = setting(14)\nperiod3 = s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flinttrade_core::Decimal;
-    use flinttrade_core::codes::Exchange;
-    use flinttrade_core::instrument::InstrumentId;
-    use flinttrade_core::ist::IstDateTime;
-    use flinttrade_strategy::orders::{Ask, Candle, Quantity};
-    use flinttrade_strategy::plain::{PlainFiller, PlainRules};
-    use flinttrade_strategy::runner::replay;
-    use flinttrade_strategy::{Runner, code};
+    use crate::seen::{candles, values};
     use serde_json::Value;
-
-    fn candles() -> Vec<Candle> {
-        let vectors: Value =
-            serde_json::from_str(include_str!("../../../strategy/tests/vectors/pine.json"))
-                .unwrap();
-        let rows = vectors["candles"].as_array().unwrap();
-        rows.iter()
-            .map(|row| {
-                let millis = row[0].as_i64().unwrap() * 1000;
-                let number =
-                    |index: usize| Decimal::from_str_exact(&row[index].to_string()).unwrap();
-                Candle {
-                    open_time: IstDateTime::from_unix_millis(millis).unwrap(),
-                    close_time: IstDateTime::from_unix_millis(millis + 900_000).unwrap(),
-                    open: number(1),
-                    high: number(2),
-                    low: number(3),
-                    close: number(4),
-                    volume: number(5),
-                }
-            })
-            .collect()
-    }
-
-    /// The output at every candle, seen through the size of an order.
-    fn values(
-        indicator: &Indicator,
-        output: &str,
-        candles: &[Candle],
-    ) -> Result<Vec<Option<f64>>, String> {
-        let steps = indicator
-            .code
-            .lines()
-            .map(|line| line.replace("source", "close"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let text = format!(
-            "strategy(\"t\", candle=\"15m\", holding=\"overnight\")\n{steps}\nexits(open_entries=100000)\n\
-             test(ema_start=\"first_value\")\ndef on_candle():\n    cancel()\n    \
-             buy(units={output} * 1000 + 1000000000, limit=0.01)"
-        );
-        let file = code::read(&text).map_err(|e| format!("{e:?}"))?;
-        let instrument = InstrumentId::new(Exchange::Nse, "2885").unwrap();
-        let mut runner = Runner::new(&file, instrument).map_err(|e| format!("{e:?}"))?;
-        let mut filler = PlainFiller::new(PlainRules::of(&file, Decimal::ONE, None));
-        let mut found = Vec::new();
-        replay(&mut runner, &mut filler, candles, &mut |_, _, decision| {
-            found.push(decision.requests.iter().find_map(|r| match &r.ask {
-                Ask::Enter {
-                    quantity: Quantity::Units(units),
-                    ..
-                } => Some((units.to_string().parse::<f64>().unwrap() - 1e9) / 1000.0),
-                _ => None,
-            }));
-        })
-        .unwrap();
-        Ok(found)
-    }
 
     #[test]
     fn every_indicator_gives_openalgos_numbers() {
@@ -256,7 +191,12 @@ mod tests {
                     continue;
                 }
                 let mut off = 0;
-                let ours = match values(indicator, &output, &candles) {
+                let ours = match values(
+                    &indicator.code.replace("source", "close"),
+                    &output,
+                    "first_value",
+                    &candles,
+                ) {
                     Ok(ours) => ours,
                     Err(problem) => {
                         wrong.push(format!("{} {output} at 0: {problem}", indicator.name));

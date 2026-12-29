@@ -1,0 +1,68 @@
+LeftOut | import pandas as pd
+LeftOut | import pandas_ta as ta
+LeftOut | from backtesting import Backtest, Strategy
+Blank | 
+Blank | 
+Converted | def ema(series, length):
+Converted |     return ta.ema(pd.Series(series), length=length)
+Blank | 
+Blank | 
+Converted | class EmaTrail(Strategy):
+Converted |     fast, slow = 10, 40
+Converted |     mult = 2.5
+Blank | 
+Converted |     def init(self):
+Converted |         self.f = self.I(ema, self.data.Close, self.fast)
+Converted |         self.s = self.I(ema, self.data.Close, self.slow)
+Converted |         self.atr = self.I(lambda h, l, c: ta.atr(pd.Series(h), pd.Series(l), pd.Series(c), length=14),
+Converted |                           self.data.High, self.data.Low, self.data.Close)
+Blank | 
+Converted |     def next(self):
+Converted |         super().next()
+Converted |         if len(self.trades) > 0:
+Converted |             for trade in self.trades:
+Converted |                 if trade.is_long:
+Converted |                     trade.sl = max(trade.sl or -float('inf'), self.data.Close[-1] - self.mult * self.atr[-1])
+Converted |                 else:
+Converted |                     trade.sl = min(trade.sl or float('inf'), self.data.Close[-1] + self.mult * self.atr[-1])
+Converted |         elif self.f[-1] > self.s[-1] and self.f[-2] < self.s[-2]:
+Converted |             self.buy(size=2, sl=self.data.Close[-1] - self.mult * self.atr[-1])
+Converted |         elif self.f[-1] < self.s[-1] and self.f[-2] > self.s[-2]:
+Converted |             self.sell(size=2, sl=self.data.Close[-1] + self.mult * self.atr[-1])
+Blank | 
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | bt = Backtest(df, EmaTrail, cash=1000000)
+LeftOut | bt.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("EmaTrail", candle="15m", holding="overnight")
+
+fast = setting(10)
+slow = setting(40)
+mult = setting(2.5)
+
+f = ema(close, fast)
+s = ema(close, slow)
+atr_true_range = max(high, close[1]) - min(low, close[1])
+atr_ = rma(atr_true_range, 14)
+
+stop_price = remember(None)
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(s[1]):
+        if position != 0:
+            if position > 0:
+                stop_price = or_else(max(stop_price, close - mult * atr_), or_else(stop_price, close - mult * atr_))
+                protect(stop_price=stop_price)
+            else:
+                stop_price = or_else(min(stop_price, close + mult * atr_), or_else(stop_price, close + mult * atr_))
+                protect(stop_price=stop_price)
+        elif f > s and f[1] < s[1]:
+            buy(units=2, stop_price=close - mult * atr_)
+            stop_price = close - mult * atr_
+        elif f < s and f[1] > s[1]:
+            sell(units=2, stop_price=close + mult * atr_)
+            stop_price = close + mult * atr_

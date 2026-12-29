@@ -72,6 +72,12 @@ perpetual = "=2.7.1"
 pinewasm_parse = { path = "crates/pinewasm-parse" }
 pinewasm_span = { path = "crates/pinewasm-span" }
 pinewasm_syntax = { path = "crates/pinewasm-syntax" }
+# flinttrade-strategy-import only: Ruff's Python reader (MIT, all Rust), so a
+# Python strategy is read and never run. Held to one release: Ruff changes the
+# tree's types without a new version number that says so.
+ruff_python_ast = "=0.0.25"
+ruff_python_parser = "=0.0.25"
+ruff_text_size = "=0.0.25"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

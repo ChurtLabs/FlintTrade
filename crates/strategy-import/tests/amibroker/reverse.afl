@@ -1,0 +1,16 @@
+/* Always in the market,
+   long or short, at the close */
+SetOption("InitialEquity", 200000);
+SetTradeDelays(0,0,0,0);
+BuyPrice = SellPrice = ShortPrice = CoverPrice = Close;
+PositionSize = 25 * BuyPrice;
+up = C > MA(C, 20) AND RSI(14) > 50;
+dn = C < MA(C, 20) AND RSI(14) < 50;
+Buy = up;
+Sell = dn;
+Short = Sell;
+Cover = Buy;
+Buy = ExRem(Buy, Sell); Sell = ExRem(Sell, Buy);
+Short = ExRem(Short, Cover); Cover = ExRem(Cover, Short);
+Filter = Buy OR Short;
+AddColumn(C, "Close", 1.2);
