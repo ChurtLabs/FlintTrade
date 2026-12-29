@@ -11,13 +11,14 @@
 //! prices of the strikes do; the forward's mark moves with every tick, and
 //! is drawn on a canvas of its own ([`super::plot`]).
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::options::{self, Chart, Choices, Figure, Key, Stepper};
+use super::options::{self, Chart, Choice, Choices, Figure, Key, Stepper};
 use super::plot::Plot;
-use super::{Action, Tone, ink, numbers, post};
+use super::{Action, Tone, ink, post};
+use flinttrade_view::words::desk;
 
 /// The payoff widget.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -33,8 +34,12 @@ pub struct Payoff {
 /// The figures, the key and the plot of a payoff.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PayoffBody {
-    /// Max profit and loss, breakevens, the chance of profit, the premium.
+    /// Max profit and loss, the chance of profit, reward for risk and
+    /// breakevens.
     pub figures: Vec<Figure>,
+    /// What the legs cost or bring in.
+    #[serde(default)]
+    pub premium: Figure,
     /// The words over the net Greeks.
     pub greeks_heading: String,
     /// The net Greeks.
@@ -76,11 +81,9 @@ pub(super) fn draw(key: String, payoff: Memo<Payoff>) -> AnyElement {
         .child(dynamic(move || {
             options::row()
                 .flex_none()
-                .gap_x_4()
+                .gap_x_2()
                 .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(move || theme().border)
+                .py_2()
                 .children(
                     steppers
                         .get()
@@ -96,35 +99,27 @@ pub(super) fn draw(key: String, payoff: Memo<Payoff>) -> AnyElement {
         .into_element()
 }
 
-/// The figures, the Greeks, the key and the plot of `body`.
+/// The plot and its key of `body`, over its figures or its Greeks,
+/// whichever is chosen, beside the premium.
 fn body_view(test_id: &'static str, body: Memo<PayoffBody>) -> AnyElement {
-    let figures = computed(move || body.with(|b| b.figures.clone()));
-    let greeks = computed(move || body.with(|b| b.greeks.clone()));
+    let greeks = signal(false);
+    let shown = computed(move || {
+        body.with(|b| {
+            if greeks.get() {
+                b.greeks.clone()
+            } else {
+                b.figures.clone()
+            }
+        })
+    });
     let heading = computed(move || body.with(|b| b.greeks_heading.clone()));
+    let premium = computed(move || body.with(|b| b.premium.clone()));
     let key = computed(move || body.with(|b| b.key.clone()));
     let plot = computed(move || body.with(|b| Chart::Plot(Box::new(b.plot.clone()))));
     view()
         .flex_1()
         .min_h_0()
         .flex_col()
-        .child(options::figures(figures))
-        .child(
-            view()
-                .flex_none()
-                .flex_row()
-                .flex_wrap()
-                .items_end()
-                .gap_x_4()
-                .px_2()
-                .child(
-                    text(move || heading.get())
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
-                )
-                .child(options::figures(greeks)),
-        )
-        .child(dynamic(move || options::key_row(key.get())))
         .child(
             view()
                 .flex_1()
@@ -132,6 +127,30 @@ fn body_view(test_id: &'static str, body: Memo<PayoffBody>) -> AnyElement {
                 .px_2()
                 .child(options::chart(test_id, plot)),
         )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .justify_center()
+                .child(dynamic(move || options::key_row(key.get()))),
+        )
+        .child(
+            options::row()
+                .flex_none()
+                .px_3()
+                .pt_2()
+                .child(dynamic(move || {
+                    let on = greeks.get();
+                    let part = |label: String, chosen| Choice { label, chosen };
+                    options::segmented(
+                        vec![part(desk::STATS.to_owned(), !on), part(heading.get(), on)],
+                        move |i| greeks.set(i == 1),
+                    )
+                }))
+                .child(view().flex_1())
+                .child(dynamic(move || options::figure(premium.get()))),
+        )
+        .child(options::figure_grid(shown))
         .into_element()
 }
 
@@ -165,7 +184,7 @@ pub(super) fn draw_strategy(key: String, strategy: Memo<Strategy>) -> AnyElement
                 None
             };
             for r in rows {
-                strip = strip.child(options::choices(&k1, r));
+                strip = strip.child(options::row().child(options::choices(&k1, r)));
             }
             strip
                 .child(
@@ -182,35 +201,25 @@ pub(super) fn draw_strategy(key: String, strategy: Memo<Strategy>) -> AnyElement
             options::row()
                 .flex_none()
                 .px_2()
-                .py_1()
+                .py_2()
                 .child(
                     text(label)
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
                 )
-                .children(legs.into_iter().map(|(words, tone)| {
-                    text(words)
-                        .text_sm()
-                        .font_family(numbers)
-                        .text_color(move || ink(tone))
-                }))
-                .child(view().flex_1())
-                .child(
-                    button()
-                        .test_id("strategy-add")
-                        .disabled(!can_add)
-                        .rounded_md()
-                        .px_3()
-                        .py_1()
-                        .bg(move || theme().primary)
-                        .active(|s| s.opacity(0.8))
-                        .on_press(move || post(&key, Action::AddToBasket))
-                        .child(
-                            text(add)
-                                .text_sm()
-                                .text_color(move || theme().primary_foreground),
-                        ),
+                .children(
+                    legs.into_iter()
+                        .map(|(words, tone)| options::pill_words(words, move || ink(tone))),
                 )
+                .child(view().flex_1())
+                .child(options::main_pill(
+                    "strategy-add",
+                    add,
+                    can_add,
+                    move || {
+                        post(&key, Action::AddToBasket);
+                    },
+                ))
                 .into_element()
         }))
         .child(dynamic(move || {

@@ -91,6 +91,7 @@ fn positions() -> Board {
             ]],
         }),
         foot: None,
+        ..Board::default()
     }
 }
 
@@ -122,10 +123,12 @@ fn an_empty_board_says_where_figures_come_from() {
     let board = Board {
         heading: None,
         body: Body::Empty {
+            art: flinttrade_screens::tracking::Art::default(),
             heading: "No market data".into(),
             detail: "Connect a broker.".into(),
         },
         foot: Some("Orders go through the order gate.".into()),
+        ..Board::default()
     };
     let (mut app, host, _) = start(Screen::Board(board));
     for shown in [
@@ -144,6 +147,7 @@ fn an_empty_board_says_where_figures_come_from() {
                 text: "Not read yet".into(),
             },
             foot: None,
+            ..Board::default()
         }),
     );
     app.wait_for("text:Not read yet").expect("the note");
@@ -251,7 +255,7 @@ fn news_posts_its_topic_and_filter_and_shows_stories() {
     let (mut app, host, acts) = start(Screen::News(news(false)));
     app.wait_for("text:No news yet").expect("the empty state");
     app.press("text:Stocks").expect("a topic");
-    app.press("text:Linked instrument only")
+    app.press("label:Linked instrument only")
         .expect("the filter");
     assert_eq!(
         actions(&acts_after(&mut app, &acts, 2)),
@@ -342,6 +346,7 @@ fn pomodoro(settings: bool) -> Pomodoro {
         session: "Session 1 of 4".into(),
         reset_label: "Reset".into(),
         start_label: "Start".into(),
+        running: false,
         skip_label: "Skip".into(),
         done: "Focus sessions done: 0".into(),
         detail: "Plays the timer sound.".into(),
@@ -355,7 +360,7 @@ fn the_pomodoro_posts_its_buttons_and_shows_the_hosts_clock() {
         app.wait_for(&format!("text:{shown}"))
             .unwrap_or_else(|e| panic!("{shown}: {e}"));
     }
-    app.press("text:Start").expect("start");
+    app.press("id:timer-start").expect("start");
     app.press("text:Short break").expect("a period");
     app.press("label:Timer settings").expect("settings");
     assert_eq!(

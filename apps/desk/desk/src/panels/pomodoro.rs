@@ -218,6 +218,7 @@ pub fn screen(t: &Timer, now: u64, show_settings: bool) -> Pomodoro {
         clock: clock(t.left_seconds(now)),
         session: format!("{} {} {} {}", desk::SESSION, t.round, desk::OF, s.rounds),
         reset_label: desk::TIMER_RESET.to_owned(),
+        running: t.running(),
         start_label: if t.running() {
             desk::TIMER_PAUSE
         } else {

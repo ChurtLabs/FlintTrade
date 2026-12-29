@@ -2,8 +2,8 @@
 
 FlintTrade's native desk, written in Rust. Every widget and every window's
 page is a screen drawn by NSH (pinned at 0.11.1). The windows themselves, the
-top bar, the menus and the lock screen, and by default the dock, are GPUI Kit
-1.0 on GPUI Fast (Longbridge's GPUI, which NSH screens need); see
+top bar, the menus and the lock screen are GPUI Kit on GPUI Fast
+(Longbridge's GPUI, which NSH screens need), and the dock is NSH's; see
 [The NSH shell](#the-nsh-shell). The desk is in development and unreleased:
 it runs from source only (see [Run it](#run-it)), beside today's React
 terminal and Electron app, which it will replace later.
@@ -15,23 +15,26 @@ simulated at live prices (see [Practice](#practice)), and Live stays locked.
 One window holds, inside a dock layout:
 
 - **Top bar:** the Mode chip ("No mode" until Practice is chosen; its menu
-  offers Practice and shows Live locked, see [Practice](#practice)), Live
-  locked, whether the NSE F&O market is open now, the feed status ("Prices
-  live", "Prices stale", "Last prices" after the close, or "No prices"; see
-  [Live prices](#live-prices)) and an IST clock.
-  **Notices** (the bell) shows how many notices are unread and opens the
-  notice history; see [Notices](#notices). The **View** menu has a quick
-  theme list, Settings, Journal, Automation, Evaluation, Unsloth Studio, Lock
-  and Quit. The round initial at the right end is
-  the **profile menu**; see [Profile menu](#profile-menu).
-- **Layout bar:** a tab for each saved layout (up to five), **+** for a new
-  one, the **Layouts** menu and the **Widgets** menu. See
-  [Layouts and widgets](#layouts-and-widgets).
+  offers Practice and shows Live locked, see [Practice](#practice)), an IST
+  clock with the feed status ("Prices live", "Prices stale", "Last prices"
+  after the close, or "No prices"; see [Live prices](#live-prices)), and a
+  tab for each saved layout (up to five) with **+** for a new one; the tab of
+  the layout shown has its menu. At the right end are **Notices** (the bell,
+  with how many are unread; see [Notices](#notices)), the basket, the
+  Practice account's **Total P&L**, the kill switch, the **Tools** menu
+  (Journal, Automation, Evaluation, Unsloth Studio, the price ticker on or
+  off, Settings, Lock and Quit), the **Widgets** menu (see
+  [Layouts and widgets](#layouts-and-widgets)), the
+  [profile menu](#profile-menu) and full screen.
+- **Ticker:** a line under the top bar with the first watchlist's last prices
+  and changes. It shows once one of them has a price.
 - **Chart:** candles and volume drawn on NSH canvases, a crosshair with
   its price and candle time, pan (drag or sideways scroll), zoom (scroll),
   and trend-line and horizontal-line drawings (a right click drops a trend
   line half drawn). **Latest** jumps back to the newest candle. It shows the
-  future, or the at-the-money call or put, once there are prices.
+  future, or the at-the-money call or put, once there are prices. The strip
+  over it has the candles' length, the style (candles, hollow candles, line
+  or area) and the indicators; the tools stand down its side.
   **Model signals** marks the adopted signal model's call on each closed
   candle of the future: a rising mark under a long, a falling one over a
   short, a quiet dot under a flat. See [Model signals](#model-signals).
@@ -61,13 +64,10 @@ One window holds, inside a dock layout:
   previous close, and an empty news frame (there is no news source yet).
   See [Tracking widgets](#tracking-widgets).
 
-In Practice with an Upstox account connected, the chart, the Scalper, the
-order ticket, the watchlists, the heatmap, the option chain, open interest and
-the depth widget show live prices that the engine streams from Upstox's feed;
-see [Live prices](#live-prices). Every other widget that needs prices (the
-basket, the payoff, the strategy builder, the P&L dashboard and the straddle)
-does not read them yet and shows a plain empty state: "No market data. Connect
-a broker." Nothing on the desk makes up a price.
+In Practice with an Upstox account connected, every widget that needs prices
+shows the live ones the engine streams from Upstox's feed; see
+[Live prices](#live-prices). Without them each shows a plain empty state: "No
+market data. Connect a broker." Nothing on the desk makes up a price.
 
 When the workspace has a PIN, the desk opens behind a **lock screen** and
 shows no panel until FlintTrade's own PIN is entered. See [PIN lock](#pin-lock).
@@ -77,22 +77,22 @@ link colour, the chart's zoom and its drawings, the Scalper's lots, the
 theme, the text size, the typefaces and the default link colour are saved and
 restored on the next start.
 
-The desk ships its own typefaces: Barlow for interface text and Geist Mono
-for numbers. See [Typefaces](#typefaces).
+The desk ships its own typefaces: Barlow, for interface text and for numbers,
+and Geist Mono. See [Typefaces](#typefaces).
 
-A separate **Settings** window (profile menu, View menu, Ctrl+, or Cmd+, on
+A separate **Settings** window (profile menu, Tools menu, Ctrl+, or Cmd+, on
 a Mac) has 14 sections in four groups. See [Settings](#settings). Closing the
 main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
-A **Journal** window (View menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
+A **Journal** window (Tools menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
 shows the engine's trade journal once the desk is signed in to the engine,
 and says so plainly when it is not. See [Journal](#journal). An **Automation**
-window (View menu, profile menu, the Automation widget, Ctrl+Shift+A or
+window (Tools menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
-An **Unsloth Studio** window (View menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
+An **Unsloth Studio** window (Tools menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
 connects to the Unsloth Studio you run yourself, by its address and an API
-key made in Unsloth Studio. See [Unsloth Studio](#unsloth-studio). An **Evaluation** window (View menu, profile menu,
+key made in Unsloth Studio. See [Unsloth Studio](#unsloth-studio). An **Evaluation** window (Tools menu, profile menu,
 Ctrl+Shift+E or Cmd+Shift+E) reads the decision model's state and the Live
 qualification record, lists the engine's model runs and adoptions, shows a
 model run's backtest and forward test side by side and an adoption with its
@@ -182,7 +182,7 @@ PIN in FlintTrade itself.
 - **On start**, if the workspace's account has a PIN, the desk shows only the
   lock screen: six masked boxes that take digits only, **Unlock** (or Enter)
   and one line of status. Backspace removes a digit, Escape clears them.
-- **Lock again** with **Lock** in the top bar, **Lock** in the View menu, or
+- **Lock again** with **Lock** in the Tools menu, or
   Ctrl+Shift+L (Cmd+Shift+L on a Mac), or **Lock** in the tray menu. The
   desk also locks itself after a time without a key press, click, scroll or
   pointer move: 15 minutes unless changed in Settings, from 1 to 120.
@@ -228,7 +228,7 @@ starts.
 
 ## Settings
 
-One window, opened from the profile menu, the View menu, the tray menu or
+One window, opened from the profile menu, the Tools menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
 saved; there is no Save button, except for the display name. Rows of tabs
 across the top hold the 14 sections in four groups, each row led by its
@@ -259,7 +259,7 @@ changes how or whether an order is sent.
 
 - **Appearance:** theme, text size, typefaces and the default link colour.
   **Interface text** is Barlow or the system font; **Numbers and tables** is
-  Geist Mono or the system monospace font. The default link colour is the
+  Barlow, Geist Mono or the system monospace font. The default link colour is the
   one a new widget takes; each widget's own colour is set from its tab menu
   (see [Link colours](#link-colours)).
 - **Shortcuts:** every shortcut, read only, and the **Scalper hotkeys**
@@ -424,7 +424,7 @@ without one and Settings says so.
 
 ## Journal
 
-A window of its own, like Settings, opened from the View menu, the profile
+A window of its own, like Settings, opened from the Tools menu, the profile
 menu or Ctrl+Shift+J (Cmd+Shift+J on a Mac); Escape closes it. It replaces
 the React terminal's Trade Journal tool, which is frozen and takes fixes only.
 [Desk Journal](../../docs/desk-journal.md) lists every React feature as kept,
@@ -471,7 +471,7 @@ Journal reads them as UTC and shows them in IST.
 
 ## Automation
 
-A window of its own, like the Journal, opened from the View menu, the profile
+A window of its own, like the Journal, opened from the Tools menu, the profile
 menu, the Automation widget's **Open Automation** or Ctrl+Shift+A
 (Cmd+Shift+A on a Mac); Escape closes it. It replaces the React terminal's
 Automate page and its Strategy Monitor widget, which are frozen with the
@@ -515,7 +515,7 @@ that uses AI are cut.
 
 ## Unsloth Studio
 
-A window of its own, opened from the View menu, the profile menu or
+A window of its own, opened from the Tools menu, the profile menu or
 Ctrl+Shift+U (Cmd+Shift+U on a Mac); Escape closes it. It has seven tabs:
 **Connection**, **Assistant**, **Models**, **Train**, **Decision model**,
 **Documents** and **Media**.
@@ -939,12 +939,12 @@ The desk embeds seven font files in its binary (about 1 MB) and registers
 them with GPUI before the first window opens, so it looks the same on every
 computer whether or not the fonts are installed:
 
-- **Barlow** (Regular, Medium, SemiBold, Bold) for interface text: labels,
-  headings, menus and buttons.
-- **Geist Mono** (Regular, Medium, Bold) for numbers: the option chain's
-  cells, the Scalper's price, lots, position, P&L and fills, the chart's
-  axes and price tags, and the clock. Every digit has the same width, so
-  columns of prices line up.
+- **Barlow** (Regular, Medium, SemiBold, Bold) for interface text and, by
+  default, for numbers: the option chain's cells, the Scalper's figures, the
+  chart's axes and price tags, and the clock. Its digits are drawn at one
+  width, so columns of prices line up.
+- **Geist Mono** (Regular, Medium, Bold) for numbers when Settings >
+  Appearance says so.
 
 Settings > Appearance can switch either one to the system's own font. The
 choice is the theme's font family and monospace family; the panels read the
@@ -977,7 +977,7 @@ notification area on Windows) with **Show desk**, **Lock**, **Settings** and
   and the lock keep running, and **Show desk** opens the
   window again with the saved layout. With **Ask to quit** in Settings >
   Window, closing asks the quit question instead.
-- **Quit** (tray menu, View menu or Ctrl+Q / Cmd+Q) always asks "Quit the
+- **Quit** (tray menu, Tools menu or Ctrl+Q / Cmd+Q) always asks "Quit the
   desk?" first, and says the layout and settings are kept. The desk holds
   no position of its own; Practice positions stay in the engine.
 - **No tray:** with `--no-tray`, or when nothing on the system can show a tray
@@ -995,9 +995,8 @@ thread inside GPUI's own event loop.
 ## Layouts and widgets
 
 A layout is a dock tree of rows and columns of tab sets, each with its share
-of the space. The desk keeps up to five layouts, shown as tabs in the layout
-bar; the first start opens **Scalper Zone**. **+** (or **Layouts > Add
-layout**) adds an empty layout, which shows the layout picker: five
+of the space. The desk keeps up to five layouts, shown as tabs in the top
+bar; the first start opens **Scalper Zone**. **+** adds an empty layout, which shows the layout picker: five
 templates, each with the widgets it opens.
 
 - **Scalper Zone:** the Scalper, with positions, orders, the option chain
@@ -1011,8 +1010,8 @@ templates, each with the widgets it opens.
   with positions and orders as tabs.
 - **Market Watch:** a larger chart beside the straddle and open interest.
 
-**Layouts > Use a ready-made layout** replaces the layout shown with a
-template; **Remove layout** removes it (removing the
+The menu on the shown layout's tab has **Use a ready-made layout**, which
+replaces it with a template, and **Remove layout**, which removes it (removing the
 only one leaves an empty layout and the picker). Switching layouts plays the tab sound.
 
 The **Widgets** menu adds a widget to the layout shown, in five groups:
@@ -1047,11 +1046,10 @@ only, so it looks the same on every colour.
 
 ## Options widgets
 
-These widgets need prices from a connected broker. Depth and open interest
-read the live prices in Practice (see [Open interest](#open-interest) for
-what changes there); the straddle does not yet, so it shows "No market
-data. Connect a broker." What follows is what they show
-once prices arrive; the tests check every figure on the test market. Every figure is worked out by `flinttrade-core`; the
+These widgets need prices from a connected broker, and read the live prices
+in Practice (see [Open interest](#open-interest) for what changes there); with
+none they show "No market data. Connect a broker." What follows is what they
+show once prices arrive; the tests check every figure on the test market. Every figure is worked out by `flinttrade-core`; the
 widgets only draw. Every word is from `flinttrade-view`'s word list and
 every number through its en-IN formatter. Each keeps its view and settings
 in the saved layout.
@@ -1075,7 +1073,9 @@ in the saved layout.
   time**, **Basis** (the future and the synthetic future less spot, with
   parity less future) and **IV smile** now. Spot is the future less its
   carry at the market rate to expiry (the core's `forward::from_carry`, read
-  backwards). **Short** or **Long** and **Lots** set the day P&L of that
+  backwards). On live prices the lines start when the desk first saw the
+  strikes, not at the open, and the widget says from when. **Short** or
+  **Long** and **Lots** set the day P&L of that
   holding. Nothing is placed.
 - **Depth.** Five levels a side (orders, quantity and price), each quantity
   drawn as a bar, the total bid and ask quantity with each side's share,
@@ -1085,16 +1085,18 @@ in the saved layout.
 
 ## Option chain and tools
 
-These need prices too, and show the same empty state with no prices. The
-option chain reads the live prices in Practice (see
-[Option chain and depth](#option-chain-and-depth)); the basket, the payoff
-and the strategy builder do not yet. On the test market the chain, the
+These need prices too, read the live ones in Practice (see
+[Option chain and depth](#option-chain-and-depth)) and show the same empty
+state with none. On the test market the chain, the
 basket, the payoff and the strategy builder share one rate (standing in for
 the 91-day Treasury bill); the live chain reads parity with none. All share
 one rule for units: the chain shows the Greeks per unit, and the payoff and
 the strategy builder per position (lots × lot size), each labelled.
 
-- **Option chain.** Views: **Table** (calls on the left, mirrored, puts on
+- **Option chain.** Views: **Prices** (the call, the strike and the put, with
+  a bar of open interest behind each price, the underlying's own price in its
+  place among the strikes, and **B** and **S** on a price to add a leg to the
+  basket), **Table** (calls on the left, mirrored, puts on
   the right: LTP, change %, best bid and ask, IV, the four Greeks when
   **Greeks** is on, time value, intrinsic value, volume, OI and its change),
   **IV smile** and **Greeks heatmap**. On the test market, four expiries,
@@ -1103,7 +1105,7 @@ the strategy builder per position (lots × lot size), each labelled.
   with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
   never a made-up figure. Clicking a NIFTY price adds a
   leg to the basket. The whole widget (its controls, its figures and its
-  three views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
+  views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
   drawn as the other widgets' are (see [The NSH shell](#the-nsh-shell)):
   the desk sends it the worded chain on every tick, and a press on a price
   or a control comes back to the desk, which adds the leg or changes the
@@ -1112,21 +1114,21 @@ the strategy builder per position (lots × lot size), each labelled.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
   changed in place, with a multiplier for every leg and the net premium.
   **Place basket** sends the legs in order through the order gate and stops
-  at the first refusal. The basket is built on the test market's expiries
-  and shows its empty state in the shipped desk, so it sends nothing yet. A
+  at the first refusal. On live prices the basket works its figures out but
+  **Place basket** is off, and it says so: sending a basket at live prices is
+  not built yet. A
   basket with a later-expiry option or a
   leg over 5 lots is refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
-  before it, the breakevens, the bounded maximum profit and loss, the
+  before it, the breakevens, the bounded maximum profit and loss, their ratio, the
   probability of profit and the net Greeks, from the core's
   `options::horizon`.
 - **Strategy builder.** Ten strategies in four outlooks, built around the
   money on the chosen expiry, with their payoff and Greeks before **Add to
   basket**.
-- **P&L dashboard.** The day's P&L through the session needs prices from a
-  connected broker, so it shows the empty state. In Practice, the Safety
-  widget shows the Practice account's P&L.
+- **P&L dashboard.** In Practice, the Practice account's P&L of the day by
+  position. With no mode it says so.
 
 ## Tracking widgets
 
@@ -1399,7 +1401,7 @@ Cargo.toml          the desk's own workspace and lock, outside the root workspac
 rust-toolchain.toml Rust 1.101.0, as at the root
 core/               flinttrade-desk-core: the desk's logic with no UI toolkit (engine link, live prices, order gate, PIN lock, the widgets' view models, the test-only market, sounds, tray, settings files); see core/README.md
 ui/                 flinttrade-ui: reusable GPUI Kit pieces (the chart colours, line and bar plots no window draws any more, chip, Buy and Sell buttons), no app state
-screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell with --nsh-shell), drawn by NSH 0.11.1
+screens/            flinttrade-screens: NSH screens the desk shows (the option chain, the tracking, utility and options widgets, the chart, the Scalper, the Assistant, the order ticket, the windows' pages, and the main window's shell), drawn by NSH 0.11.1
 desk/               flinttrade-desk: the app (window, top bar, dock, layouts, widgets, hotkeys, notices) and the GPUI glue over the core
 everywhere/         flinttrade-everywhere: the shell and screens as one app for every NSH platform, in its own workspace and lock, with no engine; see everywhere/README.md
 ```
@@ -1448,28 +1450,27 @@ How to check, install, update in place and roll back:
 --log <file>        log file (default: in your log folder)
 --no-tray           no tray icon; closing the window asks to quit
 --gpu-info          print the graphics adapter the desk would use, then exit
---nsh-shell         draw the main window's frame, layout bar and dock with NSH
-                    (a trial; see "The NSH shell")
+--kit-shell         draw the main window's frame and dock with GPUI Kit in
+                    place of NSH (see "The NSH shell")
 --help              show the options
 ```
 
 Under `--bench` the whole main window is also drawn every frame, and the
 report adds `window frames` and `window interval`: how often the window
-(frame, bars, dock and widgets) drew. Run it with and without `--nsh-shell`
+(frame, bars, dock and widgets) drew. Run it with and without `--kit-shell`
 to compare the two shells.
 
 ### The NSH shell
 
 The desk is moving from GPUI Kit to NSH. Every widget and every window's page
-is NSH already, with or without this option. GPUI Kit still draws the windows
-themselves, the top bar and its menus, the Layouts and Widgets menus, the tab
-titles and their **···** menus, the layout picker, toasts, the notice history,
-the quit question and the lock screen, and, by default, the main window's
-frame, layout bar and dock.
+is NSH, and so are the main window's frame, its ticker and its dock, drawn by
+one NSH view (`flinttrade-screens`' `shell`) inside the window. GPUI Kit still
+draws the windows themselves, the top bar with its layout tabs and menus, the
+widgets' titles and their **···** menus, the layout picker, toasts, the notice
+history, the quit question and the lock screen.
 
-`--nsh-shell` is a trial of the next part: the main window's frame, its layout
-bar and its dock are NSH's too, drawn by one NSH view (`flinttrade-screens`'
-`shell`) inside the window. What is NSH, and what the option changes:
+`--kit-shell` puts GPUI Kit's own frame and dock back, in case NSH's does not
+draw well on a computer. What is NSH, and what the option changes:
 
 - **The tracking and utility widgets are NSH screens**: positions, orders, the
   P&L dashboard, safety, news, the calculator, the pomodoro, the watchlists
@@ -1477,7 +1478,7 @@ bar and its dock are NSH's too, drawn by one NSH view (`flinttrade-screens`'
   in its place in the dock; the widget's panel keeps its state, its saved
   state, its title and its menu, sends the screen what to show each time it
   changes, and takes the screen's presses back (`desk/src/screen_host.rs`).
-  Without `--nsh-shell` the same screens draw inside the GPUI Kit widgets,
+  With `--kit-shell` the same screens draw inside the GPUI Kit widgets,
   each on an NSH surface of its own, so both shells show the same screens and
   there is one copy of each. A price tick changes only figures: the
   watchlist's rows stay in the same NSH `DataTable`, which keeps its scroll
@@ -1493,7 +1494,7 @@ bar and its dock are NSH's too, drawn by one NSH view (`flinttrade-screens`'
   (by their id) are kept as their figures change. Place basket still hands
   each leg to the desk's order gate, which decides.
 - **The option chain is an NSH screen too**, its controls, figures and
-  three views on one screen: the table's rows are kept by their place and
+  views on one screen: the table's rows are kept by their place and
   each cell follows its own figure, so a tick changes words in place; the
   IV smile is the options widgets' plot, the synthetic future's mark on
   the live canvas; the Greeks heatmap's rows and cells are kept the same
@@ -1564,12 +1565,12 @@ bar and its dock are NSH's too, drawn by one NSH view (`flinttrade-screens`'
   by the shell in the same words and colours. **The lock screen**, the
   notice history and the quit question stay GPUI Kit's, over the shell;
   while the desk is locked the shell is not drawn at all.
-- **Not yet in the trial:** zooming a group from its menu, a middle click
+- **Not in NSH's shell yet:** zooming a group from its menu, a middle click
   to close a tab, and a title bar over a group with one widget (every group
   shows its tabs).
 
-Without the option GPUI Kit draws the frame, the layout bar and the dock, and
-the widgets and the windows' pages are the same NSH screens.
+With `--kit-shell` GPUI Kit draws the frame and the dock, and the widgets and
+the windows' pages are the same NSH screens.
 
 ### Where the settings live
 

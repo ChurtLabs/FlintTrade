@@ -203,6 +203,14 @@ mod tests {
             // Every digit is as wide as every other, so columns line up.
             assert!("0123456789".chars().all(|c| width(c) == width('0')));
         }
+        // Barlow, the default, has them all too; its digits are asked for
+        // at one width where they are drawn.
+        for f in EMBEDDED.iter().filter(|f| f.family == type_faces::BARLOW) {
+            let charmap = FontRef::new(f.bytes).expect(f.file).charmap();
+            for c in "0123456789.,-+%₹ LCr".chars() {
+                assert!(charmap.map(c).is_some(), "{}: {c:?}", f.file);
+            }
+        }
     }
 
     #[::core::prelude::v1::test]

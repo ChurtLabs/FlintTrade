@@ -1,11 +1,11 @@
-//! The main window's contents: the top bar and the layout bar over the
+//! The main window's contents: the top bar over the price ticker and the
 //! dock, or the lock screen while the desk is locked, with the notice
 //! history drawer over the dock when it is open, and the quit question over
 //! everything.
 //!
-//! The layout bar holds a tab for each saved layout (up to five), the
-//! Layouts menu (add, remove, use a ready-made layout) and the Widgets
-//! panel. A layout with nothing in it shows the layout picker instead of
+//! The top bar holds a tab for each saved layout (up to five), with a menu
+//! on the one on show (use a ready-made layout, remove it), and the Widgets
+//! menu. A layout with nothing in it shows the layout picker instead of
 //! the dock.
 //!
 //! The market, the account, the look and the lock belong to the running
@@ -20,7 +20,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flinttrade_screens::{look::size, shell::ShellState, theme::theme_json};
+use flinttrade_desk_core::watch_view;
+use flinttrade_screens::{
+    icons::Glyph,
+    look::size,
+    shell::{ShellState, Ticker, TickerItem},
+    theme::theme_json,
+    tracking::Tone,
+};
 use flinttrade_ui::colour;
 use flinttrade_view::{
     theme::{LinkColour, Palette},
@@ -30,7 +37,7 @@ use gpui_kit::component::dock::{
     BasePanelView, DockArea, DockAreaState, DockEvent, DockPlacement, DockSkin, panel_handle,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -51,15 +58,15 @@ use crate::{
     panels::{WidgetHandles, built_widget, chart::ChartPanel, scalper::ScalperPanel},
     settings::LAYOUT_VERSION,
     sound::Cue,
-    top_bar::TopBarView,
+    top_bar::{TopBarView, bar_pill, glyph, quiet_button},
     widgets::{WidgetGroup, WidgetKind},
 };
 
-/// What draws the window's frame, layout bar and dock.
+/// What draws the window's frame and dock.
 enum Shell {
-    /// GPUI Kit's dock, with the layout bar and the frame drawn here.
+    /// GPUI Kit's dock, with the frame drawn here (`--kit-shell`).
     Kit(Entity<DockArea>),
-    /// NSH's ([`crate::nsh_shell`]), with `--nsh-shell`.
+    /// NSH's ([`crate::nsh_shell`]), the desk's own.
     Nsh(Box<NshShell>),
 }
 
@@ -124,12 +131,13 @@ impl Workspace {
         desk.update(cx, |d, cx| d.set_gpu(gpu, cx));
         stats.update(cx, |s, _| s.refresh = refresh);
 
-        let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), cx));
+        let this = cx.entity();
+        let top_bar = cx.new(|cx| TopBarView::new(desk.clone(), &this, cx));
         let mut tasks = Vec::new();
         let mut shell = if options.nsh_shell {
             let (shell, posts) = NshShell::new(top_bar.clone(), window, cx);
             tasks.push(posts);
-            logbook::note("shell: NSH (--nsh-shell)");
+            logbook::note("shell: NSH");
             Shell::Nsh(Box::new(shell))
         } else {
             let (dock, skin) = DockSkin::dock_area("desk", Some(LAYOUT_VERSION), window, cx);
@@ -216,6 +224,23 @@ impl Workspace {
         let on_panel = cx.observe(&save, move |this, _, cx| this.schedule_save(cx));
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
         let on_mode = crate::practice_frame::follow(cx);
+        // The ticker's prices, once a second, whatever else changes.
+        if matches!(shell, Shell::Nsh(_)) {
+            tasks.push(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let sent = this.update(cx, |this: &mut Self, cx| {
+                        let ticker = this.ticker(cx);
+                        if let Shell::Nsh(shell) = &mut this.shell {
+                            shell.show_ticker(ticker, cx);
+                        }
+                    });
+                    if sent.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
 
         // Closing the window hides it to the tray or asks to quit.
         window.on_window_should_close(cx, {
@@ -326,8 +351,6 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Post::Switch(index) => self.switch(index, window, cx),
-            Post::AddLayout => self.add_layout(window, cx),
             Post::Removed(key) => {
                 if let Shell::Nsh(shell) = &mut self.shell {
                     shell.removed(&key, cx);
@@ -361,22 +384,52 @@ impl Workspace {
                 .map(|l| l.name.clone())
                 .collect(),
             active: self.layouts.active,
-            can_add: self.layouts.can_add(),
-            add_label: if self.layouts.can_add() {
-                desk::ADD_LAYOUT
-            } else {
-                desk::LAYOUT_LIMIT
-            }
-            .to_owned(),
             close_label: desk::CLOSE.to_owned(),
+            expand_label: desk::FILL_WINDOW.to_owned(),
             empty: self.dock_is_empty(cx),
             font: cx.theme().font_family.to_string(),
             grounds: flinttrade_screens::look::grounds(&appearance.palette()),
             // This desk draws the bars, menus and picker itself.
             ..ShellState::default()
         };
+        let ticker = self.ticker(cx);
         if let Shell::Nsh(shell) = &mut self.shell {
             shell.show(state, theme, appearance.text_scale(), cx);
+            shell.show_ticker(ticker, cx);
+        }
+    }
+
+    /// The first watchlist's prices, for the ticker under the top bar. Empty
+    /// while the ticker is off or nothing on the list has a price.
+    fn ticker(&self, cx: &App) -> Ticker {
+        let d = self.desk.read(cx);
+        let watch = d.watch.read(cx);
+        let Some(list) = watch.lists.list_or_first(None).filter(|_| d.prefs.ticker) else {
+            return Ticker::default();
+        };
+        let market = d.market.read(cx);
+        Ticker {
+            label: desk::TICKER.to_owned(),
+            items: list
+                .items
+                .iter()
+                .map(|&i| watch_view::row(i, market.company(i), market.quote(i)))
+                .filter(|row| row.priced)
+                .map(|row| TickerItem {
+                    name: if row.instrument.as_share().is_some() {
+                        row.symbol
+                    } else {
+                        row.name
+                    },
+                    price: row.last,
+                    change: format!("{} ({})", row.change, row.change_pct),
+                    tone: match row.up {
+                        Some(true) => Tone::Up,
+                        Some(false) => Tone::Down,
+                        None => Tone::Muted,
+                    },
+                })
+                .collect(),
         }
     }
 
@@ -485,7 +538,12 @@ impl Workspace {
 
     /// Shows the widget a notice is about: closes the history when the
     /// shown layout has one, else adds one.
-    fn show_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(crate) fn show_widget(
+        &mut self,
+        kind: WidgetKind,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let dock = self.dump(cx);
         let present = layouts::panel_names(&dock)
             .iter()
@@ -518,8 +576,8 @@ impl Workspace {
         );
         Some(match kind {
             WidgetKind::Chart => {
-                let sg = d.signals.clone();
-                panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, None, link, cx)))
+                let (sg, bk) = (d.signals.clone(), d.basket.clone());
+                panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, bk, None, link, cx)))
             }
             WidgetKind::Scalper => {
                 panel_handle(cx.new(|cx| ScalperPanel::new(m, a, sv, st, None, link, cx)))
@@ -543,11 +601,14 @@ impl Workspace {
         })
     }
 
-    /// The bar over the dock: a tab per layout, the Layouts menu and the
-    /// Widgets panel.
-    fn layout_bar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let palette = self.appearance.read(cx).palette();
+    /// The layouts, for the top bar: a tab each, with a small menu on the
+    /// one on show, and the **+** that adds one.
+    pub(crate) fn layout_tabs(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let appearance = *self.appearance.read(cx);
+        let palette = appearance.palette();
+        let scale = appearance.text_scale();
         let active = self.layouts.active;
+        let menu = cx.entity().downgrade();
         let tabs = self
             .layouts
             .layouts
@@ -555,50 +616,77 @@ impl Workspace {
             .enumerate()
             .map(|(i, layout)| {
                 let chosen = i == active;
-                div()
+                h_flex()
                     .id(("layout", i))
+                    .role(Role::Tab)
+                    .aria_selected(chosen)
                     .flex_none()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(4.))
+                    .relative()
+                    .h(px(size::BAR_PILL * scale))
+                    .pl_3()
+                    .gap_1()
+                    .items_center()
+                    .rounded(px(8.))
                     .cursor_pointer()
                     .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colour::hsla(if chosen {
-                        palette.ink
-                    } else {
-                        palette.ink_2
-                    }))
-                    .bg(colour::hsla(if chosen {
-                        palette.tab_active
-                    } else {
-                        palette.tab_idle
-                    }))
-                    .when(!chosen, |tab| {
-                        tab.hover(move |s| s.bg(colour::hsla(palette.tab_hover)))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .map(|tab| {
+                        if chosen {
+                            tab.pr_1()
+                                .text_color(colour::hsla(palette.ink))
+                                .bg(colour::hsla(palette.tab_active))
+                                .shadow(vec![BoxShadow {
+                                    color: colour::hsla(palette.up).opacity(0.18),
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(8.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }])
+                        } else {
+                            tab.pr_3()
+                                .text_color(colour::hsla(palette.ink_2))
+                                .bg(colour::hsla(palette.tab_idle))
+                                .hover(move |s| s.bg(colour::hsla(palette.tab_hover)))
+                        }
                     })
                     .child(layout.name.clone())
+                    .when(chosen, |tab| {
+                        tab.child(self.layout_menu(menu.clone())).child(
+                            // The light under the tab on show, gone at its
+                            // two ends.
+                            h_flex()
+                                .absolute()
+                                .bottom_0()
+                                .left_2()
+                                .right_2()
+                                .h(px(1.))
+                                .child(fade(palette.up, 90., true))
+                                .child(fade(palette.up, 90., false)),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.switch(i, window, cx);
                     }))
             })
             .collect::<Vec<_>>();
         let can_add = self.layouts.can_add();
-        let (layouts_menu, widgets_menu) = self.menus(cx);
-        let menus = self.layout_menus_of(layouts_menu, widgets_menu);
         h_flex()
-            .id("layout-bar")
-            .flex_none()
-            .px_2()
-            .py_1()
+            .id("layout-tabs")
+            .min_w_0()
+            .overflow_x_scroll()
             .gap_1()
+            .py_1()
+            .px_2()
             .items_center()
             .children(tabs)
             .child(
                 Button::new("add-layout")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Plus)
+                    .flex_none()
+                    .custom(quiet_button(&palette, cx))
+                    .rounded(px(8.))
+                    .h(px(size::BAR_PILL * scale))
+                    .w(px(40. * scale))
+                    .icon(glyph(Glyph::Plus))
                     .tooltip(if can_add {
                         desk::ADD_LAYOUT
                     } else {
@@ -609,57 +697,49 @@ impl Workspace {
                         this.add_layout(window, cx);
                     })),
             )
-            .child(div().flex_1())
-            .child(menus)
+            .into_any_element()
     }
 
-    /// The Layouts menu (add, remove, use a ready-made layout) and the
-    /// Widgets menu.
-    fn menus(&self, cx: &mut Context<'_, Self>) -> (AnyElement, AnyElement) {
-        let can_add = self.layouts.can_add();
-        let this = cx.entity().downgrade();
-        let layouts_menu = Button::new("layouts-menu")
-            .small()
+    /// The menu on the layout on show: fill it with a ready-made layout, or
+    /// remove it.
+    fn layout_menu(&self, this: WeakEntity<Self>) -> impl IntoElement {
+        Button::new("layouts-menu")
             .ghost()
-            .icon(IconName::ChevronDown)
-            .label(desk::LAYOUTS)
-            .dropdown_menu({
+            .xsmall()
+            .icon(glyph(Glyph::Down))
+            .accessibility_label(desk::THIS_LAYOUT)
+            .tooltip(desk::THIS_LAYOUT)
+            .dropdown_menu(move |menu, _, _| {
+                let menu =
+                    Template::ALL
+                        .iter()
+                        .fold(menu.label(desk::USE_TEMPLATE), |menu, &template| {
+                            let this = this.clone();
+                            menu.item(PopupMenuItem::new(template.name()).on_click(
+                                move |_, window, cx| {
+                                    let _ = this
+                                        .update(cx, |w, cx| w.use_template(template, window, cx));
+                                },
+                            ))
+                        });
                 let this = this.clone();
-                move |menu, _, _| {
-                    let act = |f: fn(&mut Workspace, &mut Window, &mut Context<'_, Workspace>)| {
-                        let this = this.clone();
-                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |w, cx| f(w, window, cx));
-                        }
-                    };
-                    let menu = menu
-                        .item(
-                            PopupMenuItem::new(desk::ADD_LAYOUT)
-                                .disabled(!can_add)
-                                .on_click(act(Workspace::add_layout)),
-                        )
-                        .item(
-                            PopupMenuItem::new(desk::REMOVE_LAYOUT)
-                                .on_click(act(Workspace::remove_layout)),
-                        )
-                        .separator()
-                        .label(desk::USE_TEMPLATE);
-                    Template::ALL.iter().fold(menu, |menu, &template| {
-                        let this = this.clone();
-                        menu.item(PopupMenuItem::new(template.name()).on_click(
-                            move |_, window, cx| {
-                                let _ =
-                                    this.update(cx, |w, cx| w.use_template(template, window, cx));
-                            },
-                        ))
-                    })
-                }
-            });
-        let widgets_menu = Button::new("widgets-menu")
-            .small()
-            .outline()
-            .icon(IconName::Plus)
-            .label(desk::WIDGETS)
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new(desk::REMOVE_LAYOUT).on_click(move |_, window, cx| {
+                            let _ = this.update(cx, |w, cx| w.remove_layout(window, cx));
+                        }),
+                    )
+            })
+    }
+
+    /// The Widgets menu, for the top bar: every widget, by group.
+    pub(crate) fn widgets_menu(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let appearance = *self.appearance.read(cx);
+        bar_pill("widgets-menu", &appearance, cx)
+            .icon(glyph(Glyph::Plus))
+            .child(div().text_xs().child(desk::WIDGETS.to_uppercase()))
+            .accessibility_label(desk::WIDGETS)
             .tooltip(desk::WIDGETS_DETAIL)
             .dropdown_menu(move |menu, _, _| {
                 WidgetGroup::ALL.iter().fold(menu, |menu, (group, kinds)| {
@@ -677,26 +757,8 @@ impl Workspace {
                         ))
                     })
                 })
-            });
-        (
-            layouts_menu.into_any_element(),
-            widgets_menu.into_any_element(),
-        )
-    }
-
-    /// The Layouts and Widgets menus at the end of the layout bar.
-    fn layout_menus_of(&self, layouts_menu: AnyElement, widgets_menu: AnyElement) -> Div {
-        h_flex()
-            .gap_1()
-            .items_center()
-            .child(layouts_menu)
-            .child(widgets_menu)
-    }
-
-    /// The Layouts and Widgets menus alone, for the NSH shell's layout bar.
-    pub(crate) fn layout_menus(&self, cx: &mut Context<'_, Self>) -> Div {
-        let (layouts_menu, widgets_menu) = self.menus(cx);
-        self.layout_menus_of(layouts_menu, widgets_menu)
+            })
+            .into_any_element()
     }
 
     /// The picker an empty layout shows: the ready-made layouts.
@@ -841,6 +903,22 @@ impl Workspace {
     }
 }
 
+/// Half of the light under the layout tab on show: `colour`, gone at the
+/// left end (`from_left`) or at the right one.
+fn fade(colour: flinttrade_view::theme::Rgba, angle: f32, from_left: bool) -> Div {
+    let lit = colour::hsla(colour);
+    let (from, to) = if from_left {
+        (lit.opacity(0.), lit)
+    } else {
+        (lit, lit.opacity(0.))
+    };
+    div().flex_1().h_full().bg(linear_gradient(
+        angle,
+        linear_color_stop(from, 0.),
+        linear_color_stop(to, 1.),
+    ))
+}
+
 /// A small drawing of a ready-made layout: a box for each pane, with the
 /// panes' own shares of the width (`across`) or of the height.
 fn thumb(node: &layouts::Node, across: bool, palette: &Palette) -> AnyElement {
@@ -973,7 +1051,6 @@ impl Render for Workspace {
                 .flex()
                 .flex_col()
                 .child(self.top_bar.clone())
-                .child(self.layout_bar(cx))
                 .child(
                     div()
                         .flex_1()

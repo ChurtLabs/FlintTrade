@@ -27,13 +27,14 @@ pub mod watchlists;
 
 use std::sync::Arc;
 
-use flinttrade_screens::tracking::order_note::OrderNote;
+use flinttrade_screens::{icons::Glyph, tracking::order_note::OrderNote};
 use flinttrade_ui::colour::hsla;
 use flinttrade_view::{
     theme::LinkColour,
     words::{self, desk},
 };
 use gpui_kit::component::{
+    Sizable as _,
     dock::{BasePanelView, panel_handle},
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
@@ -105,7 +106,7 @@ pub fn built_widget(
             )
         })),
         WidgetKind::Straddle => panel_handle(cx.new(|cx| {
-            straddle::StraddlePanel::new(h.market, h.appearance, h.save, saved, link, cx)
+            straddle::StraddlePanel::new(h.market, h.appearance, h.save, h.links, saved, link, cx)
         })),
         WidgetKind::Depth => panel_handle(cx.new(|cx| {
             depth::DepthPanel::new(h.market, h.appearance, h.links, h.save, saved, link, cx)
@@ -154,8 +155,8 @@ pub fn built_widget(
 /// the layout file.
 pub struct SaveRequest;
 
-/// A widget's title with its link colour's dot before it, when it is
-/// linked.
+/// A widget's title with the link mark before it in its link colour, when it
+/// is linked.
 pub fn title(
     text: impl Into<SharedString>,
     link: LinkColour,
@@ -170,9 +171,8 @@ pub fn title(
             this.child(
                 div()
                     .flex_none()
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(hsla(a.palette().link(link))),
+                    .text_color(hsla(a.palette().link(link)))
+                    .child(crate::top_bar::glyph(Glyph::Linked).xsmall()),
             )
         })
         .child(text.into())

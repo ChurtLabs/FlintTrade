@@ -390,7 +390,7 @@ mod tests {
             pick(Look::default()),
             Families {
                 interface: "Barlow".to_owned(),
-                numbers: "Geist Mono".to_owned(),
+                numbers: "Barlow".to_owned(),
             }
         );
         let system = Look {

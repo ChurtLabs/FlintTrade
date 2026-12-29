@@ -112,12 +112,7 @@ fn lists(n: usize, last: &str) -> Lists {
         }),
         scan: None,
         body: WatchBody::Table(WatchTable {
-            columns: vec![
-                "Name".into(),
-                "LTP".into(),
-                "Change".into(),
-                "Change %".into(),
-            ],
+            columns: vec!["Name".into(), "LTP".into()],
             rows: (0..n).map(|i| row(i, last)).collect(),
             editable: true,
             chosen: None,
@@ -152,11 +147,10 @@ fn the_rows_show_the_hosts_figures_and_a_press_follows_the_symbol() {
     for shown in [
         "Name",
         "LTP",
-        "Change %",
         "SYM0",
         "Company 1",
         "24,012.35",
-        "+0.25%",
+        "+1.50 (+0.25%)",
     ] {
         app.wait_for(&format!("text:{shown}"))
             .unwrap_or_else(|e| panic!("{shown}: {e}"));
@@ -191,7 +185,7 @@ fn a_price_tick_keeps_the_table_and_where_it_was_scrolled() {
     let (mut app, host, _) = start(watch(lists(40, "100.00")));
     app.wait_for("text:SYM0").expect("the first rows");
     let table = app.screen().id("id:watch-table").expect("the table");
-    app.scroll("id:watch-table", px(900.0))
+    app.scroll("id:watch-table", px(1200.0))
         .expect("scroll down");
     app.wait_for("text:SYM30").expect("rows further down");
     app.wait_for_gone("text:SYM0", Duration::from_secs(5))
@@ -374,13 +368,14 @@ fn the_heatmap_shows_its_tiles_legend_and_menu_and_keeps_tiles_on_a_tick() {
         "FUT",
         "24,012.35",
         "AMBER",
-        "Change from previous close",
         "step 6",
         "Each tile is one symbol.",
     ] {
         app.wait_for(&format!("text:{shown}"))
             .unwrap_or_else(|e| panic!("{shown}: {e}"));
     }
+    app.wait_for("label:Change from previous close")
+        .expect("the legend");
     let tile = app.screen().id("id:heat-tile-FUT").expect("the tile");
     show(&host, heat(6, "24,512.00"));
     app.wait_for("text:24,512.00").expect("the new price");

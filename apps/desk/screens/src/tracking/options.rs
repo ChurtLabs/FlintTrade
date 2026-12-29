@@ -6,12 +6,16 @@
 //! Every press here names what it changes ([`Group`], [`Dial`]) and the
 //! host does it; nothing here places an order.
 
-use nsh_base::{button, theme};
+use nsh_base::{PopoverEvent, button, popover, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::plot::{self, Ink, Plot};
-use super::{Action, Tone, empty_state, foot_note, ink, numbers, post, tab_button};
+use super::{Action, Tone, empty_state, ink, numbers, post, underline_tab};
+use crate::chrome::{MENU_CLASS, token};
+use crate::icons::{Glyph, icon_in};
+use crate::look::{LOOK_TOKENS, size};
+use flinttrade_view::words::desk;
 
 /// A row of choices a press picks from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +25,8 @@ pub enum Group {
     Tab,
     /// The straddle at the money or custom legs.
     Strategy,
+    /// The lines a plot can show beside its own, each on or off.
+    Line,
     /// Short or long.
     Side,
     /// The strategy builder's outlooks.
@@ -56,6 +62,24 @@ pub enum Dial {
     Strikes,
     /// The basket's multiplier.
     Multiplier,
+}
+
+impl Group {
+    /// Its name, as a press names it in words.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Strategy => "strategy",
+            Self::Line => "line",
+            Self::Side => "side",
+            Self::Outlook => "outlook",
+            Self::Preset => "preset",
+            Self::Expiry => "expiry",
+            Self::Instrument => "instrument",
+            Self::Underlying => "underlying",
+        }
+    }
 }
 
 impl Dial {
@@ -269,17 +293,20 @@ pub(super) fn notice(notice: Memo<Notice>) -> AnyElement {
         .child(dynamic(move || {
             notice
                 .with(|n| n.foot.clone())
-                .map(|words| foot_note(move || words.clone()))
+                .map(|words| about(vec![words]))
         }))
         .into_element()
 }
 
-/// A figure under its label.
+/// A figure beside its label, on one line.
 pub(super) fn figure(f: Figure) -> AnyElement {
     let (tone, label) = (f.tone, f.label.clone());
     view()
         .test_id(&format!("figure-{label}"))
-        .gap_0p5()
+        .flex_none()
+        .flex_row()
+        .items_baseline()
+        .gap_1p5()
         .child(
             text(f.label)
                 .text_xs()
@@ -287,7 +314,8 @@ pub(super) fn figure(f: Figure) -> AnyElement {
         )
         .child(
             text(f.value)
-                .text_sm()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
                 .font_family(numbers)
                 .tabular_nums()
                 .text_color(move || ink(tone)),
@@ -296,6 +324,7 @@ pub(super) fn figure(f: Figure) -> AnyElement {
             text(words)
                 .text_xs()
                 .font_family(numbers)
+                .tabular_nums()
                 .text_color(move || ink(tone))
         }))
         .into_element()
@@ -308,8 +337,8 @@ pub(super) fn figures(list: Memo<Vec<Figure>>) -> AnyElement {
         .flex_wrap()
         .gap_x_4()
         .gap_y_1()
-        .px_2()
-        .py_1()
+        .px_3()
+        .py_1p5()
         .child(each(
             move || list.get().into_iter().enumerate().collect::<Vec<_>>(),
             |(i, f): &(usize, Figure)| (*i, f.label.clone()),
@@ -318,26 +347,228 @@ pub(super) fn figures(list: Memo<Vec<Figure>>) -> AnyElement {
         .into_element()
 }
 
-/// A row of choices, each press posted with its group and place.
+/// A row of choices, each press posted with its group and place. A
+/// widget's views are tabs over a line, a choice of two or three sides is
+/// one pill in parts, and a list to pick one from is a pill that opens.
 pub(super) fn choices(key: &str, row: Choices) -> AnyElement {
     let group = row.group;
+    if row.choices.is_empty() {
+        return view().into_element();
+    }
+    match group {
+        Group::Tab => view()
+            .flex_row()
+            .flex_wrap()
+            .children(row.choices.into_iter().enumerate().map(|(index, c)| {
+                let key = key.to_owned();
+                underline_tab(c.label, c.chosen, move || {
+                    post(&key, Action::Choose { group, index });
+                })
+            }))
+            .into_element(),
+        Group::Side | Group::Outlook | Group::Line => segments(key, row),
+        Group::Strategy | Group::Preset | Group::Expiry | Group::Instrument | Group::Underlying => {
+            pick(key, row)
+        }
+    }
+}
+
+/// A choice of a few as one pill in parts, the chosen part raised.
+fn segments(key: &str, row: Choices) -> AnyElement {
+    let (key, group) = (key.to_owned(), row.group);
+    segmented(row.choices, move |index| {
+        post(&key, Action::Choose { group, index });
+    })
+}
+
+/// A choice of a few as one pill in parts, telling `on_press` which part
+/// was pressed.
+pub(super) fn segmented(
+    choices: Vec<Choice>,
+    on_press: impl Fn(usize) + Clone + 'static,
+) -> AnyElement {
     view()
+        .flex_none()
         .flex_row()
-        .flex_wrap()
-        .gap_1()
-        .children(row.choices.into_iter().enumerate().map(|(index, c)| {
-            let key = key.to_owned();
-            tab_button(c.label, c.chosen, move || {
-                post(&key, Action::Choose { group, index });
-            })
+        .items_center()
+        .h(px(size::PILL))
+        .p_0p5()
+        .gap_0p5()
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .children(choices.into_iter().enumerate().map(|(index, c)| {
+            let (on_press, chosen) = (on_press.clone(), c.chosen);
+            button()
+                .selected(chosen)
+                .h_full()
+                .flex_row()
+                .items_center()
+                .px_2p5()
+                .rounded_full()
+                .when(chosen, |b| b.bg(move || token(LOOK_TOKENS.pill_hover)))
+                .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+                .on_press(move || on_press(index))
+                .child(pill_words(c.label, move || {
+                    if chosen {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }))
         }))
         .into_element()
 }
 
-/// A small button with one glyph, posting `action` when pressed.
+/// The words on a pill.
+pub(super) fn pill_words(
+    words: impl Into<String>,
+    colour: impl Fn() -> AdaptiveColor + 'static,
+) -> Text {
+    let words = words.into();
+    live_words(move || words.clone(), colour)
+}
+
+/// The same, following `words`.
+pub(super) fn live_words(
+    words: impl Fn() -> String + 'static,
+    colour: impl Fn() -> AdaptiveColor + 'static,
+) -> Text {
+    text(words)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_family(numbers)
+        .tabular_nums()
+        .text_color(colour)
+}
+
+/// A pill showing the chosen one of a list; the list opens under it. With
+/// one choice only there is nothing to open.
+pub(super) fn pick(key: &str, row: Choices) -> AnyElement {
+    let group = row.group;
+    let chosen = row
+        .choices
+        .iter()
+        .find(|c| c.chosen)
+        .or(row.choices.first())
+        .map(|c| c.label.clone())
+        .unwrap_or_default();
+    let many = row.choices.len() > 1;
+    let face = view()
+        .test_id(&format!("pick-{}", group.name()))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .h(px(size::PILL))
+        .px_3()
+        .gap_1()
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .child(pill_words(chosen.clone(), move || theme().foreground));
+    if !many {
+        return face.into_element();
+    }
+    let face = face
+        .focusable(true)
+        .role(AccessibilityRole::Button)
+        .label(SharedString::from(chosen))
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .child(icon_in(Glyph::Down, 12.0, move || theme().foreground))
+        .into_element();
+    let open = signal(false);
+    let rows = row.choices.into_iter().enumerate().map(|(index, c)| {
+        let (key, chosen) = (key.to_owned(), c.chosen);
+        button()
+            .test_id(&format!("choice-{}-{index}", group.name()))
+            .selected(chosen)
+            .flex_row()
+            .items_center()
+            .min_h(px(size::MENU_ROW))
+            .px_3()
+            .gap_4()
+            .rounded_md()
+            .hover(|s| s.bg(move || token(LOOK_TOKENS.menu_hover)))
+            .on_press(move || {
+                open.set(false);
+                post(&key, Action::Choose { group, index });
+            })
+            .child(pill_words(c.label, move || theme().foreground).flex_1())
+            .children(
+                chosen.then(|| icon_in(Glyph::Check, 14.0, move || ink(Tone::Good)).into_element()),
+            )
+    });
+    popover()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &PopoverEvent| {
+            if let PopoverEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(px(4.0))
+        .margin(px(8.0))
+        .popup_class(MENU_CLASS)
+        .trigger(face)
+        .child(view().flex_col().children(rows))
+        .into_element()
+}
+
+/// A pill that is on or off, its small switch after its words.
+pub(super) fn toggle_pill(
+    test_id: &str,
+    label: String,
+    on: bool,
+    on_press: impl Fn() + 'static,
+) -> AnyElement {
+    button()
+        .test_id(test_id)
+        .selected(on)
+        .accessibility_label(label.clone())
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .h(px(size::PILL))
+        .px_3()
+        .gap_2()
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .on_press(on_press)
+        .child(pill_words(label, move || theme().foreground))
+        .child(knob(on))
+        .into_element()
+}
+
+/// The small switch a [`toggle_pill`] shows: white and to the right while
+/// on, an outline and to the left while off.
+fn knob(on: bool) -> AnyElement {
+    let dot = view().size(px(8.0)).rounded_full().bg(move || {
+        if on {
+            theme().background
+        } else {
+            theme().foreground
+        }
+    });
+    view()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .w(px(20.0))
+        .h(px(12.0))
+        .px_0p5()
+        .rounded_full()
+        .border_1()
+        .border_color(move || theme().foreground)
+        .when(on, |v| v.bg(move || theme().foreground))
+        .when(on, |v| v.child(view().flex_1()))
+        .child(dot)
+        .into_element()
+}
+
+/// A small button with one icon, posting `action` when pressed.
 pub(super) fn glyph_button(
     key: &str,
-    glyph: &'static str,
+    glyph: Glyph,
     name: String,
     enabled: bool,
     action: Action,
@@ -347,56 +578,149 @@ pub(super) fn glyph_button(
         .accessibility_label(name.clone())
         .tooltip(text(name))
         .disabled(!enabled)
+        .flex_none()
         .size(px(22.0))
         .items_center()
         .justify_center()
-        .rounded_sm()
-        .hover(|s| s.bg(move || theme().accent))
+        .rounded_full()
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
         .on_press(move || post(&key, action.clone()))
-        .child(text(glyph).text_sm().text_color(move || {
+        .child(icon_in(glyph, 12.0, move || {
             if enabled {
                 theme().foreground
             } else {
-                theme().muted_foreground
+                token(LOOK_TOKENS.faint)
             }
         }))
         .into_element()
 }
 
-/// A stepper: its label, a minus, the figure and a plus.
+/// The one press a widget is for, as a tall pill: white while it can be
+/// pressed, a quiet pill while it cannot.
+pub(super) fn main_pill(
+    test_id: &str,
+    words: String,
+    enabled: bool,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    button()
+        .test_id(test_id)
+        .disabled(!enabled)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .h(px(size::BAR_PILL))
+        .px_4()
+        .rounded_full()
+        .bg(move || {
+            if enabled {
+                theme().foreground
+            } else {
+                token(LOOK_TOKENS.pill)
+            }
+        })
+        .when(enabled, |b| {
+            b.hover(|s| s.opacity(0.9)).active(|s| s.opacity(0.8))
+        })
+        .on_press(on_press)
+        .child(pill_words(words, move || {
+            if enabled {
+                theme().background
+            } else {
+                theme().muted_foreground
+            }
+        }))
+}
+
+/// Figures in three columns, each under its label.
+pub(super) fn figure_grid(list: Memo<Vec<Figure>>) -> AnyElement {
+    const COLUMNS: usize = 3;
+    let rows = computed(move || list.with(Vec::len).div_ceil(COLUMNS));
+    view()
+        .flex_none()
+        .flex_col()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .child(dynamic(move || {
+            view()
+                .flex_col()
+                .gap_3()
+                .children((0..rows.get()).map(|row| {
+                    view()
+                        .flex_row()
+                        .gap_4()
+                        .children((0..COLUMNS).map(|column| {
+                            dynamic(move || {
+                                let f = list.with(|l| l.get(row * COLUMNS + column).cloned());
+                                f.map_or_else(
+                                    || view().flex_1().into_element(),
+                                    |f| labelled(f).into_element(),
+                                )
+                            })
+                        }))
+                }))
+                .into_element()
+        }))
+        .into_element()
+}
+
+/// A figure under its label.
+fn labelled(f: Figure) -> View {
+    let tone = f.tone;
+    view()
+        .test_id(&format!("figure-{}", f.label))
+        .flex_1()
+        .min_w_0()
+        .gap_0p5()
+        .child(
+            text(f.label)
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(pill_words(f.value, move || ink(tone)))
+        .children(f.under.map(|(words, tone)| {
+            text(words)
+                .text_xs()
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(tone))
+        }))
+}
+
+/// A stepper as one pill: a minus, the figure with its label, and a plus.
 pub(super) fn stepper(key: &str, s: Stepper) -> AnyElement {
     let dial = s.dial;
     let (less, more) = s
         .names
         .clone()
-        .unwrap_or_else(|| (format!("{} −", s.label), format!("{} +", s.label)));
+        .unwrap_or_else(|| (format!("{} \u{2212}", s.label), format!("{} +", s.label)));
     view()
         .test_id(&format!("stepper-{}", dial.name()))
+        .flex_none()
         .flex_row()
         .items_center()
+        .h(px(size::PILL))
+        .px_1()
         .gap_1()
-        .child(
-            text(s.label)
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
-        )
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
         .child(glyph_button(
             key,
-            "\u{2212}",
+            Glyph::Minus,
             less,
             s.down,
             Action::Nudge { dial, by: -1 },
         ))
-        .child(
-            text(s.value)
+        .children((!s.label.is_empty()).then(|| {
+            text(s.label)
                 .text_xs()
-                .font_family(numbers)
-                .tabular_nums()
-                .text_color(move || theme().foreground),
-        )
+                .text_color(move || theme().muted_foreground)
+        }))
+        .child(pill_words(s.value, move || theme().foreground))
         .child(glyph_button(
             key,
-            "+",
+            Glyph::Plus,
             more,
             s.up,
             Action::Nudge { dial, by: 1 },
@@ -417,7 +741,7 @@ pub(super) fn key_row(keys: Vec<Key>) -> AnyElement {
             let (colour, swatch) = (k.ink, k.swatch);
             let (w, h) = match swatch {
                 Swatch::Line => (12.0, 2.0),
-                Swatch::Square => (8.0, 8.0),
+                Swatch::Square => (6.0, 6.0),
                 Swatch::None => (0.0, 0.0),
             };
             view()
@@ -425,7 +749,13 @@ pub(super) fn key_row(keys: Vec<Key>) -> AnyElement {
                 .items_center()
                 .gap_1()
                 .when(swatch != Swatch::None, |v| {
-                    v.child(view().w(px(w)).h(px(h)).bg(move || plot::paint(colour)))
+                    v.child(
+                        view()
+                            .w(px(w))
+                            .h(px(h))
+                            .rounded_full()
+                            .bg(move || plot::paint(colour)),
+                    )
                 })
                 .child(text(k.label).text_xs().text_color(move || {
                     if swatch == Swatch::None {
@@ -463,18 +793,70 @@ pub(super) fn chart(test_id: &'static str, chart: Memo<Chart>) -> AnyElement {
     })
 }
 
-/// Notes at a widget's foot, one per line.
+/// What a widget's figures mean and where they come from: one quiet button
+/// at its foot, with the notes in a sheet over it. Nothing when there are
+/// none.
 pub(super) fn notes(list: Memo<Vec<String>>) -> AnyElement {
     dynamic(move || {
-        view()
-            .flex_none()
-            .children(
-                list.get()
-                    .into_iter()
-                    .map(|words| foot_note(move || words.clone())),
-            )
-            .into_element()
+        let words = list.get();
+        if words.is_empty() {
+            return view().into_element();
+        }
+        about(words)
     })
+}
+
+/// The button at a widget's foot that opens `notes`.
+fn about(notes: Vec<String>) -> AnyElement {
+    let face = view()
+        .test_id("notes")
+        .focusable(true)
+        .role(AccessibilityRole::Button)
+        .label(SharedString::from(desk::ABOUT_FIGURES))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .h(px(20.0))
+        .px_1p5()
+        .gap_1()
+        .rounded_full()
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .child(icon_in(Glyph::Info, 12.0, move || theme().muted_foreground))
+        .child(
+            text(desk::ABOUT_FIGURES)
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .into_element();
+    view()
+        .flex_none()
+        .flex_row()
+        .px_1p5()
+        .py_0p5()
+        .child(
+            popover()
+                .placement(Placement::Top)
+                .align(Align::Start)
+                .offset(px(4.0))
+                .margin(px(8.0))
+                .popup_class(MENU_CLASS)
+                .trigger(face)
+                .child(
+                    view()
+                        .test_id("notes-sheet")
+                        .flex_col()
+                        .gap_2()
+                        .p_2()
+                        .max_w(px(320.0))
+                        .children(notes.into_iter().map(|words| {
+                            text(words)
+                                .text_xs()
+                                .text_color(move || theme().foreground)
+                                .into_element()
+                        })),
+                ),
+        )
+        .into_element()
 }
 
 /// A strip of controls under a border.
@@ -482,20 +864,15 @@ pub(super) fn controls() -> View {
     view()
         .flex_none()
         .px_2()
-        .py_1()
-        .gap_1()
+        .py_1p5()
+        .gap_1p5()
         .border_b_1()
         .border_color(move || theme().border)
 }
 
 /// A row that wraps.
 pub(super) fn row() -> View {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_x_3()
-        .gap_y_1()
+    view().flex_row().flex_wrap().items_center().gap_1p5()
 }
 
 #[cfg(test)]

@@ -26,6 +26,12 @@ pub mod size {
     pub const PANE_RADIUS: f32 = 6.0;
     /// The height of a pane's strip of tabs.
     pub const TAB_STRIP: f32 = 32.0;
+    /// The height of a pill in a widget.
+    pub const PILL: f32 = 28.0;
+    /// The height of a round button or a pill on the top bar.
+    pub const BAR_PILL: f32 = 32.0;
+    /// The height of the price ticker under the top bar.
+    pub const TICKER: f32 = 32.0;
     /// A menu's narrowest width.
     pub const MENU_WIDTH: f32 = 160.0;
     /// The height of a menu's row.
@@ -85,6 +91,20 @@ pub struct LookTokens {
     pub bad_soft: &'static str,
     /// The ground of a badge that marks a choice.
     pub accent_soft: &'static str,
+    /// The ground of an option in the money.
+    pub in_money: &'static str,
+    /// A chosen tool or switch on a chart.
+    pub chart_on: &'static str,
+    /// Its icon or words.
+    pub chart_on_ink: &'static str,
+    /// A chart's control under the pointer.
+    pub chart_hover: &'static str,
+    /// The gaps between a chart's strips.
+    pub chart_band: &'static str,
+    /// A chart's Buy button.
+    pub chart_buy: &'static str,
+    /// Its words.
+    pub chart_buy_ink: &'static str,
 }
 
 /// The look's own colour tokens, by name.
@@ -111,6 +131,13 @@ pub const LOOK_TOKENS: LookTokens = LookTokens {
     warn_soft: "look-warn-soft",
     bad_soft: "look-bad-soft",
     accent_soft: "look-accent-soft",
+    in_money: "look-in-money",
+    chart_on: "chart-on",
+    chart_on_ink: "chart-on-ink",
+    chart_hover: "chart-hover",
+    chart_band: "chart-band",
+    chart_buy: "chart-buy",
+    chart_buy_ink: "chart-buy-ink",
 };
 
 /// The wash laid over the top bar in Practice.
@@ -129,6 +156,25 @@ const BROKER_HUES: [Rgba; BROKER_TINTS] = [
     rgb(0xc77d9b),
     rgb(0xc48a63),
 ];
+
+/// How many colours the chart's indicators have.
+pub const STUDY_COLOURS: usize = 5;
+
+/// The indicators' line colours on a dark chart and on a light one. None is
+/// a rise's or a fall's.
+const STUDY_HUES: [(Rgba, Rgba); STUDY_COLOURS] = [
+    (rgb(0x5ec8f2), rgb(0x0b7fab)),
+    (rgb(0xf5b94d), rgb(0xa86400)),
+    (rgb(0xb59cff), rgb(0x6a48d7)),
+    (rgb(0xf08bc0), rgb(0xb8327d)),
+    (rgb(0x9aa9c7), rgb(0x56657f)),
+];
+
+/// The token for the line of indicator `step` (0 to 4).
+#[must_use]
+pub fn study_token(step: usize) -> String {
+    format!("chart-study-{step}")
+}
 
 /// The token for the ground of badge tint `step` (0 to 5).
 #[must_use]
@@ -322,9 +368,26 @@ pub fn extra(palette: &Palette) -> Vec<(String, String)> {
         (names.warn_soft, tint(palette.ink_warn, 0x24)),
         (names.bad_soft, tint(palette.down, 0x24)),
         (names.accent_soft, tint(palette.accent, 0x24)),
+        (
+            names.in_money,
+            tint(rgb(0xfcce00), if dark { 0x1f } else { 0x2e }),
+        ),
     ]
     .map(|(name, colour)| (name.to_owned(), colour.hex()))
     .to_vec();
+    for (step, (on_dark, on_light)) in STUDY_HUES.into_iter().enumerate() {
+        let hue = if dark { on_dark } else { on_light };
+        all.push((study_token(step), hue.hex()));
+    }
+    let chart = &palette.chart;
+    all.extend([
+        (names.chart_on.to_owned(), chart.on.hex()),
+        (names.chart_on_ink.to_owned(), chart.on_ink.hex()),
+        (names.chart_hover.to_owned(), chart.hover.hex()),
+        (names.chart_band.to_owned(), chart.band.hex()),
+        (names.chart_buy.to_owned(), chart.buy.hex()),
+        (names.chart_buy_ink.to_owned(), chart.buy_ink.hex()),
+    ]);
     for (step, hue) in BROKER_HUES.into_iter().enumerate() {
         let ground = mix(palette.base_2, hue, 30);
         let letters = if dark {
@@ -428,7 +491,7 @@ pub fn tokens(palette: &Palette, practice: Option<&PracticeLook>) -> Tokens {
         warn: palette.ink_warn.hex(),
         bad: palette.down.hex(),
         font_sans: Some(type_faces::BARLOW.to_owned()),
-        font_mono: Some(type_faces::GEIST_MONO.to_owned()),
+        font_mono: Some(type_faces::BARLOW.to_owned()),
         extra: more,
     }
 }

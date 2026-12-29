@@ -874,27 +874,29 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         _ => None,
     };
     {
-        let (m, a, st, sv, ln, sg) = (
+        let (m, a, st, sv, ln, sg, bk) = (
             m.clone(),
             a.clone(),
             st.clone(),
             sv.clone(),
             ln.clone(),
             signals.clone(),
+            basket.clone(),
         );
         register_panel(cx, chart::NAME, move |bcx, _, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
-            let (m, a, st, sv, ln, sg) = (
+            let (m, a, st, sv, ln, sg, bk) = (
                 m.clone(),
                 a.clone(),
                 st.clone(),
                 sv.clone(),
                 ln.clone(),
                 sg.clone(),
+                bk.clone(),
             );
             panel_handle(
-                cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, saved.as_ref(), link, cx)),
+                cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, bk, saved.as_ref(), link, cx)),
             )
         });
     }

@@ -17,10 +17,13 @@ pub use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::candles::{self, CandleChart};
-use super::options::{self, glyph_button};
+use super::candles::{self, CandleChart, Toolbar};
+use super::options::{self, glyph_button, pill_words};
 use super::order_note::{self, OrderNote};
 use super::{Action, Tone, foot_note, ink, numbers, post};
+use crate::chrome::token;
+use crate::icons::Glyph;
+use crate::look::LOOK_TOKENS;
 
 /// The call or the put.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +55,9 @@ pub struct Scalper {
     pub banner: Option<String>,
     /// The options' expiry, in words.
     pub expiry: String,
+    /// What the strips around the charts offer: they change all three.
+    #[serde(default)]
+    pub bar: Toolbar,
     /// The call's, the future's and the put's charts.
     pub charts: Vec<ScalperChart>,
     /// The call's and the put's cards.
@@ -74,8 +80,11 @@ pub struct Scalper {
 /// One of the Scalper's charts, under its name and price.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScalperChart {
-    /// Its name and price.
+    /// Its name and price, while there is no chart to say them.
     pub label: String,
+    /// The words on the button that shows or hides it.
+    #[serde(default)]
+    pub side: String,
     /// The chart; none while the market has no price for it.
     pub chart: Option<CandleChart>,
     /// What shows in place of the chart.
@@ -160,8 +169,15 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
     let note = computed(move || scalper.with(|s| s.note.clone()));
     let k_keys = key.clone();
     let k_note = key.clone();
-    let chart = |place: usize| {
-        let key = key.clone();
+    // Which charts are shown: only on this screen, all of them at first.
+    let open = signal([true; 3]);
+    let sides = computed(move || {
+        scalper.with(|s| s.charts.iter().map(|c| c.side.clone()).collect::<Vec<_>>())
+    });
+    let bar = computed(move || scalper.with(|s| s.bar.clone()));
+    let k_charts = key.clone();
+    let chart = move |place: usize| {
+        let key = k_charts.clone();
         let one =
             computed(move || scalper.with(|s| s.charts.get(place).cloned().unwrap_or_default()));
         chart_column(key, one, me)
@@ -200,38 +216,38 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
         })
         .child(dynamic(move || banner.get().map(options::banner)))
         .child(
-            text(move || expiry.get())
-                .flex_none()
-                .px_2()
-                .py_1()
-                .text_xs()
-                .border_b_1()
-                .border_color(move || theme().border)
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(
-            view()
-                .flex_1()
-                .min_h_0()
-                .flex_row()
-                .gap_1()
-                .child(chart(0))
-                .child(chart(1))
-                .child(chart(2)),
+            view().flex_1().min_h_0().child(candles::strips(
+                key.clone(),
+                bar,
+                Some(dynamic(move || chart_switch(sides.get(), open)).into_element()),
+                dynamic(move || {
+                    let shown = open.get();
+                    view()
+                        .flex_1()
+                        .min_h_0()
+                        .flex_row()
+                        .gap(px(2.0))
+                        .children(
+                            (0..3).filter(|&place| shown[place]).map(|place| {
+                                view().flex_1().min_w_0().h_full().child(chart(place))
+                            }),
+                        )
+                        .into_element()
+                })
+                .into_element(),
+            )),
         )
         .child(
             view()
                 .flex_none()
                 .flex_row()
                 .items_stretch()
-                .p_1()
-                .gap_1()
-                .border_t_1()
-                .border_color(move || theme().border)
+                .p_2()
+                .gap_2()
                 .child(card_at(0))
                 .child(dynamic(move || {
                     let (mode, detail, on, line) = centre.get();
-                    middle(mode, detail, on, line)
+                    middle(expiry.get(), mode, detail, on, line)
                 }))
                 .child(card_at(1)),
         )
@@ -240,25 +256,58 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
         .into_element()
 }
 
-/// One chart under its name and price, or why there is none.
+/// The buttons that show or hide each chart: at least one stays shown.
+fn chart_switch(sides: Vec<String>, open: Signal<[bool; 3]>) -> AnyElement {
+    let shown = open.get();
+    view()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .px_2()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .h(px(28.0))
+                .gap(px(1.0))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(move || token(LOOK_TOKENS.pill))
+                .children(sides.into_iter().take(3).enumerate().map(|(place, side)| {
+                    let on = shown[place];
+                    button()
+                        .test_id(&format!("scalper-chart-{place}"))
+                        .selected(on)
+                        .h_full()
+                        .px_3()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |b| b.bg(move || token(LOOK_TOKENS.pill_hover)))
+                        .on_press(move || {
+                            let mut next = open.get_untracked();
+                            next[place] = !next[place];
+                            if next.contains(&true) {
+                                open.set(next);
+                            }
+                        })
+                        .child(pill_words(side, move || {
+                            if on {
+                                theme().foreground
+                            } else {
+                                theme().muted_foreground
+                            }
+                        }))
+                })),
+        )
+        .into_element()
+}
+
+/// One chart, or its name and why there is none.
 fn chart_column(key: String, one: Memo<ScalperChart>, me: ElementRef) -> AnyElement {
-    let label = computed(move || one.with(|c| c.label.clone()));
     let shown = computed(move || one.with(|c| c.chart.is_some()));
     view()
-        .flex_1()
-        .min_w_0()
-        .h_full()
+        .size_full()
         .flex_col()
-        .child(
-            text(move || label.get())
-                .flex_none()
-                .px_2()
-                .py_0p5()
-                .text_xs()
-                .font_family(numbers)
-                .tabular_nums()
-                .text_color(move || theme().muted_foreground),
-        )
         .child(dynamic(move || {
             if shown.get() {
                 let first = one.with_untracked(|c| c.chart.clone()).unwrap_or_default();
@@ -272,9 +321,18 @@ fn chart_column(key: String, one: Memo<ScalperChart>, me: ElementRef) -> AnyElem
                 .flex_1()
                 .items_center()
                 .justify_center()
+                .gap_1()
+                .bg(candles::ground)
+                .child(
+                    text(move || one.with(|c| c.label.clone()))
+                        .text_xs()
+                        .font_family(numbers)
+                        .text_color(move || theme().foreground),
+                )
                 .child(
                     text(move || one.with(|c| c.no_price.clone()))
                         .text_xs()
+                        .text_center()
                         .text_color(move || theme().muted_foreground),
                 )
                 .into_element()
@@ -282,25 +340,31 @@ fn chart_column(key: String, one: Memo<ScalperChart>, me: ElementRef) -> AnyElem
         .into_element()
 }
 
-/// The middle of the order panel: the mode and the hotkeys' state.
-fn middle(mode: String, detail: String, on: bool, line: String) -> AnyElement {
+/// The middle of the order panel: the expiry, the mode and the hotkeys'
+/// state.
+fn middle(expiry: String, mode: String, detail: String, on: bool, line: String) -> AnyElement {
     view()
-        .w(px(220.0))
+        .w(px(190.0))
         .flex_none()
-        .p_2()
-        .gap_1p5()
+        .gap_2()
         .items_center()
         .justify_center()
+        .child(
+            view()
+                .h(px(28.0))
+                .px_3()
+                .justify_center()
+                .rounded_full()
+                .bg(move || token(LOOK_TOKENS.pill))
+                .child(pill_words(expiry, move || theme().foreground)),
+        )
         .child(
             text(mode)
                 .test_id("scalper-mode")
                 .tooltip(text(detail))
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .text_xs()
-                .bg(move || ink(Tone::Warn))
-                .text_color(move || theme().background),
+                .text_size(px(18.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
         )
         .child(
             text(line)
@@ -309,7 +373,7 @@ fn middle(mode: String, detail: String, on: bool, line: String) -> AnyElement {
                 .text_center()
                 .text_color(move || {
                     if on {
-                        theme().foreground
+                        ink(Tone::Good)
                     } else {
                         theme().muted_foreground
                     }
@@ -318,7 +382,19 @@ fn middle(mode: String, detail: String, on: bool, line: String) -> AnyElement {
         .into_element()
 }
 
+/// The words of a figure over a card's controls.
+fn small(words: impl Fn() -> String + 'static) -> Text {
+    text(words)
+        .text_size(px(11.0))
+        .number_of_lines(1)
+        .font_family(numbers)
+        .tabular_nums()
+        .text_color(move || theme().muted_foreground)
+}
+
 /// One side's card: drawn once, its words and figures following the host.
+/// A band across its top names the option and moves its strike; under it are
+/// what the lots cost, Buy, the lots and Sell, and the hotkeys.
 fn card(key: String, one: Memo<Card>) -> AnyElement {
     let leg = one.with_untracked(|c| c.leg);
     let name = computed(move || one.with(|c| c.name.clone()));
@@ -346,35 +422,26 @@ fn card(key: String, one: Memo<Card>) -> AnyElement {
         key.clone(),
         key,
     );
+    let band = match leg {
+        Leg::Call => LOOK_TOKENS.good_soft,
+        Leg::Put => LOOK_TOKENS.bad_soft,
+    };
     view()
         .test_id(&format!("scalper-card-{}", leg_name(leg)))
         .flex_1()
         .min_w_0()
-        .p_2()
-        .gap_1p5()
-        .rounded_md()
+        .rounded_xl()
+        .overflow_hidden()
         .border_1()
-        .border_color(move || theme().border)
+        .border_color(move || token(LOOK_TOKENS.card_line))
+        .bg(move || token(LOOK_TOKENS.card))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap_1()
-                .child(
-                    text(move || name.get())
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family(numbers)
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(move || price.get())
-                        .test_id(&format!("scalper-{}-price", leg_name(leg)))
-                        .text_sm()
-                        .font_family(numbers)
-                        .tabular_nums()
-                        .text_color(move || theme().foreground),
-                )
+                .h(px(28.0))
+                .px_3()
+                .bg(move || token(band))
                 .child(view().flex_1())
                 .child(dynamic(move || {
                     let ([down, money, up], atm) = strikes.get();
@@ -385,53 +452,86 @@ fn card(key: String, one: Memo<Card>) -> AnyElement {
                         .gap_1()
                         .child(glyph_button(
                             &k,
-                            "\u{2212}",
+                            Glyph::Minus,
                             down,
                             true,
                             Action::Strike { leg, steps: -1 },
                         ))
+                        .child(pill_words(name.get(), move || theme().foreground))
                         .child(
                             button()
-                                .accessibility_label(money)
+                                .accessibility_label(money.clone())
+                                .tooltip(text(money))
                                 .px_1()
                                 .rounded_sm()
-                                .hover(|s| s.bg(move || theme().accent))
+                                .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                                 .on_press({
                                     let k = k.clone();
                                     move || post(&k, Action::Strike { leg, steps: 0 })
                                 })
-                                .child(text(atm).text_xs().text_color(move || theme().foreground)),
+                                .child(pill_words(atm, move || theme().muted_foreground)),
                         )
                         .child(glyph_button(
                             &k,
-                            "+",
+                            Glyph::Plus,
                             up,
                             true,
                             Action::Strike { leg, steps: 1 },
                         ))
                         .into_element()
-                })),
+                }))
+                .child(
+                    view().flex_1().items_end().child(
+                        text(move || price.get())
+                            .test_id(&format!("scalper-{}-price", leg_name(leg)))
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(numbers)
+                            .tabular_nums()
+                            .text_color(move || theme().foreground),
+                    ),
+                ),
         )
         .child(
             view()
                 .flex_row()
-                .items_center()
-                .gap_1p5()
+                .justify_between()
+                .px_3()
+                .pt_2()
+                .child(
+                    small(move || value.get()).test_id(&format!("scalper-{}-value", leg_name(leg))),
+                )
+                .child(small(move || lots_line.get())),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_start()
+                .gap_3()
+                .px_3()
+                .pt_1p5()
+                .pb_2p5()
                 .child(dynamic(move || {
                     let (buy, _, keys, _) = sides.get();
-                    side_button(&k2, leg, Side::Buy, buy, keys)
+                    side_column(&k2, leg, Side::Buy, buy, keys)
                 }))
                 .child(
                     view()
-                        .flex_none()
+                        .flex_1()
+                        .min_w(px(92.0))
                         .flex_row()
                         .items_center()
-                        .gap_0p5()
+                        .justify_between()
+                        .h(px(32.0))
+                        .px_1()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(move || theme().border)
                         .child(dynamic(move || {
                             let (name, fewer, _) = steps.get();
                             glyph_button(
                                 &k3,
-                                "\u{2212}",
+                                Glyph::Minus,
                                 format!("{name} \u{2212}"),
                                 fewer,
                                 Action::LotsBy { leg, by: -1 },
@@ -442,13 +542,9 @@ fn card(key: String, one: Memo<Card>) -> AnyElement {
                                 .test_id(&format!("scalper-{}-lots", leg_name(leg)))
                                 .value(move || lots.get())
                                 .keyboard_type(KeyboardType::Number)
-                                .w(px(56.0))
+                                .w(px(40.0))
                                 .h(px(24.0))
-                                .px_2()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(move || theme().input)
-                                .text_xs()
+                                .text_sm()
                                 .text_center()
                                 .font_family(numbers)
                                 .text_color(move || theme().foreground)
@@ -466,7 +562,7 @@ fn card(key: String, one: Memo<Card>) -> AnyElement {
                             let (name, _, more) = steps.get();
                             glyph_button(
                                 &k5,
-                                "+",
+                                Glyph::Plus,
                                 format!("{name} +"),
                                 more,
                                 Action::LotsBy { leg, by: 1 },
@@ -475,27 +571,28 @@ fn card(key: String, one: Memo<Card>) -> AnyElement {
                 )
                 .child(dynamic(move || {
                     let (_, sell, _, keys) = sides.get();
-                    side_button(&k6, leg, Side::Sell, sell, keys)
+                    side_column(&k6, leg, Side::Sell, sell, keys)
                 })),
         )
-        .child(
-            view()
-                .flex_row()
-                .justify_between()
-                .child(
-                    text(move || lots_line.get())
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(
-                    text(move || value.get())
-                        .test_id(&format!("scalper-{}-value", leg_name(leg)))
-                        .text_xs()
-                        .font_family(numbers)
-                        .tabular_nums()
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
+        .into_element()
+}
+
+/// Buy or Sell with its hotkey under it, while the hotkeys are on.
+fn side_column(key: &str, leg: Leg, side: Side, words: String, keys: Option<String>) -> AnyElement {
+    view()
+        .flex_1()
+        .min_w(px(92.0))
+        .items_center()
+        .gap_1p5()
+        .child(side_button(key, leg, side, words, keys.clone()))
+        .children(keys.map(|keys| {
+            text(keys)
+                .px_1p5()
+                .rounded_sm()
+                .text_size(px(10.0))
+                .bg(move || token(LOOK_TOKENS.pill))
+                .text_color(move || theme().muted_foreground)
+        }))
         .into_element()
 }
 
@@ -511,13 +608,14 @@ fn side_button(key: &str, leg: Leg, side: Side, words: String, keys: Option<Stri
         .test_id(&format!("scalper-{}-{}", leg_name(leg), side_name(side)))
         .accessibility_label(words.clone())
         .when_some(keys, |b, keys| b.tooltip(text(keys)))
-        .flex_1()
-        .h(px(28.0))
+        .w_full()
+        .h(px(32.0))
         .items_center()
         .justify_center()
-        .rounded_md()
+        .rounded_lg()
         .bg(move || ink(tone))
-        .active(|s| s.opacity(0.8))
+        .hover(|s| s.opacity(0.88))
+        .active(|s| s.opacity(0.75))
         .on_press(move || {
             post(
                 &key,

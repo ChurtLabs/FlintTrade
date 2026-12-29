@@ -442,9 +442,7 @@ pub fn screen(
         }
     } else {
         WatchBody::Table(WatchTable {
-            columns: [desk::NAME, glossary::LTP, desk::CHANGE, desk::CHANGE_PCT]
-                .map(str::to_owned)
-                .to_vec(),
+            columns: [desk::NAME, glossary::LTP].map(str::to_owned).to_vec(),
             rows: symbols.iter().map(|&i| watch_row(i, market)).collect(),
             editable: !is_scan,
             chosen: linked.map(watch_view::key),

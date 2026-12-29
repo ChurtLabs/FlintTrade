@@ -60,6 +60,46 @@ pub fn positions(book: Option<&PracticeSnapshot>) -> Sheet<PositionRow> {
     }
 }
 
+/// The Practice account's P&L, in its parts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pnl {
+    /// How many positions are open.
+    pub open_positions: usize,
+    /// Booked and open together.
+    pub total: Figure,
+    /// On the open positions.
+    pub open: Figure,
+    /// Booked.
+    pub booked: Figure,
+}
+
+/// The Practice account's P&L, once its funds and its positions are read.
+#[must_use]
+pub fn pnl(book: Option<&PracticeSnapshot>) -> Option<Pnl> {
+    let funds = shown(book.map(|b| &b.funds)).ok()?;
+    let positions = shown(book.map(|b| &b.positions)).ok()?;
+    let figures = view::figures(&funds.funds, positions);
+    let find = |label| figures.iter().find(|f| f.label == label).cloned();
+    Some(Pnl {
+        open_positions: positions.positions.len(),
+        total: find(w::MTM)?,
+        open: find(w::OPEN)?,
+        booked: find(w::BOOKED)?,
+    })
+}
+
+/// `sheet` with only the orders that may still fill.
+#[must_use]
+pub fn open_only(mut sheet: Sheet<OrderRow>) -> Sheet<OrderRow> {
+    if let Ok(rows) = &mut sheet.body {
+        rows.retain(|r| r.open);
+        if rows.is_empty() {
+            sheet.body = Err(w::NO_OPEN_ORDERS);
+        }
+    }
+    sheet
+}
+
 /// The Orders widget in Practice: today's Practice orders.
 #[must_use]
 pub fn orders(book: Option<&PracticeSnapshot>) -> Sheet<OrderRow> {

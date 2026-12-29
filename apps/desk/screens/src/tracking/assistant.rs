@@ -22,9 +22,11 @@ use nsh_core::SubmitBehavior;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Tone, empty_state, ink, post};
+use super::options::live_words;
+use super::{Action, Tone, ink, post};
 use crate::chrome::token;
-use crate::look::LOOK_TOKENS;
+use crate::icons::{Glyph, icon_in};
+use crate::look::{LOOK_TOKENS, size};
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,15 +126,22 @@ pub(super) fn draw(key: String, a: Memo<Assistant>) -> AnyElement {
         .size_full()
         .flex_col()
         .child(
-            text(move || status.get().0)
-                .test_id("assistant-status")
+            view()
                 .flex_none()
-                .px_2()
-                .py_1()
-                .text_xs()
-                .border_b_1()
-                .border_color(move || token(LOOK_TOKENS.pane_line))
-                .text_color(move || ink(status.get().1)),
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .child(
+                    text(move || status.get().0)
+                        .test_id("assistant-status")
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(move || ink(status.get().1)),
+                )
+                .child(new_chat(key.clone(), a)),
         )
         .child(
             scroll()
@@ -161,19 +170,35 @@ pub(super) fn draw(key: String, a: Memo<Assistant>) -> AnyElement {
 
 /// The heading and what the Assistant is, in place of the messages.
 fn no_messages(empty: Memo<Empty>) -> AnyElement {
-    empty_state(
-        move || empty.with(|e| e.heading.clone()),
-        move || empty.with(|e| e.about.clone()),
-    )
-    .test_id("assistant-empty")
-    .child(
-        text(move || empty.with(|e| e.no_orders.clone()))
+    let quiet = |words: String| {
+        text(words)
             .max_w(px(360.0))
             .text_center()
             .text_xs()
-            .text_color(move || theme().muted_foreground),
-    )
-    .into_element()
+            .text_color(move || theme().muted_foreground)
+    };
+    dynamic(move || {
+        let e = empty.get();
+        view()
+            .test_id("assistant-empty")
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_4()
+            .child(icon_in(Glyph::Model, 32.0, move || {
+                theme().muted_foreground
+            }))
+            .child(
+                text(e.heading)
+                    .text_xl()
+                    .text_center()
+                    .text_color(move || theme().foreground),
+            )
+            .child(quiet(e.about))
+            .child(quiet(e.no_orders))
+            .into_element()
+    })
 }
 
 /// Message `i`, following its own words: drawn again only if who wrote it
@@ -247,13 +272,42 @@ fn message(messages: Memo<Vec<Message>>, i: usize) -> AnyElement {
         .into_element()
 }
 
-/// The message box and its buttons, never drawn again: the box keeps its
-/// text, caret and focus while the messages change.
+/// Starts over with an empty chat.
+fn new_chat(key: String, a: Memo<Assistant>) -> AnyElement {
+    let can = computed(move || a.with(|a| a.can_new_chat));
+    let colour = move || {
+        if can.get() {
+            theme().foreground
+        } else {
+            token(LOOK_TOKENS.faint)
+        }
+    };
+    button()
+        .test_id("assistant-new-chat")
+        .disabled(move || !can.get())
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .h(px(size::PILL))
+        .px_3()
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .on_press(move || post(&key, Action::NewChat))
+        .child(live_words(
+            move || a.with(|a| a.labels.new_chat.clone()),
+            colour,
+        ))
+        .into_element()
+}
+
+/// The message box with Send in it, never drawn again: the box keeps its
+/// text, caret and focus while the messages change. Stop stands beside
+/// Send while an answer is being written.
 fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
     let draft = signal(String::new());
     let can_send = computed(move || a.with(|a| a.can_send));
     let can_stop = computed(move || a.with(|a| a.can_stop));
-    let can_new = computed(move || a.with(|a| a.can_new_chat));
     let labels = computed(move || a.with(|a| a.labels.clone()));
     let hint = computed(move || a.with(|a| a.hint.clone()));
     // The box empties once the host has taken what it held.
@@ -279,16 +333,28 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
         }
     };
     let send_box = send.clone();
-    let (k_stop, k_new) = (key.clone(), key);
+    let round = |id: &str| {
+        button()
+            .test_id(id)
+            .flex_none()
+            .size(px(32.0))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+    };
     view()
         .flex_none()
         .flex_row()
         .items_center()
-        .gap_1()
-        .px_2()
-        .py_1p5()
-        .border_t_1()
-        .border_color(move || token(LOOK_TOKENS.pane_line))
+        .m_2()
+        .pl_4()
+        .pr_1()
+        .h(px(42.0))
+        .rounded_full()
+        .border_1()
+        .border_color(move || token(LOOK_TOKENS.card_line))
+        .focus_within(|s| s.border_color(move || theme().ring))
+        .bg(move || token(LOOK_TOKENS.pill))
         .child(
             input()
                 .test_id("assistant-box")
@@ -298,84 +364,44 @@ fn compose(key: String, a: Memo<Assistant>) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .h(px(28.0))
-                .px_3()
-                .rounded_full()
-                .border_1()
-                .border_color(move || token(LOOK_TOKENS.card_line))
-                .bg(move || token(LOOK_TOKENS.pill))
+                .bg(AdaptiveColor::TRANSPARENT)
                 .text_sm()
                 .text_color(move || theme().foreground)
                 .on_change(move |typed: &str| draft.set(typed.to_owned()))
                 .on_submit(move |_: &str| send_box()),
         )
-        .child(
-            button()
-                .test_id("assistant-send")
-                .disabled(move || !sendable())
-                .rounded_full()
-                .px_3()
-                .py_1()
-                .bg(move || {
-                    if sendable() {
-                        theme().primary
-                    } else {
-                        theme().muted
-                    }
-                })
-                .on_press(send)
-                .child(
-                    text(move || labels.with(|l| l.send.clone()))
-                        .text_xs()
-                        .text_color(move || {
-                            if sendable() {
-                                theme().primary_foreground
-                            } else {
-                                theme().muted_foreground
-                            }
-                        }),
-                ),
-        )
         .child(dynamic(move || {
             can_stop.get().then(|| {
-                let key = k_stop.clone();
-                button()
-                    .test_id("assistant-stop")
-                    .rounded_full()
-                    .px_3()
-                    .py_1()
-                    .bg(move || token(LOOK_TOKENS.pill))
-                    .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
-                    .active(|s| s.bg(move || theme().accent))
+                let key = key.clone();
+                round("assistant-stop")
+                    .accessibility_label(labels.with(|l| l.stop.clone()))
+                    .bg(move || token(LOOK_TOKENS.pill_hover))
                     .on_press(move || post(&key, Action::Stop))
-                    .child(
-                        text(move || labels.with(|l| l.stop.clone()))
-                            .text_xs()
-                            .text_color(move || theme().foreground),
-                    )
+                    .child(icon_in(Glyph::Stop, 16.0, move || theme().foreground))
                     .into_element()
             })
         }))
         .child(
-            button()
-                .test_id("assistant-new-chat")
-                .disabled(move || !can_new.get())
-                .rounded_full()
-                .px_3()
-                .py_1()
-                .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
-                .active(|s| s.bg(move || theme().accent))
-                .on_press(move || post(&k_new, Action::NewChat))
-                .child(
-                    text(move || labels.with(|l| l.new_chat.clone()))
-                        .text_xs()
-                        .text_color(move || {
-                            if can_new.get() {
-                                theme().foreground
-                            } else {
-                                theme().muted_foreground
-                            }
-                        }),
-                ),
+            round("assistant-send")
+                .accessibility_label(move || {
+                    Some(SharedString::from(labels.with(|l| l.send.clone())))
+                })
+                .disabled(move || !sendable())
+                .bg(move || {
+                    if sendable() {
+                        theme().foreground
+                    } else {
+                        token(LOOK_TOKENS.pill)
+                    }
+                })
+                .on_press(send)
+                .child(icon_in(Glyph::Send, 16.0, move || {
+                    if sendable() {
+                        theme().background
+                    } else {
+                        theme().muted_foreground
+                    }
+                })),
         )
         .into_element()
 }

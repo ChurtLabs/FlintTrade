@@ -85,20 +85,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" \
             target/release/flinttrade-desk --bench 10 --reset-layout --layout "$RUNNER_TEMP/desk-layout.json" \
             | tee "$RUNNER_TEMP/bench.txt"
-          # The same with the main window's shell on NSH (the trial behind
-          # --nsh-shell), to compare the two shells' window frames.
+          # The same with the main window's shell on GPUI Kit (--kit-shell),
+          # to compare the two shells' window frames.
           xvfb-run -a -s "-screen 0 1600x1000x24" \
-            target/release/flinttrade-desk --bench 10 --reset-layout --nsh-shell --layout "$RUNNER_TEMP/desk-layout-nsh.json" \
-            | tee "$RUNNER_TEMP/bench-nsh.txt"
+            target/release/flinttrade-desk --bench 10 --reset-layout --kit-shell --layout "$RUNNER_TEMP/desk-layout-kit.json" \
+            | tee "$RUNNER_TEMP/bench-kit.txt"
           size=$(wc -c < target/release/flinttrade-desk)
           {
             echo "### Desk, Linux release build: $((size / 1048576)) MB"
             echo '```'
             cat "$RUNNER_TEMP/bench.txt"
             echo '```'
-            echo "#### With --nsh-shell"
+            echo "#### With --kit-shell"
             echo '```'
-            cat "$RUNNER_TEMP/bench-nsh.txt"
+            cat "$RUNNER_TEMP/bench-kit.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name != 'merge_group'

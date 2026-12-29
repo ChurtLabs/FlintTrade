@@ -155,7 +155,7 @@ fn smile(forward: f64, lift: f64) -> ChainBody {
                 at: forward,
                 ink: Ink::Ink,
                 label: format!("Synthetic future {:.2}", 23_950.0 + 50.0 * forward),
-                right: false,
+                ..Mark::default()
             }],
             ..Plot::default()
         })),
@@ -249,16 +249,22 @@ fn the_table_shows_the_hosts_rows_and_posts_a_pick_and_the_controls() {
             "Synthetic future",
             "24,012.35",
             "10 strikes each side",
-            "Prices from Upstox.",
         ],
     );
+    app.press("id:notes").expect("the notes");
+    app.wait_for("text:Prices from Upstox.").expect("the notes");
+    app.press_key("Escape").expect("close them");
+    app.wait_for_gone("text:Prices from Upstox.", Duration::from_secs(5))
+        .expect("closed");
     app.press("role:button[74.90]")
         .expect("press the put's price");
     app.press("id:chain-oi_unit").expect("the unit");
     app.press("text:IV smile").expect("the smile");
     app.press("role:button[More strikes]")
         .expect("more strikes");
-    app.press("text:BANKNIFTY").expect("another index");
+    app.press("id:pick-underlying").expect("the indexes");
+    app.wait_for("id:choice-underlying-1").expect("the indexes");
+    app.press("id:choice-underlying-1").expect("another index");
     assert_eq!(
         acts_after(&mut app, &acts, 5),
         [

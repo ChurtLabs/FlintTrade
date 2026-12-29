@@ -12,7 +12,8 @@ use nsh_base::{data_table, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Tone, empty_state, foot_note, ink, numbers};
+use super::options::{self, Choices, Figure};
+use super::{Art, Tone, empty_with, foot_note, ink, numbers};
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +21,12 @@ pub struct Board {
     /// The strip across the top: the account's heading and when it was
     /// read.
     pub heading: Option<Heading>,
+    /// The figure the widget is opened for, and those under it.
+    #[serde(default)]
+    pub summary: Option<Summary>,
+    /// The lists to choose from.
+    #[serde(default)]
+    pub tabs: Option<Choices>,
     /// The rows, or what shows in their place.
     pub body: Body,
     /// The note at the foot.
@@ -33,6 +40,21 @@ pub struct Heading {
     pub title: String,
     /// When the figures were read: `Read at 10:41:00 IST`.
     pub read_at: Option<String>,
+}
+
+/// One large figure, with smaller ones under it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    /// Its label.
+    pub label: String,
+    /// The figure, formatted.
+    pub value: String,
+    /// Its colour.
+    pub tone: Tone,
+    /// When it was read.
+    pub read_at: Option<String>,
+    /// The figures it is made of, each on a line of its own.
+    pub parts: Vec<Figure>,
 }
 
 /// The rows, or what shows in their place.
@@ -52,6 +74,9 @@ pub enum Body {
         heading: String,
         /// How to fill it.
         detail: String,
+        /// The drawing over them.
+        #[serde(default)]
+        art: Art,
     },
 }
 
@@ -161,7 +186,9 @@ enum Shape {
 }
 
 /// The board `board` holds.
-pub(super) fn draw(board: Memo<Board>) -> AnyElement {
+pub(super) fn draw(key: String, board: Memo<Board>) -> AnyElement {
+    let summary = computed(move || board.with(|b| b.summary.clone()));
+    let tabs = computed(move || board.with(|b| b.tabs.clone()));
     let heading = computed(move || board.with(|b| b.heading.clone()));
     let foot = computed(move || board.with(|b| b.foot.clone()));
     let shape = computed(move || {
@@ -172,7 +199,7 @@ pub(super) fn draw(board: Memo<Board>) -> AnyElement {
         })
     });
     let body = dynamic(move || match shape.get() {
-        Shape::Table => table(computed(move || match board.with(|b| b.body.clone()) {
+        Shape::Table => fitted(computed(move || match board.with(|b| b.body.clone()) {
             Body::Table(t) => t,
             _ => Table::default(),
         })),
@@ -189,16 +216,35 @@ pub(super) fn draw(board: Memo<Board>) -> AnyElement {
         .into_element(),
         Shape::Empty => {
             let words = move || match board.with(|b| b.body.clone()) {
-                Body::Empty { heading, detail } => (heading, detail),
+                Body::Empty {
+                    heading, detail, ..
+                } => (heading, detail),
                 _ => (String::new(), String::new()),
             };
-            empty_state(move || words().0, move || words().1).into_element()
+            let art = computed(move || {
+                board.with(|b| match b.body {
+                    Body::Empty { art, .. } => art,
+                    _ => Art::default(),
+                })
+            });
+            empty_with(art.get(), move || words().0, move || words().1).into_element()
         }
     });
     view()
         .size_full()
         .flex_col()
         .child(dynamic(move || heading.get().map(strip)))
+        .child(dynamic(move || {
+            tabs.get().map(|row| {
+                view()
+                    .flex_none()
+                    .px_2()
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .child(options::choices(&key, row))
+            })
+        }))
+        .child(dynamic(move || summary.get().map(summary_strip)))
         .child(view().flex_1().min_h_0().child(body))
         .child(dynamic(move || {
             foot.get().map(|words| foot_note(move || words.clone()))
@@ -231,6 +277,174 @@ fn strip(heading: Heading) -> AnyElement {
                 .text_xs()
                 .text_color(move || theme().muted_foreground)
         }))
+        .into_element()
+}
+
+/// The large figure at the top, and those it is made of.
+fn summary_strip(s: Summary) -> AnyElement {
+    let tone = s.tone;
+    let quiet = |words: String| {
+        text(words)
+            .text_xs()
+            .text_color(move || theme().muted_foreground)
+    };
+    view()
+        .test_id("board-summary")
+        .flex_none()
+        .px_3()
+        .pt_3()
+        .pb_2()
+        .gap_1()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .child(
+                    text(s.label)
+                        .flex_grow(1.0)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .children(s.read_at.map(quiet)),
+        )
+        .child(
+            text(s.value)
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(tone)),
+        )
+        .children(s.parts.into_iter().map(|f| {
+            let tone = f.tone;
+            view()
+                .flex_row()
+                .items_center()
+                .child(quiet(f.label).flex_grow(1.0))
+                .child(
+                    text(f.value)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(move || ink(tone)),
+                )
+        }))
+        .into_element()
+}
+
+/// The rows as a table where its columns fit, or else each row as two
+/// lines: its first and last cells, then the ones between by name.
+fn fitted(rows: Memo<Table>) -> AnyElement {
+    let room = signal(0.0_f32);
+    let stacked = computed(move || {
+        let needed: f32 = rows.with(|t| t.columns.iter().map(|c| c.width).sum());
+        room.get() > 0.0 && room.get() < needed
+    });
+    view()
+        .size_full()
+        .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
+        .child(dynamic(move || {
+            if stacked.get() {
+                stack(rows)
+            } else {
+                table(rows)
+            }
+        }))
+        .into_element()
+}
+
+/// The rows as two lines each.
+fn stack(rows: Memo<Table>) -> AnyElement {
+    scroll()
+        .test_id("board-stack")
+        .flex_1()
+        .min_h_0()
+        .child(each(
+            move || rows.with(|t| (0..t.rows.len()).collect::<Vec<_>>()),
+            |i: &usize| *i,
+            move |i, _| {
+                dynamic(move || {
+                    let (names, cells) = rows.with(|t| {
+                        let names: Vec<String> =
+                            t.columns.iter().map(|c| c.title.clone()).collect();
+                        (names, t.rows.get(i.get()).cloned().unwrap_or_default())
+                    });
+                    stacked_row(names, cells)
+                })
+            },
+        ))
+        .into_element()
+}
+
+/// One row as two lines.
+fn stacked_row(names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
+    let figure = |cell: &Cell| {
+        let tone = cell.tone;
+        text(cell.text.clone())
+            .text_xs()
+            .font_family(numbers)
+            .tabular_nums()
+            .text_color(move || ink(tone))
+    };
+    let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
+        return view().into_element();
+    };
+    let between = names
+        .iter()
+        .zip(&cells)
+        .skip(1)
+        .take(cells.len().saturating_sub(2))
+        .filter(|(_, c)| !c.text.is_empty())
+        .map(|(name, cell)| {
+            view()
+                .flex_row()
+                .items_baseline()
+                .gap_1()
+                .child(
+                    text(name.clone())
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(figure(cell))
+        });
+    view()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .gap_1()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(
+            view()
+                .flex_row()
+                .items_baseline()
+                .gap_2()
+                .child(
+                    figure(first)
+                        .flex_1()
+                        .min_w_0()
+                        .number_of_lines(1)
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(figure(last).flex_none().font_weight(FontWeight::SEMIBOLD)),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_x_3()
+                .gap_y_0p5()
+                .children(between)
+                .children(last.note.clone().map(|note| {
+                    text(note)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground)
+                })),
+        )
         .into_element()
 }
 
@@ -331,6 +545,8 @@ mod tests {
                 title: "Practice positions".into(),
                 read_at: Some("Read at 10:41:00 IST".into()),
             }),
+            summary: None,
+            tabs: None,
             body: Body::Table(Table {
                 columns: vec![Column {
                     title: "Open P&L".into(),

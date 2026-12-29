@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use super::WidgetHandles;
 use super::basket::{kind_text, side_text};
+use super::payoff::Following;
 use crate::basket::NewLeg;
 use crate::chain_view;
 use crate::payoff_view::{self, PayoffView};
@@ -55,6 +56,7 @@ pub struct StrategyPanel {
     expiries: Vec<IstDateTime>,
     legs: Vec<NewLeg>,
     view: Option<PayoffView>,
+    follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -63,7 +65,10 @@ pub struct StrategyPanel {
 impl StrategyPanel {
     /// A strategy builder restored from `saved`.
     pub fn new(h: &WidgetHandles, saved: Option<&Value>, cx: &mut Context<'_, Self>) -> Self {
-        let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| this.rebuild(cx));
+        let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| {
+            Following::moved(this, |p| &mut p.follows, Self::rebuild, cx);
+        });
+        Following::until_closed(h, cx);
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
         let mut panel = Self {
             h: h.clone(),
@@ -71,6 +76,7 @@ impl StrategyPanel {
             expiries: Vec::new(),
             legs: Vec::new(),
             view: None,
+            follows: Following::default(),
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_look],
@@ -80,22 +86,27 @@ impl StrategyPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
-            self.expiries.clear();
-            self.legs.clear();
-            self.view = None;
-            cx.notify();
-            return;
-        };
+        let strikes: Vec<u32> = self.legs.iter().map(|l| l.strike).collect();
+        self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
         let s = self.settings;
-        self.expiries = feed.expiries();
-        let expiry = self.expiries[s.expiry.min(self.expiries.len() - 1)];
-        let chain = chain_view::build(feed, expiry, chain_view::MIN_EACH_SIDE);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let atm = chain.atm.round().max(0.0) as u32;
-        self.legs = s.preset.legs(atm, s.gap, expiry, s.lots);
-        let basket = s.preset.basket(atm, s.gap, expiry, s.lots);
-        self.view = payoff_view::build(feed, &basket, 0, feed.now());
+        let prices = super::payoff::prices(self.h.market.read(cx));
+        let built = prices.and_then(|prices| {
+            let expiries = prices.expiries();
+            let expiry = *expiries.get(s.expiry).or_else(|| expiries.first())?;
+            let chain = prices.chain(expiry)?;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let atm = chain.atm.round().max(0.0) as u32;
+            let legs = s.preset.legs(atm, s.gap, expiry, s.lots);
+            let basket = s.preset.basket(atm, s.gap, expiry, s.lots);
+            let view = payoff_view::build(&prices, &basket, 0, prices.now());
+            Some((expiries, legs, view))
+        });
+        let before = std::mem::take(&mut self.legs);
+        (self.expiries, self.legs, self.view) = built.unwrap_or_default();
+        if self.legs != before {
+            let strikes: Vec<u32> = self.legs.iter().map(|l| l.strike).collect();
+            self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
+        }
         cx.notify();
     }
 
@@ -169,7 +180,12 @@ pub fn screen(
                 expiries
                     .iter()
                     .enumerate()
-                    .map(|(i, e)| (chain_view::expiry_text(*e), i == s.expiry))
+                    .map(|(i, e)| {
+                        (
+                            chain_view::expiry_text(*e),
+                            i == s.expiry.min(expiries.len() - 1),
+                        )
+                    })
                     .collect(),
             ),
         ],
@@ -203,8 +219,11 @@ pub fn screen(
 
 impl ScreenPanel for StrategyPanel {
     fn screen(&self, cx: &App) -> Screen {
-        if self.h.market.read(cx).feed.is_none() {
+        if !self.h.market.read(cx).has_prices() {
             return super::payoff::no_market_data();
+        }
+        if self.legs.is_empty() {
+            return super::payoff::waiting();
         }
         Screen::Strategy(Box::new(screen(
             self.settings,
@@ -341,7 +360,7 @@ mod tests {
         let atm = chain.atm.round().max(0.0) as u32;
         let legs = s.preset.legs(atm, s.gap, expiries[0], s.lots);
         let basket = s.preset.basket(atm, s.gap, expiries[0], s.lots);
-        let view = payoff_view::build(&feed, &basket, 0, feed.now());
+        let view = payoff_view::build(&(&feed).into(), &basket, 0, feed.now());
         let shown = screen(s, &expiries, &legs, view.as_ref());
         assert_eq!(shown.rows[0].choices.len(), Outlook::ALL.len());
         assert_eq!(shown.rows[2].choices.len(), expiries.len());

@@ -64,8 +64,11 @@ pub const MAX_EACH_SIDE: usize = STRIKES_EACH_SIDE;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChainLook {
-    /// Calls, strikes and puts in a table.
+    /// Each strike's call and put price and change, with the open interest
+    /// drawn under the strike.
     #[default]
+    Prices,
+    /// Calls, strikes and puts in a table with every figure.
     Table,
     /// Call and put IV by strike.
     Smile,
@@ -75,12 +78,13 @@ pub enum ChainLook {
 
 impl ChainLook {
     /// Every view, in the widget's order.
-    pub const ALL: [Self; 3] = [Self::Table, Self::Smile, Self::Heatmap];
+    pub const ALL: [Self; 4] = [Self::Prices, Self::Table, Self::Smile, Self::Heatmap];
 
     /// The view's name on its button.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Prices => desk::CHAIN_PRICES,
             Self::Table => desk::CHAIN_TABLE,
             Self::Smile => desk::IV_SMILE,
             Self::Heatmap => desk::GREEKS_HEATMAP,
@@ -461,6 +465,32 @@ impl ChainRow {
     pub fn strike_text(&self) -> String {
         strike_label(self.strike)
     }
+}
+
+/// The share of the largest open interest in `rows` that the call and the
+/// put of each row have, 0 to 1, in the rows' order. All nothing where no
+/// open interest was sent.
+#[must_use]
+pub fn oi_shares(rows: &[ChainRow]) -> Vec<(f32, f32)> {
+    let of = |cell: &SideCell| cell.oi.unwrap_or(0);
+    let most = rows
+        .iter()
+        .flat_map(|r| [of(&r.call), of(&r.put)])
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    let share = |cell: &SideCell| (of(cell) as f64 / most as f64) as f32;
+    rows.iter()
+        .map(|r| (share(&r.call), share(&r.put)))
+        .collect()
+}
+
+/// How many of `rows`, from the lowest strike, lie under the money: those
+/// whose call is in the money.
+#[must_use]
+pub fn under_the_money(rows: &[ChainRow]) -> usize {
+    rows.iter().take_while(|r| r.call.itm).count()
 }
 
 /// The chain on one expiry, ready to draw.
@@ -1289,7 +1319,7 @@ mod tests {
         let round = ChainSettings::saved(Some(&serde_json::to_value(saved_back()).expect("json")));
         assert_eq!(round, saved_back());
         assert_eq!(OiUnit::Lots.other(), OiUnit::Quantity);
-        assert_eq!(ChainLook::ALL.map(ChainLook::name).len(), 3);
+        assert_eq!(ChainLook::ALL.map(ChainLook::name).len(), 4);
     }
 
     mod live {
