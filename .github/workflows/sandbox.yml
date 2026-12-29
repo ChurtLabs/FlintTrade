@@ -72,4 +72,4 @@ jobs:
       - name: Python
         run: FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-sandbox --test python -- --ignored --nocapture
       - name: Trading scripts
-        run: FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-script --test python -- --ignored --nocapture
+        run: FLINTTRADE_SANDBOX_WHEEL="$PWD/wheel.zip" FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-script --test python -- --ignored --nocapture

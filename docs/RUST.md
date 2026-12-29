@@ -167,6 +167,8 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - **It can't see ahead.** The script gets the finished candles and the opening price of the one it is in, as it would from its platform at that moment. `time.sleep` moves the clock, and the next candle is handed over when the clock reaches it.
 - **Orders.** A market order fills at the opening price the script sees. Stops and limits are followed through the later candles; when one candle reaches both, the stop comes first and the result says how often that happened. Intraday positions close at the day's last price. Charges and slippage are not in the trades; what compares them adds its own.
 - **Nothing is skipped.** A test has the candles of one symbol. A call that it can't answer, such as another symbol, the option chain, live price streams, threads or the script's own web requests, ends the test with that reason, even when the script catches every error.
+- **A process of its own.** The app holds broker keys, so `test_apart` starts `flinttrade-script` for each test. That process gets the script and the candles, no environment, and is ended when the user stops the test or the time is up.
+- **The download.** Python for WebAssembly is an optional 129 MB file from PyPI. `Python::install` unpacks it only when it is exactly the file that the box's security test used. No screen offers it yet.
 - **What it was checked against.** OpenAlgo's EMA Crossover and Supertrend sample scripts, unchanged, gave the same 68 and 100 trades as their own functions called candle by candle outside the box, on made-up candles. It was not compared with a running OpenAlgo.
 
 ### Storage

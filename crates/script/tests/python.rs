@@ -423,3 +423,33 @@ while client.orderstatus(order_id=stop["orderid"])["data"]["order_status"] != "c
     assert_eq!(found[0].exit.time, hit.open_time);
     assert_eq!(found[0].exit.price, stop.min(hit.open));
 }
+
+#[test]
+#[ignore = "needs Python for WebAssembly"]
+fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
+    use std::{process::Command, sync::atomic::AtomicBool};
+    let Some(wheel) = std::env::var_os("FLINTTRADE_SANDBOX_WHEEL") else {
+        eprintln!("skipped: FLINTTRADE_SANDBOX_WHEEL is not set");
+        return;
+    };
+    let folder = tempfile::tempdir().expect("a folder");
+    let python = flinttrade_script::Python::new(folder.path(), flinttrade_script::Python::DOWNLOAD);
+    python.install(&PathBuf::from(wheel)).expect("installed");
+    let candles = candles(2);
+    let setup = Setup {
+        symbol: "SBIN",
+        exchange: "NSE",
+        minutes: 5,
+        candles: &candles,
+        from: 20,
+    };
+    let apart = flinttrade_script::test_apart(
+        Command::new(env!("CARGO_BIN_EXE_flinttrade-script")),
+        &python,
+        CROSSOVER,
+        &setup,
+        flinttrade_script::Times::default(),
+        &AtomicBool::new(false),
+    );
+    assert_eq!(apart.expect("a result"), test(CROSSOVER, &candles));
+}

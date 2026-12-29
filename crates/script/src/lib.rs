@@ -9,11 +9,19 @@
 //! side of the box and are handed over one at a time, as the script waits
 //! for them. A call that can't be answered truthfully ends the test and says
 //! which one it was; it is never skipped.
+//!
+//! The app holds broker keys, so it doesn't run the box itself: [`test_apart`]
+//! starts another process for each test, and [`serve`] is what that runs.
 
+mod apart;
+mod install;
 mod market;
 
 use flinttrade_sandbox::{Ended, Limits, Sandbox};
+use serde::{Deserialize, Serialize};
 
+pub use apart::{ApartError, Times, serve, test_apart};
+pub use install::{Download, InstallError, Python};
 pub use market::{Market, Order, OrderKind, OrderStatus, Product, Setup};
 
 use flinttrade_strategy::orders::OrderUpdate;
@@ -22,7 +30,8 @@ use flinttrade_strategy::orders::OrderUpdate;
 const GUEST: &str = include_str!("../guest/start.py");
 
 /// How a test ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum How {
     /// The candles ran out, or the script ended by itself.
     Finished,
@@ -37,7 +46,7 @@ pub enum How {
 }
 
 /// What a test found.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tested {
     pub how: How,
     /// Every order the script gave.

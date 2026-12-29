@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::orders::{Candle, Fill, FillReason, OrderState, OrderUpdate, Side};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// More questions than this without waiting for the next candle and the
@@ -31,7 +31,8 @@ pub struct Setup<'a> {
     pub from: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OrderKind {
     Market,
     Limit,
@@ -48,7 +49,8 @@ pub enum Product {
     Carried,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OrderStatus {
     Open,
     /// At this average price.
@@ -57,7 +59,7 @@ pub enum OrderStatus {
 }
 
 /// An order the script gave.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub number: u64,
     pub time: IstDateTime,
@@ -68,6 +70,7 @@ pub struct Order {
     pub trigger: Decimal,
     pub status: OrderStatus,
     /// A stop whose trigger was reached and whose limit was not.
+    #[serde(skip)]
     is_triggered: bool,
 }
 
