@@ -111,10 +111,10 @@ fn a_snapshot_gives_exact_prices_and_previous_closes() {
     // No price yet for a strike nobody sent, and none for a test stock.
     assert_eq!(live.quote(Instrument::nifty_put(25_950)), None);
     assert_eq!(live.quote(Instrument::test_share(0)), None);
-    // At the money: the listed strike nearest the future.
+    // At the money on the 50-point grid, from the future.
     assert_eq!(
         live.atm_strike(Underlying::NIFTY),
-        Some(Strike::rupees(26_000))
+        Some(Strike::rupees(26_100))
     );
     // A snapshot only sets where the volume starts: no candle yet.
     let series = live.series(Instrument::NIFTY_FUT).expect("series");
@@ -401,21 +401,14 @@ fn a_rolled_future_or_expiry_drops_the_old_contracts_prices() {
 }
 
 #[test]
-fn the_money_is_the_nearest_listed_strike_the_higher_half_way() {
+fn niftys_money_strike_rounds_half_way_up_on_its_grid() {
     for (future, strike) in [
         ("26025.00", 26_050),
         ("26024.99", 26_000),
         ("26075.00", 26_100),
         ("25975.00", 26_000),
     ] {
-        let mut live = LivePrices::default();
-        live.set_book(IdBook::from_engine(&answer_for(
-            "NIFTY",
-            INDEX,
-            49_229,
-            &["25950", "26000", "26050", "26100"],
-            65,
-        )));
+        let mut live = live();
         live.apply(
             &quote(FUTURE, future, at(10, 0, 0), "25990.00", true),
             at(10, 0, 0),
@@ -425,6 +418,29 @@ fn the_money_is_the_nearest_listed_strike_the_higher_half_way() {
             Some(Strike::rupees(strike)),
             "{future}"
         );
+    }
+}
+
+#[test]
+fn another_underlyings_money_is_its_nearest_listed_strike() {
+    let share = Underlying::new("ITC").expect("share");
+    for (future, strike) in [("263.70", "262.50"), ("263.75", "265"), ("400.00", "265")] {
+        let mut live = LivePrices::default();
+        live.set_book(IdBook::from_engine(&answer_for(
+            "ITC",
+            "NSE:INE154A01025",
+            70_000,
+            &["262.5", "265"],
+            1_600,
+        )));
+        live.apply(
+            &quote("NFO:70000", future, at(10, 0, 0), "260.00", true),
+            at(10, 0, 0),
+        );
+        let money = live.atm_strike(share).expect("a strike");
+        assert_eq!(money.label(), strike, "{future}");
+        // NIFTY has no price here, so no money strike.
+        assert_eq!(live.atm_strike(Underlying::NIFTY), None);
     }
 }
 

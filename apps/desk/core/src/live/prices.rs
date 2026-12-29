@@ -22,13 +22,15 @@ use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as FeedQuote};
 use flinttrade_view::engine::{MarketState, PriceGreeks, PriceLevel, PriceQuote};
 use flinttrade_view::model::Feed;
+use rust_decimal::RoundingStrategy;
+use rust_decimal::prelude::ToPrimitive as _;
 use time::Time;
 
 use super::baseline::{OiBaseline, OiBaselines};
 use super::book::{IdBook, Target};
 use super::source::Stage;
 use crate::candles::{Candle, Series};
-use crate::feed::MAX_CANDLES;
+use crate::feed::{MAX_CANDLES, STRIKE_STEP};
 use crate::instrument::Instrument;
 use crate::quotes::Quote;
 use crate::underlying::{Strike, Underlying, nearest};
@@ -457,16 +459,22 @@ impl LivePrices {
         })
     }
 
-    /// The listed strike nearest `underlying`'s future (or its spot,
-    /// before the future has traded).
+    /// The strike nearest `underlying`'s future (or its spot, before the
+    /// future has traded): for NIFTY, whose options the desk orders, on its
+    /// 50-point grid, half way going up; for any other, the nearest listed.
     #[must_use]
     pub fn atm_strike(&self, underlying: Underlying) -> Option<Strike> {
-        let strikes = self.book.as_ref()?.chain(underlying)?.strikes();
         let spot = self
             .live_quote(Instrument::future(underlying))
             .or_else(|| self.spot(underlying))?
             .last;
-        nearest(&strikes, spot)
+        if underlying.is_nifty() {
+            let step = Decimal::try_from(STRIKE_STEP).ok()?;
+            let steps =
+                (spot / step).round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+            return (steps * step).to_u32().map(Strike::rupees);
+        }
+        nearest(&self.book.as_ref()?.chain(underlying)?.strikes(), spot)
     }
 
     /// `instrument`'s candles for the chart: the closed ones and the one

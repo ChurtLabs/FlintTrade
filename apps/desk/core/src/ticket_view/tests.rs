@@ -631,13 +631,13 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     let v = view(&Form::default(), Some(Mode::Practice));
     let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, ["FUT", "ATM CE", "ATM PE"]);
-    assert_eq!(v.choices[1].instrument, Instrument::nifty_call(26_000));
+    assert_eq!(v.choices[1].instrument, Instrument::nifty_call(26_100));
     assert!(v.choices[0].chosen && !v.choices[1].chosen);
     // An instrument it follows from a link comes first.
-    let v = view(&form(PUT, Side::Buy, "1"), Some(Mode::Practice));
-    assert_eq!(v.choices[0].label, "25,950 PE");
+    let v = view(&form(CALL, Side::Buy, "1"), Some(Mode::Practice));
+    assert_eq!(v.choices[0].label, "26,000 CE");
     assert!(v.choices[0].chosen);
-    assert_eq!(v.instrument, "NIFTY 25,950 PE");
+    assert_eq!(v.instrument, "NIFTY 26,000 CE");
     // A contract the engine has not named.
     let v = view(
         &form(Instrument::nifty_call(30_000), Side::Buy, "1"),

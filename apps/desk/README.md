@@ -766,8 +766,8 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   IV, the Greeks and the best bid and ask),
   and what a depth widget shows at `depth` (five levels a side); see
   [Option chain and depth](#option-chain-and-depth). The chart's at-the-money call and put
-  are at the listed strike nearest the future's last price, the higher one
-  half way. A chart whose instrument has no price yet draws no candles and says
+  are at the strike nearest the future's last price, the higher one half
+  way: on the 50-point grid for NIFTY, the listed strikes for the others. A chart whose instrument has no price yet draws no candles and says
   "No live price for this symbol". When the next day's instruments name a
   new future or a new expiry, the old contract's prices and candles are
   dropped, even where the desk's name for it stays the same.
