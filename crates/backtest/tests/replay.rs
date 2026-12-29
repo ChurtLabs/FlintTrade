@@ -593,6 +593,90 @@ fn a_stop_set_off_in_a_thin_candle_is_not_forgotten() {
     assert_eq!(replay.fills[1].price, d("99"), "sold at the next open");
 }
 
+/// Candles on `DAY`, with nothing traded in those listed.
+fn quiet(rows: &[[&str; 4]], empty: &[usize]) -> Vec<Candle> {
+    let mut candles = candles_on(DAY, rows);
+    for &at in empty {
+        candles[at].bar.volume = Some(d("0"));
+    }
+    candles
+}
+
+#[test]
+fn a_candle_with_no_trades_does_not_count_as_a_late_one() {
+    let candles = quiet(
+        &[["100"; 4], ["100"; 4], ["100"; 4], ["103"; 4], ["104"; 4]],
+        &[1, 2],
+    );
+    let mut setup = setup(share(), Product::Mis);
+    setup.late_candles = 1;
+    let replay = Replay::run(
+        &setup,
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[0].price, d("104"));
+}
+
+#[test]
+fn a_candle_with_no_trades_sets_off_no_stop() {
+    // The empty candle repeats a price under the stop; the next trade is
+    // above it.
+    let mut order = market("in", Side::Buy, 1);
+    order.stop = Some(d("95"));
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &quiet(&[["100"; 4], ["100"; 4], ["94"; 4], ["101"; 4]], &[2]),
+        &mut script(vec![(0, vec![place(order)])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[1].cause, Cause::DayEnd);
+    assert_eq!(replay.fills[1].price, d("101"));
+    assert_eq!(replay.untraded_closes, 0);
+}
+
+#[test]
+fn a_day_order_lapses_after_a_day_with_no_trades() {
+    let mut candles = quiet(&[["100"; 4], ["100"; 4]], &[1]);
+    candles.extend(candles_on(date!(2026 - 06 - 02), &[["100"; 4], ["100"; 4]]));
+    let replay = Replay::run(
+        &setup(share(), Product::Cnc),
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert!(replay.fills.is_empty());
+    assert_eq!(
+        replay.updates.last().expect("update").state,
+        OrderState::Lapsed
+    );
+}
+
+#[test]
+fn the_square_off_waits_for_a_trade_and_a_day_without_one_is_counted() {
+    let rows = [["100"; 4], ["100"; 4], ["100"; 4], ["90"; 4]];
+    let mut setup = setup(share(), Product::Mis);
+    setup.square_off = Some(time!(09:25));
+    let run = |empty: &[usize]| {
+        Replay::run(
+            &setup,
+            &quiet(&rows, empty),
+            &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+        )
+        .expect("replay")
+    };
+    let waited = run(&[2]);
+    assert_eq!(waited.fills[1].cause, Cause::SquareOff);
+    assert_eq!(waited.fills[1].price, d("90"));
+    assert_eq!(waited.untraded_closes, 0);
+    // Nothing traded again that day: closed at the last price known, and
+    // said so.
+    let stuck = run(&[2, 3]);
+    assert_eq!(stuck.fills[1].cause, Cause::DayEnd);
+    assert_eq!(stuck.untraded_closes, 1);
+}
+
 // Stops and targets.
 
 fn bracket(stop: &str, target: &str) -> Order {

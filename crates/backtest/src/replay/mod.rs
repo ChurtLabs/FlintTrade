@@ -301,6 +301,9 @@ pub struct Replay {
     /// Fills dated before the charges table's first row for them, charged at
     /// that first rate. Those costs are an estimate.
     pub estimated_charges: usize,
+    /// Intraday positions closed at the day's end at the last known price
+    /// because nothing traded any more. Really, they might not have closed.
+    pub untraded_closes: usize,
 }
 
 /// Why a run could not be made.

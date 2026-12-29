@@ -67,6 +67,7 @@ struct Run<'a> {
     book: Book,
     assumed_worst: usize,
     estimated_charges: usize,
+    untraded_closes: usize,
 }
 
 impl Replay {
@@ -184,6 +185,7 @@ pub(super) fn play(
         book: Book::new(setup.capital),
         assumed_worst: 0,
         estimated_charges: 0,
+        untraded_closes: 0,
     };
     let mut equity = Vec::with_capacity(candles.len());
     let mut decisions = Vec::with_capacity(candles.len());
@@ -244,6 +246,7 @@ pub(super) fn play(
         equity,
         assumed_worst: run.assumed_worst,
         estimated_charges: run.estimated_charges,
+        untraded_closes: run.untraded_closes,
     };
     Ok((replay, decisions))
 }
@@ -420,6 +423,9 @@ impl Run<'_> {
     fn trade(&mut self, candle: &Candle, day_ends: bool) -> Result<(), PlayError> {
         let day = candle.open_at.date();
         let intraday = self.setup.product == Product::Mis;
+        // Some sources fill a quiet minute with a candle that repeats the
+        // last price. Nothing can trade in it or be set off by it.
+        let quiet = candle.bar.volume.is_some_and(|volume| volume.is_zero());
         self.drop_orders(candle.open_at, &OrderState::Lapsed, |order| {
             order.validity == Validity::Day && order.day.is_some_and(|first| first != day)
         });
@@ -430,12 +436,16 @@ impl Run<'_> {
                 .square_off
                 .is_some_and(|square_off| candle.open_at.time() >= square_off);
         if squared {
-            self.flatten(candle.open_at, candle.bar.open, Cause::SquareOff)?;
+            if !quiet {
+                self.flatten(candle.open_at, candle.bar.open, Cause::SquareOff)?;
+            }
             self.drop_orders(
                 candle.open_at,
                 &OrderState::Refused(Refusal::AfterSquareOff),
                 |_| true,
             );
+        } else if quiet {
+            self.pass(candle);
         } else {
             self.at_open(candle)?;
             self.inside(candle)?;
@@ -443,6 +453,9 @@ impl Run<'_> {
 
         if day_ends {
             if intraday {
+                if quiet && self.book.position().is_some() {
+                    self.untraded_closes += 1;
+                }
                 self.flatten(candle.end_at, candle.bar.close, Cause::DayEnd)?;
                 self.drop_orders(candle.end_at, &OrderState::Lapsed, |_| true);
             } else if self.setup.instrument.expiry == Some(day) {
@@ -451,6 +464,16 @@ impl Run<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A candle in which nothing traded. A day order's day still counts.
+    fn pass(&mut self, candle: &Candle) {
+        for order in &mut self.working {
+            order.new_inside = false;
+            if order.made_at <= candle.open_at && order.wait == 0 {
+                order.day.get_or_insert(candle.open_at.date());
+            }
+        }
     }
 
     /// Orders that trade at the candle's open, first made first.

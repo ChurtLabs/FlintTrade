@@ -130,6 +130,8 @@ pub struct Report {
     pub estimated_charges: usize,
     /// Stops assumed to come before a target in the same candle.
     pub assumed_worst: usize,
+    /// Intraday positions closed at an old price because nothing traded.
+    pub untraded_closes: usize,
 }
 
 impl Report {
@@ -231,6 +233,7 @@ pub fn examine(
         unfinished: real.unfinished,
         estimated_charges: real.estimated_charges,
         assumed_worst: real.assumed_worst,
+        untraded_closes: real.untraded_closes,
     })
 }
 
