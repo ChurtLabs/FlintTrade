@@ -1091,6 +1091,8 @@ name = "flinttrade-backtest"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "flinttrade-store",
+ "flinttrade-strategy",
  "proptest",
  "rayon",
  "serde_json",

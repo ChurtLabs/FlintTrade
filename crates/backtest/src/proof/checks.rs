@@ -100,7 +100,7 @@ pub struct Report {
     /// Whether it did better than the simple rule on the same days, by more
     /// than luck explains.
     pub beats_simple: bool,
-    /// Finished trades.
+    /// Trades, those still open when their dates ended included.
     pub trades: u64,
     /// Trades needed to spot an edge this size. `None` when it lost.
     pub trades_needed: Option<u64>,
@@ -128,7 +128,7 @@ pub struct Report {
     pub unfinished: usize,
     /// Fills whose charges are an estimate.
     pub estimated_charges: usize,
-    /// Stops assumed to come before a target in the same candle.
+    /// Candles that could have ended a trade in two ways; the worse was taken.
     pub assumed_worst: usize,
     /// Intraday positions closed at an old price because nothing traded.
     pub untraded_closes: usize,
@@ -136,6 +136,9 @@ pub struct Report {
     pub brokerage_left_out: usize,
     /// Fills older than the broker's price they were charged.
     pub later_brokerage: usize,
+    /// Candles without a trade that a strategy file was not shown. Its rules
+    /// about the time of day can miss them.
+    pub hidden_candles: usize,
 }
 
 impl Report {
@@ -240,6 +243,7 @@ pub fn examine(
         untraded_closes: real.untraded_closes,
         brokerage_left_out: real.brokerage_left_out,
         later_brokerage: real.later_brokerage,
+        hidden_candles: real.hidden_candles,
     })
 }
 
@@ -269,7 +273,7 @@ fn better(one: &Outcome, other: &Outcome) -> Result<DailyResult, PlayError> {
 pub struct SealedResult {
     /// Whether it made money after costs and more than the simple rule.
     pub passed: bool,
-    /// Finished trades.
+    /// Trades, those still open when their dates ended included.
     pub trades: usize,
     /// Profit after costs.
     pub net: Decimal,

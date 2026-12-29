@@ -67,6 +67,36 @@ impl Book {
         })
     }
 
+    /// The open trade as if what is held had been sold at `price` at `at`,
+    /// without the cost of selling it.
+    pub fn unfinished(
+        &self,
+        price: Decimal,
+        at: IstDateTime,
+        per_unit: Decimal,
+    ) -> Result<Option<Trade>, PlayError> {
+        let Some(running) = &self.running else {
+            return Ok(None);
+        };
+        let left = mul(price, Decimal::from(running.held))?;
+        let value = mul(left, per_unit)?;
+        let gross = match running.side {
+            Side::Buy => add(running.flow, value)?,
+            Side::Sell => sub(running.flow, value)?,
+        };
+        Ok(Some(Trade {
+            side: running.side,
+            units: running.entered,
+            opened_at: running.opened_at,
+            closed_at: at,
+            entry: average(running.entered_cost, running.entered),
+            exit: average(add(running.exited_cost, left)?, running.entered),
+            gross,
+            charges: running.charges,
+            net: sub(gross, running.charges)?,
+        }))
+    }
+
     /// Units held: above zero when long, below when short.
     pub fn signed(&self) -> i128 {
         self.running.as_ref().map_or(0, |running| {

@@ -103,6 +103,15 @@ impl Terms {
             || (self.order_type == OrderType::StopLimit && self.triggered)
     }
 
+    /// Its stop was reached and could not fill: it stays set off.
+    pub fn set_off_for_good(&mut self) {
+        match self.order_type {
+            OrderType::StopMarket => self.order_type = OrderType::Market,
+            OrderType::StopLimit => self.triggered = true,
+            OrderType::Market | OrderType::Limit => {}
+        }
+    }
+
     /// At the candle's first trade.
     pub fn at_open(&self, open: Decimal, slip: &Slip) -> Result<Touch, PlayError> {
         if self.is_limit() {

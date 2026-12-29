@@ -1,0 +1,35 @@
+# The opening range breakout, a well-known intraday idea: the prices of the
+# first minutes set a range, and a close outside it is followed for the day.
+# An example to read, change and test. It makes no promise of a profit.
+strategy("Opening range breakout", candle="5m", holding="intraday")
+
+# The day's first candle is left out. Its opening trade can be far from the
+# market, at a price few could have had.
+range_start = setting("09:20", label="Range starts")
+range_end = setting("09:30", label="Range ends")
+# How many times the range's height to aim for. 0 holds until the square-off.
+target_ranges = setting(0, min=0, max=10, step=1, label="Target, in ranges")
+
+range_high = remember(None)
+range_low = remember(None)
+
+exits(square_off="15:15", last_entry="14:00", entries_per_day=1)
+
+def on_candle():
+    if new_day:
+        range_high = None
+        range_low = None
+    if time >= range_start and close_time <= range_end:
+        range_high = max(or_else(range_high, high), high)
+        range_low = min(or_else(range_low, low), low)
+    # The other side of the range is the stop.
+    elif position == 0 and close > range_high:
+        if target_ranges > 0:
+            buy(equity_percent=95, stop_price=range_low, target_price=close + target_ranges * (range_high - range_low))
+        else:
+            buy(equity_percent=95, stop_price=range_low)
+    elif position == 0 and close < range_low:
+        if target_ranges > 0:
+            sell(equity_percent=95, stop_price=range_high, target_price=close - target_ranges * (range_high - range_low))
+        else:
+            sell(equity_percent=95, stop_price=range_high)
