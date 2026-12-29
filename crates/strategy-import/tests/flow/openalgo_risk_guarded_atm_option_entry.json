@@ -1,0 +1,138 @@
+{
+  "name": "T7 risk-guarded ATM option entry",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "start",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "scheduleType": "once",
+        "executeAt": "2099-01-01",
+        "marketHoursOnly": false
+      }
+    },
+    {
+      "id": "f",
+      "type": "fundCheck",
+      "position": {
+        "x": 0,
+        "y": 100
+      },
+      "data": {
+        "minAvailable": 1000
+      }
+    },
+    {
+      "id": "p",
+      "type": "positionCheck",
+      "position": {
+        "x": 250,
+        "y": 100
+      },
+      "data": {
+        "symbol": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "product": "NRML",
+        "condition": "not_exists"
+      }
+    },
+    {
+      "id": "g",
+      "type": "andGate",
+      "position": {
+        "x": 120,
+        "y": 200
+      },
+      "data": {
+        "inputCount": 2
+      }
+    },
+    {
+      "id": "o",
+      "type": "optionsOrder",
+      "position": {
+        "x": 0,
+        "y": 300
+      },
+      "data": {
+        "underlying": "NIFTY",
+        "expiryType": "current_week",
+        "offset": "ATM",
+        "optionType": "CE",
+        "action": "BUY",
+        "quantity": 1,
+        "priceType": "MARKET",
+        "product": "NRML",
+        "outputVariable": "ce"
+      }
+    },
+    {
+      "id": "l",
+      "type": "log",
+      "position": {
+        "x": 0,
+        "y": 400
+      },
+      "data": {
+        "message": "Placed ATM CE order id={{ce.orderid}}",
+        "level": "info"
+      }
+    },
+    {
+      "id": "s",
+      "type": "log",
+      "position": {
+        "x": 300,
+        "y": 300
+      },
+      "data": {
+        "message": "Guard blocked entry",
+        "level": "info"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "target": "f"
+    },
+    {
+      "id": "e2",
+      "source": "n1",
+      "target": "p"
+    },
+    {
+      "id": "e3",
+      "source": "f",
+      "target": "g",
+      "targetHandle": "input-0"
+    },
+    {
+      "id": "e4",
+      "source": "p",
+      "target": "g",
+      "targetHandle": "input-1"
+    },
+    {
+      "id": "e5",
+      "source": "g",
+      "sourceHandle": "true",
+      "target": "o"
+    },
+    {
+      "id": "e6",
+      "source": "o",
+      "target": "l"
+    },
+    {
+      "id": "e7",
+      "source": "g",
+      "sourceHandle": "false",
+      "target": "s"
+    }
+  ]
+}

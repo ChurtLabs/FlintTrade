@@ -287,12 +287,19 @@ impl PlainFiller {
                     .filter(|index| wanted(&self.open[*index]))
                     .collect();
                 let mut closed = 0;
+                let mut part = part;
                 for index in &mut found {
                     *index -= closed;
                     let open = &self.open[*index];
                     let units = part.map_or(open.units, |part| {
                         part.units(open.units, self.rules.lot_size)
                     });
+                    if let Some(Part::TotalUnits(left)) = &mut part {
+                        if left.is_zero() {
+                            break;
+                        }
+                        *left -= units;
+                    }
                     if units.is_zero() {
                         refused = refused.and(Some(PART_TOO_SMALL));
                         continue;

@@ -1,0 +1,21 @@
+1 start n1: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 timeWindow n2: Converted
+3 priceCondition n3: Converted
+4 andGate n4: Converted
+5 placeOrder n5: Converted
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+* It trades RELIANCE on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("RELIANCE Long Above 1500 in Window", candle="1m", holding="intraday")
+
+exits(square_off="15:15", open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if close_time <= "15:15":
+        if close_time >= "09:30" and close_time <= "14:30" and close > 1500:
+            buy(units=1)

@@ -1,0 +1,36 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 indicator m: Changed
+  OpenAlgo reads this larger candle while it is still being formed; here it is the last finished one
+3 indicator e: Converted
+4 variable v: Converted
+5 variable v2: Converted
+6 varCondition c: Converted
+7 varCondition c2: Converted
+8 orGate or: Converted
+9 smartOrder b: Converted
+10 closePositions x: Changed
+  in live trading OpenAlgo closes every position in the account here; this closes only the strategy's own
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("Nested and offset", candle="15m", holding="overnight")
+
+macd_fast_period = setting(12)
+macd_slow_period = setting(26)
+macd_signal_period = setting(9)
+sig_period = setting(5)
+
+macd_line = larger("60m", macd(close, macd_fast_period, macd_slow_period, macd_signal_period))
+macd_line_2_ago = larger("60m", macd_line[2])
+sig = larger("60m", ema(macd_line, sig_period))
+sig_before = larger("60m", sig[1])
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if not is_missing(macd_line - sig) and not is_missing(macd_line_2_ago) and not is_missing(sig_before) and (macd_line - sig > 0 or macd_line_2_ago <= sig_before):
+        if position != 1:
+            buy(units=1)
+    elif macd_line - sig <= 0 and macd_line_2_ago > sig_before:
+        close_position()

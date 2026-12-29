@@ -1,0 +1,42 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 indicator i: LeftOut
+  kama can't be worked out here yet; pick another indicator in its place
+3 varCondition c: NotConverted
+  kama can't be worked out here yet; pick another indicator in its place
+4 placeOrder b: Converted
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+5 placeOrder z: NotConverted
+  it is about TCS on NSE while the workflow trades SBIN on NSE; a strategy here reads and trades one instrument
+6 placeOrder b2: Changed
+  another order of the same run may come before it: OpenAlgo sees the position after that order, and here the rules see the position as the candle closed
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+7 andGate g: NotConverted
+  it waits for 3 answers and 1 are wired to it, so OpenAlgo stops here with an error
+8 waitUntil w: NotConverted
+  it waits for a time in the middle of a run; give what follows its own time here
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Bad parts", candle="5m", holding="intraday")
+
+exits(square_off="15:15", open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    not_converted("varCondition c, leftValue: {{k.latest.value}}, operator: >, rightValue: {{hour}}", reason="kama can't be worked out here yet; pick another indicator in its place")
+    if False:
+        if position <= -1:
+            close_position(total_units=1)
+        else:
+            buy(units=1 + min(position, 0), id="b")
+    elif False:
+        not_converted("placeOrder z, action: BUY, exchange: NSE, product: MIS, quantity: 1, symbol: TCS", reason="it is about TCS on NSE while the workflow trades SBIN on NSE; a strategy here reads and trades one instrument")
+    not_converted("andGate g, inputCount: 3", reason="it waits for 3 answers and 1 are wired to it, so OpenAlgo stops here with an error")
+    not_converted("waitUntil w, targetTime: 10:00", reason="it waits for a time in the middle of a run; give what follows its own time here")
+    if position >= 1:
+        close_position(total_units=1)
+    else:
+        sell(units=1 - max(position, 0))

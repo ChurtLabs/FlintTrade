@@ -1,0 +1,104 @@
+{
+ "name": "Sell then buy more",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 5,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "u",
+   "type": "priceCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "field": "change_percent",
+    "operator": ">",
+    "value": 1
+   }
+  },
+  {
+   "id": "d",
+   "type": "priceCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "field": "high",
+    "operator": "<",
+    "value": "700"
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 10,
+    "product": "MIS"
+   }
+  },
+  {
+   "id": "x",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 4,
+    "product": "MIS"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "u"
+  },
+  {
+   "id": "e1",
+   "source": "s",
+   "target": "d"
+  },
+  {
+   "id": "e2",
+   "source": "u",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e3",
+   "source": "d",
+   "target": "x",
+   "sourceHandle": "yes"
+  }
+ ]
+}

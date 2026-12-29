@@ -1,0 +1,8 @@
+1 start n1: Converted
+2 calendar cal: Converted
+3 varCondition isnew: Converted
+4 log go: LeftOut
+  it places no orders
+5 log skip: LeftOut
+  it places no orders
+* This workflow places no orders.

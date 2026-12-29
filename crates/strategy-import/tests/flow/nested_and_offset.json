@@ -1,0 +1,196 @@
+{
+ "name": "Nested and offset",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 15,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "m",
+   "type": "indicator",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "interval": "1h",
+    "indicatorName": "macd",
+    "offsetBars": 2,
+    "outputVariable": "macd"
+   }
+  },
+  {
+   "id": "e",
+   "type": "indicator",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "interval": "1h",
+    "indicatorName": "ema",
+    "params": "{\"period\": 5}",
+    "sourceSeries": "{{macd.series}}",
+    "sourceField": "out0",
+    "outputVariable": "sig"
+   }
+  },
+  {
+   "id": "v",
+   "type": "variable",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "variableName": "gap",
+    "operation": "set",
+    "value": "{{macd.latest.out0}}"
+   }
+  },
+  {
+   "id": "v2",
+   "type": "variable",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "variableName": "gap",
+    "operation": "subtract",
+    "value": "{{sig.latest.value}}"
+   }
+  },
+  {
+   "id": "c",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{gap}}",
+    "operator": ">",
+    "rightValue": "0"
+   }
+  },
+  {
+   "id": "c2",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{macd.at_offset.out0}}",
+    "operator": "<=",
+    "rightValue": "{{sig.previous.value}}"
+   }
+  },
+  {
+   "id": "or",
+   "type": "orGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "inputCount": 2
+   }
+  },
+  {
+   "id": "b",
+   "type": "smartOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "NRML",
+    "positionSize": 1
+   }
+  },
+  {
+   "id": "x",
+   "type": "closePositions",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {}
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "m"
+  },
+  {
+   "id": "e1",
+   "source": "m",
+   "target": "e"
+  },
+  {
+   "id": "e2",
+   "source": "e",
+   "target": "v"
+  },
+  {
+   "id": "e3",
+   "source": "v",
+   "target": "v2"
+  },
+  {
+   "id": "e4",
+   "source": "v2",
+   "target": "c"
+  },
+  {
+   "id": "e5",
+   "source": "v2",
+   "target": "c2"
+  },
+  {
+   "id": "e6",
+   "source": "c",
+   "target": "or"
+  },
+  {
+   "id": "e7",
+   "source": "c2",
+   "target": "or"
+  },
+  {
+   "id": "e8",
+   "source": "or",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e9",
+   "source": "or",
+   "target": "x",
+   "sourceHandle": "no"
+  }
+ ]
+}

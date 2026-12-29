@@ -1,0 +1,105 @@
+{
+  "name": "RELIANCE Long Above 1500 in Window",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "start",
+      "position": {
+        "x": 200,
+        "y": 20
+      },
+      "data": {
+        "scheduleType": "interval",
+        "intervalValue": 1,
+        "intervalUnit": "minutes",
+        "marketHoursOnly": true
+      }
+    },
+    {
+      "id": "n2",
+      "type": "timeWindow",
+      "position": {
+        "x": 0,
+        "y": 150
+      },
+      "data": {
+        "startTime": "09:30",
+        "endTime": "14:30",
+        "invertCondition": false
+      }
+    },
+    {
+      "id": "n3",
+      "type": "priceCondition",
+      "position": {
+        "x": 300,
+        "y": 150
+      },
+      "data": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "field": "ltp",
+        "operator": ">",
+        "value": 1500
+      }
+    },
+    {
+      "id": "n4",
+      "type": "andGate",
+      "position": {
+        "x": 150,
+        "y": 280
+      },
+      "data": {
+        "inputCount": 2
+      }
+    },
+    {
+      "id": "n5",
+      "type": "placeOrder",
+      "position": {
+        "x": 150,
+        "y": 400
+      },
+      "data": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "quantity": 1,
+        "priceType": "MARKET",
+        "product": "MIS",
+        "outputVariable": "ord"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "target": "n2"
+    },
+    {
+      "id": "e2",
+      "source": "n1",
+      "target": "n3"
+    },
+    {
+      "id": "e3",
+      "source": "n2",
+      "target": "n4",
+      "targetHandle": "input-0"
+    },
+    {
+      "id": "e4",
+      "source": "n3",
+      "target": "n4",
+      "targetHandle": "input-1"
+    },
+    {
+      "id": "e5",
+      "source": "n4",
+      "sourceHandle": "true",
+      "target": "n5"
+    }
+  ]
+}

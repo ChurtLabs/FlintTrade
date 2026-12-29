@@ -210,6 +210,17 @@ fn rules_remember_repeat_and_leave() {
 }
 
 #[test]
+fn a_value_is_remembered_though_no_rule_looks_back() {
+    let file = strategy(
+        "first = remember(None)",
+        "    if candle_number == 0:\n        first = close\n    if close > first:\n        buy(units=1, limit=1)",
+    );
+    let ran = run(&file, &flat(&["10", "9", "11", "10", "12"]));
+    let orders: Vec<_> = ran.decisions.iter().map(|d| d.requests.len()).collect();
+    assert_eq!(orders, [0, 0, 1, 0, 1]);
+}
+
+#[test]
 fn a_stop_and_target_work_from_the_entry_candle() {
     let file = strategy(
         "",
@@ -478,6 +489,33 @@ fn a_part_is_whole_lots_and_never_more_than_is_open() {
             part(Entry, "101", "225"),
             part(Close, "102", "75"),
             part(Close, "103", "150"),
+        ]
+    );
+}
+
+#[test]
+fn a_total_closes_the_oldest_entries_first() {
+    use FillReason::{Close, Entry};
+    let file = strategy(
+        "exits(open_entries=5)\n",
+        "    if candle_number < 3:
+        buy(units=10, id=\"L\")
+    if candle_number == 3:
+        close_position(total_units=15)
+    if candle_number == 4:
+        close_position(total_units=99)",
+    );
+    let ran = run(&file, &flat(&["100", "101", "102", "103", "104", "105"]));
+    assert_eq!(
+        parts(&ran),
+        [
+            part(Entry, "101", "10"),
+            part(Entry, "102", "10"),
+            part(Entry, "103", "10"),
+            part(Close, "104", "10"),
+            part(Close, "104", "5"),
+            part(Close, "105", "5"),
+            part(Close, "105", "10"),
         ]
     );
 }

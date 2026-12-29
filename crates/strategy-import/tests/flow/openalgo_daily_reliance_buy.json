@@ -1,0 +1,89 @@
+{
+  "name": "Daily RELIANCE Buy",
+  "description": "Buy 10 RELIANCE at 09:20 unless a position already exists",
+  "nodes": [
+    {
+      "id": "node_1",
+      "type": "start",
+      "position": {
+        "x": 100,
+        "y": 100
+      },
+      "data": {
+        "scheduleType": "daily",
+        "time": "09:20",
+        "days": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "marketHoursOnly": true,
+        "marketHoursExchange": "NSE"
+      }
+    },
+    {
+      "id": "node_2",
+      "type": "positionCheck",
+      "position": {
+        "x": 100,
+        "y": 220
+      },
+      "data": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "product": "MIS",
+        "condition": "not_exists"
+      }
+    },
+    {
+      "id": "node_3",
+      "type": "placeOrder",
+      "position": {
+        "x": 0,
+        "y": 340
+      },
+      "data": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "quantity": 10,
+        "priceType": "MARKET",
+        "product": "MIS",
+        "outputVariable": "buyOrder"
+      }
+    },
+    {
+      "id": "node_4",
+      "type": "log",
+      "position": {
+        "x": 260,
+        "y": 340
+      },
+      "data": {
+        "message": "Skipped: RELIANCE position already open",
+        "level": "info"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "node_1",
+      "target": "node_2"
+    },
+    {
+      "id": "e2",
+      "source": "node_2",
+      "sourceHandle": "true",
+      "target": "node_3"
+    },
+    {
+      "id": "e3",
+      "source": "node_2",
+      "sourceHandle": "false",
+      "target": "node_4"
+    }
+  ]
+}

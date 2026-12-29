@@ -1,0 +1,57 @@
+{
+  "name": "TradingView Passthrough Order",
+  "description": "Place an order entirely from the alert payload, then audit it",
+  "nodes": [
+    {
+      "id": "node_1",
+      "type": "webhookTrigger",
+      "position": {
+        "x": 100,
+        "y": 80
+      },
+      "data": {
+        "label": "TradingView Alert"
+      }
+    },
+    {
+      "id": "node_2",
+      "type": "placeOrder",
+      "position": {
+        "x": 0,
+        "y": 220
+      },
+      "data": {
+        "symbol": "{{webhook.symbol}}",
+        "exchange": "{{webhook.exchange}}",
+        "action": "{{webhook.action}}",
+        "quantity": "{{webhook.qty}}",
+        "priceType": "MARKET",
+        "product": "MIS",
+        "outputVariable": "ord"
+      }
+    },
+    {
+      "id": "node_3",
+      "type": "telegramAlert",
+      "position": {
+        "x": 260,
+        "y": 220
+      },
+      "data": {
+        "message": "{{webhook.action}} {{webhook.qty}} {{webhook.symbol}} -> order {{ord.orderid}} at {{time}} IST"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "node_1",
+      "target": "node_2"
+    },
+    {
+      "id": "e2",
+      "source": "node_2",
+      "target": "node_3"
+    }
+  ]
+}

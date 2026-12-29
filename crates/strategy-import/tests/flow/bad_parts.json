@@ -1,0 +1,154 @@
+{
+ "name": "Bad parts",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 5,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "i",
+   "type": "indicator",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "interval": "5m",
+    "indicatorName": "kama",
+    "outputVariable": "k"
+   }
+  },
+  {
+   "id": "c",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{k.latest.value}}",
+    "operator": ">",
+    "rightValue": "{{hour}}"
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "MIS"
+   }
+  },
+  {
+   "id": "z",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "TCS",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "MIS"
+   }
+  },
+  {
+   "id": "b2",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 1,
+    "product": "MIS"
+   }
+  },
+  {
+   "id": "g",
+   "type": "andGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "inputCount": 3
+   }
+  },
+  {
+   "id": "w",
+   "type": "waitUntil",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "targetTime": "10:00"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "i"
+  },
+  {
+   "id": "e1",
+   "source": "i",
+   "target": "c"
+  },
+  {
+   "id": "e2",
+   "source": "c",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e3",
+   "source": "c",
+   "target": "z",
+   "sourceHandle": "no"
+  },
+  {
+   "id": "e4",
+   "source": "s",
+   "target": "g"
+  },
+  {
+   "id": "e5",
+   "source": "s",
+   "target": "w"
+  },
+  {
+   "id": "e6",
+   "source": "w",
+   "target": "b2"
+  }
+ ]
+}

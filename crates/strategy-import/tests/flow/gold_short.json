@@ -1,0 +1,197 @@
+{
+ "name": "Gold short",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 30,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "f",
+   "type": "indicator",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "GOLDM05JAN27FUT",
+    "exchange": "MCX",
+    "interval": "30m",
+    "indicatorName": "ema",
+    "params": "{\"period\": 9}",
+    "outputVariable": "fast"
+   }
+  },
+  {
+   "id": "w",
+   "type": "indicator",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "GOLDM05JAN27FUT",
+    "exchange": "MCX",
+    "interval": "30m",
+    "indicatorName": "ema",
+    "params": {
+     "period": 21
+    },
+    "outputVariable": "slow"
+   }
+  },
+  {
+   "id": "a",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{fast.latest.value}}",
+    "operator": "<",
+    "rightValue": "{{slow.latest.value}}"
+   }
+  },
+  {
+   "id": "b",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{fast.previous.value}}",
+    "operator": ">=",
+    "rightValue": "{{slow.previous.value}}"
+   }
+  },
+  {
+   "id": "g",
+   "type": "andGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "inputCount": 2
+   }
+  },
+  {
+   "id": "x",
+   "type": "splitOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "GOLDM05JAN27FUT",
+    "exchange": "MCX",
+    "action": "SELL",
+    "quantity": 100,
+    "splitSize": 50
+   }
+  },
+  {
+   "id": "t",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "GOLDM05JAN27FUT",
+    "exchange": "MCX",
+    "action": "BUY",
+    "quantity": 50,
+    "priceType": "LIMIT",
+    "price": "{{low}}"
+   }
+  },
+  {
+   "id": "e",
+   "type": "timeCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "targetTime": "23:00",
+    "operator": ">="
+   }
+  },
+  {
+   "id": "c",
+   "type": "closePositions",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {}
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "f"
+  },
+  {
+   "id": "e1",
+   "source": "f",
+   "target": "w"
+  },
+  {
+   "id": "e2",
+   "source": "w",
+   "target": "a"
+  },
+  {
+   "id": "e3",
+   "source": "w",
+   "target": "b"
+  },
+  {
+   "id": "e4",
+   "source": "a",
+   "target": "g"
+  },
+  {
+   "id": "e5",
+   "source": "b",
+   "target": "g"
+  },
+  {
+   "id": "e6",
+   "source": "g",
+   "target": "x",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e7",
+   "source": "x",
+   "target": "t"
+  },
+  {
+   "id": "e8",
+   "source": "s",
+   "target": "e"
+  },
+  {
+   "id": "e9",
+   "source": "e",
+   "target": "c",
+   "sourceHandle": "yes"
+  }
+ ]
+}

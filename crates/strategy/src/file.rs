@@ -962,6 +962,8 @@ pub enum Part {
     Units(Expr),
     /// Lots.
     Lots(Expr),
+    /// Units in all, from the oldest entry on. Only for a close.
+    TotalUnits(Expr),
 }
 
 /// The exits attached to an entry.

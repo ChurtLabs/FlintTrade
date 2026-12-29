@@ -1,0 +1,16 @@
+1 webhookTrigger node_1: NotConverted
+  it runs when another program calls its web address; here the rules run when a candle closes, so say here when to act
+2 placeOrder node_2: NotConverted
+  its symbol comes from outside the workflow; a strategy here trades one instrument that you pick
+3 telegramAlert node_3: LeftOut
+  it places no orders
+* The workflow does not say what it trades: pick the instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("TradingView Passthrough Order", candle="15m", holding="overnight")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    not_converted("webhookTrigger node_1, label: TradingView Alert", reason="it runs when another program calls its web address; here the rules run when a candle closes, so say here when to act")
+    not_converted("placeOrder node_2, action: {{webhook.action}}, exchange: {{webhook.exchange}}, outputVariable: ord, priceType: MARKET, product: MIS, quantity: {{webhook.qty}}, symbol: {{webhook.symbol}}", reason="its symbol comes from outside the workflow; a strategy here trades one instrument that you pick")

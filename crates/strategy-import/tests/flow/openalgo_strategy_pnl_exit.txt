@@ -1,0 +1,27 @@
+1 start n1: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 strategyPnl pnl: Changed
+  its profit is worked out from this strategy's own money, after charges, since it started here
+3 varCondition hasqty: Converted
+4 varCondition target: Converted
+5 closePositions flat: Changed
+  in live trading OpenAlgo closes every position in the account here; this closes only the strategy's own
+6 log say: LeftOut
+  it places no orders
+* The workflow does not say what it trades: pick the instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* It has no order that opens a position. A strategy here acts only on what it bought or sold itself, so add an entry to these rules.
+
+strategy("T9 strategy pnl exit", candle="1m", holding="overnight")
+
+# The money it started with.
+start_equity = remember(None)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    start_equity = or_else(start_equity, equity)
+    if close_time <= "15:15":
+        if position != 0:
+            if equity - start_equity >= 5000:
+                close_position()

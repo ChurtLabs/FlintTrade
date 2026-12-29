@@ -1,0 +1,107 @@
+{
+ "name": "Resting limit",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 1,
+    "intervalUnit": "hours",
+    "marketHoursOnly": true
+   }
+  },
+  {
+   "id": "p",
+   "type": "priorPeriodOhlc",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "period": "previous_day",
+    "outputVariable": "pd"
+   }
+  },
+  {
+   "id": "n",
+   "type": "positionCheck",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "NRML",
+    "condition": "not_exists"
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 5,
+    "product": "NRML",
+    "priceType": "LIMIT",
+    "price": "{{pd.pdl}}"
+   }
+  },
+  {
+   "id": "x",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 5,
+    "product": "NRML",
+    "priceType": "LIMIT",
+    "price": "{{pd.pdh}}"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "p"
+  },
+  {
+   "id": "e1",
+   "source": "p",
+   "target": "n"
+  },
+  {
+   "id": "e2",
+   "source": "n",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e3",
+   "source": "n",
+   "target": "x",
+   "sourceHandle": "no"
+  }
+ ]
+}

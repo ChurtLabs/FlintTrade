@@ -1,0 +1,116 @@
+{
+ "name": "Month start",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "daily",
+    "time": "09:15"
+   }
+  },
+  {
+   "id": "c",
+   "type": "calendar",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "outputVariable": "cal"
+   }
+  },
+  {
+   "id": "v",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{cal.is_new_month}}",
+    "operator": "==",
+    "rightValue": "true"
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 10,
+    "product": "CNC"
+   }
+  },
+  {
+   "id": "m",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{cal.month}}",
+    "operator": "==",
+    "rightValue": "4"
+   }
+  },
+  {
+   "id": "x",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 5,
+    "product": "CNC"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "c"
+  },
+  {
+   "id": "e1",
+   "source": "c",
+   "target": "v"
+  },
+  {
+   "id": "e2",
+   "source": "v",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e3",
+   "source": "v",
+   "target": "m",
+   "sourceHandle": "no"
+  },
+  {
+   "id": "e4",
+   "source": "m",
+   "target": "x",
+   "sourceHandle": "yes"
+  }
+ ]
+}

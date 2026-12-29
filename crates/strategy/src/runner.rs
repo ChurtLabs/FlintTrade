@@ -732,6 +732,7 @@ impl Runner {
             Share::Percent => Part::Percent(size),
             Share::Units => Part::Units(size),
             Share::Lots => Part::Lots(size),
+            Share::TotalUnits => Part::TotalUnits(size),
         }))
     }
 

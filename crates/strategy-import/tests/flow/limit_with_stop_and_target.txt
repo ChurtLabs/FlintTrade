@@ -1,0 +1,29 @@
+1 start s: Converted
+2 getQuote q: Converted
+3 mathExpression m: Converted
+4 mathExpression t: Converted
+5 positionCheck n: Converted
+6 placeOrder b: Converted
+7 placeOrder sl: Changed
+  here it belongs to the position: when a stop or target closes it, the other one is cancelled, while OpenAlgo's order would stay and could open a new position
+8 placeOrder tp: Changed
+  here it belongs to the position: when a stop or target closes it, the other one is cancelled, while OpenAlgo's order would stay and could open a new position
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Limit with stop and target", candle="15m", holding="intraday")
+
+stop = close * 0.99
+target = close * 1.02
+
+exits(square_off="15:15")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if close_time == "10:00" and (weekday == 1 or weekday == 4):
+        if position == 0:
+            buy(units=5)
+            protect(stop_price=stop, name="stop")
+            protect(target_price=target, name="target")
