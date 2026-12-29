@@ -8,8 +8,8 @@ use flinttrade_core::instrument::InstrumentKind;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::charges::{ChargeExchange, Segment, classify_fill};
 
-use super::market::Market;
-use super::{Brokerage, Candle, Cause, Fill, Margin, PlayError, Replay, Setup};
+use super::market::{Done, Market};
+use super::{Brokerage, Candle, Cause, Margin, PlayError, Replay, Setup};
 use crate::money;
 
 /// A moment at which a strategy decides.
@@ -36,7 +36,7 @@ pub(super) trait Desk {
     fn trade(&mut self, market: &mut Market<'_>, candle: &Candle) -> Result<(), PlayError>;
 
     /// The replay closed the whole position itself.
-    fn flattened(&mut self, fill: &Fill);
+    fn flattened(&mut self, done: &Done);
 
     /// It is past the intraday square-off time.
     fn squared_off(&mut self, at: IstDateTime);
@@ -205,9 +205,9 @@ fn step(
             .is_some_and(|square_off| candle.open_at.time() >= square_off);
     if squared {
         if !quiet
-            && let Some(fill) = market.flatten(candle.open_at, candle.bar.open, Cause::SquareOff)?
+            && let Some(done) = market.flatten(candle.open_at, candle.bar.open, Cause::SquareOff)?
         {
-            desk.flattened(&fill);
+            desk.flattened(&done);
         }
         desk.squared_off(candle.open_at);
     } else if quiet {
@@ -229,8 +229,8 @@ fn step(
     } else {
         return Ok(());
     };
-    if let Some(fill) = closed {
-        desk.flattened(&fill);
+    if let Some(done) = closed {
+        desk.flattened(&done);
     }
     desk.finish(candle.end_at);
     Ok(())

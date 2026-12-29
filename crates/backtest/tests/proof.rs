@@ -315,6 +315,26 @@ fn a_real_repeating_edge_passes_every_check() {
     assert_eq!(report.checks.len(), 8);
 }
 
+/// The same rules as a strategy file and in code are the same version of a
+/// playbook, whatever is done to them.
+#[test]
+fn a_strategy_file_is_examined_like_code() {
+    let days = weekdays(142);
+    let cases = [case(morning_rise(&days, 200))];
+    let text = "strategy(\"Morning\", candle=\"15m\", holding=\"intraday\")\n\ndef on_candle():\n    if close_time == \"10:45\":\n        buy(units=100)\n    if close_time == \"11:45\":\n        close_position()\n";
+    let file = flinttrade_strategy::code::read(text).expect("file");
+    let simple = daily("afternoon", Side::Buy, 12, 16);
+    let report = |version: Version| {
+        let versions = [version];
+        let mut record = Memory::default();
+        let walk = walk_forward("rise", &cases, &versions, &plan(), &mut record).expect("walk");
+        examine(&walk, &cases, &versions, &simple, &marks()).expect("report")
+    };
+    let of_file = report(Version::of_file("morning", file));
+    assert!(of_file.passed(), "{of_file:?}");
+    assert_eq!(of_file, report(daily("morning", Side::Buy, 6, 10)));
+}
+
 #[test]
 fn trades_on_plain_noise_do_not_pass() {
     let days = weekdays(142);

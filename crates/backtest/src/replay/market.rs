@@ -18,6 +18,12 @@ use super::fill::Slip;
 use super::{Brokerage, Cause, Fill, Margin, PlayError, Setup};
 use crate::money;
 
+/// A fill, and what slippage cost in it.
+pub(super) struct Done {
+    pub fill: Fill,
+    pub slippage: Decimal,
+}
+
 pub(super) struct Market<'a> {
     pub setup: &'a Setup,
     pub slip: Slip,
@@ -198,7 +204,7 @@ impl<'a> Market<'a> {
         Ok(false)
     }
 
-    pub fn fill(&mut self, fill: Fill, from: Decimal, day: Date) -> Result<(), PlayError> {
+    pub fn fill(&mut self, fill: Fill, from: Decimal, day: Date) -> Result<Done, PlayError> {
         if fill.cause != Cause::Expiry && self.is_estimate(fill.side, day)? {
             self.estimated_charges += 1;
         }
@@ -210,7 +216,10 @@ impl<'a> Market<'a> {
             }
         }
         let per_unit = self.per_unit(day)?;
-        self.book.take(fill, from, per_unit)
+        let before = self.book.slippage;
+        self.book.take(fill.clone(), from, per_unit)?;
+        let slippage = money::sub(self.book.slippage, before).ok_or(PlayError::Overflow)?;
+        Ok(Done { fill, slippage })
     }
 
     /// Closes whatever is held at the market, whatever the candle's volume:
@@ -220,7 +229,7 @@ impl<'a> Market<'a> {
         at: IstDateTime,
         market: Decimal,
         cause: Cause,
-    ) -> Result<Option<Fill>, PlayError> {
+    ) -> Result<Option<Done>, PlayError> {
         let Some(position) = self.book.position() else {
             return Ok(None);
         };
@@ -242,12 +251,11 @@ impl<'a> Market<'a> {
             price,
             charges,
         };
-        self.fill(fill.clone(), market, day)?;
-        Ok(Some(fill))
+        self.fill(fill, market, day).map(Some)
     }
 
     /// Settles whatever is held when the contract expires.
-    pub fn expire(&mut self, at: IstDateTime) -> Result<Option<Fill>, PlayError> {
+    pub fn expire(&mut self, at: IstDateTime) -> Result<Option<Done>, PlayError> {
         let Some(position) = self.book.position() else {
             return Ok(None);
         };
@@ -302,7 +310,6 @@ impl<'a> Market<'a> {
             price,
             charges,
         };
-        self.fill(fill.clone(), price, day)?;
-        Ok(Some(fill))
+        self.fill(fill, price, day).map(Some)
     }
 }

@@ -54,6 +54,8 @@ pub struct Outcome {
     pub brokerage_left_out: usize,
     /// Fills older than the broker's price they were charged.
     pub later_brokerage: usize,
+    /// Candles without a trade that a strategy file was not shown.
+    pub hidden_candles: usize,
 }
 
 /// Picks a version for each round and records every one of them as tried.
@@ -202,6 +204,7 @@ impl Outcome {
         self.untraded_closes += other.untraded_closes;
         self.brokerage_left_out += other.brokerage_left_out;
         self.later_brokerage += other.later_brokerage;
+        self.hidden_candles += other.hidden_candles;
         Ok(())
     }
 
@@ -226,6 +229,7 @@ impl Outcome {
             untraded_closes: replay.untraded_closes,
             brokerage_left_out: replay.brokerage_left_out,
             later_brokerage: replay.later_brokerage,
+            hidden_candles: replay.hidden_candles,
         })
     }
 }
@@ -253,7 +257,7 @@ pub(super) fn trade(
         let mut setup = case.setup.clone();
         setup.trade_from = Some(traded.from);
         change(&mut setup);
-        let replay = Replay::run(&setup, candles, &mut version.build(&setup))?;
+        let replay = version.run(&setup, candles)?;
         all.add(Outcome::of(replay, setup.capital, traded.from)?)?;
     }
     Ok(all)

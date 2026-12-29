@@ -39,6 +39,7 @@ use std::sync::Arc;
 
 use flinttrade_core::instrument::Instrument;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_strategy::file::StrategyFile;
 use thiserror::Error;
 
 pub use chance::trades_needed;
@@ -48,7 +49,7 @@ pub use folds::{Dates, Fold, FoldPlan, SplitError, folds};
 pub use seal::Seal;
 pub use walk::{Outcome, Pick, Walk, walk_forward};
 
-use crate::replay::{Candle, PlayError, Request, Setup, Strategy, View};
+use crate::replay::{Candle, PlayError, Replay, Request, Setup, Strategy, StrategyReplay, View};
 
 /// One contract to test on. A playbook that trades a new contract each week
 /// has a case for each.
@@ -63,12 +64,18 @@ pub struct Case {
 
 type Make = dyn Fn(&Instrument) -> Box<dyn Strategy> + Send + Sync;
 
+#[derive(Clone)]
+enum Rules {
+    Code(Arc<Make>),
+    File(Arc<StrategyFile>),
+}
+
 /// One version of a playbook: its rules with every setting fixed. Any change
 /// makes a new version, which needs a new name.
 #[derive(Clone)]
 pub struct Version {
     name: String,
-    make: Arc<Make>,
+    rules: Rules,
 }
 
 impl Version {
@@ -81,7 +88,15 @@ impl Version {
     ) -> Self {
         Self {
             name: name.into(),
-            make: Arc::new(move |instrument| Box::new(make(instrument))),
+            rules: Rules::Code(Arc::new(move |instrument| Box::new(make(instrument)))),
+        }
+    }
+
+    /// A version whose rules are a strategy file with these settings.
+    pub fn of_file(name: impl Into<String>, file: StrategyFile) -> Self {
+        Self {
+            name: name.into(),
+            rules: Rules::File(Arc::new(file)),
         }
     }
 
@@ -91,8 +106,11 @@ impl Version {
         &self.name
     }
 
-    fn build(&self, setup: &Setup) -> Built {
-        Built((self.make)(&setup.instrument))
+    fn run(&self, setup: &Setup, candles: &[Candle]) -> Result<Replay, PlayError> {
+        match &self.rules {
+            Rules::Code(make) => Replay::run(setup, candles, &mut Built(make(&setup.instrument))),
+            Rules::File(file) => StrategyReplay::run(setup, candles, file).map(|ran| ran.replay),
+        }
     }
 }
 

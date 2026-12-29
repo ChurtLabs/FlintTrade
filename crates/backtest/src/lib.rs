@@ -7,7 +7,8 @@
 //! - Money (prices, fills, charges, P&L, equity) as exact decimals
 //!   ([`money`]); ratios and option maths stay `f64`
 //! - A dated replay of one contract that shows a strategy only what was known,
-//!   with that day's lots and charges ([`replay`])
+//!   with that day's lots and charges, for rules in code or a strategy file
+//!   ([`replay`])
 //! - Tests on later dates, a count of every try and eight checks for whether
 //!   a result is more than luck ([`proof`])
 //! - Built-in EMA crossover strategy

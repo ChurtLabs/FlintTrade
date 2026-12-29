@@ -9,7 +9,7 @@ use flinttrade_core::orders::tick::is_on_tick;
 use time::Date;
 
 use super::fill::{Terms, Touch};
-use super::market::Market;
+use super::market::{Done, Market};
 use super::run::{Desk, Moment, walk};
 use super::{
     Candle, Cause, Fill, Order, OrderState, PlayError, Quantity, Refusal, Replay, Request, Setup,
@@ -127,8 +127,10 @@ impl<S: Strategy> Desk for Orders<'_, S> {
         self.inside(market, candle)
     }
 
-    fn flattened(&mut self, fill: &Fill) {
-        self.drop_orders(fill.at, &OrderState::Cancelled, |order| order.reduce_only);
+    fn flattened(&mut self, done: &Done) {
+        self.drop_orders(done.fill.at, &OrderState::Cancelled, |order| {
+            order.reduce_only
+        });
     }
 
     fn squared_off(&mut self, at: IstDateTime) {
@@ -432,12 +434,7 @@ impl<S> Orders<'_, S> {
             .is_some_and(|volume| Decimal::from(units) > volume)
         {
             // Too little traded for this order. A stop stays set off.
-            let terms = &mut self.working[place].terms;
-            match terms.order_type {
-                OrderType::StopMarket => terms.order_type = OrderType::Market,
-                OrderType::StopLimit => terms.triggered = true,
-                OrderType::Market | OrderType::Limit => {}
-            }
+            self.working[place].terms.set_off_for_good();
             return Ok(());
         }
         let side = order.terms.side;
