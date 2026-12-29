@@ -12,10 +12,11 @@
 use std::sync::OnceLock;
 
 use serde::Deserialize;
-use time::{Date, Duration, Month, Weekday};
+use time::{Date, Duration, Month, Time, Weekday};
 
 use super::expiry::{last_weekday_of_month, previous_trading_day, weekday_from_monday};
-use super::{OrderError, parse_date};
+use super::{OrderError, parse_date, round_paise};
+use crate::Decimal;
 
 const TABLE_NAME: &str = "expiry_history.json";
 const TABLE_JSON: &str = include_str!("../../data/orders/expiry_history.json");
@@ -315,4 +316,76 @@ pub fn final_settlement(on: Date) -> Result<Settlement, OrderError> {
         .find(|(_, dates)| dates.hold(on))
         .map(|(method, _)| *method)
         .ok_or_else(|| invalid(format!("no settlement method on {on}")))
+}
+
+/// One minute of the cash market's trading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MinuteCandle {
+    /// When the minute began, in India.
+    pub start: Time,
+    /// The highest price.
+    pub high: Decimal,
+    /// The lowest price.
+    pub low: Decimal,
+    /// The last price.
+    pub close: Decimal,
+    /// The shares traded; zero throughout for an index.
+    pub volume: Decimal,
+}
+
+/// What an index or stock contract expiring on `on` settled at, worked out
+/// from the underlying's one-minute `candles` of that day.
+///
+/// The exchange averages every trade from 15:00 to 15:30; this weights each
+/// minute's typical price by its volume, or evenly for an index, which has no
+/// volume. So it is close to the exchange's own final level, not equal to it:
+/// use that where it is known, and call this one an estimate.
+///
+/// `None` when a minute is missing, doubled or impossible, and for the days
+/// on which the closing auction set the price, which candles do not show.
+///
+/// # Errors
+///
+/// As [`final_settlement`].
+pub fn settlement_estimate(
+    on: Date,
+    candles: &[MinuteCandle],
+) -> Result<Option<Decimal>, OrderError> {
+    if final_settlement(on)? != Settlement::LastHalfHour {
+        return Ok(None);
+    }
+    Ok(last_half_hour_average(candles).map(round_paise))
+}
+
+fn last_half_hour_average(candles: &[MinuteCandle]) -> Option<Decimal> {
+    let mut seen = [false; 30];
+    let (mut traded, mut value, mut plain) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+    for candle in candles {
+        let minute = usize::from(candle.start.minute());
+        if candle.start.hour() != 15 || minute >= seen.len() {
+            continue;
+        }
+        let possible = candle.low > Decimal::ZERO
+            && (candle.low..=candle.high).contains(&candle.close)
+            && candle.volume >= Decimal::ZERO;
+        if !possible || std::mem::replace(&mut seen[minute], true) {
+            return None;
+        }
+        let typical = candle
+            .high
+            .checked_add(candle.low)?
+            .checked_add(candle.close)?
+            .checked_div(Decimal::from(3))?;
+        plain = plain.checked_add(typical)?;
+        traded = traded.checked_add(candle.volume)?;
+        value = value.checked_add(typical.checked_mul(candle.volume)?)?;
+    }
+    if seen.contains(&false) {
+        return None;
+    }
+    if traded.is_zero() {
+        plain.checked_div(Decimal::from(30))
+    } else {
+        value.checked_div(traded)
+    }
 }

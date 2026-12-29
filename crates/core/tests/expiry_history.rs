@@ -1,11 +1,13 @@
 //! Past expiry days and settlement methods, checked against dates the
 //! exchanges and brokers published.
 
+use flinttrade_core::Decimal;
 use flinttrade_core::orders::expiry_history::{
-    Cycle, Settlement, expiry_weekday, final_settlement, monthly_expiry, next_weekly_expiry,
+    Cycle, MinuteCandle, Settlement, expiry_weekday, final_settlement, monthly_expiry,
+    next_weekly_expiry, settlement_estimate,
 };
 use time::macros::date;
-use time::{Date, Month, Weekday};
+use time::{Date, Month, Time, Weekday};
 
 fn monthly(underlying: &str, year: i32, month: Month) -> Option<Date> {
     monthly_expiry(underlying, "NFO", year, month, &[]).expect("table")
@@ -124,4 +126,95 @@ fn the_settlement_method_follows_the_date() {
     ] {
         assert_eq!(final_settlement(on), Ok(expected), "{on}");
     }
+}
+
+/// The last half hour, one candle a minute, `price(minute)` and `volume(minute)`.
+fn half_hour(price: impl Fn(u8) -> i64, volume: impl Fn(u8) -> i64) -> Vec<MinuteCandle> {
+    (0..30)
+        .map(|minute| MinuteCandle {
+            start: Time::from_hms(15, minute, 0).unwrap(),
+            high: Decimal::from(price(minute) + 2),
+            low: Decimal::from(price(minute) - 2),
+            close: Decimal::from(price(minute)),
+            volume: Decimal::from(volume(minute)),
+        })
+        .collect()
+}
+
+const BEFORE_THE_AUCTION: Date = date!(2026 - 07 - 28);
+
+#[test]
+fn a_share_settles_near_the_volume_average_of_the_last_half_hour() {
+    // 100 for the first minute on 900 shares, then 110 on 100 shares in all.
+    let candles = half_hour(
+        |minute| if minute == 0 { 100 } else { 110 },
+        |minute| match minute {
+            0 => 900,
+            1 => 100,
+            _ => 0,
+        },
+    );
+    assert_eq!(
+        settlement_estimate(BEFORE_THE_AUCTION, &candles),
+        Ok(Some(Decimal::from(101)))
+    );
+}
+
+#[test]
+fn an_index_has_no_volume_and_settles_near_the_plain_average() {
+    let candles = half_hour(|minute| if minute < 15 { 100 } else { 110 }, |_| 0);
+    assert_eq!(
+        settlement_estimate(BEFORE_THE_AUCTION, &candles),
+        Ok(Some(Decimal::from(105)))
+    );
+}
+
+#[test]
+fn minutes_outside_the_half_hour_do_not_count() {
+    let mut candles = half_hour(|_| 100, |_| 10);
+    for (hour, minute) in [(14, 59), (15, 30)] {
+        candles.push(MinuteCandle {
+            start: Time::from_hms(hour, minute, 0).unwrap(),
+            high: Decimal::from(500),
+            low: Decimal::from(500),
+            close: Decimal::from(500),
+            volume: Decimal::from(1000),
+        });
+    }
+    assert_eq!(
+        settlement_estimate(BEFORE_THE_AUCTION, &candles),
+        Ok(Some(Decimal::from(100)))
+    );
+}
+
+#[test]
+fn a_missing_or_doubled_minute_gives_no_level() {
+    let mut candles = half_hour(|_| 100, |_| 10);
+    let last = candles.pop().unwrap();
+    assert_eq!(settlement_estimate(BEFORE_THE_AUCTION, &candles), Ok(None));
+    candles.extend([last, last]);
+    assert_eq!(settlement_estimate(BEFORE_THE_AUCTION, &candles), Ok(None));
+}
+
+#[test]
+fn an_impossible_candle_gives_no_level() {
+    for spoil in [
+        (|candle: &mut MinuteCandle| candle.low = Decimal::from(0)) as fn(&mut MinuteCandle),
+        |candle| candle.high = Decimal::from(1),
+        |candle| candle.close = Decimal::from(500),
+        |candle| candle.volume = Decimal::from(-1),
+    ] {
+        let mut candles = half_hour(|_| 100, |_| 10);
+        spoil(&mut candles[7]);
+        assert_eq!(settlement_estimate(BEFORE_THE_AUCTION, &candles), Ok(None));
+    }
+}
+
+#[test]
+fn candles_cannot_stand_in_for_a_closing_auction() {
+    let candles = half_hour(|_| 100, |_| 10);
+    assert_eq!(
+        settlement_estimate(date!(2026 - 08 - 25), &candles),
+        Ok(None)
+    );
 }
