@@ -3,8 +3,8 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::orders::expiry_history::{
-    Cycle, MinuteCandle, Settlement, expiry_weekday, final_settlement, monthly_expiry,
-    next_weekly_expiry, settlement_estimate,
+    Cycle, MinuteCandle, Settlement, expiry_weekday, final_settlement, index_settles_at_its_close,
+    monthly_expiry, next_weekly_expiry, settlement_estimate,
 };
 use time::macros::date;
 use time::{Date, Month, Time, Weekday};
@@ -217,4 +217,12 @@ fn candles_cannot_stand_in_for_a_closing_auction() {
         settlement_estimate(date!(2026 - 08 - 25), &candles),
         Ok(None)
     );
+}
+
+#[test]
+fn an_index_settled_at_its_close_until_the_close_became_an_auction_price() {
+    // Checked against the exchanges' files: Sensex settled at its close on
+    // 26 November 2026, and 129 points above it on 10 December.
+    assert!(index_settles_at_its_close(date!(2026 - 11 - 26)));
+    assert!(!index_settles_at_its_close(date!(2026 - 12 - 10)));
 }

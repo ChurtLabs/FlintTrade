@@ -15,11 +15,10 @@ use serde::Deserialize;
 use time::{Date, Duration, Month, Time, Weekday};
 
 use super::expiry::{last_weekday_of_month, previous_trading_day, weekday_from_monday};
-use super::{OrderError, parse_date, round_paise};
+use super::{OrderError, parse_date, round_paise, rule_files};
 use crate::Decimal;
 
 const TABLE_NAME: &str = "expiry_history.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/expiry_history.json");
 
 const NSE_VENUES: &[&str] = &["NFO", "NSE_FO", "NSE_FNO"];
 const BSE_VENUES: &[&str] = &["BFO", "BSE_FO", "BSE_FNO"];
@@ -108,7 +107,7 @@ struct WeekdayRow {
 }
 
 #[derive(Debug)]
-struct Table {
+pub(super) struct Table {
     weekdays: Vec<WeekdayRow>,
     settlement: Vec<(Settlement, Dates)>,
 }
@@ -120,7 +119,7 @@ fn invalid(detail: String) -> OrderError {
     }
 }
 
-fn parse_table(json: &str) -> Result<Table, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<Table, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     if raw.version != 1 {
         return Err(invalid(format!("version {}", raw.version)));
@@ -161,7 +160,7 @@ static TABLE: OnceLock<Result<Table, OrderError>> = OnceLock::new();
 
 fn table() -> Result<&'static Table, OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -204,7 +203,7 @@ fn rows(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn expiry_weekday(
     underlying: &str,
     exchange: &str,
@@ -234,7 +233,7 @@ fn scheduled_monthly(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn monthly_expiry(
     underlying: &str,
     exchange: &str,
@@ -253,7 +252,7 @@ pub fn monthly_expiry(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn next_weekly_expiry(
     underlying: &str,
     exchange: &str,
@@ -307,7 +306,7 @@ pub fn next_weekly_expiry(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse or leaves
+/// [`OrderError::TableInvalid`] if the table did not parse or leaves
 /// the date out.
 pub fn final_settlement(on: Date) -> Result<Settlement, OrderError> {
     table()?
@@ -333,13 +332,36 @@ pub struct MinuteCandle {
     pub volume: Decimal,
 }
 
+/// The first day on which an index's daily close, by then the closing
+/// auction's, was not also the level its contracts settled at.
+const CLOSE_AND_SETTLEMENT_PART: Date = time::macros::date!(2026 - 12 - 07);
+
+/// Whether contracts on an index that expired on `on` settled at the index's
+/// official daily close.
+///
+/// They did until 6 December 2026: the close was the average of the last half
+/// hour, and then the closing auction's level. Checked on the exchanges' files
+/// for NSE and BSE indices from June to December 2026. A share's daily close
+/// was not always its settlement price, and may since have been divided by a
+/// split.
+#[must_use]
+pub fn index_settles_at_its_close(on: Date) -> bool {
+    on < CLOSE_AND_SETTLEMENT_PART
+}
+
 /// What an index or stock contract expiring on `on` settled at, worked out
 /// from the underlying's one-minute `candles` of that day.
 ///
-/// The exchange averages every trade from 15:00 to 15:30; this weights each
+/// The exchange averages the trades from 15:00 to 15:30; this weights each
 /// minute's typical price by its volume, or evenly for an index, which has no
-/// volume. So it is close to the exchange's own final level, not equal to it:
-/// use that where it is known, and call this one an estimate.
+/// volume. So it is an estimate. Use the exchange's own level where it is
+/// known (`SttlmPric` in its daily file), and the daily close where
+/// [`index_settles_at_its_close`].
+///
+/// Against 120 share expiries of June and July 2026 it was 0.007% away in the
+/// middle case and 0.036% at most. Against five NSE indices it was up to 23
+/// points away. Candles must hold the prices of that day, not ones divided by
+/// a later split.
 ///
 /// `None` when a minute is missing, doubled or impossible, and for the days
 /// on which the closing auction set the price, which candles do not show.
