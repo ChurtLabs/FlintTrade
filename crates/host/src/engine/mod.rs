@@ -78,6 +78,7 @@ pub mod emergency;
 pub mod margins;
 pub mod studio;
 pub mod ticks;
+mod zip;
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -85,11 +86,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::live_configuration;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_core::brokers::Broker;
 use flinttrade_core::practice::PracticeConfig;
-use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::decision::NoteModel;
 use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
@@ -331,6 +332,9 @@ pub struct Wiring {
     /// Where Zerodha's contract file is read from
     /// ([`contracts::KITE_INSTRUMENTS`]).
     pub kite_instruments: String,
+    /// Where TradeSmart's symbol files are read from
+    /// ([`contracts::TRADESMART_FILES`]).
+    pub tradesmart_files: String,
     /// Where the F&O ban list is read from ([`contracts::NSE_BAN_LIST`]).
     pub ban_list: String,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
@@ -353,14 +357,14 @@ pub(crate) fn verifier(root: &Path) -> JwtVerifier {
 }
 
 /// What [`services`] makes: the engine's services, and the tick feed, its
-/// prices, the market and the contract listings (Upstox's, then Zerodha's)
+/// prices, the market and the contract listings of each broker
 /// they share with the host's tasks.
 pub type Wired = (
     Services,
     Arc<HubTicks>,
     tokio::sync::mpsc::UnboundedReceiver<flinttrade_feed::model::Quote>,
     Arc<LoadedMarket>,
-    [Arc<LoadedListings>; 2],
+    Names,
 );
 
 /// The engine's services on `wiring`, with `studio` as the decision model,
@@ -377,22 +381,18 @@ pub fn services(
 ) -> anyhow::Result<Wired> {
     let root: &Path = &wiring.workspace;
     let market = Arc::new(LoadedMarket::new());
-    let listings = Arc::new(LoadedListings::new());
-    let kite = Arc::new(LoadedListings::new());
+    let names = Names::default();
     let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
     let mut services = Services::new(Box::new(SystemClock::new()));
     services.verifier = Box::new(verifier(root));
     services.decision = Box::new(NoteModel::new(studio));
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
-    services.contracts = Box::new(Arc::clone(&listings));
+    services.contracts = Box::new(Arc::clone(&names.upstox));
     if let Some(accounts) = &wiring.accounts {
         let reads = Arc::new(LiveReads::new(
             Arc::clone(accounts),
-            Names {
-                upstox: Arc::clone(&listings),
-                zerodha: Arc::clone(&kite),
-            },
+            names.clone(),
             Arc::clone(&market),
             Arc::new(HostClock),
             runtime.clone(),
@@ -403,6 +403,7 @@ pub fn services(
                 Doors {
                     upstox: live_configuration(WRITE_LIMIT)?,
                     zerodha: ZerodhaAccount::default().within(WRITE_LIMIT),
+                    tradesmart: TradeSmartAccount::default().within(WRITE_LIMIT),
                 },
                 EmergencyJournal::new(root),
                 &root.join(live_attempts::DB_NAME),
@@ -431,7 +432,7 @@ pub fn services(
     services.limits = Some(root.join(order_limits::DB_NAME));
     services.strategies = Some(root.join(STRATEGIES_DB));
     services.pin = Box::new(WorkspacePin::new(root));
-    Ok((services, ticks, quotes, market, [listings, kite]))
+    Ok((services, ticks, quotes, market, names))
 }
 
 /// Builds the engine on `wiring` and starts what keeps it fed: the holiday
@@ -446,8 +447,7 @@ pub fn services(
 pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes> {
     let runtime = Handle::current();
     let studio = Arc::new(StudioModel::new(runtime.clone())?);
-    let (services, ticks, quotes, market, [listings, kite]) =
-        services(wiring, runtime, Arc::clone(&studio))?;
+    let (services, ticks, quotes, market, names) = services(wiring, runtime, Arc::clone(&studio))?;
     tokio::spawn(Arc::clone(&studio).keep_ready());
     let engine = Arc::new(
         Engine::new(services, PracticeConfig::default())
@@ -464,22 +464,36 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
         tokio::spawn(contracts::keep_loaded(
             files.clone(),
             exchange,
-            Arc::clone(&listings),
+            Arc::clone(&names.upstox),
             Arc::clone(&clock),
         ));
         tokio::spawn(contracts::keep_intraday_loaded(
             files.clone(),
             exchange,
-            Arc::clone(&listings),
+            Arc::clone(&names.upstox),
             Arc::clone(&clock),
         ));
     }
     if let Some(accounts) = &wiring.accounts {
+        for exchange in [Exchange::Nse, Exchange::Bse] {
+            let accounts = Arc::clone(accounts);
+            tokio::spawn(contracts::keep_tradesmart_loaded(
+                files.clone(),
+                wiring.tradesmart_files.clone(),
+                exchange,
+                Arc::clone(&names.tradesmart),
+                Arc::clone(&clock),
+                move || {
+                    let accounts = Arc::clone(&accounts);
+                    async move { accounts.any_at(Broker::TradeSmart).await }
+                },
+            ));
+        }
         let accounts = Arc::clone(accounts);
         tokio::spawn(contracts::keep_kite_loaded(
             files.clone(),
             wiring.kite_instruments.clone(),
-            kite,
+            names.zerodha,
             Arc::clone(&clock),
             move || {
                 let accounts = Arc::clone(&accounts);
@@ -490,7 +504,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
     tokio::spawn(contracts::keep_ban_loaded(
         files,
         wiring.ban_list.clone(),
-        Arc::clone(&listings),
+        Arc::clone(&names.upstox),
         Arc::clone(&clock),
     ));
     {

@@ -23,6 +23,7 @@ use flinttrade_brokers::router::{
 use flinttrade_brokers::tradesmart::{TradeSmartAccount, TradeSmartAdapter};
 use flinttrade_brokers::{AccessToken, Broker, BrokerSession, WriteError};
 use flinttrade_core::brokers::{BrokerErrorKind, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
 use flinttrade_core::safety::emergency::DispatchResult;
@@ -890,6 +891,24 @@ fn an_orders_state_and_a_contracts_position_are_read() {
     // Bought today, and what is left of what was carried.
     assert_eq!(net("SBIN", "NSE", "MTF"), Ok(63));
     assert_eq!(net("SBIN", "NSE", "CNC"), Ok(0));
+}
+
+#[test]
+fn what_waiting_orders_would_close_is_read() {
+    let account = Account::new().resting("7", CALL);
+    account.book().orders[0].filled = 5;
+    let units = |symbol, exchange, product, side| {
+        run(account
+            .adapter()
+            .exiting_units(symbol, exchange, product, side))
+    };
+    let call = |product, side| units("NIFTY29DEC2626000CE", "NFO", product, side);
+    assert_eq!(call("NRML", Side::Buy), Ok(60));
+    assert_eq!(call("NRML", Side::Sell), Ok(0));
+    assert_eq!(call("", Side::Buy), Ok(0));
+    assert_eq!(units("SBIN", "NSE", "NRML", Side::Buy), Ok(0));
+    account.book().orders[0].status = "CANCELED";
+    assert_eq!(call("NRML", Side::Buy), Ok(0));
 }
 
 // ---------------------------------------------------------------------------

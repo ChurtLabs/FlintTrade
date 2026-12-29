@@ -21,6 +21,7 @@ use crate::broker::InstrumentResolver;
 use crate::error::WriteError;
 use crate::flatten::{
     BookOrder, Contract, Position, Snapshot, Style, add_carried, add_position, ids_are_distinct,
+    waiting,
 };
 use crate::gated::is_canonical_order_id;
 use crate::row::{Row, Stopped};
@@ -266,6 +267,27 @@ fn alert(value: &Value) -> Result<(String, Option<&'static str>), WriteError> {
     read().map_err(|_: Stopped| WriteError::ReadInvalid)
 }
 
+/// The day's orders, without the ones that cannot matter.
+fn orders_of(answers: &[Value]) -> Result<Vec<BookOrder>, WriteError> {
+    answers
+        .iter()
+        .map(|row| (row, order(row)))
+        .filter(|(row, read)| read.is_ok() || !irrelevant(row))
+        .map(|(_, read)| read.map_err(|_| WriteError::ReadInvalid))
+        .collect()
+}
+
+/// The units that orders still waiting on `side` of one instrument and
+/// product may yet fill.
+pub(super) fn waiting_units(
+    orders: &[Value],
+    key: &str,
+    product: &str,
+    side: Side,
+) -> Result<i64, WriteError> {
+    Ok(waiting(&orders_of(orders)?, key, product, side))
+}
+
 /// One look at the account.
 ///
 /// # Errors
@@ -275,13 +297,7 @@ pub(super) fn snapshot<R: InstrumentResolver>(
     answers: &Answers,
     names: &R,
 ) -> Result<Snapshot, WriteError> {
-    let orders = answers
-        .orders
-        .iter()
-        .map(|row| (row, order(row)))
-        .filter(|(row, read)| read.is_ok() || !irrelevant(row))
-        .map(|(_, read)| read.map_err(|_| WriteError::ReadInvalid))
-        .collect::<Result<Vec<_>, _>>()?;
+    let orders = orders_of(&answers.orders)?;
     if !ids_are_distinct(&orders) {
         return Err(WriteError::ReadInvalid);
     }

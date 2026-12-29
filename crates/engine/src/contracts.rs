@@ -283,6 +283,17 @@ impl LoadedListings {
         let (listed, symbol) = current(&held, exchange, at)?.named(key)?;
         (listed.code() == exchange).then_some(symbol)
     }
+
+    /// What an order at the broker calls the instrument under its `key` on
+    /// `exchange`; `None` when the day's file does not say, or orders take
+    /// the key itself.
+    #[must_use]
+    pub fn trading_symbol(&self, exchange: &str, key: &str, at: IstDateTime) -> Option<String> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        current(&held, exchange, at)?
+            .trading_symbol(key)
+            .map(ToOwned::to_owned)
+    }
 }
 
 impl ContractListings for LoadedListings {

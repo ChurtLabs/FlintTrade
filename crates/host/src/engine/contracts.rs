@@ -20,6 +20,10 @@
 //! Zerodha, and says no day of its own: one read since the day's file was due
 //! counts as the day's, and it is read again once Zerodha has made the new
 //! one ([`KITE_FROM`]).
+//!
+//! TradeSmart's symbol files, public too, are one zip for each exchange and
+//! say no day either; they are read in the same way, where there is an
+//! account at TradeSmart. The zips are unpacked by [`super::zip`].
 
 use std::io::Read as _;
 use std::sync::Arc;
@@ -33,6 +37,7 @@ use flinttrade_engine::market::Exchange;
 use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
 use time::{Date, OffsetDateTime, Time};
 
+use super::zip;
 use crate::prices::hub::Clock;
 
 /// Where Upstox publishes the files.
@@ -42,6 +47,10 @@ pub const KITE_INSTRUMENTS: &str = "https://api.kite.trade/instruments";
 /// When the day's file is sure to be out: Zerodha asks for it to be read once
 /// a day, from half past eight.
 pub const KITE_FROM: Time = time::macros::time!(8:30);
+/// Where TradeSmart publishes its symbol files.
+pub const TRADESMART_FILES: &str = "https://v2api.tradesmartonline.in";
+/// When TradeSmart's files for the day are out, by its own SDK.
+pub const TRADESMART_FROM: Time = time::macros::time!(7:00);
 /// Where NSE publishes the stocks in the F&O ban.
 pub const NSE_BAN_LIST: &str = "https://nsearchives.nseindia.com/content/fo/fo_secban.csv";
 /// How often the day's file is checked for a correction.
@@ -221,17 +230,64 @@ impl ContractFiles {
     }
 }
 
-/// Whether to ask for Zerodha's file at `now`: when none was read for the day
-/// or since [`KITE_FROM`], and not within [`RETRY`] of asking.
-fn kite_is_due(now: IstDateTime, read: Option<IstDateTime>, asked: Option<IstDateTime>) -> bool {
-    let current = read.is_some_and(|read| {
-        file_day(read) == file_day(now) && (now.time() < KITE_FROM || read.time() >= KITE_FROM)
-    });
-    let waiting = asked.is_some_and(|asked| {
-        let passed = now.as_offset() - asked.as_offset();
-        !passed.is_negative() && passed < RETRY
-    });
-    !current && !waiting
+impl ContractFiles {
+    /// `exchange`'s part of TradeSmart's files under `base`; `None` when they
+    /// cannot be read.
+    pub async fn tradesmart(&self, base: &str, exchange: Exchange) -> Option<ContractListing> {
+        let (shares, contracts) = match exchange {
+            Exchange::Nse => (Code::Nse, Code::Nfo),
+            Exchange::Bse => (Code::Bse, Code::Bfo),
+        };
+        let mut packed = Vec::new();
+        for code in [shares, contracts] {
+            let url = format!("{base}/{}_symbols.txt.zip", code.code());
+            let response = self.http.get(url).send().await.ok()?;
+            if response.status() != reqwest::StatusCode::OK {
+                return None;
+            }
+            packed.push(whole(response, PACKED_LIMIT).await.ok()?);
+        }
+        let read = move || {
+            let [of_shares, of_contracts] = packed.as_slice() else {
+                return None;
+            };
+            let of_shares = zip::only_text(of_shares, FILE_LIMIT)?;
+            let of_contracts = zip::only_text(of_contracts, FILE_LIMIT)?;
+            ContractListing::from_tradesmart(shares, &of_shares, &of_contracts).ok()
+        };
+        tokio::task::spawn_blocking(read).await.ok()?
+    }
+}
+
+/// When a file that says no day was asked for, and read.
+struct Undated {
+    /// When the day's is out.
+    from: Time,
+    read: Option<IstDateTime>,
+    asked: Option<IstDateTime>,
+}
+
+impl Undated {
+    const fn new(from: Time) -> Self {
+        Self {
+            from,
+            read: None,
+            asked: None,
+        }
+    }
+
+    /// Whether to ask at `now`: when none was read for the day or since the
+    /// day's is out, and not within [`RETRY`] of asking.
+    fn is_due(&self, now: IstDateTime) -> bool {
+        let current = self.read.is_some_and(|read| {
+            file_day(read) == file_day(now) && (now.time() < self.from || read.time() >= self.from)
+        });
+        let waiting = self.asked.is_some_and(|asked| {
+            let passed = now.as_offset() - asked.as_offset();
+            !passed.is_negative() && passed < RETRY
+        });
+        !current && !waiting
+    }
 }
 
 /// Loads Zerodha's names from the file at `url` into `names` while `wanted`,
@@ -243,17 +299,40 @@ pub async fn keep_kite_loaded<W: Future<Output = bool>>(
     clock: Arc<dyn Clock>,
     wanted: impl Fn() -> W,
 ) {
-    let mut read = None;
-    let mut asked = None;
+    let mut file = Undated::new(KITE_FROM);
     loop {
         let now = clock.now();
-        if kite_is_due(now, read, asked) && wanted().await {
-            asked = Some(now);
+        if file.is_due(now) && wanted().await {
+            file.asked = Some(now);
             if let Some(parts) = files.kite(&url).await {
                 for (exchange, listing) in parts {
                     names.load(exchange, file_day(now), listing);
                 }
-                read = Some(now);
+                file.read = Some(now);
+            }
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+/// Loads TradeSmart's names for `exchange` from its files under `base` into
+/// `names` while `wanted`, and keeps doing so, forever.
+pub async fn keep_tradesmart_loaded<W: Future<Output = bool>>(
+    files: ContractFiles,
+    base: String,
+    exchange: Exchange,
+    names: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+    wanted: impl Fn() -> W,
+) {
+    let mut file = Undated::new(TRADESMART_FROM);
+    loop {
+        let now = clock.now();
+        if file.is_due(now) && wanted().await {
+            file.asked = Some(now);
+            if let Some(listing) = files.tradesmart(&base, exchange).await {
+                names.load(exchange, file_day(now), listing);
+                file.read = Some(now);
             }
         }
         tokio::time::sleep(LOOK).await;
@@ -507,7 +586,12 @@ mod tests {
     #[test]
     fn zerodhas_file_is_read_when_the_day_begins_and_once_it_is_new() {
         let due = |now, read: Option<_>, asked: Option<_>| {
-            kite_is_due(at(now), read.map(at), asked.map(at))
+            let file = Undated {
+                from: KITE_FROM,
+                read: read.map(at),
+                asked: asked.map(at),
+            };
+            file.is_due(at(now))
         };
         let early = datetime!(2026-12-21 7:00);
         let late = datetime!(2026-12-21 8:31);

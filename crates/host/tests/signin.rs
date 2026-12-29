@@ -49,6 +49,7 @@ async fn desk(sign_in: bool) -> Desk {
         prices,
         contract_files: format!("http://{flask}/files"),
         kite_instruments: format!("http://{flask}/files/instruments"),
+        tradesmart_files: format!("http://{flask}/files/tradesmart"),
         ban_list: format!("http://{flask}/files/fo_secban.csv"),
         margins: format!("http://{flask}/margin"),
         candles: format!("http://{flask}/candles"),

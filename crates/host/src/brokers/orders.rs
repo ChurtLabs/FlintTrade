@@ -22,6 +22,7 @@ use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
     AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
 };
+use flinttrade_brokers::tradesmart::{TradeSmartAccount, TradeSmartAdapter};
 use flinttrade_brokers::upstox::{SdkTransport, UpstoxAdapter, UpstoxSession};
 use flinttrade_brokers::zerodha::{ZerodhaAccount, ZerodhaAdapter};
 use flinttrade_brokers::{AccessToken, Broker as Adapter, WriteError};
@@ -51,14 +52,14 @@ use upstox_client::apis::configuration::Configuration;
 
 use super::catalogue;
 use super::live::LiveReads;
-use super::names::{KiteKeys, UpstoxKeys};
+use super::names::{KiteKeys, TradeSmartKeys, UpstoxKeys};
 
 /// Whether the app sends Live orders. Opening it is the owner's decision,
 /// once what `docs/ORDER_SAFETY_RUST.md` lists for it is done.
 pub const LIVE_ORDERS_OPEN: bool = false;
 
-/// How long one call to the broker may take. A write makes at most three,
-/// within what the kill switch waits for.
+/// How long one call to the broker may take, so that the few a write makes
+/// stay within what the kill switch waits for.
 pub const WRITE_LIMIT: Duration = Duration::from_secs(7);
 
 /// How long the price an order was checked at is good for.
@@ -74,6 +75,8 @@ pub struct Doors {
     pub upstox: Configuration,
     /// Zerodha's.
     pub zerodha: ZerodhaAccount,
+    /// TradeSmart's.
+    pub tradesmart: TradeSmartAccount,
 }
 
 /// One write, before it is signed.
@@ -125,6 +128,7 @@ pub struct LiveWriter {
     reads: Arc<LiveReads>,
     upstox: SdkTransport,
     zerodha: ZerodhaAccount,
+    tradesmart: TradeSmartAccount,
     journal: EmergencyJournal,
     secret: GateSecret,
     incarnation: String,
@@ -437,6 +441,7 @@ impl LiveWriter {
             reads,
             upstox: SdkTransport::new(doors.upstox),
             zerodha: doors.zerodha,
+            tradesmart: doors.tradesmart,
             journal,
             secret,
             incarnation,
@@ -578,6 +583,13 @@ impl LiveWriter {
                 Broker::Zerodha => {
                     let wire = self.zerodha.wire(token).map_err(|_| Failed::NotConnected)?;
                     let adapter = ZerodhaAdapter::new(wire, KiteKeys { names, at: now }, read_only);
+                    through(&mut router, &adapter, context, order, &call).await
+                }
+                Broker::TradeSmart => {
+                    let wire = self.tradesmart.wire(&desk.session);
+                    let wire = wire.map_err(|_| Failed::NotConnected)?;
+                    let keys = TradeSmartKeys { names, at: now };
+                    let adapter = TradeSmartAdapter::new(wire, keys, read_only);
                     through(&mut router, &adapter, context, order, &call).await
                 }
                 _ => Err(Failed::NotConnected),

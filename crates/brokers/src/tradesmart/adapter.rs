@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use flinttrade_core::brokers::tradesmart::from_tradesmart_key;
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
-use flinttrade_core::codes::Exchange;
+use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
 use serde_json::Value;
@@ -287,6 +287,21 @@ impl<R: InstrumentResolver> Broker for TradeSmartAdapter<R> {
             product.to_uppercase()
         };
         self.held(&key, &product).await.map(|(net, _)| net)
+    }
+
+    async fn exiting_units(
+        &self,
+        symbol: &str,
+        exchange: &str,
+        product: &str,
+        side: Side,
+    ) -> Result<i64, WriteError> {
+        let key = self
+            .names
+            .instrument_key(symbol, exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        let product = if product.is_empty() { "MIS" } else { product };
+        flatten::waiting_units(&self.orders().await?, &key, product, side)
     }
 
     async fn order_status(&self, order_id: &str) -> Result<OrderStatus, WriteError> {

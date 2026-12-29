@@ -102,8 +102,12 @@ fn filled_at(text: &str) -> Option<IstDateTime> {
         "[day]-[month repr:short case_sensitive:false]-[year] [hour]:[minute]:[second]"
     );
     let plain = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    let numbered = format_description!("[day]-[month]-[year] [hour]:[minute]:[second]");
+    let time_first = format_description!("[hour]:[minute]:[second] [day]-[month]-[year]");
     PrimitiveDateTime::parse(text, named)
         .or_else(|_| PrimitiveDateTime::parse(text, plain))
+        .or_else(|_| PrimitiveDateTime::parse(text, numbered))
+        .or_else(|_| PrimitiveDateTime::parse(text, time_first))
         .ok()
         .map(|at| IstDateTime::from_offset(at.assume_offset(offset!(+5:30))))
 }
@@ -118,7 +122,16 @@ fn is_option(exchange: Exchange, symbol: &str) -> bool {
     !matches!(exchange, Exchange::Nse | Exchange::Bse)
         && (symbol.ends_with("CE")
             || symbol.ends_with("PE")
-            || symbol.split(' ').any(|word| matches!(word, "CE" | "PE")))
+            || symbol.split(' ').any(|word| matches!(word, "CE" | "PE"))
+            || strike_last(symbol))
+}
+
+/// Whether a symbol ends as TradeSmart writes an option's on NSE: the
+/// expiry's year, `C` or `P`, then the strike (`NIFTY29DEC26C24500`).
+fn strike_last(symbol: &str) -> bool {
+    let start = symbol.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let year = start.strip_suffix(['C', 'P']).unwrap_or_default();
+    start.len() < symbol.len() && year.ends_with(|c: char| c.is_ascii_digit())
 }
 
 fn whole_book<T>(book: Result<Book<T>, ReadError>) -> Option<Vec<T>> {
@@ -606,5 +619,44 @@ impl LiveAccounts for LiveReads {
         let desk = self.desk(selector)?;
         let books = self.books(&desk)?;
         Some(Self::held(&desk.names, &books.add_up(), self.clock.now()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::{Exchange, filled_at, is_option};
+
+    #[test]
+    fn an_option_is_known_however_a_broker_names_it() {
+        for symbol in [
+            "NIFTY29DEC2624500CE",
+            "NIFTY26DEC24500PE",
+            "NIFTY 24500 CE 29 DEC 26",
+            "NIFTY29DEC26C24500",
+            "M&M29DEC26P102.5",
+        ] {
+            assert!(is_option(Exchange::Nfo, symbol), "{symbol}");
+        }
+        for symbol in ["NIFTY29DEC26F", "NIFTY26DECFUT", "NIFTY FUT 29 DEC 26"] {
+            assert!(!is_option(Exchange::Nfo, symbol), "{symbol}");
+        }
+        assert!(!is_option(Exchange::Nse, "RELIANCE"), "a share");
+    }
+
+    #[test]
+    fn a_fills_time_is_read_however_a_broker_writes_it() {
+        for text in [
+            "2026-12-02T09:31:03+05:30",
+            "02-Dec-2026 09:31:03",
+            "2026-12-02 09:31:03",
+            "02-12-2026 09:31:03",
+            "09:31:03 02-12-2026",
+        ] {
+            let at = filled_at(text).map(|at| at.as_offset());
+            assert_eq!(at, Some(datetime!(2026-12-02 09:31:03 +5:30)), "{text}");
+        }
+        assert_eq!(filled_at("09:31:03"), None, "no day");
     }
 }

@@ -117,8 +117,8 @@ is by default on Linux and macOS:
 - **What sends a Live order, not in use.** A Live place, change or cancel
   that passes its admission is handed to `engine::live_orders::LiveOrders`.
   The app binds `LiveLocked`, which answers `live_path_locked` and sends
-  nothing. `flinttrade_host::brokers::orders::LiveWriter` sends to Upstox
-  or Zerodha, whichever the account is at, through the gate and `WriteRouter`, and the host binds it only when
+  nothing. `flinttrade_host::brokers::orders::LiveWriter` sends to Upstox,
+  Zerodha or TradeSmart, whichever the account is at, through the gate and `WriteRouter`, and the host binds it only when
   `LIVE_ORDERS_OPEN` is true; it is `false`. One write at a time is made on
   an account: its last checks read the account with the write before it in,
   and the kill switch is read again as a write leaves. The engine's state is
@@ -130,7 +130,7 @@ is by default on Linux and macOS:
   unknown), who sent it and the order; a write that never left is not. The
   record is written after the answer, so a crash in between loses it. A
   bracket and exit-all are never handed over. Tried only against a stand-in
-  Upstox and a stand-in Zerodha.
+  for each broker.
 
   An order is saved in `live_attempts.sqlite` before it is sent and removed
   once the broker has answered. One with no clear answer, or in flight at a crash,
@@ -142,6 +142,13 @@ is by default on Linux and macOS:
   Before `LIVE_ORDERS_OPEN` may be true: a screen that settles an order whose
   outcome is unknown on the same day;
   the daily-loss breaker's caller (row 62); brackets and exit-all; and the owner's yes.
+- **What TradeSmart's documents leave open.** Not tried with a real account:
+  how a market order's price protection is counted, so none is sent; how
+  long an order's tag may be; how the used part of a margin-funded holding
+  moves in the day; whether MCX quantities are lots or units, so commodity
+  orders stay refused; and that the cash it gives is what the day began
+  with, which the daily loss limit counts from. If that cash fell during the
+  day the limit would be reached sooner, never later.
 - **The engine's routes in the host, behind a switch.** With
   `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
   routes above itself and Flask keeps the rest. Sessions are checked as the
@@ -185,7 +192,7 @@ is by default on Linux and macOS:
 | 2 | The desk sends a Practice order only on an engine reading from the last 30 seconds: Practice, Live locked, a broker connected. With no mode or in Live it sends nothing. | `desk-core::order_gate::order_gate` | `practice_orders_are_refused_unless_the_engine_confirms_practice`, `with_no_mode_or_in_live_nothing_is_sent` (`desk/src/order_gate.rs`) | matches |
 | 3 | Practice closes open MIS positions at the square-off time (shares, futures and options, and MCX each at their own); NRML and CNC are not touched. | `core::practice::PracticeConfig::square_off_due`, `PracticeBook::intraday_due`, `PracticeBook::square_off_all` | `square_off_is_due_from_its_minute` (`core/src/practice/config.rs`), `practice_squares_off_only_open_mis_positions_once_their_time_has_come` | matches |
 | 4 | A square-off price must be a tick no older than 120 seconds; a position with no fresh price stays open and is tried again. | `core::practice::PracticeBook::square_off_intraday`, `SQUARE_OFF_MARK_MAX_AGE_SECONDS` (added): on a due trading exchange it cancels the resting MIS orders and closes each MIS position at a tick no older than 120 seconds; the others are listed under `needs_price` and stay open. | `practice_square_off_needs_a_tick_no_older_than_120_seconds` | matches |
-| 5 | Live stays locked: the desk has no Live control, and only Upstox and Zerodha may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. The app binds `engine::live_orders::LiveLocked`; `host::brokers::orders::LiveWriter` calls the router and is bound only when `LIVE_ORDERS_OPEN`, which is `false` (added). | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`), `an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open` (`host/tests/brokers.rs`) | deliberate difference (`broker-write-locks`) |
+| 5 | Live stays locked: the desk has no Live control, and only Upstox, Zerodha and TradeSmart may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. The app binds `engine::live_orders::LiveLocked`; `host::brokers::orders::LiveWriter` calls the router and is bound only when `LIVE_ORDERS_OPEN`, which is `false` (added). | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`), `an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open` (`host/tests/brokers.rs`) | deliberate difference (`broker-write-locks`) |
 | 6 | The mode changes only from a screen: `POST /v1/auth/mode` and `/v1/auth/live` refuse the API key and automation with 403 `mode_switch_screen_only`. | `engine::mode_switch::handle`, `screen_switch_refusal` (added): the API key and in-process automation (`InProcess`, which no HTTP request can carry) are refused before the body, PIN or session is read; the switch itself is never called. | `the_mode_switch_refuses_the_api_key_and_in_process_automation_before_reading_anything` (`engine/tests/modes.rs`) | matches |
 | 7 | A mode that cannot be read sends nothing: a missing claim is 401, an unknown one 400. | `Mode::from_code` reads only `practice` and `live`; `engine::session::order_mode`, `mode_claim` (added): no session or no claim is 401, a claim that is not text or names no mode 400, Example 403 `mode_blocked`, on place, modify, cancel and cancel-all. | `a_missing_claim_is_401_and_an_unknown_or_unreadable_one_400` (`engine/tests/modes.rs`) | matches |
 
