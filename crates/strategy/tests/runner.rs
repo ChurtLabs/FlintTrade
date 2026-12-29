@@ -210,6 +210,17 @@ fn rules_remember_repeat_and_leave() {
 }
 
 #[test]
+fn a_value_is_remembered_though_no_rule_looks_back() {
+    let file = strategy(
+        "first = remember(None)",
+        "    if candle_number == 0:\n        first = close\n    if close > first:\n        buy(units=1, limit=1)",
+    );
+    let ran = run(&file, &flat(&["10", "9", "11", "10", "12"]));
+    let orders: Vec<_> = ran.decisions.iter().map(|d| d.requests.len()).collect();
+    assert_eq!(orders, [0, 0, 1, 0, 1]);
+}
+
+#[test]
 fn a_stop_and_target_work_from_the_entry_candle() {
     let file = strategy(
         "",

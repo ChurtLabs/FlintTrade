@@ -825,6 +825,8 @@ impl Compiler {
                     });
                     let column = c.column(Column::Rules);
                     c.remembered.push((column, start));
+                    // It is carried over from the candle before.
+                    c.draft.reach = c.draft.reach.max(1);
                     c.name(&remembered.name, Named::Changing(column), kind);
                 });
             }
