@@ -1,0 +1,72 @@
+name: Sealed box
+# Hostile programs inside flinttrade-sandbox: the crate's own small ones, then
+# scripts for a real Python for WebAssembly, which is a 129 MB download and too
+# large to keep here. Pull requests that touch the box run them on Linux.
+# nightly-cross-platform.yml calls this for Windows and macOS.
+on:
+  pull_request:
+    paths:
+      - crates/sandbox/**
+      - .github/workflows/sandbox.yml
+  workflow_call:
+    inputs:
+      runners:
+        description: 'The runners to use, as a JSON list'
+        required: true
+        type: string
+  workflow_dispatch:
+
+concurrency:
+  group: sandbox-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # wasi-python 0.1.8 (Apache-2.0). The box's files are used only when the
+  # download is exactly this one.
+  PYTHON_WHEEL: https://files.pythonhosted.org/packages/c1/5b/bc2fb6fdb892246978eb3e6888a4d2ba44f8e49141cb45171b4f6cfacf49/wasi_python-0.1.8-py3-none-any.whl
+  PYTHON_WHEEL_SHA256: dad25093f24572339bf2250dccc825987fcf84d8d28e1d7a50f253f24f87c300
+
+jobs:
+  escape:
+    name: Escape attempts (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(inputs.runners || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: sandbox
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: '3.14' }
+      - name: Fetch Python for WebAssembly and check it
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output wheel.zip "$PYTHON_WHEEL"
+          python - <<'EOF'
+          import hashlib, os, pathlib, zipfile
+          data = pathlib.Path("wheel.zip").read_bytes()
+          found = hashlib.sha256(data).hexdigest()
+          if found != os.environ["PYTHON_WHEEL_SHA256"]:
+              raise SystemExit(f"the download is not the expected one: {found}")
+          box = pathlib.Path("sandbox-python")
+          (box / "library").mkdir(parents=True)
+          with zipfile.ZipFile("wheel.zip") as wheel:
+              for name, to in (("python.wasm", "python.wasm"), ("python-stdlib.zip", "library/python315.zip")):
+                  (box / to).write_bytes(wheel.read(f"wasi_python/artifacts/{name}"))
+          EOF
+      - name: Small hostile programs
+        run: cargo test --release --locked -p flinttrade-sandbox
+      - name: Python
+        run: FLINTTRADE_SANDBOX_PYTHON="$PWD/sandbox-python" cargo test --release --locked -p flinttrade-sandbox --test python -- --ignored --nocapture

@@ -74,6 +74,13 @@ pinewasm_syntax = { path = "crates/pinewasm-syntax" }
 ruff_python_ast = "=0.0.25"
 ruff_python_parser = "=0.0.25"
 ruff_text_size = "=0.0.25"
+# flinttrade-sandbox only: Wasmtime (Apache-2.0 with the LLVM exception, all
+# Rust) runs a program that can reach only what it is given. No default
+# features: threads, profiling, debugging and the component tools stay out.
+wasmtime = { version = "=52.0.1", default-features = false, features = ["async", "cache", "cranelift", "gc-drc", "parallel-compilation", "runtime", "std"] }
+wasmtime-wasi = { version = "=52.0.1", default-features = false, features = ["p1"] }
+# flinttrade-sandbox's tests only: small hostile programs written as text.
+wat = "=1.253.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

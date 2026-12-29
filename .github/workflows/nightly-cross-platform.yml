@@ -15,6 +15,12 @@ on:
   schedule:
     - cron: '0 3 * * 0'    # Sunday 03:00 UTC = 08:30 IST Sunday
   workflow_dispatch:        # Allow manual trigger from the Actions tab
+    inputs:
+      only:
+        description: 'Which tests to run'
+        type: choice
+        options: [all, sandbox]
+        default: all
 
 env:
   # Keep numerical pools inside each Python worker bounded on native runners too.
@@ -39,7 +45,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Hostile programs and Python scripts in flinttrade-sandbox. Pull requests
+  # run them on Linux; how a folder is kept shut differs on these two.
+  sandbox:
+    uses: ./.github/workflows/sandbox.yml
+    with:
+      runners: '["macos-latest", "windows-latest"]'
+
   python-tests-macos:
+    if: inputs.only != 'sandbox'
     runs-on: macos-latest
     continue-on-error: true
     # Runaway guard on the priciest runner (macOS bills 10× Linux). Caps a
@@ -59,6 +73,7 @@ jobs:
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto --dist worksteal -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 
   python-tests-windows:
+    if: inputs.only != 'sandbox'
     runs-on: windows-latest
     continue-on-error: true
     # Runaway guard on the Windows runner (bills 2× Linux).
@@ -91,6 +106,7 @@ jobs:
   # Weekly Ubuntu floor. Hosted Linux CI runs on ubuntu-26.04 with Python
   # 3.14. This leg stays fail-soft, like the other weekly platform legs.
   python-tests-ubuntu-2604:
+    if: inputs.only != 'sandbox'
     runs-on: ubuntu-26.04
     continue-on-error: true
     timeout-minutes: 45
@@ -120,6 +136,7 @@ jobs:
   # tests/test_minimum_requirements_single_source.py asserts these versions match
   # flint.toml, so raising a target without exercising it fails CI.
   python-target-version:
+    if: inputs.only != 'sandbox'
     runs-on: ubuntu-26.04
     continue-on-error: true
     timeout-minutes: 45
@@ -137,6 +154,7 @@ jobs:
       - run: uv run python -m pytest packages/*/*/tests/ tests/ -n auto --dist worksteal -q --tb=short --import-mode=importlib --timeout=60 --timeout-method=thread --durations=20
 
   node-target-version:
+    if: inputs.only != 'sandbox'
     runs-on: ubuntu-26.04
     continue-on-error: true
     timeout-minutes: 30
@@ -157,11 +175,13 @@ jobs:
   # import-checked on every desktop platform so a macOS or Windows build break
   # surfaces here before a release needs them.
   native-wheels:
+    if: inputs.only != 'sandbox'
     uses: ./.github/workflows/native-wheels.yml
     with:
       ref: ${{ github.sha }}
 
   desktop-electron-package-smoke:
+    if: inputs.only != 'sandbox'
     strategy:
       fail-fast: false
       matrix:
