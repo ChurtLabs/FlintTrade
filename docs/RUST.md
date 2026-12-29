@@ -22,6 +22,7 @@ crates/
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary); runs the broker market data feed and streams live prices
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
+  learn/            flinttrade-learn: the Learn area's lessons and trading words, built in from docs/learn, sorted by kind of trader; its tests check the pages' links and sums
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages

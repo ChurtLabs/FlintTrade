@@ -122,6 +122,10 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             path.endswith(".md") and (parts[0] != "packages" or package_readme)
         ):
             select("docs")
+            # crates/learn builds these pages in and tests their layout,
+            # links and sums.
+            if path.startswith(("docs/learn/", "docs/guide/")):
+                select("rust")
             continue
         if path.startswith("packages/apps/terminal/"):
             # Python contracts inspect terminal API clients and fixtures.

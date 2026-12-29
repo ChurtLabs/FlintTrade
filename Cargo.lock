@@ -1206,6 +1206,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-learn"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-models"
 version = "0.0.0"
 dependencies = [
