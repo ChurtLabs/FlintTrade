@@ -16,7 +16,7 @@ A mobile hotspot almost never has one. Don't pay for a shared "trading IP" from 
 
 ## Check it
 
-On the computer that will run FlintTrade, open <https://api.ipify.org>. It shows the address your broker will see. Restart the router and look again. If the number is the same after a day or two, it is fixed. Turn off any VPN first.
+On the computer that will run FlintTrade, open [https://api.ipify.org](https://api.ipify.org). It shows the address your broker will see. Restart the router and look again. If the number is the same after a day or two, it is fixed. Turn off any VPN first.
 
 ## Register it
 

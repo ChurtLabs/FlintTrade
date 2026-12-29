@@ -22,7 +22,7 @@ pnpm --filter @flinttrade/terminal build
 python scripts/ft.py start
 ```
 
-The first start builds part of the app and can take several minutes. When you see `FLINTTRADE_HOST_READY`, open <http://127.0.0.1:5100> in your browser. That address works only on your own computer.
+The first start builds part of the app and can take several minutes. When you see `FLINTTRADE_HOST_READY`, open `http://127.0.0.1:5100` in your browser. That address works only on your own computer.
 
 If typing commands is new to you, waiting for the first release is a sensible choice.
 
