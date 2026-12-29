@@ -24,6 +24,7 @@
 //! [`tries`] is the fourth: every backtest version that was tried, for good.
 //! [`strategies`] is the fifth: the user's strategies with every version saved
 //! and the original of each import.
+//! [`backup`] makes the user's one encrypted backup file and restores it.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -31,6 +32,8 @@
 pub mod account;
 pub mod audit_chain;
 pub mod auth_state;
+#[cfg(feature = "backup")]
+pub mod backup;
 pub mod broker_accounts;
 pub mod databases;
 #[cfg(feature = "duckdb")]
@@ -46,6 +49,7 @@ pub mod scan_alerts;
 pub mod snapshot;
 pub mod sqlite;
 pub mod strategies;
+mod swap;
 pub mod tries;
 pub mod vault;
 pub mod watchlist;
