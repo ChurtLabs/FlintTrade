@@ -89,7 +89,7 @@ impl NewsPanel {
                 .links
                 .read(cx)
                 .links
-                .follow(self.link, Instrument::Future)
+                .follow(self.link, Instrument::NIFTY_FUT)
         })
     }
 }

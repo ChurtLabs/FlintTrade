@@ -172,9 +172,9 @@ impl ChartPanel {
             .links
             .read(cx)
             .links
-            .follow(this.link, Instrument::Future)
-            == Instrument::Future
-            && this.own != Instrument::Future
+            .follow(this.link, Instrument::NIFTY_FUT)
+            == Instrument::NIFTY_FUT
+            && this.own != Instrument::NIFTY_FUT
         {
             let (link, own) = (this.link, this.own);
             this.links.update(cx, |l, cx| l.set(link, own, cx));
@@ -196,7 +196,7 @@ impl ChartPanel {
         self.live.show(self.market.read(cx), shown);
         let adopted = self.signals.read(cx).adopted().clone();
         self.live
-            .follow_model(&adopted, shown == Instrument::Future);
+            .follow_model(&adopted, shown == Instrument::NIFTY_FUT);
         cx.notify();
     }
 
@@ -233,14 +233,14 @@ impl ScreenPanel for ChartPanel {
     fn screen(&self, cx: &App) -> Screen {
         let shown = self.shown(cx);
         let market = self.market.read(cx);
-        let (Some(atm), true) = (market.atm_strike(), market.has_prices()) else {
+        if !market.has_prices() {
             return super::payoff::no_market_data();
-        };
+        }
         let price = match &market.feed {
-            Some(feed) => Some(decimal(feed.price(shown))),
+            Some(feed) => feed.has(shown).then(|| decimal(feed.price(shown))),
             None => market.live.live_quote(shown).map(|q| q.last),
         };
-        let offered = super::depth::choices(Some(atm));
+        let offered = super::depth::choices(market, shown);
         Screen::Candles(Box::new(CandleWidget {
             picker_label: words_desk::INSTRUMENT.to_owned(),
             picker: Some(Choices {
@@ -272,8 +272,7 @@ impl ScreenPanel for ChartPanel {
                 group: Group::Instrument,
                 index,
             } => {
-                let atm = self.market.read(cx).atm_strike();
-                let offered = super::depth::choices(atm);
+                let offered = super::depth::choices(self.market.read(cx), self.shown(cx));
                 if let Some((instrument, _)) = offered.get(index) {
                     self.pick(*instrument, cx);
                 }
@@ -396,11 +395,11 @@ mod tests {
             market.live.apply(&quote, at(minute));
         }
         let mut cache = OptionCandles::default();
-        let (future, priced) = series_for(&market, Instrument::Future, &mut cache);
+        let (future, priced) = series_for(&market, Instrument::NIFTY_FUT, &mut cache);
         assert!(priced);
         assert_eq!(future.candles.len(), 2);
         // The put has no quote yet: an empty chart, not the future's.
-        let (put, priced) = series_for(&market, Instrument::Put { strike: 25_950 }, &mut cache);
+        let (put, priced) = series_for(&market, Instrument::nifty_put(25_950), &mut cache);
         assert!(!priced);
         assert!(put.candles.is_empty());
         assert_eq!(put.bar_seconds, 60);
@@ -408,21 +407,21 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn a_chart_remembers_its_instrument() {
-        assert_eq!(saved_instrument(None), Instrument::Future);
+        assert_eq!(saved_instrument(None), Instrument::NIFTY_FUT);
         // A chart saved before it had a pick shows the future.
         assert_eq!(
             saved_instrument(Some(&json!({ "bar_w": 8.0, "drawings": {} }))),
-            Instrument::Future
+            Instrument::NIFTY_FUT
         );
         assert_eq!(
             saved_instrument(Some(
                 &json!({ "instrument": { "kind": "put", "strike": 23950 } })
             )),
-            Instrument::Put { strike: 23_950 }
+            Instrument::nifty_put(23_950)
         );
         assert_eq!(
             saved_instrument(Some(&json!({ "instrument": { "kind": "swap" } }))),
-            Instrument::Future
+            Instrument::NIFTY_FUT
         );
     }
 }

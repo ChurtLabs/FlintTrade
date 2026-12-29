@@ -367,12 +367,8 @@ pub fn day_pnl(
         held * (decimal(feed.price(instrument)) - decimal(entry))
     };
     Some(
-        leg(
-            Instrument::Call {
-                strike: call_strike,
-            },
-            call_entry,
-        ) + leg(Instrument::Put { strike: put_strike }, put_entry),
+        leg(Instrument::nifty_call(call_strike), call_entry)
+            + leg(Instrument::nifty_put(put_strike), put_entry),
     )
 }
 
@@ -772,16 +768,16 @@ mod tests {
         let short = day_pnl(&session, &feed, Strategy::Custom, legs, Side::Sell, 2).expect("pnl");
         let long = day_pnl(&session, &feed, Strategy::Custom, legs, Side::Buy, 2).expect("pnl");
         assert_eq!(short, -long);
-        let now = feed.price(Instrument::Call { strike: 24_000 })
-            + feed.price(Instrument::Put { strike: 24_000 });
+        let now =
+            feed.price(Instrument::nifty_call(24_000)) + feed.price(Instrument::nifty_put(24_000));
         let expected =
             (decimal(first.call) + decimal(first.put) - decimal(now)) * Decimal::from(2 * LOT);
         assert_eq!(short, expected);
         // The ATM straddle is marked at the first minute's strike.
         let atm = day_pnl(&session, &feed, Strategy::Atm, legs, Side::Sell, 1).expect("pnl");
         let k = first.atm_strike;
-        let now = decimal(feed.price(Instrument::Call { strike: k }))
-            + decimal(feed.price(Instrument::Put { strike: k }));
+        let now = decimal(feed.price(Instrument::nifty_call(k)))
+            + decimal(feed.price(Instrument::nifty_put(k)));
         assert_eq!(
             atm,
             (decimal(first.atm_call) + decimal(first.atm_put) - now) * Decimal::from(LOT)

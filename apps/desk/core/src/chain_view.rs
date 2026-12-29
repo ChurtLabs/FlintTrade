@@ -51,6 +51,7 @@ use crate::feed::{EXPIRIES, Feed, LOT, STRIKES_EACH_SIDE};
 use crate::instrument::Instrument;
 use crate::live::prices::LivePrices;
 use crate::quotes;
+use crate::underlying::{Strike, Underlying, strike_label};
 
 /// Strikes each side of the money a new widget shows.
 pub const DEFAULT_EACH_SIDE: usize = 10;
@@ -186,6 +187,9 @@ impl Greek {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChainSettings {
+    /// What the options are written on, while the widget is not linked.
+    #[serde(skip_serializing_if = "Underlying::is_nifty")]
+    pub underlying: Underlying,
     /// The view shown.
     pub mode: ChainLook,
     /// Whether the table shows the Greeks.
@@ -203,6 +207,7 @@ pub struct ChainSettings {
 impl Default for ChainSettings {
     fn default() -> Self {
         Self {
+            underlying: Underlying::NIFTY,
             mode: ChainLook::default(),
             greeks: false,
             oi_unit: OiUnit::default(),
@@ -454,7 +459,7 @@ impl ChainRow {
     /// The strike: `24,050`.
     #[must_use]
     pub fn strike_text(&self) -> String {
-        en_in::number(decimal(self.strike), 0)
+        strike_label(self.strike)
     }
 }
 
@@ -571,7 +576,7 @@ pub fn build(feed: &Feed, expiry: IstDateTime, each_side: usize) -> ChainView {
         };
         let change_pct = if tradable {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let instrument = Instrument::option(kind, strike.round() as u32);
+            let instrument = Instrument::nifty(kind, strike.round() as u32);
             quotes::quote(feed, instrument).change_pct()
         } else {
             None
@@ -632,11 +637,11 @@ pub fn expiry_cutoff(day: time::Date) -> IstDateTime {
 /// The `each_side` strikes of `listed` either side of the one nearest
 /// `centre`, and that one, lowest first. `listed` is lowest first.
 #[must_use]
-pub fn window(listed: &[u32], centre: u32, each_side: usize) -> Vec<u32> {
+pub fn window(listed: &[Strike], centre: Strike, each_side: usize) -> Vec<Strike> {
     let Some(middle) = listed
         .iter()
         .enumerate()
-        .min_by_key(|(_, strike)| strike.abs_diff(centre))
+        .min_by_key(|(_, strike)| strike.gap(centre))
         .map(|(i, _)| i)
     else {
         return Vec::new();
@@ -653,13 +658,13 @@ pub fn window(listed: &[u32], centre: u32, each_side: usize) -> Vec<u32> {
 /// shown; otherwise the window shown widened by the margin.
 #[must_use]
 pub fn streamed_strikes(
-    listed: &[u32],
-    centre: u32,
+    listed: &[Strike],
+    centre: Strike,
     each_side: usize,
-    held: &BTreeSet<u32>,
-) -> BTreeSet<u32> {
+    held: &BTreeSet<Strike>,
+) -> BTreeSet<Strike> {
     let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
-    let shown: BTreeSet<u32> = window(listed, centre, each_side).into_iter().collect();
+    let shown: BTreeSet<Strike> = window(listed, centre, each_side).into_iter().collect();
     if !shown.is_empty() && shown.is_subset(held) && held.len() <= shown.len() + 2 * STREAM_MARGIN {
         return held.clone();
     }
@@ -668,25 +673,45 @@ pub fn streamed_strikes(
         .collect()
 }
 
-/// The calls and puts at `strikes`, as the desk names them.
+/// `underlying`'s calls and puts at `strikes`, as the desk names them.
 #[must_use]
-pub fn options_at(strikes: &BTreeSet<u32>) -> BTreeSet<Instrument> {
+pub fn options_at(underlying: Underlying, strikes: &BTreeSet<Strike>) -> BTreeSet<Instrument> {
     strikes
         .iter()
-        .flat_map(|&strike| [Instrument::Call { strike }, Instrument::Put { strike }])
+        .flat_map(|&strike| {
+            [
+                Instrument::Call { underlying, strike },
+                Instrument::Put { underlying, strike },
+            ]
+        })
         .collect()
 }
 
-/// The live chain at `now`: the nearest expiry's strikes the engine named,
+/// What a live chain on `underlying` showing `strikes` asks the prices for:
+/// the calls and puts, and the future, so that the contracts are read
+/// before any strike is known.
+#[must_use]
+pub fn wanted(underlying: Underlying, strikes: &BTreeSet<Strike>) -> BTreeSet<Instrument> {
+    let mut wanted = options_at(underlying, strikes);
+    wanted.insert(Instrument::future(underlying));
+    wanted
+}
+
+/// `underlying`'s live chain at `now`: the nearest expiry's strikes the engine named,
 /// `each_side` either side of the strike nearest the future (or the index
 /// before the future has traded), each side as the stream last sent it.
 /// `None` until the engine has named the contracts and the future or the
 /// index has a price.
 #[must_use]
-pub fn build_live(live: &LivePrices, each_side: usize, now: IstDateTime) -> Option<ChainView> {
-    let book = live.book()?;
+pub fn build_live(
+    live: &LivePrices,
+    underlying: Underlying,
+    each_side: usize,
+    now: IstDateTime,
+) -> Option<ChainView> {
+    let book = live.book()?.chain(underlying)?;
     let expiry = expiry_cutoff(book.option_expiry?);
-    let centre = live.atm_strike()?;
+    let centre = live.atm_strike(underlying)?;
     let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
     let strikes = window(&book.strikes(), centre, each_side);
     if strikes.is_empty() {
@@ -698,8 +723,8 @@ pub fn build_live(live: &LivePrices, each_side: usize, now: IstDateTime) -> Opti
     let parity: Vec<ParityQuote> = strikes
         .iter()
         .filter_map(|&strike| {
-            let call = last(Instrument::Call { strike })?.to_f64()?;
-            let put = last(Instrument::Put { strike })?.to_f64()?;
+            let call = last(Instrument::Call { underlying, strike })?.to_f64()?;
+            let put = last(Instrument::Put { underlying, strike })?.to_f64()?;
             Some(ParityQuote {
                 strike: f64::from(strike),
                 call,
@@ -721,8 +746,8 @@ pub fn build_live(live: &LivePrices, each_side: usize, now: IstDateTime) -> Opti
                 .total_cmp(&(f64::from(*b) - money).abs())
         })
         .map_or(f64::from(centre), f64::from);
-    let cell = |kind: OptionKind, strike: u32| {
-        let instrument = Instrument::option(kind, strike);
+    let cell = |kind: OptionKind, strike: Strike| {
+        let instrument = Instrument::option(underlying, kind, strike);
         let quote = live.live_quote(instrument);
         let detail = live.detail(instrument);
         let strike = f64::from(strike);
@@ -978,7 +1003,7 @@ pub fn smile_labels(strikes: &[f64]) -> Vec<(f64, String)> {
         .iter()
         .enumerate()
         .filter(|(i, _)| i % every == 0)
-        .map(|(i, s)| (i as f64, en_in::number(decimal(*s), 0)))
+        .map(|(i, s)| (i as f64, strike_label(*s)))
         .collect()
 }
 
@@ -1109,7 +1134,7 @@ mod tests {
             assert!(r.call.oi.is_some() && r.put.oi.is_some());
             assert!(r.call.oi_change.is_some());
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let instrument = Instrument::option(OptionKind::Call, r.strike as u32);
+            let instrument = Instrument::nifty_call(r.strike as u32);
             assert_eq!(
                 r.call.change_pct,
                 quotes::quote(&feed, instrument).change_pct()
@@ -1250,6 +1275,7 @@ mod tests {
         assert_eq!(
             ChainSettings::saved(Some(&saved)),
             ChainSettings {
+                underlying: Underlying::NIFTY,
                 mode: ChainLook::Heatmap,
                 greeks: true,
                 oi_unit: OiUnit::Quantity,
@@ -1335,15 +1361,18 @@ mod tests {
 
         #[::core::prelude::v1::test]
         fn no_chain_until_the_contracts_and_a_price_arrive() {
-            assert_eq!(build_live(&LivePrices::default(), 5, at(10, 0)), None);
+            assert_eq!(
+                build_live(&LivePrices::default(), Underlying::NIFTY, 5, at(10, 0)),
+                None
+            );
             let mut live = market();
             // The contracts, but no price for the future or the index.
-            assert_eq!(build_live(&live, 5, at(10, 0)), None);
+            assert_eq!(build_live(&live, Underlying::NIFTY, 5, at(10, 0)), None);
             live.apply(
                 &quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
                 at(10, 0),
             );
-            let view = build_live(&live, 5, at(10, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, 5, at(10, 0)).expect("chain");
             // The strikes the engine named, none priced yet: dashes, no IV.
             assert_eq!(
                 view.rows.iter().map(|r| r.strike).collect::<Vec<_>>(),
@@ -1375,7 +1404,7 @@ mod tests {
             ] {
                 live.apply(&q, at(10, 0));
             }
-            let view = build_live(&live, 3, at(10, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, 3, at(10, 0)).expect("chain");
             assert_eq!(view.rows.len(), 2);
             let low = view.rows[0];
             // Prices exact, as sent.
@@ -1430,7 +1459,7 @@ mod tests {
                 &quote("NFO:50112", Some("93.00"), "80.00", "last"),
                 at(15, 29),
             );
-            let view = build_live(&live, 3, at(16, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, 3, at(16, 0)).expect("chain");
             let call = view.rows[1].call;
             assert_eq!(call.last, Some(d("93.00")));
             assert_eq!(call.volume, Some(1_234_500));
@@ -1438,7 +1467,7 @@ mod tests {
             assert_eq!(call.bid, Some(d("92.10")));
             // Stopping the prices clears them: the empty state again.
             live = LivePrices::default();
-            assert_eq!(build_live(&live, 3, at(16, 0)), None);
+            assert_eq!(build_live(&live, Underlying::NIFTY, 3, at(16, 0)), None);
         }
 
         #[::core::prelude::v1::test]
@@ -1455,44 +1484,45 @@ mod tests {
                 &greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
                 at(10, 0),
             );
-            let view = build_live(&live, 3, at(10, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, 3, at(10, 0)).expect("chain");
             assert_eq!(view.rows[1].call.oi, None);
             assert_eq!(view.rows[1].call.volume, Some(1_234_500));
         }
 
         #[::core::prelude::v1::test]
         fn the_window_and_the_strikes_streamed_with_a_margin() {
-            let listed: Vec<u32> = (0..41).map(|i| 25_000 + 50 * i).collect();
+            let at = Strike::rupees;
+            let listed: Vec<Strike> = (0..41).map(|i| at(25_000 + 50 * i)).collect();
             assert_eq!(
-                window(&listed, 26_010, 2),
-                [25_900, 25_950, 26_000, 26_050, 26_100]
+                window(&listed, at(26_010), 2),
+                [at(25_900), at(25_950), at(26_000), at(26_050), at(26_100)]
             );
             // At the edge of the list: what there is.
-            assert_eq!(window(&listed, 24_000, 1), [25_000, 25_050]);
-            assert!(window(&[], 26_000, 3).is_empty());
+            assert_eq!(window(&listed, at(24_000), 1), [at(25_000), at(25_050)]);
+            assert!(window(&[], at(26_000), 3).is_empty());
             // First: the shown window and the margin either side.
-            let first = streamed_strikes(&listed, 26_000, 3, &BTreeSet::new());
+            let first = streamed_strikes(&listed, at(26_000), 3, &BTreeSet::new());
             assert_eq!(first.len(), 2 * (3 + STREAM_MARGIN) + 1);
-            assert_eq!(first.first(), Some(&25_750));
-            assert_eq!(first.last(), Some(&26_250));
+            assert_eq!(first.first(), Some(&at(25_750)));
+            assert_eq!(first.last(), Some(&at(26_250)));
             // A move of one strike keeps every shown strike streamed: the
             // same strikes, so the stream is not opened again.
-            assert_eq!(streamed_strikes(&listed, 26_050, 3, &first), first);
-            assert_eq!(streamed_strikes(&listed, 25_900, 3, &first), first);
+            assert_eq!(streamed_strikes(&listed, at(26_050), 3, &first), first);
+            assert_eq!(streamed_strikes(&listed, at(25_900), 3, &first), first);
             // Past the margin: a new window around the new centre.
-            let moved = streamed_strikes(&listed, 26_200, 3, &first);
+            let moved = streamed_strikes(&listed, at(26_200), 3, &first);
             assert_ne!(moved, first);
-            assert_eq!(moved.first(), Some(&25_950));
+            assert_eq!(moved.first(), Some(&at(25_950)));
             // Fewer strikes shown: fewer streamed.
-            let fewer = streamed_strikes(&listed, 26_000, MIN_EACH_SIDE, &moved);
+            let fewer = streamed_strikes(&listed, at(26_000), MIN_EACH_SIDE, &moved);
             assert_eq!(fewer.len(), 2 * (MIN_EACH_SIDE + STREAM_MARGIN) + 1);
             // Each strike's call and put.
-            let options = options_at(&BTreeSet::from([26_000]));
+            let options = options_at(Underlying::NIFTY, &BTreeSet::from([at(26_000)]));
             assert_eq!(
                 options,
                 BTreeSet::from([
-                    Instrument::Call { strike: 26_000 },
-                    Instrument::Put { strike: 26_000 }
+                    Instrument::nifty_call(26_000),
+                    Instrument::nifty_put(26_000)
                 ])
             );
         }

@@ -591,6 +591,14 @@ pub mod desk {
     pub const LINK_WIDGET: &str = "Link colour of this widget";
     /// The chart's instrument menu.
     pub const INSTRUMENT: &str = "Instrument";
+    /// A chain or open interest widget on an underlying the prices have no
+    /// contracts for.
+    pub const NO_CONTRACTS: &str = "No options to show.";
+    /// Why, under [`NO_CONTRACTS`].
+    pub const NO_CONTRACTS_DETAIL: &str = "FlintTrade has no option prices for this one now. It may have no options, or its prices may still be on their way.";
+    /// A press on a price of an underlying the basket does not take, in a
+    /// chain with no link colour.
+    pub const LINK_TO_CHART: &str = "The basket takes NIFTY options only for now. To see this option on a chart, give the chain and the chart the same link colour.";
     /// The underlying's name in a symbol.
     pub const UNDERLYING: &str = "NIFTY";
     /// The future, as the chart's instrument menu names it.
@@ -1300,13 +1308,17 @@ pub mod desk {
     pub const PER_IV_POINT: &str = "per IV point";
     /// What the option chain shows.
     pub const CHAIN_DETAIL: &str = "Priced with the core's Black-76 on the synthetic \
-        future from put-call parity. Greeks are per unit: theta per day, vega per IV point. \
-        Click a price to add a leg to the basket.";
+        future from put-call parity. Greeks are per unit: theta per day, vega per IV point.";
+    /// What a press on a NIFTY price does.
+    pub const PRESS_ADDS_LEG: &str = "Click a price to add a leg to the basket.";
+    /// What a press on any other index's or share's price does.
+    pub const PRESS_SHOWS_OPTION: &str = "Click a price to show that option on the chart and \
+        depth of the same link colour. Orders are for NIFTY only for now.";
     /// Under the option chain on the live prices.
     pub const CHAIN_LIVE_DETAIL: &str = "The nearest expiry, live from Upstox: IV and Greeks \
         as Upstox sends them, per unit (theta per day, vega per IV point); the synthetic future \
         from put-call parity on the last prices. Open interest is in lots; OI change needs the \
-        open's figure, which the feed does not send. Click a price to add a leg to the basket.";
+        open's figure, which the feed does not send.";
     /// Why a later expiry shows no open interest and cannot be placed.
     pub const LATER_EXPIRY_NOTE: &str = "Later expiries are priced for looking at and for \
         payoffs. Only the nearest trades, and the open interest covers only that one.";
@@ -6547,6 +6559,11 @@ mod tests {
             desk::NO_MARKET_DATA,
             desk::NO_MARKET_DATA_DETAIL,
             desk::CHAIN_LIVE_DETAIL,
+            desk::PRESS_ADDS_LEG,
+            desk::PRESS_SHOWS_OPTION,
+            desk::NO_CONTRACTS,
+            desk::NO_CONTRACTS_DETAIL,
+            desk::LINK_TO_CHART,
             desk::OI_LIVE_DETAIL,
             desk::OI_TRACKER_LIVE_DETAIL,
         ];

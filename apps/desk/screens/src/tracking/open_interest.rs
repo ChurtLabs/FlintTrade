@@ -19,6 +19,9 @@ use super::{Tone, ink, numbers};
 /// What the widget draws.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenInterest {
+    /// What the options are written on.
+    #[serde(default)]
+    pub underlyings: Option<Choices>,
     /// The views.
     pub tabs: Choices,
     /// Strikes either side of the money.
@@ -81,7 +84,8 @@ enum Shape {
 
 /// The widget `oi` holds, for the widget `key`.
 pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
-    let controls = computed(move || oi.with(|o| (o.tabs.clone(), o.strikes.clone())));
+    let controls =
+        computed(move || oi.with(|o| (o.underlyings.clone(), o.tabs.clone(), o.strikes.clone())));
     let figures = computed(move || oi.with(|o| o.figures.clone()));
     let keys = computed(move || oi.with(|o| o.key.clone()));
     let shape = computed(move || {
@@ -94,16 +98,16 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
         .size_full()
         .flex_col()
         .child(dynamic(move || {
-            let (tabs, strikes) = controls.get();
-            options::row()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(options::choices(&key, tabs))
-                .child(view().flex_1())
-                .child(options::stepper(&key, strikes))
+            let (underlyings, tabs, strikes) = controls.get();
+            let first = underlyings.map(|row| options::choices(&key, row));
+            options::controls()
+                .children(first)
+                .child(
+                    options::row()
+                        .child(options::choices(&key, tabs))
+                        .child(view().flex_1())
+                        .child(options::stepper(&key, strikes)),
+                )
                 .into_element()
         }))
         .child(
@@ -118,9 +122,11 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
             (!keys.is_empty()).then(|| options::key_row(keys))
         }))
         .child(
+            // In a short widget the notes give way, not the plot: at its
+            // least height they would be drawn over it.
             view()
                 .flex_1()
-                .min_h_0()
+                .min_h(px(136.0))
                 .child(dynamic(move || match shape.get() {
                     Shape::Chart => options::chart(
                         "oi-plot",
@@ -217,11 +223,18 @@ fn tracker(t: Memo<Tracker>) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tracking::options::{Dial, Group};
+    use crate::tracking::options::{Choice, Dial, Group};
 
     #[test]
     fn the_widget_round_trips_through_json() {
         let oi = OpenInterest {
+            underlyings: Some(Choices {
+                group: Group::Underlying,
+                choices: vec![Choice {
+                    label: "BANKNIFTY".into(),
+                    chosen: true,
+                }],
+            }),
             tabs: Choices {
                 group: Group::Tab,
                 choices: Vec::new(),
@@ -251,6 +264,7 @@ mod tests {
         };
         let json = serde_json::to_value(&oi).unwrap();
         assert_eq!(json["body"]["body"], "tracker");
+        assert_eq!(json["underlyings"]["group"], "underlying");
         assert_eq!(serde_json::from_value::<OpenInterest>(json).unwrap(), oi);
     }
 }

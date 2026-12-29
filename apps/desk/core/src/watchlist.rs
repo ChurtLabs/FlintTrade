@@ -253,7 +253,7 @@ impl Watchlists {
     /// scan view.
     #[must_use]
     pub fn seeded() -> Self {
-        let mut first = vec![Instrument::Future];
+        let mut first = vec![Instrument::NIFTY_FUT];
         first.extend(crate::share::starters().into_iter().map(Instrument::Share));
         Self {
             version: WATCH_VERSION,
@@ -268,10 +268,10 @@ impl Watchlists {
                     id: 2,
                     name: desk::OPTIONS.to_owned(),
                     items: vec![
-                        Instrument::Call { strike: 24_000 },
-                        Instrument::Put { strike: 24_000 },
-                        Instrument::Call { strike: 24_200 },
-                        Instrument::Put { strike: 23_800 },
+                        Instrument::nifty_call(24_000),
+                        Instrument::nifty_put(24_000),
+                        Instrument::nifty_call(24_200),
+                        Instrument::nifty_put(23_800),
                     ],
                     scan: None,
                 },
@@ -556,7 +556,7 @@ mod tests {
         let w = Watchlists::seeded();
         assert_eq!(w.lists.len(), 3);
         assert_eq!(w.lists[0].name, desk::MY_WATCHLIST);
-        assert!(w.lists[0].items.contains(&Instrument::Future));
+        assert!(w.lists[0].items.contains(&Instrument::NIFTY_FUT));
         assert!(w.lists.iter().flat_map(|l| &l.items).all(|i| i.known()));
         assert_eq!(w.lists[2].scan, Some(1));
         assert_eq!(w.scans.len(), 5);
@@ -582,7 +582,7 @@ mod tests {
         let mut w = Watchlists::seeded();
         let id = w.add_list().expect("added");
         w.add_item(id, Instrument::test_share(5)).expect("added");
-        w.add_item(id, Instrument::Put { strike: 23_500 })
+        w.add_item(id, Instrument::nifty_put(23_500))
             .expect("added");
         w.rename(id, "  Swing picks ");
         let scan = w.add_scan_view(5).expect("scan view");
@@ -615,9 +615,9 @@ mod tests {
         assert_eq!(
             w.lists[0].items,
             vec![
-                Instrument::Future,
-                Instrument::Call { strike: 24_000 },
-                Instrument::Put { strike: 23_950 }
+                Instrument::NIFTY_FUT,
+                Instrument::nifty_call(24_000),
+                Instrument::nifty_put(23_950)
             ]
         );
         assert!(w.lists[1].items.is_empty());
@@ -676,7 +676,7 @@ mod tests {
         let good = &w.lists[0];
         assert_eq!(
             good.items,
-            vec![Instrument::Future, Instrument::test_share(3)]
+            vec![Instrument::NIFTY_FUT, Instrument::test_share(3)]
         );
         // A scan that is not saved: the list is a plain list.
         assert_eq!(good.scan, None);
@@ -706,7 +706,7 @@ mod tests {
         assert_eq!(w.add_item(id, amber), Err(AddRefused::Listed));
         assert_eq!(w.add_item(id, dune), Ok(()));
         assert_eq!(
-            w.add_item(id, Instrument::Call { strike: 24_010 }),
+            w.add_item(id, Instrument::nifty_call(24_010)),
             Err(AddRefused::Unknown)
         );
         assert_eq!(w.add_item(999, amber), Err(AddRefused::NoList));
@@ -725,16 +725,11 @@ mod tests {
         assert!(!w.rename(id, "Momentum"));
         // Full lists.
         for strike in 0..MAX_ITEMS as u32 {
-            let _ = w.add_item(
-                id,
-                Instrument::Call {
-                    strike: 20_000 + strike * 50,
-                },
-            );
+            let _ = w.add_item(id, Instrument::nifty_call(20_000 + strike * 50));
         }
         assert_eq!(w.list(id).expect("list").items.len(), MAX_ITEMS);
         assert_eq!(
-            w.add_item(id, Instrument::Put { strike: 30_000 }),
+            w.add_item(id, Instrument::nifty_put(30_000)),
             Err(AddRefused::Full)
         );
         // Up to ten lists, and the last one stays.

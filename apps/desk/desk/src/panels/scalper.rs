@@ -53,6 +53,7 @@ use crate::{
     screen_host::{self, Mount, ScreenPanel},
     shortcuts,
     stats::FrameStats,
+    underlying::Underlying,
 };
 
 /// The name the layout knows this widget by.
@@ -87,7 +88,7 @@ pub fn saved_lots(saved: Option<&Value>, side: &str) -> u32 {
 /// The at-the-money strike of the future, in rupees, when the market has
 /// prices.
 fn atm_of(market: &Entity<Market>, cx: &App) -> Option<u32> {
-    market.read(cx).atm_strike()
+    market.read(cx).atm_strike(Underlying::NIFTY)?.whole()
 }
 
 /// The prices the widget shows: the future, the options' expiry, each
@@ -114,9 +115,12 @@ fn quotes_of(market: &Market, legs: [Instrument; 2]) -> Option<Quotes> {
     if !market.live.has_prices() {
         return None;
     }
-    let book = market.live.book();
+    let book = market
+        .live
+        .book()
+        .and_then(|book| book.chain(Underlying::NIFTY));
     Some(Quotes {
-        spot: market.quote(Instrument::Future).map(|q| q.last),
+        spot: market.quote(Instrument::NIFTY_FUT).map(|q| q.last),
         expiry: book.and_then(|b| b.option_expiry).map(en_in::date),
         legs: legs.map(|leg| market.quote(leg).map(|q| q.last)),
         lot: book.and_then(|b| b.option_lot),
@@ -133,7 +137,7 @@ struct Leg {
 
 impl Leg {
     fn instrument(&self) -> Instrument {
-        Instrument::option(self.kind, self.strike)
+        Instrument::nifty(self.kind, self.strike)
     }
 }
 
@@ -268,7 +272,7 @@ impl ScalperPanel {
             }
         }
         let market = self.market.read(cx);
-        self.spot.show(market, Instrument::Future);
+        self.spot.show(market, Instrument::NIFTY_FUT);
         for leg in &mut self.legs {
             let instrument = leg.instrument();
             leg.live.show(market, instrument);
@@ -426,7 +430,7 @@ impl ScreenPanel for ScalperPanel {
                     format!(
                         "{} · {} · {}",
                         desk::SPOT,
-                        Instrument::Future.symbol(),
+                        Instrument::NIFTY_FUT.symbol(),
                         shown(quotes.spot)
                     ),
                     &self.spot,
