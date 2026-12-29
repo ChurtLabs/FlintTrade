@@ -115,6 +115,7 @@ impl DepthPanel {
             .update(cx, |l, cx| l.depth_shows(id, Some(shown), cx));
         let market = self.market.read(cx);
         let view = match market.feed.as_ref() {
+            Some(feed) if !feed.has(shown) => None,
             Some(feed) => {
                 let series = feed.series_for(shown, &mut self.cache);
                 Some(depth_view::build(feed, shown, &series))
@@ -148,15 +149,26 @@ impl DepthPanel {
     }
 }
 
-/// The instruments the widget offers: the future, and the call and put at
-/// `atm` when the market has one.
+/// The instruments a widget showing `shown` offers: the future of what it
+/// is written on, and the call and put at the money when `market` has them.
+/// A share comes first, before its own; one with no futures or options now,
+/// before NIFTY's.
 #[must_use]
-pub fn choices(atm: Option<u32>) -> Vec<(Instrument, String)> {
-    let mut out = vec![(Instrument::Future, desk::FUTURE.to_owned())];
-    if let Some(atm) = atm {
+pub fn choices(market: &Market, shown: Instrument) -> Vec<(Instrument, String)> {
+    let share = shown.as_share().map(|share| (shown, share.label()));
+    let underlying = shown
+        .underlying()
+        .filter(|&on| share.is_none() || market.has_chain(on))
+        .unwrap_or_default();
+    let mut out: Vec<(Instrument, String)> = share.into_iter().collect();
+    out.push((
+        Instrument::future(underlying),
+        Instrument::future(underlying).short(),
+    ));
+    if let Some(atm) = market.atm_strike(underlying) {
         for kind in [OptionKind::Call, OptionKind::Put] {
             out.push((
-                Instrument::option(kind, atm),
+                Instrument::option(underlying, kind, atm),
                 format!("{} {}", desk::ATM, words::option_kind(kind)),
             ));
         }
@@ -234,7 +246,7 @@ impl ScreenPanel for DepthPanel {
         let Some(v) = self.view.as_ref() else {
             return super::payoff::no_market_data();
         };
-        let offered = choices(self.market.read(cx).atm_strike());
+        let offered = choices(self.market.read(cx), self.shown(cx));
         Screen::Depth(Box::new(screen(v, self.shown(cx), &offered)))
     }
 
@@ -244,7 +256,7 @@ impl ScreenPanel for DepthPanel {
             index,
         } = action
         {
-            let offered = choices(self.market.read(cx).atm_strike());
+            let offered = choices(self.market.read(cx), self.shown(cx));
             if let Some((instrument, _)) = offered.get(index) {
                 self.pick(*instrument, cx);
             }
@@ -328,11 +340,14 @@ mod tests {
             time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
         );
         let mut cache = OptionCandles::default();
-        let series = feed.series_for(Instrument::Future, &mut cache);
-        let v = depth_view::build(&feed, Instrument::Future, &series);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let offered = choices(Some(feed.atm_strike.round() as u32));
-        let shown = screen(&v, Instrument::Future, &offered);
+        let series = feed.series_for(Instrument::NIFTY_FUT, &mut cache);
+        let v = depth_view::build(&feed, Instrument::NIFTY_FUT, &series);
+        let market = Market {
+            feed: Some(feed),
+            ..Market::empty()
+        };
+        let offered = choices(&market, Instrument::NIFTY_FUT);
+        let shown = screen(&v, Instrument::NIFTY_FUT, &offered);
         assert_eq!(shown.rows.len(), 5);
         assert_eq!(shown.rows[0].bid, v.rows[0].bid);
         assert_eq!(shown.columns.len(), 6);
@@ -349,7 +364,15 @@ mod tests {
         assert!(picker.choices[0].chosen);
         assert_eq!(picker.choices[1].label, format!("{} CE", desk::ATM));
         // Without a money strike only the future is offered.
-        assert_eq!(choices(None).len(), 1);
+        assert_eq!(choices(&Market::empty(), Instrument::NIFTY_FUT).len(), 1);
+        // A share comes first; with no contracts of its own, before NIFTY's.
+        let amber = Instrument::test_share(0);
+        let offered: Vec<Instrument> = choices(&market, amber).iter().map(|(i, _)| *i).collect();
+        assert_eq!(offered[..2], [amber, Instrument::NIFTY_FUT]);
+        // Another index's future, before its strikes are known.
+        let bank =
+            Instrument::future(crate::underlying::Underlying::new("BANKNIFTY").expect("index"));
+        assert_eq!(choices(&market, bank), [(bank, "BANKNIFTY FUT".to_owned())]);
         assert_eq!(shown.totals[0].tone, Tone::Up);
         assert_eq!(shown.totals[2].tone, Tone::Down);
     }

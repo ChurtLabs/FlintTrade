@@ -591,6 +591,14 @@ pub mod desk {
     pub const LINK_WIDGET: &str = "Link colour of this widget";
     /// The chart's instrument menu.
     pub const INSTRUMENT: &str = "Instrument";
+    /// A chain or open interest widget on an underlying the prices have no
+    /// contracts for.
+    pub const NO_CONTRACTS: &str = "No options to show";
+    /// Why, under [`NO_CONTRACTS`].
+    pub const NO_CONTRACTS_DETAIL: &str = "FlintTrade has no option prices for this one now. It may have no options, or its prices may still be on their way.";
+    /// A press on a price of an underlying the basket does not take, in a
+    /// chain with no link colour.
+    pub const LINK_TO_CHART: &str = "The basket takes NIFTY options only for now. To see this option on a chart, give the chain and the chart the same link colour.";
     /// The underlying's name in a symbol.
     pub const UNDERLYING: &str = "NIFTY";
     /// The future, as the chart's instrument menu names it.

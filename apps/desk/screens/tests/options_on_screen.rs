@@ -424,6 +424,7 @@ fn the_depth_shows_five_levels_and_keeps_them_on_a_tick() {
 
 fn oi(body: OiBody, pcr: &str) -> Screen {
     Screen::OpenInterest(Box::new(OpenInterest {
+        underlyings: Some(choices(Group::Underlying, &["NIFTY", "BANKNIFTY"], 0)),
         tabs: choices(
             Group::Tab,
             &[
@@ -526,8 +527,9 @@ fn open_interest_draws_bars_then_the_tracker_and_posts_its_controls() {
     assert_eq!(app.screen().id("id:oi-plot-still").unwrap(), still);
     app.press("text:OI tracker").expect("the tracker");
     app.press("label:More strikes").expect("more strikes");
+    app.press("text:BANKNIFTY").expect("another index");
     assert_eq!(
-        acts_after(&mut app, &acts, 2),
+        acts_after(&mut app, &acts, 3),
         [
             Action::Choose {
                 group: Group::Tab,
@@ -536,6 +538,10 @@ fn open_interest_draws_bars_then_the_tracker_and_posts_its_controls() {
             Action::Nudge {
                 dial: Dial::Strikes,
                 by: 1
+            },
+            Action::Choose {
+                group: Group::Underlying,
+                index: 1
             },
         ]
     );

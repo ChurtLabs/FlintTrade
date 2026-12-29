@@ -291,7 +291,7 @@ impl WatchlistsPanel {
                 .links
                 .read(cx)
                 .links
-                .follow(self.link, Instrument::Future)
+                .follow(self.link, Instrument::NIFTY_FUT)
         })
     }
 }
@@ -324,7 +324,12 @@ fn list_menu(lists: &AllLists, open: Option<&Watchlist>) -> ListMenu {
 }
 
 /// The Add symbol menu for `list`, with `atm` the strike at the money.
-fn add_menu(list: &Watchlist, atm: f64) -> AddMenu {
+fn add_menu(list: &Watchlist, market: &Market, linked: Option<Instrument>) -> AddMenu {
+    let underlying = linked
+        .and_then(Instrument::underlying)
+        .filter(|&on| market.has_chain(on))
+        .unwrap_or_default();
+    let strikes = market.strikes_near(underlying, watch_view::STRIKES_EACH_SIDE);
     AddMenu {
         label: desk::ADD_SYMBOL.to_owned(),
         full: if watch_view::has_room(list) {
@@ -332,7 +337,7 @@ fn add_menu(list: &Watchlist, atm: f64) -> AddMenu {
         } else {
             desk::WATCHLIST_FULL.to_owned()
         },
-        groups: watch_view::add_choices(list, atm)
+        groups: watch_view::add_choices(list, underlying, &strikes)
             .into_iter()
             .map(|g| Group {
                 heading: g.heading.to_owned(),
@@ -425,7 +430,6 @@ pub fn screen(
         }));
     };
     let is_scan = list.scan.is_some();
-    let atm = market.atm_strike().map_or(0.0, f64::from);
     let body = if symbols.is_empty() {
         let (heading, detail) = if is_scan {
             (desk::NO_MATCHES, desk::SCAN_DETAIL)
@@ -452,7 +456,7 @@ pub fn screen(
         open: lists.lists.iter().position(|l| l.id == list.id),
         menu,
         renaming: renaming.then(|| list.name.clone()),
-        add: (!is_scan).then(|| add_menu(list, atm)),
+        add: (!is_scan).then(|| add_menu(list, market, linked)),
         find: (!is_scan).then(|| find_field(list, find)).flatten(),
         scan: list
             .scan
@@ -585,7 +589,6 @@ impl Render for WatchlistsPanel {
 mod tests {
     use super::*;
     use crate::feed::Feed;
-    use flinttrade_core::codes::OptionKind;
 
     fn market() -> Market {
         Market {
@@ -720,16 +723,20 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_add_menu_greys_listed_symbols_and_names_them_by_key() {
         let mut list = first(&AllLists::seeded());
-        list.items = vec![Instrument::Future];
-        let menu = add_menu(&list, 24_000.0);
+        list.items = vec![Instrument::NIFTY_FUT];
+        let market = market();
+        let menu = add_menu(&list, &market, None);
         assert!(menu.full.is_empty());
         let future = &menu.groups[0].items[0];
         assert!(!future.enabled);
-        assert_eq!(watch_view::from_key(&future.key), Some(Instrument::Future));
+        assert_eq!(
+            watch_view::from_key(&future.key),
+            Some(Instrument::NIFTY_FUT)
+        );
         let option = &menu.groups[1].items[0];
         assert_eq!(
             watch_view::from_key(&option.key),
-            Some(Instrument::option(OptionKind::Call, 23_900))
+            Some(Instrument::nifty_call(23_900))
         );
     }
 
@@ -754,7 +761,7 @@ mod tests {
             Some(Instrument::test_share(0))
         );
         // A full list has no field: the Add button says it is full.
-        list.items = vec![Instrument::Future; watchlist::MAX_ITEMS];
+        list.items = vec![Instrument::NIFTY_FUT; watchlist::MAX_ITEMS];
         assert_eq!(find_field(&list, &found), None);
         // Its row shows the company under the code.
         let row = watch_row(Instrument::test_share(0), &market());

@@ -409,8 +409,8 @@ mod tests {
         Decimal::from_str(text).expect("decimal")
     }
 
-    const CALL: Instrument = Instrument::Call { strike: 26_000 };
-    const PUT: Instrument = Instrument::Put { strike: 25_950 };
+    const CALL: Instrument = Instrument::nifty_call(26_000);
+    const PUT: Instrument = Instrument::nifty_put(25_950);
 
     fn placed() -> IstDateTime {
         let date = time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date");
@@ -506,7 +506,7 @@ mod tests {
             trade(PUT, Side::Sell, 3),
             DeskOrder::new(
                 Intent::Trade {
-                    instrument: Instrument::Future,
+                    instrument: Instrument::NIFTY_FUT,
                     side: Side::Sell,
                     lots: 2,
                 },
@@ -675,7 +675,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_practice_order_with_no_contract_or_fresh_price_is_not_sent() {
         let order = trade(CALL, Side::Buy, 1);
-        let unlisted = trade(Instrument::Call { strike: 30_000 }, Side::Buy, 1);
+        let unlisted = trade(Instrument::nifty_call(30_000), Side::Buy, 1);
         let stock = trade(Instrument::test_share(0), Side::Buy, 1);
         let later = IstDateTime::from_unix_millis(placed().unix_millis() + 31_000).expect("t");
         let mut stopped = live();

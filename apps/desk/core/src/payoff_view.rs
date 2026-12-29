@@ -108,7 +108,7 @@ pub fn reference_expiry(feed: &Feed, legs: &[BasketLeg]) -> Option<IstDateTime> 
 #[must_use]
 pub fn entry_price(feed: &Feed, leg: &BasketLeg) -> f64 {
     match leg.kind.option_kind() {
-        None => feed.price(Instrument::Future),
+        None => feed.price(Instrument::NIFTY_FUT),
         Some(_) if leg.expiry == feed.expiry => feed.price(leg.instrument()),
         Some(kind) => feed.option_price_at(kind, f64::from(leg.strike), leg.expiry),
     }

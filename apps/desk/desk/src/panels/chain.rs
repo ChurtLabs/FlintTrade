@@ -59,6 +59,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::WidgetHandles;
+use super::open_interest::{shown_underlying, underlying_choices};
 use crate::analytics::Iv;
 use crate::chain_view::{
     self, ChainLook, ChainRow, ChainSettings, ChainView, Column, HEAT_COLUMNS, MAX_EACH_SIDE,
@@ -69,16 +70,18 @@ use crate::instrument::Instrument;
 use crate::payoff_view::slot_of;
 use crate::plot_screen::PlotSpec;
 use crate::screen_host::{self, Mount, ScreenPanel};
+use crate::underlying::{Strike, Underlying, offered};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Chain";
 
-/// The panel's title: `Option chain · Expiry 15 Dec 2026, 15:30 IST`.
+/// The panel's title: `Option chain · NIFTY · Expiry 15 Dec 2026, 15:30 IST`.
 #[must_use]
-pub fn title(expiry: IstDateTime) -> String {
+pub fn title(underlying: Underlying, expiry: IstDateTime) -> String {
     format!(
-        "{} · {} {}",
+        "{} · {} · {} {}",
         glossary::OPTION_CHAIN,
+        underlying.as_str(),
         glossary::EXPIRY,
         en_in::date_time(expiry)
     )
@@ -247,6 +250,7 @@ pub fn screen(
         .to_owned(),
     );
     Chain {
+        underlyings: None,
         banner: banner.map(str::to_owned),
         views: Choices {
             group: Group::Tab,
@@ -415,7 +419,9 @@ pub struct ChainPanel {
     /// prices' once the contracts and a price have arrived.
     shown: bool,
     /// The strikes whose Greeks the live prices are asked for.
-    streamed: BTreeSet<u32>,
+    streamed: BTreeSet<Strike>,
+    /// What the options shown are written on.
+    underlying: Underlying,
     /// The adopted model, as the figure tells it.
     model: ModelState,
     /// The model's calls on the future's closed candles.
@@ -455,6 +461,7 @@ impl ChainPanel {
             view: ChainView::empty(crate::top_bar::now()),
             shown: false,
             streamed: BTreeSet::new(),
+            underlying: settings.underlying,
             model: ModelState::Missing,
             calls: BarSignals::default(),
             candles: OptionCandles::default(),
@@ -463,12 +470,27 @@ impl ChainPanel {
             _subs: vec![
                 on_tick,
                 on_look,
+                cx.observe(&h.links, |this: &mut Self, _, cx| {
+                    if this.follow(cx) {
+                        this.rebuild(cx);
+                        cx.notify();
+                    }
+                }),
                 cx.observe(&h.practice, |_, _, cx| cx.notify()),
                 cx.observe(&h.signals, |this: &mut Self, _, cx| this.rebuild(cx)),
             ],
         };
+        this.follow(cx);
         this.rebuild(cx);
         this
+    }
+
+    /// Follows the link colour's underlying; `true` when it changed.
+    fn follow(&mut self, cx: &App) -> bool {
+        let shown = shown_underlying(self.h.links.read(cx), self.link, self.settings.underlying);
+        let changed = shown != self.underlying;
+        self.underlying = shown;
+        changed
     }
 
     /// Scores the future's closed candles with the adopted model when a
@@ -481,7 +503,7 @@ impl ChainPanel {
             .h
             .market
             .read(cx)
-            .series(Instrument::Future, &mut self.candles);
+            .series(Instrument::NIFTY_FUT, &mut self.candles);
         let before = model_figure(self.model, &self.calls);
         self.model = state;
         match series {
@@ -501,8 +523,9 @@ impl ChainPanel {
         if self.follow_model(cx) {
             cx.notify();
         }
+        let underlying = self.underlying;
         let market = self.h.market.read(cx);
-        if let Some(feed) = market.feed.as_ref() {
+        if let Some(feed) = market.feed.as_ref().filter(|_| underlying.is_nifty()) {
             // The expiries roll when one passes.
             self.expiries = feed.expiries();
             let i = self
@@ -516,12 +539,13 @@ impl ChainPanel {
         }
         let live = &market.live;
         let now = crate::top_bar::now();
-        let view = chain_view::build_live(live, self.settings.each_side, now);
+        let view = chain_view::build_live(live, underlying, self.settings.each_side, now);
         // The strikes to stream with their Greeks: kept while the shown
         // ones stay among them.
-        let streamed = match (live.book(), live.atm_strike()) {
-            (Some(book), Some(centre)) => chain_view::streamed_strikes(
-                &book.strikes(),
+        let chain = live.book().and_then(|book| book.chain(underlying));
+        let streamed = match (chain, live.atm_strike(underlying)) {
+            (Some(chain), Some(centre)) => chain_view::streamed_strikes(
+                &chain.strikes(),
                 centre,
                 self.settings.each_side,
                 &self.streamed,
@@ -538,18 +562,16 @@ impl ChainPanel {
             }
             None => {
                 self.expiries.clear();
+                self.view = ChainView::empty(now);
                 self.shown = false;
             }
         }
-        if streamed != self.streamed {
-            self.streamed = streamed;
-            let options =
-                (!self.streamed.is_empty()).then(|| chain_view::options_at(&self.streamed));
-            let id = cx.entity_id().as_u64();
-            self.h
-                .links
-                .update(cx, |l, cx| l.chain_shows(id, options, cx));
-        }
+        self.streamed = streamed;
+        let wanted = chain_view::wanted(underlying, &self.streamed);
+        let id = cx.entity_id().as_u64();
+        self.h
+            .links
+            .update(cx, |l, cx| l.chain_shows(id, Some(wanted), cx));
         if changed_view {
             cx.notify();
         }
@@ -573,6 +595,24 @@ impl ChainPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if !self.underlying.is_nifty() {
+            // The basket holds NIFTY legs only, so the press shows the
+            // option on the widgets of the chain's colour instead.
+            let link = self.link;
+            let Some(strike) = Decimal::try_from(strike)
+                .ok()
+                .and_then(|price| Strike::new(price.round_dp(2)))
+            else {
+                return;
+            };
+            let option = Instrument::option(self.underlying, kind, strike);
+            if link == LinkColour::Unlinked {
+                window.push_notification(Notification::info(desk::LINK_TO_CHART), cx);
+            } else {
+                self.h.links.update(cx, |l, cx| l.set(link, option, cx));
+            }
+            return;
+        }
         let leg = chain_view::leg_for(
             self.settings.click_side(),
             kind,
@@ -595,7 +635,11 @@ impl ChainPanel {
 
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
         if link != self.link {
+            self.settings.underlying = self.underlying;
             self.link = link;
+            if self.follow(cx) {
+                self.rebuild(cx);
+            }
             self.h.save.update(cx, |_, cx| cx.notify());
             cx.notify();
         }
@@ -623,7 +667,7 @@ impl BasePanel for ChainPanel {
 impl Panel for ChainPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let text = if self.shown {
-            title(self.view.expiry)
+            title(self.underlying, self.view.expiry)
         } else {
             glossary::OPTION_CHAIN.to_owned()
         };
@@ -646,7 +690,7 @@ impl Panel for ChainPanel {
 }
 impl ScreenPanel for ChainPanel {
     fn screen(&self, cx: &App) -> Screen {
-        if !self.shown {
+        if !self.shown && (self.underlying.is_nifty() || !self.h.market.read(cx).has_prices()) {
             return super::payoff::no_market_data();
         }
         let banner = self
@@ -657,7 +701,17 @@ impl ScreenPanel for ChainPanel {
             .then_some(practice::BANNER);
         let live = self.h.market.read(cx).feed.is_none();
         let mut chain = screen(&self.view, &self.settings, &self.expiries, banner, live);
-        chain.figures.push(model_figure(self.model, &self.calls));
+        chain.underlyings = Some(underlying_choices(self.underlying));
+        if self.underlying.is_nifty() {
+            // The model reads NIFTY's future.
+            chain.figures.push(model_figure(self.model, &self.calls));
+        } else {
+            // A press shows the option on a chart; nothing joins the basket.
+            chain.flags.retain(|f| f.flag != Flag::ClickSells);
+        }
+        if !self.shown {
+            chain.notes = vec![desk::NO_CONTRACTS_DETAIL.to_owned()];
+        }
         Screen::Chain(Box::new(chain))
     }
 
@@ -671,6 +725,31 @@ impl ScreenPanel for ChainPanel {
                     OptionSide::Put => OptionKind::Put,
                 };
                 self.add_leg(kind, strike, window, cx);
+            }
+            return;
+        }
+        if let Action::Choose {
+            group: Group::Underlying,
+            index,
+        } = action
+        {
+            let Some(&underlying) = offered(self.underlying).get(index) else {
+                return;
+            };
+            let link = self.link;
+            self.h
+                .links
+                .update(cx, |l, cx| l.set(link, Instrument::future(underlying), cx));
+            self.change(
+                ChainSettings {
+                    underlying,
+                    ..self.settings
+                },
+                cx,
+            );
+            if self.follow(cx) {
+                self.rebuild(cx);
+                cx.notify();
             }
             return;
         }
@@ -725,7 +804,7 @@ mod tests {
 
         // The test market's future, scored with the test model.
         let mut cache = OptionCandles::default();
-        let series = feed().series_for(Instrument::Future, &mut cache);
+        let series = feed().series_for(Instrument::NIFTY_FUT, &mut cache);
         let closed = &series.candles[..series.candles.len() - 1];
         let model = testing::model();
         let mut calls = BarSignals::default();
@@ -760,8 +839,8 @@ mod tests {
             Time::from_hms(15, 30, 0).expect("time"),
         );
         assert_eq!(
-            title(expiry),
-            "Option chain · Expiry 15 Dec 2026, 15:30 IST"
+            title(Underlying::NIFTY, expiry),
+            "Option chain · NIFTY · Expiry 15 Dec 2026, 15:30 IST"
         );
     }
 

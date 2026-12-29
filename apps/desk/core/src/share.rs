@@ -36,6 +36,19 @@ impl Code {
         Some(Self(code))
     }
 
+    /// A code written in the source: capitals, at most [`MAX_CODE`] long.
+    #[must_use]
+    pub(crate) const fn fixed(text: &str) -> Self {
+        let bytes = text.as_bytes();
+        let mut code = [0; MAX_CODE];
+        let mut i = 0;
+        while i < bytes.len() {
+            code[i] = bytes[i];
+            i += 1;
+        }
+        Self(code)
+    }
+
     /// The code as text.
     #[must_use]
     pub fn as_str(&self) -> &str {

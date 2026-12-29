@@ -328,11 +328,16 @@ mod tests {
     fn the_book_and_the_day_in_words() {
         let feed = feed();
         let series = feed.series();
-        let view = build(&feed, Instrument::Future, &series);
+        let view = build(&feed, Instrument::NIFTY_FUT, &series);
         assert_eq!(view.name, "NIFTY FUT");
         assert!(view.ltp.starts_with('₹'));
         assert_eq!(view.rows.len(), LEVELS);
-        let book = depth::book(feed.book_seed(), Instrument::Future, feed.ltp, feed.seconds);
+        let book = depth::book(
+            feed.book_seed(),
+            Instrument::NIFTY_FUT,
+            feed.ltp,
+            feed.seconds,
+        );
         assert_eq!(view.rows[0].bid, price(book.bids[0].price));
         assert_eq!(view.rows[4].ask, price(book.asks[4].price));
         assert_eq!(
@@ -371,13 +376,11 @@ mod tests {
     #[::core::prelude::v1::test]
     fn an_option_gets_its_own_book() {
         let feed = feed();
-        let call = Instrument::Call {
-            strike: feed.atm_strike as u32,
-        };
+        let call = Instrument::nifty_call(feed.atm_strike as u32);
         let series = feed.series_for(call, &mut OptionCandles::default());
         let view = build(&feed, call, &series);
         assert!(view.name.ends_with(" CE"));
-        let future = build(&feed, Instrument::Future, &feed.series());
+        let future = build(&feed, Instrument::NIFTY_FUT, &feed.series());
         assert_ne!(view.rows, future.rows);
         // Quantities are in units, whole lots.
         let book = depth::book(feed.book_seed(), call, feed.price(call), feed.seconds);
@@ -435,7 +438,7 @@ mod tests {
             }
         }
 
-        const CALL: Instrument = Instrument::Call { strike: 26_000 };
+        const CALL: Instrument = Instrument::nifty_call(26_000);
 
         #[::core::prelude::v1::test]
         fn the_live_ladder_is_the_five_levels_sent() {
@@ -500,7 +503,7 @@ mod tests {
             assert_eq!(view.ltp, "₹245.35");
             // Another instrument with nothing sent: no view.
             assert_eq!(
-                build_live(&live, Instrument::Put { strike: 25_950 }, at(16, 0, 0)),
+                build_live(&live, Instrument::nifty_put(25_950), at(16, 0, 0)),
                 None
             );
         }
@@ -509,7 +512,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_thin_side_leaves_its_cells_empty() {
         let feed = feed();
-        let put = Instrument::Put { strike: 1_000 };
+        let put = Instrument::nifty_put(1_000);
         let book = depth::book(1, put, 0.05, 3);
         let view = from_book(&book, &feed, put, &Series::default(), 0.05);
         assert!(view.rows[1].bid.is_empty() && view.rows[1].bid_quantity.is_empty());

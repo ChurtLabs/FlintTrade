@@ -393,13 +393,14 @@ impl Feed {
         self.stocks.iter().find(|s| s.share == share)
     }
 
-    /// Whether the test market trades `instrument`: everything but a share
-    /// it does not have.
+    /// Whether the test market trades `instrument`: NIFTY's future and
+    /// options, and the shares it has.
     #[must_use]
     pub fn has(&self, instrument: Instrument) -> bool {
-        instrument
-            .as_share()
-            .is_none_or(|share| self.stock(share).is_some())
+        match instrument {
+            Instrument::Share(share) => self.stock(share).is_some(),
+            _ => instrument.written_on() == Some(crate::underlying::Underlying::NIFTY),
+        }
     }
 
     /// `share`'s company, if the test market has it.
@@ -417,7 +418,7 @@ impl Feed {
     #[must_use]
     pub fn own_candles(&self, instrument: Instrument) -> Option<&VecDeque<Candle>> {
         match instrument {
-            Instrument::Future => Some(&self.candles),
+            Instrument::Future { .. } => Some(&self.candles),
             Instrument::Share(share) => self.stock(share).map(|s| &s.candles),
             Instrument::Call { .. } | Instrument::Put { .. } => None,
         }
@@ -531,12 +532,12 @@ impl Feed {
     #[must_use]
     pub fn price(&self, instrument: Instrument) -> f64 {
         match instrument {
-            Instrument::Future => self.ltp,
+            Instrument::Future { .. } => self.ltp,
             Instrument::Share(share) => self.stock(share).map_or(0.0, |s| s.ltp),
-            Instrument::Call { strike } => {
+            Instrument::Call { strike, .. } => {
                 self.option_at(OptionKind::Call, f64::from(strike), self.ltp, self.now())
             }
-            Instrument::Put { strike } => {
+            Instrument::Put { strike, .. } => {
                 self.option_at(OptionKind::Put, f64::from(strike), self.ltp, self.now())
             }
         }
@@ -648,7 +649,7 @@ impl Feed {
 /// An option's candles, repriced from the future's and kept between ticks.
 #[derive(Clone, Debug, Default)]
 pub struct OptionCandles {
-    key: Option<(OptionKind, u32, IstDateTime)>,
+    key: Option<(OptionKind, crate::underlying::Strike, IstDateTime)>,
     first_index: u64,
     candles: Vec<Candle>,
 }
@@ -815,17 +816,17 @@ mod tests {
             .find(|r| (r.strike - atm).abs() < 1e-6)
             .expect("atm row");
         let strike = atm as u32;
-        assert_eq!(feed.price(Instrument::Future), feed.ltp);
-        assert!((feed.price(Instrument::Call { strike }) - row.call.ltp).abs() < 1e-9);
-        assert!((feed.price(Instrument::Put { strike }) - row.put.ltp).abs() < 1e-9);
+        assert_eq!(feed.price(Instrument::NIFTY_FUT), feed.ltp);
+        assert!((feed.price(Instrument::nifty_call(strike)) - row.call.ltp).abs() < 1e-9);
+        assert!((feed.price(Instrument::nifty_put(strike)) - row.put.ltp).abs() < 1e-9);
     }
 
     #[::core::prelude::v1::test]
     fn option_candles_follow_the_future_and_update_on_each_tick() {
         let mut feed = Feed::test_market(5, monday());
         let strike = feed.atm_strike as u32;
-        let call = Instrument::Call { strike };
-        let put = Instrument::Put { strike };
+        let call = Instrument::nifty_call(strike);
+        let put = Instrument::nifty_put(strike);
         let mut cache = OptionCandles::default();
         let series = feed.series_for(call, &mut cache);
         assert_eq!(series.candles.len(), feed.candles.len());
@@ -858,7 +859,7 @@ mod tests {
         );
         // The future's own series is unchanged by the option path.
         assert_eq!(
-            feed.series_for(Instrument::Future, &mut cache).candles,
+            feed.series_for(Instrument::NIFTY_FUT, &mut cache).candles,
             feed.series().candles
         );
     }
@@ -866,9 +867,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn option_candles_drop_what_the_future_drops() {
         let mut feed = Feed::test_market(3, monday());
-        let call = Instrument::Call {
-            strike: feed.atm_strike as u32,
-        };
+        let call = Instrument::nifty_call(feed.atm_strike as u32);
         let mut cache = OptionCandles::default();
         let _ = feed.series_for(call, &mut cache);
         for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
@@ -917,10 +916,7 @@ mod tests {
         let series = feed.series_for(amber, &mut OptionCandles::default());
         assert_eq!(series.candles.len(), feed.candles.len());
         assert_eq!(series.last, feed.stocks[0].ltp);
-        assert!(
-            feed.own_candles(Instrument::Call { strike: 24_000 })
-                .is_none()
-        );
+        assert!(feed.own_candles(Instrument::nifty_call(24_000)).is_none());
         assert!(feed.stock_series(absent).candles.is_empty());
         // Dropping old candles keeps them in step.
         for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
