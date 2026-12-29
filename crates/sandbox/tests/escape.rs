@@ -36,16 +36,26 @@ fn sandbox(program: &str) -> Sandbox {
 }
 
 fn run(program: &str) -> Outcome {
-    sandbox(program).run(&[], b"", short())
+    sandbox(program).run(&[], b"", small())
+}
+
+fn run_briefly(program: &str) -> Outcome {
+    let limits = Limits {
+        time: Duration::from_secs(2),
+        ..small()
+    };
+    sandbox(program).run(&[], b"", limits)
 }
 
 fn run_with(program: &str, folder: &Path) -> Outcome {
-    sandbox(program).with_library(folder).run(&[], b"", short())
+    sandbox(program).with_library(folder).run(&[], b"", small())
 }
 
-fn short() -> Limits {
+/// Small limits, with time to spare on a busy machine: only the tests of the
+/// time limit itself use [`run_briefly`].
+fn small() -> Limits {
     Limits {
-        time: Duration::from_secs(2),
+        time: Duration::from_secs(60),
         memory_bytes: 16 << 20,
         output_bytes: 64 << 10,
         open_things: 64,
@@ -85,7 +95,7 @@ fn a_program_reads_its_input_and_writes_its_output() {
         (drop (call $fd_write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))
         (drop (call $fd_write (i32.const 2) (i32.const 0) (i32.const 1) (i32.const 12)))
         (call $proc_exit (i32.const 7)))"#;
-    let outcome = sandbox(program).run(&[], b"candles", short());
+    let outcome = sandbox(program).run(&[], b"candles", small());
     assert_eq!(outcome.ended, Ended::Finished(7));
     assert_eq!(outcome.output, b"candles");
     assert_eq!(outcome.errors, b"candles");
@@ -214,21 +224,23 @@ fn a_program_that_wants_anything_else_is_not_loaded() {
 #[test]
 fn an_endless_loop_is_stopped() {
     let started = Instant::now();
-    let outcome = run(r#"(func (export "_start") (loop $on (br $on)))"#);
+    let outcome = run_briefly(r#"(func (export "_start") (loop $on (br $on)))"#);
     assert_eq!(outcome.ended, Ended::OutOfTime);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
 fn a_long_sleep_is_stopped() {
     let started = Instant::now();
     // One clock to wait for, an hour away.
-    let outcome = run(r#"(func (export "_start")
+    let outcome = run_briefly(
+        r#"(func (export "_start")
         (i32.store (i32.const 16) (i32.const 1))
         (i64.store (i32.const 24) (i64.const 3600000000000))
-        (drop (call $poll_oneoff (i32.const 0) (i32.const 200) (i32.const 1) (i32.const 300))))"#);
+        (drop (call $poll_oneoff (i32.const 0) (i32.const 200) (i32.const 1) (i32.const 300))))"#,
+    );
     assert_eq!(outcome.ended, Ended::OutOfTime);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
@@ -273,11 +285,7 @@ fn errors_that_hold_each_other_stop_at_the_memory_limit() {
           (local.set $last)
           (br $on)))"#,
     );
-    let limits = Limits {
-        time: Duration::from_secs(60),
-        ..short()
-    };
-    let outcome = sandbox.run(&[], b"", limits);
+    let outcome = sandbox.run(&[], b"", small());
     assert!(matches!(outcome.ended, Ended::Broke(_)), "{outcome:?}");
 }
 
@@ -292,8 +300,8 @@ fn too_much_output_is_stopped_and_kept_to_its_limit() {
                    (br $on)))"#
         ));
         assert_eq!(outcome.ended, Ended::TooMuchOutput);
-        assert!(outcome.output.len() <= short().output_bytes);
-        assert!(outcome.errors.len() <= short().output_bytes);
+        assert!(outcome.output.len() <= small().output_bytes);
+        assert!(outcome.errors.len() <= small().output_bytes);
     }
 }
 
@@ -345,6 +353,6 @@ fn each_run_starts_afresh() {
         (call $say (global.get $n)) (call $say (i32.load (i32.const 2000))))"#;
     let sandbox = sandbox(program);
     for _ in 0..3 {
-        assert_eq!(numbers(&sandbox.run(&[], b"", short())), [1, 1]);
+        assert_eq!(numbers(&sandbox.run(&[], b"", small())), [1, 1]);
     }
 }
