@@ -513,8 +513,32 @@ pub struct Calculation {
     /// The user's comment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// Works it out on larger candles than the strategy's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub larger: Option<Larger>,
     /// How it is worked out: from prices, settings and calculations above.
+    /// On larger candles, only from calculations on candles of that size.
     pub value: Expr,
+}
+
+/// Which larger candle a [`Calculation`] is worked out on.
+///
+/// Larger candles are built from the strategy's own. Their hours count from
+/// the market's opening time, a day is one session, and a week runs from
+/// Monday to Friday (a session on a weekend belongs to the week after it), or
+/// to Sunday in a market that never closes. A larger candle is finished when
+/// its time is up. Where the close is not certain, it is finished when the
+/// next one begins, so a value may come one candle late but never early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Larger {
+    /// Its size.
+    pub candle: CandleSize,
+    /// False for the last larger candle that has finished, true for the one
+    /// before the candle the strategy is in. They differ only from the close
+    /// of a larger candle until the next one begins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previous: bool,
 }
 
 /// A named value the rules set and keep from candle to candle.

@@ -1,13 +1,13 @@
 //! Calls: Pine's own calculations and the user's functions.
 
-use flinttrade_strategy::file::{CompareOp, Expr, MathOp};
+use flinttrade_strategy::file::{CompareOp, Expr, MathOp, Setting, SettingKind};
 use flinttrade_strategy::words::Kind;
 use pinewasm_syntax::ast::{CallArg, Expr as Pine, FuncDef};
 
 use super::value::{
     self, Moment, Val, above, add, below, call, choose, compare, div, mul, name, num, past, sub,
 };
-use super::{Block, Bound, Read, Reader, names, words};
+use super::{Block, Bound, Read, Reader, larger, names, words};
 
 pub const NO_LISTS: &str =
     "it uses arrays, maps or types of its own, which FlintTrade's strategies can't hold yet";
@@ -309,7 +309,8 @@ impl Reader<'_> {
         }
     }
 
-    /// Prices of the chart's own candles can be read; others can't yet.
+    /// Prices of the chart's own candles and larger ones can be read, never of
+    /// another instrument.
     fn security(&mut self, args: &[CallArg]) -> Read<Val> {
         let inputs = [
             "symbol",
@@ -337,18 +338,39 @@ impl Reader<'_> {
             );
         }
         let frame = self.value(frame)?;
-        let same = match &frame {
-            Val::ChartCandle => true,
-            Val::Expr(Expr::Text(code)) => code.is_empty() || self.is_chart_candle(code),
-            _ => false,
+        let code = match &frame {
+            Val::ChartCandle => String::new(),
+            Val::Expr(Expr::Text(code)) => code.clone(),
+            Val::Expr(Expr::Name(setting)) => {
+                let choice = |s: &&Setting| s.name == *setting;
+                let found = self.file.settings.iter().find(choice).map(|s| &s.kind);
+                let Some(SettingKind::Choice { value, .. }) = found else {
+                    return Err("its candle size changes".to_owned());
+                };
+                let code = value.clone();
+                self.spent.insert(setting.clone());
+                self.note(format!(
+                    "its candle size stays {code}; it can be changed in the code, not as a setting"
+                ));
+                code
+            }
+            _ => return Err("its candle size changes".to_owned()),
         };
-        if !same {
-            return Err(
-                "it reads candles of another size, which FlintTrade's strategies can't do yet"
-                    .to_owned(),
-            );
+        if code.is_empty() || self.is_chart_candle(&code) {
+            return self.value(expression);
         }
-        self.value(expression)
+        let candle = larger::candle(&code, self.options.candle)?;
+        let gaps = input("gaps").map(is_on);
+        if gaps.unwrap_or(Some(false)) != Some(false) {
+            return Err("it leaves gaps between larger candles (gaps)".to_owned());
+        }
+        // Until version 3 it looked ahead unless told not to.
+        let ahead = match input("lookahead") {
+            Some(ahead) => is_on(ahead).ok_or("whether it looks ahead changes")?,
+            None => self.version < 3,
+        };
+        let value = self.value(expression)?;
+        self.on_larger(value, candle, ahead)
     }
 
     fn math_call(&mut self, word: &str, function: &str, args: &[CallArg]) -> Read<Expr> {
@@ -900,5 +922,19 @@ impl Reader<'_> {
                 None => Ok(()),
             }
         })
+    }
+}
+
+/// Whether `barmerge.gaps_on` or `barmerge.lookahead_on`, or the yes and no
+/// older scripts write, says yes.
+fn is_on(value: &Pine) -> Option<bool> {
+    match value {
+        Pine::Bool { value, .. } => Some(*value),
+        Pine::Ident(word) => match word.name.as_str() {
+            "barmerge.gaps_on" | "barmerge.lookahead_on" => Some(true),
+            "barmerge.gaps_off" | "barmerge.lookahead_off" => Some(false),
+            _ => None,
+        },
+        _ => None,
     }
 }

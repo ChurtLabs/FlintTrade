@@ -58,7 +58,9 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 
 Two numbers less than 1e-10 apart are equal, as in Pine, so rounding never decides a comparison.
 
-Not in version 1: candles of a second size, several instruments, option legs chosen by strike, lists, and functions of the user's own.
+A calculation can be worked out on larger candles: `trend = larger("60m", ema(close, 20))`. The runner builds them from the strategy's own candles, with hours counted from the market's opening time, so nothing else has to supply them. The value changes only when a larger candle is finished. For NSE and BSE shares and derivatives that is at the session's close, from `flinttrade-core`'s calendar. Elsewhere, where the close depends on the season or the contract, a day is finished when the next one begins. A value can therefore come one candle late, never early. `previous=True` reads the larger candle before the one the strategy is in, so yesterday's high stays the same all day.
+
+Not in version 1: monthly candles, several instruments, option legs chosen by strike, lists, and functions of the user's own.
 
 ### Imported strategies
 
@@ -69,7 +71,9 @@ Not in version 1: candles of a second size, several instruments, option legs cho
 - **Choices.** When a setting picks between two ways and only the one it is set to can be converted, the other choice is taken away and the report says so. If it is the chosen way that can't be converted, the line is not converted.
 - **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's compiler is used in these tests only. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
 
-Known gaps, each refused by name: `request.security` for another candle size or instrument, order groups that shrink each other (`strategy.oca.reduce`), `strategy.order` and `strategy.risk.*`, arrays, maps and own types, `while`, and functions that keep a value between candles.
+`request.security` for a larger candle of the same instrument becomes a calculation on larger candles. Pine's `lookahead_on` is converted only when every price it reads is from an earlier larger candle, such as `high[1]`, or is the day's own opening price. Anything else reads the future in a test, so it is refused.
+
+Known gaps, each refused by name: `request.security` for another instrument, a smaller candle or a month, order groups that shrink each other (`strategy.oca.reduce`), `strategy.order` and `strategy.risk.*`, arrays, maps and own types, `while`, and functions that keep a value between candles.
 
 An entry can have several named exits, each for a part of it. A named exit works once per entry. Pine's documentation does not say whether one that is asked for again on later candles would work twice, and PineWASM lets it, so the report marks these lines as changed.
 

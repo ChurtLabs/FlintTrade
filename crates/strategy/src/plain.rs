@@ -129,13 +129,22 @@ struct Waiting {
     open_entries: u32,
 }
 
+/// A close waiting for the next price.
+#[derive(Debug, Clone)]
+struct Closing {
+    number: u64,
+    /// The entries it was asked to close, by their orders.
+    entries: Vec<u64>,
+    part: Option<Part>,
+}
+
 /// Fills orders as another platform's test would.
 #[derive(Debug, Clone)]
 pub struct PlainFiller {
     rules: PlainRules,
     open: Vec<Open>,
     waiting: Vec<Waiting>,
-    closing: Vec<(u64, Option<String>, Option<Part>)>,
+    closing: Vec<Closing>,
     opened_at: Option<IstDateTime>,
     profit: Decimal,
     /// The last candle's close.
@@ -265,14 +274,14 @@ impl PlainFiller {
 
     /// Fills everything asked for at market, in the order it was asked.
     fn fill_market(&mut self, price: Decimal, time: IstDateTime) {
-        let mut numbers: Vec<u64> = self.closing.iter().map(|(number, ..)| *number).collect();
+        let mut numbers: Vec<u64> = self.closing.iter().map(|c| c.number).collect();
         let market = |w: &&Waiting| w.limit.is_none() && w.trigger.is_none();
         numbers.extend(self.waiting.iter().filter(market).map(|w| w.number));
         numbers.sort_unstable();
         for number in numbers {
-            if let Some(index) = self.closing.iter().position(|(n, ..)| *n == number) {
-                let (_, id, part) = self.closing.remove(index);
-                let wanted = |open: &Open| id.as_ref().is_none_or(|id| *id == open.id);
+            if let Some(index) = self.closing.iter().position(|c| c.number == number) {
+                let Closing { entries, part, .. } = self.closing.remove(index);
+                let wanted = |open: &Open| entries.contains(&open.number);
                 let mut refused = Some(NOTHING_TO_CLOSE);
                 let mut found: Vec<usize> = (0..self.open.len())
                     .filter(|index| wanted(&self.open[*index]))
@@ -653,7 +662,15 @@ impl Filler for PlainFiller {
                         }
                     }
                 }
-                Ask::Close { id, part } => self.closing.push((number, id.clone(), *part)),
+                Ask::Close { id, part } => {
+                    let open = self.open.iter();
+                    let wanted = open.filter(|open| id.as_ref().is_none_or(|id| *id == open.id));
+                    self.closing.push(Closing {
+                        number,
+                        entries: wanted.map(|open| open.number).collect(),
+                        part: *part,
+                    });
+                }
                 Ask::Cancel { id } => self.cancel(id.as_ref()),
             }
         }

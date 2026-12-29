@@ -1,0 +1,12 @@
+//@version=6
+strategy("Larger candles", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+frame = input.timeframe("60", "Trend candle")
+// The trend on larger candles.
+trend = request.security(syminfo.tickerid, frame, ta.ema(close, 8))
+[slow, momentum] = request.security(syminfo.tickerid, "75", [ta.sma(hl2, 5), ta.rsi(close, 7)])
+fast = ta.ema(close, 5)
+if ta.crossover(fast, trend) and close > slow
+    strategy.entry("Long", strategy.long)
+if ta.crossunder(fast, trend) or momentum > 80
+    strategy.close("Long")
+plot(trend)

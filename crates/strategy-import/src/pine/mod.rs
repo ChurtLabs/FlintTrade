@@ -8,6 +8,7 @@
 mod calls;
 mod dates;
 mod inputs;
+mod larger;
 mod live;
 mod names;
 mod orders;
@@ -20,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::{
-    Action, Calculation, Expr, FillTime, PricePath, Problem, SettingKind, Step,
+    Action, Calculation, CandleSize, Expr, FillTime, Larger, PricePath, Problem, SettingKind, Step,
 };
 use flinttrade_strategy::words::Kind;
 use pinewasm_span::{SourceFile, SourceId, Span};
@@ -458,6 +459,7 @@ impl<'a> Reader<'a> {
         self.file.calculations.push(Calculation {
             name: name.clone(),
             comment,
+            larger: None,
             value,
         });
         name
@@ -468,12 +470,59 @@ impl<'a> Reader<'a> {
         if matches!(value, Expr::Name(_)) || !self.is_prices(&value) {
             return value;
         }
-        if let Some(same) = self.file.calculations.iter().find(|c| c.value == value) {
+        let mut known = self.file.calculations.iter();
+        if let Some(same) = known.find(|c| c.larger.is_none() && c.value == value) {
             return value::name(&same.name);
         }
         let name = self.calculation(wanted, value, None);
         self.helpers.insert(name.clone());
         Expr::Name(name)
+    }
+
+    /// Names a value on larger candles, which always needs one.
+    fn larger_helper(&mut self, larger: Larger, value: Expr) -> Expr {
+        let mut known = self.file.calculations.iter();
+        if let Some(same) = known.find(|c| c.larger == Some(larger) && c.value == value) {
+            return value::name(&same.name);
+        }
+        let wanted = match larger.candle {
+            CandleSize::Day => "daily".to_owned(),
+            CandleSize::Week => "weekly".to_owned(),
+            CandleSize::Minutes(minutes) => format!("on_{minutes}m"),
+        };
+        let name = self.calculation(&wanted, value, None);
+        if let Some(made) = self.file.calculations.last_mut() {
+            made.larger = Some(larger);
+        }
+        self.helpers.insert(name.clone());
+        Expr::Name(name)
+    }
+
+    /// Gives a helper made by the statement being read the statement's own
+    /// name and comment.
+    fn rename_helper(&mut self, from: &str, wanted: &str, comment: Option<String>) -> Option<Expr> {
+        if self.named_at.get(from) != Some(&self.line) || !self.helpers.contains(from) {
+            return None;
+        }
+        let mut read = false;
+        for calculation in &self.file.calculations {
+            value::each(&calculation.value, &mut |part| {
+                read |= matches!(part, Expr::Name(name) if name == from);
+            });
+        }
+        if read {
+            return None;
+        }
+        let name = self.fresh(wanted);
+        let at = self.file.calculations.iter().position(|c| c.name == from)?;
+        self.file.calculations[at].larger?;
+        self.file.calculations[at].name.clone_from(&name);
+        self.file.calculations[at].comment = comment;
+        self.helpers.remove(from);
+        let (kind, place) = self.known.remove(from)?;
+        self.named_at.remove(from);
+        self.remember_name(&name, kind, place);
+        Some(Expr::Name(name))
     }
 
     /// Drops helpers and settings that only a part that was not converted used.

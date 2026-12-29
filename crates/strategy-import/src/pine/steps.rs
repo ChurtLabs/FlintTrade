@@ -114,6 +114,23 @@ impl Reader<'_> {
                     return Err("the number of names and values differs".to_owned());
                 }
                 let mut comment = comment;
+                let mut values = values;
+                for index in 0..values.len() {
+                    if let Val::Expr(Expr::Name(helper)) = &values[index]
+                        && self.is_top()
+                        && self.live.has(&targets[index].name)
+                    {
+                        let helper = helper.clone();
+                        if let Some(named) =
+                            self.rename_helper(&helper, &targets[index].name, comment.clone())
+                        {
+                            comment = None;
+                            for value in &mut values {
+                                value.replace_name(&helper, &named);
+                            }
+                        }
+                    }
+                }
                 for (target, value) in targets.iter().zip(values) {
                     if self.live.has(&target.name) {
                         self.bind(target, value, comment.take(), out)?;
@@ -204,6 +221,13 @@ impl Reader<'_> {
             self.put(&name.name, Bound::Value(value));
             return Ok(());
         };
+        if self.is_top()
+            && let Expr::Name(helper) = &value
+            && let Some(named) = self.rename_helper(helper, &name.name, comment.clone())
+        {
+            self.put(&name.name, Bound::Value(named.into()));
+            return Ok(());
+        }
         let bound = if self.is_fixed(&value) || matches!(value, Expr::Name(_)) {
             value
         } else if self.scopes.len() == 1 && self.conditions == 0 && self.is_prices(&value) {

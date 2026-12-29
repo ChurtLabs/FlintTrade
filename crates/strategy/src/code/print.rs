@@ -44,7 +44,18 @@ pub fn write(file: &StrategyFile) -> String {
     section(&mut out, file.calculations.is_empty());
     for item in &file.calculations {
         comment(&mut out, 0, item.comment.as_ref());
-        let value = expr(&item.value, 0);
+        let mut value = expr(&item.value, 0);
+        if let Some(larger) = &item.larger {
+            let previous = if larger.previous {
+                ", previous=True"
+            } else {
+                ""
+            };
+            value = format!(
+                "larger({}, {value}{previous})",
+                text(&larger.candle.to_string())
+            );
+        }
         line(&mut out, 0, &format!("{} = {value}", item.name));
     }
     section(&mut out, file.remembered.is_empty());

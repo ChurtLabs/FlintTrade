@@ -7,8 +7,8 @@ use flinttrade_core::Decimal;
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
     Action, Branch, Calculation, CandleSize, Clock, CompareOp, EmaStart, Entry, Expr, FillTime,
-    Holding, InstrumentRef, Level, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem, Protection,
-    Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
+    Holding, InstrumentRef, Larger, Level, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem,
+    Protection, Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
 };
 use crate::words;
 
@@ -500,15 +500,51 @@ impl Reader {
                 start,
             });
         } else {
-            let value = self.expr()?;
+            let (larger, value) = if self.is_word("larger") {
+                let (larger, value) = self.larger()?;
+                (Some(larger), value)
+            } else {
+                (None, self.expr()?)
+            };
             self.end_line()?;
             file.calculations.push(Calculation {
                 name,
                 comment: self.comment(),
+                larger,
                 value,
             });
         }
         Ok(())
+    }
+
+    /// A calculation on larger candles.
+    fn larger(&mut self) -> Read<(Larger, Expr)> {
+        let mut inputs = self.call()?;
+        let line = inputs.line;
+        let mut given = inputs.unnamed(2)?.into_iter();
+        let (Some(size), Some(value)) = (given.next(), given.next()) else {
+            return Err(problem(
+                line,
+                "larger needs a candle size and a value, such as larger(\"1d\", close)",
+            ));
+        };
+        let candle = into_text(size)
+            .ok()
+            .and_then(|code| CandleSize::from_code(&code))
+            .ok_or_else(|| {
+                problem(
+                    line,
+                    "larger starts with a candle such as \"60m\" or \"1d\"",
+                )
+            })?;
+        let value = value.value.into_expr(value.line)?;
+        let previous = match inputs.expr("previous")? {
+            None => false,
+            Some(Expr::Truth(previous)) => previous,
+            Some(_) => return Err(problem(line, "previous must be True or False")),
+        };
+        inputs.done()?;
+        Ok((Larger { candle, previous }, value))
     }
 
     fn setting(&mut self) -> Read<(SettingKind, Option<String>)> {
@@ -1035,6 +1071,7 @@ impl Reader {
                     self.next();
                     Ok(Expr::Missing)
                 }
+                _ if name == "larger" => self.error("give larger(...) a name of its own"),
                 _ if matches!(
                     self.tokens.get(self.at + 1).map(|token| &token.kind),
                     Some(Kind::Mark("("))

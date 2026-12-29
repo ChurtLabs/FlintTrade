@@ -107,7 +107,7 @@ fn every_line_has_a_mark_and_drawing_is_left_out() {
 #[test]
 fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
     let import = convert(
-        "h = request.security(syminfo.tickerid, 'D', high)\nif close > h\n    strategy.entry('L', strategy.long)\nif close < open\n    strategy.close('L')",
+        "h = request.security('NSE:INFY', 'D', high)\nif close > h\n    strategy.entry('L', strategy.long)\nif close < open\n    strategy.close('L')",
     );
     use Mark::{Converted, NotConverted};
     assert_eq!(
@@ -123,12 +123,12 @@ fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
     assert!(!import.report.can_start());
     assert_eq!(
         reason(&import, 3),
-        "it reads candles of another size, which FlintTrade's strategies can't do yet"
+        "it reads another instrument, which FlintTrade's strategies can't do yet"
     );
     assert_eq!(reason(&import, 4), "it uses h, which was not converted");
     let text = written(&import);
     assert!(
-        text.contains("not_converted(\"h = request.security(syminfo.tickerid, 'D', high)\""),
+        text.contains("not_converted(\"h = request.security('NSE:INFY', 'D', high)\""),
         "{text}"
     );
     let file = import.strategy.unwrap();
@@ -140,15 +140,53 @@ fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
 #[test]
 fn what_was_not_converted_but_only_draws_stops_nothing() {
     let import = convert(
-        "h = request.security(syminfo.tickerid, 'D', high)\nplot(h)\nif close > open\n    strategy.entry('L', strategy.long)",
+        "h = request.security('NSE:INFY', 'D', high)\nplot(h)\nif close > open\n    strategy.entry('L', strategy.long)",
     );
     assert_eq!(marks(&import)[0], Mark::LeftOut);
     assert!(import.report.can_start());
 }
 
 #[test]
+fn larger_candles_keep_their_names_and_comments() {
+    let import = convert(
+        "size = input.timeframe('60', 'Trend candle')\nsource = (high + low) / 2\n// The trend.\ntrend = request.security(syminfo.tickerid, size, ta.ema(source, 8))\n[top, bottom] = request.security(syminfo.tickerid, 'D', [high[1], low[1]], lookahead=barmerge.lookahead_on)\nif close > trend and close > top\n    strategy.entry('L', strategy.long)\nif close < bottom\n    strategy.close('L')",
+    );
+    let text = written(&import);
+    for line in [
+        "# The trend.\ntrend = larger(\"60m\", ema((high + low) / 2, 8))\n",
+        "top = larger(\"1d\", high, previous=True)\nbottom = larger(\"1d\", low, previous=True)\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    assert!(!text.contains("size = "), "{text}");
+    assert!(import.report.can_start());
+    assert_eq!(marks(&import)[3], Mark::Changed);
+    assert!(
+        reason(&import, 6).contains("stays 60"),
+        "{}",
+        reason(&import, 6)
+    );
+}
+
+#[test]
 fn risky_lines_are_never_guessed() {
     for (line, why) in [
+        (
+            "h = request.security(syminfo.tickerid, 'D', high, lookahead=barmerge.lookahead_on)\nif close > h\n    strategy.close('L')",
+            "before they finish",
+        ),
+        (
+            "h = request.security(syminfo.tickerid, 'D', high, gaps=barmerge.gaps_on)\nif close > h\n    strategy.close('L')",
+            "gaps",
+        ),
+        (
+            "h = request.security(syminfo.tickerid, '5', high)\nif close > h\n    strategy.close('L')",
+            "smaller",
+        ),
+        (
+            "h = request.security(syminfo.tickerid, 'D', strategy.position_size)\nif close > h\n    strategy.close('L')",
+            "the rules change",
+        ),
         (
             "strategy.entry('S', strategy.short, stop=low, oca_name='a', oca_type=strategy.oca.reduce)",
             "order group",

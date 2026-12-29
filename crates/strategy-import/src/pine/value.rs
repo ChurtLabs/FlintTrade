@@ -50,6 +50,20 @@ pub enum Val {
     Style,
 }
 
+impl Val {
+    /// Puts another expression in the place of a name.
+    pub fn replace_name(&mut self, old: &str, new: &Expr) {
+        if let Self::Expr(expr) = self {
+            let changed = rewrite(expr, &mut |part| {
+                Ok(matches!(part, Expr::Name(name) if name == old).then(|| new.clone()))
+            });
+            if let Ok(changed) = changed {
+                *expr = changed;
+            }
+        }
+    }
+}
+
 impl From<Expr> for Val {
     fn from(expr: Expr) -> Self {
         Self::Expr(expr)
@@ -234,4 +248,44 @@ pub fn size(expr: &Expr) -> usize {
     let mut count = 0;
     each(expr, &mut |_| count += 1);
     count
+}
+
+/// The expression with parts replaced: `change` gives the new part, or
+/// nothing to look inside it.
+pub fn rewrite(
+    expr: &Expr,
+    change: &mut dyn FnMut(&Expr) -> Result<Option<Expr>, String>,
+) -> Result<Expr, String> {
+    if let Some(changed) = change(expr)? {
+        return Ok(changed);
+    }
+    let mut inside = |expr: &Expr| rewrite(expr, change);
+    Ok(match expr {
+        Expr::Number(_)
+        | Expr::Truth(_)
+        | Expr::Text(_)
+        | Expr::Clock(_)
+        | Expr::Missing
+        | Expr::Name(_) => expr.clone(),
+        Expr::Not(a) => Expr::Not(Box::new(inside(a)?)),
+        Expr::Minus(a) => Expr::Minus(Box::new(inside(a)?)),
+        Expr::Past { of, back } => past(inside(of)?, inside(back)?),
+        Expr::Math { op, left, right } => Expr::Math {
+            op: *op,
+            left: Box::new(inside(left)?),
+            right: Box::new(inside(right)?),
+        },
+        Expr::Compare { op, left, right } => compare(*op, inside(left)?, inside(right)?),
+        Expr::All(parts) => Expr::All(parts.iter().map(inside).collect::<Result<_, _>>()?),
+        Expr::Any(parts) => Expr::Any(parts.iter().map(inside).collect::<Result<_, _>>()?),
+        Expr::Call { name, inputs } => Expr::Call {
+            name: name.clone(),
+            inputs: inputs.iter().map(inside).collect::<Result<_, _>>()?,
+        },
+        Expr::Choose {
+            when,
+            then,
+            otherwise,
+        } => choose(inside(when)?, inside(then)?, inside(otherwise)?),
+    })
 }

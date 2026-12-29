@@ -651,3 +651,20 @@ fn a_strategy_with_a_line_not_converted_can_be_saved_but_not_run() {
         "this line was not converted: strategy.exit(qty=1) (part of an entry)"
     );
 }
+
+#[test]
+fn a_close_leaves_alone_an_entry_asked_for_with_it() {
+    let file = strategy(
+        "",
+        "    if candle_number == 0:\n        buy(units=1, id=\"Up\")\n    elif candle_number == 1:\n        sell(units=2, id=\"Down\")\n        close_position()",
+    );
+    let ran = run(&file, &flat(&["100", "101", "102", "103"]));
+    let trades = trades(&ran.updates);
+    // The turn closed the first entry, so nothing was left to close.
+    assert_eq!(trades.len(), 1);
+    assert_eq!(trades[0].entry.side, Side::Buy);
+    assert!(ran.updates.iter().any(|update| matches!(
+        &update.state,
+        OrderState::Refused { code } if code == NOTHING_TO_CLOSE
+    )));
+}

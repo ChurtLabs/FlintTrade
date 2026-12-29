@@ -50,6 +50,7 @@ same_trades!(
     ema_cross,
     equity_size,
     extremes,
+    larger_candles,
     limit_adds,
     linked_entries,
     loops,
@@ -63,6 +64,7 @@ same_trades!(
     trail,
     trail_ticks,
     trend_state,
+    yesterday,
 );
 
 /// TradingView's Supertrend starts pointing down and FlintTrade's points up,

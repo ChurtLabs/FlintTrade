@@ -32,6 +32,9 @@ trend = ema(close, fast)
 # Middle of the band.
 middle = (high + low) / 2
 odd = -(1) * -2 - (3 - 4) - -trend
+# On daily candles.
+daily = larger("1d", ema(close, 20))
+yesterday = larger("1d", daily[1], previous=True)
 
 count = remember(0)
 last_high = remember(None)
@@ -635,6 +638,7 @@ fn strategies() -> impl Strategy<Value = StrategyFile> {
                 file.calculations = vec![Calculation {
                     name: "calc".to_owned(),
                     comment: middle,
+                    larger: None,
                     value: Expr::Name("close".to_owned()),
                 }];
                 file.remembered = vec![Remembered {

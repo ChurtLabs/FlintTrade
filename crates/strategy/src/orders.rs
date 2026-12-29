@@ -135,7 +135,8 @@ pub enum Ask {
         /// The new exits.
         exits: ExitLevels,
     },
-    /// Close at market.
+    /// Close at market what is open when this is asked. An entry that fills
+    /// after that, such as one asked for on the same candle, stays open.
     Close {
         /// Only this entry; the whole position when `None`.
         id: Option<String>,

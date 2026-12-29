@@ -3,19 +3,21 @@
 use std::fmt;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Exchange;
 use flinttrade_core::instrument::InstrumentId;
 use flinttrade_core::ist::IstDateTime;
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-use crate::file::{Problem, Side, StrategyFile};
+use crate::file::{CandleSize, Problem, Side, StrategyFile};
+use crate::larger::Builder;
 use crate::orders::{
     Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, OrderRequest, OrderState,
     OrderUpdate, Part, Quantity, TrailLevel,
 };
 use crate::program::{
-    ACCOUNT_COLUMN, Code, Do, Enter, Measure, PartOf, Placed, Prepare, Program, Protect, Share,
-    Table, Unit, Value,
+    ACCOUNT_COLUMN, Code, Do, Enter, LargerValue, Measure, PartOf, Placed, Prepare, Program,
+    Protect, Share, Sheet, Table, Unit, Value,
 };
 use crate::series::{Bar, Engine};
 
@@ -103,9 +105,116 @@ pub struct Runner {
     file: StrategyFile,
     program: Program,
     instrument: InstrumentId,
+    /// What is worked out on larger candles.
+    larger: Vec<OnLarger>,
     engines: Vec<Engine>,
     table: Table,
     progress: Progress,
+}
+
+/// Calculations at work on one size of larger candle.
+#[derive(Debug, Clone)]
+struct OnLarger {
+    builder: Builder,
+    engines: Vec<Engine>,
+    table: Table,
+    candles: u64,
+    last_day: Option<Date>,
+}
+
+impl OnLarger {
+    fn new(size: CandleSize, sheet: &Sheet, exchange: Exchange) -> Self {
+        Self {
+            builder: Builder::new(size, exchange),
+            engines: sheet.engines(),
+            table: Table::new(sheet.width, sheet.depth),
+            candles: 0,
+            last_day: None,
+        }
+    }
+
+    /// Takes one of the strategy's candles.
+    fn add(&mut self, sheet: &Sheet, candle: &Candle) {
+        for larger in self.builder.add(candle).into_iter().flatten() {
+            let day = larger.open_time.date();
+            let new_day = self.last_day.replace(day) != Some(day);
+            let bar = start_row(&mut self.table, &larger, self.candles, new_day);
+            sheet.work_out(&mut self.table, &mut self.engines, bar, &[]);
+            self.candles += 1;
+        }
+    }
+
+    fn value(&self, from: LargerValue) -> Value {
+        let back = usize::from(from.previous && self.builder.is_finished());
+        self.table.get(from.column, back)
+    }
+}
+
+impl Sheet {
+    fn engines(&self) -> Vec<Engine> {
+        self.series.iter().map(|s| s.engine.clone()).collect()
+    }
+
+    /// Works out everything that comes from prices on the candle whose row
+    /// was started.
+    fn work_out(&self, table: &mut Table, engines: &mut [Engine], bar: Bar, larger: &[OnLarger]) {
+        for step in &self.prepare {
+            match step {
+                Prepare::Column(column, code) => {
+                    let value = code.value(table);
+                    table.set(*column, value);
+                }
+                Prepare::Series(index) => {
+                    let series = &self.series[*index];
+                    let inputs: Vec<Value> = series.inputs.iter().map(|c| c.value(table)).collect();
+                    let values = engines[*index].update(bar, &inputs);
+                    for (offset, value) in values.into_iter().enumerate() {
+                        table.set(series.column + offset, value);
+                    }
+                }
+                Prepare::Larger(column, from) => {
+                    let value = larger.get(from.sheet).map(|larger| larger.value(*from));
+                    table.set(*column, value.unwrap_or_default());
+                }
+            }
+        }
+    }
+}
+
+/// Starts a candle's row with the words read from the candle itself.
+fn start_row(table: &mut Table, candle: &Candle, number: u64, new_day: bool) -> Bar {
+    let date = candle.open_time.date();
+    let bar = Bar {
+        high: to_f64(candle.high),
+        low: to_f64(candle.low),
+        close: to_f64(candle.close),
+        volume: to_f64(candle.volume),
+        new_day,
+    };
+    #[allow(clippy::cast_precision_loss)] // far below 2^53
+    let words = [
+        Value::Number(to_f64(candle.open)),
+        Value::Number(bar.high),
+        Value::Number(bar.low),
+        Value::Number(bar.close),
+        Value::Number(bar.volume),
+        Value::Clock(minute_of(candle.open_time)),
+        Value::Clock(minute_of(candle.close_time)),
+        Value::Number(f64::from(candle.open_time.time().hour())),
+        Value::Number(f64::from(candle.open_time.time().minute())),
+        Value::Number(f64::from(date.day())),
+        Value::Number(f64::from(u8::from(date.month()))),
+        Value::Number(f64::from(date.year())),
+        Value::Number(f64::from(date.weekday().number_from_monday())),
+        Value::Truth(new_day),
+        Value::Number(number as f64),
+    ];
+    const { assert!(ACCOUNT_COLUMN == 15) };
+    table.start_row(WORK_PER_CANDLE);
+    for (column, value) in words.into_iter().enumerate() {
+        table.set(column, value);
+    }
+    bar
 }
 
 /// What a runner keeps besides its table.
@@ -187,8 +296,13 @@ impl Runner {
         }
         Ok(Self {
             file: file.clone(),
-            engines: program.series.iter().map(|s| s.engine.clone()).collect(),
-            table: Table::new(program.width, program.depth),
+            larger: program
+                .larger
+                .iter()
+                .map(|(size, sheet)| OnLarger::new(*size, sheet, instrument.exchange()))
+                .collect(),
+            engines: program.main.engines(),
+            table: Table::new(program.main.width, program.main.depth),
             program,
             instrument,
             progress: Progress::default(),
@@ -320,53 +434,13 @@ impl Runner {
         progress.first_candle.get_or_insert(candle.open_time);
         progress.last_candle = Some(candle.open_time);
 
-        let bar = Bar {
-            high: to_f64(candle.high),
-            low: to_f64(candle.low),
-            close: to_f64(candle.close),
-            volume: to_f64(candle.volume),
-            new_day,
-        };
-        #[allow(clippy::cast_precision_loss)] // far below 2^53
-        let words = [
-            Value::Number(to_f64(candle.open)),
-            Value::Number(bar.high),
-            Value::Number(bar.low),
-            Value::Number(bar.close),
-            Value::Number(bar.volume),
-            Value::Clock(minute_of(candle.open_time)),
-            Value::Clock(minute_of(candle.close_time)),
-            Value::Number(f64::from(candle.open_time.time().hour())),
-            Value::Number(f64::from(candle.open_time.time().minute())),
-            Value::Number(f64::from(date.day())),
-            Value::Number(f64::from(u8::from(date.month()))),
-            Value::Number(f64::from(date.year())),
-            Value::Number(f64::from(date.weekday().number_from_monday())),
-            Value::Truth(new_day),
-            Value::Number(progress.candles as f64),
-        ];
-        const { assert!(ACCOUNT_COLUMN == 15) };
-        self.table.start_row(WORK_PER_CANDLE);
-        for (column, value) in words.into_iter().enumerate() {
-            self.table.set(column, value);
+        let number = progress.candles;
+        for (larger, (_, sheet)) in self.larger.iter_mut().zip(&self.program.larger) {
+            larger.add(sheet, candle);
         }
-        for step in &self.program.prepare {
-            match step {
-                Prepare::Column(column, code) => {
-                    let value = code.value(&self.table);
-                    self.table.set(*column, value);
-                }
-                Prepare::Series(index) => {
-                    let series = &self.program.series[*index];
-                    let inputs: Vec<Value> =
-                        series.inputs.iter().map(|c| c.value(&self.table)).collect();
-                    let values = self.engines[*index].update(bar, &inputs);
-                    for (offset, value) in values.into_iter().enumerate() {
-                        self.table.set(series.column + offset, value);
-                    }
-                }
-            }
-        }
+        let bar = start_row(&mut self.table, candle, number, new_day);
+        let main = &self.program.main;
+        main.work_out(&mut self.table, &mut self.engines, bar, &self.larger);
         Ok(())
     }
 
@@ -383,7 +457,12 @@ impl Runner {
     }
 
     fn end(&mut self) -> Result<(), RunError> {
-        if self.table.is_spent() {
+        let on_larger = self.larger.iter().map(|larger| &larger.table);
+        // A larger candle's table has nothing to spend before its first one.
+        let spent = on_larger
+            .filter(|table| !table.is_empty())
+            .any(Table::is_spent);
+        if spent || self.table.is_spent() {
             return Err(RunError::TooMuchWork);
         }
         self.progress.candles += 1;

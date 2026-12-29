@@ -15,8 +15,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::file::{
-    Action, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding, Level, MathOp,
-    Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail, VERSION,
+    Action, Calculation, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding,
+    Level, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail,
+    VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -231,6 +232,11 @@ impl Table {
         left > 0
     }
 
+    /// Whether no candle has started yet.
+    pub const fn is_empty(&self) -> bool {
+        self.rows == 0
+    }
+
     pub fn is_spent(&self) -> bool {
         self.work.get() == 0
     }
@@ -397,6 +403,28 @@ pub enum Prepare {
     Column(usize, Code),
     /// Moves a built-in calculation on by one candle.
     Series(usize),
+    /// Reads a value worked out on larger candles into a column.
+    Larger(usize, LargerValue),
+}
+
+/// A value on a larger candle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LargerValue {
+    /// Its index in [`Program::larger`].
+    pub sheet: usize,
+    pub column: usize,
+    /// Of the candle before the one the strategy is in, rather than of the
+    /// last to finish.
+    pub previous: bool,
+}
+
+/// What is worked out from prices on every candle of one size.
+#[derive(Debug, Clone, Default)]
+pub struct Sheet {
+    pub width: usize,
+    pub depth: usize,
+    pub prepare: Vec<Prepare>,
+    pub series: Vec<Series>,
 }
 
 /// A built-in calculation over several candles.
@@ -491,10 +519,9 @@ pub struct Protect {
 /// A checked strategy, ready to run.
 #[derive(Debug, Clone)]
 pub struct Program {
-    pub width: usize,
-    pub depth: usize,
-    pub prepare: Vec<Prepare>,
-    pub series: Vec<Series>,
+    pub main: Sheet,
+    /// What is worked out on each size of larger candle.
+    pub larger: Vec<(CandleSize, Sheet)>,
     /// Remembered values: column and start.
     pub remembered: Vec<(usize, Value)>,
     /// The columns a saved run keeps: everything not worked out from prices.
@@ -516,21 +543,26 @@ impl Program {
         if !c.problems.is_empty() {
             return Err(c.problems);
         }
-        let depth = c.reach + 1;
-        if depth.saturating_mul(c.columns.len()) > MAX_CELLS {
+        let kept = (0..c.draft.columns.len())
+            .filter(|&column| c.draft.columns[column] != Column::Prices)
+            .collect();
+        let main = c.draft.done();
+        let larger: Vec<_> = c
+            .larger
+            .into_iter()
+            .map(|(size, draft)| (size, draft.done()))
+            .collect();
+        let cells = |sheet: &Sheet| sheet.depth.saturating_mul(sheet.width);
+        let all = larger.iter().map(|(_, sheet)| cells(sheet));
+        if all.fold(cells(&main), usize::saturating_add) > MAX_CELLS {
             return Err(vec![Problem {
                 place: "/".to_owned(),
                 message: "it looks too far back over too many values at once".to_owned(),
             }]);
         }
-        let kept = (0..c.columns.len())
-            .filter(|&column| c.columns[column] != Column::Prices)
-            .collect();
         Ok(Self {
-            width: c.columns.len(),
-            depth,
-            prepare: c.prepare,
-            series: c.series,
+            main,
+            larger,
             remembered: c.remembered,
             kept,
             rules: c.rules,
@@ -554,10 +586,41 @@ enum Column {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Named {
     Setting(Value),
-    Calculation(usize),
+    /// Its column, and its place among the larger candles when it has one.
+    Calculation(usize, Option<LargerValue>),
     /// Remembered, or named for one candle.
     Changing(usize),
     Counter(usize),
+}
+
+/// A [`Sheet`] being filled in.
+struct Draft {
+    columns: Vec<Column>,
+    prepare: Vec<Prepare>,
+    series: Vec<Series>,
+    reach: usize,
+}
+
+impl Draft {
+    fn new() -> Self {
+        let mut columns = vec![Column::Prices; CANDLE_WORDS.len()];
+        columns.resize(CANDLE_WORDS.len() + ACCOUNT_WORDS.len(), Column::Rules);
+        Self {
+            columns,
+            prepare: Vec::new(),
+            series: Vec::new(),
+            reach: 0,
+        }
+    }
+
+    fn done(self) -> Sheet {
+        Sheet {
+            width: self.columns.len(),
+            depth: self.reach + 1,
+            prepare: self.prepare,
+            series: self.series,
+        }
+    }
 }
 
 struct Compiler {
@@ -567,12 +630,13 @@ struct Compiler {
     levels: usize,
     names: HashMap<String, (Named, Kind)>,
     texts: Vec<String>,
-    columns: Vec<Column>,
-    prepare: Vec<Prepare>,
-    series: Vec<Series>,
+    /// The sheet being filled in: the strategy's own candles, or the larger
+    /// ones at `on` while one of their calculations is read.
+    draft: Draft,
+    on: Option<usize>,
+    larger: Vec<(CandleSize, Draft)>,
     remembered: Vec<(usize, Value)>,
     rules: Vec<Do>,
-    reach: usize,
     steps: usize,
     entry_ids: Vec<String>,
     all_converted: bool,
@@ -586,8 +650,6 @@ const NOTHING: Compiled = (Code::Fixed(Value::Missing), Kind::Unknown);
 
 impl Compiler {
     fn new(ema_start: EmaStart) -> Self {
-        let mut columns = vec![Column::Prices; CANDLE_WORDS.len()];
-        columns.resize(CANDLE_WORDS.len() + ACCOUNT_WORDS.len(), Column::Rules);
         Self {
             problems: Vec::new(),
             not_converted: Vec::new(),
@@ -595,12 +657,11 @@ impl Compiler {
             levels: 0,
             names: HashMap::new(),
             texts: Vec::new(),
-            columns,
-            prepare: Vec::new(),
-            series: Vec::new(),
+            draft: Draft::new(),
+            on: None,
+            larger: Vec::new(),
             remembered: Vec::new(),
             rules: Vec::new(),
-            reach: 0,
             steps: 0,
             entry_ids: Vec::new(),
             all_converted: true,
@@ -643,8 +704,8 @@ impl Compiler {
     }
 
     fn column(&mut self, kind: Column) -> usize {
-        self.columns.push(kind);
-        self.columns.len() - 1
+        self.draft.columns.push(kind);
+        self.draft.columns.len() - 1
     }
 
     fn comment(&mut self, comment: Option<&String>) {
@@ -746,18 +807,7 @@ impl Compiler {
             for (index, calculation) in file.calculations.iter().enumerate() {
                 c.within(&index, 1, |c| {
                     c.comment(calculation.comment.as_ref());
-                    let (code, kind) = c.within(&"value", 0, |c| {
-                        let (code, kind) = c.expr(&calculation.value);
-                        if !c.is_prices(&code) {
-                            c.problem(
-                                "a calculation can only read prices, settings and calculations; move this into the rules",
-                            );
-                        }
-                        Some((code, kind))
-                    }).unwrap_or(NOTHING);
-                    let column = c.column(Column::Prices);
-                    c.prepare.push(Prepare::Column(column, code));
-                    c.name(&calculation.name, Named::Calculation(column), kind);
+                    c.calculation(calculation, file.prices.candle);
                 });
             }
         });
@@ -789,6 +839,81 @@ impl Compiler {
         });
         self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.rules = self.within(&"rules", 2, |c| c.block(&file.rules, 0));
+    }
+
+    fn calculation(&mut self, calculation: &Calculation, own: CandleSize) {
+        let sheet = calculation
+            .larger
+            .and_then(|larger| self.within(&"larger", 1, |c| c.sheet(larger.candle, own)));
+        if calculation.larger.is_some() && sheet.is_none() {
+            self.name(
+                &calculation.name,
+                Named::Setting(Value::Missing),
+                Kind::Unknown,
+            );
+            return;
+        }
+        self.swap_sheet(sheet);
+        let (code, kind) = self
+            .within(&"value", 0, |c| {
+                let (code, kind) = c.expr(&calculation.value);
+                if !c.is_prices(&code) {
+                    c.problem(
+                        "a calculation can only read prices, settings and calculations; move this into the rules",
+                    );
+                }
+                Some((code, kind))
+            })
+            .unwrap_or(NOTHING);
+        let mut column = self.column(Column::Prices);
+        self.draft.prepare.push(Prepare::Column(column, code));
+        let previous = calculation.larger.is_some_and(|larger| larger.previous);
+        if previous {
+            self.draft.reach = self.draft.reach.max(1);
+        }
+        self.swap_sheet(sheet);
+        let from = sheet.map(|sheet| LargerValue {
+            sheet,
+            column,
+            previous,
+        });
+        if let Some(from) = from {
+            column = self.column(Column::Prices);
+            self.draft.prepare.push(Prepare::Larger(column, from));
+        }
+        self.name(&calculation.name, Named::Calculation(column, from), kind);
+    }
+
+    /// The sheet of a larger candle size, new when it is the first of it.
+    fn sheet(&mut self, size: CandleSize, own: CandleSize) -> Option<usize> {
+        let known = self.larger.iter().position(|(known, _)| *known == size);
+        if known.is_some() {
+            return known;
+        }
+        match (own, size) {
+            (CandleSize::Minutes(own), CandleSize::Minutes(size)) if own < size && size <= 1440 => {
+                if !size.is_multiple_of(own) {
+                    self.problem("a larger candle must hold a whole number of the strategy's own");
+                    return None;
+                }
+            }
+            (CandleSize::Minutes(_), CandleSize::Day | CandleSize::Week)
+            | (CandleSize::Day, CandleSize::Week) => {}
+            _ => {
+                self.problem("this candle must be larger than the strategy's own");
+                return None;
+            }
+        }
+        self.larger.push((size, Draft::new()));
+        Some(self.larger.len() - 1)
+    }
+
+    /// Goes from the strategy's own candles to larger ones, or back.
+    fn swap_sheet(&mut self, sheet: Option<usize>) {
+        if let Some(sheet) = sheet {
+            std::mem::swap(&mut self.draft, &mut self.larger[sheet].1);
+            self.on = if self.on.is_some() { None } else { Some(sheet) };
+        }
     }
 
     fn prices(&mut self, file: &StrategyFile) {
@@ -823,7 +948,7 @@ impl Compiler {
     }
 
     fn is_prices(&self, code: &Code) -> bool {
-        !code.reads(&|column| self.columns[column] != Column::Prices)
+        !code.reads(&|column| self.draft.columns[column] != Column::Prices)
     }
 
     /// An expression used by the rules, of the kind they need.
@@ -840,7 +965,7 @@ impl Compiler {
 
     fn expr(&mut self, expr: &Expr) -> Compiled {
         let (code, kind) = self.expr_inner(expr);
-        self.reach = self.reach.max(code.reach());
+        self.draft.reach = self.draft.reach.max(code.reach());
         (code, kind)
     }
 
@@ -975,9 +1100,18 @@ impl Compiler {
         if let Some((named, kind)) = self.names.get(name) {
             let code = match named {
                 Named::Setting(value) => Code::Fixed(*value),
-                Named::Calculation(column) | Named::Changing(column) | Named::Counter(column) => {
-                    Code::Column(*column)
-                }
+                Named::Calculation(column, from) => match (self.on, from) {
+                    (None, _) => Code::Column(*column),
+                    (Some(on), Some(from)) if from.sheet == on => Code::Column(from.column),
+                    (Some(on), _) => {
+                        let size = self.larger[on].0;
+                        self.problem(format!(
+                            "{name} is not worked out on {size} candles, so this can't read it"
+                        ));
+                        return NOTHING;
+                    }
+                },
+                Named::Changing(column) | Named::Counter(column) => Code::Column(*column),
             };
             return (code, *kind);
         }
@@ -993,7 +1127,7 @@ impl Compiler {
 
     /// A value some candles ago.
     fn past(&mut self, of: Code, back: Code, kind: Kind) -> Compiled {
-        if of.reads(&|column| self.columns[column] == Column::Counter) {
+        if of.reads(&|column| self.draft.columns[column] == Column::Counter) {
             self.problem("a repeat's counter has no value on earlier candles");
             return NOTHING;
         }
@@ -1110,7 +1244,7 @@ impl Compiler {
     ) -> Compiled {
         if inputs
             .iter()
-            .any(|code| code.reads(&|column| self.columns[column] == Column::Counter))
+            .any(|code| code.reads(&|column| self.draft.columns[column] == Column::Counter))
         {
             self.problem("a repeat's counter has no value on earlier candles");
             return NOTHING;
@@ -1146,22 +1280,24 @@ impl Compiler {
             );
             return NOTHING.0;
         }
-        for known in &self.series {
+        for known in &self.draft.series {
             if known.key == key && known.inputs == inputs && known.fixed == fixed {
                 return Code::Column(known.column + output);
             }
         }
-        if self.series.len() == MAX_SERIES {
+        if self.draft.series.len() == MAX_SERIES {
             self.problem(format!("use at most {MAX_SERIES} built-in calculations"));
             return NOTHING.0;
         }
         for input in &inputs {
-            self.reach = self.reach.max(input.reach());
+            self.draft.reach = self.draft.reach.max(input.reach());
         }
-        let column = self.columns.len();
-        self.columns.resize(column + OUTPUTS, Column::Prices);
-        self.prepare.push(Prepare::Series(self.series.len()));
-        self.series.push(Series {
+        let column = self.draft.columns.len();
+        self.draft.columns.resize(column + OUTPUTS, Column::Prices);
+        self.draft
+            .prepare
+            .push(Prepare::Series(self.draft.series.len()));
+        self.draft.series.push(Series {
             engine,
             inputs,
             column,

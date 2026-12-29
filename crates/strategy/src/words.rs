@@ -361,6 +361,7 @@ pub const RESERVED: &[&str] = &[
     "strategy",
     "setting",
     "remember",
+    "larger",
     "exits",
     "test",
     "on_candle",
