@@ -151,6 +151,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
             margins: format!("http://{flask_addr}/margin"),
             candles: format!("http://{flask_addr}/candles"),
             settle_every: Duration::from_millis(100),
+            accounts: None,
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");
         host = host.with_engine(routes);

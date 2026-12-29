@@ -112,6 +112,8 @@ use self::emergency::FlaskEmergency;
 use self::margins::UpstoxMargins;
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
+use crate::brokers::Accounts;
+use crate::brokers::live::LiveReads;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -327,6 +329,9 @@ pub struct Wiring {
     /// How often Practice contracts past their expiry day are looked for
     /// ([`SETTLE_EVERY`]).
     pub settle_every: Duration,
+    /// The broker accounts signed in here, for the checks on a Live order;
+    /// `None` where Flask keeps them, and then no Live order passes.
+    pub accounts: Option<Arc<Accounts>>,
 }
 
 pub(crate) fn verifier(root: &Path) -> JwtVerifier {
@@ -369,6 +374,15 @@ pub fn services(
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.contracts = Box::new(Arc::clone(&listings));
+    if let Some(accounts) = &wiring.accounts {
+        services.live = Box::new(LiveReads::new(
+            Arc::clone(accounts),
+            Arc::clone(&listings),
+            Arc::clone(&market),
+            Arc::new(HostClock),
+            runtime.clone(),
+        ));
+    }
     services.margins = Box::new(UpstoxMargins::new(
         Arc::clone(&wiring.prices),
         &wiring.margins,

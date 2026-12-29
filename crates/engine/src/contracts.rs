@@ -220,6 +220,37 @@ impl LoadedListings {
     }
 }
 
+/// The listing that covers `code`, when it is the day's.
+fn current<'a>(held: &'a Held, code: &str, at: IstDateTime) -> Option<&'a ContractListing> {
+    let (day, listing) = match code {
+        "NSE" | "NFO" => held.nse.as_ref(),
+        "BSE" | "BFO" => held.bse.as_ref(),
+        _ => None,
+    }?;
+    (*day == file_day(at)).then_some(listing)
+}
+
+impl LoadedListings {
+    /// The broker's key for `symbol` on `exchange`, by FlintTrade's names;
+    /// `None` when it is not in the day's file or there is none.
+    #[must_use]
+    pub fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        current(&held, exchange, at)?
+            .key(exchange, symbol)
+            .map(ToOwned::to_owned)
+    }
+
+    /// FlintTrade's symbol for the broker's `key` on `exchange`; `None` when
+    /// it is not in the day's file or there is none.
+    #[must_use]
+    pub fn symbol(&self, exchange: &str, key: &str, at: IstDateTime) -> Option<String> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        let (listed, symbol) = current(&held, exchange, at)?.named(key)?;
+        (listed.code() == exchange).then_some(symbol)
+    }
+}
+
 impl ContractListings for LoadedListings {
     fn terms(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<ContractTerms> {
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);

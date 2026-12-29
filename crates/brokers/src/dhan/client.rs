@@ -1,0 +1,199 @@
+//! Requests to Dhan's two sites and what their refusals mean.
+
+use std::time::Duration;
+
+use flinttrade_core::brokers::BrokerErrorKind;
+use reqwest::RequestBuilder;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
+use reqwest::redirect::Policy;
+use serde_json::Value;
+
+use crate::account::ReadError;
+use crate::secret::AccessToken;
+
+/// How long one call may take.
+const CALL_LIMIT: Duration = Duration::from_secs(20);
+
+/// Why a request gave nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Failed {
+    /// No answer came.
+    NoAnswer,
+    /// An answer came that is not one of Dhan's.
+    Unreadable,
+    /// Dhan said no.
+    Refused {
+        /// The HTTP status.
+        status: u16,
+        /// Dhan's code, or empty when it gave none.
+        code: String,
+        /// Its words, or empty.
+        message: String,
+    },
+}
+
+impl Failed {
+    /// What a person is told Dhan answered.
+    pub(super) fn code(self) -> String {
+        match self {
+            Self::NoAnswer => "no_answer".to_owned(),
+            Self::Unreadable => "unreadable".to_owned(),
+            Self::Refused { status, code, .. } if code.is_empty() => status.to_string(),
+            Self::Refused { code, .. } => code,
+        }
+    }
+
+    /// What it means for a read. The `DH-` codes are the trading calls', the
+    /// plain ones the market data calls'.
+    pub(super) fn read_error(&self) -> ReadError {
+        let (status, code) = match self {
+            Self::NoAnswer => return ReadError::NoAnswer,
+            Self::Unreadable => return ReadError::Unreadable,
+            Self::Refused { status, code, .. } => (*status, code.as_str()),
+        };
+        let kind = match (status, code) {
+            (_, "DH-901" | "807" | "808" | "809" | "810") | (401, "") => {
+                return ReadError::SignInNeeded;
+            }
+            (429, _) | (_, "DH-904" | "805") => return ReadError::TooFast,
+            // No access to these calls, or no data plan.
+            (_, "DH-902" | "DH-903" | "806") | (401 | 403, _) => BrokerErrorKind::AuthFailed,
+            (_, "DH-905" | "DH-907" | "804" | "811" | "812" | "813" | "814") => {
+                BrokerErrorKind::DataError
+            }
+            (_, "DH-908" | "800") => BrokerErrorKind::BrokerInternal,
+            (_, "DH-909") => BrokerErrorKind::Network,
+            (500.., _) => BrokerErrorKind::BrokerInternal,
+            _ => BrokerErrorKind::Unclassified,
+        };
+        ReadError::Broker(kind)
+    }
+}
+
+/// Dhan's refusal in `body`, when it is one: `{"errorCode":…}`, or
+/// `{"data":{"806":"…"},"status":"failed"}` from the market data calls.
+fn refusal(status: u16, body: &Value) -> Option<Failed> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let (code, message) = match body.get("errorCode") {
+        Some(Value::String(code)) if !code.is_empty() => {
+            (code.clone(), text(&body["errorMessage"]))
+        }
+        _ if body["status"] == "failed" => body["data"]
+            .as_object()
+            .and_then(|data| data.iter().next())
+            .map(|(code, message)| (code.clone(), text(message)))
+            .unwrap_or_default(),
+        _ => return None,
+    };
+    Some(Failed::Refused {
+        status,
+        code,
+        message,
+    })
+}
+
+/// The HTTP client. It follows no redirect, which would take the token or
+/// the app's secret somewhere else.
+#[derive(Debug, Clone)]
+pub(super) struct Client(reqwest::Client);
+
+/// `text` as a header that is never logged; `None` when it cannot be one.
+fn hidden(text: &str) -> Option<HeaderValue> {
+    let mut value = HeaderValue::from_str(text).ok()?;
+    value.set_sensitive(true);
+    Some(value)
+}
+
+impl Client {
+    pub(super) fn new() -> Result<Self, reqwest::Error> {
+        reqwest::Client::builder()
+            .timeout(CALL_LIMIT)
+            .redirect(Policy::none())
+            .build()
+            .map(Self)
+    }
+
+    async fn send(request: RequestBuilder) -> Result<Value, Failed> {
+        let answer = request
+            .header(ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|_| Failed::NoAnswer)?;
+        let status = answer.status();
+        let text = answer.text().await.map_err(|_| Failed::NoAnswer)?;
+        let body: Option<Value> = serde_json::from_str(&text).ok();
+        let refused = body
+            .as_ref()
+            .and_then(|body| refusal(status.as_u16(), body));
+        match (refused, status.is_success()) {
+            (Some(refused), _) => Err(refused),
+            (None, false) => Err(Failed::Refused {
+                status: status.as_u16(),
+                code: String::new(),
+                message: String::new(),
+            }),
+            (None, true) => body.ok_or(Failed::Unreadable),
+        }
+    }
+
+    /// Asks `url` with a session: a read, or with `body` one of Dhan's
+    /// questions that take one. `None` for a token no request can carry.
+    pub(super) async fn ask(
+        &self,
+        url: &str,
+        client_id: Option<&str>,
+        token: &AccessToken,
+        body: Option<&Value>,
+    ) -> Result<Value, Failed> {
+        let bad = || Failed::Refused {
+            status: 401,
+            code: String::new(),
+            message: String::new(),
+        };
+        let mut request = match body {
+            None => self.0.get(url),
+            Some(body) => self
+                .0
+                .post(url)
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.to_string()),
+        }
+        .header(
+            "access-token",
+            hidden(token.expose_secret()).ok_or_else(bad)?,
+        );
+        if let Some(id) = client_id {
+            request = request.header("client-id", hidden(id).ok_or_else(bad)?);
+        }
+        Self::send(request).await
+    }
+
+    /// Asks the sign-in site for the app with `key` and `secret`.
+    pub(super) async fn as_app(
+        &self,
+        request: AppAsk<'_>,
+        key: &str,
+        secret: &str,
+    ) -> Result<Value, Failed> {
+        let (Some(key), Some(secret)) = (hidden(key), hidden(secret)) else {
+            return Err(Failed::Refused {
+                status: 400,
+                code: "bad_key".to_owned(),
+                message: String::new(),
+            });
+        };
+        let request = match request {
+            AppAsk::Consent(url) => self.0.post(url),
+            AppAsk::Token(url) => self.0.get(url),
+        };
+        Self::send(request.header("app_id", key).header("app_secret", secret)).await
+    }
+}
+
+/// The two things an app asks for, by address.
+pub(super) enum AppAsk<'a> {
+    /// A consent for a person to give.
+    Consent(&'a str),
+    /// The token for a consent given. It works once.
+    Token(&'a str),
+}

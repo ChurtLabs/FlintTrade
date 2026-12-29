@@ -14,14 +14,19 @@
 //! - `GET …/<broker>/<account>/{funds,holdings,positions,orders,trades}`
 //!   reads it.
 //!
-//! Flask still lists the accounts, from the same vault. Its two lists pass
-//! through here so that they say which accounts have a session here.
+//! Flask still lists the accounts, from the same vault, but leaves out those
+//! at brokers it does not know; they are added here. Its two lists pass
+//! through here so that they say which accounts have a session here, and its
+//! lists of brokers so that they offer the brokers signed in to here
+//! ([`catalogue`]).
 //!
 //! No route here can place, change or cancel an order. A token, key or
 //! broker message never leaves in an answer.
 
 pub mod accounts;
+mod catalogue;
 pub mod link;
+pub mod live;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -47,7 +52,7 @@ use crate::link::{AccountRef, DeskSession, EngineLink, decode};
 use crate::prices::hub::Clock;
 use crate::proxy::{self, Body, Upstream};
 
-pub use accounts::{Accounts, Ask, Refused};
+pub use accounts::{Accounts, Ask, Held, Refused};
 pub use link::BrokerLink;
 
 /// The prefix the terminal may put before an API path; Flask drops it.
@@ -56,6 +61,8 @@ const START: &str = "/api/v1/native/oauth/start";
 const CALLBACK: &str = "/api/v1/native/oauth/callback";
 const ACCOUNTS: &str = "/api/v1/native/accounts";
 const STATUS: &str = "/api/v1/accounts/status";
+const CATALOGUE: &str = "/api/v1/native/brokers";
+const TOOLS: &str = "/api/v1/broker/mcp";
 /// The most bytes read of one of Flask's lists.
 const LIST_LIMIT: usize = 4 << 20;
 
@@ -95,6 +102,7 @@ enum Route {
     Remove(AccountRef),
     Read(AccountRef, Reading),
     List,
+    Catalogue,
 }
 
 fn plain(path: &str) -> &str {
@@ -260,6 +268,9 @@ fn page(outcome: Result<(), Refused>) -> Response<Body> {
                 Refused::AlreadyConnected => {
                     "This broker user is connected in FlintTrade under another account. Nothing was changed."
                 }
+                Refused::NameTaken => {
+                    "An account at another broker has this name already. Give this one another name in FlintTrade, then start again."
+                }
                 _ => "FlintTrade could not save the sign-in. Start again from FlintTrade.",
             },
         ),
@@ -376,6 +387,7 @@ impl BrokerRoutes {
             (&Method::GET, CALLBACK) => return Some(Route::Callback),
             (&Method::POST, ACCOUNTS) => return Some(Route::Connect),
             (&Method::GET, ACCOUNTS | STATUS) => return Some(Route::List),
+            (&Method::GET, CATALOGUE | TOOLS) => return Some(Route::Catalogue),
             _ => {}
         }
         let rest = path.strip_prefix(ACCOUNTS)?.strip_prefix('/')?;
@@ -411,7 +423,18 @@ impl BrokerRoutes {
             return flask.forward(request).await;
         };
         match route {
-            Route::List => return self.list(request, flask).await,
+            Route::List => {
+                // Reading the vault also brings its sessions back.
+                let held = self.accounts.held().await;
+                return retold(request, flask, |list| self.tell(list, &held)).await;
+            }
+            Route::Catalogue => {
+                let (brokers, redirect) = (self.accounts.brokers(), self.accounts.redirect());
+                return retold(request, flask, |list| {
+                    catalogue::tell(list, brokers, redirect)
+                })
+                .await;
+            }
             Route::Callback => return self.callback(request.uri().query()).await,
             _ => {}
         }
@@ -436,7 +459,7 @@ impl BrokerRoutes {
             Route::SignIn(account) => self.connect(&read, &body, Some(account)).await,
             Route::Remove(account) => self.remove(&read, account).await,
             Route::Read(account, reading) => self.read(&read, &account, reading).await,
-            Route::Callback | Route::List => return flask_only(),
+            Route::Callback | Route::List | Route::Catalogue => return flask_only(),
         };
         done.unwrap_or_else(|refused| *refused)
     }
@@ -499,8 +522,17 @@ impl BrokerRoutes {
                 text_field(body, name).ok_or_else(|| Box::new(refused(Refused::Invalid)))?;
             given.insert(name.to_owned(), Secret::new(value));
         }
+        // Dhan asks whose account it is before it opens its page; its
+        // accounts are named by that id. A broker that does not ask is not
+        // told.
+        if given.values().any(|value| !value.expose().is_empty()) {
+            let said = |name| text_field(body, name).filter(|id| !id.is_empty());
+            if let Some(id) = said("client_id").or_else(|| said("account_id")) {
+                given.insert("client_id".to_owned(), Secret::new(id));
+            }
+        }
         let id = accounts::new_operation_id().map_err(|why| Box::new(refused(why)))?;
-        let ask = self.ask(request, body, None, "browser", given, id)?;
+        let ask = self.ask(request, body, None, accounts::PAGE, given, id)?;
         let page = Arc::clone(&self.accounts)
             .open_page(ask)
             .await
@@ -547,7 +579,7 @@ impl BrokerRoutes {
         let read_only = given
             .get("read_only")
             .is_some_and(|said| said.expose().trim() == "true");
-        let mut ask = self.ask(request, body, account, "token", given, id)?;
+        let mut ask = self.ask(request, body, account, accounts::AT_ONCE, given, id)?;
         ask.read_only = read_only;
         let done = Arc::clone(&self.accounts).sign_in(ask).await;
         done.map(|done| receipt(&done))
@@ -610,42 +642,30 @@ impl BrokerRoutes {
         }
     }
 
-    /// One of Flask's account lists, told which accounts have a session here.
-    async fn list(&self, mut request: Request<Incoming>, flask: &Upstream) -> Response<Body> {
-        request.headers_mut().remove(ACCEPT_ENCODING);
-        self.accounts.wake().await;
-        let (mut parts, body) = flask.forward(request).await.into_parts();
-        if parts.status != StatusCode::OK {
-            return Response::from_parts(parts, body);
-        }
-        let Ok(body) = Limited::new(body, LIST_LIMIT).collect().await else {
-            return proxy::json_error(StatusCode::BAD_GATEWAY, "Account list unreadable");
-        };
-        let body = body.to_bytes();
-        let told = serde_json::from_slice(&body)
-            .ok()
-            .and_then(|mut list: Value| self.tell(&mut list).then(|| list.to_string()));
-        let body = told.map_or(body, Bytes::from);
-        parts.headers.insert(CONTENT_LENGTH, body.len().into());
-        Response::from_parts(parts, proxy::full(body))
-    }
-
-    /// Writes the sessions held here into a list of Flask's; `false` when it
-    /// is not a list it knows.
-    fn tell(&self, list: &mut Value) -> bool {
+    /// Writes the sessions held here into a list of Flask's, and the accounts
+    /// `held` at brokers Flask does not know; `false` when it is not a list it
+    /// knows.
+    fn tell(&self, list: &mut Value, held: &[Held]) -> bool {
+        // Only the status list counts its rows.
+        let status = list.pointer("/data/summary").is_some();
+        let broker_name = if status { "broker" } else { "adapter_id" };
         let Some(rows) = list
             .pointer_mut("/data/accounts")
             .and_then(Value::as_array_mut)
         else {
             return false;
         };
+        let missing = held.iter().filter(|held| {
+            !rows.iter().any(|row| {
+                row[broker_name] == held.place.adapter && row["account_id"] == held.place.account
+            })
+        });
+        let missing: Vec<_> = missing.map(|held| self.row(held, status)).collect();
+        rows.extend(missing);
         let mut told = false;
         for row in rows.iter_mut().filter_map(Value::as_object_mut) {
             let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or_default();
-            // The status list names the broker `broker`, the vault's list
-            // `adapter_id`.
-            let status = row.contains_key("needs_reauth");
-            let adapter = text(if status { "broker" } else { "adapter_id" });
+            let adapter = text(broker_name);
             if self.accounts.broker(adapter).is_none() {
                 continue;
             }
@@ -685,6 +705,44 @@ impl BrokerRoutes {
         }
         told
     }
+
+    /// The row Flask would write for an account it does not list, before its
+    /// session is written in.
+    fn row(&self, held: &Held, status: bool) -> Value {
+        let AccountRef { adapter, account } = &held.place;
+        if !status {
+            return json!({"adapter_id": adapter, "account_id": account,
+                "label": held.label, "is_primary": held.is_primary});
+        }
+        json!({"source": "native", "broker": adapter,
+            "broker_display": catalogue::name(adapter), "account_id": account,
+            "name": held.label, "latency_ms": 0, "error": "Needs a fresh sign-in.",
+            "checked_at": self.clock.now()})
+    }
+}
+
+/// One of Flask's lists, with what is known here written in by `tell`, which
+/// says whether it changed it.
+async fn retold(
+    mut request: Request<Incoming>,
+    flask: &Upstream,
+    tell: impl FnOnce(&mut Value) -> bool,
+) -> Response<Body> {
+    request.headers_mut().remove(ACCEPT_ENCODING);
+    let (mut parts, body) = flask.forward(request).await.into_parts();
+    if parts.status != StatusCode::OK {
+        return Response::from_parts(parts, body);
+    }
+    let Ok(body) = Limited::new(body, LIST_LIMIT).collect().await else {
+        return proxy::json_error(StatusCode::BAD_GATEWAY, "List unreadable");
+    };
+    let body = body.to_bytes();
+    let told = serde_json::from_slice(&body)
+        .ok()
+        .and_then(|mut list: Value| tell(&mut list).then(|| list.to_string()));
+    let body = told.map_or(body, Bytes::from);
+    parts.headers.insert(CONTENT_LENGTH, body.len().into());
+    Response::from_parts(parts, proxy::full(body))
 }
 
 fn told<T: Serialize>(data: &T) -> Value {
@@ -707,10 +765,15 @@ fn count_again(list: &mut Value) {
             })
     };
     let counts = ["connected", "authenticated", "needs_reauth"].map(|name| (name, count(name)));
+    let total = list
+        .pointer("/data/accounts")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     if let Some(summary) = list
         .pointer_mut("/data/summary")
         .and_then(Value::as_object_mut)
     {
+        summary.insert("total".into(), json!(total));
         for (name, count) in counts {
             summary.insert(name.to_owned(), json!(count));
         }

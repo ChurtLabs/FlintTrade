@@ -12,7 +12,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade, Unread};
 use flinttrade_core::brokers::Broker;
-use flinttrade_core::ist::IstDateTime;
 use serde_json::Value;
 use time::{OffsetDateTime, Time};
 use upstox_client::apis::configuration::Configuration;
@@ -21,14 +20,16 @@ use super::{SdkTransport, mapping, reads};
 use crate::account::{AccountReads, Call, ReadError};
 use crate::error::WriteError;
 use crate::secret::AccessToken;
-use crate::signin::{BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required};
+use crate::signin::{
+    self, BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required,
+};
 use crate::transport::{Method, Request, Response, Transport as _, encode_query};
 
 const DIALOG_PATH: &str = "/v2/login/authorization/dialog";
 const TOKEN_PATH: &str = "/v2/login/authorization/token";
 const FUNDS_PATH: &str = "/v3/user/get-funds-and-margin";
 const HOLDINGS_PATH: &str = "/v2/portfolio/long-term-holdings";
-const PRICE_PATH: &str = "/v3/market-quote/ltp";
+pub(super) const PRICE_PATH: &str = "/v3/market-quote/ltp";
 const TRADES_PATH: &str = "/v2/order/trades/get-trades-for-day";
 
 /// How long one call may take.
@@ -111,18 +112,30 @@ impl UpstoxAccount {
         path: &'static str,
         query: Vec<(&'static str, String)>,
     ) -> Result<Value, ReadError> {
+        self.answered(
+            token,
+            &Request {
+                method: Method::Get,
+                path,
+                query,
+                body: None,
+            },
+        )
+        .await
+    }
+
+    /// The answer to `request`, which must change nothing at Upstox.
+    pub(super) async fn answered(
+        &self,
+        token: &AccessToken,
+        request: &Request,
+    ) -> Result<Value, ReadError> {
         if token.is_empty() {
             return Err(ReadError::SignInNeeded);
         }
-        let request = Request {
-            method: Method::Get,
-            path,
-            query,
-            body: None,
-        };
         let response = self
             .transport
-            .send(token, &request)
+            .send(token, request)
             .await
             .map_err(|_| ReadError::NoAnswer)?;
         read_answer(&response)
@@ -166,7 +179,7 @@ impl UpstoxAccount {
             user_id: text("user_id")?,
             token: AccessToken::new(text("access_token")?),
             read_only: false,
-            expires_at: day_ends(now),
+            expires_at: signin::next(DAY_ENDS, now),
         })
     }
 
@@ -205,17 +218,6 @@ impl UpstoxAccount {
             read_only: expires_at - now > LONGEST_TRADING_TOKEN,
             expires_at,
         })
-    }
-}
-
-/// The next 3:30 in the morning in India after `now`.
-fn day_ends(now: OffsetDateTime) -> OffsetDateTime {
-    let now = IstDateTime::from_offset(now);
-    let today = IstDateTime::new(now.date(), DAY_ENDS).as_offset();
-    if now.as_offset() < today {
-        today
-    } else {
-        today + time::Duration::DAY
     }
 }
 
