@@ -645,7 +645,8 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
                     let mut c = DataTableColumn::default();
                     c.key = FIELDS[i.min(3)].into();
                     c.title = Some(title.clone().into());
-                    let width = [110.0, 80.0, 72.0, 64.0][i.min(3)];
+                    // Wide enough for a share at ₹1,30,000.00.
+                    let width = [96.0, 104.0, 88.0, 72.0][i.min(3)];
                     c.width = Some(px(width));
                     c.min_width = Some(px(width));
                     c.grow = (i == 0).then_some(1.0);
