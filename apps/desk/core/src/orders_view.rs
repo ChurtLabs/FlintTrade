@@ -187,6 +187,7 @@ mod tests {
             exchange: "NFO",
             lot_size: 65,
             option: false,
+            instrument: "NFO:49229".parse().expect("id"),
         };
         let sent = |lots| {
             Ok(Ticket::new(

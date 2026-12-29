@@ -302,7 +302,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     let now = crate::engine::now_ist();
     let mode = practice.read(cx).mode();
     let check = practice.read(cx).check(now, cx);
-    let priced = ticket_for(&market.read(cx).live, order.intent, now).map(|ticket| {
+    let priced = ticket_of(&market.read(cx).live, &order, now).map(|ticket| {
         let Intent::Trade {
             instrument, side, ..
         } = order.intent;

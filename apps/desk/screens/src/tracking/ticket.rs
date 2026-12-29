@@ -202,6 +202,11 @@ pub enum TicketAction {
         /// Buy or sell.
         side: SideChoice,
     },
+    /// Chose the order type at `index` of [`TicketForm::order_types`].
+    OrderType {
+        /// Its place in the list.
+        index: usize,
+    },
     /// Typed in the lots field.
     Lots {
         /// The field's text.
@@ -423,6 +428,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
     // The product and the order types this layout offers.
     let product = line(get(|t| t.product_label.clone()), get(|t| t.product.clone()))
         .test_id("ticket-product");
+    let types_key = key.clone();
     let order_type = view()
         .flex_row()
         .items_center()
@@ -438,9 +444,12 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .flex_row()
                 .gap_1()
                 .test_id("ticket-order-types")
-                .children(types.into_iter().map(|kind| {
+                .children(types.into_iter().enumerate().map(|(index, kind)| {
                     let on = kind == chosen;
-                    view()
+                    let key = types_key.clone();
+                    button()
+                        .accessibility_label(kind.clone())
+                        .on_press(move || act(&key, TicketAction::OrderType { index }))
                         .rounded_full()
                         .px_3()
                         .py_1()

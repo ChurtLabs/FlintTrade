@@ -40,7 +40,7 @@ pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
 /// The exit-all route.
 pub const EXIT_ALL_PATH: &str = "/api/v1/positions/exit-all";
 
-/// How often a waiting market order looks for its first price.
+/// How often a waiting order looks for its first price.
 const PRICE_LOOK: Duration = Duration::from_millis(50);
 
 /// The answer to a route this engine does not start yet.
@@ -387,11 +387,22 @@ fn order_leg<'a>(state: &State, order: &'a OrderBody) -> Leg<'a> {
 }
 
 /// Asks for the prices of a market order's contract when it has none to fill
-/// at; until when to wait for the first, or `None` for no wait.
+/// at, and of a limit's in market hours, which may already be met; until when
+/// to wait for the first, or `None` for no wait. A limit that names no
+/// instrument has no prices to ask for.
 fn first_price(state: &mut Held<'_>, services: &Services, order: &OrderBody) -> Option<Instant> {
-    if order.order_type != OrderType::Market
-        || state.practice.has_market_price(order, services.clock.now())
-    {
+    let now = services.clock.now();
+    let wanted = match order.order_type {
+        OrderType::Market => true,
+        OrderType::Limit => {
+            order.instrument.is_some()
+                && services
+                    .market
+                    .session_open(&order.exchange, &order.symbol, now)
+        }
+        _ => false,
+    };
+    if !wanted || state.practice.has_market_price(order, now) {
         return None;
     }
     // Not while the state is held: the feed may answer with a price at once.

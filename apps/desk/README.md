@@ -680,7 +680,11 @@ live prices. Nothing reaches a broker.
     price (`price_basis: ltp`), which the Practice account fills at; an
     option as a limit at its last live price, since FlintTrade never sends
     a plain market order on an option, which rests in the Practice account
-    until a price reaches it;
+    until a price reaches it, unless the live price has already met it when
+    it arrives; an option at MARKET on the ticket as a limit
+    just past the best price (1%, at least two ticks, past the best ask for a
+    buy and the best bid for a sale, or past the last price when neither is
+    streamed), which fills at once unless the price runs away;
   - prices as exact decimal text, with `X-FlintTrade-Mode: practice`, which
     the engine checks against the signed claim: a session that is not
     Practice is refused before anything is placed. The body never names a
@@ -1308,8 +1312,9 @@ screen runs headless in the tests, and later on the other platforms.
   prices to stream it, as a chart does, and shows the contract the engine
   named and its lot.
 - **Practice defaults:** product MIS (intraday); the future at MARKET at
-  the live price; an option as a LIMIT at the live price, prefilled. These
-  are what the order gate's `ticket_for` builds, and the ticket shows that
+  the live price; an option as a LIMIT at the live price, prefilled, or at
+  MARKET when picked for that order, which goes as a LIMIT just past the best
+  price. These are what the order gate's `ticket_of` builds, and the ticket shows that
   order, so what it shows is what is sent. The price follows the live
   price and cannot be typed in Practice: the gate sends at the live price,
   and a limit of the user's own waits for the Rust order path.
