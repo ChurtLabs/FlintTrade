@@ -25,6 +25,7 @@
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
+pub mod delivery;
 pub mod engine;
 pub mod history;
 pub mod holidays;
@@ -51,6 +52,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::brokers::BrokerRoutes;
+use crate::delivery::DeliveryRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
@@ -73,6 +75,7 @@ pub struct Host {
     brokers: Option<Arc<BrokerRoutes>>,
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
+    delivery: Option<DeliveryRoutes>,
 }
 
 impl Host {
@@ -88,6 +91,7 @@ impl Host {
             brokers: None,
             listed: None,
             history: None,
+            delivery: None,
         }
     }
 
@@ -146,6 +150,13 @@ impl Host {
         self
     }
 
+    /// Serves delivery figures.
+    #[must_use]
+    pub fn with_delivery(mut self, routes: DeliveryRoutes) -> Self {
+        self.delivery = Some(routes);
+        self
+    }
+
     /// Answers one request from a loopback client.
     pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
         self.handle_from(request, SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -200,6 +211,11 @@ impl Host {
             && HistoryRoutes::serves(request.method(), request.uri().path())
         {
             return history.handle(request, peer).await;
+        }
+        if let Some(delivery) = &self.delivery
+            && DeliveryRoutes::serves(request.method(), request.uri().path())
+        {
+            return delivery.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

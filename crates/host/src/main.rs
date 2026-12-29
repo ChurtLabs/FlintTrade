@@ -22,6 +22,7 @@ use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
+use flinttrade_host::delivery::DeliveryRoutes;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
@@ -223,6 +224,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?;
     host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
+    host = host.with_delivery(DeliveryRoutes::new(
+        NSE_ARCHIVES,
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
     let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);
     nse_lists.keep_loaded(recorder.as_ref());
     host = host.with_listed(ListedRoutes::new(

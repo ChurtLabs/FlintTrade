@@ -42,6 +42,8 @@ pub mod calendars;
 pub mod candles;
 pub mod databases;
 #[cfg(feature = "duckdb")]
+pub mod delivery;
+#[cfg(feature = "duckdb")]
 pub mod duck;
 pub mod emergency_journal;
 pub mod files;

@@ -1,0 +1,210 @@
+//! Delivery figures through the running host: a local server stands in for
+//! NSE's archive.
+
+#[path = "support/feed.rs"]
+mod feed;
+mod support;
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use feed::*;
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_host::delivery::DeliveryRoutes;
+use flinttrade_host::prices::hub::Clock;
+use flinttrade_host::{Host, bind_loopback};
+use serde_json::{Value, json};
+use support::send;
+use support::session::{session, signed_in_workspace};
+use time::macros::{date, time};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::watch;
+
+const HEAD: &str = "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, \
+    LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, \
+    DELIV_PER";
+
+fn file(day: &str, delivered: &str) -> String {
+    format!("{HEAD}\nITC, EQ, {day}, 1, 1, 1, 1, 1, 1, 1, 100, 1, 1, {delivered}, 1\n")
+}
+
+/// NSE's archive: its files by the day in their names (404 for the rest),
+/// and the days asked for.
+#[derive(Default)]
+struct Archive {
+    files: Mutex<BTreeMap<String, (u16, String)>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Archive {
+    fn put(&self, day: &str, status: u16, body: String) {
+        let mut files = self.files.lock().expect("files");
+        files.insert(day.to_owned(), (status, body));
+    }
+
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.asked.lock().expect("asked"))
+    }
+}
+
+async fn serve(archive: Arc<Archive>) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut ask = [0; 4096];
+            let count = stream.read(&mut ask).await.unwrap_or(0);
+            let ask = String::from_utf8_lossy(&ask[..count]).into_owned();
+            let day = ask
+                .split(' ')
+                .nth(1)
+                .and_then(|path| {
+                    path.strip_prefix("/products/content/sec_bhavdata_full_")?
+                        .strip_suffix(".csv")
+                })
+                .expect("the file's address")
+                .to_owned();
+            let found = archive.files.lock().expect("files").get(&day).cloned();
+            archive.asked.lock().expect("asked").push(day);
+            let (status, body) = found.unwrap_or((404, String::new()));
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    addr
+}
+
+struct Running {
+    addr: SocketAddr,
+    archive: Arc<Archive>,
+    rig: Rig,
+    _dir: tempfile::TempDir,
+    _shutdown: watch::Sender<bool>,
+}
+
+impl Running {
+    async fn get(&self, query: &str) -> (u16, Value) {
+        let bearer = format!("Bearer {}", session("practice", false, "desk"));
+        send(
+            self.addr,
+            "GET",
+            &format!("/api/v1/prices/delivery?{query}"),
+            &[("Authorization", &bearer)],
+            &json!({}),
+        )
+        .await
+    }
+}
+
+/// The host at 9:20 on Tuesday 29 December 2026.
+async fn host() -> Running {
+    let dir = signed_in_workspace();
+    let rig = rig();
+    rig.clock
+        .set(IstDateTime::new(date!(2026 - 12 - 29), time!(9:20)));
+    let archive = Arc::new(Archive::default());
+    let base = format!("http://{}", serve(Arc::clone(&archive)).await);
+    let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
+    let routes = DeliveryRoutes::new(&base, clock, dir.path()).expect("routes");
+    let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (shutdown, receiver) = watch::channel(false);
+    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_delivery(routes);
+    tokio::spawn(host.serve(listener, receiver));
+    Running {
+        addr,
+        archive,
+        rig,
+        _dir: dir,
+        _shutdown: shutdown,
+    }
+}
+
+const WEEK: &str = "symbol=itc&from=2026-12-24&to=2026-12-29";
+
+fn figure(day: &str, delivered: Option<u64>) -> Value {
+    json!({"day": day, "series": "EQ", "traded": 100, "delivered": delivered})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_downloaded_once_and_a_day_without_one_is_missing() {
+    let host = host().await;
+    host.archive.put("24122026", 200, file("24-Dec-2026", "62"));
+    // Christmas: the session before's file under the holiday's name.
+    host.archive.put("25122026", 200, file("24-Dec-2026", "62"));
+    let (status, answer) = host.get(WEEK).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        answer["data"],
+        json!({
+            "symbol": "ITC", "days": [figure("2026-12-24", Some(62))],
+            "missing": ["2026-12-28", "2026-12-29"],
+        })
+    );
+    let asked = host.archive.asked();
+    let all = ["24122026", "25122026", "26122026", "27122026", "28122026"];
+    assert_eq!(asked, all, "not today's in the morning");
+
+    // Monday's file is late, and has no figure for ITC.
+    host.archive.put("28122026", 200, file("28-Dec-2026", "-"));
+    let (_, answer) = host.get(WEEK).await;
+    assert_eq!(
+        answer["data"]["days"],
+        json!([figure("2026-12-24", Some(62)), figure("2026-12-28", None)])
+    );
+    assert_eq!(answer["data"]["missing"], json!(["2026-12-29"]));
+    assert_eq!(host.archive.asked(), ["28122026"]);
+
+    host.rig
+        .clock
+        .set(IstDateTime::new(date!(2026 - 12 - 29), time!(20:00)));
+    host.archive.put("29122026", 200, file("29-Dec-2026", "7"));
+    let (_, answer) = host.get(WEEK).await;
+    assert_eq!(answer["data"]["days"][2], figure("2026-12-29", Some(7)));
+    assert_eq!(answer["data"]["missing"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_fails_leaves_its_day_missing() {
+    let host = host().await;
+    for (status, body) in [(500, String::new()), (200, "<html>".to_owned())] {
+        host.archive.put("24122026", status, body);
+        let (status, answer) = host.get(WEEK).await;
+        assert_eq!((status, &answer["data"]["days"]), (200, &json!([])));
+        assert_eq!(answer["data"]["missing"][0], "2026-12-24");
+        // The rest waits: the next would likely fail too.
+        assert_eq!(host.archive.asked(), ["24122026"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ask_that_does_not_read_is_refused() {
+    let host = host().await;
+    for bad in [
+        "",
+        "symbol=&from=2026-12-24&to=2026-12-24",
+        "symbol=ITC&from=2026-12-24",
+        "symbol=ITC&from=2026-12-24&to=2026-12-23",
+        "symbol=ITC&from=2026-12-24&to=2026-12-30",
+        "symbol=ITC&from=2026-11-28&to=2026-12-29",
+    ] {
+        let (status, answer) = host.get(bad).await;
+        assert_eq!(
+            (status, &answer["error"]),
+            (400, &json!("delivery_invalid")),
+            "{bad}"
+        );
+    }
+    let path = format!("/api/v1/prices/delivery?{WEEK}");
+    let (status, _) = send(host.addr, "GET", &path, &[], &json!({})).await;
+    assert_eq!(status, 401);
+    assert_eq!(host.archive.asked(), Vec::<String>::new());
+}

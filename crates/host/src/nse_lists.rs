@@ -39,10 +39,50 @@ const LIST_LIMIT: usize = 16 << 20;
 /// A list, and the day it was made.
 type Held<T> = RwLock<Option<(Date, Arc<T>)>>;
 
-/// Both lists, as last read.
-pub struct NseLists {
+/// NSE's daily files.
+#[derive(Debug)]
+pub(crate) struct NseArchive {
     base: String,
     http: reqwest::Client,
+}
+
+impl NseArchive {
+    /// The files served under `base`.
+    pub(crate) fn new(base: &str) -> anyhow::Result<Self> {
+        Ok(Self {
+            base: base.trim_end_matches('/').to_owned(),
+            http: reqwest::Client::builder()
+                .user_agent(CALLER)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(CALL_LIMIT)
+                .build()?,
+        })
+    }
+
+    /// The file at `path`; `None` when NSE has none there.
+    pub(crate) async fn download(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        const UNREACHED: &str = "the server could not be reached";
+        let ask = self.http.get(format!("{}/{path}", self.base)).send();
+        let mut response = ask.await.map_err(|_| UNREACHED)?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::NOT_FOUND => return Ok(None),
+            status => return Err(format!("the server answered {status}")),
+        }
+        let mut file = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHED)? {
+            if file.len() + chunk.len() > LIST_LIMIT {
+                return Err("it is too large".to_owned());
+            }
+            file.extend_from_slice(&chunk);
+        }
+        Ok(Some(file))
+    }
+}
+
+/// Both lists, as last read.
+pub struct NseLists {
+    archive: NseArchive,
     clock: Arc<dyn Clock>,
     bands: Held<PriceBands>,
     surveillance: Held<Surveillance>,
@@ -118,12 +158,7 @@ impl NseLists {
     /// When the secure connection cannot be set up on this computer.
     pub fn new(base: &str, clock: Arc<dyn Clock>) -> anyhow::Result<Self> {
         Ok(Self {
-            base: base.trim_end_matches('/').to_owned(),
-            http: reqwest::Client::builder()
-                .user_agent(CALLER)
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(CALL_LIMIT)
-                .build()?,
+            archive: NseArchive::new(base)?,
             clock,
             bands: RwLock::default(),
             surveillance: RwLock::default(),
@@ -261,7 +296,12 @@ impl NseLists {
             }
             let path = (kind.path)(made);
             let failed = |why: &dyn Display| format!("{path} could not be read, {why}");
-            let Some(file) = self.download(&path).await.map_err(|why| failed(&why))? else {
+            let Some(file) = self
+                .archive
+                .download(&path)
+                .await
+                .map_err(|why| failed(&why))?
+            else {
                 continue;
             };
             let read = tokio::task::spawn_blocking(move || kind.parse(&file).map(|l| (file, l)));
@@ -272,26 +312,6 @@ impl NseLists {
             return Ok(Some((made, file, list)));
         }
         Err("daily lists on shares are missing for the last week".to_owned())
-    }
-
-    /// The file at `path`; `None` when NSE has none there.
-    async fn download(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-        const UNREACHED: &str = "the server could not be reached";
-        let ask = self.http.get(format!("{}/{path}", self.base)).send();
-        let mut response = ask.await.map_err(|_| UNREACHED)?;
-        match response.status() {
-            StatusCode::OK => {}
-            StatusCode::NOT_FOUND => return Ok(None),
-            status => return Err(format!("the server answered {status}")),
-        }
-        let mut file = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHED)? {
-            if file.len() + chunk.len() > LIST_LIMIT {
-                return Err("it is too large".to_owned());
-            }
-            file.extend_from_slice(&chunk);
-        }
-        Ok(Some(file))
     }
 }
 
