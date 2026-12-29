@@ -30,7 +30,7 @@ use flinttrade_view::{
     theme::{DayResult, Palette, Rgba, TextSize, ThemeId, palette},
     words::{
         self, automation, desk, evaluation, journal, practice as practice_words, settings as w,
-        studio,
+        strategies, studio,
     },
 };
 use gpui_kit::component::{
@@ -57,8 +57,8 @@ use crate::{
     settings_panel::{self, Section},
     settings_window::avatar,
     shortcuts::{
-        LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio, QuitDesk,
-        StopNewOrders, ToggleNotices,
+        LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStrategies,
+        OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
     },
     widgets::WidgetKind,
     workspace::Workspace,
@@ -656,6 +656,11 @@ impl TopBarView {
                     Box::new(OpenEvaluation),
                     Desk::open_evaluation,
                 ))
+                .item(row(
+                    strategies::TITLE,
+                    Box::new(OpenStrategies),
+                    Desk::open_strategies,
+                ))
                 .item(row(studio::TITLE, Box::new(OpenStudio), Desk::open_studio))
                 .separator()
                 .item(ticker)
@@ -1034,6 +1039,21 @@ fn menu_body(
             .on_click(move |_, window, cx| {
                 popover.update(cx, |p, cx| p.dismiss(window, cx));
                 desk.update(cx, |d, cx| d.open_evaluation(cx));
+            })
+        })
+        .child({
+            let desk = desk.clone();
+            let popover = popover.clone();
+            menu_row(
+                "profile-open-strategies",
+                IconName::File,
+                strategies::TITLE,
+                None,
+                cx,
+            )
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                desk.update(cx, |d, cx| d.open_strategies(cx));
             })
         })
         .child({

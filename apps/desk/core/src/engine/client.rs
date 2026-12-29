@@ -19,11 +19,11 @@ use flinttrade_view::engine::{
     ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification,
     ModelFilePage, OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders,
     PracticePositions, PriceInstruments, PriceShares, RateLimits, ReadingRefused, Refusal,
-    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyList, StrategyLog,
-    TickStatus, Trial, VaultAccount, VaultAccounts, route,
+    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyFiles, StrategyList,
+    StrategyLog, StrategySaved, TickStatus, Trial, VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use time::Date;
 use zeroize::Zeroizing;
 
@@ -570,6 +570,33 @@ pub enum AgentAnswer {
     /// It was asked and no answer the desk can read came back: whether it
     /// did is not known.
     Unknown,
+}
+
+/// What the engine answered about the user's saved strategies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept<T> {
+    /// Done, with what it gave.
+    Done(T),
+    /// Refused, with the engine's reason when it gave one; nothing was
+    /// changed.
+    Refused(Option<String>),
+    /// This engine keeps no strategies: it has no such path.
+    NotKept,
+    /// It was asked to change something and no answer the desk can read came
+    /// back: whether it did is not known.
+    Unknown,
+}
+
+impl<T> Kept<T> {
+    /// The same answer without what it gave.
+    fn done(self) -> Kept<()> {
+        match self {
+            Self::Done(_) => Kept::Done(()),
+            Self::Refused(why) => Kept::Refused(why),
+            Self::NotKept => Kept::NotKept,
+            Self::Unknown => Kept::Unknown,
+        }
+    }
 }
 
 /// The client for one engine address.
@@ -1206,6 +1233,81 @@ impl Client {
         }
     }
 
+    /// The user's saved strategies, the one saved last first.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_files(&self, session: &Session) -> Result<Kept<StrategyFiles>, LinkError> {
+        let answer = self
+            .get(route::STRATEGY_FILES, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if answer.status == 200 {
+            return read::<Answer<StrategyFiles>>(&answer, "saved strategies")
+                .map(|a| Kept::Done(a.data));
+        }
+        kept_refusal(&answer)
+    }
+
+    /// Asks for a change to the saved strategies, once.
+    fn strategy_change<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        method: Method,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Kept<T>, LinkError> {
+        let answer = match self.account_send(session, method, path, body, None) {
+            Ok(answer) => answer,
+            Err(LinkError::NotRunning) => return Err(LinkError::NotRunning),
+            Err(_) => return Ok(Kept::Unknown),
+        };
+        if matches!(answer.status, 200 | 201) {
+            return Ok(read::<Answer<T>>(&answer, "saved strategy")
+                .map_or(Kept::Unknown, |a| Kept::Done(a.data)));
+        }
+        kept_refusal(&answer)
+    }
+
+    /// Saves a new strategy: `body` is [`crate::import_view::Reading::save_as`]'s.
+    /// Saving never starts it.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::NotRunning`] when nothing answered, so nothing was
+    /// saved, and [`LinkError::SessionEnded`] when the engine no longer takes
+    /// the session. A request that went out with no answer the desk can read
+    /// is [`Kept::Unknown`], never an error.
+    pub fn save_strategy(
+        &self,
+        session: &Session,
+        body: &[u8],
+    ) -> Result<Kept<StrategySaved>, LinkError> {
+        self.strategy_change(session, Method::Post, route::STRATEGY_FILES, body)
+    }
+
+    /// Takes strategy `id` off the list. It can be brought back.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save_strategy`].
+    pub fn remove_strategy(&self, session: &Session, id: i64) -> Result<Kept<()>, LinkError> {
+        let path = route::strategy_file(id);
+        self.strategy_change::<IgnoredAny>(session, Method::Delete, &path, b"{}")
+            .map(Kept::done)
+    }
+
+    /// Brings strategy `id` back to the list.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save_strategy`].
+    pub fn restore_strategy(&self, session: &Session, id: i64) -> Result<Kept<()>, LinkError> {
+        let path = route::strategy_restore(id);
+        self.strategy_change::<IgnoredAny>(session, Method::Post, &path, b"{}")
+            .map(Kept::done)
+    }
+
     /// Sends one Practice order to the engine's one place route. The only
     /// order this link sends. Like the agent's start and stop it carries
     /// `X-FlintTrade-Mode: practice`, so the engine refuses it unless the
@@ -1835,6 +1937,20 @@ fn change_of<T: DeserializeOwned>(
         }
         502 | 504 => Err(LinkError::NotRunning),
         status => Err(unexpected(what, status)),
+    }
+}
+
+/// What an answer that did not do what was asked of the saved strategies
+/// means. A missing strategy carries a code; a missing path does not.
+fn kept_refusal<T>(answer: &Response) -> Result<Kept<T>, LinkError> {
+    let refusal = serde_json::from_slice::<Refusal>(&answer.body).ok();
+    let coded = refusal.as_ref().is_some_and(|r| r.code.is_some());
+    match answer.status {
+        401 => Err(LinkError::SessionEnded),
+        404 | 405 if !coded => Ok(Kept::NotKept),
+        502 | 504 => Err(LinkError::NotRunning),
+        400..=499 | 503 => Ok(Kept::Refused(refusal.and_then(|r| r.message))),
+        _ => Ok(Kept::Unknown),
     }
 }
 
