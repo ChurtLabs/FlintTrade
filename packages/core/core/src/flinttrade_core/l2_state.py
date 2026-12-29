@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections.abc import Callable, Collection, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
@@ -14,6 +15,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from flinttrade_core.market_timezone import IST as _IST
+
+logger = logging.getLogger("flinttrade.core.l2_state")
 
 _CASH_EXCHANGES = frozenset({"BSE", "NSE"})
 _DERIVATIVE_EXCHANGES = frozenset({"BCD", "BFO", "CDS", "MCX", "NFO"})
@@ -2248,6 +2251,118 @@ def _validate_trade_session(
             raise PortfolioSafetyStateError("Trade book contains a fill from another trading date")
 
 
+def _opening_risk_capital(funds: Any) -> float:
+    """The money the account began the day with, as the broker reports it."""
+    return _to_float(_field(funds, "opening_risk_capital", "opening_balance", "sod_limit", "sodLimit"))
+
+
+async def _portfolio_quotes(
+    source: _AccountSource,
+    trades: Any,
+    positions: Any,
+    holdings: Any,
+    *,
+    order_quote_symbols: list[str],
+    expected_date: date,
+) -> Any:
+    """Read the quotes the day's P&L needs, with every previous close trusted."""
+    quote_symbols = sorted(set(required_quote_symbols(trades, positions, holdings)) | set(order_quote_symbols))
+    quotes: Any = []
+    if quote_symbols:
+        try:
+            quotes = await _read(source, "quotes", quote_symbols)
+        except PortfolioSafetyStateError:
+            raise
+        except Exception as exc:
+            raise PortfolioSafetyStateError("Portfolio quote snapshot is unavailable") from exc
+
+    previous_close_symbols = _symbols_missing_trusted_quote(
+        quotes,
+        required_previous_close_symbols(trades, positions, holdings),
+    )
+    if previous_close_symbols:
+        try:
+            quotes = await _backfill_previous_closes(
+                source,
+                quotes,
+                previous_close_symbols,
+                expected_date=expected_date,
+            )
+        except PortfolioSafetyStateError:
+            raise
+        except Exception as exc:
+            raise PortfolioSafetyStateError("Previous-session close snapshot is unavailable") from exc
+    return quotes
+
+
+@dataclass(frozen=True)
+class DailyLossState:
+    """What the account-level daily-loss exit needs to know about one account."""
+
+    daily_pnl: float
+    #: The money the day began with; ``None`` when the broker did not report it.
+    opening_capital: float | None
+    #: ``(exchange, symbol)`` of every position still open.
+    open_positions: tuple[tuple[str, str], ...]
+    #: Whether any order is still resting at the broker.
+    resting_orders: bool
+
+
+async def gather_daily_loss_state(
+    config: Mapping[str, Any],
+    adapter_id: str,
+    *,
+    account_id: str,
+    at: datetime | None = None,
+) -> DailyLossState:
+    """Measure one account's day the way L4 does, without L2 and L3's inputs.
+
+    Greeks and order margin have no part in the day's loss, so their absence
+    must not stop the daily-loss exit. The P&L itself still fails closed.
+    """
+    source = _resolve_account_source(config, adapter_id, account_id)
+    try:
+        snapshot = await _read_stable_accounting_snapshot(source)
+    except PortfolioSafetyStateError:
+        raise
+    except Exception as exc:
+        raise PortfolioSafetyStateError("Portfolio accounting snapshot is unavailable") from exc
+    now = at or datetime.now(_IST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=_IST)
+    now = now.astimezone(_IST)
+    _validate_trade_session(
+        snapshot.trades,
+        expected_date=now.date(),
+        allow_time_only=False,
+        observed_at=now,
+        time_scheduler=config.get("TIME_SCHEDULER"),
+    )
+    quotes = await _portfolio_quotes(
+        source,
+        snapshot.trades,
+        snapshot.positions,
+        snapshot.holdings,
+        order_quote_symbols=[],
+        expected_date=now.date(),
+    )
+    try:
+        opening = _opening_risk_capital(await _read(source, "funds"))
+    except Exception as exc:  # noqa: BLE001 - the rupee limit needs no opening money
+        logger.warning("Opening money is unavailable for the daily-loss exit (%s)", type(exc).__name__)
+        opening = 0.0
+    return DailyLossState(
+        daily_pnl=compute_local_daily_pnl(snapshot.trades, snapshot.positions, quotes, snapshot.holdings),
+        opening_capital=opening if math.isfinite(opening) and opening > 0 else None,
+        open_positions=tuple(
+            (_text(_field(row, "exchange")).upper(), _text(_field(row, "symbol", "trading_symbol", "tradingsymbol")))
+            for row in normalise_l2_positions(snapshot.positions)
+            if _to_float(_field(row, "quantity")) != 0
+        ),
+        resting_orders=bool(_active_unfilled_orders(snapshot.orders)),
+    )
+
+
 async def gather_safety_state(
     config: Mapping[str, Any],
     adapter_id: str,
@@ -2296,43 +2411,19 @@ async def gather_safety_state(
     )
 
     order_quote_symbols = _required_order_quote_symbols([*projected_reservations, *orders])
-    quote_symbols = sorted(set(required_quote_symbols(trades, positions, holdings)) | set(order_quote_symbols))
-    previous_close_symbols = required_previous_close_symbols(trades, positions, holdings)
-    quotes: Any = []
-    if quote_symbols:
-        try:
-            quotes = await _read(source, "quotes", quote_symbols)
-        except PortfolioSafetyStateError:
-            raise
-        except Exception as exc:
-            raise PortfolioSafetyStateError("Portfolio quote snapshot is unavailable") from exc
-
-    previous_close_symbols = _symbols_missing_trusted_quote(quotes, previous_close_symbols)
-    if previous_close_symbols:
-        try:
-            quotes = await _backfill_previous_closes(
-                source,
-                quotes,
-                previous_close_symbols,
-                expected_date=expected_date,
-            )
-        except PortfolioSafetyStateError:
-            raise
-        except Exception as exc:
-            raise PortfolioSafetyStateError("Previous-session close snapshot is unavailable") from exc
+    quotes = await _portfolio_quotes(
+        source,
+        trades,
+        positions,
+        holdings,
+        order_quote_symbols=order_quote_symbols,
+        expected_date=expected_date,
+    )
 
     l2_positions, used_margin, total_balance = normalise_l2_state(positions, funds)
     if not math.isfinite(total_balance) or total_balance <= 0:
         raise PortfolioSafetyStateError("Positive account capital is unavailable")
-    opening_risk_capital = _to_float(
-        _field(
-            funds,
-            "opening_risk_capital",
-            "opening_balance",
-            "sod_limit",
-            "sodLimit",
-        )
-    )
+    opening_risk_capital = _opening_risk_capital(funds)
     daily_pnl = compute_local_daily_pnl(trades, positions, quotes, holdings)
     # Accepted orders and sibling batch legs are independently executable.  Do
     # not net a protective leg against risk that can fill first or survive a

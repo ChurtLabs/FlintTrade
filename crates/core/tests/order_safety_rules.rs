@@ -267,6 +267,38 @@ fn l4_refuses_when_the_days_pnl_cannot_be_read() {
     );
 }
 
+#[test]
+fn l4_blocks_entries_on_a_losing_day_but_never_an_exit() {
+    let latched = |killed| {
+        StoredState::Present(State {
+            opening_risk_capital: d("100000"),
+            paused: true,
+            killed,
+        })
+    };
+    for (daily_pnl, daily_state) in [
+        (Some(d("-3000")), StoredState::Missing),
+        (Some(d("-15000")), StoredState::Missing),
+        (Some(Decimal::ZERO), latched(false)),
+        (Some(Decimal::ZERO), latched(true)),
+        (None, StoredState::Missing),
+    ] {
+        let account = Account {
+            daily_pnl,
+            daily_state,
+            positions: vec![position("RELIANCE", "100")],
+            ..Account::default()
+        };
+        let mut exit = buy("100", "2500");
+        exit.action = "SELL";
+        assert_eq!(first_refusal(&account, &exit), None, "{daily_pnl:?}");
+        assert!(first_refusal(&account, &buy("10", "2500")).is_some());
+        // Selling more than is held would open a short.
+        exit.quantity = "101";
+        assert!(first_refusal(&account, &exit).is_some());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // L1 order validation
 // ---------------------------------------------------------------------------

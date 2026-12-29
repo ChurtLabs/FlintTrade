@@ -1375,15 +1375,15 @@ def _build_tick_recorder(
         ltp_sink=ltp_sink,
     )
     recorder.add_symbols(watchlist, mode=mode)
-    exit_instruments = getattr(sandbox_engine, "exit_instruments", None)
-    if callable(exit_instruments):
-        # Practice exits keep watching their prices across a restart.
+    watched_instruments = getattr(sandbox_engine, "watched_instruments", None)
+    if callable(watched_instruments):
+        # Practice exits and resting orders keep watching their prices across a restart.
         try:
-            watched = exit_instruments()
+            watched = watched_instruments()
             if watched:
                 recorder.add_symbols(watched, mode="ltp")
         except Exception:
-            logger.exception("Practice exit instruments could not be subscribed")
+            logger.exception("Practice instruments could not be subscribed")
     update_config(
         instruments=[f"{instrument['exchange'].upper()}:{instrument['symbol'].upper()}" for instrument in watchlist]
     )
@@ -4437,6 +4437,7 @@ def create_flask_app(
     # Shared execution-journal store (DuckDB), retained for existing records and
     # /trades/journal reads. Native fill ingestion is not connected yet: gated
     # submission acknowledgements belong in the audit, not this fill store.
+    # Practice fills are read from the Practice account, never copied here.
     # The shared lock protects the connection because DuckDB connections are not
     # safe for concurrent use. Storage failure never blocks boot.
     try:
@@ -4864,6 +4865,9 @@ def create_flask_app(
     from .practice_exit_feed import install_practice_exit_feed  # noqa: PLC0415
 
     install_practice_exit_feed(app, _workspace_dir())
+    from .live_loss_watch import install_live_loss_watch  # noqa: PLC0415
+
+    install_live_loss_watch(app, _workspace_dir())
     install_execution_sessions(app, _workspace_dir())
     from .laya_qualification import install_laya_qualification  # noqa: PLC0415
 
@@ -6480,7 +6484,7 @@ class FlintTradeApp:
 
     async def _close_shared_service_dependencies(
         self, flask_app: Flask | None, deadline: _LifecycleDeadline, *, prefix: str,
-        keys: tuple[str, ...] = ("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME", "LEARNING_CONSENT_LEDGER", "KNOWLEDGE_RUNTIME", "SERVICE_TASK_DISPATCHER", *FACTORY_STORES),
+        keys: tuple[str, ...] = ("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "LIVE_LOSS_WATCH", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME", "LEARNING_CONSENT_LEDGER", "KNOWLEDGE_RUNTIME", "SERVICE_TASK_DISPATCHER", *FACTORY_STORES),
     ) -> bool:
         """Release learning/context owners before their shared usage authority.
 
@@ -6675,7 +6679,7 @@ class FlintTradeApp:
             ):
                 return False
             if not await self._close_shared_service_dependencies(
-                flask_app, deadline, prefix="startup-", keys=("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME"),
+                flask_app, deadline, prefix="startup-", keys=("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "LIVE_LOSS_WATCH", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME"),
             ):
                 return False
             if not await stop_sync(
@@ -7002,6 +7006,12 @@ class FlintTradeApp:
         # ANALYZE the same connection under its lock.
         self.cron.trade_storage = flask_app.config.get("TRADE_STORAGE")
         self.cron.trade_storage_lock = flask_app.config.get("TRADE_STORAGE_LOCK")
+
+        def practice_fills(day: str) -> list[dict[str, Any]]:
+            practice = flask_app.config.get("DATA_SANDBOX_ENGINE")
+            return practice.journal_fills(day, day) if practice is not None else []
+
+        self.cron.practice_fills = practice_fills
         # Post-market daily reports persist to their own DuckDB file — never
         # the trade store's (one read-write connection per DuckDB file).
         self.cron.post_market_report_db = str(_workspace_dir() / "post_market_reports.duckdb")
@@ -7132,6 +7142,12 @@ class FlintTradeApp:
 
         if await self._wait_for_shutdown_if_started():
             return
+
+        # The daily-loss exit's watch over Live accounts. The emergency dispatcher
+        # is bound above, so a breach can act from the first round.
+        from .live_loss_watch import start_live_loss_watch  # noqa: PLC0415
+
+        start_live_loss_watch(flask_app)
 
         # Broker reconciliation runner (contract §14.2): reconciles every ACTIVE
         # native (adapter, session) pair on start and then every
@@ -7704,7 +7720,7 @@ class FlintTradeApp:
             shared_borrowers_stopped = False
             if uploaded_stopped and registered_stopped and ditto_stopped:
                 shared_borrowers_stopped = await self._close_shared_service_dependencies(
-                    flask_app, deadline, prefix="", keys=("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME"),
+                    flask_app, deadline, prefix="", keys=("EXECUTION_SESSIONS", "PRACTICE_EXIT_FEED", "LIVE_LOSS_WATCH", "PROTECTION_SERVICES", "MODEL_RUN_SERVICES", "DATA_RUNTIME"),
                 )
                 if not shared_borrowers_stopped:
                     errors.append(("data/model dependencies", "RuntimeError"))
