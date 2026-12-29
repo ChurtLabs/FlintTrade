@@ -523,20 +523,17 @@ fn a_close_of_units_in_all_takes_the_oldest_entries_first() {
     };
     let closed = |units: u32| {
         let file = intraday("exits(open_entries=2)", &rules(units));
-        let ran = run(&file, &flat(&["100", "100", "100"]));
-        assert!(ran.replay.fills.len() >= 3);
-        let filled = fills(&ran);
-        let closes = filled
-            .iter()
-            .filter(|fill| fill.reason == FillReason::Close);
-        closes
-            .map(|fill| (fill.entry, fill.units))
-            .collect::<Vec<_>>()
+        let mut events = events(&run(&file, &flat(&["100"; 4])));
+        events.retain(|event| event.starts_with("09:25"));
+        events
     };
-    let (a, b) = (1, 2);
-    assert_eq!(closed(20), [(a, d("20"))]);
-    assert_eq!(closed(35), [(a, d("30")), (b, d("5"))]);
-    assert_eq!(closed(99), [(a, d("30")), (b, d("10"))]);
+    let (some, all) = (
+        "09:25 close sell 20 at 100 (1)",
+        "09:25 close sell 30 at 100 (1)",
+    );
+    assert_eq!(closed(20), [some]);
+    assert_eq!(closed(35), [all, "09:25 close sell 5 at 100 (2)"]);
+    assert_eq!(closed(99), [all, "09:25 close sell 10 at 100 (2)"]);
 }
 
 #[test]
