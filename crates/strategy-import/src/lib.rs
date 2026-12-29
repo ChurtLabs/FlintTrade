@@ -1,8 +1,9 @@
 //! Turns strategies from other platforms into FlintTrade's strategy file.
 //!
-//! [`pine`] reads TradingView's Pine Script. An import is a [`StrategyFile`]
-//! and a [`Report`] that marks every line of the original as converted,
-//! changed, not converted or left out. A line that affects orders and could
+//! [`pine`] reads TradingView's Pine Script and [`flow`] OpenAlgo's Flow
+//! workflows. An import is a [`StrategyFile`] and a [`Report`] that marks
+//! every line of the original as converted, changed, not converted or left
+//! out. A line that affects orders and could
 //! not be converted stays in the file as
 //! [`Action::NotConverted`](flinttrade_strategy::file::Action::NotConverted),
 //! and a file with one never runs. Nothing is guessed: a difference that can

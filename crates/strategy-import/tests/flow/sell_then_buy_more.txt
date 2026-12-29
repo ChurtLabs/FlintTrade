@@ -1,0 +1,36 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 priceCondition u: Converted
+3 priceCondition d: Converted
+4 placeOrder b: Converted
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+5 placeOrder x: Changed
+  another order of the same run may come before it: OpenAlgo sees the position after that order, and here the rules see the position as the candle closed
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Sell then buy more", candle="5m", holding="intraday")
+
+last_close = larger("1d", close, previous=True)
+
+# The day's high so far.
+day_high = remember(None)
+
+exits(square_off="15:15", open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    day_high = high if new_day else max(day_high, high)
+    if (close - last_close) / last_close * 100 > 1:
+        if position <= -10:
+            close_position(total_units=10)
+        else:
+            buy(units=10 + min(position, 0))
+    if day_high < 700:
+        if position >= 4:
+            close_position(total_units=4)
+        else:
+            sell(units=4 - max(position, 0))

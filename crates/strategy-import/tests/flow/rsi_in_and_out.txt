@@ -1,0 +1,29 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 indicator r: Converted
+3 varCondition low: Converted
+4 varCondition high: Converted
+5 positionCheck none: Converted
+6 positionCheck some: Changed
+  another order of the same run may come before it: OpenAlgo sees the position after that order, and here the rules see the position as the candle closed
+7 andGate g1: Converted
+8 andGate g2: Converted
+9 placeOrder b: Converted
+10 placeOrder x: Converted
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("RSI in and out", candle="15m", holding="overnight")
+
+rsi_period = setting(14)
+
+rsi_value = rsi(close, rsi_period)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if rsi_value < 30 and position == 0:
+        # Buy the dip
+        buy(units=10)
+    if rsi_value > 70 and position != 0:
+        close_position()

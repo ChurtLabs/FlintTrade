@@ -1,0 +1,107 @@
+{
+  "name": "T9 strategy pnl exit",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "start",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "scheduleType": "interval",
+        "intervalValue": 1,
+        "intervalUnit": "minutes",
+        "marketHoursOnly": true
+      }
+    },
+    {
+      "id": "pnl",
+      "type": "strategyPnl",
+      "position": {
+        "x": 0,
+        "y": 100
+      },
+      "data": {
+        "outputVariable": "pnl"
+      }
+    },
+    {
+      "id": "hasqty",
+      "type": "varCondition",
+      "position": {
+        "x": 0,
+        "y": 200
+      },
+      "data": {
+        "leftValue": "{{pnl.open_quantity}}",
+        "operator": "!=",
+        "rightValue": "0"
+      }
+    },
+    {
+      "id": "target",
+      "type": "varCondition",
+      "position": {
+        "x": 0,
+        "y": 300
+      },
+      "data": {
+        "leftValue": "{{pnl.total}}",
+        "operator": ">=",
+        "rightValue": "5000"
+      }
+    },
+    {
+      "id": "flat",
+      "type": "closePositions",
+      "position": {
+        "x": 0,
+        "y": 400
+      },
+      "data": {}
+    },
+    {
+      "id": "say",
+      "type": "log",
+      "position": {
+        "x": 220,
+        "y": 400
+      },
+      "data": {
+        "message": "Target hit: total={{pnl.total}} realized={{pnl.realized}} unrealized={{pnl.unrealized}}",
+        "level": "info"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "target": "pnl"
+    },
+    {
+      "id": "e2",
+      "source": "pnl",
+      "target": "hasqty"
+    },
+    {
+      "id": "e3",
+      "source": "hasqty",
+      "target": "target",
+      "sourceHandle": "true"
+    },
+    {
+      "id": "e4",
+      "source": "target",
+      "target": "flat",
+      "sourceHandle": "true"
+    },
+    {
+      "id": "e5",
+      "source": "target",
+      "target": "say",
+      "sourceHandle": "true"
+    }
+  ]
+}

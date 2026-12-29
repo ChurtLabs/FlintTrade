@@ -1,0 +1,26 @@
+1 start s: Converted
+2 priorPeriodOhlc p: Converted
+3 positionCheck n: Converted
+4 placeOrder b: Changed
+  OpenAlgo places another order on every run, and the ones before it stay; here a new one takes the place of the one still waiting
+5 placeOrder x: Changed
+  here it belongs to the position: when a stop or target closes it, the other one is cancelled, while OpenAlgo's order would stay and could open a new position
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("Resting limit", candle="15m", holding="overnight")
+
+last_day_high = larger("1d", high, previous=True)
+last_day_low = larger("1d", low, previous=True)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if (hour * 60 + minute + 15) % 60 == 0 and close_time <= "15:15":
+        if position == 0:
+            buy(units=5, limit=last_day_low)
+        else:
+            protect(target_price=last_day_high, name="target")
+    # Orders still waiting end with the day.
+    if close_time >= "15:30":
+        cancel()

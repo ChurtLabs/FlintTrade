@@ -1,0 +1,23 @@
+1 start n1: NotConverted
+  it runs once, on one date; say here when to act
+2 fundCheck f: Changed
+  this check is left out and taken as passed: a strategy here does not see the account's free money
+3 positionCheck p: Converted
+4 andGate g: Converted
+5 optionsOrder o: NotConverted
+  it picks an option by its strike and expiry on every run; a strategy here trades one instrument that you pick
+6 log l: LeftOut
+  it places no orders
+7 log s: LeftOut
+  it places no orders
+* It trades NIFTY on NSE_INDEX: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("T7 risk-guarded ATM option entry", candle="15m", holding="overnight")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    not_converted("start n1, executeAt: 2099-01-01, marketHoursOnly: false, scheduleType: once", reason="it runs once, on one date; say here when to act")
+    if position == 0:
+        not_converted("optionsOrder o, action: BUY, expiryType: current_week, offset: ATM, optionType: CE, outputVariable: ce, priceType: MARKET, product: NRML, quantity: 1, underlying: NIFTY", reason="it picks an option by its strike and expiry on every run; a strategy here trades one instrument that you pick")

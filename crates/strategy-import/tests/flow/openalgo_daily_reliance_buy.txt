@@ -1,0 +1,20 @@
+1 start node_1: Converted
+  OpenAlgo reads its days only for a weekly schedule, so it runs on every trading day
+2 positionCheck node_2: Converted
+3 placeOrder node_3: Converted
+4 log node_4: LeftOut
+  it places no orders
+* It trades RELIANCE on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Daily RELIANCE Buy", candle="5m", holding="intraday")
+
+exits(square_off="15:15")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if close_time == "09:20":
+        if position == 0:
+            buy(units=10)

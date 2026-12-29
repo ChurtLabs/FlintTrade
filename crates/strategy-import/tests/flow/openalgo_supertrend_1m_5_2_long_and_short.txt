@@ -1,0 +1,39 @@
+1 start node_1: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 indicator node_2: Converted
+3 log node_3: LeftOut
+  it places no orders
+4 varCondition node_4: Converted
+5 varCondition node_5: Converted
+6 smartOrder node_6: Converted
+7 smartOrder node_7: Converted
+* It trades RELIANCE on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Supertrend 1m (5, 2) long and short", candle="1m", holding="intraday")
+
+st_period = setting(5)
+st_multiplier = setting(2.0)
+
+st_line = supertrend(st_period, st_multiplier)
+st_direction = None if is_missing(st_line) else -1 if supertrend_up(st_period, st_multiplier) else 1
+
+exits(square_off="15:15")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # Every minute
+    if close_time <= "15:15":
+        # Direction changed?
+        if st_direction != st_direction[1]:
+            # Flipped to uptrend?
+            if st_direction < 0:
+                # Reverse to long 1
+                if position != 1:
+                    buy(units=1)
+            elif st_direction >= 0:
+                # Reverse to short 1
+                if position != -1:
+                    sell(units=1)

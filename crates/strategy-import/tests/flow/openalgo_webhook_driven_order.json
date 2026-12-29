@@ -1,0 +1,93 @@
+{
+  "name": "T11 webhook-driven order",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "webhookTrigger",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "label": "TradingView alert"
+      }
+    },
+    {
+      "id": "seen",
+      "type": "log",
+      "position": {
+        "x": 0,
+        "y": 100
+      },
+      "data": {
+        "message": "Alert: {{webhook.action}} {{webhook.quantity}} {{webhook.symbol}} on {{webhook.exchange}}",
+        "level": "info"
+      }
+    },
+    {
+      "id": "qty",
+      "type": "varCondition",
+      "position": {
+        "x": 0,
+        "y": 200
+      },
+      "data": {
+        "leftValue": "{{webhook.quantity}}",
+        "operator": ">",
+        "rightValue": "0"
+      }
+    },
+    {
+      "id": "o",
+      "type": "placeOrder",
+      "position": {
+        "x": 0,
+        "y": 300
+      },
+      "data": {
+        "symbol": "{{webhook.symbol}}",
+        "exchange": "{{webhook.exchange}}",
+        "action": "{{webhook.action}}",
+        "quantity": "{{webhook.quantity}}",
+        "product": "MIS",
+        "priceType": "MARKET",
+        "outputVariable": "ord"
+      }
+    },
+    {
+      "id": "done",
+      "type": "log",
+      "position": {
+        "x": 0,
+        "y": 400
+      },
+      "data": {
+        "message": "Placed {{ord.orderid}}",
+        "level": "info"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "target": "seen"
+    },
+    {
+      "id": "e2",
+      "source": "seen",
+      "target": "qty"
+    },
+    {
+      "id": "e3",
+      "source": "qty",
+      "sourceHandle": "true",
+      "target": "o"
+    },
+    {
+      "id": "e4",
+      "source": "o",
+      "target": "done"
+    }
+  ]
+}

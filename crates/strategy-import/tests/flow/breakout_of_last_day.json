@@ -1,0 +1,188 @@
+{
+ "name": "Breakout of last day",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 5,
+    "intervalUnit": "minutes",
+    "marketHoursOnly": true,
+    "marketHoursStart": "09:20",
+    "marketHoursEnd": "15:00"
+   }
+  },
+  {
+   "id": "p",
+   "type": "priorPeriodOhlc",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "period": "previous_day",
+    "outputVariable": "pd"
+   }
+  },
+  {
+   "id": "q",
+   "type": "getQuote",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "outputVariable": "q"
+   }
+  },
+  {
+   "id": "a",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{q.data.ltp}}",
+    "operator": ">",
+    "rightValue": "{{pd.pdh}}"
+   }
+  },
+  {
+   "id": "b",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{q.data.low}}",
+    "operator": "<=",
+    "rightValue": "{{pd.high}}"
+   }
+  },
+  {
+   "id": "n",
+   "type": "positionCheck",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "MIS",
+    "condition": "not_exists"
+   }
+  },
+  {
+   "id": "g",
+   "type": "andGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "inputCount": 3
+   }
+  },
+  {
+   "id": "o",
+   "type": "smartOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 10,
+    "product": "MIS",
+    "positionSize": 10
+   }
+  },
+  {
+   "id": "sl",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 10,
+    "product": "MIS",
+    "priceType": "SL",
+    "price": "{{pd.pdl}}",
+    "triggerPrice": "{{pd.pdc}}"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "p"
+  },
+  {
+   "id": "e1",
+   "source": "p",
+   "target": "q"
+  },
+  {
+   "id": "e2",
+   "source": "q",
+   "target": "a"
+  },
+  {
+   "id": "e3",
+   "source": "q",
+   "target": "b"
+  },
+  {
+   "id": "e4",
+   "source": "q",
+   "target": "n"
+  },
+  {
+   "id": "e5",
+   "source": "a",
+   "target": "g"
+  },
+  {
+   "id": "e6",
+   "source": "b",
+   "target": "g"
+  },
+  {
+   "id": "e7",
+   "source": "n",
+   "target": "g"
+  },
+  {
+   "id": "e8",
+   "source": "g",
+   "target": "o",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e9",
+   "source": "o",
+   "target": "sl"
+  }
+ ]
+}

@@ -1,0 +1,100 @@
+{
+ "name": "Smart with quote",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 5,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "u",
+   "type": "priceCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "field": "open",
+    "operator": ">",
+    "value": 600
+   }
+  },
+  {
+   "id": "n",
+   "type": "notGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {}
+  },
+  {
+   "id": "b",
+   "type": "smartOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 10,
+    "product": "MIS",
+    "positionSize": 20
+   }
+  },
+  {
+   "id": "x",
+   "type": "smartOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 0,
+    "product": "MIS",
+    "positionSize": 0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "u"
+  },
+  {
+   "id": "e1",
+   "source": "u",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e2",
+   "source": "u",
+   "target": "n"
+  },
+  {
+   "id": "e3",
+   "source": "n",
+   "target": "x",
+   "sourceHandle": "yes"
+  }
+ ]
+}

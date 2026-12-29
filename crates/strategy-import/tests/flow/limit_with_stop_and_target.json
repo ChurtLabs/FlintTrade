@@ -1,0 +1,161 @@
+{
+ "name": "Limit with stop and target",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "weekly",
+    "time": "10:00",
+    "days": [
+     0,
+     3
+    ]
+   }
+  },
+  {
+   "id": "q",
+   "type": "getQuote",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "outputVariable": "q"
+   }
+  },
+  {
+   "id": "m",
+   "type": "mathExpression",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "expression": "{{q.data.ltp}} * 0.99",
+    "outputVariable": "stop"
+   }
+  },
+  {
+   "id": "t",
+   "type": "mathExpression",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "expression": "{{q.data.ltp}} * 1.02",
+    "outputVariable": "target"
+   }
+  },
+  {
+   "id": "n",
+   "type": "positionCheck",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "MIS",
+    "condition": "not_exists"
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 5,
+    "product": "MIS"
+   }
+  },
+  {
+   "id": "sl",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 5,
+    "product": "MIS",
+    "priceType": "SL-M",
+    "triggerPrice": "{{stop}}"
+   }
+  },
+  {
+   "id": "tp",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 5,
+    "product": "MIS",
+    "priceType": "LIMIT",
+    "price": "{{target}}"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "q"
+  },
+  {
+   "id": "e1",
+   "source": "q",
+   "target": "m"
+  },
+  {
+   "id": "e2",
+   "source": "m",
+   "target": "t"
+  },
+  {
+   "id": "e3",
+   "source": "t",
+   "target": "n"
+  },
+  {
+   "id": "e4",
+   "source": "n",
+   "target": "b",
+   "sourceHandle": "yes"
+  },
+  {
+   "id": "e5",
+   "source": "b",
+   "target": "sl"
+  },
+  {
+   "id": "e6",
+   "source": "sl",
+   "target": "tp"
+  }
+ ]
+}
