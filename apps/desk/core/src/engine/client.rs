@@ -214,6 +214,40 @@ fn refusal_of<T>(answer: &Response, what: &str) -> Result<AccountChange<T>, Link
     }
 }
 
+/// The session in a sign-in's or a setup step's answer, or why it cannot be
+/// read, for the log.
+fn session_of(answer: &Response) -> Result<Session, String> {
+    let signed_in: Answer<SignedIn> =
+        serde_json::from_slice(&answer.body).map_err(|e| json_error("sign-in answer", &e))?;
+    let SignedIn {
+        token,
+        username,
+        expires_at,
+        ..
+    } = signed_in.data;
+    Ok(Session {
+        bearer: Zeroizing::new(token),
+        username,
+        expires: flinttrade_view::system::engine_time(&expires_at),
+    })
+}
+
+/// Why a step of setup was refused. The engine's words are read for a 400
+/// only: they name the box that is wrong.
+fn setup_refusal(answer: &Response, what: &str) -> SetupError {
+    match answer.status {
+        400 => SetupError::Refused(
+            serde_json::from_slice::<Refusal>(&answer.body)
+                .ok()
+                .and_then(|r| r.message),
+        ),
+        401 => SetupError::Wrong,
+        429 => SetupError::TooManyTries,
+        502..=504 => SetupError::NotRunning,
+        status => SetupError::Failed(format!("{what} answered {status}")),
+    }
+}
+
 /// The receipt of a change, `done` when it says so.
 fn changed_of(
     answer: &Response,
@@ -384,6 +418,36 @@ pub enum SignInError {
     /// Start-up is paused in the engine (409).
     Paused,
     /// Anything else.
+    Failed(String),
+}
+
+/// The account setup makes. The desk keeps none of it.
+pub struct NewAccount<'a> {
+    /// Its name.
+    pub username: &'a str,
+    /// Where a password reset goes.
+    pub email: &'a str,
+    /// Its password.
+    pub password: &'a [u8],
+    /// Its six digits.
+    pub pin: &'a [u8],
+}
+
+/// Why a step of setup failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupError {
+    /// Nothing answered.
+    NotRunning,
+    /// There is an account already (409).
+    Exists,
+    /// The password or the authenticator code is wrong (401).
+    Wrong,
+    /// The engine's own limit (429).
+    TooManyTries,
+    /// The engine would not take what was typed (400), with its reason in
+    /// words when it gave one.
+    Refused(Option<String>),
+    /// Anything else, for the log.
     Failed(String),
 }
 
@@ -581,21 +645,7 @@ impl Client {
             other => SignInError::Failed(format!("{other:?}")),
         })?;
         match answer.status {
-            200 => {
-                let signed_in: Answer<SignedIn> = serde_json::from_slice(&answer.body)
-                    .map_err(|e| SignInError::Failed(json_error("sign-in answer", &e)))?;
-                let SignedIn {
-                    token,
-                    username,
-                    expires_at,
-                    ..
-                } = signed_in.data;
-                Ok(Session {
-                    bearer: Zeroizing::new(token),
-                    username,
-                    expires: flinttrade_view::system::engine_time(&expires_at),
-                })
-            }
+            200 => session_of(&answer).map_err(SignInError::Failed),
             401 => Err(SignInError::Wrong),
             409 => Err(SignInError::Paused),
             423 => Err(SignInError::Locked),
@@ -603,6 +653,112 @@ impl Client {
             502..=504 => Err(SignInError::NotRunning),
             status => Err(SignInError::Failed(format!("sign-in answered {status}"))),
         }
+    }
+
+    /// Makes the operator's account. Nothing in `account` is kept: the body
+    /// is built in a buffer wiped when dropped. The session it answers with
+    /// is for [`Self::finish_setup`].
+    pub fn set_up(&self, account: &NewAccount<'_>) -> Result<Session, SetupError> {
+        let mut body = Zeroizing::new(Vec::with_capacity(1024));
+        for (start, value) in [
+            (&b"{\"username\":"[..], account.username.as_bytes()),
+            (b",\"email\":", account.email.as_bytes()),
+            (b",\"password\":", account.password),
+            (b",\"pin\":", account.pin),
+        ] {
+            body.extend_from_slice(start);
+            http::json_string(&mut body, value);
+        }
+        body.push(b'}');
+        let answer = self.setup_post(route::SETUP, None, &body)?;
+        match answer.status {
+            200 | 201 => session_of(&answer).map_err(SetupError::Failed),
+            409 => Err(SetupError::Exists),
+            _ => Err(setup_refusal(&answer, "setup")),
+        }
+    }
+
+    /// Carries on an unfinished setup with the account's password.
+    pub fn resume_setup(
+        &self,
+        password: &[u8],
+        code: Option<&[u8]>,
+    ) -> Result<Session, SetupError> {
+        let mut body = Zeroizing::new(Vec::with_capacity(password.len() * 2 + 64));
+        body.extend_from_slice(b"{\"password\":");
+        http::json_string(&mut body, password);
+        if let Some(code) = code {
+            body.extend_from_slice(b",\"totp_code\":");
+            http::json_string(&mut body, code);
+        }
+        body.push(b'}');
+        let answer = self.setup_post(route::SETUP_RESUME, None, &body)?;
+        match answer.status {
+            200 => session_of(&answer).map_err(SetupError::Failed),
+            _ => Err(setup_refusal(&answer, "setup resume")),
+        }
+    }
+
+    /// Finishes setup: opens the credential vault when it is shut, with a
+    /// secret made here at random that nobody has to keep, then marks setup
+    /// finished. Safe to do again.
+    pub fn finish_setup(&self, session: &Session) -> Result<(), SetupError> {
+        let status = self.status().map_err(|error| match error {
+            LinkError::NotRunning => SetupError::NotRunning,
+            other => SetupError::Failed(format!("{other:?}")),
+        })?;
+        if status.setup_finished == Some(true) {
+            return Ok(());
+        }
+        let bearer = Some(session.bearer.as_str());
+        if status.vault_open == Some(false) {
+            let mut bytes = Zeroizing::new([0_u8; 32]);
+            getrandom::fill(bytes.as_mut_slice())
+                .map_err(|e| SetupError::Failed(format!("no random bytes: {e}")))?;
+            let mut body = Zeroizing::new(Vec::with_capacity(96));
+            body.extend_from_slice(b"{\"master_password\":\"");
+            for byte in bytes.iter() {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                body.push(HEX[usize::from(byte >> 4)]);
+                body.push(HEX[usize::from(byte & 0xf)]);
+            }
+            body.extend_from_slice(b"\"}");
+            let answer = self.setup_post(route::SETUP_VAULT, bearer, &body)?;
+            if answer.status != 200 {
+                return Err(setup_refusal(&answer, "setup vault"));
+            }
+        }
+        let answer = self.setup_post(route::SETUP_COMPLETE, bearer, b"{}")?;
+        match answer.status {
+            200 => Ok(()),
+            _ => Err(setup_refusal(&answer, "setup complete")),
+        }
+    }
+
+    /// The one way setup's four requests are sent.
+    fn setup_post(
+        &self,
+        path: &str,
+        bearer: Option<&str>,
+        body: &[u8],
+    ) -> Result<Response, SetupError> {
+        http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path,
+                bearer,
+                json: Some(body),
+                content_type: None,
+                practice_only: false,
+                once: None,
+            },
+            self.broker_limits(),
+        )
+        .map_err(|failure| match failure {
+            Failure::NotRunning => SetupError::NotRunning,
+            other => SetupError::Failed(format!("{other:?}")),
+        })
     }
 
     /// Retires the session in the engine. Best effort: the desk forgets the

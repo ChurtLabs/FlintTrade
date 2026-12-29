@@ -634,8 +634,8 @@ API route takes, so it can never load a model, train or change a setting.
 
 ### The order path's connection
 
-The Rust order routes, which the host serves only with
-`FLINTTRADE_RUST_ORDER_ROUTES` on, ask the model through
+The Rust order routes, which the host serves unless
+`FLINTTRADE_RUST_ORDER_ROUTES` is off (as on Windows), ask the model through
 `flinttrade_engine::decision` and `flinttrade_host::engine::studio`. The host
 answers `/api/v1/decision-model/studio` for a full sign-in session from a
 screen, never for the REST API key:

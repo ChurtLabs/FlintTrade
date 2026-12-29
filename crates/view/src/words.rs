@@ -610,6 +610,16 @@ pub mod desk {
     /// What the Market Watch template is for.
     pub const TEMPLATE_MARKET_DETAIL: &str =
         "Watch trends with the straddle, open interest and a larger chart.";
+    /// The Holdings template.
+    pub const TEMPLATE_HOLDINGS: &str = "Holdings";
+    /// What the Holdings template is for.
+    pub const TEMPLATE_HOLDINGS_DETAIL: &str =
+        "Your broker's holdings and margin, with watchlists and a chart.";
+    /// The Strategies template.
+    pub const TEMPLATE_STRATEGIES: &str = "Strategies";
+    /// What the Strategies template is for.
+    pub const TEMPLATE_STRATEGIES_DETAIL: &str =
+        "Your strategies beside their P&L, positions and a chart.";
     /// The button that opens the widgets panel.
     pub const WIDGETS: &str = "Widgets";
     /// The widgets panel's tooltip.
@@ -2680,6 +2690,207 @@ pub mod journal {
     pub fn saved_at(clock: &str) -> String {
         format!("Saved at {clock}")
     }
+}
+
+/// The first ten minutes: the window that makes the account and lays the
+/// desk out.
+pub mod first_run {
+    /// The window's title.
+    pub const TITLE: &str = "Set up FlintTrade";
+    /// The step bar, left to right.
+    pub const STEPS: [&str; 6] = ["Welcome", "Account", "Trading", "Broker", "Limits", "Ready"];
+    /// Goes to the next step.
+    pub const NEXT: &str = "Continue";
+    /// Goes back a step.
+    pub const BACK: &str = "Back";
+    /// Leaves a step for later.
+    pub const LATER: &str = "Do this later";
+    /// While the desk is locked.
+    pub const LOCKED: &str = "The desk is locked. Unlock it to carry on here.";
+
+    /// Step 1's heading.
+    pub const WELCOME: &str = "Welcome to FlintTrade";
+    /// What it is.
+    pub const WELCOME_DETAIL: &str = "Charts, options, orders and your own strategies in one \
+        app that runs on this computer. You start in Practice, where orders use pretend money.";
+    /// The heading over the risk.
+    pub const RISK: &str = "Before you start";
+    /// What the regulator found: the share of individual traders in equity
+    /// futures and options who lost money in 2025-26 (SEBI, August 2026).
+    pub const RISK_FIGURE: &str = "87.7%";
+    /// What the figure is.
+    pub const RISK_MEANING: &str = "of individual traders in equity futures and options lost \
+        money in the year to March 2026, by SEBI's own study.";
+    /// What that means here.
+    pub const RISK_DETAIL: &str = "Trade only with money you can afford to lose. FlintTrade \
+        gives you tools, not advice, and nothing in it promises a profit.";
+    /// The tick that lets setup go on.
+    pub const RISK_TICK: &str = "I understand that I can lose money";
+
+    /// Step 2's heading.
+    pub const ACCOUNT: &str = "Make your account";
+    /// Under it.
+    pub const ACCOUNT_DETAIL: &str = "It stays on this computer. Nobody at FlintTrade can see it \
+        or open it for you, so keep the password somewhere safe.";
+    /// A box.
+    pub const USERNAME: &str = "Username";
+    /// Its rule.
+    pub const USERNAME_RULE: &str = "3 to 32 letters, digits, _ or -.";
+    /// A box.
+    pub const EMAIL: &str = "Email";
+    /// Its rule.
+    pub const EMAIL_RULE: &str = "Used only to reset your password.";
+    /// What is wrong with it.
+    pub const EMAIL_WRONG: &str = "Type a whole email address.";
+    /// A box.
+    pub const PASSWORD: &str = "Password";
+    /// Its rule.
+    pub const PASSWORD_RULE: &str = "8 characters or more.";
+    /// A box.
+    pub const PASSWORD_AGAIN: &str = "Password again";
+    /// The two differ.
+    pub const PASSWORDS_DIFFER: &str = "The two passwords are not the same.";
+    /// A box.
+    pub const PIN: &str = "PIN";
+    /// Its rule.
+    pub const PIN_RULE: &str = "6 digits. It unlocks the desk and confirms changes to limits.";
+    /// Not six digits.
+    pub const PIN_WRONG: &str = "Type 6 digits.";
+    /// Too easy to guess.
+    pub const PIN_EASY: &str = "Too easy to guess. Mix the digits.";
+    /// A box.
+    pub const PIN_AGAIN: &str = "PIN again";
+    /// The two differ.
+    pub const PINS_DIFFER: &str = "The two PINs are not the same.";
+    /// Makes the account.
+    pub const MAKE: &str = "Make account";
+    /// While the engine makes it.
+    pub const MAKING: &str = "Making your account";
+    /// Step 2's heading when an earlier setup stopped half way.
+    pub const FINISH: &str = "Finish setting up";
+    /// Under it.
+    pub const FINISH_DETAIL: &str = "Your account is made, but setup stopped before the end. \
+        Type its password to carry on.";
+    /// A box, for an account that has an authenticator.
+    pub const CODE: &str = "Authenticator code";
+    /// Carries on.
+    pub const CARRY_ON: &str = "Carry on";
+    /// Tries the last part again.
+    pub const TRY_AGAIN: &str = "Try again";
+
+    /// The engine does not answer.
+    pub const NOT_RUNNING: &str = "FlintTrade's engine is not answering. Start FlintTrade, then \
+        try again.";
+    /// The password is wrong.
+    pub const WRONG: &str = "That password or code is wrong.";
+    /// The engine's limit.
+    pub const TOO_MANY: &str = "Too many tries. Wait a minute, then try again.";
+    /// An account was made in the meantime.
+    pub const EXISTS: &str = "There is already an account on this computer. Type its password \
+        to carry on.";
+    /// Anything else.
+    pub const FAILED: &str = "That did not work. Try again.";
+    /// The account is made, but the rest did not finish.
+    pub const UNFINISHED: &str = "Your account is made, but setup could not finish. Try again.";
+
+    /// Step 3's heading.
+    pub const TRADE: &str = "How do you trade?";
+    /// Under it.
+    pub const TRADE_DETAIL: &str = "Choose all that fit. Each one puts a layout at the top of \
+        your desk, and you can change them at any time.";
+    /// Kinds of trader: the name, then what the layout holds.
+    pub const LEARNING: (&str, &str) = ("I am learning", "Chart, positions and options");
+    /// Buys options.
+    pub const BUY_OPTIONS: (&str, &str) = ("I buy options", "One-click trading beside the chain");
+    /// Sells options.
+    pub const SELL_OPTIONS: (&str, &str) = ("I sell options", "Straddle, open interest and payoff");
+    /// Scalps.
+    pub const SCALP: (&str, &str) = ("I scalp", "One-click trading with calls and puts");
+    /// Trades futures.
+    pub const FUTURES: (&str, &str) = ("I trade futures", "A large chart beside your positions");
+    /// Trades shares within the day.
+    pub const SHARES_TODAY: (&str, &str) = ("I trade shares in a day", "Watchlists and a chart");
+    /// Holds for days or weeks.
+    pub const HOLD: (&str, &str) = (
+        "I hold for days or weeks",
+        "Holdings, watchlists and a chart",
+    );
+    /// Buys today, sells tomorrow.
+    pub const TOMORROW: (&str, &str) = (
+        "I buy today, sell tomorrow",
+        "Holdings, watchlists and a chart",
+    );
+    /// Pledges holdings for margin.
+    pub const PLEDGE: (&str, &str) = (
+        "I pledge shares for margin",
+        "Holdings, pledged shares and margin",
+    );
+    /// Runs strategies.
+    pub const STRATEGIES: (&str, &str) = ("I run my own strategies", "Strategies, P&L and a chart");
+
+    /// Step 4's heading.
+    pub const BROKER: &str = "Connect your broker";
+    /// Under it.
+    pub const BROKER_DETAIL: &str = "FlintTrade shows your holdings and margin from your broker, \
+        and takes live prices from it. For now live prices come from an Upstox account only.";
+    /// Opens the broker page.
+    pub const BROKER_OPEN: &str = "Connect a broker";
+    /// Opens it for another one.
+    pub const BROKER_ANOTHER: &str = "Connect another";
+    /// None yet.
+    pub const BROKER_NONE: &str = "No broker connected yet";
+    /// While that is read.
+    pub const BROKER_READING: &str = "Checking your brokers";
+    /// Without one.
+    pub const BROKER_WITHOUT: &str = "Without a broker the desk opens, but charts and options \
+        stay empty and Practice orders wait.";
+
+    /// How many broker accounts are connected.
+    #[must_use]
+    pub fn brokers_connected(count: usize) -> String {
+        if count == 1 {
+            "1 broker account connected".to_owned()
+        } else {
+            format!("{count} broker accounts connected")
+        }
+    }
+
+    /// Step 5's heading.
+    pub const LIMITS: &str = "Limits that protect you";
+    /// Under it.
+    pub const LIMITS_DETAIL: &str = "These are on from the start, and the engine checks them on \
+        every new order.";
+    /// A limit that is not on.
+    pub const OFF: &str = "Off";
+    /// While they are read.
+    pub const LIMITS_READING: &str = "Reading your limits";
+    /// Opens them in Settings.
+    pub const LIMITS_CHANGE: &str = "Change limits";
+
+    /// Step 6's heading.
+    pub const READY: &str = "Your desk is ready";
+    /// Under it.
+    pub const READY_DETAIL: &str = "Orders use pretend money in Practice, and your broker is never \
+        sent one.";
+    /// The same, before a broker is connected.
+    pub const READY_NO_BROKER: &str = "Look around freely. Prices, and Practice orders with \
+        pretend money, start once a broker is connected in Settings.";
+    /// A row: the account.
+    pub const ROW_ACCOUNT: &str = "Account";
+    /// A row: the layouts.
+    pub const ROW_LAYOUTS: &str = "Layouts";
+    /// A row: the brokers.
+    pub const ROW_BROKER: &str = "Broker";
+    /// A row: the mode.
+    pub const ROW_MODE: &str = "Mode";
+    /// The mode.
+    pub const MODE_PRACTICE: &str = "Practice";
+    /// The mode, before a broker is connected.
+    pub const MODE_WAITS: &str = "None yet: Practice starts once a broker is connected";
+    /// The mode, while the desk reads it from the engine.
+    pub const MODE_READING: &str = "Practice, once the desk has read it from the engine";
+    /// Closes the window on the desk.
+    pub const OPEN_DESK: &str = "Open the desk";
 }
 
 /// Signing in to a broker, signing in again and removing an account.
@@ -6957,6 +7168,8 @@ mod tests {
             desk::TEMPLATE_CLASSIC,
             desk::TEMPLATE_WATCHLIST,
             desk::TEMPLATE_MARKET,
+            desk::TEMPLATE_HOLDINGS,
+            desk::TEMPLATE_STRATEGIES,
             desk::WIDGETS,
             desk::GROUP_TRADING,
             desk::GROUP_TRACKING,
@@ -7020,6 +7233,8 @@ mod tests {
             desk::TEMPLATE_CLASSIC_DETAIL,
             desk::TEMPLATE_WATCHLIST_DETAIL,
             desk::TEMPLATE_MARKET_DETAIL,
+            desk::TEMPLATE_HOLDINGS_DETAIL,
+            desk::TEMPLATE_STRATEGIES_DETAIL,
             desk::WIDGETS_DETAIL,
             desk::COMING_DETAIL,
             desk::HOTKEYS_OFF,
@@ -7045,7 +7260,7 @@ mod tests {
         for sentence in sentences {
             assert!(sentence.ends_with('.'), "{sentence}");
         }
-        // The five templates and the three groups have distinct names.
+        // The templates and the three groups have distinct names.
         for names in [
             &[
                 desk::TEMPLATE_SCALPER,
@@ -7053,6 +7268,8 @@ mod tests {
                 desk::TEMPLATE_CLASSIC,
                 desk::TEMPLATE_WATCHLIST,
                 desk::TEMPLATE_MARKET,
+                desk::TEMPLATE_HOLDINGS,
+                desk::TEMPLATE_STRATEGIES,
             ][..],
             &[
                 desk::GROUP_TRADING,
@@ -8075,6 +8292,46 @@ mod tests {
         assert_eq!(j::reward_bucket(30, None), "3 × and over");
         assert_eq!(j::range("14 Dec 2026", "14 Dec 2026"), "14 Dec 2026");
         assert_eq!(j::WEEKDAYS[0], "Mon");
+    }
+
+    #[test]
+    fn setup_words_are_plain_and_promise_nothing() {
+        use super::first_run as f;
+        for sentence in [
+            f::LOCKED,
+            f::WELCOME_DETAIL,
+            f::RISK_MEANING,
+            f::RISK_DETAIL,
+            f::ACCOUNT_DETAIL,
+            f::USERNAME_RULE,
+            f::EMAIL_RULE,
+            f::EMAIL_WRONG,
+            f::PASSWORD_RULE,
+            f::PASSWORDS_DIFFER,
+            f::PIN_RULE,
+            f::PIN_WRONG,
+            f::PIN_EASY,
+            f::PINS_DIFFER,
+            f::FINISH_DETAIL,
+            f::NOT_RUNNING,
+            f::WRONG,
+            f::TOO_MANY,
+            f::EXISTS,
+            f::FAILED,
+            f::UNFINISHED,
+            f::TRADE_DETAIL,
+            f::BROKER_DETAIL,
+            f::BROKER_WITHOUT,
+            f::LIMITS_DETAIL,
+            f::READY_DETAIL,
+            f::READY_NO_BROKER,
+        ] {
+            assert!(sentence.ends_with('.'), "{sentence}");
+            assert!(!sentence.contains("  "), "{sentence}");
+        }
+        assert!(f::RISK_DETAIL.contains("afford to lose"));
+        assert_eq!(f::brokers_connected(1), "1 broker account connected");
+        assert_eq!(f::brokers_connected(2), "2 broker accounts connected");
     }
 
     #[test]

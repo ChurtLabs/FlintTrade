@@ -547,7 +547,9 @@ The count starts again on each IST date.
 - **Practice.** The place route runs the same guard after the decision
   model and before the sandbox, one guard per Practice book, with the same
   403, code and message. An entry the sandbox rejects, or one cancelled
-  because its tick subscription failed, is given back.
+  because its tick subscription failed, is given back. The Rust order routes
+  refuse a resting order that has no live price before the guard counts it
+  (HTTP 503, `practice_prices_unavailable`).
 - **Exits are never checked or counted.** Blocking an exit adds risk. On
   Live an order that is a strict reduction of the broker's position for
   that contract (the classification L1 and L2 already use) skips the guard;
@@ -712,8 +714,12 @@ Merged and running, observe-only:
 The desk's own `order_gate` sends Practice orders only, of at most the user's
 lots limit (5 unless changed or switched off).
 
-The Rust order routes (`FLINTTRADE_RUST_ORDER_ROUTES`, off by default) differ
-from the rules above in how they size an order. An F&O order that adds risk is
+The Rust order routes serve every order on Linux and macOS.
+`FLINTTRADE_RUST_ORDER_ROUTES=false` goes back to the Python ones, which
+Windows still uses. On the Rust routes every Live order stops with
+`live_path_locked`, and Practice takes its prices from a signed-in Upstox
+account, so someone whose only prices come from Kotak Neo needs the Python
+routes for now. They differ from the rules above in how they size an order. An F&O order that adds risk is
 at most 5 lots from the user, unless they change that or switch it off, and 1
 lot from AI, and never above the exchange's freeze quantity. The lot and the freeze come from the broker's contract file
 for the day, not from the request, and an entry whose lot is not in it is

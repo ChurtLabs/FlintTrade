@@ -31,7 +31,7 @@ use flinttrade_engine::market::{Exchange, LoadedMarket};
 use flinttrade_host::brokers::live::LiveReads;
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::link::{
-    AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
+    AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
 };
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::proxy::full;
@@ -575,12 +575,18 @@ async fn a_session_outlives_a_restart_but_not_its_end() {
     desk1.stop().await;
 
     let mut desk2 = desk(dir.path(), &upstox, &clock).await;
+    // The host's own work has it back with no desk signed in.
+    let kept = desk2.link.kept_sessions().await.expect("kept here");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].0, AccountRef::parse("upstox/main").expect("ref"));
+    assert_eq!(kept[0].1.token, AccessToken::new("tok-one"));
     desk2.session = session;
     let (status, funds) = desk2.get(&format!("{MAIN}/funds")).await;
     assert_eq!(status, 200, "{funds}");
     *clock.0.lock().expect("clock") += Duration::hours(18);
     let (status, _) = desk2.get(&format!("{MAIN}/funds")).await;
     assert_eq!(status, 409, "past half past three");
+    assert_eq!(desk2.link.kept_sessions().await, Some(Vec::new()));
     // The keys are kept, so the page opens without asking for them again.
     desk2
         .start(&json!({"adapter_id": "upstox", "account_id": "main"}))

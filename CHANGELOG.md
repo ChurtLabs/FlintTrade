@@ -8,6 +8,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Practice orders run in Rust.** On Linux and macOS the Rust app now places, fills and settles Practice orders, with live prices from a signed-in Upstox account. Limit and stop orders fill when the price reaches them, and a resting order with no live price to fill it is refused instead of left waiting. Options and futures settle after they expire, also after a restart with no screen open. Live orders stay locked. Practice prices from Kotak Neo's server feed work only on the Python order routes: set `FLINTTRADE_RUST_ORDER_ROUTES=false` to go back to them. Windows still uses the Python ones.
+
 - **Index freeze limits per NSE/FAOP/77683.** BANKNIFTY is 600 (was 900) and FINNIFTY is 1,200 (was 1,800). NIFTY 1,800, MIDCPNIFTY 2,800, NIFTYNXT50 600 and NIFTYFPI 8,500 are unchanged. An order above the limit is refused, and the Order Pad label reads "Max 600 per order" for BANKNIFTY.
 - **Sign-in in the hour before 08:00 IST.** Sessions still end at 08:00 IST. Signing in during the hour before that boundary lasts until 08:00 IST the following day. A grant that would outlast the current session is refused with HTTP 409 and "Not started. Session ends at 08:00 IST. Sign in again to continue." The grant is not created. PIN unlock, a Live switch, a Mode downgrade, and a Setup resume keep that expiry and return it as `expires_at`. Setup create uses the same sign-in rule and also returns `expires_at`.
 
@@ -113,6 +115,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - **Estimated charges on Practice fills.** Every Practice fill runs through the shared Indian statutory calculator and stores the breakdown and the day's charges total. Fills show `Charges ₹X (estimated)`. Positions and Performance show net P&L, with gross and charges in the tooltip. Home and Invest subtract those charges from net worth. The Practice source line is `Practice account, after estimated charges`.
 
 ### Fixed
+
+- **Closing the app in market hours.** The app could take 30 seconds to stop while Practice orders ran in Rust. It now stops in a second or two.
 
 - **Order rate capped at 10 per second per exchange.** Place, modify and cancel share one order budget for each broker on each exchange, so NSE and BSE orders through one broker each get 10 per second. The eleventh in that second is refused with HTTP 429, and the first words name the action: "Regulation · Not placed. Limit is 10 orders per second per exchange. Retry in 1 second.", "Regulation · Not modified. Limit is 10 orders per second per exchange. Retry in 1 second." or "Regulation · Not cancelled. Limit is 10 orders per second per exchange. Retry in 1 second." Practice place, modify and cancel use the same cap, counted against the Practice budget. NFO and CDS orders count as NSE, and BFO and BCD as BSE. A modify or cancel that carries no exchange is charged to the exchange of the order it changes, and when that order is not known it is charged to both the NSE and the BSE budget. A broker default, workspace override or settings change can lower it but cannot raise it or switch it off: a higher value or 0 is saved and applied as 10, with a warning in the log. The API Rate Limits panel accepts more than 0, up to 10, for Orders/s and shows "Max 10 orders per second per exchange. Higher rates need exchange registration." A data limit of 0 turns off FlintTrade's own limiter for that category. Broker limits still apply.
 

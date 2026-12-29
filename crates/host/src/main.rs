@@ -21,6 +21,7 @@ use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
@@ -47,10 +48,16 @@ struct Args {
     /// Seconds to wait for the backend's first answer.
     #[arg(long, default_value_t = 300)]
     ready_timeout: u64,
-    /// Serve the engine's Rust order routes here instead of Flask's. Off by
-    /// default: Flask keeps every order route until the cutover. Live stays
-    /// locked either way.
-    #[arg(long, env = "FLINTTRADE_RUST_ORDER_ROUTES", default_value_t = false)]
+    /// Serve the order routes here, in Rust, instead of Flask's. On by
+    /// default on Linux and macOS; on Windows, where Flask still holds the
+    /// workspace, off. Live stays locked on them.
+    #[arg(
+        long,
+        env = engine::SWITCH_ENV,
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        default_value_t = cfg!(unix)
+    )]
     rust_order_routes: bool,
     /// Serve setup, sign-in, the PIN and sign-out here instead of Flask's.
     /// Off by default. Both sides share the account's files.
@@ -120,6 +127,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if cfg!(unix) {
         *lease = Some(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
     }
+    let daily_backup = DailyBackup::of(&workspace);
+    daily_backup.before_start().await;
     if args.rust_sign_in {
         // Before the backend, which keeps the secret it first reads.
         flinttrade_engine::jwt::ensure_secret(workspace.root())?;
@@ -241,6 +250,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         println!("FLINTTRADE_REMOTE_READY listen={}", at.join(","));
     }
     println!("FLINTTRADE_HOST_READY listen={}", args.listen);
+    let backing_up = tokio::spawn(daily_backup.keep());
 
     let status = tokio::select! {
         status = backend.wait() => status?,
@@ -250,6 +260,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             backend.stop(Duration::from_secs(args.stop_grace)).await?
         }
     };
+    backing_up.abort();
     let _ = shutdown.send(true);
     let _ = server.await;
     for gateway in gateways {
@@ -281,5 +292,37 @@ async fn stop_requested() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rust_orders(more: &[&str]) -> Result<bool, clap::Error> {
+        let mut words = vec!["flinttrade-host"];
+        words.extend(more);
+        words.extend(["--", "flask"]);
+        Args::try_parse_from(words).map(|args| args.rust_order_routes)
+    }
+
+    /// The setting is not in the environment the tests run in.
+    #[test]
+    fn practice_runs_here_unless_it_is_turned_off() {
+        assert_eq!(rust_orders(&[]).expect("read"), cfg!(unix));
+        for (word, on) in [
+            ("on", true),
+            ("1", true),
+            ("yes", true),
+            ("true", true),
+            ("off", false),
+            ("0", false),
+            ("no", false),
+            ("false", false),
+        ] {
+            let set = format!("--rust-order-routes={word}");
+            assert_eq!(rust_orders(&[&set]).expect("read"), on, "{word}");
+        }
+        assert!(rust_orders(&["--rust-order-routes=maybe"]).is_err());
     }
 }

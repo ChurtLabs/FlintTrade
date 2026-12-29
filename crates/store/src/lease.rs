@@ -19,6 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::swap;
 use crate::workspace::Workspace;
 
 const LOCK_RETRY: Duration = Duration::from_millis(20);
@@ -119,7 +120,14 @@ impl WorkspaceLease {
         let fence = lock(&parent.join(fence_name))?;
         let pending = parent.join(pending_dir).join("pending.json");
         if pending.symlink_metadata().is_ok() {
-            return Err(LeaseError::MaintenancePending(pending));
+            // A restore that was cut off is undone here, with the fence held
+            // and before anything can open the workspace.
+            let instance = lock(&root.join("backend_instance.lock"))?;
+            let undone = swap::undo_interrupted(&root);
+            drop(instance);
+            if !matches!(undone, Ok(true)) {
+                return Err(LeaseError::MaintenancePending(pending));
+            }
         }
         if make {
             make_private(&root).map_err(|source| LeaseError::Io {

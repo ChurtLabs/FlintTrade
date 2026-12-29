@@ -1,9 +1,9 @@
 //! The closing prices expired Practice contracts settle at, from Upstox's
 //! daily candles.
 //!
-//! It is a read, asked with the access token a price feed already holds in
-//! memory ([`crate::prices::hub::Hub::usable_token`]). With no account signed
-//! in, or an answer that does not read, the price is not known and the
+//! It is a read, asked with the access token a price feed holds in memory
+//! ([`crate::prices::hub::Hub::usable_token`]), or with the saved Upstox
+//! sign-in when no price screen is open. With no account signed in, or an answer that does not read, the price is not known and the
 //! contract waits for the next check.
 //!
 //! A holiday on the last expiry weekday of a month moves that month's expiry

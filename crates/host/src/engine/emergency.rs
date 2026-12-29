@@ -36,8 +36,9 @@ use http::{HeaderName, Method, StatusCode};
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use serde_json::{Value, json};
+
+use crate::proxy::flask_client;
 use tokio::runtime::Handle;
 
 /// How long the Python engine gets to latch and flatten.
@@ -87,14 +88,11 @@ impl FlaskEmergency {
     /// The same, waiting at most `limit` for an answer.
     #[must_use]
     pub fn with_limit(addr: SocketAddr, runtime: Handle, limit: Duration) -> Self {
-        let client = Client::builder(TokioExecutor::new())
-            // Never send an emergency write twice on a lost answer.
-            .retry_canceled_requests(false)
-            .build_http();
         Self {
             addr,
             runtime,
-            client,
+            // It never sends a write twice on a lost answer.
+            client: flask_client(),
             limit,
         }
     }

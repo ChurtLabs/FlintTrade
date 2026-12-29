@@ -24,7 +24,7 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{automation, desk, evaluation, journal, studio},
+    words::{automation, desk, evaluation, first_run, journal, studio},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -34,9 +34,11 @@ use crate::{
     basket::BasketStore,
     engine::EngineLink,
     evaluation_window::EvaluationView,
+    first_run_window::FirstRunView,
     gpu::GpuCheck,
     instrument::LinkBus,
     journal_window::JournalView,
+    layouts,
     live::LiveFeed,
     lock::{DeskLock, Guard, IDLE_CHECK},
     logbook,
@@ -195,6 +197,10 @@ pub struct Desk {
     opening_evaluation: bool,
     studio_window: Option<AnyWindowHandle>,
     opening_studio: bool,
+    first_run: Option<AnyWindowHandle>,
+    opening_first_run: bool,
+    /// The setup window has opened by itself once.
+    setup_offered: bool,
     tray: Option<Tray>,
     tray_shown: bool,
     applied: Appearance,
@@ -272,6 +278,10 @@ impl Desk {
             d._subs.push(closed);
             d.start_tray(cx);
             d.show_main(cx);
+            // The bench measures frames: it neither looks nor asks.
+            if d.options.bench.is_none() {
+                d.engine.update(cx, |link, cx| link.first_look(cx));
+            }
             if !d.was_locked {
                 d.play(Cue::Start);
             }
@@ -383,11 +393,15 @@ impl Desk {
                 }
             }
             this.was_locked = locked;
+            this.offer_setup(cx);
             if let Some(tray) = &this.tray {
                 tray.set_lock_enabled(desk_lock.read(cx).has_pin());
             }
             cx.notify();
         });
+
+        // A FlintTrade with no account yet opens its setup by itself, once.
+        let on_engine = cx.observe(&engine, |this, _, cx| this.offer_setup(cx));
 
         // The idle lock runs while the window is hidden too.
         let idle = cx.spawn(async move |this, cx| {
@@ -443,6 +457,9 @@ impl Desk {
             opening_evaluation: false,
             studio_window: None,
             opening_studio: false,
+            first_run: None,
+            opening_first_run: false,
+            setup_offered: false,
             settings_section: Section::FIRST,
             engine,
             practice,
@@ -458,7 +475,7 @@ impl Desk {
             tray: None,
             tray_shown: false,
             applied: initial,
-            _subs: vec![on_look, on_practice, on_tick, on_lock],
+            _subs: vec![on_look, on_practice, on_tick, on_lock, on_engine],
             _tasks: vec![idle],
         }
     }
@@ -687,6 +704,63 @@ impl Desk {
         cx.defer(move |cx| open_studio(desk, cx));
     }
 
+    /// Opens the setup window when the engine first says it is needed, once
+    /// the desk is unlocked. Closed, it opens again only from Settings.
+    fn offer_setup(&mut self, cx: &mut Context<'_, Self>) {
+        let needed = self.engine.read(cx).need().is_some();
+        if needed && !self.setup_offered && !self.was_locked && self.options.bench.is_none() {
+            self.setup_offered = true;
+            self.open_first_run(cx);
+        }
+    }
+
+    /// Opens the setup window, or brings it to the front.
+    pub fn open_first_run(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.first_run {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.first_run = None;
+        }
+        if self.opening_first_run {
+            return;
+        }
+        self.opening_first_run = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_first_run(desk, cx));
+    }
+
+    /// Looks for the PIN setup has just given the account, so the desk can
+    /// be locked without starting it again. It stays open now.
+    pub fn find_pin(&mut self, cx: &mut Context<'_, Self>) {
+        let explicit = self.options.workspace.clone();
+        let look = cx
+            .background_executor()
+            .spawn(async move { Guard::from_found(pin::find(explicit.as_deref())) });
+        cx.spawn(async move |this, cx| {
+            let (guard, line) = look.await;
+            logbook::note(&line);
+            let _ = this.update(cx, |this, cx| {
+                this.desk_lock.update(cx, |l, cx| l.take_guard(guard, cx));
+            });
+        })
+        .detach();
+    }
+
+    /// Lays the main window out with `templates` and brings it to the front.
+    pub fn lay_out(&mut self, templates: Vec<layouts::Template>, cx: &mut Context<'_, Self>) {
+        self.show_main(cx);
+        let Some((handle, workspace)) = self.main.clone() else {
+            return;
+        };
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = workspace.update(cx, |w, cx| w.lay_out(&templates, window, cx));
+            });
+        });
+    }
+
     /// Shows the quit question in the main window.
     pub fn ask_quit(&mut self, cx: &mut Context<'_, Self>) {
         self.quit_asked = true;
@@ -745,6 +819,9 @@ impl Desk {
         }
         if self.studio_window.is_some_and(|h| h.window_id() == id) {
             self.studio_window = None;
+        }
+        if self.first_run.is_some_and(|h| h.window_id() == id) {
+            self.first_run = None;
         }
         if self.main.as_ref().is_some_and(|(h, _)| h.window_id() == id) {
             self.main = None;
@@ -1087,6 +1164,34 @@ fn open_settings(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.settings = Some(handle),
                 Err(e) => logbook::note(&format!("settings: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_first_run(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(840.), px(660.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(first_run::TITLE.into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(640.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| FirstRunView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_first_run = false;
+            match result {
+                Ok((handle, _)) => d.first_run = Some(handle),
+                Err(e) => logbook::note(&format!("setup: cannot open the window ({e})")),
             }
             cx.notify();
         });

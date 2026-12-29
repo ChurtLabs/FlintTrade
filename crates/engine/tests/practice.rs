@@ -95,16 +95,73 @@ fn a_practice_stop_order_triggers_then_fills_from_live_ticks() {
 }
 
 #[test]
-fn a_resting_order_whose_ticks_cannot_be_subscribed_is_cancelled() {
+fn an_order_with_no_prices_to_fill_from_is_refused_before_it_is_placed_or_counted() {
     let (engine, world) = engine();
     world.with(|w| w.feed_up = false);
     let answer = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(answer.code(), "practice_prices_unavailable");
     assert_eq!(
         answer.message(),
-        "Practice order was cancelled because its tick subscription failed"
+        "Not placed. Practice has no live prices for RELIANCE, so the order could not fill. Check that Upstox is signed in, then try again."
     );
-    assert_eq!(order_status(&engine, 1), PracticeStatus::Cancelled);
+    assert_eq!(book_orders(&engine), 0);
+
+    // Nothing was traded, so the wait between entries has not begun.
+    world.with(|w| {
+        w.feed_up = true;
+        w.monotonic += Decimal::ONE;
+    });
+    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+#[test]
+fn the_days_file_says_which_prices_an_order_is_filled_from() {
+    let practice = practice_token();
+    let place = |given: Option<&str>, listed: Option<&str>| {
+        let (engine, world) = engine();
+        if let Some(key) = listed {
+            world.with(|w| w.keys.insert("NSE:RELIANCE".to_owned(), key.to_owned()));
+        }
+        let mut body = limit_buy(1);
+        if let Some(given) = given {
+            body["instrument"] = json!(given);
+        }
+        let answer = engine.handle(&post(PLACE, Some(&practice), &body));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        world.with(|w| w.instruments.last().cloned()).flatten()
+    };
+    let share = Some("NSE_EQ|INE002A01018");
+    // The web terminal and the API send no instrument.
+    assert_eq!(place(None, share).as_deref(), Some("NSE:INE002A01018"));
+    // Another contract's prices never fill this one.
+    let other = Some("NSE:INE062A01020");
+    assert_eq!(place(other, share).as_deref(), Some("NSE:INE002A01018"));
+    assert_eq!(place(other, None).as_deref(), other);
+    assert_eq!(place(None, None), None);
+}
+
+#[test]
+fn a_position_saved_without_its_instrument_is_watched_by_the_days_file() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (engine, world) = engine_trading(&saved_account(dir.path()));
+    let answer = engine.handle(&post(PLACE, Some(&practice_token()), &limit_buy(1)));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let watched = || {
+        world.with(|w| {
+            w.subscribed.clear();
+            w.instruments.clear();
+        });
+        engine.watch_practice();
+        world.with(|w| w.instruments.clone())
+    };
+    assert_eq!(watched(), Vec::<Option<String>>::new(), "not known yet");
+    world.with(|w| {
+        w.keys
+            .insert("NSE:RELIANCE".to_owned(), "NSE_EQ|INE002A01018".to_owned())
+    });
+    assert_eq!(watched(), [Some("NSE:INE002A01018".to_owned())]);
 }
 
 #[test]

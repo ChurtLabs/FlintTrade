@@ -18,12 +18,12 @@ use flinttrade_engine::market::{Exchange, LoadedMarket};
 use http_body_util::{BodyExt as _, Empty, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use serde_json::Value;
 use time::Date;
 use time::format_description::well_known::Iso8601;
 
 use crate::prices::hub::Clock;
+use crate::proxy::flask_client;
 
 /// How often the lists are read again once both are held.
 pub const REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
@@ -80,7 +80,7 @@ impl HolidayLink {
     pub fn new(addr: SocketAddr) -> Self {
         Self {
             addr,
-            client: Client::builder(TokioExecutor::new()).build_http(),
+            client: flask_client(),
         }
     }
 

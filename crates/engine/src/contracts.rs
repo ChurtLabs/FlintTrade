@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use flinttrade_core::brokers::upstox::from_upstox_instrument_key;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::{ContractListing, ContractTerms};
 use serde_json::Value;
@@ -39,6 +40,13 @@ pub fn file_day(at: IstDateTime) -> Date {
 pub trait ContractListings: Send + Sync {
     /// The terms of `symbol` on `exchange` at `at`; `None` when not known.
     fn terms(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<ContractTerms>;
+
+    /// The broker's key for the contract or share `symbol` on `exchange` at
+    /// `at`; `None` when not known.
+    fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
+        let _ = (exchange, symbol, at);
+        None
+    }
 
     /// The broker's key for the price `underlying`'s contracts on `exchange`
     /// settle at; `None` when not known.
@@ -69,6 +77,10 @@ impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
         (**self).terms(exchange, symbol, at)
     }
 
+    fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
+        (**self).key(exchange, symbol, at)
+    }
+
     fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
         (**self).underlying_key(exchange, underlying)
     }
@@ -80,6 +92,28 @@ impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
     fn no_intraday(&self, exchange: &str, symbol: &str, at: IstDateTime) -> bool {
         (**self).no_intraday(exchange, symbol, at)
     }
+}
+
+/// FlintTrade's id for the prices the broker names `key` (`NFO:50110`).
+pub(crate) fn instrument_of(key: &str) -> Option<String> {
+    let (exchange, token) = from_upstox_instrument_key(key).ok()?;
+    Some(format!("{}:{token}", exchange.code()))
+}
+
+/// The id `symbol`'s prices are asked for by, from the day's file, or `given`
+/// where the file does not name it. An order's own id never beats the file:
+/// one of another contract would fill it at that contract's price.
+pub(crate) fn priced_by(
+    listings: &dyn ContractListings,
+    exchange: &str,
+    symbol: &str,
+    given: Option<String>,
+    at: IstDateTime,
+) -> Option<String> {
+    listings
+        .key(exchange, symbol, at)
+        .and_then(|key| instrument_of(&key))
+        .or(given)
 }
 
 /// No file bound: no contract is known.
@@ -260,6 +294,10 @@ impl ContractListings for LoadedListings {
             _ => None,
         }?;
         (*day == file_day(at)).then(|| listing.terms(exchange, symbol))?
+    }
+
+    fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
+        Self::key(self, exchange, symbol, at)
     }
 
     // From any day's file: an underlying keeps its key.

@@ -1,10 +1,11 @@
 //! `flinttrade-engine`: the engine's order, mode, kill-switch and Practice
 //! routes in Rust.
 //!
-//! The Python engine still serves every one of these routes by default. The
-//! Rust host serves them from here only behind a switch that is off by
-//! default (`FLINTTRADE_RUST_ORDER_ROUTES`), with the services in [`jwt`]
-//! and [`market`] and its own tick feed, emergency hand-off and audit bound.
+//! The Rust host serves these routes from here on Linux and macOS, with the
+//! services in [`jwt`] and [`market`] and its own tick feed, emergency
+//! hand-off and audit bound. `FLINTTRADE_RUST_ORDER_ROUTES=false` leaves them
+//! to the Python engine, as does Windows, where Python still holds the
+//! workspace.
 //! Each route answers one [`Request`] with one [`Response`] and no socket,
 //! so the rules can be tested route by route.
 //!
@@ -102,7 +103,7 @@ use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_store::{EmergencyJournal, PracticeStore};
 use time::Date;
 
-use crate::contracts::{ContractListings, NoListings};
+use crate::contracts::{ContractListings, NoListings, priced_by};
 pub use crate::http::{InProcess, Request, Response};
 use crate::kill::{EmergencyRunner, KillAudit, KillState, NoAudit, NoEmergency};
 use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
@@ -541,17 +542,20 @@ impl Engine {
     }
 
     /// Asks the feed again for the prices of every open Practice position and
-    /// resting order whose instrument is known. A restart ends every
+    /// resting order whose instrument is in the day's file or was kept. A restart ends every
     /// subscription, and a broker sign-in may come later, so the host calls
     /// this from time to time.
     pub fn watch_practice(&self) {
         let now = self.services.clock.now();
         let contracts = self.with_state(|state| state.practice.to_watch(now));
-        for (exchange, symbol, instrument) in contracts {
-            let _ = self
-                .services
-                .feed
-                .subscribe(&exchange, &symbol, Some(&instrument));
+        let listings = self.services.contracts.as_ref();
+        for (exchange, symbol, kept) in contracts {
+            if let Some(instrument) = priced_by(listings, &exchange, &symbol, kept, now) {
+                let _ = self
+                    .services
+                    .feed
+                    .subscribe(&exchange, &symbol, Some(&instrument));
+            }
         }
     }
 

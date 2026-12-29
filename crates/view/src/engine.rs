@@ -73,6 +73,17 @@ pub mod route {
     pub const SIGN_IN: &str = "/v1/auth/login";
     /// Retires the presented session at once.
     pub const SIGN_OUT: &str = "/v1/auth/logout";
+    /// Makes the operator's account when there is none (POST): a name, an
+    /// email address, a password and a PIN. Public, and refused (409) once
+    /// an account exists. Answers with a session that can finish setup.
+    pub const SETUP: &str = "/v1/auth/setup";
+    /// Opens the credential vault with a new secret while setup is
+    /// unfinished (POST). A secret already kept is left alone.
+    pub const SETUP_VAULT: &str = "/v1/auth/setup/vault";
+    /// Carries on an unfinished setup with the account's password (POST).
+    pub const SETUP_RESUME: &str = "/v1/auth/setup/resume";
+    /// Marks setup finished (POST). Refused (409) while the vault is shut.
+    pub const SETUP_COMPLETE: &str = "/v1/auth/setup/complete";
     /// The engine's health: brokers, storage, and the host's disk, memory,
     /// processor, graphics card and network. Needs a session. Answers 503
     /// with the same body when anything is degraded.
@@ -1088,7 +1099,8 @@ pub struct SignedIn {
     pub username: Option<String>,
     /// When the session ends (RFC 3339): the next 08:00 IST.
     pub expires_at: String,
-    /// The mode the session starts in.
+    /// The mode the session starts in; carrying on a setup leaves it out.
+    #[serde(default)]
     pub mode: String,
 }
 

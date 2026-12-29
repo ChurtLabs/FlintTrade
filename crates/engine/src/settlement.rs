@@ -10,12 +10,12 @@
 use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::brokers::upstox::from_upstox_instrument_key;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::{Expired, Settlement};
 use time::Date;
 
 use crate::Engine;
+use crate::contracts::instrument_of;
 use crate::practice::{PracticeDesk, work};
 
 /// The daily closing prices of indexes and shares.
@@ -34,12 +34,6 @@ impl ClosingPrices for NoCloses {
     fn close_on(&self, _key: &str, _expiry: Date, _today: Date) -> Option<Decimal> {
         None
     }
-}
-
-/// FlintTrade's id for the prices the broker names `key`.
-fn instrument(key: &str) -> Option<String> {
-    let (exchange, token) = from_upstox_instrument_key(key).ok()?;
-    Some(format!("{}:{token}", exchange.code()))
 }
 
 impl PracticeDesk {
@@ -94,7 +88,7 @@ impl Engine {
             let done = state.practice.settle(&prices, now);
             for shares in &done.delivered {
                 // So the shares are marked at live prices from now on.
-                let id = keys.get(&shares.symbol).and_then(|key| instrument(key));
+                let id = keys.get(&shares.symbol).and_then(|key| instrument_of(key));
                 if let (Some(store), Some(id)) = (&mut state.practice.store, id) {
                     let _ =
                         store.watch(&state.practice.book, &shares.exchange, &shares.symbol, &id);

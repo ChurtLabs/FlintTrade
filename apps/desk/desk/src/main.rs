@@ -26,6 +26,7 @@ mod basket;
 mod chart_screen;
 mod engine;
 mod evaluation_window;
+mod first_run_window;
 mod fonts;
 mod gpu;
 mod hotkeys;

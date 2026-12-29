@@ -77,6 +77,7 @@ mod tests {
             "automation_window.rs",
             "evaluation_window.rs",
             "studio_window.rs",
+            "first_run_window.rs",
         ] {
             let text = std::fs::read_to_string(src.join(file)).expect("source");
             assert_eq!(

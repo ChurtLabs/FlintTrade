@@ -123,6 +123,16 @@ impl DeskLock {
         }
     }
 
+    /// Takes the guard found again after setup gave the account a PIN: the
+    /// desk stays open, and can be locked from now on. A desk that already
+    /// has a guard keeps it.
+    pub fn take_guard(&mut self, guard: Guard, cx: &mut Context<'_, Self>) {
+        if !self.has_pin() && matches!(guard, Guard::Pin(_)) {
+            self.guard = guard;
+            cx.notify();
+        }
+    }
+
     fn unlock(&mut self, cx: &mut Context<'_, Self>) {
         if self.locked && self.pin().is_some() {
             self.locked = false;

@@ -327,6 +327,15 @@ locked.
   time the box changes, after the request and when another section is shown. The session is held in memory only, never saved or logged, and
   is ended in the engine and forgotten when the desk locks, quits or signs out,
   and at 08:00 IST, when the engine ends it anyway.
+- **A new user.** While the engine has no account, or setup stopped part way,
+  the desk opens **Set up FlintTrade** once by itself, and System keeps a
+  button for it. Six steps: what trading risks, the account (name, email,
+  password and six-digit PIN), how you trade, your broker, the limits that are
+  on from the start, and what is ready. How you trade only picks the layouts
+  put on the desk. Setup opens the engine's credential vault with a secret made
+  at random, which the engine keeps; the desk forgets it, and wipes the
+  password and PIN once the account is made. Setup stopped half way carries on
+  after the account's password.
 - **What it shows.** The engine's health (overall, broker sessions, storage,
   disk, memory, the engine's own memory, processor, graphics memory and
   network; "Not measured" where the engine measured nothing), order latency by
@@ -335,9 +344,9 @@ locked.
   newest ten events of today's order and safety audit, all in IST. It reads
   them every 30 seconds while System is open, and **Read now** reads them at
   once.
-- **Read only.** Signing in and out are the only requests that are not reads,
-  and no request is ever sent twice. Nothing here sends an order or changes a
-  setting.
+- **Read only.** Setup, signing in and signing out are the only requests that
+  are not reads, and no request is ever sent twice. Nothing here sends an order
+  or changes a setting.
 - **When the engine is not running** System says so, and lists what it would
   show as "Set in the engine for now"; the desk has no mode until it can read the engine.
 - **The address** is `engine_url` in `desk-settings.json`. Only a loopback

@@ -70,7 +70,7 @@ in the repository notice and source headers.
 - **[Technology stack](TECH_STACK.md)** — what each major dependency does, where its version is recorded, and how dependency updates are reviewed.
 - **[CI and quality contract](CI.md)** — how the per-push pipeline is shaped, how to interpret failure logs, how the nightly cross-platform matrix works.
 - **[Setup guides](setup/)** — pick the file that matches your operating system, follow it end-to-end, you should have a green test run inside an hour.
-- **[Static IP](setup/static-ip-setup.md)**, **[Email](setup/email.md)**, and **[Backup](setup/backup.md)** — operator notes for broker access, recovery email, and ordinary bhavcopy archives.
+- **[Static IP](setup/static-ip-setup.md)**, **[Email](setup/email.md)**, and **[Backup](setup/backup.md)** — operator notes for broker access, recovery email, and the encrypted workspace backup.
 - **[Glossary](GLOSSARY.md)** — shared product vocabulary.
 - **[References](REFERENCES.md)** — public credit and attribution notes.
 - **[Roadmap](../ROADMAP.md)** — what works today, what is in progress, and what comes next.
