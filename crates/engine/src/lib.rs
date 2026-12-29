@@ -39,6 +39,8 @@
 //!   mode change behind the screen-only guard and signing out, on the account
 //!   files the Python engine keeps. The host serves it behind a switch of its
 //!   own.
+//! - [`strategies`]: the user's saved strategies, every version of each.
+//!   Saving one never starts it.
 //! - [`practice`]: the Practice book behind the routes. LIMIT and stop
 //!   orders rest and fill from live ticks ([`Engine::on_tick`]); the MIS
 //!   square-off prices every open MIS position from its latest tick, no
@@ -81,6 +83,7 @@ pub mod practice;
 pub mod session;
 pub mod settlement;
 pub mod signin;
+pub mod strategies;
 pub mod words;
 
 use std::collections::BTreeMap;
@@ -212,6 +215,8 @@ pub struct Services {
     pub practice: Option<PathBuf>,
     /// The saved order limits. `None` keeps them in memory.
     pub limits: Option<PathBuf>,
+    /// The user's saved strategies. `None` keeps none.
+    pub strategies: Option<PathBuf>,
     /// The PIN the order limits change behind.
     pub pin: Box<dyn PinCheck>,
 }
@@ -236,6 +241,7 @@ impl Services {
             closes: Box::new(settlement::NoCloses),
             practice: None,
             limits: None,
+            strategies: None,
             pin: Box::new(NoPin),
         }
     }
@@ -370,6 +376,7 @@ impl Engine {
                 | order_limits::LIMITS_PATH
                 | ai_permission::PERMISSION_PATH
         ) || path == orders::EXIT_ALL_PATH
+            || strategies::route_of(path).is_some()
             || path.starts_with(orders::ORDERS_PREFIX)
     }
 
@@ -387,6 +394,9 @@ impl Engine {
         }
         if path == ai_permission::PERMISSION_PATH {
             return matches!(*method, Method::GET | Method::PUT | Method::DELETE);
+        }
+        if let Some(route) = strategies::route_of(path) {
+            return route.takes(method);
         }
         if *method == Method::GET {
             return practice::read_of(path).is_some();
@@ -462,6 +472,10 @@ impl Engine {
                 Method::DELETE => with(ai_permission::stop),
                 _ => not_allowed(),
             };
+        }
+        if strategies::is_ours(path) {
+            // Nothing of an order's: the state is not held for it.
+            return strategies::handle(services, request);
         }
         if *method == Method::GET
             && let Some(what) = practice::read_of(path)

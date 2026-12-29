@@ -19,6 +19,7 @@ on:
       - crates/feed/**
       - crates/store/**
       - crates/automation/**
+      - crates/strategy/**
       - crates/studio/**
       - crates/models/**
       - deny.toml
