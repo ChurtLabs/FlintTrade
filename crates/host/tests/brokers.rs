@@ -443,6 +443,129 @@ async fn both_account_lists_say_the_account_is_signed_in() {
     assert!(!list.to_string().contains("tok-one"));
 }
 
+/// The row of `list` for `broker`.
+fn row<'a>(list: &'a Value, broker: &str) -> &'a Value {
+    list.as_array()
+        .and_then(|rows| rows.iter().find(|row| row["adapter_id"] == broker))
+        .unwrap_or_else(|| panic!("no {broker} in {list}"))
+}
+
+/// The names of the fields each way in asks for, by the way's kind.
+fn asked(row: &Value) -> Vec<(String, Vec<String>)> {
+    let ways = row["auth_methods"].as_array().expect("ways");
+    let text = |value: &Value| value.as_str().expect("text").to_owned();
+    ways.iter()
+        .map(|way| {
+            assert!(!text(&way["label"]).is_empty() && !text(&way["description"]).is_empty());
+            let fields = way["fields"].as_array().expect("fields");
+            assert!(fields.iter().all(|field| !text(&field["label"]).is_empty()));
+            let names = fields.iter().map(|field| text(&field["name"])).collect();
+            (text(&way["kind"]), names)
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &upstox, &clock).await;
+    let (status, list) = desk.get("/api/v1/native/brokers").await;
+    assert_eq!(status, 200, "{list}");
+    let brokers = &list["data"]["brokers"];
+    let ids: Vec<_> = brokers
+        .as_array()
+        .expect("brokers")
+        .iter()
+        .map(|row| row["adapter_id"].as_str().expect("id"))
+        .collect();
+    // Flask's own order first, then the ones it does not know.
+    assert_eq!(
+        ids,
+        [
+            "kotakneo",
+            "upstox",
+            "groww",
+            "zerodha",
+            "tradesmart",
+            "deltaexchange",
+            "dhan",
+            "indmoney"
+        ]
+    );
+    for broker in &ids[1..] {
+        let row = row(brokers, broker);
+        assert_eq!(row["connectable"], true, "{broker}");
+        assert_eq!(row["native_connect_blockers"], json!([]), "{broker}");
+        // No Python package stands between the person and these.
+        assert_eq!(row["sdk_pin"], json!(null), "{broker}");
+        assert_eq!(row["sdk_attestation"]["status"], "not_required", "{broker}");
+        assert_eq!(row["oauth_redirect_uri"], REDIRECT, "{broker}");
+        assert!(!row["exchanges"].as_array().expect("exchanges").is_empty());
+        assert_eq!(row["requires_static_ip"], *broker != "deltaexchange");
+        // Each form names exactly what the broker's sign-in asks for.
+        let adapter = desk.accounts.broker(broker).expect("broker");
+        let forms = asked(row);
+        for way in adapter.ways() {
+            let names: Vec<_> = way
+                .fields
+                .iter()
+                .map(|field| field.name.to_owned())
+                // On a broker's page the account's own name is the client id.
+                .filter(|name| way.code != "browser" || name != "client_id")
+                .collect();
+            let kind = if way.code == "browser" {
+                "oauth"
+            } else {
+                "direct"
+            };
+            assert!(
+                forms.contains(&(kind.to_owned(), names)),
+                "{broker} {}: {forms:?}",
+                way.code
+            );
+        }
+        let secret = row["auth_methods"].to_string();
+        assert!(secret.contains(r#""secret":true"#), "{broker}");
+    }
+    assert_eq!(row(brokers, "zerodha")["display_name"], "Zerodha");
+    assert_eq!(row(brokers, "tradesmart")["display_name"], "TradeSmart");
+    // What Flask says of the rest of a broker it knows is kept.
+    let known = row(brokers, "upstox");
+    assert_eq!(
+        row(brokers, "groww")["exchanges"],
+        json!(["NSE", "BSE", "NFO", "BFO"])
+    );
+    assert_eq!(known["mcp"], json!({"docs_url": "x"}));
+    assert_eq!(known["postback_uri"], "http://127.0.0.1/post");
+    // Upstox's year-long token reads and never trades.
+    let ways = known["auth_methods"].as_array().expect("ways");
+    assert_eq!(ways.len(), 3);
+    assert_eq!(
+        ways[2]["credential_defaults"],
+        json!({"read_only": "true"}),
+        "{ways:?}"
+    );
+    assert!(
+        ways[..2]
+            .iter()
+            .all(|way| way["credential_defaults"] == json!({}))
+    );
+    // Flask signs in to the others, so their rows stay as it wrote them.
+    assert_eq!(
+        *row(brokers, "kotakneo"),
+        json!({"adapter_id": "kotakneo", "display_name": "Kotak Neo", "connectable": true,
+               "auth_methods": [{"id": "totp_mpin"}], "sdk_pin": "kotakneoapi",
+               "sdk_attestation": {"status": "ok"}})
+    );
+
+    let (_, tools) = desk.get("/api/v1/broker/mcp").await;
+    let row_of = |broker| row(&tools["brokers"], broker);
+    assert_eq!(row_of("groww")["connectable"], true);
+    assert_eq!(row_of("groww")["native_connect_blockers"], json!([]));
+    assert_eq!(row_of("else")["connectable"], false);
+    assert_eq!(tools["brokers"].as_array().expect("rows").len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_outlives_a_restart_but_not_its_end() {
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
@@ -697,6 +820,72 @@ async fn a_zerodha_account_signs_in_the_same_way_and_outlives_a_restart() {
     assert_eq!(desk2.get(funds).await.0, 200, "at five in the morning");
     *clock.0.lock().expect("clock") += Duration::hours(1);
     assert_eq!(desk2.get(funds).await.0, 409, "at six");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &stand_in, &clock).await;
+    let answer = json!({"user_id": "ZR1234", "access_token": "kite-day"});
+    stand_in.will("/session/token", 200, &data(&answer));
+    // An account Flask lists already is not listed twice.
+    desk.sign_in().await;
+    let mut asked = app("kite");
+    asked["adapter_id"] = json!("zerodha");
+    asked["label"] = json!("Long term");
+    let state = desk.start(&asked).await;
+    let back = format!("action=login&status=success&request_token=one-use&state={state}");
+    assert_eq!(desk.land(&back).await.0, 200);
+
+    let ends = datetime!(2026-12-30 06:00 +5:30).unix_timestamp();
+    let (_, list) = desk.get(ACCOUNTS).await;
+    let rows = &list["data"]["accounts"];
+    assert_eq!(rows.as_array().expect("rows").len(), 3, "{rows}");
+    assert_eq!(
+        *row(rows, "zerodha"),
+        json!({"adapter_id": "zerodha", "account_id": "kite", "label": "Long term",
+               "is_primary": false, "has_session": true, "expires_at": ends,
+               "read_only": false, "read_smoke_ok": true})
+    );
+    let (_, page) = desk.get("/api/v1/accounts/status").await;
+    let rows = page["data"]["accounts"].as_array().expect("rows");
+    assert_eq!(rows.len(), 3, "{page}");
+    let mut kite = rows[2].clone();
+    let looked = kite["checked_at"].take();
+    assert_eq!(looked, "2026-12-29T10:00:00+05:30");
+    assert_eq!(
+        kite,
+        json!({"source": "native", "broker": "zerodha", "broker_display": "Zerodha",
+               "account_id": "kite", "name": "Long term", "enabled": true,
+               "connected": true, "authenticated": true, "needs_reauth": false,
+               "login_retryable": false, "latency_ms": 0, "error": "",
+               "checked_at": null, "expires_at": ends})
+    );
+    assert_eq!(
+        page["data"]["summary"],
+        json!({"total": 3, "connected": 2, "authenticated": 2, "needs_reauth": 1})
+    );
+
+    // Past Kite's day it is still listed, as one to sign in to again.
+    *clock.0.lock().expect("clock") += Duration::days(1);
+    let (_, list) = desk.get(ACCOUNTS).await;
+    assert_eq!(
+        *row(&list["data"]["accounts"], "zerodha"),
+        json!({"adapter_id": "zerodha", "account_id": "kite", "label": "Long term",
+               "is_primary": false, "has_session": false, "expires_at": null})
+    );
+    let (_, page) = desk.get("/api/v1/accounts/status").await;
+    let kite = &page["data"]["accounts"][2];
+    assert_eq!(
+        (&kite["connected"], &kite["needs_reauth"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(kite["error"], "Needs a fresh sign-in.");
+
+    let gone = "/api/v1/native/accounts/zerodha/kite";
+    assert_eq!(desk.change("DELETE", gone, &json!({})).await.0, 200);
+    let (_, list) = desk.get(ACCOUNTS).await;
+    assert_eq!(list["data"]["accounts"].as_array().expect("rows").len(), 2);
 }
 
 // ---------------------------------------------------------- Delta Exchange

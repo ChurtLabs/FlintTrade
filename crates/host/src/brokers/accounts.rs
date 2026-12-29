@@ -261,6 +261,17 @@ fn held_text(held: &pyjson::Value, name: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// An account the vault holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The broker, and the account's id there.
+    pub place: AccountRef,
+    /// The name the person gave it.
+    pub label: String,
+    /// Whether it is marked primary.
+    pub is_primary: bool,
+}
+
 /// Whether `way` asks for `name`, and it was filled in.
 fn asks_for(way: &Way, name: &str, value: &Secret) -> bool {
     way.fields.iter().any(|field| field.name == name) && !value.expose().trim().is_empty()
@@ -333,6 +344,12 @@ impl Accounts {
             .find(|broker| broker.broker().code() == adapter)
     }
 
+    /// The brokers signed in to here.
+    #[must_use]
+    pub fn brokers(&self) -> &[Arc<dyn BrokerAccount>] {
+        &self.brokers
+    }
+
     /// Where the brokers send people back to.
     #[must_use]
     pub fn redirect(&self) -> &str {
@@ -384,6 +401,29 @@ impl Accounts {
     pub async fn wake(self: &Arc<Self>) {
         let this = Arc::clone(self);
         let _ = blocking(move || this.open_vault().map(|_| ())).await;
+    }
+
+    /// The accounts the vault holds at the brokers signed in to here, oldest
+    /// first; none when it cannot be read.
+    pub async fn held(self: &Arc<Self>) -> Vec<Held> {
+        let this = Arc::clone(self);
+        let read = blocking(move || {
+            let accounts = this.open_vault()?.accounts();
+            let accounts = accounts.map_err(|_| Refused::VaultClosed)?;
+            let ours = accounts.into_iter().filter_map(|account| {
+                let place = AccountRef {
+                    adapter: account.selector.adapter_id().to_owned(),
+                    account: account.selector.account_id().to_owned(),
+                };
+                this.broker(&place.adapter).is_some().then_some(Held {
+                    place,
+                    label: account.label,
+                    is_primary: account.is_primary,
+                })
+            });
+            Ok(ours.collect())
+        });
+        read.await.unwrap_or_default()
     }
 
     /// The account's session, while it lasts. [`wake`](Self::wake) first.
