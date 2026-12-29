@@ -323,8 +323,9 @@ changes how or whether an order is sent.
   [System and the engine](#system-and-the-engine)).
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
-- **About:** the version, the licence (GNU AGPL, version 3 only) and the
-  typefaces' licence.
+- **About:** the version, the licence (GNU AGPL, version 3 only), the
+  typefaces' licence, and **by churtlabs**, which opens the makers' site in
+  the browser.
 
 ### System and the engine
 

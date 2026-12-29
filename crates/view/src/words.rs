@@ -1993,6 +1993,10 @@ pub mod settings {
     /// About: under the credits.
     pub const ABOUT_DETAIL: &str = "FlintTrade is free software. You can share and change it \
         under the GNU Affero General Public License, version 3 only.";
+    /// About: the button to the site of who makes it.
+    pub const MAKER: &str = "by churtlabs";
+    /// That site.
+    pub const MAKER_SITE: &str = "https://www.churtlabs.workers.dev";
 
     // The profile menu in the top bar.
     /// The profile button's name for screen readers.

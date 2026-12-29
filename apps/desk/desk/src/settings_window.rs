@@ -114,6 +114,7 @@ mod press {
     pub const ENGINE_SIGN_OUT: &str = "engine-sign-out";
     pub const ENGINE_REFRESH: &str = "engine-refresh";
     pub const SET_UP: &str = "set-up";
+    pub const MAKER: &str = "maker";
 }
 
 /// The desk's own on-or-off settings.
@@ -831,7 +832,10 @@ impl SettingsView {
     fn about(b: &mut Builder) {
         b.heading("app-name", desk::APP_NAME, None);
         rows(b, "about-rows", &settings_panel::about());
-        b.quiet("about-detail", w::ABOUT_DETAIL);
+        b.quiet("about-detail", w::ABOUT_DETAIL).controls(
+            "maker-row",
+            vec![button(press::MAKER, w::MAKER, ButtonLook::Outline, false)],
+        );
     }
 
     /// The window's page: the groups' sections down its side, and the
@@ -934,6 +938,7 @@ impl SettingsView {
                 press::AI_STOP => self.stop_ai(cx),
                 press::KILL_OFF => self.turn_kill_off(cx),
                 press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
+                press::MAKER => cx.open_url(w::MAKER_SITE),
                 press::SET_UP => self.desk.update(cx, |d, cx| d.open_first_run(cx)),
                 press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
                 press::ENGINE_REFRESH => {
@@ -1046,6 +1051,20 @@ mod tests {
                 .collect();
             assert_eq!(chosen, [shown.name()]);
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn about_links_to_who_makes_it() {
+        let mut b = Builder::window();
+        SettingsView::about(&mut b);
+        let page = serde_json::to_value(b.finish()).expect("json");
+        let row = page["blocks"]
+            .as_array()
+            .and_then(|blocks| blocks.last())
+            .expect("a block")
+            .to_string();
+        assert!(row.contains(press::MAKER) && row.contains("by churtlabs"));
+        assert!(w::MAKER_SITE.starts_with("https://"));
     }
 
     #[::core::prelude::v1::test]
