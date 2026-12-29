@@ -108,7 +108,7 @@ and earlier real-account read evidence remain historical, not new SDK proof.
 | Item | Status | Notes |
 |---|---|---|
 | Historical download + time-remaining + safety monitor | ✅ | `HistoricalDownloadPanel` (ETA, free-disk, refused/aborted) |
-| Native tick capture to storage | 🟡 | Unavailable pending a native stream source. Retained local tick storage and processing remain available; an environment flag does not enable capture. |
+| Native tick capture to storage | 🟡 | The engine host records every price its Upstox feed carries, on by default, with a size limit and a stop when the disk is nearly full. Tested on recorded data; not yet run on a real Upstox connection. |
 | Daily DB optimise + tick retention | ✅ | Nightly cron (CHECKPOINT/ANALYZE + prune); scheduler started |
 | Per-broker customisable API rate limits | ✅ | Config + live-apply UI |
 | Live order-flow footprint | ✅ | Aggregator fed from the tick stream (Lee-Ready side classification); honest synthetic fallback |

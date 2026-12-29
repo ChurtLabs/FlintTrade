@@ -21,6 +21,7 @@
 //! recorded operation. [`practice`] keeps the Practice account the engine
 //! trades. [`order_limits`] is the third database Rust owns: the order limits
 //! the user set, each account's day of loss and its overtrading guard.
+//! `recordings` keeps the live prices the app records, one folder a day.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -39,6 +40,8 @@ pub mod notices;
 pub mod order_limits;
 pub mod practice;
 pub mod pyjson;
+#[cfg(feature = "duckdb")]
+pub mod recordings;
 pub mod scan_alerts;
 pub mod snapshot;
 pub mod sqlite;
