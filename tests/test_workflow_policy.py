@@ -146,7 +146,10 @@ def _has_frequent_trigger(on_block: dict[str, Any]) -> tuple[bool, list[str]]:
 _EVENT_NAME_EQ_RE = re.compile(r"github\.event_name\s*==\s*['\"]([a-z_]+)['\"]")
 
 
-def _if_restricts_to_safe_events(if_expr: str | None) -> bool:
+_EVENT_SCHEDULE_EQ_RE = re.compile(r"github\.event\.schedule\s*==\s*'([^']+)'")
+
+
+def _if_restricts_to_safe_events(if_expr: str | None, crons: list[str]) -> bool:
     """True if a job-level ``if:`` confines the job to safe events only.
 
     The safe events are ``schedule`` and ``workflow_dispatch``. We recognise
@@ -154,14 +157,33 @@ def _if_restricts_to_safe_events(if_expr: str | None) -> bool:
     OR-ed with ``workflow_dispatch``). Any reference to a frequent event name,
     or an ``if:`` we cannot prove is safe, returns False so the job is still
     judged against the workflow triggers — i.e. we fail closed.
+
+    ``schedule`` is safe only while none of the workflow's ``crons`` is daily.
+    A workflow that also has a daily one must name the slower cron instead:
+    ``github.event.schedule == '30 21 * * 6'``.
     """
     if not if_expr:
         return False
     referenced = _EVENT_NAME_EQ_RE.findall(if_expr)
-    if not referenced:
+    named_crons = _EVENT_SCHEDULE_EQ_RE.findall(if_expr)
+    if not referenced and not named_crons:
         return False
-    safe = {"schedule", "workflow_dispatch"}
-    return all(name in safe for name in referenced)
+    safe = {"workflow_dispatch"}
+    if not any(_cron_is_daily_or_more_frequent(cron) for cron in crons):
+        safe.add("schedule")
+    return all(name in safe for name in referenced) and not any(
+        _cron_is_daily_or_more_frequent(cron) for cron in named_crons
+    )
+
+
+def test_a_daily_cron_needs_the_job_to_name_a_slower_one() -> None:
+    daily, weekly = "30 21 * * *", "30 21 * * 6"
+    guard = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    assert _if_restricts_to_safe_events(guard, [weekly])
+    assert not _if_restricts_to_safe_events(guard, [daily, weekly])
+    named = "github.event.schedule == '{}' || github.event_name == 'workflow_dispatch'"
+    assert _if_restricts_to_safe_events(named.format(weekly), [daily, weekly])
+    assert not _if_restricts_to_safe_events(named.format(daily), [daily, weekly])
 
 
 def _runner_os_strings(job: dict[str, Any]) -> list[str]:
@@ -291,7 +313,7 @@ def test_no_expensive_runner_on_frequent_trigger(rel: str, doc: dict[str, Any]) 
         expensive = _expensive_os_in(_runner_os_strings(job))
         if not expensive:
             continue
-        if _if_restricts_to_safe_events(job.get("if")):
+        if _if_restricts_to_safe_events(job.get("if"), _schedule_crons(on_block)):
             # The job's own `if:` confines it to schedule / workflow_dispatch,
             # so the frequent workflow trigger never reaches it.
             continue
