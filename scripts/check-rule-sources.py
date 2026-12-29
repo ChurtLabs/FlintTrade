@@ -39,13 +39,16 @@ class Result:
 
 
 def _plain(page: str) -> str:
-    """The page's text with tags gone and no spaces, so 0.03 % reads as 0.03%."""
-    return re.sub(r"\s+", "", html.unescape(re.sub(r"<[^>]*>", " ", page)))
+    """The page's text, with a space where each tag was."""
+    return html.unescape(re.sub(r"<[^>]*>", " ", page))
 
 
 def _has(text: str, figure: str) -> bool:
-    """Whether ``figure`` stands on its own, not inside a longer number."""
-    wanted = re.escape(re.sub(r"\s+", "", figure))
+    """Whether ``figure`` stands on its own, not inside a longer number.
+
+    A sign may stand apart from its number, as in ``0.03 %`` or ``₹ 20``.
+    """
+    wanted = re.escape(figure).replace("%", r"\s*%").replace("₹", r"₹\s*")
     before = r"(?<![\d.,])" if figure[0].isdigit() else ""
     after = r"(?![\d]|[.,]\d)" if figure[-1].isdigit() else ""
     return re.search(before + wanted + after, text) is not None

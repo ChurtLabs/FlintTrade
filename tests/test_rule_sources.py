@@ -65,6 +65,11 @@ def test_a_figure_inside_a_longer_number_does_not_count(check: ModuleType) -> No
     assert len(result.findings) == 1
 
 
+def test_a_figure_after_a_full_stop_or_in_the_next_cell_counts(check: ModuleType) -> None:
+    page = "<p>Sold the same day. 0.03% applies.</p><td>1</td><td>0.03%</td><td>₹ 20</td><td>5</td>"
+    assert check.check([_source()], lambda _url: page, _TODAY).findings == []
+
+
 def test_a_page_that_cannot_be_read_is_not_a_change(check: ModuleType) -> None:
     def refuse(_url: str) -> str:
         raise OSError("refused")
