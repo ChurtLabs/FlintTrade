@@ -29,6 +29,42 @@
     },
     {
       "exchange": "ANY",
+      "segment": "equity_fund_delivery",
+      "component": "stt",
+      "side": "sell",
+      "basis": "turnover",
+      "rate": "0.00001",
+      "per_contract_inr": "0",
+      "effective_from": "2013-06-01",
+      "effective_to": null,
+      "citation": "Securities Transaction Tax on units of an equity-oriented fund, delivery: 0.001% on the sale and nil on the purchase, the same before and after 1 April 2026. NSE, https://www.nseindia.in/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies (updated 17 April 2026). In force since 1 June 2013: NSE/FATAX/23500."
+    },
+    {
+      "exchange": "ANY",
+      "segment": "other_fund_delivery",
+      "component": "stt",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0",
+      "per_contract_inr": "0",
+      "effective_from": "2004-10-01",
+      "effective_to": null,
+      "citation": "No Securities Transaction Tax on units of a fund that is not equity-oriented: the taxed list names shares and units of an equity-oriented fund only. NSE, https://www.nseindia.in/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies (updated 17 April 2026). Zerodha and Geojit say the same of gold, liquid, gilt and international funds (read 29 December 2026)."
+    },
+    {
+      "exchange": "ANY",
+      "segment": "other_fund_intraday",
+      "component": "stt",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0",
+      "per_contract_inr": "0",
+      "effective_from": "2004-10-01",
+      "effective_to": null,
+      "citation": "No Securities Transaction Tax on units of a fund that is not equity-oriented: the taxed list names shares and units of an equity-oriented fund only. NSE, https://www.nseindia.in/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies (updated 17 April 2026). Zerodha and Geojit say the same of gold, liquid, gilt and international funds (read 29 December 2026)."
+    },
+    {
+      "exchange": "ANY",
       "segment": "equity_futures",
       "component": "stt",
       "side": "sell",

@@ -148,6 +148,15 @@ the dates it applies from and to. Checked on 29 December 2026:
 - The buyer of a commodity option that is exercised pays
   [0.0001% of the strike price](https://www.nccl.co.in/clearing-settlement/commodity-transaction-tax/)
   as transaction tax.
+- An exchange-traded fund that mostly holds shares listed in India pays
+  [0.001% on the sale](https://www.nseindia.in/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies)
+  when held overnight and nothing on the purchase, since
+  [1 June 2013](https://nsearchives.nseindia.com/content/circulars/FATAX23500.pdf);
+  sold the same day, it pays 0.025% as shares do. The tax does not cover other
+  funds: Zerodha and Geojit name
+  [gold, liquid, gilt and international funds](https://support.zerodha.com/category/account-opening/charges-at-zerodha/articles/stt-etfs),
+  and silver, which they do not name, is counted with them. A trade not marked
+  as a fund is charged as a share, which is never less.
 
 ## Expiry days and settlement by date
 
