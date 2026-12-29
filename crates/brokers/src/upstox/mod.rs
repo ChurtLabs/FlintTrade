@@ -245,9 +245,13 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
         exchange: &str,
         product: &str,
     ) -> Result<i64, WriteError> {
+        let key = self
+            .resolver
+            .instrument_key(symbol, exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
         let response = self.send(&mapping::positions_request()).await?;
         let answer = mapping::answer(&response, WriteError::ReadInvalid)?;
-        mapping::net_position(&answer, symbol, exchange, product)
+        mapping::net_position(&answer, key.trim(), product)
     }
 
     async fn order_status(&self, order_id: &str) -> Result<OrderStatus, WriteError> {

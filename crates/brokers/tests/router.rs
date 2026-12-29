@@ -584,6 +584,35 @@ fn an_exit_with_no_open_position_is_refused() {
 }
 
 #[test]
+fn an_options_exit_finds_its_position_by_upstoxs_key() {
+    let mock = Mock::default();
+    mock.answer("/v3/order/place", 200, &ACK());
+    let row = |key: &str, name: &str, quantity: i64| {
+        json!({
+            "instrument_token": key, "trading_symbol": name, "exchange": "NFO",
+            "product": "D", "quantity": quantity
+        })
+    };
+    // Upstox writes the contract its own way.
+    let both = json!({"status": "success", "data": [
+        row("NSE_FO|43920", "NIFTY 24550 CE 29 DEC 26", 650),
+        row("NSE_FO|43919", "NIFTY 24500 CE 29 DEC 26", 65),
+    ]});
+    mock.answer("/v2/portfolio/short-term-positions", 200, &both);
+    let mut order = exit_order("130");
+    order.symbol = "NIFTY29DEC2624500CE".into();
+    order.exchange = "NFO".into();
+    order.product = "NRML".into();
+    order.price = "100".into();
+    let mut call = Call::live();
+    call.last_price = Some(d("100"));
+    place(&mut router(), &adapter(&mock, false), &order, &call, 44).unwrap();
+    let sent = mock.sent();
+    assert_eq!(body(&sent[1])["quantity"], 65);
+    assert_eq!(body(&sent[1])["instrument_token"], "NSE_FO|43919");
+}
+
+#[test]
 fn an_exit_whose_position_cannot_be_read_is_not_sent() {
     let mock = Mock::default();
     mock.answer("/v3/order/place", 200, &ACK());
@@ -1090,33 +1119,34 @@ fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
     router.record_snapshot("upstox", "A1", &[], later).unwrap();
     let still = place(&mut router, &broker, &limit_order(), &call, 87);
     assert_eq!(still.map_err(|r| r.code()), Err("lifecycle_faulted"));
+}
 
-    // A broker refusal after the call is unknown too.
-    let refusing = Mock::default();
-    refusing.answer(
-        "/v3/order/place",
-        400,
-        &json!({"status": "error", "errors": [{"errorCode": "UDAPI100500", "message": "x"}]}),
-    );
-    let mut fresh = WriteRouter::new(
-        AlgoTagGuard::new(Vec::<(
-            String,
-            flinttrade_core::safety::algo_tag::AlgoTagConfig,
-        )>::new()),
-        OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
-        LiveBand::l1_default(),
-    );
-    assert!(
-        place(
-            &mut fresh,
-            &adapter(&refusing, false),
-            &limit_order(),
-            &call,
-            88
-        )
-        .is_err()
-    );
-    assert_eq!(fresh.lifecycle().unresolved_outcomes().len(), 1);
+#[test]
+fn an_order_the_broker_turned_down_is_not_unknown() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let mut router = router();
+    let error = json!({"status": "error", "errors": [
+        {"errorCode": "UDAPI100049", "message": "Not enough funds"}
+    ]});
+    for (seed, status) in [(70, 400), (71, 401), (72, 429)] {
+        mock.answer("/v3/order/place", status, &error);
+        let mut call = Call::live();
+        call.monotonic += Decimal::from(seed);
+        let refused = place(&mut router, &broker, &limit_order(), &call, seed);
+        assert!(matches!(refused, Err(RouterRefusal::Broker(_))), "{status}");
+        assert!(router.lifecycle_faults().is_empty(), "{status}");
+    }
+    mock.answer("/v3/order/place", 200, &ACK());
+    place(&mut router, &broker, &limit_order(), &Call::live(), 73).unwrap();
+    // The broker's own failure and its timeout say nothing about the order.
+    for (seed, status) in [(74, 500), (75, 408)] {
+        let mut router = self::router();
+        mock.answer("/v3/order/place", status, &error);
+        let failed = place(&mut router, &broker, &limit_order(), &Call::live(), seed);
+        assert!(failed.is_err());
+        assert_eq!(router.lifecycle_faults().len(), 1, "{status}");
+    }
 }
 
 #[test]
