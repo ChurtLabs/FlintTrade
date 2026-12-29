@@ -23,7 +23,7 @@ crates/
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
-  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script first) into the strategy file, with a line-by-line report, with no input or output
+  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -89,7 +89,7 @@ Not in version 1: monthly candles, several instruments, option legs chosen by st
 
 ### Imported strategies
 
-`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), and OpenAlgo Flow workflows exported as JSON. The original is only read, never run.
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), OpenAlgo Flow workflows exported as JSON, Python scripts and notebooks, AmiBroker formulas and Chartink scans. `Platform::guess` works out which one a text is, or says nothing when it can't tell. The original is only read, never run.
 
 - **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
 - **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.

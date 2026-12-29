@@ -2,10 +2,12 @@
 //!
 //! [`pine`] reads TradingView's Pine Script, [`python`] scripts and notebooks
 //! for Python's trading libraries, [`flow`] OpenAlgo's Flow workflows,
-//! [`amibroker`] AmiBroker's formulas and [`chartink`] Chartink's scans. An import is a [`StrategyFile`] and a [`Report`] that marks
-//! every line of the original as converted, changed, not converted or left
-//! out. A line that affects orders and could
-//! not be converted stays in the file as
+//! [`amibroker`] AmiBroker's formulas and [`chartink`] Chartink's scans.
+//! [`Platform::guess`] tells them apart by their text.
+//!
+//! An import is a [`StrategyFile`] and a [`Report`] that marks every line of
+//! the original as converted, changed, not converted or left out. A line that
+//! affects orders and could not be converted stays in the file as
 //! [`Action::NotConverted`](flinttrade_strategy::file::Action::NotConverted),
 //! and a file with one never runs. Nothing is guessed: a difference that can
 //! change a trade is named on its line.
@@ -25,11 +27,13 @@ pub mod chartink;
 pub mod compare;
 pub mod flow;
 pub mod pine;
+mod platform;
 pub mod python;
 mod report;
 #[cfg(test)]
 mod seen;
 
+pub use platform::Platform;
 pub use report::{Line, Mark, Report};
 
 /// What a script does not say about itself.
