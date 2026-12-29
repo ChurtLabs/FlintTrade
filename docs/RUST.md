@@ -26,6 +26,7 @@ crates/
   learn/            flinttrade-learn: the Learn area's lessons and trading words, built in from docs/learn, sorted by kind of trader; its tests check the pages' links and sums
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
   strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
+  sandbox/          flinttrade-sandbox: runs a WebAssembly program, such as Python, with no files, network or keys and with limits on time, memory and output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -149,6 +150,14 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - `Param` and `Optimize` become settings, and `TimeFrameSet` with `TimeFrameExpand` becomes a calculation on larger candles.
 - Refused by name, when an order depends on it: loops over the candles, included files, other instruments, prices other than open and close, scaling in and out, portfolio code, and anything that looks at later candles.
 - Tests work out the expected trades again from the guide's rules. AmiBroker itself, which runs only on Windows, has not been run beside it, and every report says so. `tests/amibroker/` holds formulas with the report and code expected of each.
+
+### The sealed box
+
+`flinttrade-sandbox` runs a program FlintTrade did not write: a Python strategy that can't be converted. It is Wasmtime (Apache-2.0 with the LLVM exception) around one WebAssembly program. The program gets its arguments, its input and one folder it can only read, its own library. It has no other file, no network, no way to start a program and nothing of the computer's environment, and its time, memory, output and open files are limited. Whatever it does ends only itself. Nothing in the app uses it yet.
+
+- **The box is the boundary, not Python.** `tests/escape.rs` holds small hostile programs that call the system interface directly, and they run with every `cargo test`. `tests/python.rs` holds hostile scripts for a real Python and checks that pandas gives the crossings worked out in Rust. It needs a 129 MB download, so it runs only when asked for: `.github/workflows/sandbox.yml` fetches the pinned file, checks its SHA-256 and runs both, on Linux for pull requests and on Windows and macOS each week.
+- **Compiled code.** Python takes most of a minute to compile, so the result is kept in a folder and used again. Only the user may be able to write in that folder, because what it holds is run as it is.
+- **What it can't promise.** A fault in Wasmtime itself could let a program out, so its security releases are taken at once. A script can still give wrong answers. They are requests like any other and pass the same checks as an order typed by hand.
 
 ### Storage
 
