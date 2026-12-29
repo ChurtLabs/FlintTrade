@@ -13,7 +13,7 @@ import os
 import subprocess
 import sys
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -1765,6 +1765,33 @@ class TestTradesJournal:
             assert "RNG-NEW" in ids
         finally:
             flask_app.config["TRADE_STORAGE"] = orig
+            store.close()
+
+    def test_practice_fills_show_with_their_result_but_not_in_live(self, flask_app, client, tmp_path):
+        """A Practice fill is in the journal; an order still resting is not."""
+        from flinttrade_data.sandbox_engine import SandboxEngine
+
+        orig = flask_app.config.get("TRADE_STORAGE"), flask_app.config.get("DATA_SANDBOX_ENGINE")
+        store = self._temp_store(flask_app, tmp_path)
+        practice = flask_app.config["DATA_SANDBOX_ENGINE"] = SandboxEngine(db_path=":memory:")
+        try:
+            practice.place_order("INFY", "NSE", "BUY", 10, 100.0, price_source="ltp")
+            practice.place_order("INFY", "NSE", "SELL", 4, 103.0, price_source="ltp")
+            practice.place_order("INFY", "NSE", "BUY", 5, 90.0, order_type="LIMIT")
+
+            body = client.get("/api/v1/trades/journal", headers=_auth_headers()).get_json()["data"]
+            assert body["total"] == 2
+            bought, sold = body["trades"]
+            assert (bought["action"], bought["pnl"], bought["mode"]) == ("BUY", None, "practice")
+            assert (sold["entry_price"], sold["exit_price"], sold["pnl"]) == (100.0, 103.0, 12.0)
+            assert "+" not in sold["timestamp"]  # UTC with no offset, as every other row
+
+            with patch("flinttrade_core.order_routes._is_live_mode_unlocked", return_value=True):
+                live = client.get("/api/v1/trades/journal", headers=_auth_headers()).get_json()["data"]
+            assert live["trades"] == []
+        finally:
+            flask_app.config["TRADE_STORAGE"], flask_app.config["DATA_SANDBOX_ENGINE"] = orig
+            practice.close()
             store.close()
 
     def test_limit_slices_rows_but_total_is_untruncated(self, flask_app, client, tmp_path):

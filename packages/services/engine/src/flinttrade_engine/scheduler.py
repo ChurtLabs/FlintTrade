@@ -501,6 +501,14 @@ class TimeScheduler:
             self._holidays[year] = []
         return values
 
+    def calendar_blocked(self) -> bool:
+        """Whether this year is shut only because no calendar could be read.
+
+        The app then marks every date of the year as a holiday, so new work
+        waits. A guard that must not go quiet asks this first.
+        """
+        return len(set(self._holidays.get(str(self.now_ist().year), ()))) >= 365
+
     def load_holidays(self, year: str | None = None) -> list[str]:
         """Fetch holidays from broker and cache them.
 

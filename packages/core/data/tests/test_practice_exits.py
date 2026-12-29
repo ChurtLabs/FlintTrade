@@ -272,18 +272,37 @@ class TestTerminalMarks:
         _buy(engine, "INFY")
         _buy(engine, "TCS", price=200.0)
         engine.set_leg_exit("INFY", "NSE", "MIS", stop=95)
-        placed = engine.apply_exit_marks({"nse:infy": 94.0, "NSE:TCS": 1.0, "bad": 5})
-        assert len(placed) == 1
+        done = engine.apply_live_marks({"nse:infy": 94.0, "NSE:TCS": 1.0, "bad": 5})
+        assert done["filled"] == []
+        assert len(done["exits"]) == 1
         assert _net(engine, "INFY") == 0
         assert _net(engine, "TCS") == 10
 
-    def test_marks_do_not_fill_pending_orders(self, engine: SandboxEngine) -> None:
-        _buy(engine)
-        pending = engine.place_order("INFY", "NSE", "BUY", 1, 99.0, order_type="LIMIT")
-        engine.set_leg_exit("INFY", "NSE", "MIS", target=120)
-        engine.apply_exit_marks({"NSE:INFY": 98.0})
+    @pytest.mark.parametrize(
+        ("levels", "waits_at", "fills_at", "fill"),
+        [
+            ({"order_type": "LIMIT", "price": 99.0}, 99.5, 98.0, 99.0),
+            ({"order_type": "SL", "price": 106.0, "trigger_price": 105.0}, 104.0, 105.5, 106.0),
+            ({"order_type": "SL-M", "price": 0.0, "trigger_price": 105.0}, 104.0, 105.5, 105.5),
+        ],
+    )
+    def test_marks_fill_a_resting_order_they_meet(
+        self, engine: SandboxEngine, levels: dict, waits_at: float, fills_at: float, fill: float
+    ) -> None:
+        resting = engine.place_order("INFY", "NSE", "BUY", 1, **levels)
+        assert resting["status"] == "PENDING"
+        assert engine.watched_instruments() == [{"exchange": "NSE", "symbol": "INFY"}]
+        assert engine.apply_live_marks({"NSE:INFY": waits_at})["filled"] == []
+        assert engine.apply_live_marks({"NSE:TCS": fills_at})["filled"] == []
+        assert engine.apply_live_marks({"NSE:INFY": fills_at})["filled"] == [resting["order_id"]]
+        assert engine.get_trades()[0]["price"] == pytest.approx(fill)
+        assert engine.watched_instruments() == []
+
+    def test_a_price_from_a_shut_market_fills_nothing(self, engine: SandboxEngine) -> None:
+        resting = engine.place_order("INFY", "NSE", "BUY", 1, 99.0, order_type="LIMIT")
+        assert engine.apply_live_marks({"NSE:INFY": 98.0}, fill_orders=False) == {"filled": [], "exits": []}
         statuses = {order["order_id"]: order["status"] for order in engine.get_all_orders()}
-        assert statuses[pending["order_id"]] == "PENDING"
+        assert statuses[resting["order_id"]] == "PENDING"
 
 
 @pytest.mark.integration
@@ -316,6 +335,21 @@ class TestRoutes:
         history = http.get("/v1/sandbox/exits?all=1").json["data"]["exits"]
         assert history[0]["reason"] == px.REASON_TRAIL
         assert http.delete(f"/v1/sandbox/exits/{exit_id}").status_code == 400
+
+    @pytest.mark.parametrize("is_open", [True, False])
+    def test_terminal_marks_fill_resting_orders_only_while_the_market_is_open(
+        self, client, engine: SandboxEngine, monkeypatch: pytest.MonkeyPatch, is_open: bool
+    ) -> None:
+        http, _app = client
+        monkeypatch.setattr("flinttrade_data.practice_price.practice_market_is_open", lambda *_: is_open)
+        resting = engine.place_order("INFY", "NSE", "BUY", 1, 99.0, order_type="LIMIT")
+        watched = http.get("/v1/sandbox/exits/marks").json["data"]["instruments"]
+        assert watched == [{"exchange": "NSE", "symbol": "INFY"}]
+        marked = http.post("/v1/sandbox/exits/marks", json={"marks": {"NSE:INFY": 98.0, "NSE:TCS": 98.0}})
+        assert marked.json["data"] == {
+            "exit_order_ids": [],
+            "filled_order_ids": [resting["order_id"]] if is_open else [],
+        }
 
     def test_refusal_is_a_sentence(self, client, engine: SandboxEngine) -> None:
         http, _app = client

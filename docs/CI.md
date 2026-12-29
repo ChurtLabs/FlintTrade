@@ -36,9 +36,28 @@ Dependency-selected gates also run the offline HTTP cache contract against every
 
 The output distinguishes affected checks from exhaustive verification. Passing affected checks does not satisfy the full local pre-push gate. Python is verified in the repository virtualenv. TypeScript and platform-specific results from one development machine are supporting evidence; CI and native contributor runs remain necessary for cross-platform claims.
 
+## Checks paused during the Rust rewrite
+
+FlintTrade is being rewritten in Rust, so since 29 December 2026 pull requests and the merge queue leave out the checks that only cover the Python and React code being replaced. One switch controls this: `paused` in `.github/paused-checks.json`.
+
+| Paused | Still runs |
+|---|---|
+| The four terminal widget lanes, with their browser journeys | `node-core-tests`: the terminal's types, lint, core tests, order and trading widgets, and build |
+| The Electron desktop suite | Every Rust check, including the desk |
+| Terminal screenshots and accessibility checks | Repository, installer and script tests (`python-invariants`), secrets scan and supply-chain audits |
+| Python tests listed under `python_paused`: AI, backtesting, screeners, indicators, history, tick capture, webhooks, Telegram, copy trading, reports and settings | Python tests for orders, limits, exits, the kill switch, broker accounts and keys, sign-in, charges, Practice, the journal and backups |
+
+A test file that no `python_paused` pattern names still runs, so a new test is never paused by accident. A change to Rust alone runs the Python tests under `python_for_rust_changes`: the bindings, the order, safety, Practice and broker rules that call Rust, and the shared database formats. A change to Python itself, or to the binding crates, runs every Python test that is not paused.
+
+The weekly Test run (Sunday 04:00 UTC) and any manual run ignore the switch and run everything. They do not block a merge; they show what needs repair before the checks return.
+
+**To bring the checks back**, set `paused` to `false`. Do this in the last phases before the release version is pinned. Nothing else needs to change, and the pull request that does it runs every check. Do not add an order, limit, exit, kill switch, key, sign-in, charge or backup test to `python_paused`; `tests/test_check_changes.py` holds the main ones in place. The local `check` command ignores the switch.
+
 ## PR selection and required checks
 
 The Test workflow has no path filter on its pull-request trigger, so every non-draft PR targeting `main` or `dev` creates the required contexts. Selection happens inside the workflow using `scripts/check_changes.py`, the same classifier as the local runner. Renames include both paths and deleted files remain visible. Unresolvable comparisons and unknown paths run every surface.
+
+The table shows the work with nothing paused.
 
 | Change | PR work |
 |---|---|
@@ -48,18 +67,19 @@ The Test workflow has no path filter on its pull-request trigger, so every non-d
 | Terminal or shared design system | Terminal checks, Python contracts/package suites, repository/script invariants and relevant visual checks |
 | Desktop shell | Desktop checks and package verification, Python/bootstrap suites and repository/script invariants |
 | Rust compiled into the Python app (`crates/core`, `store`, `automation`, `view`, `backtest`, `py`, `backtest-py`; `packages/core/native`, `packages/core/ticks`) | Rust checks, golden contracts and Python package suites, including binding contracts |
-| Other Rust (`apps/`, `xtask/`, and crates the Python app doesn't load, such as `host`, `brokers`, `feed`, `studio` and `models`) | Rust checks, golden contracts and repository/script invariants |
+| Other Rust (`apps/`, `xtask/`, and crates the Python app doesn't load, such as `host`, `brokers`, `feed`, `studio` and `golden`) | Rust checks, golden contracts and repository/script invariants |
+| The desk (`apps/desk`) or a crate it uses | The desk checks as well |
 | Dependencies, shared configuration, installation scripts or unknown paths | Every selected surface; dependency assurance also runs |
 
 All repository and Python script tests run in `python-invariants` on every non-draft PR. Documentation guards, install/frozen-lockfile rules, catalogue/count pins and workflow-coverage guards remain present even on docs-only changes.
 
-Python package tests run across eight shards: shard 0 inside the required `python-tests` job and shards 1 to 7 in the `python-shards` matrix. `scripts/pytest_shard_durations.json` records how long each test file took in CI, and whole files are placed longest first onto the least loaded shard, so the shards finish close together. Every collected test lands in exactly one shard; a file missing from the record is charged a small default per test and still runs. Within a shard, `--dist worksteal` lets an idle worker take tests queued behind a slow file. Each shard keeps xdist workspace isolation, frozen installation, optional ML compatibility tests, strict markers and watchdog timeouts, and uploads a JUnit artefact. Refresh the record from one full run's artefacts with `python scripts/update_shard_durations.py python-*.xml` when the shards drift apart.
+Python package tests run across eight shards: shard 0 inside the required `python-tests` job and the rest in the `python-shards` matrix. `scripts/pytest_shard_durations.json` records how long each test file took in CI, and whole files are placed longest first onto the least loaded shard, so the shards finish close together. Every collected test lands in exactly one shard; a file missing from the record is charged a small default per test and still runs. Within a shard, `--dist worksteal` lets an idle worker take tests queued behind a slow file. Each shard keeps xdist workspace isolation, frozen installation, optional ML compatibility tests, strict markers and watchdog timeouts, and uploads a JUnit artefact. Refresh the record from one full run's artefacts with `python scripts/update_shard_durations.py python-*.xml` when the shards drift apart.
 
-The Python jobs classify the diff themselves instead of waiting for `changed-surfaces`, so they queue as soon as the run starts. When Python is not selected, each shard reports success without installing anything.
+`python-tests` classifies the diff itself, so it queues as soon as the run starts. The other shards wait for `changed-surfaces`, which says how many are needed: eight for every test, six while the old-code checks are paused, and none besides `python-tests` for a change to Rust alone. When Python is not selected, `python-tests` installs nothing.
 
-The required `python-tests` context runs shard 0 and then waits, through the Actions API, for `python-invariants` and every `python-shards` job in the same run. It succeeds only when its own shard passes and every one of those jobs ends in success. A failed classifier, malformed selection, failure, cancellation, skip, or a job that never appears or finishes within 75 minutes makes it fail. Keeping the summary inside a job that already holds a runner avoids a separate summary job queueing for a new runner after the shards finish.
+The required `python-tests` context runs shard 0 and then waits, through the Actions API, for `changed-surfaces`, `python-invariants` and every other shard in the same run. It succeeds only when its own shard passes and every one of those jobs ends in success. A failed classifier, malformed selection, failure, cancellation, skip, or a job that never appears or finishes within 75 minutes makes it fail. Keeping the summary inside a job that already holds a runner avoids a separate summary job queueing for a new runner after the shards finish.
 
-Rust changes run three jobs. `rust-ticks-tests` tests the tick engine. `rust-workspace` runs rustfmt, Clippy, the workspace tests, cargo-deny and a WebAssembly build of `flinttrade-core` and `flinttrade-view`. `golden-contracts`, which also runs for Python changes, starts a fresh backend behind the Rust host and replays the recorded HTTP exchanges against it. The desk is outside that workspace: `desk.yml` checks it on Linux when `apps/desk` or a shared crate it lists changes.
+Rust changes run up to three jobs, and a merge needs all of them: the required `rust-ticks-tests` context fails unless every selected one succeeded. It keeps its old name because branch protection requires it. `rust-workspace` runs rustfmt, Clippy, the workspace tests (the tick engine's included), cargo-deny and a WebAssembly build of `flinttrade-core` and `flinttrade-view`. `golden-contracts`, which also runs for Python changes, starts a fresh backend behind the Rust host and replays the recorded HTTP exchanges against it. The desk is outside that workspace: Test calls `desk.yml` when `apps/desk` or a crate it uses changes. A merge queue group skips the desk's release build and start-up run, which its pull request has already passed.
 
 A pull request or merge queue run can read a build cache only from its own branch or from main, and Test does not run on main. `rust-cache.yml` therefore compiles the dependencies there, and `rust-workspace` and the Python jobs read the result without saving their own. The `CARGO_*` variables are part of the cache key, so change them in both files; `tests/test_rust_cache_workflow.py` checks that.
 
@@ -79,8 +99,8 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive merge queue groups, main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
 | `rust-cache.yml` | Compiles the Rust dependencies on main when a manifest, the lockfile or the toolchain changes, and daily when the saved build is missing, so Test runs can reuse them |
 | `cla.yml` | CLA GPG binding for pull requests from forks, on `pull_request_target` so the base branch's copy always runs; checks out the base branch only and never runs the fork's code |
-| `desk.yml` | The native desk: rustfmt, Clippy, tests, cargo-deny on its own lock, a release build and a start-up run on Linux, for PRs and main pushes that touch `apps/desk` or the crates it shares. A manual run also builds and tests it on macOS and Windows |
-| `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft PRs and main/dev pushes; manual baseline regeneration |
+| `desk.yml` | The native desk: rustfmt, Clippy, tests, cargo-deny on its own lock, a release build and a start-up run on Linux, for PRs, merge queue groups (both through `test.yml`) and main pushes that touch `apps/desk` or the crates it uses. A manual run also builds and tests it on macOS and Windows |
+| `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft PRs and main/dev pushes, unless paused; manual baseline regeneration |
 | `nightly-cross-platform.yml` | Weekly/manual macOS, Windows and Linux tests, toolchain-target canaries, native wheels and native desktop package smoke |
 | `native-wheels.yml` | Builds and import-checks the two Rust extensions (`tick_engine`, `flinttrade_native`) as wheels for each desktop platform. Called by `desktop-release.yml` and the weekly cross-platform run, or run by hand; publishes nothing |
 | `desktop-release.yml` | manual dispatch only; a release does not start it. A maintainer supplies the immutable release tag and expected commit SHA. Builds the four Electron installers with the wheels from `native-wheels.yml` inside, verifies their packaged contract and publishes them with `SHA256SUMS.txt` only to an empty release target. Without a tag it only uploads build artefacts. The macOS app is signed and notarised only when the complete Apple secret sets are present, otherwise it is sealed ad hoc; the workflow has no Windows signing step. |
@@ -115,6 +135,6 @@ python scripts/ft.py test-fast tests/test_workflow_policy.py tests/test_required
 
 A shard failure is investigated using the named test and uploaded JUnit evidence. An unexpected skip is a failure to schedule required work, not a passing test. Do not weaken an assertion, timeout or safety guard to get a green result.
 
-Eight time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
+Time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
 
 Hosted runners are shared across every open pull request, so most of a run's wall time is spent waiting for a free runner rather than running tests. Pull request runs of Test, Supply Chain, Desk, Visual and accessibility, and PR Title cancel when a newer commit arrives on the same branch, which frees runners for the newest code. Those workflows' pushes to main and dev are never cancelled, so every protected commit keeps a complete result.

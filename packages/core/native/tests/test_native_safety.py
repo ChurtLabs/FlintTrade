@@ -97,3 +97,12 @@ def test_unreadable_requests_raise_value_error_with_a_code(request_text: str, co
     with pytest.raises(ValueError) as raised:
         flinttrade_native.safety_check_order(request_text)
     assert raised.value.args == (code,)
+
+
+@pytest.mark.unit
+def test_order_limits_reads_the_saved_limits_and_refuses_a_broken_file(tmp_path) -> None:
+    path = tmp_path / "order_limits.sqlite"
+    assert flinttrade_native.safety_order_limits(path)["loss_close_rupees"] == "50000"
+    path.write_text("not a database" * 200)
+    with pytest.raises(OSError):
+        flinttrade_native.safety_order_limits(path)

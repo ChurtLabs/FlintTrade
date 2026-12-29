@@ -932,43 +932,16 @@ class TestPracticeMode:
         assert resp.get_json()["code"] == "order_rule_blocked"
         mock_sandbox.place_order.assert_not_called()
 
-    def test_pending_order_requires_a_running_tick_source(self, flask_app, client, monkeypatch):
-        mock_sandbox = MagicMock()
-        monkeypatch.setitem(flask_app.config, "DATA_SANDBOX_ENGINE", mock_sandbox)
-        monkeypatch.delitem(flask_app.config, "TICK_RECORDER", raising=False)
-
-        resp = client.post(
-            "/api/v1/orders/place",
-            json={**_SAMPLE_ORDER_BODY, "order_type": "LIMIT", "price": 100.0},
-            headers=_auth_headers(mode="practice"),
-        )
-
-        assert resp.status_code == 503
-        assert "tick capture" in resp.get_json()["message"].lower()
-        mock_sandbox.place_order.assert_not_called()
-
-    @pytest.mark.parametrize("order_type", ["LIMIT", "SL"])
-    def test_practice_exit_without_tick_capture_is_refused_with_a_stored_close(
-        self, flask_app, client, monkeypatch, order_type
-    ):
-        from datetime import datetime, timedelta
-        from zoneinfo import ZoneInfo
-
-        now = datetime.now(ZoneInfo("Asia/Kolkata"))
-
-        class Store:
-            def get_ticks(self, symbol, exchange, start, end, limit=None):
-                return [{"ts": now - timedelta(days=2), "prev_close": 100.0, "close": 99.0}]
-
+    @pytest.mark.parametrize("exit_only", [False, True])
+    def test_resting_order_with_no_broker_to_price_it_is_refused(self, flask_app, client, monkeypatch, exit_only):
         mock_sandbox = MagicMock()
         mock_sandbox.get_positions.return_value = [
             {"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "net_qty": 50},
         ]
         mock_sandbox.get_orders.return_value = []
-        monkeypatch.setitem(flask_app.config, "TICK_STORAGE", Store())
-        monkeypatch.setitem(flask_app.config, "TICK_STORAGE_LOCK", None)
         monkeypatch.setitem(flask_app.config, "DATA_SANDBOX_ENGINE", mock_sandbox)
         monkeypatch.delitem(flask_app.config, "TICK_RECORDER", raising=False)
+        monkeypatch.setattr("flinttrade_core.order_routes._broker_connected", lambda: False)
 
         resp = client.post(
             "/api/v1/orders/place",
@@ -976,19 +949,62 @@ class TestPracticeMode:
                 **_SAMPLE_ORDER_BODY,
                 "symbol": "SBIN",
                 "action": "SELL",
-                "order_type": order_type,
-                "price": 97.0,
-                "trigger_price": 98.0,
                 "quantity": 50,
-                "exit_only": True,
+                "order_type": "LIMIT",
+                "price": 100.0,
+                "exit_only": exit_only,
             },
             headers=_auth_headers(mode="practice"),
         )
 
-        assert resp.status_code == 503
-        assert "tick capture" in resp.get_json()["message"].lower()
-        assert "last_close" not in resp.get_data(as_text=True)
+        assert resp.status_code == 400
+        assert resp.get_json()["message"] == "No live price for SBIN. Connect a broker."
         mock_sandbox.place_order.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "order",
+        [
+            {"order_type": "LIMIT", "price": 100.0},
+            {"order_type": "SL", "price": 101.0, "trigger_price": 100.5},
+            {"order_type": "SL-M", "trigger_price": 100.5},
+            {
+                "symbol": "NIFTY24APR25500CE",
+                "exchange": "NFO",
+                "product": "NRML",
+                "order_type": "LIMIT",
+                "price": 12.5,
+            },
+        ],
+        ids=["limit", "stop-limit", "stop-market", "option"],
+    )
+    def test_resting_orders_are_taken_moved_and_filled_without_tick_capture(
+        self, flask_app, client, monkeypatch, order
+    ):
+        from flinttrade_data.sandbox_engine import SandboxEngine
+
+        engine = SandboxEngine(db_path=":memory:")
+        monkeypatch.setitem(flask_app.config, "DATA_SANDBOX_ENGINE", engine)
+        monkeypatch.delitem(flask_app.config, "TICK_RECORDER", raising=False)
+        monkeypatch.setattr("flinttrade_core.order_routes._broker_connected", lambda: True)
+        headers = _auth_headers(mode="practice")
+        body = {**_SAMPLE_ORDER_BODY, "quantity": 50, **order}
+        try:
+            placed = client.post("/api/v1/orders/place", json=body, headers=headers)
+            assert placed.status_code == 200, placed.get_json()
+            assert placed.get_json()["status"] == "PENDING"
+            order_id = placed.get_json()["order_id"]
+
+            moved = client.post(
+                "/api/v1/orders/modify", json={"order_id": order_id, "quantity": 25}, headers=headers
+            )
+            assert moved.status_code == 200, moved.get_json()
+
+            price = order.get("trigger_price") or order["price"]
+            done = engine.apply_live_marks({f"{body['exchange']}:{body['symbol']}": price})
+            assert done["filled"] == [order_id]
+            assert engine.get_positions()[0]["net_qty"] == 25
+        finally:
+            engine.close()
 
     def test_practice_pending_order_preserves_metadata_and_subscribes_ticks(self, flask_app, client, monkeypatch):
         mock_sandbox = MagicMock()
@@ -1634,14 +1650,14 @@ def test_practice_agent_live_price_without_a_broker_is_refused(flask_app, client
     sandbox.place_order.assert_not_called()
 
 
-def test_practice_limit_order_marked_live_price_is_not_refused(flask_app, client):
+def test_practice_limit_order_marked_live_price_is_not_refused(flask_app, client, connected_broker):
     sandbox = _practice_sandbox()
     flask_app.config["DATA_SANDBOX_ENGINE"] = sandbox
 
     resp = _place_practice_ltp(client, order_type="LIMIT")
 
-    assert resp.status_code == 503
-    assert resp.get_json()["message"] == "Practice LIMIT and stop orders require tick capture to be running"
+    assert resp.status_code == 200
+    sandbox.place_order.assert_called_once()
 
 
 def _practice_long_nifty():

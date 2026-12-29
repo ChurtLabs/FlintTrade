@@ -4,12 +4,18 @@
 //! The request crosses as JSON text (money as JSON numbers, read through
 //! their shortest text, or decimal text) and the answer comes back as a
 //! dict of codes. Nothing here admits, refuses or changes an order.
+//!
+//! [`safety_order_limits`] reads the limits the user set
+//! (`order_limits.sqlite`) for the engine's daily-loss exit.
 
-use pyo3::exceptions::PyValueError;
+use std::path::PathBuf;
+
+use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
 use flinttrade_core::safety::shadow;
 use flinttrade_core::session::Calendar;
+use flinttrade_store::order_limits::OrderLimitsDb;
 
 use crate::session::SessionCalendar;
 use crate::to_py::to_py;
@@ -40,7 +46,22 @@ fn safety_check_order<'py>(
     to_py(py, &answer)
 }
 
+/// The order limits in force at `path` (`order_limits.sqlite`), named as
+/// `GET /api/v1/safety/limits` names them; the starting limits when none was
+/// ever changed.
+///
+/// Raises `OSError` when the file cannot be opened or a saved limit does not
+/// read.
+#[pyfunction]
+fn safety_order_limits(py: Python<'_>, path: PathBuf) -> PyResult<Bound<'_, PyAny>> {
+    let saved = OrderLimitsDb::open(&path)
+        .and_then(|db| db.limits())
+        .map_err(|error| PyOSError::new_err(error.to_string()))?;
+    to_py(py, &saved.limits.to_json())
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(safety_order_limits, module)?)?;
     module.add_function(wrap_pyfunction!(safety_check_order, module)?)?;
     Ok(())
 }

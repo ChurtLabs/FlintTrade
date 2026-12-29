@@ -38,6 +38,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def offline_startup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[dict[str, Any]]:
     """Seed private state and fail closed on any unregistered external call."""
+    from flinttrade_core import broker_client
     from flinttrade_core.secure_file import write_secret_text
 
     root = Path(__file__).resolve().parents[4]
@@ -109,6 +110,7 @@ def offline_startup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
         "workspace": str(workspace),
         "port": port,
         "public_master_calls": [],
+        "public_holiday_calls": [],
         "unexpected": [],
         "route_inventory": str(tmp_path / "route-inventory.json"),
     }
@@ -132,6 +134,10 @@ def offline_startup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator
         refuse("httpx", request.url)
 
     async def async_http(_transport: Any, request: Any) -> Any:
+        if str(request.url) == broker_client.HOLIDAYS_URL and "authorization" not in request.headers:
+            # Exercise the real refusal: with no list, the markets stay shut.
+            ledger["public_holiday_calls"].append(str(request.url))
+            raise httpx.ConnectError("synthetic offline holiday transport", request=request)
         refuse("httpx-async", request.url)
 
     def requests_send(_adapter: Any, request: Any, **_kwargs: Any) -> Any:

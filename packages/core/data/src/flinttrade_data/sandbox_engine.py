@@ -1435,6 +1435,29 @@ class SandboxEngine:
             )
         return trades
 
+    def journal_fills(self, start_date: str, end_date: str, strategy: str = "") -> list[dict[str, Any]]:
+        """Return the fills of the IST days ``start_date`` to ``end_date`` as journal rows.
+
+        Every fill is read, because the P&L of a closing fill depends on the
+        fills before it. See :mod:`flinttrade_data.practice_journal`.
+        """
+        from flinttrade_data.practice_journal import in_ist_days, journal_rows  # noqa: PLC0415
+
+        names = ("order_id", "symbol", "exchange", "action", "quantity", "price", "product", "strategy",
+                 "traded_at", "charges")
+        with self._lock:
+            fills = [
+                dict(zip(names, row, strict=True))
+                for row in self._conn.execute(
+                    f"SELECT {', '.join(names)} FROM trades ORDER BY traded_at, rowid"  # noqa: S608 - fixed names
+                ).fetchall()
+            ]
+            held = {
+                (row["symbol"], row["exchange"], row["product"]): int(row["net_qty"])
+                for row in self.get_all_positions()
+            }
+        return in_ist_days(journal_rows(fills, held), start_date, end_date, strategy)
+
     # ------------------------------------------------------------------
     # P&L
     # ------------------------------------------------------------------
@@ -2059,26 +2082,52 @@ class SandboxEngine:
             ]
             return [self._exit_dict(exit_id) for exit_id in ids]
 
-    def apply_exit_marks(self, marks: dict[str, Any]) -> list[str]:
-        """Check exits against live prices the open terminal reports.
+    def apply_live_marks(self, marks: dict[str, Any], *, fill_orders: bool = True) -> dict[str, list[str]]:
+        """Fill resting orders and check exits at reported live prices.
 
-        ``marks`` maps ``EXCHANGE:SYMBOL`` to a live price. Only instruments an
-        active exit watches are used: each one marks its positions and runs the
-        exit check. Pending orders are not filled here; they still need a
-        server tick. Returns the exit order ids placed.
+        ``marks`` maps ``EXCHANGE:SYMBOL`` to a live price, from the open
+        terminal or the server price feed. Only instruments a resting order or
+        an active exit watches are used. With ``fill_orders`` false (the market
+        is shut, so the price is an old one) resting orders are left alone.
+        Returns the ids of the resting orders filled and of the exit orders
+        placed.
         """
-        placed: list[str] = []
+        filled: list[str] = []
+        exits: list[str] = []
         with self._lock:
-            watched = {f"{item['exchange']}:{item['symbol']}" for item in self.exit_instruments()}
+            watched = {f"{item['exchange']}:{item['symbol']}" for item in self.watched_instruments()}
             for key, raw in (marks or {}).items():
                 identity = str(key).strip().upper()
                 price = _positive_or_none(raw)
-                if identity not in watched or price is None or ":" not in identity:
+                if identity not in watched or price is None:
                     continue
                 exchange, symbol = identity.split(":", 1)
                 self._mark_position(exchange, symbol, price)
-                placed.extend(self._evaluate_exits(exchange, symbol, price))
-        return placed
+                if fill_orders:
+                    met = self.check_pending_fills({identity: price})
+                    if met:
+                        self._mark_position(exchange, symbol, price)
+                        filled.extend(met)
+                exits.extend(self._evaluate_exits(exchange, symbol, price))
+        return {"filled": filled, "exits": exits}
+
+    def watched_instruments(self) -> list[dict[str, str]]:
+        """Instruments a resting order or an active exit needs live prices for.
+
+        An order restored from a backup never fills, so it is not watched.
+        """
+        with self._lock:
+            watched = self.exit_instruments()
+            for exchange, symbol in self._conn.execute(
+                """SELECT DISTINCT exchange, symbol FROM orders
+                   WHERE status = 'PENDING' AND strategy != ? AND exchange != '' AND symbol != ''
+                   ORDER BY exchange, symbol""",
+                (RESTORED_FROM_BACKUP,),
+            ).fetchall():
+                item = {"exchange": str(exchange).upper(), "symbol": str(symbol).upper()}
+                if item not in watched:
+                    watched.append(item)
+            return watched
 
     def exit_instruments(self) -> list[dict[str, str]]:
         """Instruments an active exit watches, for live price subscriptions."""

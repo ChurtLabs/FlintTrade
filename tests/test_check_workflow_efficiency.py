@@ -84,12 +84,13 @@ def test_test_workflow_gates_only_on_surfaces_the_classifier_emits() -> None:
     main = _workflow("test.yml")
     surfaces = set(_classifier().SURFACES)
     outputs = main["jobs"]["changed-surfaces"]["outputs"]
-    assert set(outputs) == surfaces
+    plan = {"widgets", "python_tests", "python_shard_count", "python_shards"}
+    assert set(outputs) == surfaces | plan
     for name, value in outputs.items():
         assert value == f"${{{{ steps.classify.outputs.{name} }}}}"
     referenced = set(re.findall(r"needs\.changed-surfaces\.outputs\.([a-z_-]+)",
                                 (WORKFLOWS / "test.yml").read_text(encoding="utf-8")))
-    assert referenced <= surfaces
+    assert referenced <= surfaces | plan
 
 
 def test_the_website_is_built_and_checked_in_its_own_repository() -> None:

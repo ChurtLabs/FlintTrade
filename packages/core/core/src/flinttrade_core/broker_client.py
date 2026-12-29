@@ -3,17 +3,29 @@
 HTTP reads return 409 and background consumers return 503 until an authorised
 native read integration is available. Internal native readers use BrokerReadOwner.
 Writes remain owned by the safety gate and BrokerRouter; this facade contains no
-broker credentials, network endpoints, or order dispatch method.
+broker credentials or order dispatch method. Its one network read is the year's
+exchange holidays, a public list that needs no account.
 """
 
 from __future__ import annotations
 
 import asyncio
 import threading
+import time
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
 
 from .config import Settings
 from .exceptions import APIError
+
+#: Every Indian exchange's holidays and special sessions for the current year.
+#: Upstox's SDK declares the call without authentication, so no broker account
+#: is needed. https://upstox.com/developer/api-documentation/get-market-holidays/
+HOLIDAYS_URL = "https://api.upstox.com/v2/market/holidays"
+_HOLIDAYS_KEPT_SECONDS = 3600.0
 
 
 class BrokerClient:
@@ -26,6 +38,8 @@ class BrokerClient:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._closed = False
+        # (year, when it was read, the list)
+        self._holidays: tuple[int, float, dict[str, Any]] | None = None
 
     def bind(self, app: Any) -> None:
         """Bind the application whose current generation owns native sessions."""
@@ -191,7 +205,29 @@ class BrokerClient:
         )
 
     async def market_holidays(self, year: int | None = None) -> Any:
-        return await self._read_port("market_holidays")
+        """Read the current year's exchange holidays; no other year is published.
+
+        Raises:
+            APIError: Another year was asked for, or the list could not be read.
+                Callers then treat the market as shut.
+        """
+        current = datetime.now(ZoneInfo("Asia/Kolkata")).year
+        if year is not None and year != current:
+            raise APIError(503, "Exchange holidays are published for the current year only", "market_holidays")
+        kept = self._holidays
+        if kept is not None and kept[0] == current and time.monotonic() - kept[1] < _HOLIDAYS_KEPT_SECONDS:
+            return kept[2]
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as http:
+                response = await http.get(HOLIDAYS_URL, headers={"Accept": "application/json"})
+                response.raise_for_status()
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise APIError(503, f"Exchange holidays could not be read ({type(exc).__name__})", "market_holidays") from exc
+        if not is_authoritative_market_calendar(payload, expected_year=current):
+            raise APIError(503, "Exchange holidays did not read as this year's list", "market_holidays")
+        self._holidays = (current, time.monotonic(), payload)
+        return payload
 
     async def market_timings(self, date: str | None = None) -> Any:
         return await self._read_port("market_timings")

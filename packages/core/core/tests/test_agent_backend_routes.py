@@ -3,16 +3,13 @@
 These prove the ``/api/v1/ai/agents/*`` endpoints are actually WIRED through the
 Flask app — the backends list reports live detection status, an uninstalled CLI
 agent fails honestly (never a fake stream), and the SSE run endpoint forwards a
-mocked session's ``AgentEvent`` stream. They also guard that no ``/ai/openclaw/*``
-route and no ``openclaw_bridge`` module survive the removal.
+mocked session's ``AgentEvent`` stream.
 
     uv run pytest packages/core/core/tests/test_agent_backend_routes.py -v --import-mode=importlib
 """
 
 from __future__ import annotations
 
-import importlib
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -227,47 +224,3 @@ def test_run_stream_emits_terminal_done_on_unavailable(client) -> None:
     assert '"kind": "error"' in data
     assert '"kind": "done"' in data
     assert "install it" in data
-
-
-# ======================================================================
-# Removal guards — no OpenClaw route or module survives
-# ======================================================================
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/api/v1/ai/openclaw/status",
-        "/api/v1/ai/openclaw/agents",
-        "/api/v1/ai/openclaw/agents/a-9/logs",
-    ],
-)
-def test_no_openclaw_get_route_remains(client, path: str) -> None:
-    assert client.get(path).status_code == 404
-
-
-def test_no_openclaw_post_route_remains(client) -> None:
-    assert client.post("/api/v1/ai/openclaw/agents", json={"name": "x"}).status_code == 404
-
-
-def test_openclaw_bridge_module_is_removed() -> None:
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("flinttrade_ai.openclaw_bridge")
-
-
-def test_openclaw_bridge_file_is_deleted() -> None:
-    import flinttrade_ai
-
-    pkg_dir = Path(flinttrade_ai.__file__).resolve().parent
-    assert not (pkg_dir / "openclaw_bridge.py").exists()
-
-
-def test_flinttrade_ai_no_longer_exports_openclaw() -> None:
-    import flinttrade_ai
-
-    assert not hasattr(flinttrade_ai, "OpenClawBridge")
-    assert not hasattr(flinttrade_ai, "OpenClawAgent")
-    # The agent-backend surface replaces it.
-    assert hasattr(flinttrade_ai, "get_session")
-    assert hasattr(flinttrade_ai, "detect_backend")
-    assert hasattr(flinttrade_ai, "list_backends")

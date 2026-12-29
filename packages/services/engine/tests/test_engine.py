@@ -716,6 +716,44 @@ class TestSafetySystem:
         )
         assert any(r.layer == "L4_PNL" and not r.passed for r in results)
 
+    @pytest.mark.parametrize("daily_pnl", [-3000, -20000, float("nan")])
+    def test_a_losing_day_blocks_entries_but_never_an_exit(self, daily_pnl):
+        from flinttrade_core.models import Position
+
+        ss = self._make_system()
+        entry = self._make_order()
+        held = [Position(symbol=entry.symbol, exchange=entry.exchange, product=entry.product, quantity="100")]
+        day = {"daily_pnl": daily_pnl, "starting_capital": 100000, "positions": held, "ltp": float(entry.price)}
+
+        def refused(**changes):
+            order = entry.model_copy(update=changes)
+            results = ss.check_order(order, selector="dhan:primary", **day)
+            return next((r.layer for r in results if not r.passed), None)
+
+        exit_only = {"action": "SELL", "quantity": "100"}
+        assert refused(**exit_only) is None
+        assert refused() == "L4_PNL"
+        # The day is latched now; the position can still be closed.
+        assert refused(**exit_only) is None
+        # Selling more than is held would open a short, so it waits for the reset.
+        assert refused(action="SELL", quantity="101") == "L4_PNL"
+
+    def test_an_exit_on_a_losing_day_still_latches_the_pause(self):
+        from flinttrade_core.models import Position
+
+        ss = self._make_system()
+        entry = self._make_order()
+        held = [Position(symbol=entry.symbol, exchange=entry.exchange, product=entry.product, quantity="100")]
+        ss.check_order(
+            entry.model_copy(update={"action": "SELL", "quantity": "100"}),
+            selector="dhan:primary",
+            daily_pnl=-3000,
+            starting_capital=100000,
+            positions=held,
+            ltp=float(entry.price),
+        )
+        assert ss.l4_pnl.is_paused is True
+
     def test_non_finite_daily_pnl_fails_closed(self):
         ss = self._make_system()
 

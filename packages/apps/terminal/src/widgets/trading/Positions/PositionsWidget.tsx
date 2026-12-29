@@ -171,7 +171,7 @@ import {
   optionExitLimitPrice,
 } from "@/lib/orderRules";
 import { PracticeExitDialog, type PracticeExitTarget } from "./PracticeExitDialog";
-import { PracticeExitPriceRelay, useFiredExitNotices, usePracticeExits } from "@/hooks/usePracticeExits";
+import { useFiredExitNotices, usePracticeExits } from "@/hooks/usePracticeExits";
 import { describeExit, legExitFor, positionExitFor } from "@/lib/practiceExits";
 import NetPositionView from "./NetPositionView";
 import HeatMapView, {
@@ -2070,9 +2070,6 @@ function PositionsWidget(props: WidgetProps) {
         />
       )}
 
-      {practiceExitsEnabled && (
-        <PracticeExitPriceRelay exits={practiceExits} onFired={onPracticeExitsChanged} />
-      )}
       {exitTarget && (
         <PracticeExitDialog
           target={exitTarget}

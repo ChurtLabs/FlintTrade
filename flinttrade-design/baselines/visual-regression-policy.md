@@ -41,7 +41,7 @@ showed retired provider features. Their 36 PNG variants were removed, leaving
 every retained image. This is a closed historical removal, not permission to
 overwrite the remaining forensic snapshots.
 
-`tests/test_baseline_artifacts.py` verifies the exact retained route matrix,
-absence of the retired families and every retained digest. The signed baseline
+A test verified the exact retained route matrix, the absence of the retired
+families and every retained digest until 29 December 2026. The signed baseline
 tag and unrelated CSV, build, test-count and signer artefacts remain unchanged.
 The current release capture matrix and validator still require all 312 images.

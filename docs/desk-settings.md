@@ -134,7 +134,7 @@ control until the Rust host serves them:
   ones on, its limits are read and changed here): daily-loss pause and hard stop, MTM stop-loss and target,
   opening risk capital, most open positions, most margin in use, largest net
   delta and vega.
-- Practice: Practice capital, reset, export and import, price feed for exits.
+- Practice: Practice capital, reset, export and import, server price feed.
 - Brokers: connecting and signing in to broker accounts, changing rate limits and
   credential rotation. The accounts, their sign-in state, the brokers and the
   rate limits are no longer waiting: they are read from the engine once the desk

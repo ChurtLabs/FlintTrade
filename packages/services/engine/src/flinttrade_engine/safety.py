@@ -2503,6 +2503,9 @@ class DailyPnLLimits:
     - Pause trigger: 3% loss blocks subsequent new orders (reversible).
     - Hard stop: 15% loss blocks subsequent new orders until manual reset.
 
+    :meth:`SafetySystem.check_order` lets an order that only reduces an open
+    position through either one.
+
     Layer 4 never cancels orders or flattens positions. Those broker actions
     belong exclusively to the explicit Layer 5 kill switch.
     """
@@ -4071,6 +4074,7 @@ class SafetySystem:
         *,
         adapter_id: str,
         account_id: str,
+        daily_loss_limit: float | None = None,
     ) -> bool:
         """Schedule one non-blocking authoritative MTM check from a live update.
 
@@ -4078,6 +4082,9 @@ class SafetySystem:
         safety system.  Its dispatcher is the already-bound gated dispatcher,
         so any resulting broker mutation still mints a fresh SafetyContext and
         crosses BrokerRouter rather than touching an adapter directly.
+
+        ``daily_loss_limit`` (negative rupees) replaces the breaker's own limit
+        for this check: the limit the user saved, for this account's money.
         """
         try:
             value = float(daily_pnl)
@@ -4103,6 +4110,7 @@ class SafetySystem:
                     value,
                     adapter_id=adapter_id,
                     account_id=account_id,
+                    daily_loss_limit=daily_loss_limit,
                 ),
                 loop,
             )
@@ -4219,8 +4227,14 @@ class SafetySystem:
         if not r5.passed:
             return results
 
-        # L4 — daily P&L
+        # L4 — daily P&L. It always runs, so a losing day latches whatever the
+        # order, but it never blocks a strict reduction: a losing day is when
+        # a position most needs closing.
+        reducing = PositionLimits._is_strict_reduction(order, positions or [])
         r4 = self.l4_pnl.validate(daily_pnl, starting_capital, selector=selector, at=at)
+        if reducing and not r4.passed:
+            logger.warning("Daily-loss limit does not block a reduction for %s: %s", selector, r4.reason)
+            r4 = SafetyResult(SafetyVerdict.PASS, "L4_PNL")
         results.append(r4)
         if not r4.passed:
             return results
@@ -4229,7 +4243,6 @@ class SafetySystem:
         # The symbol carries the contract expiry. A supplied calendar confirms
         # it. A reduce-only exit is not blocked when that calendar is missing
         # on a day the symbol does not show as its expiry.
-        reducing = PositionLimits._is_strict_reduction(order, positions or [])
         r1 = self.l1_order.validate(
             order,
             ltp,
@@ -4803,6 +4816,11 @@ class MTMCircuitBreaker:
         with self._condition:
             return self._last_emergency_result
 
+    def is_triggered_for(self, selector: str) -> bool:
+        """True while this account's latch holds."""
+        with self._condition:
+            return selector in self._triggered_selectors
+
     def bind_emergency_dispatcher(self, dispatcher: EmergencyDispatcher | None) -> None:
         """Bind the parent-owned gated dispatcher used by later breaches."""
         with self._condition:
@@ -4940,6 +4958,7 @@ class MTMCircuitBreaker:
         *,
         adapter_id: str,
         account_id: str,
+        daily_loss_limit: float | None = None,
     ) -> bool:
         """Check daily P&L and trigger auto-exit if threshold is breached.
 
@@ -4949,6 +4968,8 @@ class MTMCircuitBreaker:
                               If ``None`` the module logger is used.
             adapter_id:       Exact adapter whose account MTM was measured.
             account_id:       Exact account whose MTM was measured.
+            daily_loss_limit: Limit for this check (negative INR). If ``None``
+                              the configured limit is used.
 
         Returns:
             ``True`` if the breaker fired (and gated flattening was requested),
@@ -4957,9 +4978,12 @@ class MTMCircuitBreaker:
         selector = _emergency_selector_scope(adapter_id, account_id)
         if not selector:
             raise SafetyBypassError("MTM circuit breaker requires an exact account selector")
+        limit = self._cfg.daily_loss_limit if daily_loss_limit is None else float(daily_loss_limit)
+        if not math.isfinite(limit) or limit >= 0:
+            raise SafetyBypassError("MTM circuit breaker requires a negative loss limit")
         with self._condition:
             self._roll_over_prior_session_locked(selector)
-            if daily_pnl > self._cfg.daily_loss_limit:
+            if daily_pnl > limit:
                 return False
             self._triggered = True
             self._triggered_selectors.add(selector)
@@ -4971,7 +4995,7 @@ class MTMCircuitBreaker:
             if journal is not None:
                 session_key = self._current_session_key()
                 reason_hash = hashlib.sha256(
-                    f"{selector}:{daily_pnl:.2f}:{self._cfg.daily_loss_limit:.2f}".encode()
+                    f"{selector}:{daily_pnl:.2f}:{limit:.2f}".encode()
                 ).hexdigest()
                 try:
                     episode, _created = journal.activate_episode(
@@ -5016,7 +5040,7 @@ class MTMCircuitBreaker:
             "MTMCircuitBreaker: %s daily P&L %.2f breached limit %.2f — exiting that account's positions",
             selector,
             daily_pnl,
-            self._cfg.daily_loss_limit,
+            limit,
         )
 
         result: EmergencyDispatchResult | None = None
@@ -5046,7 +5070,7 @@ class MTMCircuitBreaker:
                 candidate = await asyncio.to_thread(
                     dispatcher.dispatch,
                     MTM_EMERGENCY_POLICY,
-                    reason=(f"daily P&L {daily_pnl:.2f} breached limit {self._cfg.daily_loss_limit:.2f}"),
+                    reason=(f"daily P&L {daily_pnl:.2f} breached limit {limit:.2f}"),
                     adapter_id=adapter_id,
                     account_id=account_id,
                 )
