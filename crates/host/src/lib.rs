@@ -22,11 +22,13 @@
 //! to Flask. A second switch, also off by default, serves setup, sign-in,
 //! the PIN and sign-out ([`signin`]).
 
+pub mod backups;
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
 pub mod engine;
 pub mod link;
+mod local;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
@@ -46,6 +48,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::backups::BackupRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
@@ -62,6 +65,7 @@ pub struct Host {
     upstream: Upstream,
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
+    backups: Option<Arc<BackupRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
@@ -85,6 +89,7 @@ impl Host {
             upstream,
             prices: None,
             engine: None,
+            backups: None,
             sign_in: None,
             recorder: None,
             brokers: None,
@@ -109,6 +114,13 @@ impl Host {
     #[must_use]
     pub fn with_brokers(mut self, routes: BrokerRoutes) -> Self {
         self.brokers = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves the backup routes too.
+    #[must_use]
+    pub fn with_backups(mut self, routes: BackupRoutes) -> Self {
+        self.backups = Some(Arc::new(routes));
         self
     }
 
@@ -171,6 +183,11 @@ impl Host {
             && brokers.serves(request.method(), request.uri().path())
         {
             return brokers.handle(request, peer, &self.upstream).await;
+        }
+        if let Some(backups) = &self.backups
+            && BackupRoutes::serves(request.uri().path())
+        {
+            return backups.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())

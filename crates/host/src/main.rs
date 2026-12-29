@@ -20,6 +20,7 @@ use flinttrade_brokers::indmoney::IndMoneyAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
+use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
@@ -140,7 +141,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     // A second host for this workspace stops here. Flask joins these locks;
     // on Windows, where it can't, it takes them itself.
     if cfg!(unix) || args.command.is_empty() {
-        *lease = Some(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
+        let held = lease.insert(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
+        backups::finish_restore(&workspace, held);
     }
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
@@ -262,6 +264,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_engine(routes);
         println!("FLINTTRADE_HOST_RUST_ORDER_ROUTES on");
     }
+    host = host.with_backups(BackupRoutes::of(&workspace));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
     let mut gateways = Vec::new();
     if let Some(dir) = remote_dir {
