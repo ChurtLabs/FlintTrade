@@ -305,7 +305,11 @@ fn check_report(case: &Value) {
             .collect(),
         analysis: input["llm_analysis"].as_str().expect("analysis"),
     });
-    assert_eq!(want["text"], text, "{note}");
+    // Adding both infinities gives a NaN whose sign is the processor's choice:
+    // minus on Intel, where the cases were recorded, plus on Apple's.
+    let unsigned = |text: &str| text.replace("-nan", "+nan");
+    let recorded = want["text"].as_str().expect("text");
+    assert_eq!(unsigned(recorded), unsigned(&text), "{note}");
 }
 
 fn check_message(case: &Value) {

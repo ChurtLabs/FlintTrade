@@ -195,17 +195,20 @@ fn a_changed_or_unknown_file_is_refused_and_left_unchanged() {
 fn opening_read_only_changes_nothing_even_with_a_write_ahead_log() {
     let sample = sample();
     // Leave a write-ahead log the way a running backend does.
+    // Windows copies no file a writer still has open, so it ends first.
     let writer = duckdb::Connection::open(sample.root.join("action_center.duckdb")).expect("open");
     writer
         .execute_batch(
             "SET checkpoint_threshold = '1TB'; \
+             PRAGMA disable_checkpoint_on_shutdown; \
              UPDATE approval_requests SET reason = reason || ' (seen)';",
         )
         .expect("write without a checkpoint");
+    drop(writer);
     let copy = tempfile::tempdir().expect("tempdir");
     let root = copy.path().join("workspace");
+    drop(sample.lease);
     common::copy_tree(&sample.root, &root);
-    drop(writer);
     let lease =
         WorkspaceLease::acquire(&flinttrade_store::Workspace::at(&root).expect("workspace"))
             .expect("lease");
