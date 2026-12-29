@@ -391,6 +391,50 @@ fn a_rise_that_any_entry_would_have_caught_is_not_a_good_entry() {
     assert!(!report.passed());
 }
 
+/// Half the days fall and half rise, all before candle 6, and stay there.
+/// Buying after a fall and selling after a rise earns nothing. A random entry
+/// earlier on the same day, in the same direction, would walk into the move
+/// that chose the direction, and make nothing look like skill.
+#[test]
+fn random_entries_do_not_know_which_way_the_day_went() {
+    let days = weekdays(142);
+    let falls = |day: usize| day.is_multiple_of(2);
+    let cases = [case(candles(&days, |day, candle| {
+        let moved = 200 * candle.min(5) as i64;
+        100_000 + if falls(day) { -moved } else { moved }
+    }))];
+    let against = Version::new("against the morning", |_: &Instrument| {
+        |view: &View<'_>| {
+            let seen = view.candles().len();
+            let (day, at) = (seen / PER_DAY, seen % PER_DAY);
+            let side = if day.is_multiple_of(2) {
+                Side::Buy
+            } else {
+                Side::Sell
+            };
+            match at {
+                6 => vec![Request::Place(Order::market(
+                    &format!("in{seen}"),
+                    side,
+                    Quantity::Units(100),
+                ))],
+                10 => vec![Request::Close(format!("out{seen}"))],
+                _ => Vec::new(),
+            }
+        }
+    });
+    let versions = [against];
+    let simple = daily("hold", Side::Buy, 1, 19);
+    let walk =
+        walk_forward("fade", &cases, &versions, &plan(), &mut Memory::default()).expect("walk");
+    let report = examine(&walk, &cases, &versions, &simple, &marks()).expect("report");
+    assert!(
+        (0.1..=0.9).contains(&report.random_share),
+        "{}",
+        report.random_share
+    );
+}
+
 #[test]
 fn a_gain_that_came_in_one_half_only_fails_both_periods() {
     let days = weekdays(142);

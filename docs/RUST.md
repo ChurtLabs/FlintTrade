@@ -67,11 +67,11 @@ It does not check exchange price bands or freeze quantities, and it handles one 
 
 - **Later dates.** `walk_forward` picks a version of a playbook on earlier dates and trades it on later ones, again and again, with a gap of at least a day between. Picking never sees a later price.
 - **Every try counts.** Each version is written to a `TryRecord` before it runs. `flinttrade_store::tries` keeps the record in `backtest_tries.db`, whose rows cannot be changed or removed. A version counts once however often it runs, and each playbook has its own count.
-- **Eight checks.** `examine` tests the later dates' trades: enough trades to spot an edge that size (and at least 30), profit after costs, profit in both halves, profit with double costs, profit entering one and two candles late, profit with today's lots and charges, better than 95% of random entries on the same days, and a chance of luck below 5% divided by the number of tries. The last two limits, the fewest trades and the number of random draws are settings in `Marks`.
+- **Eight checks.** `examine` tests the later dates' trades: enough trades to spot an edge that size (and at least 30), profit after costs, profit in both halves, profit with double costs, profit entering one and two candles late, profit with today's lots and charges, better than 95% of random entries, and a chance of luck below 5% divided by the number of tries. The last two limits, the fewest trades and the number of random draws are settings in `Marks`.
 - **A simple rule.** The result must also beat a plain rule on the same days, by more than luck explains.
 - **The sealed period.** `Seal::close` takes the newest dates away. `sealed_check` opens them once for each playbook, whichever version is used, and passes when the version makes money and more than the simple rule.
 
-Random entries repeat the real trades' number, direction, size and holding time at random times on the same days; trades held overnight are moved over the whole test period. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
+Random entries repeat the real trades' number, direction, size and holding time at random times on random days of the same round. They are not kept on their own days, because what a day had already done is often why a trade was made, and an earlier entry in the same direction would know what was coming. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
 
 ### Strategies
 
