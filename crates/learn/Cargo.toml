@@ -1,0 +1,15 @@
+[package]
+name = "flinttrade-learn"
+description = "The Learn area's lessons and trading words, read from docs/learn and built into the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+flinttrade-core = { workspace = true }
+time = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,139 @@
+//! What the checks before an order read from Upstox: prices, Greeks and the
+//! margin calculator.
+
+use std::collections::BTreeMap;
+
+use flinttrade_core::accounts::today::{Greek, Price};
+use flinttrade_core::brokers::upstox::to_upstox_product;
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive as _;
+use serde_json::{Map, Number, Value, json};
+
+use super::UpstoxAccount;
+use super::account::PRICE_PATH;
+use crate::account::{Call, MarginFor, OrderReads, ReadError};
+use crate::number::parse_decimal;
+use crate::signin::BrokerSession;
+use crate::transport::{Method, Request};
+
+const GREEKS_PATH: &str = "/v3/market-quote/option-greek";
+const MARGIN_PATH: &str = "/v2/charges/margin";
+/// Instruments in one question, the most Upstox takes.
+const MOST_PRICES: usize = 500;
+const MOST_GREEKS: usize = 50;
+
+/// A number exactly as Upstox writes it; `None` when it is not there or is
+/// not one.
+fn number(row: &Map<String, Value>, name: &str) -> Option<Decimal> {
+    match row.get(name)? {
+        Value::Number(number) => parse_decimal(&number.to_string()),
+        Value::String(text) => parse_decimal(text),
+        _ => None,
+    }
+}
+
+impl UpstoxAccount {
+    /// What `read` makes of each instrument's row, by its key.
+    async fn quotes<T>(
+        &self,
+        session: &BrokerSession,
+        path: &'static str,
+        instruments: &[String],
+        most: usize,
+        read: impl Fn(&Map<String, Value>) -> Option<T>,
+    ) -> Result<BTreeMap<String, T>, ReadError> {
+        let mut found = BTreeMap::new();
+        for some in instruments.chunks(most) {
+            let query = vec![("instrument_key", some.join(","))];
+            let answer = self.ask(&session.token, path, query).await?;
+            let rows = answer
+                .get("data")
+                .and_then(Value::as_object)
+                .ok_or(ReadError::Unreadable)?;
+            for row in rows.values().filter_map(Value::as_object) {
+                let Some(key) = row.get("instrument_token").and_then(Value::as_str) else {
+                    return Err(ReadError::Unreadable);
+                };
+                if let Some(quote) = read(row)
+                    && found.insert(key.to_owned(), quote).is_some()
+                {
+                    return Err(ReadError::Unreadable);
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+impl OrderReads for UpstoxAccount {
+    fn prices<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        instruments: &'a [String],
+    ) -> Call<'a, BTreeMap<String, Price>, ReadError> {
+        Box::pin(
+            self.quotes(session, PRICE_PATH, instruments, MOST_PRICES, |row| {
+                Some(Price {
+                    last: number(row, "last_price")?,
+                    previous_close: number(row, "cp"),
+                })
+            }),
+        )
+    }
+
+    fn greeks<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        options: &'a [String],
+    ) -> Call<'a, BTreeMap<String, Greek>, ReadError> {
+        Box::pin(
+            self.quotes(session, GREEKS_PATH, options, MOST_GREEKS, |row| {
+                Some(Greek {
+                    delta: number(row, "delta")?.to_f64()?,
+                    vega: number(row, "vega")?.to_f64()?,
+                })
+            }),
+        )
+    }
+
+    fn margin<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        order: &'a MarginFor,
+    ) -> Call<'a, Decimal, ReadError> {
+        Box::pin(async move {
+            let mut asked = json!({
+                "instrument_key": order.instrument,
+                "quantity": order.units,
+                "product": to_upstox_product(order.product).map_err(|_| ReadError::Unsupported)?,
+                "transaction_type": order.side.code(),
+            });
+            if let Some(price) = order.price {
+                let price: Number = price
+                    .normalize()
+                    .to_string()
+                    .parse()
+                    .map_err(|_| ReadError::Unsupported)?;
+                asked["price"] = Value::Number(price);
+            }
+            let request = Request {
+                method: Method::Post,
+                path: MARGIN_PATH,
+                query: Vec::new(),
+                body: Some(json!({ "instruments": [asked] }).to_string()),
+            };
+            let answer = self.answered(&session.token, &request).await?;
+            let data = answer
+                .get("data")
+                .and_then(Value::as_object)
+                .ok_or(ReadError::Unreadable)?;
+            let figure = |name| number(data, name).ok_or(ReadError::Unreadable);
+            let margin = figure("required_margin")?.max(figure("final_margin")?);
+            // An order that blocks nothing answers zero; less is a mistake.
+            if margin < Decimal::ZERO {
+                return Err(ReadError::Unreadable);
+            }
+            Ok(margin)
+        })
+    }
+}

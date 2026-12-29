@@ -13,6 +13,8 @@ use zeroize::Zeroizing;
 pub const PASSWORD_LIMIT: usize = 128;
 /// The longest authenticator or backup code taken, in characters.
 pub const CODE_LIMIT: usize = 24;
+/// The longest broker key or token taken, in characters.
+pub const KEY_LIMIT: usize = 4096;
 
 /// What an entry takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +23,8 @@ pub enum Kind {
     Password,
     /// ASCII letters, digits and dashes: a six-digit code or a backup code.
     Code,
+    /// A broker's key, token or code: any printable character.
+    Key,
 }
 
 /// Typed characters, wiped when taken, cleared or dropped.
@@ -46,6 +50,7 @@ impl SecretEntry {
         match kind {
             Kind::Password => PASSWORD_LIMIT,
             Kind::Code => CODE_LIMIT,
+            Kind::Key => KEY_LIMIT,
         }
     }
 
@@ -53,7 +58,7 @@ impl SecretEntry {
     /// character past the limit.
     pub fn push(&mut self, c: char) -> bool {
         let takes = match self.kind {
-            Kind::Password => !c.is_control(),
+            Kind::Password | Kind::Key => !c.is_control(),
             Kind::Code => c.is_ascii_alphanumeric() || c == '-',
         };
         if !takes || self.chars == Self::limit_of(self.kind) {
@@ -99,6 +104,15 @@ impl SecretEntry {
         let mut out = Zeroizing::new(Vec::with_capacity(self.bytes.len()));
         out.extend_from_slice(&self.bytes);
         self.clear();
+        out
+    }
+
+    /// A copy of the typed bytes, wiped when dropped; the entry keeps them,
+    /// so a refused try can be mended without typing it all again.
+    #[must_use]
+    pub fn copy(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(self.bytes.len()));
+        out.extend_from_slice(&self.bytes);
         out
     }
 

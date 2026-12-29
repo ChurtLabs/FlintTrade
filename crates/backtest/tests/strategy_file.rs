@@ -101,6 +101,7 @@ fn setup(product: Product) -> Setup {
     Setup {
         instrument: share(),
         product,
+        fund: None,
         capital: d("1000000"),
         margin: Margin::Full,
         brokerage: Brokerage::LeftOut,

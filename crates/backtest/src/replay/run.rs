@@ -84,12 +84,13 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
     {
         return Err(PlayError::Setting("margin must be above zero"));
     }
-    let charge = classify_fill(
+    let (exchange, segment) = classify_fill(
         &instrument.symbol,
         instrument.id.exchange().code(),
         setup.product.code(),
     )
     .map_err(PlayError::NoCharges)?;
+    let segment = setup.fund.map_or(segment, |kind| segment.of_fund(kind));
 
     if candles.is_empty() {
         return Err(PlayError::NoCandles);
@@ -118,7 +119,7 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
             return Err(PlayError::AfterExpiry { candle: index });
         }
     }
-    Ok(charge)
+    Ok((exchange, segment))
 }
 
 /// Plays the first `length` candles. The rest only tell the replay which

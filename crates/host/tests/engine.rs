@@ -151,6 +151,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
             margins: format!("http://{flask_addr}/margin"),
             candles: format!("http://{flask_addr}/candles"),
             settle_every: Duration::from_millis(100),
+            accounts: None,
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");
         host = host.with_engine(routes);
@@ -374,6 +375,38 @@ async fn the_order_limits_are_kept_in_the_workspace() {
     for method in ["GET", "PUT"] {
         assert_eq!(flask_saw(&running, method, limits), 0);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strategies_are_saved_in_the_workspace_with_a_long_original() {
+    let running = host(true).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let files = "/api/v1/strategy-files";
+    let strategy = json!({
+        "format": "flinttrade-strategy", "version": 1, "name": "Cross",
+        "prices": {"candle": "15m", "holding": "intraday"}, "rules": [],
+    });
+    // Larger than an order's body may be, as a long script can be.
+    let source = "// a line of the original\n".repeat(80_000);
+    let body = json!({
+        "strategy": strategy,
+        "origin": {"platform": "pine", "source": source, "report": {"lines": []}},
+    });
+    let bearer = [("Authorization", practice.as_str())];
+    let (status, answer) = send(running.addr, "POST", files, &bearer, &body).await;
+    assert_eq!(status, 201, "{answer}");
+    assert!(running.dir.path().join("strategies.db").is_file());
+    let (status, answer) = send(
+        running.addr,
+        "GET",
+        &format!("{files}/1/origin"),
+        &bearer,
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(answer["data"]["origin"]["source"], json!(source));
+    assert_eq!(flask_saw(&running, "POST", files), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

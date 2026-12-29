@@ -17,8 +17,8 @@ each:
 
 **Keep:** the feature stays and has a native home. **Merge:** it joins
 something the section already has. **Cut:** it is not rebuilt. A kept feature
-marked **Later** changes accounts, credentials or limits; it stays in the
-React Brokers page for now, because this step is read only. The reasons quote
+marked **Later** changes the primary account or the rate limits; it stays in the
+React Brokers page for now. The reasons quote
 the approved plan, whose rows read "Brokers: Dhan, Kotak Neo, Upstox, Groww,
 INDmoney, Delta Exchange", "Accounts replaces Ditto", "Ditto itself is cut",
 "broker sign-ins move into flinttrade-brokers" and, in the Settings inventory,
@@ -41,8 +41,8 @@ is open and on **Refresh**:
 
 - `GET /api/v1/native/brokers`: the brokers FlintTrade has adapters for, which
   are open for sign-in, what keeps the rest closed, how each signs in, its
-  exchanges and its SDK's state. The answer also lists each login method's form
-  fields and the broker's redirect addresses; the desk does not read them.
+  exchanges and its SDK's state. Each login method's form fields and the
+  broker's redirect address make the sign-in form.
 - `GET /api/v1/native/accounts`: the accounts in the engine's credential vault,
   with their label, primary and read-only flags, whether a session is held and
   when it ends. It carries no credential: the route lists accounts, not secrets.
@@ -51,9 +51,18 @@ is open and on **Refresh**:
   over the list, as the Accounts screen read them.
 - `GET /v1/rate-limits`: the order, data and quote limits in force, by broker.
 
-All four routes already existed and take the session the desk signs in with, so
-the section needs no new route, scope or sign-in change in the engine. It sends
-no body and writes nothing. The answers are recorded from the real Flask
+Signing in and removing write through the engine's own routes, only on a press:
+
+- `POST /api/v1/native/oauth/start` for a broker whose own page signs the person
+  in. The desk opens that page in the browser, if its address is HTTPS, and
+  reads the account list every 3 seconds until the account has a new session or
+  10 minutes have passed.
+- `POST /api/v1/native/accounts` for a new account that needs no page, and
+  `POST /api/v1/native/accounts/<broker>/<account>/login` to sign one in again.
+- `DELETE /api/v1/native/accounts/<broker>/<account>`, after a question.
+
+Each of these but the first carries an `Idempotency-Key`, sent again when no
+answer came, so nothing is done twice. No route here is new. The answers are recorded from the real Flask
 handlers, with stand-in accounts (`DH-SAMPLE-4821` and the like), into
 `crates/view/tests/vectors/engine/{broker_*,account_status*,rate_limits*}.json`
 by `scripts/record_view_vectors/engine_routes.py`, and the tests replay them.
@@ -66,6 +75,12 @@ fewer, and none of one of four or fewer; wherever the engine's own text could
 hold the id (an account's name in the status list, a label) it is masked there
 too. The engine's English reasons for a failed sign-in are not shown: the state
 is worded from the answer's flags, as the desk words every engine state.
+
+**Keys.** What is typed for a broker goes to the engine on this computer and
+nowhere else, and the engine keeps it encrypted. The desk holds it in memory
+that is wiped after a sign-in, on leaving the form, when the desk locks and when
+the engine session ends; it is never logged, saved or shown. A broker's
+password, PIN and one-time code for its own page are typed on that page.
 
 **No session.** With no engine session (signed out, engine not running,
 session ended) the section says so in plain words, offers **Open System
@@ -81,7 +96,7 @@ signing in to a broker does not open Live: the section says so at the top.
 From this change on, the React Brokers page, the Accounts screen, the account
 status list and the rate limits panel take fixes only. New broker features go
 to Settings > Brokers in `apps/desk` (see the desk's
-[README](../apps/desk/README.md#brokers)). The writes listed as Later keep
+[README](../apps/desk/README.md#brokers)). The writes there, Later ones included, keep
 working there until they move into the desk, and the screens keep working as
 they do until Phase 10 removes the React terminal.
 
@@ -91,13 +106,13 @@ From the top:
 
 | Part | What it shows |
 |---|---|
-| Notes | Signing in does not turn on live orders, and Live stays locked; the section is read only, and what stays in the terminal |
+| Notes | Signing in does not turn on live orders, and Live stays locked |
 | Refresh | Reads again; the time it last read, in IST |
 | Figures | Accounts; signed in, as 2 of 5; needing a fresh sign-in; brokers open for sign-in, as 3 of 6 |
-| Broker accounts | Every account in the vault, in its order: its label (or the broker's name), Primary and Read only tags, the broker, the masked id; its state (Connected (read), Connected, Sign-in rejected, Sign-in unconfirmed, Needs a fresh sign-in, Retry later, Coming soon, No live session) in colour, a line on what it means or when the session ends, and what to do where something needs doing |
-| Brokers | Each broker in the catalogue (Dhan, Upstox, Kotak Neo, Groww, INDmoney, Delta Exchange): Sign-in open or Coming soon, the static IP tag, how many accounts it holds, what keeps sign-in closed, the ways to sign in, its exchanges and its SDK (ready, not installed, another version installed, not pinned, not needed) |
+| Broker accounts | Every account in the vault, in its order: its label (or the broker's name), Primary and Read only tags, the broker, the masked id; its state (Connected (read), Connected, Sign-in rejected, Sign-in unconfirmed, Needs a fresh sign-in, Retry later, Coming soon, No live session) in colour, a line on what it means or when the session ends, and Sign in again and Remove |
+| Brokers | Each broker in the catalogue (Dhan, Upstox, Kotak Neo, Groww, INDmoney, Delta Exchange): Sign-in open or Coming soon, the static IP tag, how many accounts it holds, what keeps sign-in closed, the ways to sign in, its exchanges, its SDK where that stands in the way, and Connect |
+| Sign-in | In place of the section: the ways in, where to make a key and the redirect URL to give, a box for each thing the way needs, then the wait for the broker's page and what works (sign-in, funds, holdings, positions; live orders locked) |
 | API rate limits | Orders, data and quotes a second, by broker; no FlintTrade limit where 0; the 10-a-second order cap and what a data limit of 0 means |
-| Still in the FlintTrade terminal | Connecting an account, signing in again, the primary account, removing an account, changing rate limits |
 
 ## Inventory
 
@@ -116,48 +131,42 @@ From the top:
 | Brokers | The engine's error text under an account that needs signing in | Merge | Broker accounts: the state's own line, worded from the flags | The desk words engine states; engine text can quote a broker's reply |
 | Brokers | No accounts yet | Keep | Broker accounts: the empty line | Broker adapters: kept |
 | Brokers | Refresh while a broker's own sign-in page is open | Merge | The 30-second read and Refresh | Read only here |
-| Brokers | Set as primary | Keep | Later: still in the terminal | A write; this step is read only |
-| Brokers | Reconnect, with its cool-down | Keep | Later: still in the terminal | Broker sign-ins move into flinttrade-brokers |
-| Brokers | Connect again and re-authenticate | Keep | Later: still in the terminal | Broker sign-ins move into flinttrade-brokers |
-| Brokers | Disconnect, with its confirmation | Keep | Later: still in the terminal | A write; this step is read only |
-| Brokers | Connect form: pick a broker | Keep | Later: still in the terminal; Brokers lists which are open | Broker sign-ins move into flinttrade-brokers |
-| Brokers | Connect form: pick a login method | Keep | Later: still in the terminal; Brokers lists the ways to sign in | Broker sign-ins move into flinttrade-brokers |
-| Brokers | Connect form: account id, label and credential fields, Connect and Continue with the broker | Keep | Later: still in the terminal | Credential rotation: kept; the desk never handles credentials in this step |
-| Brokers | Connect form: redirect and postback addresses to copy | Keep | Later: still in the terminal | Broker sign-ins move into flinttrade-brokers |
+| Brokers | Set as primary | Keep | Later: still in the terminal | Not in this step |
+| Brokers | Reconnect, with its cool-down | Keep | Broker accounts: Sign in again, which uses the kept keys | Broker sign-ins move into flinttrade-brokers |
+| Brokers | Connect again and re-authenticate | Keep | Broker accounts: Sign in again; the form when new keys are needed | Broker sign-ins move into flinttrade-brokers |
+| Brokers | Disconnect, with its confirmation | Keep | Broker accounts: Remove, with its question | Broker adapters: kept |
+| Brokers | Connect form: pick a broker | Keep | Brokers: Connect | Broker sign-ins move into flinttrade-brokers |
+| Brokers | Connect form: pick a login method | Keep | Sign-in: the ways in | Broker sign-ins move into flinttrade-brokers |
+| Brokers | Connect form: account id, label and credential fields, Connect and Continue with the broker | Keep | Sign-in: the boxes, Sign in and Continue to the broker | Credential rotation: kept |
+| Brokers | Connect form: redirect and postback addresses to copy | Keep | Sign-in: the redirect URL, with Copy URL; no postback address, as the desk needs none | Broker sign-ins move into flinttrade-brokers |
 | Brokers | SDK readiness | Keep | Brokers: SDK | Broker adapters: kept |
 | Brokers | Static IP warning | Keep | Brokers: Static IP tag | Broker adapters: kept |
 | Brokers | Why a broker cannot be connected yet | Keep | Brokers: Coming soon and Waiting on | Brokers: Dhan, Kotak Neo, Upstox, Groww, INDmoney, Delta Exchange |
 | Accounts | Online and Offline for each account | Merge | Broker accounts: state | Accounts replaces Ditto |
 | Accounts | Re-auth, Retry later, Authed, Unavailable, Not authed | Merge | Broker accounts: state, and what to do | Accounts replaces Ditto |
-| Accounts | Re-auth link to the Brokers page | Merge | Broker accounts: Sign in again from the terminal's Brokers page | Accounts replaces Ditto; signing in is Later |
+| Accounts | Re-auth link to the Brokers page | Merge | Broker accounts: Sign in again | Accounts replaces Ditto |
 | Accounts | Counts over the list | Merge | Figures | Accounts replaces Ditto |
 | Accounts | The engine's error text under an account | Merge | Broker accounts: the state's own line | The desk words engine states |
 | Accounts | Read every 30 seconds | Keep | The 30-second read while the section is open | Accounts replaces Ditto |
 | Accounts | Rate limits: order and data a second, by broker | Keep | API rate limits | Rate limits: kept |
 | Accounts | Rate limits: the 10-a-second order cap and the data-at-0 note | Keep | API rate limits: notes | Rate limits: kept |
-| Accounts | Rate limits: change and save | Keep | Later: still in the terminal | A write; this step is read only |
+| Accounts | Rate limits: change and save | Keep | Later: still in the terminal | Not in this step |
 | Accounts | Title "Account roles and copying" and the note that mirroring is unavailable | Cut | Not rebuilt | Ditto itself is cut |
 | Trade Copier | The unavailable copier widget | Cut | Not rebuilt | Ditto itself is cut |
 | Routing suggestions | Brokers ranked for a job from their declared capabilities | Cut | Not rebuilt: no React screen shows it | Nothing uses it |
 
 ## Counts
 
-Rows in the table: 36. **Keep:** 23, of which 14 are built and 9 are **Later**
-(set primary, reconnect, connect again, disconnect, the four parts of the
-connect form, and changing rate limits). **Merge:** 9, all built. **Cut:** 4,
+Rows in the table: 36. **Keep:** 23, of which 21 are built and 2 are **Later**
+(set primary, and changing rate limits). **Merge:** 9, all built. **Cut:** 4,
 none rebuilt: the Broker MCP assistants, because the Studio replaces AI in Phase
 8; the Accounts screen's copying title and note and the Trade Copier, because
 Ditto itself is cut; and the routing suggestions, which no React screen shows.
 
 ## Open items
 
-- **flinttrade-brokers.** The plan moves broker sign-ins into the
-  `flinttrade-brokers` crate (`crates/brokers`). That crate holds only broker
-  order writes so far (Upstox's place, modify and cancel, not wired into the
-  engine yet) and no sign-in, so the sign-in writes stay in the React Brokers
-  page and the engine until it does.
-- **Funds, holdings and positions.** The React broker screens do not show them
-  (they are terminal widgets), so this section does not either.
+- **Funds, holdings and positions.** They are the Portfolio
+  widget's; the sign-in only says whether each could be read.
 - **Explore.** The React Brokers page has no Explore sample accounts, so there
   is nothing to cut there; without a session the desk shows the plain empty
   state.

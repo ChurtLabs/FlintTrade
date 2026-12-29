@@ -12,7 +12,21 @@ yanked = "deny"
 # fails on unmaintained or unsound warnings for direct dependencies only.
 # supply-chain/cargo-deny-advisories.toml is the stricter advisory check that
 # supply-chain.yml runs on the root workspace for every pull request.
-ignore = []
+ignore = [
+    # zip 7.4.0 reaches the workspace only through tradesmart, TradeSmart's own
+    # SDK, which unpacks its contract list download with it. FlintTrade never
+    # calls that download. The owner allowed these until 31 Mar 2027
+    # (29 Dec 2026). Recheck when tradesmart moves to a fixed zip, or when
+    # anything here starts to unpack a zip archive with it.
+    { id = "RUSTSEC-2026-0367", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0368", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0369", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0429", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0545", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0546", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0547", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+    { id = "RUSTSEC-2026-0548", reason = "zip, only in the TradeSmart SDK's unused download; allowed until 31 Mar 2027", expiry = "2027-03-31" },
+]
 
 [licenses]
 version = 2

@@ -53,6 +53,7 @@ CHECKS = NOT_PER_ORDER_CHECKS | {
     "needs_trade_today",
     "square_off",
     "circuit_band",
+    "session_band",
     "market_band",
 }
 _RAW_ROWS: list[dict] = json.loads(native.order_rules_table())["rules"]
@@ -260,6 +261,14 @@ _TRIGGERS: dict[str, tuple[dict, dict]] = {
     "nse-options-operating-range": (
         {"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "LIMIT", "price": "300"},
         {"circuit_low": "0.05", "circuit_high": "250"},
+    ),
+    "nse-futures-operating-range": (
+        {"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "pricetype": "LIMIT", "price": "22000"},
+        {"circuit_low": "22500", "circuit_high": "27500"},
+    ),
+    "nse-futures-closing-band": (
+        {"symbol": "NIFTY27JANFUT", "exchange": "NFO", "pricetype": "LIMIT", "price": "24000", "action": "BUY"},
+        {"last_price": "25000", "at_minutes": 15 * 60 + 30},
     ),
     "dhan-intraday-square-off": (
         {"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "pricetype": "LIMIT", "price": "24000", "product": "MIS"},

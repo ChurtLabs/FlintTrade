@@ -70,6 +70,7 @@ fn setup() -> Setup {
             broker_quantities: Vec::new(),
         },
         product: Product::Mis,
+        fund: None,
         capital: d("100000"),
         margin: Margin::Full,
         brokerage: Brokerage::LeftOut,

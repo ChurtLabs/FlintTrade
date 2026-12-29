@@ -348,22 +348,27 @@ pub fn engine() -> (Engine, Shared) {
 
 /// The same, with `decision` as its decision model when given.
 pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
-    build(decision, None, None, None)
+    build(decision, None, None, None, None)
 }
 
 /// The same, with the kill switch's durable latch in the workspace `root`.
 pub fn engine_in(root: &std::path::Path) -> (Engine, Shared) {
-    build(None, Some(EmergencyJournal::new(root)), None, None)
+    build(None, Some(EmergencyJournal::new(root)), None, None, None)
 }
 
 /// The same, trading the saved Practice account at `path`.
 pub fn engine_trading(path: &std::path::Path) -> (Engine, Shared) {
-    build(None, None, Some(path.to_path_buf()), None)
+    build(None, None, Some(path.to_path_buf()), None, None)
 }
 
 /// The same, keeping its order limits at `path`.
 pub fn engine_keeping(path: &std::path::Path) -> (Engine, Shared) {
-    build(None, None, None, Some(path.to_path_buf()))
+    build(None, None, None, Some(path.to_path_buf()), None)
+}
+
+/// The same, keeping the user's strategies at `path`.
+pub fn engine_saving(path: &std::path::Path) -> (Engine, Shared) {
+    build(None, None, None, None, Some(path.to_path_buf()))
 }
 
 /// The same, with everything it saves: the durable latch in the workspace
@@ -378,6 +383,7 @@ pub fn engine_with(
         Some(EmergencyJournal::new(root)),
         Some(account.to_path_buf()),
         Some(limits.to_path_buf()),
+        None,
     )
 }
 
@@ -395,6 +401,7 @@ fn build(
     journal: Option<EmergencyJournal>,
     practice: Option<std::path::PathBuf>,
     limits: Option<std::path::PathBuf>,
+    strategies: Option<std::path::PathBuf>,
 ) -> (Engine, Shared) {
     let shared = Shared(Arc::new(Mutex::new(World {
         feed_up: true,
@@ -428,6 +435,7 @@ fn build(
     services.journal = journal;
     services.practice = practice;
     services.limits = limits;
+    services.strategies = strategies;
     services.pin = Box::new(shared.clone());
     let engine = Engine::new(services, PracticeConfig::default()).expect("engine");
     (engine, shared)

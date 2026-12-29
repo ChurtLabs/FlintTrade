@@ -372,6 +372,52 @@
       "message": "Price may be outside the exchange band (₹{low}–₹{high})."
     },
     {
+      "id": "nse-futures-operating-range",
+      "authority": "exchange",
+      "level": "warn",
+      "source": "Exchange",
+      "description": "NSE futures trade within a daily operating range, 10% either side of the last settlement price unless NSE widens it in the day. It is taken from the contract's exchange circuit limits. Prices outside it are rejected.",
+      "check": "circuit_band",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ]
+      },
+      "effective_from": "2025-09-23",
+      "effective_to": null,
+      "parameters": {},
+      "message": "Price may be outside the exchange band (₹{low}–₹{high})."
+    },
+    {
+      "id": "nse-futures-closing-band",
+      "authority": "exchange",
+      "level": "warn",
+      "source": "Exchange",
+      "description": "From 15:30 to 15:45 NSE rejects any order on a future more than 3% above or below its closing reference price, the average price from 15:15 to 15:30. The last price stands in for it here, so this warns.",
+      "check": "session_band",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ]
+      },
+      "effective_from": "2026-12-07",
+      "effective_to": null,
+      "parameters": {
+        "band_pct": 3,
+        "from": "15:30",
+        "to": "15:45"
+      },
+      "message": "Until {to}, price may be outside the exchange band (₹{low}–₹{high})."
+    },
+    {
       "id": "bse-lpp-sensex-expiry-day",
       "authority": "exchange",
       "level": "warn",

@@ -14,6 +14,8 @@ flinttrade-core = { workspace = true }
 flinttrade-studio = { workspace = true }
 # The account and the sessions that were ended, for the sign-in routes.
 flinttrade-store = { workspace = true }
+# The strategy file, which the strategy routes check before it is saved.
+flinttrade-strategy = { workspace = true }
 # A new session's id and a new signing secret.
 getrandom = "0.4.4"
 hmac = "=0.13.0"

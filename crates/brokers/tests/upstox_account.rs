@@ -2,72 +2,24 @@
 //! what is sent, and what each answer means. No request leaves the machine,
 //! and every token, key and account here is made up.
 
-use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
-use std::thread;
+mod support;
 
 use base64::Engine as _;
-use flinttrade_brokers::account::{AccountReads, MarketReads, ReadError};
+use flinttrade_brokers::account::{AccountReads, MarginFor, MarketReads, OrderReads, ReadError};
 use flinttrade_brokers::signin::{BrokerSignIn, Given, Secret, SignInError, Step};
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::{AccessToken, BrokerSession};
 use flinttrade_core::accounts::book::Unread;
+use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::{BrokerErrorKind, OrderStatus};
 use flinttrade_core::codes::{Exchange, Product, Side};
-use rust_decimal::Decimal;
+use support::{StandIn, number, run, stand_in};
 use time::OffsetDateTime;
 use time::macros::datetime;
 use upstox_client::apis::configuration::Configuration;
 
 const REDIRECT: &str = "http://127.0.0.1:5100/api/v1/native/oauth/callback";
 const NOW: OffsetDateTime = datetime!(2026-12-29 10:00 +5:30);
-
-/// Answers each request in turn with the next `(status, body)`, keeping what
-/// it was sent.
-struct StandIn {
-    base: String,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-fn stand_in(answers: &[(u16, &str)]) -> StandIn {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let base = format!("http://{}", listener.local_addr().expect("addr"));
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut answers: VecDeque<(u16, String)> =
-        answers.iter().map(|(s, b)| (*s, (*b).to_owned())).collect();
-    let kept = Arc::clone(&seen);
-    thread::spawn(move || {
-        while let Some((status, body)) = answers.pop_front() {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-            let (mut head, mut length) = (String::new(), 0);
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).expect("line");
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().expect("length");
-                }
-                head.push_str(&line);
-                if line == "\r\n" {
-                    break;
-                }
-            }
-            let mut sent = vec![0; length];
-            reader.read_exact(&mut sent).expect("body");
-            head.push_str(&String::from_utf8(sent).expect("text"));
-            kept.lock().expect("seen").push(head);
-            write!(
-                stream,
-                "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .expect("answer");
-        }
-    });
-    StandIn { base, seen }
-}
 
 impl StandIn {
     fn account(&self) -> UpstoxAccount {
@@ -79,22 +31,6 @@ impl StandIn {
             .expect("client");
         UpstoxAccount::new(configuration)
     }
-
-    fn sent(&self) -> Vec<String> {
-        self.seen.lock().expect("seen").clone()
-    }
-}
-
-fn run<T>(work: impl Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime")
-        .block_on(work)
-}
-
-fn number(text: &str) -> Decimal {
-    text.parse().expect("number")
 }
 
 fn app() -> Given {
@@ -309,7 +245,7 @@ fn a_pasted_token_for_today_may_trade_and_a_spent_or_broken_one_is_refused() {
 fn nothing_secret_is_ever_printed() {
     let printed = format!("{:?} {:?}", app(), session());
     for secret in ["s&cret", "app key", "made-up-token"] {
-        assert!(!printed.contains(secret), "{printed}");
+        assert!(!printed.contains(secret), "a secret was printed");
     }
 }
 
@@ -601,4 +537,120 @@ fn contracts_with_two_lot_sizes_are_refused_not_guessed() {
     let today = time::macros::date!(2026 - 12 - 29);
     let found = run(server.account().index_contracts(&session(), "NIFTY", today));
     assert_eq!(found.err(), Some(ReadError::Unreadable));
+}
+
+fn keys(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn prices_come_by_the_key_that_was_asked_for() {
+    let server = stand_in(&[(
+        200,
+        r#"{"status":"success","data":{
+            "NSE_FO:NIFTY26DEC26000CE":{"last_price":118.05,"instrument_token":"NSE_FO|50110","cp":120.1},
+            "NSE_EQ:SBIN":{"last_price":811,"instrument_token":"NSE_EQ|INE062A01020"},
+            "NSE_EQ:ODD":{"last_price":null,"instrument_token":"NSE_EQ|ODD","cp":4}}}"#,
+    )]);
+    let asked = keys(&["NSE_FO|50110", "NSE_EQ|INE062A01020", "NSE_EQ|ODD"]);
+    let prices = run(server.account().prices(&session(), &asked)).expect("prices");
+    // One with no last price is left out, never zero.
+    assert_eq!(prices.len(), 2);
+    assert_eq!(
+        prices["NSE_FO|50110"],
+        Price {
+            last: number("118.05"),
+            previous_close: Some(number("120.1"))
+        }
+    );
+    assert_eq!(prices["NSE_EQ|INE062A01020"].previous_close, None);
+    let sent = server.sent();
+    assert!(
+        sent[0].starts_with(
+            "GET /v3/market-quote/ltp?instrument_key=NSE_FO%7C50110%2CNSE_EQ%7CINE062A01020%2CNSE_EQ%7CODD "
+        ),
+        "{}",
+        sent[0]
+    );
+}
+
+#[test]
+fn nothing_is_asked_for_no_instruments() {
+    let server = stand_in(&[]);
+    assert!(
+        run(server.account().prices(&session(), &[]))
+            .expect("prices")
+            .is_empty()
+    );
+    assert!(
+        run(server.account().greeks(&session(), &[]))
+            .expect("greeks")
+            .is_empty()
+    );
+    assert!(server.sent().is_empty());
+}
+
+#[test]
+fn greeks_are_asked_for_fifty_at_a_time() {
+    let row = |key: usize| {
+        format!(r#""o{key}":{{"instrument_token":"NSE_FO|{key}","delta":0.5,"vega":7.25}}"#)
+    };
+    let page = |from: usize, to: usize| {
+        let rows: Vec<String> = (from..to).map(row).collect();
+        format!(r#"{{"status":"success","data":{{{}}}}}"#, rows.join(","))
+    };
+    let (first, second) = (page(0, 50), page(50, 51));
+    let server = stand_in(&[(200, &first), (200, &second)]);
+    let asked: Vec<String> = (0..51).map(|key| format!("NSE_FO|{key}")).collect();
+    let greeks = run(server.account().greeks(&session(), &asked)).expect("greeks");
+    assert_eq!(greeks.len(), 51);
+    assert_eq!(
+        greeks["NSE_FO|50"],
+        Greek {
+            delta: 0.5,
+            vega: 7.25
+        }
+    );
+    let sent = server.sent();
+    assert!(sent[1].starts_with("GET /v3/market-quote/option-greek?instrument_key=NSE_FO%7C50 "));
+}
+
+fn margin_for() -> MarginFor {
+    MarginFor {
+        instrument: "NSE_FO|50110".to_owned(),
+        side: Side::Sell,
+        product: Product::Nrml,
+        units: 65,
+        price: Some(number("118.05")),
+    }
+}
+
+#[test]
+fn a_margin_is_the_larger_of_what_upstox_asks_and_blocks() {
+    let server = stand_in(&[(
+        200,
+        r#"{"status":"success","data":{"required_margin":152000.5,"final_margin":149000}}"#,
+    )]);
+    let margin = run(server.account().margin(&session(), &margin_for())).expect("margin");
+    assert_eq!(margin, number("152000.5"));
+    let sent = server.sent();
+    assert!(
+        sent[0].starts_with("POST /v2/charges/margin "),
+        "{}",
+        sent[0]
+    );
+    assert!(
+        sent[0].ends_with(
+            r#"{"instruments":[{"instrument_key":"NSE_FO|50110","price":118.05,"product":"D","quantity":65,"transaction_type":"SELL"}]}"#
+        ),
+        "{}",
+        sent[0]
+    );
+}
+
+#[test]
+fn a_margin_that_is_missing_is_never_zero() {
+    let server = stand_in(&[(200, r#"{"status":"success","data":{"required_margin":10}}"#)]);
+    let margin = run(server.account().margin(&session(), &margin_for()));
+    assert_eq!(margin, Err(ReadError::Unreadable));
 }

@@ -12,7 +12,8 @@
 use std::collections::BTreeMap;
 
 use flinttrade_core::brokers::Broker;
-use time::OffsetDateTime;
+use flinttrade_core::ist::IstDateTime;
+use time::{OffsetDateTime, Time};
 
 use crate::account::Call;
 use crate::secret::AccessToken;
@@ -157,6 +158,13 @@ pub trait BrokerSignIn: Send + Sync {
     /// The ways in, best first.
     fn ways(&self) -> &'static [Way];
 
+    /// Whether the broker brings back the `state` a page was opened with. For
+    /// one that does not, the caller takes the way back as the answer to the
+    /// last page it opened there.
+    fn returns_state(&self) -> bool {
+        true
+    }
+
     /// Starts signing in by `way` with what was `given`. The broker sends
     /// the person back to `redirect` with `state`.
     fn begin<'a>(
@@ -191,4 +199,16 @@ pub fn required<'a>(given: &'a Given, name: &'static str) -> Result<&'a str, Sig
         .map(|value| value.expose().trim())
         .filter(|value| !value.is_empty())
         .ok_or(SignInError::Missing(name))
+}
+
+/// The next time after `now` that the clock in India shows `at`: when a
+/// broker that ends every session at one time of day ends this one.
+pub(crate) fn next(at: Time, now: OffsetDateTime) -> OffsetDateTime {
+    let now = IstDateTime::from_offset(now);
+    let today = IstDateTime::new(now.date(), at).as_offset();
+    if now.as_offset() < today {
+        today
+    } else {
+        today + time::Duration::DAY
+    }
 }

@@ -824,10 +824,12 @@ def test_supply_chain_audits_ticks_and_verifies_electron_package() -> None:
     advisories = deny["advisories"]
     assert advisories["unmaintained"] == "all" and advisories["unsound"] == "all"
     assert advisories["yanked"] == "deny"
-    assert {entry["id"] for entry in advisories["ignore"]} <= {
-        "RUSTSEC-2026-0543",
-        "RUSTSEC-2026-0374",
-    }
+    # The owner's allowances, each until 31 Mar 2027: chrono, through duckdb's
+    # arrow, basic-toml, through age, and zip, through TradeSmart's SDK.
+    chrono, basic_toml = "0543", "0374"
+    in_zip = ("0367", "0368", "0369", "0429", "0545", "0546", "0547", "0548")
+    allowed = {f"RUSTSEC-2026-{number}" for number in (chrono, basic_toml, *in_zip)}
+    assert {entry["id"] for entry in advisories["ignore"]} <= allowed
     assert all(entry["expiry"] and entry["reason"].strip() for entry in advisories["ignore"])
     assert "Tauri" not in deny_text
     assert "RUSTSEC-2026-0194" not in deny_text

@@ -1797,3 +1797,112 @@ fn the_portfolio_reads_the_primary_account_and_says_why_a_part_is_missing() {
     assert!(seen[7].starts_with("GET /api/v1/native/accounts/zerodha/second%20one/funds HTTP"));
     assert!(seen.iter().all(|request| request.starts_with("GET ")));
 }
+
+#[test]
+fn a_broker_sign_in_sends_what_was_typed_once_and_reads_why_not() {
+    use super::client::{AccountChange, AccountId, SignInAsk, new_change};
+    use flinttrade_view::broker_sign_in::Problem;
+    use zeroize::Zeroizing;
+
+    let receipt = |state: &str, runtime: &str| {
+        Reply::Sized(
+            200,
+            format!(r#"{{"receipt":{{"state":"{state}"}},"runtimeStatus":"{runtime}"}}"#),
+        )
+    };
+    let refused =
+        |status: u16, code: &str| Reply::Sized(status, format!(r#"{{"error":"{code}"}}"#));
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            200,
+            r#"{"status":"success","data":{"auth_url":"https://api.upstox.com/x","state":"s"}}"#
+                .to_owned(),
+        ),
+        refused(409, "account_fresh_sign_in_needed"),
+        receipt("committed", "session_present"),
+        receipt("committed", "session_present"),
+        refused(502, "account_sign_in_refused"),
+        receipt("rejected", "session_unavailable"),
+        receipt("authentication_unknown", "blocked"),
+        receipt("committed", "session_unavailable"),
+        Reply::Sized(502, "Bad gateway".to_owned()),
+        Reply::Sized(401, "{}".to_owned()),
+    ]);
+    let (client, session) = (fake.client(), recorded_session());
+    let id = AccountId {
+        adapter: "upstox".into(),
+        account: "AB:1".into(),
+    };
+    let typed = [
+        ("api_key".to_owned(), Zeroizing::new(b"key\"1".to_vec())),
+        ("api_secret".to_owned(), Zeroizing::new(b"hidden".to_vec())),
+    ];
+    let new = SignInAsk {
+        id: &id,
+        label: "Mine",
+        fresh: true,
+        given: &typed,
+    };
+    let again = SignInAsk {
+        id: &id,
+        label: "Mine",
+        fresh: false,
+        given: &[],
+    };
+    assert!(!format!("{new:?}").contains("hidden"));
+    assert_eq!(
+        client.broker_page(&session, &new),
+        Ok(AccountChange::Done("https://api.upstox.com/x".to_owned()))
+    );
+    assert_eq!(
+        client.broker_page(&session, &again),
+        Ok(AccountChange::Refused(Problem::FreshNeeded))
+    );
+    let once = new_change().expect("a number");
+    let answers = [
+        (&new, Ok(AccountChange::Done(()))),
+        (&again, Ok(AccountChange::Done(()))),
+        (&new, Ok(AccountChange::Refused(Problem::Refused))),
+        (&new, Ok(AccountChange::Refused(Problem::Refused))),
+        (&new, Ok(AccountChange::Refused(Problem::Unconfirmed))),
+    ];
+    for (ask, wanted) in answers {
+        assert_eq!(client.sign_in_account(&session, ask, &once), wanted);
+    }
+    assert_eq!(
+        client.remove_account(&session, &id, &once),
+        Ok(AccountChange::Done(()))
+    );
+    assert_eq!(
+        client.remove_account(&session, &id, &once),
+        Err(LinkError::NotRunning)
+    );
+    assert_eq!(
+        client.remove_account(&session, &id, &once),
+        Err(LinkError::SessionEnded)
+    );
+
+    let (seen, _) = fake.finish();
+    let body = |i: usize| -> Value {
+        serde_json::from_str(seen[i].split("\r\n\r\n").nth(1).expect("a body")).expect("json")
+    };
+    assert!(seen[0].starts_with("POST /api/v1/native/oauth/start HTTP"));
+    assert_eq!(
+        body(0),
+        serde_json::json!({"adapter_id": "upstox", "account_id": "AB:1", "label": "Mine",
+            "api_key": "key\"1", "api_secret": "hidden"})
+    );
+    assert!(seen[2].starts_with("POST /api/v1/native/accounts HTTP"));
+    assert!(seen[2].contains(&format!("Idempotency-Key: {once}\r\n")));
+    assert_eq!(
+        body(2)["credentials"],
+        serde_json::json!({"api_key": "key\"1", "api_secret": "hidden"})
+    );
+    // An account the engine has goes by its address alone.
+    assert!(seen[3].starts_with("POST /api/v1/native/accounts/upstox/AB%3A1/login HTTP"));
+    assert_eq!(body(3), serde_json::json!({}));
+    assert!(seen[7].starts_with("DELETE /api/v1/native/accounts/upstox/AB%3A1 HTTP"));
+    // A version-4 UUID, a new one each time.
+    assert_eq!((once.len(), &once[14..15]), (36, "4"));
+    assert_ne!(new_change(), Some(once));
+}

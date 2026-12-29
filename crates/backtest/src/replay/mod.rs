@@ -51,6 +51,7 @@ use flinttrade_core::instrument::{Instrument, InstrumentError};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::OrderError;
 use flinttrade_core::orders::brokerage::Fee;
+use flinttrade_core::orders::charges::FundKind;
 use flinttrade_strategy::file::Problem;
 use flinttrade_strategy::runner::RunError;
 use thiserror::Error;
@@ -138,6 +139,9 @@ pub struct Setup {
     pub instrument: Instrument,
     /// The product every order uses. MIS never stays overnight.
     pub product: Product,
+    /// What kind of fund it is, when it is an exchange-traded fund. Its
+    /// symbol does not say so, and `None` charges it a share's higher tax.
+    pub fund: Option<FundKind>,
     /// Rupees to begin with.
     pub capital: Decimal,
     /// The money a position needs.

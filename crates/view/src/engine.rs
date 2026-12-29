@@ -105,6 +105,10 @@ pub mod route {
     /// state. Never a credential. Needs a session; answers 503 when the
     /// vault is not open.
     pub const BROKER_ACCOUNTS: &str = "/api/v1/native/accounts";
+    /// Asks the engine for a broker's own sign-in page (POST). Needs an
+    /// operator session with `admin.accounts.write`; the broker sends the
+    /// person back to the engine, never to a client.
+    pub const BROKER_PAGE: &str = "/api/v1/native/oauth/start";
     /// The last part of a broker account's feed instruments route: the
     /// Upstox instrument keys of an index, its nearest future and its
     /// nearest option expiry, for the desk's live prices. Needs an operator
@@ -400,6 +404,16 @@ pub mod route {
     pub fn account_reading(adapter: &str, account: &str, reading: &str) -> String {
         format!(
             "{BROKER_ACCOUNTS}/{}/{}/{reading}",
+            query_text(adapter),
+            query_text(account)
+        )
+    }
+
+    /// One broker account, to remove it.
+    #[must_use]
+    pub fn broker_account(adapter: &str, account: &str) -> String {
+        format!(
+            "{BROKER_ACCOUNTS}/{}/{}",
             query_text(adapter),
             query_text(account)
         )
@@ -1542,7 +1556,7 @@ pub struct BrokerCatalogue {
 }
 
 /// One broker in the catalogue. Its login methods' input fields, the
-/// OAuth return addresses and the broker MCP setup notes are not read.
+/// The broker MCP setup notes are not read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogueBroker {
     /// FlintTrade's id for the broker: `dhan`, `kotakneo`.
@@ -1565,6 +1579,10 @@ pub struct CatalogueBroker {
     /// The ways to sign in.
     #[serde(default)]
     pub auth_methods: Vec<LoginMethod>,
+    /// Where the broker's own page sends the person back to: the address to
+    /// register with the app made at the broker.
+    #[serde(default)]
+    pub oauth_redirect_uri: Option<String>,
     /// The broker's own SDK package, when the adapter uses one.
     #[serde(default)]
     pub sdk_pin: Option<String>,
@@ -1573,7 +1591,7 @@ pub struct CatalogueBroker {
     pub sdk_attestation: Option<SdkAttestation>,
 }
 
-/// One way to sign in to a broker. The fields it asks for are not read.
+/// One way to sign in to a broker, with the boxes its form has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginMethod {
     /// The method's id: `oauth`, `access_token`.
@@ -1585,6 +1603,34 @@ pub struct LoginMethod {
     /// One line on how it works, in the engine's words.
     #[serde(default)]
     pub description: String,
+    /// What it asks for, in the form's order.
+    #[serde(default)]
+    pub fields: Vec<LoginField>,
+    /// Sent with what was typed, as they are.
+    #[serde(default)]
+    pub credential_defaults: std::collections::BTreeMap<String, String>,
+}
+
+/// One thing a login method asks for. The engine never sends a value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginField {
+    /// The name it is sent by: `api_key`.
+    pub name: String,
+    /// What it is called, in the engine's words.
+    pub label: String,
+    /// Whether it is hidden as it is typed.
+    #[serde(default = "yes")]
+    pub secret: bool,
+    /// Whether the sign-in needs it.
+    #[serde(default = "yes")]
+    pub required: bool,
+    /// A line of help, or empty.
+    #[serde(default)]
+    pub help: String,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// How a login method runs.
@@ -1634,6 +1680,41 @@ pub enum SdkStatus {
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+/// [`route::BROKER_PAGE`]'s data: the broker's own page to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokerPage {
+    /// The page, at the broker.
+    pub auth_url: String,
+}
+
+/// What came of a change to a broker account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountChanged {
+    /// The change as the engine wrote it down.
+    pub receipt: AccountReceipt,
+    /// `session_present` when the account is signed in now.
+    #[serde(rename = "runtimeStatus")]
+    pub runtime_status: String,
+}
+
+/// A change to a broker account, as written down.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountReceipt {
+    /// `committed` when it was made.
+    pub state: String,
+}
+
+/// Why a change to a broker account was not made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRefusal {
+    /// The stable code: `account_wrong_user`.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Seconds to wait before asking again.
+    #[serde(default)]
+    pub retry_after: Option<u32>,
 }
 
 /// [`route::BROKER_ACCOUNTS`]'s data.

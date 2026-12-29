@@ -33,6 +33,9 @@
 //!   /api/v1/safety/ai-permission`), kept in the same file, given only with
 //!   the PIN and ended by the kill switch.
 //!
+//! - the user's strategies (`/api/v1/strategy-files`), kept in the
+//!   workspace's `strategies.db`. Saving one never starts it.
+//!
 //! Every other route (GTT, forever and super orders, triggers, baskets, the
 //! Live order and position reads, Practice's server-side exits, policy,
 //! reset and restore) stays with Flask.
@@ -90,10 +93,12 @@ use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
 use flinttrade_engine::pin::WorkspacePin;
 use flinttrade_engine::practice::read_of;
+use flinttrade_engine::strategies;
 use flinttrade_engine::{Engine, Services};
 use flinttrade_store::EmergencyJournal;
 use flinttrade_store::order_limits;
 use flinttrade_store::practice::practice_path;
+use flinttrade_store::strategies::DB_NAME as STRATEGIES_DB;
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
@@ -107,6 +112,8 @@ use self::emergency::FlaskEmergency;
 use self::margins::UpstoxMargins;
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
+use crate::brokers::Accounts;
+use crate::brokers::live::LiveReads;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -253,7 +260,12 @@ pub(crate) async fn read(
 ) -> Result<flinttrade_engine::Request, Box<Response<Body>>> {
     let (parts, body) = request.into_parts();
     let refused = |status, message| Err(Box::new(proxy::json_error(status, message)));
-    let body = match Limited::new(body, MOST_BODY_BYTES).collect().await {
+    let most = if strategies::is_ours(parts.uri.path()) {
+        strategies::MOST_BODY_BYTES
+    } else {
+        MOST_BODY_BYTES
+    };
+    let body = match Limited::new(body, most).collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(error) if error.downcast_ref::<LengthLimitError>().is_some() => {
             return refused(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
@@ -317,6 +329,9 @@ pub struct Wiring {
     /// How often Practice contracts past their expiry day are looked for
     /// ([`SETTLE_EVERY`]).
     pub settle_every: Duration,
+    /// The broker accounts signed in here, for the checks on a Live order;
+    /// `None` where Flask keeps them, and then no Live order passes.
+    pub accounts: Option<Arc<Accounts>>,
 }
 
 pub(crate) fn verifier(root: &Path) -> JwtVerifier {
@@ -359,6 +374,15 @@ pub fn services(
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.contracts = Box::new(Arc::clone(&listings));
+    if let Some(accounts) = &wiring.accounts {
+        services.live = Box::new(LiveReads::new(
+            Arc::clone(accounts),
+            Arc::clone(&listings),
+            Arc::clone(&market),
+            Arc::new(HostClock),
+            runtime.clone(),
+        ));
+    }
     services.margins = Box::new(UpstoxMargins::new(
         Arc::clone(&wiring.prices),
         &wiring.margins,
@@ -374,6 +398,7 @@ pub fn services(
     services.journal = Some(EmergencyJournal::new(root));
     services.practice = Some(practice_path(root));
     services.limits = Some(root.join(order_limits::DB_NAME));
+    services.strategies = Some(root.join(STRATEGIES_DB));
     services.pin = Box::new(WorkspacePin::new(root));
     Ok((services, ticks, quotes, market, listings))
 }

@@ -104,6 +104,13 @@ pub fn encode_query(params: &[(&str, String)]) -> String {
     out
 }
 
+/// `text` percent-encoded, as one part of a path.
+pub(crate) fn encode(text: &str) -> String {
+    let mut out = String::new();
+    encode_into(&mut out, text);
+    out
+}
+
 fn encode_into(out: &mut String, text: &str) {
     use std::fmt::Write as _;
     for byte in text.bytes() {

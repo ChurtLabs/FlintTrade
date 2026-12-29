@@ -56,6 +56,7 @@
 
 pub mod assistant;
 pub mod automation;
+pub mod broker_sign_in;
 pub mod brokers;
 pub mod data;
 pub mod decision_model;

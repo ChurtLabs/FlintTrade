@@ -83,8 +83,12 @@ pub struct AccountRow {
 /// One broker in the catalogue, as the list shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokerRow {
+    /// FlintTrade's id for it.
+    pub adapter: String,
     /// The broker's name.
     pub name: String,
+    /// Whether an account can be signed in to it now.
+    pub open: bool,
     /// Sign-in open, or coming soon.
     pub state: &'static str,
     /// How that looks.
@@ -332,7 +336,9 @@ impl Brokers<'_> {
                     },
                 );
                 BrokerRow {
+                    adapter: b.adapter_id.clone(),
                     name: b.display_name.clone(),
+                    open: b.connectable && !b.auth_methods.is_empty(),
                     state: if b.connectable {
                         w::SIGN_IN_OPEN
                     } else {
@@ -417,13 +423,13 @@ impl Facts {
                 w::SIGN_IN_REJECTED,
                 Tone::Bad,
                 Some(w::rejected_line(&broker)),
-                Some(w::SIGN_IN_IN_TERMINAL),
+                Some(w::SIGN_IN_AGAIN_LINE),
             ),
             Some(SignInOutcome::Unconfirmed) => (
                 w::SIGN_IN_UNCONFIRMED,
                 Tone::Warn,
                 Some(w::unconfirmed_line(&broker)),
-                Some(w::SIGN_IN_IN_TERMINAL),
+                Some(w::SIGN_IN_AGAIN_LINE),
             ),
             _ if self.session => {
                 let read = self.read_checked || !CONNECTED_READ.contains(&adapter);
@@ -453,7 +459,7 @@ impl Facts {
                 w::NEEDS_FRESH_SIGN_IN,
                 Tone::Warn,
                 None,
-                Some(w::SIGN_IN_IN_TERMINAL),
+                Some(w::SIGN_IN_AGAIN_LINE),
             ),
             _ if self.retry_later => (
                 w::RETRY_LATER,
@@ -465,7 +471,7 @@ impl Facts {
                 w::NO_SESSION,
                 Tone::Plain,
                 None,
-                Some(w::SIGN_IN_IN_TERMINAL),
+                Some(w::SIGN_IN_AGAIN_LINE),
             ),
         };
         AccountRow {

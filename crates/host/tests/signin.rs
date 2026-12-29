@@ -52,6 +52,7 @@ async fn desk(sign_in: bool) -> Desk {
         margins: format!("http://{flask}/margin"),
         candles: format!("http://{flask}/candles"),
         settle_every: engine::SETTLE_EVERY,
+        accounts: None,
     };
     let mut host = Host::new(None, flask);
     if sign_in {
