@@ -98,13 +98,10 @@ class _PolicySDK(SDKOrder):
 @pytest.fixture
 def policy_stack(request, monkeypatch):
     """Observe delegates, without substituting admission or gate consumption."""
-    from flinttrade_core import order_routes, order_rules
+    from flinttrade_core import order_routes
     from flinttrade_engine import safety as safety_module
     from flinttrade_gateway.brokers.dhan import DhanAdapter
 
-    # At 11:00, whatever the time of the run: from 15:15 an intraday order also
-    # carries the broker's square-off warning, which these bodies do not test.
-    monkeypatch.setattr(order_rules, "ist_minutes", lambda: 11 * 60)
     route = request.param
     state = {"route": route, "error": None, "stage": "ack", "hooks": [],
              "minted": [], "consumed": [], "invoked": [], "wire": []}
