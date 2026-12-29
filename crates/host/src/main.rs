@@ -27,6 +27,7 @@ use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -222,8 +223,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?;
     host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
+    let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);
+    nse_lists.keep_loaded(recorder.as_ref());
     host = host.with_listed(ListedRoutes::new(
         listed,
+        nse_lists,
         Arc::new(SystemClock),
         workspace.root(),
     ));

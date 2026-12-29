@@ -15,10 +15,11 @@ use feed::*;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_host::engine::contracts::ContractFiles;
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::nse_lists::NseLists;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::recorder::{Recorder, RecorderConfig};
 use flinttrade_host::{Host, bind_loopback};
-use flinttrade_recordings::Recordings;
+use flinttrade_recordings::{NseList, Recordings};
 use serde_json::{Value, json};
 use support::send;
 use support::session::{session, signed_in_workspace};
@@ -76,6 +77,39 @@ fn bse_file() -> Vec<u8> {
     ]))
 }
 
+/// The surveillance file with one share on it, in the layout's 63 columns.
+fn surveillance(symbol: &str, series: &str, long_term_asm: &str) -> Vec<u8> {
+    let mut head = vec!["Filler"; 63];
+    head[..7].copy_from_slice(&[
+        "ScripCode",
+        "Symbol",
+        "Nse Exclusive",
+        "Status",
+        "Series",
+        "GSM",
+        "Long_Term_Additional_Surveillance_Measure (Long Term ASM)",
+    ]);
+    let mut row = vec!["100"; 63];
+    row[..5].copy_from_slice(&["NA", symbol, "N", "A", series]);
+    row[6] = long_term_asm;
+    format!("{}\n{}\n", head.join(","), row.join(",")).into_bytes()
+}
+
+/// NSE's lists. Those of Friday the 18th are for Monday the 21st, and
+/// Monday evening's for Tuesday; Tuesday evening's is not a list.
+fn nse_list(path: &str) -> Option<Vec<u8>> {
+    const HEAD: &str = "Symbol,Series,Security Name,Band,Remarks";
+    let itc = |band: &str| Some(format!("{HEAD}\nITC,EQ,ITC LTD,{band},\"-\"\n").into_bytes());
+    match path {
+        "/nse/content/equities/sec_list_18122026.csv" => itc("20"),
+        "/nse/content/equities/sec_list_21122026.csv" => itc("No Band"),
+        "/nse/content/equities/sec_list_22122026.csv" => Some(b"<html>sorry</html>".to_vec()),
+        "/nse/content/cm/REG1_IND181226.csv" => Some(surveillance("ITC", "BE", "2")),
+        "/nse/content/cm/REG1_IND211226.csv" => Some(surveillance("ITC", "EQ", "100")),
+        _ => None,
+    }
+}
+
 /// Serves the files, dated [`FILE_DAY`], while `up`; else answers 500.
 async fn file_server(up: Arc<AtomicBool>) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -92,12 +126,16 @@ async fn file_server(up: Arc<AtomicBool>) -> SocketAddr {
                 Some("/files/BSE.json.gz") => Some(bse_file()),
                 _ => None,
             }
+            .or_else(|| nse_list(ask.split(' ').nth(1)?))
             .filter(|_| up.load(Ordering::SeqCst));
             let head = match &file {
                 Some(file) => format!(
                     "HTTP/1.1 200 OK\r\nLast-Modified: Fri, 18 Dec 2026 00:32:10 GMT\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     file.len()
                 ),
+                None if up.load(Ordering::SeqCst) => {
+                    "HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+                }
                 None => "HTTP/1.1 500 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
             };
             let _ = stream.write_all(head.as_bytes()).await;
@@ -147,8 +185,11 @@ async fn host(workspace: &Path, up: bool, now: IstDateTime) -> Running {
     let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
     let recorder = Recorder::start(workspace, Arc::clone(&clock), RecorderConfig::default())
         .expect("recorder");
-    let files = file_server(Arc::new(AtomicBool::new(up))).await;
-    let files = ContractFiles::new(&format!("http://{files}/files")).expect("files");
+    let server = file_server(Arc::new(AtomicBool::new(up))).await;
+    let files = ContractFiles::new(&format!("http://{server}/files")).expect("files");
+    let lists = NseLists::new(&format!("http://{server}/nse"), Arc::clone(&clock)).expect("lists");
+    let lists = Arc::new(lists);
+    lists.keep_loaded(Some(&recorder));
     let book = Arc::new(ListedBook::default());
     book.keep_loaded(&files, Some(&recorder), &clock);
     let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -158,12 +199,27 @@ async fn host(workspace: &Path, up: bool, now: IstDateTime) -> Running {
     let (shutdown, receiver) = watch::channel(false);
     let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9)))
         .with_prices(Arc::clone(&rig.service))
-        .with_listed(ListedRoutes::new(book, clock, workspace));
+        .with_listed(ListedRoutes::new(book, lists, clock, workspace));
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
         token: session("practice", false, "desk"),
         _shutdown: shutdown,
+    }
+}
+
+impl Running {
+    /// ITC on NSE, once both of NSE's lists are in.
+    async fn itc(&self) -> Value {
+        for _ in 0..300 {
+            let answer = self.loaded(&format!("{SHARES}?symbols=NSE:ITC")).await;
+            let itc = answer["shares"][0].clone();
+            if !itc["band"].is_null() && !itc["surveillance"].is_null() {
+                return itc;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("no lists");
     }
 }
 
@@ -179,8 +235,8 @@ async fn names_and_finds_shares_without_a_broker() {
     assert_eq!(
         answer,
         json!({"shares": [
-            {"exchange": "BSE", "symbol": "ITC", "company": "ITC LTD.", "instrument": "BSE:INE154A01025"},
-            {"exchange": "NSE", "symbol": "M&M", "company": "MAHINDRA & MAHINDRA LTD", "instrument": "NSE:INE101A01026", "price_step": "0.1"},
+            {"exchange": "BSE", "symbol": "ITC", "company": "ITC LTD.", "instrument": "BSE:INE154A01025", "band": null, "surveillance": null},
+            {"exchange": "NSE", "symbol": "M&M", "company": "MAHINDRA & MAHINDRA LTD", "instrument": "NSE:INE101A01026", "price_step": "0.1", "band": null, "surveillance": null},
         ]})
     );
     host.loaded(&format!("{SHARES}?symbols=NSE:ITC")).await;
@@ -286,4 +342,79 @@ async fn an_old_file_still_names_shares_but_not_contracts() {
     // NIFTY's still come from the broker then.
     let (_, answer) = host.get(&format!("{INSTRUMENTS}?underlying=NIFTY")).await;
     assert_eq!(answer["error"], "account_read_invalid");
+}
+
+fn morning(day: time::Date) -> IstDateTime {
+    IstDateTime::new(day, time!(9:20))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_carries_its_band_and_measures_from_the_session_before() {
+    let dir = signed_in_workspace();
+    // Monday: nothing was made at the weekend, and the evening's list, there
+    // already, is for Tuesday.
+    let monday = host(dir.path(), true, morning(date!(2026 - 12 - 21))).await;
+    let itc = monday.itc().await;
+    assert_eq!(itc["band"], json!({"day": "2026-12-18", "percent": 20}));
+    assert_eq!(
+        itc["surveillance"],
+        json!({
+            "day": "2026-12-18", "gsm": null, "long_term_asm": 2, "short_term_asm": null,
+            "esm": null, "insolvency": null, "delivery_only": true,
+        })
+    );
+    let bse = monday.loaded(&format!("{SHARES}?symbols=BSE:ITC")).await;
+    assert_eq!(bse["shares"][0]["band"], Value::Null, "NSE's list only");
+
+    let dir = signed_in_workspace();
+    let tuesday = host(dir.path(), true, morning(date!(2026 - 12 - 22))).await;
+    let itc = tuesday.itc().await;
+    assert_eq!(itc["band"], json!({"day": "2026-12-21", "percent": null}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_that_does_not_read_is_not_replaced_by_an_older_one() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), true, morning(date!(2026 - 12 - 23))).await;
+    // Surveillance has no list of the 22nd, so the 21st's holds; the bands'
+    // is there and broken.
+    for _ in 0..300 {
+        let answer = host.loaded(&format!("{SHARES}?symbols=NSE:ITC")).await;
+        let itc = &answer["shares"][0];
+        assert_eq!(itc["band"], Value::Null);
+        if itc["surveillance"]["day"] == "2026-12-21" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no surveillance list");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kept_lists_serve_a_start_without_internet_for_a_week() {
+    let dir = signed_in_workspace();
+    host(dir.path(), true, morning(date!(2026 - 12 - 21)))
+        .await
+        .itc()
+        .await;
+    let store = Recordings::of_workspace(dir.path());
+    for list in [NseList::Bands, NseList::Surveillance] {
+        for _ in 0..300 {
+            if store
+                .newest_nse_list(list, time::Date::MAX)
+                .expect("read")
+                .is_some()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    let offline = host(dir.path(), false, morning(date!(2026 - 12 - 24))).await;
+    assert_eq!(offline.itc().await["band"]["day"], "2026-12-18");
+
+    let late = host(dir.path(), false, morning(date!(2026 - 12 - 26))).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let answer = late.loaded(&format!("{SHARES}?symbols=NSE:ITC")).await;
+    assert_eq!(answer["shares"][0]["band"], Value::Null);
 }

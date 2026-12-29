@@ -4,7 +4,8 @@
 //! - `GET /api/v1/prices/shares?symbols=NSE:RELIANCE,BSE:INFY`: those shares,
 //!   in the order asked for, without the ones not listed.
 //! - `GET /api/v1/prices/shares?find=<text>`: the shares the text finds, the
-//!   best first. A share carries the step its prices move in.
+//!   best first. A share carries the step its prices move in, and an NSE
+//!   share its price band and surveillance measures ([`crate::nse_lists`]).
 //! - `GET /api/v1/prices/instruments?underlying=RELIANCE`: the index or
 //!   share itself, its nearest future and its nearest option expiry.
 //!
@@ -36,6 +37,7 @@ use time::Date;
 use crate::engine;
 use crate::engine::contracts::{ContractFiles, keep, unpacked};
 use crate::link::decode;
+use crate::nse_lists::NseLists;
 use crate::prices::hub::Clock;
 use crate::prices::{INSTRUMENTS_PATH, query};
 use crate::proxy::{self, Body};
@@ -235,6 +237,7 @@ fn instruments(symbol: &str, underlying: &Underlying, today: Date) -> Option<Pri
 #[derive(Clone)]
 pub struct ListedRoutes {
     book: Arc<ListedBook>,
+    nse: Arc<NseLists>,
     clock: Arc<dyn Clock>,
     verifier: Arc<JwtVerifier>,
 }
@@ -263,11 +266,18 @@ fn underlying(query_text: Option<&str>) -> Option<String> {
 }
 
 impl ListedRoutes {
-    /// The routes over `book`, for the operator of the workspace at `root`.
+    /// The routes over `book` and NSE's daily lists, for the operator of the
+    /// workspace at `root`.
     #[must_use]
-    pub fn new(book: Arc<ListedBook>, clock: Arc<dyn Clock>, root: &Path) -> Self {
+    pub fn new(
+        book: Arc<ListedBook>,
+        nse: Arc<NseLists>,
+        clock: Arc<dyn Clock>,
+        root: &Path,
+    ) -> Self {
         Self {
             book,
+            nse,
             clock,
             verifier: Arc::new(engine::verifier(root)),
         }
@@ -345,7 +355,7 @@ impl ListedRoutes {
                     let Some(listed) = self.book.list(exchange) else {
                         return unavailable();
                     };
-                    shares.extend(listed.share(&symbol).map(shown));
+                    shares.extend(listed.share(&symbol).map(|share| self.shown(share)));
                 }
                 success(&json!({ "shares": shares }))
             }
@@ -362,11 +372,35 @@ impl ListedRoutes {
                     return unavailable();
                 }
                 let found = find(lists.iter().map(Arc::as_ref), &text);
-                let shares: Vec<_> = found.into_iter().map(shown).collect();
+                let shares: Vec<_> = found.into_iter().map(|share| self.shown(share)).collect();
                 success(&json!({ "shares": shares }))
             }
             _ => invalid(),
         }
+    }
+
+    fn shown(&self, share: &Share) -> Value {
+        let exchange = share.instrument.exchange();
+        let (band, surveillance) = if exchange == VenueCode::Nse {
+            (
+                self.nse.band(&share.symbol),
+                self.nse.surveillance(&share.symbol),
+            )
+        } else {
+            (Value::Null, Value::Null)
+        };
+        let mut shown = json!({
+            "exchange": exchange.code(),
+            "symbol": share.symbol,
+            "company": share.company,
+            "instrument": share.instrument.to_string(),
+            "band": band,
+            "surveillance": surveillance,
+        });
+        if let Some(step) = text(share.price_step) {
+            shown["price_step"] = step.into();
+        }
+        shown
     }
 }
 
@@ -383,17 +417,4 @@ fn named(list: &str) -> Option<Vec<(Exchange, String)>> {
         })
         .collect::<Option<Vec<_>>>()?;
     (shares.len() <= SHARES_MOST).then_some(shares)
-}
-
-fn shown(share: &Share) -> Value {
-    let mut shown = json!({
-        "exchange": share.instrument.exchange().code(),
-        "symbol": share.symbol,
-        "company": share.company,
-        "instrument": share.instrument.to_string(),
-    });
-    if let Some(step) = text(share.price_step) {
-        shown["price_step"] = step.into();
-    }
-    shown
 }

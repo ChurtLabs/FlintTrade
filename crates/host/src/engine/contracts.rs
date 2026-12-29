@@ -50,7 +50,7 @@ const FILE_LIMIT: u64 = 512 << 20;
 
 /// How the files' servers are told who asks. Upstox's answers 403 to a
 /// caller that does not say.
-const CALLER: &str = "FlintTrade";
+pub(crate) const CALLER: &str = "FlintTrade";
 
 /// Reads the files from one address.
 #[derive(Debug, Clone)]

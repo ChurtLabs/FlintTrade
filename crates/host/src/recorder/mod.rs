@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId, Quote};
-use flinttrade_recordings::{Event, Recorded, Recordings, RecordingsError};
+use flinttrade_recordings::{Event, NseList, Recorded, Recordings, RecordingsError};
 use time::Date;
 
 pub use self::routes::RecorderRoutes;
@@ -343,6 +343,17 @@ impl Recorder {
         }
         if let Err(error) = self.store.save_contracts(day, exchange, packed) {
             eprintln!("flinttrade-host: contract file not kept: {error}");
+        }
+    }
+
+    /// Keeps the `list` NSE made on `day`, as [`keep_contracts`](Self::keep_contracts)
+    /// keeps a contract file.
+    pub fn keep_nse_list(&self, day: Date, list: NseList, file: &[u8]) {
+        if lock(&self.shared.faults).contains(&Fault::DiskLow) {
+            return;
+        }
+        if let Err(error) = self.store.save_nse_list(day, list, file) {
+            eprintln!("flinttrade-host: NSE list not kept: {error}");
         }
     }
 

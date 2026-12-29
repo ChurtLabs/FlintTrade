@@ -30,6 +30,7 @@ pub mod history;
 pub mod holidays;
 pub mod link;
 pub mod listed;
+pub mod nse_lists;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;

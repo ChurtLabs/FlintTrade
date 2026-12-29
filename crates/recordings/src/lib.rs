@@ -50,6 +50,27 @@ const PACKING: &str = "packing";
 const LISTING: &str = "contracts-";
 const LISTING_ENDING: &str = ".json.gz";
 
+/// One of NSE's daily files on shares, kept in the folder of the day it was
+/// made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NseList {
+    /// Each share's price band: `nse-bands.csv`.
+    Bands,
+    /// The surveillance measures on each share: `nse-surveillance.csv`.
+    Surveillance,
+}
+
+impl NseList {
+    const ALL: [Self; 2] = [Self::Bands, Self::Surveillance];
+
+    const fn file_name(self) -> &'static str {
+        match self {
+            Self::Bands => "nse-bands.csv",
+            Self::Surveillance => "nse-surveillance.csv",
+        }
+    }
+}
+
 /// The columns before the depth levels, in order.
 const COLUMNS: [(&str, &str); 19] = [
     ("kind", "VARCHAR"),
@@ -330,10 +351,23 @@ impl Recordings {
     ///
     /// When the disk refuses it; the one there before then stays.
     pub fn save_contracts(&self, day: Date, exchange: &str, packed: &[u8]) -> Result<()> {
+        self.save_file(day, &format!("{LISTING}{exchange}{LISTING_ENDING}"), packed)
+    }
+
+    /// Save the `list` NSE made on `day`, as it was downloaded.
+    ///
+    /// # Errors
+    ///
+    /// When the disk refuses it; the one there before then stays.
+    pub fn save_nse_list(&self, day: Date, list: NseList, file: &[u8]) -> Result<()> {
+        self.save_file(day, list.file_name(), file)
+    }
+
+    fn save_file(&self, day: Date, name: &str, file: &[u8]) -> Result<()> {
         let folder = self.day_folder(day);
         create_private_folders(&folder).map_err(io_at("cannot create", &folder))?;
-        let path = folder.join(format!("{LISTING}{exchange}{LISTING_ENDING}"));
-        save_whole(&path, packed).map_err(io_at("cannot save", &path))
+        let path = folder.join(name);
+        save_whole(&path, file).map_err(io_at("cannot save", &path))
     }
 
     /// The last contract file saved for `exchange`, and its day.
@@ -342,11 +376,23 @@ impl Recordings {
     ///
     /// When it cannot be read.
     pub fn newest_contracts(&self, exchange: &str) -> Result<Option<(Date, Vec<u8>)>> {
-        for day in self.days()?.into_iter().rev() {
-            let name = format!("{LISTING}{exchange}{LISTING_ENDING}");
+        self.newest_file(&format!("{LISTING}{exchange}{LISTING_ENDING}"), Date::MAX)
+    }
+
+    /// The last `list` saved that NSE made before `before`, and its day.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    pub fn newest_nse_list(&self, list: NseList, before: Date) -> Result<Option<(Date, Vec<u8>)>> {
+        self.newest_file(list.file_name(), before)
+    }
+
+    fn newest_file(&self, name: &str, before: Date) -> Result<Option<(Date, Vec<u8>)>> {
+        for day in self.days()?.into_iter().rev().filter(|day| *day < before) {
             let path = self.day_folder(day).join(name);
             match fs::read(&path) {
-                Ok(packed) => return Ok(Some((day, packed))),
+                Ok(file) => return Ok(Some((day, file))),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(io_at("cannot read", &path)(error)),
             }
@@ -783,8 +829,18 @@ fn parts(folder: &Path) -> Result<Vec<Part>> {
     Ok(parts)
 }
 
-/// FlintTrade's own files in a day's folder, with their sizes: the parts and
-/// the contract files.
+/// Whether `name` is a contract file or one of NSE's lists, or one cut short.
+fn is_list(name: &str) -> bool {
+    let name = name.strip_suffix(SAVING).unwrap_or(name);
+    NseList::ALL.iter().any(|list| list.file_name() == name)
+        || name
+            .strip_prefix(LISTING)
+            .and_then(|rest| rest.strip_suffix(LISTING_ENDING))
+            .is_some_and(|code| code.bytes().all(|b| b.is_ascii_uppercase()))
+}
+
+/// FlintTrade's own files in a day's folder, with their sizes: the parts,
+/// the contract files and NSE's lists.
 fn own_files(folder: &Path) -> Result<Vec<(PathBuf, u64)>> {
     let mut files: Vec<_> = parts(folder)?
         .into_iter()
@@ -797,12 +853,7 @@ fn own_files(folder: &Path) -> Result<Vec<(PathBuf, u64)>> {
     };
     for entry in entries {
         let entry = entry.map_err(io_at("cannot read", folder))?;
-        let name = entry.file_name();
-        let exchange = name.to_str().and_then(|name| {
-            let name = name.strip_suffix(SAVING).unwrap_or(name);
-            name.strip_prefix(LISTING)?.strip_suffix(LISTING_ENDING)
-        });
-        if !exchange.is_some_and(|code| code.bytes().all(|b| b.is_ascii_uppercase())) {
+        if !entry.file_name().to_str().is_some_and(is_list) {
             continue;
         }
         match fs::symlink_metadata(entry.path()) {
