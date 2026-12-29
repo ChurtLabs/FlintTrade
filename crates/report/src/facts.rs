@@ -330,14 +330,10 @@ mod tests {
                 "{code}"
             );
         }
-        for account in ["AB1234", "1100012345", "4XA77B", "asha", "UDAPI1000501234"] {
+        for text in ["AB1234", "1100012345", "4XA77B", "asha", "UDAPI1000501234"] {
             for broker in Broker::ALL {
-                let dropped = facts(account, Some(*broker), account);
-                assert_eq!(
-                    (dropped.code, dropped.broker_code),
-                    (None, None),
-                    "{account}"
-                );
+                let dropped = facts(text, Some(*broker), text);
+                assert_eq!((dropped.code, dropped.broker_code), (None, None), "{text}");
             }
         }
         assert_eq!(facts("", None, "DH-905").broker_code, None);
