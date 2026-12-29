@@ -1069,6 +1069,7 @@ dependencies = [
 name = "flinttrade-brokers"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "flinttrade-core",
  "reqwest",
  "rust_decimal",
