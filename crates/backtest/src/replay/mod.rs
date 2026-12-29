@@ -33,7 +33,9 @@
 mod book;
 mod fill;
 mod known;
+mod market;
 mod order;
+mod orders;
 mod peek;
 mod run;
 
@@ -65,6 +67,13 @@ pub struct Candle {
     pub known_at: IstDateTime,
     /// Its prices, as traded that day.
     pub bar: Bar,
+}
+
+impl Candle {
+    /// Whether nothing traded in it. A missing volume does not say so.
+    fn is_quiet(&self) -> bool {
+        self.bar.volume.is_some_and(|volume| volume.is_zero())
+    }
 }
 
 /// How far each trade at the market is moved against the trader: the larger
@@ -312,6 +321,26 @@ pub struct Replay {
     pub brokerage_left_out: usize,
     /// Fills older than the broker's price they were charged.
     pub later_brokerage: usize,
+    /// Candles without a trade that a strategy file was not shown. Its rules
+    /// about the time of day can miss them.
+    pub hidden_candles: usize,
+}
+
+impl Replay {
+    /// Runs `strategy` over `candles`.
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError`] when the input is not something a replay can be honest
+    /// about. An order the market would not take is not an error: it is
+    /// refused, and the strategy is told.
+    pub fn run(
+        setup: &Setup,
+        candles: &[Candle],
+        strategy: &mut impl Strategy,
+    ) -> Result<Self, PlayError> {
+        orders::play(setup, candles, candles.len(), strategy).map(|(replay, _)| replay)
+    }
 }
 
 /// Why a run could not be made.
