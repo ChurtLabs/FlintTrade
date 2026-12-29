@@ -1,0 +1,23 @@
+Converted | SetTradeDelays(1,1,1,1);
+Converted | Buy = Ref(HHV(H, 10), -1) < C;
+Converted | Sell = 0;
+Converted | ApplyStop(stopTypeLoss, stopModePercent, 1, 2);
+Converted | ApplyStop(stopTypeProfit, stopModePercent, 2, 2);
+Changed | ApplyStop(stopTypeNBar, stopModeBars, 20, 0);
+    -> AmiBroker does not say on which candle it counts from; compare one trade
+Converted | SetPositionSize(50000, spsValue);
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+buy_signal = highest(high, 10)[1] < close
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if buy_signal:
+            buy(money=50000)
+    elif position > 0:
+        if low <= entry_price * 0.99 and candles_in_trade > 0 or high >= entry_price * 1.02 and candles_in_trade > 0 or candles_in_trade >= 19:
+            close_position()

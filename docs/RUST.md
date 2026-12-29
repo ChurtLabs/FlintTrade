@@ -131,6 +131,14 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - Refused by name: company figures such as market cap, monthly and longer candles, stochastics, and any measure the importer does not know.
 - `tests/chartink/` holds scans with the report and code expected of each.
 
+**AmiBroker.** `amibroker::convert` reads a formula (AFL) with a reader of its own, follows its values to `Buy`, `Sell`, `Short` and `Cover`, and writes rules that trade as AmiBroker's guide describes its regular test: a repeated signal is skipped, and an opposite one turns the trade round.
+
+- Orders fill at the next open or at the signal's close, from `SetTradeDelays` and `BuyPrice`. Signals that already look one candle back and trade at the same candle's open become the same trade without the look back. Where the formula leaves the price, the wait or the size to AmiBroker's settings, the report says what was assumed.
+- `ExRem` is left out where the rules already do the same. It stays when a stop can close the trade, as it then blocks the next entry.
+- `Param` and `Optimize` become settings, and `TimeFrameSet` with `TimeFrameExpand` becomes a calculation on larger candles.
+- Refused by name, when an order depends on it: loops over the candles, included files, other instruments, prices other than open and close, scaling in and out, portfolio code, and anything that looks at later candles.
+- Tests work out the expected trades again from the guide's rules. AmiBroker itself, which runs only on Windows, has not been run beside it, and every report says so. `tests/amibroker/` holds formulas with the report and code expected of each.
+
 ### Storage
 
 `flinttrade-store` owns the workspace on disk. It resolves the workspace exactly as the backend does (`FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, then the platform default), claims it with the same two kernel locks the backend holds, `<parent>/.<name>.backend-instance.lock` and `backend_instance.lock`, and opens SQLite databases with the backend's pragmas (WAL, `synchronous` NORMAL or FULL, foreign keys on). While the Python backend is running, the store's commands refuse to touch the workspace, and the backend will not start while one of them holds it.

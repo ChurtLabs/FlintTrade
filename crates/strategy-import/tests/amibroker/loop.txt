@@ -1,0 +1,48 @@
+Converted | function MyAvg(array, len)
+Blank | {
+LeftOut |     result = Null;
+NotConverted |     for (i = len; i < BarCount; i++)
+    -> it goes through the candles in a loop, which isn't read yet
+Blank |     {
+NotConverted |         result[i] = (array[i] + array[i - 1]) / 2;
+    -> it goes through the candles in a loop, which isn't read yet
+Blank |     }
+NotConverted |     return result;
+    -> it uses result, which could not be converted
+Blank | }
+Converted | function Band(array, len)
+Blank | {
+LeftOut |     local mid;
+Converted |     mid = MA(array, len);
+Converted |     return mid + 2 * StDev(array, len);
+Blank | }
+NotConverted | x = MyAvg(C, 5);
+    -> it uses MyAvg, which could not be converted
+Converted | top = Band(C, 20);
+LeftOut | unread = LastValue(C);
+Converted | Buy = Cross(C, top);
+NotConverted | Sell = C < x;
+    -> it uses x, which could not be converted
+LeftOut | xl = CreateObject("Broker.Bridge");
+Changed | xl.PlaceOrder("BUY", 1);
+    -> it calls another program, perhaps to place orders; here the strategy places its own orders, from Buy, Sell, Short and Cover
+* The formula does not say when its orders trade; AmiBroker's own settings do. Here they trade at the next candle's open, as with a delay of one candle and the open price.
+* The formula does not say how much to buy; AmiBroker's own settings do. Here it buys one unit. Change the size to suit you.
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+mid = sma(close, 20)
+top = mid + 2 * (bollinger_upper(close, 20, 1) - bollinger_middle(close, 20, 1))
+buy_signal = crosses_above(close, top)
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    not_converted("for (i = len; i < BarCount; i++)", reason="it goes through the candles in a loop, which isn't read yet")
+    not_converted("return result;", reason="it uses result, which could not be converted")
+    not_converted("x = MyAvg(C, 5);", reason="it uses MyAvg, which could not be converted")
+    not_converted("Sell = C < x;", reason="it uses x, which could not be converted")
+    if position == 0:
+        if buy_signal:
+            buy(units=1)

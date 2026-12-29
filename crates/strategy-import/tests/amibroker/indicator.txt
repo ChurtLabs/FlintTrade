@@ -1,0 +1,3 @@
+LeftOut | Plot(RSI(14), "RSI", colorRed);
+LeftOut | Buy = 0;
+* This formula has no Buy or Short, so there is nothing to trade. It draws, or looks for shares.

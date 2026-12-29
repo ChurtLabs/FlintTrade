@@ -24,7 +24,7 @@ mod orders;
 mod signals;
 mod steps;
 mod tables;
-mod value;
+pub(crate) mod value;
 
 use std::collections::{HashMap, HashSet};
 

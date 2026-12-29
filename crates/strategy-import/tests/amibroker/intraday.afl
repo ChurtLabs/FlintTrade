@@ -1,0 +1,29 @@
+SetTradeDelays(1,1,1,1);
+SetOption("MaxOpenPositions", 5);
+SetPositionSize(100, spsPercentOfEquity);
+StartTime = ParamTime("Start", "09:30");
+entryOk = TimeNum() >= StartTime AND TimeNum() < 143000;
+squareoff = TimeNum() >= 151459;
+newday = Day() != Ref(Day(), -1);
+dayH = TimeFrameGetPrice("H", inDaily, -1);
+dayL = TimeFrameGetPrice("L", inDaily, -1);
+TimeFrameSet(inHourly);
+hMA = MA(C, 5);
+TimeFrameRestore();
+trend = TimeFrameExpand(hMA, inHourly);
+vwap1 = SumSince(newday, Avg * V) / SumSince(newday, V);
+UseTrend = ParamToggle("Use trend", "No|Yes", 1);
+if (UseTrend)
+{
+    ok = C > trend;
+}
+else
+{
+    ok = 1;
+}
+Buy = entryOk AND ok AND C > vwap1 AND Cross(C, dayH);
+Sell = squareoff;
+Short = entryOk AND NOT ok AND Cross(dayL, C);
+Cover = squareoff;
+ApplyStop(stopTypeLoss, stopModePercent, 0.5, True);
+ApplyStop(stopTypeProfit, stopModePoint, 2 * ATR(14), 1);
