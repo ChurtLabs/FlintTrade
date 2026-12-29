@@ -7,7 +7,7 @@ use flinttrade_core::Decimal;
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
     Action, Branch, Calculation, CandleSize, Clock, CompareOp, EmaStart, Entry, Expr, FillTime,
-    Holding, InstrumentRef, Level, MAX_FILE_BYTES, MathOp, PricePath, Problem, Protection,
+    Holding, InstrumentRef, Level, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem, Protection,
     Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
 };
 use crate::words;
@@ -162,6 +162,23 @@ impl Inputs {
             }
         }
         Ok(found)
+    }
+
+    /// How much of an entry to close.
+    fn part(&mut self) -> Read<Option<Part>> {
+        let mut part = None;
+        for (name, kind) in [
+            ("percent", Part::Percent as fn(Expr) -> Part),
+            ("units", Part::Units),
+            ("lots", Part::Lots),
+        ] {
+            if let Some(size) = self.expr(name)?
+                && part.replace(kind(size)).is_some()
+            {
+                return Err(problem(self.line, "give the size only one way"));
+            }
+        }
+        Ok(part)
     }
 
     fn protection(&mut self) -> Read<Protection> {
@@ -666,13 +683,23 @@ impl Reader {
             "protect" => {
                 let mut inputs = self.call()?;
                 let id = inputs.text("id")?;
+                let name = inputs.text("name")?;
+                let part = inputs.part()?;
                 let protection = inputs.protection()?;
                 inputs.done()?;
-                Action::Protect { id, protection }
+                Action::Protect {
+                    id,
+                    name,
+                    part,
+                    protection,
+                }
             }
-            "close_position" => Action::Close {
-                id: self.only_id()?,
-            },
+            "close_position" => {
+                let (mut inputs, id) = self.id_first()?;
+                let part = inputs.part()?;
+                inputs.done()?;
+                Action::Close { id, part }
+            }
             "cancel" => Action::Cancel {
                 id: self.only_id()?,
             },
@@ -766,22 +793,29 @@ impl Reader {
             limit: inputs.expr("limit")?,
             trigger: inputs.expr("trigger")?,
             id: inputs.text("id")?,
+            group: inputs.text("group")?,
             protection: inputs.protection()?,
         };
         inputs.done()?;
         Ok(Action::Enter(Box::new(entry)))
     }
 
-    /// The inputs of a call that takes at most a name.
+    /// The name in a call that takes at most that.
     fn only_id(&mut self) -> Read<Option<String>> {
+        let (inputs, id) = self.id_first()?;
+        inputs.done()?;
+        Ok(id)
+    }
+
+    /// The inputs of a call whose first may be a name.
+    fn id_first(&mut self) -> Read<(Inputs, Option<String>)> {
         let mut inputs = self.call()?;
         let id = inputs.unnamed(1)?.pop().map(into_text).transpose()?;
         let id = match id {
             Some(id) => Some(id),
             None => inputs.text("id")?,
         };
-        inputs.done()?;
-        Ok(id)
+        Ok((inputs, id))
     }
 
     /// A word and the inputs in brackets after it.

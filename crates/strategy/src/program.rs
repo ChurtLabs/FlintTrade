@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use crate::file::{
     Action, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding, Level, MathOp,
-    Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail, VERSION,
+    Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail, VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -425,8 +425,13 @@ pub enum Do {
     },
     Leave,
     Enter(Box<Enter>),
-    Protect(Option<String>, Protect),
-    Close(Option<String>),
+    Protect {
+        id: Option<String>,
+        name: Option<String>,
+        part: Option<PartOf>,
+        exits: Protect,
+    },
+    Close(Option<String>, Option<PartOf>),
     Cancel(Option<String>),
 }
 
@@ -434,6 +439,7 @@ pub enum Do {
 #[derive(Debug, Clone)]
 pub struct Enter {
     pub id: String,
+    pub group: Option<String>,
     pub side: Side,
     pub unit: Unit,
     pub size: Code,
@@ -449,6 +455,17 @@ pub enum Unit {
     Units,
     Money,
     EquityPercent,
+}
+
+/// A [`Part`] with every name resolved.
+pub type PartOf = (Share, Code);
+
+/// What a part counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    Percent,
+    Units,
+    Lots,
 }
 
 /// How a level is measured.
@@ -1254,18 +1271,33 @@ impl Compiler {
                 let entry = self.within(&"enter", 1, |c| Some(c.entry(entry)))?;
                 Do::Enter(Box::new(entry))
             }
-            Action::Protect { id, protection } => self.within(&"protect", 1, |c| {
+            Action::Protect {
+                id,
+                name,
+                part,
+                protection,
+            } => self.within(&"protect", 1, |c| {
                 c.known_id(id.as_ref());
+                if let Some(name) = name {
+                    c.short_name(name, "exit");
+                }
+                let part = part.as_ref().map(|part| c.part(part));
                 if protection.is_empty() {
                     c.problem("give a stop, a target or a trailing stop");
                 }
                 let exits = c.within(&"protection", 1, |c| c.protection(protection));
-                Some(Do::Protect(id.clone(), exits))
+                Some(Do::Protect {
+                    id: id.clone(),
+                    name: name.clone(),
+                    part,
+                    exits,
+                })
             })?,
-            Action::Close { id } => {
-                self.known_id(id.as_ref());
-                Do::Close(id.clone())
-            }
+            Action::Close { id, part } => self.within(&"close", 1, |c| {
+                c.known_id(id.as_ref());
+                let part = part.as_ref().map(|part| c.part(part));
+                Some(Do::Close(id.clone(), part))
+            })?,
             Action::Cancel { id } => {
                 self.known_id(id.as_ref());
                 Do::Cancel(id.clone())
@@ -1317,11 +1349,27 @@ impl Compiler {
         }
     }
 
+    fn short_name(&mut self, name: &str, of: &str) {
+        self.text(name, &format!("the {of}'s name"));
+        if name.is_empty() || name.chars().count() > 100 {
+            self.problem(format!("give the {of} a name of up to 100 characters"));
+        }
+    }
+
+    fn part(&mut self, part: &Part) -> PartOf {
+        let (share, place, expr) = match part {
+            Part::Percent(expr) => (Share::Percent, "part/percent", expr),
+            Part::Units(expr) => (Share::Units, "part/units", expr),
+            Part::Lots(expr) => (Share::Lots, "part/lots", expr),
+        };
+        (share, self.wanted(place, expr, Kind::Number))
+    }
+
     fn entry(&mut self, entry: &Entry) -> Enter {
         let id = entry_id(entry);
-        self.text(&id, "the entry's name");
-        if id.is_empty() || id.chars().count() > 100 {
-            self.problem("give the entry a name of up to 100 characters");
+        self.short_name(&id, "entry");
+        if let Some(group) = &entry.group {
+            self.short_name(group, "group");
         }
         let (unit, part, size) = match &entry.size {
             Size::Lots(size) => (Unit::Lots, "size/lots", size),
@@ -1342,6 +1390,7 @@ impl Compiler {
         };
         Enter {
             id,
+            group: entry.group.clone(),
             side: entry.side,
             unit,
             size,

@@ -150,8 +150,8 @@ fn what_was_not_converted_but_only_draws_stops_nothing() {
 fn risky_lines_are_never_guessed() {
     for (line, why) in [
         (
-            "strategy.exit('X', 'L', qty_percent=50, limit=high)",
-            "part of a position",
+            "strategy.entry('S', strategy.short, stop=low, oca_name='a', oca_type=strategy.oca.reduce)",
+            "order group",
         ),
         ("strategy.exit('X', 'L', profit=5, limit=high)", "two ways"),
         ("strategy.order('L', strategy.long)", "strategy.order"),

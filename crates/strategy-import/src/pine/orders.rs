@@ -2,7 +2,7 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_strategy::file::{
-    Action, Entry, Expr, FillTime, Level, Protection, Side, Size, Trail,
+    Action, Entry, Expr, FillTime, Level, Part, Protection, Side, Size, Trail,
 };
 use pinewasm_syntax::ast::{CallArg, Expr as Pine, StrategyDecl};
 
@@ -16,6 +16,14 @@ pub enum SizeUnit {
     Units,
     Money,
     EquityPercent,
+}
+
+/// An exit the script gave an entry.
+#[derive(Debug, Clone)]
+pub struct OwnExit {
+    id: String,
+    is_named: bool,
+    takes_all: bool,
 }
 
 /// The inputs of `strategy(...)`, in order.
@@ -265,14 +273,14 @@ impl Reader<'_> {
             "strategy.exit" => self.exit(args, &mut steps)?,
             "strategy.close" | "strategy.close_all" => {
                 let id = args.take("id").map(|id| self.id(id)).transpose()?;
-                self.whole_position(&mut args)?;
+                let part = self.part(&mut args)?;
                 if let Some(now) = args.take("immediately")
                     && !matches!(now, Pine::Bool { value: false, .. })
                 {
                     self.note("it closes at the next price after the candle, not at its close");
                 }
                 args.done()?;
-                steps.push(self.line, Action::Close { id });
+                steps.push(self.line, Action::Close { id, part });
             }
             _ => {
                 let id = args.take("id").map(|id| self.id(id)).transpose()?;
@@ -299,20 +307,37 @@ impl Reader<'_> {
             .ok_or_else(|| "the entry's name changes from candle to candle".to_owned())
     }
 
-    /// Refuses an exit from a part of a position.
-    fn whole_position(&mut self, args: &mut Args<'_>) -> Read<()> {
-        let part = args.take("qty").is_some()
-            || match args.take("qty_percent") {
-                None => false,
-                Some(percent) => self.number(percent)? != num(100.0),
-            };
-        if part {
-            Err(
-                "it closes a part of a position, which FlintTrade's strategies can't do yet"
-                    .to_owned(),
-            )
-        } else {
-            Ok(())
+    /// How much of an entry an exit closes; `None` for all of it.
+    fn part(&mut self, args: &mut Args<'_>) -> Read<Option<Part>> {
+        let percent = args.take("qty_percent");
+        if let Some(units) = args.take("qty") {
+            let units = self.number(units)?;
+            if units != Expr::Missing {
+                return Ok(Some(Part::Units(units)));
+            }
+        }
+        let Some(percent) = percent else {
+            return Ok(None);
+        };
+        let percent = self.number(percent)?;
+        let is_all = percent == Expr::Missing || plain(&percent).is_some_and(|p| p >= 100.0);
+        Ok((!is_all).then_some(Part::Percent(percent)))
+    }
+
+    /// The entry's group, of which only one may fill.
+    fn group(&mut self, args: &mut Args<'_>) -> Read<Option<String>> {
+        let name = args.take("oca_name");
+        let kind = match args.take("oca_type") {
+            None => "none",
+            Some(Pine::Ident(kind)) => kind.name.trim_start_matches("strategy.oca."),
+            Some(_) => return Err("the kind of its order group is not written out".to_owned()),
+        };
+        match (kind, name) {
+            ("none", _) | (_, None) => Ok(None),
+            ("cancel", Some(name)) => self.id(name).map(Some),
+            _ => {
+                Err("its order group makes the others smaller, which FlintTrade has not".to_owned())
+            }
         }
     }
 
@@ -327,6 +352,7 @@ impl Reader<'_> {
     fn entry(&mut self, mut args: Args<'_>, out: &mut Block) -> Read<()> {
         let id = args.need("id")?;
         let id = self.id(id)?;
+        let group = self.group(&mut args)?;
         let way = match args.take("direction") {
             Some(way) => way,
             None => args.need("long")?,
@@ -373,6 +399,7 @@ impl Reader<'_> {
                 limit: limit.clone(),
                 trigger: trigger.clone(),
                 id: Some(id.clone()),
+                group: group.clone(),
                 protection: Protection::default(),
             }))
         };
@@ -398,17 +425,20 @@ impl Reader<'_> {
             Some(from) => Some(self.id(from)?),
             None => None,
         };
-        // Pine gives the first exit the whole entry, so a second one of
-        // another name waits for nothing. That is rarely what was meant.
-        match self.exits.get(&from) {
-            Some(first) if *first != id => {
-                return Err(format!(
-                    "the exit {first:?} already closes this entry; put both prices in one exit"
-                ));
-            }
-            _ => {}
+        // An exit without a quantity takes the whole entry, so one after it
+        // waits for nothing. That is rarely what was meant.
+        let others = self.exits.get(&from).map_or(&[][..], Vec::as_slice);
+        if let Some(first) = others
+            .iter()
+            .take_while(|e| e.id != id)
+            .find(|e| e.takes_all)
+        {
+            return Err(format!(
+                "the exit {:?} already closes this entry; put both prices in one exit",
+                first.id
+            ));
         }
-        self.whole_position(&mut args)?;
+        let part = self.part(&mut args)?;
         let ticks = |reader: &mut Self, args: &mut Args<'_>, name: &str| -> Read<Option<Level>> {
             let Some(ticks) = reader.price(args, name)? else {
                 return Ok(None);
@@ -447,11 +477,31 @@ impl Reader<'_> {
         if protection.is_empty() {
             return Err("it has no price to exit at".to_owned());
         }
-        self.exits.insert(from.clone(), id);
+        if part.is_some() {
+            self.note("once it has filled, this exit does not work again for the same entry");
+        }
+        let others = self.exits.entry(from.clone()).or_default();
+        let is_named = match others.iter_mut().find(|other| other.id == id) {
+            Some(own) => {
+                own.takes_all = part.is_none();
+                own.is_named
+            }
+            None => {
+                let is_named = part.is_some() || !others.is_empty();
+                others.push(OwnExit {
+                    id: id.clone(),
+                    is_named,
+                    takes_all: part.is_none(),
+                });
+                is_named
+            }
+        };
         out.push(
             self.line,
             Action::Protect {
                 id: from,
+                name: is_named.then_some(id),
+                part,
                 protection,
             },
         );

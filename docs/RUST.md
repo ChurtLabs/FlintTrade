@@ -69,7 +69,9 @@ Not in version 1: candles of a second size, several instruments, option legs cho
 - **Choices.** When a setting picks between two ways and only the one it is set to can be converted, the other choice is taken away and the report says so. If it is the chosen way that can't be converted, the line is not converted.
 - **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's compiler is used in these tests only. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
 
-Known gaps, each refused by name: `request.security` for another candle size or instrument, exits from a part of a position, linked entries (`oca_name`), `strategy.order` and `strategy.risk.*`, arrays, maps and own types, `while`, and functions that keep a value between candles.
+Known gaps, each refused by name: `request.security` for another candle size or instrument, order groups that shrink each other (`strategy.oca.reduce`), `strategy.order` and `strategy.risk.*`, arrays, maps and own types, `while`, and functions that keep a value between candles.
+
+An entry can have several named exits, each for a part of it. A named exit works once per entry. Pine's documentation does not say whether one that is asked for again on later candles would work twice, and PineWASM lets it, so the report marks these lines as changed.
 
 An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
 

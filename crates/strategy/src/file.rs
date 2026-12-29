@@ -833,6 +833,14 @@ pub enum Action {
         /// Only the entry with this id; every entry when left out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// The exit's own name, so that an entry can have several. A new one
+        /// replaces the one of the same name, or the one without a name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// How much of the entry it closes; what the exits named before it
+        /// leave when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<Part>,
         /// The new exits, in place of the old.
         protection: Protection,
     },
@@ -841,6 +849,9 @@ pub enum Action {
         /// Only the entry with this id; the whole position when left out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// How much of each entry to close; all of it when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<Part>,
     },
     /// Cancels waiting entries.
     Cancel {
@@ -893,6 +904,10 @@ pub struct Entry {
     /// left out. A new order replaces a waiting one of the same name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// When one entry of a group fills, the others still waiting are
+    /// cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     /// Its exits; the strategy's own when left out.
     #[serde(default, skip_serializing_if = "Protection::is_empty")]
     pub protection: Protection,
@@ -910,6 +925,19 @@ pub enum Size {
     Money(Expr),
     /// As many whole lots as this percentage of the account buys.
     EquityPercent(Expr),
+}
+
+/// How much of an entry to close. Always whole lots, rounded down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    /// This percentage: of what the entry filled for an exit, of what is
+    /// still open for a close.
+    Percent(Expr),
+    /// Units.
+    Units(Expr),
+    /// Lots.
+    Lots(Expr),
 }
 
 /// The exits attached to an entry.

@@ -3,8 +3,8 @@
 use std::fmt::Write as _;
 
 use crate::file::{
-    Action, Entry, Exits, Expr, Level, Protection, Setting, SettingKind, Size, Step, StrategyFile,
-    TestRules,
+    Action, Entry, Exits, Expr, Level, Part, Protection, Setting, SettingKind, Size, Step,
+    StrategyFile, TestRules,
 };
 
 /// The strategy as code.
@@ -243,17 +243,27 @@ fn action(out: &mut String, indent: usize, action: &Action) {
         }
         Action::Leave => line(out, indent, "break"),
         Action::Enter(entry) => line(out, indent, &enter(entry)),
-        Action::Protect { id, protection: p } => {
+        Action::Protect {
+            id,
+            name,
+            part: size,
+            protection: p,
+        } => {
             let mut args = Vec::new();
             protection(&mut args, p);
             if let Some(id) = id {
                 args.push(format!("id={}", text(id)));
             }
+            args.extend(size.as_ref().map(part));
+            if let Some(name) = name {
+                args.push(format!("name={}", text(name)));
+            }
             line(out, indent, &format!("protect({})", args.join(", ")));
         }
-        Action::Close { id } => {
-            let id = id.as_ref().map(|id| text(id)).unwrap_or_default();
-            line(out, indent, &format!("close_position({id})"));
+        Action::Close { id, part: size } => {
+            let mut args: Vec<_> = id.iter().map(|id| text(id)).collect();
+            args.extend(size.as_ref().map(part));
+            line(out, indent, &format!("close_position({})", args.join(", ")));
         }
         Action::Cancel { id } => {
             let id = id.as_ref().map(|id| text(id)).unwrap_or_default();
@@ -269,6 +279,15 @@ fn action(out: &mut String, indent: usize, action: &Action) {
         }
         Action::Note(text) => comment(out, indent, Some(text)),
     }
+}
+
+fn part(part: &Part) -> String {
+    let (name, size) = match part {
+        Part::Percent(size) => ("percent", size),
+        Part::Units(size) => ("units", size),
+        Part::Lots(size) => ("lots", size),
+    };
+    format!("{name}={}", expr(size, 0))
 }
 
 fn enter(entry: &Entry) -> String {
@@ -288,6 +307,9 @@ fn enter(entry: &Entry) -> String {
     protection(&mut args, &entry.protection);
     if let Some(id) = &entry.id {
         args.push(format!("id={}", text(id)));
+    }
+    if let Some(group) = &entry.group {
+        args.push(format!("group={}", text(group)));
     }
     format!("{}({})", entry.side.code(), args.join(", "))
 }

@@ -381,6 +381,97 @@ fn money_buys_whole_lots() {
     assert_eq!(bought("lots=1e15"), TOO_LARGE);
 }
 
+/// Every fill's reason, price and units.
+fn parts(ran: &Ran) -> Vec<(FillReason, String, String)> {
+    let show = |number: Decimal| number.normalize().to_string();
+    ran.updates
+        .iter()
+        .filter_map(|update| match &update.state {
+            OrderState::Filled(fill) => Some((fill.reason, show(fill.price), show(fill.units))),
+            _ => None,
+        })
+        .collect()
+}
+
+fn part(reason: FillReason, price: &str, units: &str) -> (FillReason, String, String) {
+    (reason, price.to_owned(), units.to_owned())
+}
+
+#[test]
+fn an_entry_can_have_several_exits_for_parts_of_it() {
+    use FillReason::{Entry, Stop, Target};
+    let file = strategy(
+        "",
+        "    if candle_number == 0:
+        buy(units=10, id=\"L\")
+    protect(target=10, stop=20, id=\"L\", percent=50, name=\"T1\")
+    protect(target=20, stop=20, id=\"L\", units=3, name=\"T2\")
+    protect(target=30, stop=5, id=\"L\", name=\"rest\")",
+    );
+    // The first exit is set again on every candle but works once.
+    let ran = run(
+        &file,
+        &flat(&["100", "100", "112", "114", "121", "94", "94"]),
+    );
+    assert_eq!(
+        parts(&ran),
+        [
+            part(Entry, "100", "10"),
+            part(Target, "112", "5"),
+            part(Target, "121", "3"),
+            part(Stop, "94", "2"),
+        ]
+    );
+    let pairs = trades(&ran.updates);
+    assert_eq!(pairs.len(), 3);
+    assert_eq!(pairs[1].entry.units, dec("3"));
+    assert_eq!(pairs[1].entry.entry, pairs[1].exit.entry);
+}
+
+#[test]
+fn a_part_is_whole_lots_and_never_more_than_is_open() {
+    use FillReason::{Close, Entry};
+    let file = strategy(
+        "",
+        "    if candle_number == 0:
+        buy(lots=3, id=\"L\")
+    if candle_number == 1:
+        close_position(\"L\", percent=50)
+    if candle_number == 2:
+        close_position(\"L\", lots=5)",
+    );
+    let rules = PlainRules::of(&file, dec("75"), None);
+    let ran = run_with(&file, rules, &flat(&["100", "101", "102", "103"]));
+    assert_eq!(
+        parts(&ran),
+        [
+            part(Entry, "101", "225"),
+            part(Close, "102", "75"),
+            part(Close, "103", "150"),
+        ]
+    );
+}
+
+#[test]
+fn a_filled_entry_cancels_the_others_of_its_group() {
+    let rules = |group: &str| {
+        format!(
+            "    if candle_number == 0:
+        buy(units=1, trigger=105, id=\"up\"{group})
+        sell(units=1, trigger=95, id=\"down\"{group})"
+        )
+    };
+    let count = |group: &str| {
+        let ran = run(
+            &strategy("", &rules(group)),
+            &flat(&["100", "106", "94", "94"]),
+        );
+        fills(&ran).len()
+    };
+    assert_eq!(count(""), 3);
+    assert_eq!(count(", group=\"breakout\""), 1);
+}
+
 #[test]
 fn equity_counts_what_an_open_position_has_made() {
     let file = strategy(

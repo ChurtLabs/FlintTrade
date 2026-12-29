@@ -11,10 +11,11 @@ use time::Date;
 use crate::file::{Problem, Side, StrategyFile};
 use crate::orders::{
     Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, OrderRequest, OrderState,
-    OrderUpdate, Quantity, TrailLevel,
+    OrderUpdate, Part, Quantity, TrailLevel,
 };
 use crate::program::{
-    ACCOUNT_COLUMN, Code, Do, Enter, Measure, Placed, Prepare, Program, Protect, Table, Unit, Value,
+    ACCOUNT_COLUMN, Code, Do, Enter, Measure, PartOf, Placed, Prepare, Program, Protect, Share,
+    Table, Unit, Value,
 };
 use crate::series::{Bar, Engine};
 
@@ -475,18 +476,35 @@ impl Runner {
                         });
                     }
                 }
-                Do::Protect(id, exits) => {
+                Do::Protect {
+                    id,
+                    name,
+                    part,
+                    exits,
+                } => {
                     // A missing level is left out: a trailing calculation has
                     // none until it starts.
                     let (exits, _) = self.exits(exits);
-                    if !exits.is_empty() && turn.has_entry() {
-                        let id = id.clone();
-                        self.ask(turn, Ask::Protect { id, exits });
+                    if !exits.is_empty()
+                        && turn.has_entry()
+                        && let Some(part) = self.part(part.as_ref())
+                    {
+                        let (id, name) = (id.clone(), name.clone());
+                        let ask = Ask::Protect {
+                            id,
+                            name,
+                            part,
+                            exits,
+                        };
+                        self.ask(turn, ask);
                     }
                 }
-                Do::Close(id) => {
-                    if turn.account.position.is_some() {
-                        self.ask(turn, Ask::Close { id: id.clone() });
+                Do::Close(id, part) => {
+                    if turn.account.position.is_some()
+                        && let Some(part) = self.part(part.as_ref())
+                    {
+                        let id = id.clone();
+                        self.ask(turn, Ask::Close { id, part });
                     }
                 }
                 Do::Cancel(id) => {
@@ -578,6 +596,7 @@ impl Runner {
             quantity,
             limit,
             trigger,
+            group: entry.group.clone(),
             exits,
             open_entries,
         };
@@ -612,6 +631,21 @@ impl Runner {
             .filter(|lots| *lots > Decimal::ZERO)
             .ok_or(SkipReason::NoSize)?;
         Ok(Quantity::Lots(lots))
+    }
+
+    /// The part as a number: `Some(None)` is everything, `None` a part whose
+    /// size is missing.
+    #[allow(clippy::option_option)]
+    fn part(&self, part: Option<&PartOf>) -> Option<Option<Part>> {
+        let Some((share, size)) = part else {
+            return Some(None);
+        };
+        let size = self.decimal(size).filter(|size| *size > Decimal::ZERO)?;
+        Some(Some(match share {
+            Share::Percent => Part::Percent(size),
+            Share::Units => Part::Units(size),
+            Share::Lots => Part::Lots(size),
+        }))
     }
 
     /// The exits as numbers, and whether every one had a usable value.
@@ -665,9 +699,13 @@ impl Runner {
         if !turn.account.waiting.is_empty() {
             self.ask(turn, Ask::Cancel { id: None });
         }
-        let closing = |request: &OrderRequest| request.ask == Ask::Close { id: None };
+        let all = Ask::Close {
+            id: None,
+            part: None,
+        };
+        let closing = |request: &OrderRequest| request.ask == all;
         if turn.account.position.is_some() && !turn.asked.requests.iter().any(closing) {
-            self.ask(turn, Ask::Close { id: None });
+            self.ask(turn, all);
         }
     }
 }

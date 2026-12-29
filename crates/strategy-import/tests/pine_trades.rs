@@ -14,8 +14,13 @@ fn same(source: &str, theirs: &str, skip: usize) {
     let report = &import.report;
     assert!(report.can_start(), "{report:#?}");
     let candles = candles();
-    let expected = their_trades(theirs, &candles);
-    let found = our_trades(&import, &candles);
+    // Parts closed at one price may be listed in either order.
+    let in_order = |mut trades: Vec<common::Row>| {
+        trades.sort_by(|a, b| (a.2, a.0, &a.3, &a.4).cmp(&(b.2, b.0, &b.3, &b.4)));
+        trades
+    };
+    let expected = in_order(their_trades(theirs, &candles));
+    let found = in_order(our_trades(&import, &candles));
     let code = flinttrade_strategy::code::write(import.strategy.as_ref().unwrap());
     assert!(expected.len() > skip + 5, "only {} trades", expected.len());
     for (index, (found, expected)) in found.iter().zip(&expected[skip..]).enumerate() {
@@ -46,9 +51,11 @@ same_trades!(
     equity_size,
     extremes,
     limit_adds,
+    linked_entries,
     loops,
     opening_range,
     oscillators,
+    partial_exits,
     percent_exits,
     pivots,
     same_close,

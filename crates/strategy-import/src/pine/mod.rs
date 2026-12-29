@@ -216,7 +216,7 @@ struct Reader<'a> {
     default_size: orders::SizeUnit,
     default_quantity: Expr,
     /// The exit that already belongs to an entry, by the entry's name.
-    exits: HashMap<Option<String>, String>,
+    exits: HashMap<Option<String>, Vec<orders::OwnExit>>,
 
     /// Names in reach, innermost last. Only the first and those from `base`
     /// on can be seen: a function does not see its caller's.

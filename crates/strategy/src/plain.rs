@@ -13,7 +13,8 @@ use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use crate::file::{FillTime, PricePath, Side, StrategyFile};
 use crate::orders::{
     Account, Ask, Candle, ExitLevel, ExitLevels, Fill, FillReason, Filler, OrderRequest,
-    OrderState, OrderUpdate, Position, Quantity, TOO_MANY_ENTRIES, WaitingEntry,
+    OrderState, OrderUpdate, PART_TOO_SMALL, Part, Position, Quantity, TOO_MANY_ENTRIES,
+    WaitingEntry,
 };
 
 /// The refusal code for units that are not whole lots.
@@ -58,9 +59,45 @@ struct Open {
     number: u64,
     id: String,
     side: Side,
+    /// All it filled, and what is left of it.
+    filled: Decimal,
     units: Decimal,
     price: Decimal,
+    /// In the order they were first named.
+    exits: Vec<Exit>,
+}
+
+/// One of an open entry's exits.
+#[derive(Debug, Clone)]
+struct Exit {
+    name: Option<String>,
+    /// The most it closes; everything left when `None`.
+    units: Option<Decimal>,
     levels: Levels,
+    /// It has filled and does nothing more for this entry.
+    is_spent: bool,
+}
+
+impl Open {
+    /// The exits still at work, each with the units it closes.
+    fn at_work(&self) -> impl Iterator<Item = (usize, Decimal, &Exit)> {
+        let mut left = self.units;
+        let live = self.exits.iter().enumerate().filter(|(_, e)| !e.is_spent);
+        live.filter_map(move |(index, exit)| {
+            let units = exit.units.map_or(left, |units| units.min(left));
+            left -= units;
+            (units > Decimal::ZERO).then_some((index, units, exit))
+        })
+    }
+}
+
+/// Exits as they were asked for.
+#[derive(Debug, Clone)]
+struct Asked {
+    number: u64,
+    name: Option<String>,
+    part: Option<Part>,
+    levels: ExitLevels,
 }
 
 /// An open entry's exits as prices.
@@ -87,7 +124,8 @@ struct Waiting {
     units: Decimal,
     limit: Option<Decimal>,
     trigger: Option<Decimal>,
-    exits: ExitLevels,
+    group: Option<String>,
+    exits: Vec<Asked>,
     open_entries: u32,
 }
 
@@ -97,7 +135,7 @@ pub struct PlainFiller {
     rules: PlainRules,
     open: Vec<Open>,
     waiting: Vec<Waiting>,
-    closing: Vec<(u64, Option<String>)>,
+    closing: Vec<(u64, Option<String>, Option<Part>)>,
     opened_at: Option<IstDateTime>,
     profit: Decimal,
     /// The last candle's close.
@@ -187,32 +225,75 @@ impl PlainFiller {
         }
     }
 
-    fn trail_stop(&self, open: &Open) -> Option<Decimal> {
-        let trail = open.levels.trail.filter(|trail| trail.after.is_none())?;
-        let stop = match open.side {
+    fn trail_stop(&self, side: Side, levels: &Levels) -> Option<Decimal> {
+        let trail = levels.trail.filter(|trail| trail.after.is_none())?;
+        let stop = match side {
             Side::Buy => trail.best.checked_sub(trail.distance)?,
             Side::Sell => trail.best.checked_add(trail.distance)?,
         };
-        Some(self.stop_on_tick(stop, opposite(open.side)))
+        Some(self.stop_on_tick(stop, opposite(side)))
+    }
+
+    /// Gives the open entry at `index` an exit, in place of its own of the
+    /// same name.
+    fn protect(&mut self, index: usize, asked: &Asked) {
+        let open = &self.open[index];
+        let units = asked
+            .part
+            .map(|part| part.units(open.filled, self.rules.lot_size));
+        if units.is_some_and(|units| units.is_zero()) {
+            self.refuse(asked.number, PART_TOO_SMALL);
+            return;
+        }
+        let old = open.exits.iter().position(|exit| exit.name == asked.name);
+        let trail = old.and_then(|old| open.exits[old].levels.trail);
+        let levels = self.levels(open.side, open.price, &asked.levels, trail);
+        let exits = &mut self.open[index].exits;
+        match old {
+            Some(old) => {
+                exits[old].units = units;
+                exits[old].levels = levels;
+            }
+            None => exits.push(Exit {
+                name: asked.name.clone(),
+                units,
+                levels,
+                is_spent: false,
+            }),
+        }
     }
 
     /// Fills everything asked for at market, in the order it was asked.
     fn fill_market(&mut self, price: Decimal, time: IstDateTime) {
-        let mut numbers: Vec<u64> = self.closing.iter().map(|(number, _)| *number).collect();
+        let mut numbers: Vec<u64> = self.closing.iter().map(|(number, ..)| *number).collect();
         let market = |w: &&Waiting| w.limit.is_none() && w.trigger.is_none();
         numbers.extend(self.waiting.iter().filter(market).map(|w| w.number));
         numbers.sort_unstable();
         for number in numbers {
-            if let Some(index) = self.closing.iter().position(|(n, _)| *n == number) {
-                let (_, id) = self.closing.remove(index);
+            if let Some(index) = self.closing.iter().position(|(n, ..)| *n == number) {
+                let (_, id, part) = self.closing.remove(index);
                 let wanted = |open: &Open| id.as_ref().is_none_or(|id| *id == open.id);
-                let mut closed = false;
-                while let Some(index) = self.open.iter().position(wanted) {
-                    self.exit(index, Some(number), price, time, FillReason::Close);
-                    closed = true;
+                let mut refused = Some(NOTHING_TO_CLOSE);
+                let mut found: Vec<usize> = (0..self.open.len())
+                    .filter(|index| wanted(&self.open[*index]))
+                    .collect();
+                let mut closed = 0;
+                for index in &mut found {
+                    *index -= closed;
+                    let open = &self.open[*index];
+                    let units = part.map_or(open.units, |part| {
+                        part.units(open.units, self.rules.lot_size)
+                    });
+                    if units.is_zero() {
+                        refused = refused.and(Some(PART_TOO_SMALL));
+                        continue;
+                    }
+                    refused = None;
+                    closed += usize::from(units == open.units);
+                    self.exit(*index, units, Some(number), price, time, FillReason::Close);
                 }
-                if !closed {
-                    self.refuse(number, NOTHING_TO_CLOSE);
+                if let Some(code) = refused {
+                    self.refuse(number, code);
                 }
             } else if let Some(index) = self.waiting.iter().position(|w| w.number == number) {
                 self.enter(index, price, time);
@@ -223,7 +304,8 @@ impl PlainFiller {
     fn enter(&mut self, index: usize, price: Decimal, time: IstDateTime) {
         let entry = self.waiting.remove(index);
         while let Some(other) = self.open.iter().position(|open| open.side != entry.side) {
-            self.exit(other, None, price, time, FillReason::Reverse);
+            let units = self.open[other].units;
+            self.exit(other, units, None, price, time, FillReason::Reverse);
         }
         if self.open.len() >= entry.open_entries as usize {
             self.refuse(entry.number, TOO_MANY_ENTRIES);
@@ -249,27 +331,42 @@ impl PlainFiller {
             number: entry.number,
             id: entry.id,
             side: entry.side,
+            filled: entry.units,
             units: entry.units,
             price,
-            levels: self.levels(entry.side, price, &entry.exits, None),
+            exits: Vec::new(),
         });
+        for exit in &entry.exits {
+            self.protect(self.open.len() - 1, exit);
+        }
+        if let Some(group) = entry.group {
+            self.cancel_where(|waiting| waiting.group.as_ref() == Some(&group));
+        }
     }
 
+    /// Closes `units` of the open entry at `index`.
     fn exit(
         &mut self,
         index: usize,
+        units: Decimal,
         number: Option<u64>,
         price: Decimal,
         time: IstDateTime,
         reason: FillReason,
     ) {
-        let open = self.open.remove(index);
+        let open = &mut self.open[index];
+        open.units -= units;
+        let open = if open.units.is_zero() {
+            self.open.remove(index)
+        } else {
+            open.clone()
+        };
         let gain = match open.side {
             Side::Buy => price - open.price,
             Side::Sell => open.price - price,
         };
         self.profit = gain
-            .checked_mul(open.units)
+            .checked_mul(units)
             .and_then(|gain| self.profit.checked_add(gain))
             .unwrap_or(self.profit);
         self.say(
@@ -278,7 +375,7 @@ impl PlainFiller {
                 time,
                 side: opposite(open.side),
                 price,
-                units: open.units,
+                units,
                 reason,
                 entry: open.number,
                 slippage: Decimal::ZERO,
@@ -291,6 +388,7 @@ impl PlainFiller {
     fn settle(&mut self, price: Decimal, time: IstDateTime) {
         loop {
             let exit = self.open.iter().enumerate().find_map(|(index, open)| {
+                let side = open.side;
                 let worse = |stop: Decimal| match open.side {
                     Side::Buy => price <= stop,
                     Side::Sell => price >= stop,
@@ -299,18 +397,22 @@ impl PlainFiller {
                     Side::Buy => price >= target,
                     Side::Sell => price <= target,
                 };
-                if open.levels.stop.is_some_and(worse) {
-                    Some((index, FillReason::Stop))
-                } else if self.trail_stop(open).is_some_and(worse) {
-                    Some((index, FillReason::Trail))
-                } else if open.levels.target.is_some_and(better) {
-                    Some((index, FillReason::Target))
-                } else {
-                    None
-                }
+                open.at_work().find_map(|(which, units, exit)| {
+                    let reason = if exit.levels.stop.is_some_and(worse) {
+                        FillReason::Stop
+                    } else if self.trail_stop(side, &exit.levels).is_some_and(worse) {
+                        FillReason::Trail
+                    } else if exit.levels.target.is_some_and(better) {
+                        FillReason::Target
+                    } else {
+                        return None;
+                    };
+                    Some((index, which, units, reason))
+                })
             });
-            if let Some((index, reason)) = exit {
-                self.exit(index, None, price, time, reason);
+            if let Some((index, which, units, reason)) = exit {
+                self.open[index].exits[which].is_spent = true;
+                self.exit(index, units, None, price, time, reason);
                 continue;
             }
             for waiting in &mut self.waiting {
@@ -353,11 +455,13 @@ impl PlainFiller {
     fn next_level(&self, at: Decimal, to: Decimal, up: bool) -> Option<Decimal> {
         let exits = self.open.iter().flat_map(|open| {
             // Going up, a long reaches its target and a short its stops.
-            if (open.side == Side::Buy) == up {
-                [open.levels.target, None]
-            } else {
-                [open.levels.stop, self.trail_stop(open)]
-            }
+            open.at_work().flat_map(move |(_, _, exit)| {
+                if (open.side == Side::Buy) == up {
+                    [exit.levels.target, None]
+                } else {
+                    [exit.levels.stop, self.trail_stop(open.side, &exit.levels)]
+                }
+            })
         });
         let entries = self.waiting.iter().map(|waiting| match waiting.trigger {
             Some(trigger) => ((waiting.side == Side::Buy) == up).then_some(trigger),
@@ -376,18 +480,21 @@ impl PlainFiller {
     /// Moves trailing stops along with a better price.
     fn follow(&mut self, price: Decimal) {
         for open in &mut self.open {
-            let Some(trail) = &mut open.levels.trail else {
-                continue;
-            };
             let long = open.side == Side::Buy;
             let reached = |level: Decimal| {
                 if long { price >= level } else { price <= level }
             };
-            if trail.after.is_some_and(reached) {
-                trail.after = None;
-                trail.best = price;
-            } else if trail.after.is_none() && reached(trail.best) {
-                trail.best = price;
+            for trail in open
+                .exits
+                .iter_mut()
+                .filter_map(|e| e.levels.trail.as_mut())
+            {
+                if trail.after.is_some_and(reached) {
+                    trail.after = None;
+                    trail.best = price;
+                } else if trail.after.is_none() && reached(trail.best) {
+                    trail.best = price;
+                }
             }
         }
     }
@@ -474,6 +581,7 @@ impl Filler for PlainFiller {
                     quantity,
                     limit,
                     trigger,
+                    group,
                     exits,
                     open_entries,
                 } => {
@@ -506,25 +614,46 @@ impl Filler for PlainFiller {
                         units,
                         limit: limit.map(|price| self.limit_on_tick(price, *side)),
                         trigger: trigger.map(|price| self.stop_on_tick(price, *side)),
-                        exits: *exits,
+                        group: group.clone(),
+                        exits: if exits.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![Asked {
+                                number,
+                                name: None,
+                                part: None,
+                                levels: *exits,
+                            }]
+                        },
                         open_entries: *open_entries,
                     });
                 }
-                Ask::Protect { id, exits } => {
+                Ask::Protect {
+                    id,
+                    name,
+                    part,
+                    exits,
+                } => {
+                    let asked = Asked {
+                        number,
+                        name: name.clone(),
+                        part: *part,
+                        levels: *exits,
+                    };
                     let wanted = |own: &String| id.as_ref().is_none_or(|id| id == own);
                     for waiting in self.waiting.iter_mut().filter(|w| wanted(&w.id)) {
-                        waiting.exits = *exits;
+                        match waiting.exits.iter_mut().find(|e| e.name == asked.name) {
+                            Some(old) => *old = asked.clone(),
+                            None => waiting.exits.push(asked.clone()),
+                        }
                     }
                     for index in 0..self.open.len() {
-                        let open = &self.open[index];
-                        if wanted(&open.id) {
-                            let levels =
-                                self.levels(open.side, open.price, exits, open.levels.trail);
-                            self.open[index].levels = levels;
+                        if wanted(&self.open[index].id) {
+                            self.protect(index, &asked);
                         }
                     }
                 }
-                Ask::Close { id } => self.closing.push((number, id.clone())),
+                Ask::Close { id, part } => self.closing.push((number, id.clone(), *part)),
                 Ask::Cancel { id } => self.cancel(id.as_ref()),
             }
         }
@@ -538,8 +667,11 @@ impl Filler for PlainFiller {
 impl PlainFiller {
     /// Cancels the waiting entry called `id`, or every one.
     fn cancel(&mut self, id: Option<&String>) {
-        let wanted = |waiting: &Waiting| id.is_none_or(|id| *id == waiting.id);
-        while let Some(index) = self.waiting.iter().position(wanted) {
+        self.cancel_where(|waiting| id.is_none_or(|id| *id == waiting.id));
+    }
+
+    fn cancel_where(&mut self, wanted: impl Fn(&Waiting) -> bool) {
+        while let Some(index) = self.waiting.iter().position(&wanted) {
             let number = self.waiting.remove(index).number;
             self.say(number, OrderState::Cancelled);
         }
@@ -553,7 +685,7 @@ const fn opposite(side: Side) -> Side {
     }
 }
 
-/// One entry and its exit.
+/// An entry, or a part of one, and its exit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trade {
     /// The entry.
@@ -562,8 +694,8 @@ pub struct Trade {
     pub exit: Fill,
 }
 
-/// Pairs each exit with its entry, in the order the exits filled. Entries
-/// still open are left out.
+/// Pairs each exit with the units of its entry it closed, in the order the
+/// exits filled. What is still open is left out.
 #[must_use]
 pub fn trades(updates: &[OrderUpdate]) -> Vec<Trade> {
     let mut entries: Vec<Fill> = Vec::new();
@@ -575,8 +707,22 @@ pub fn trades(updates: &[OrderUpdate]) -> Vec<Trade> {
         if fill.reason == FillReason::Entry {
             entries.push(fill.clone());
         } else if let Some(index) = entries.iter().position(|e| e.entry == fill.entry) {
+            // Each part of the entry carries its share of the charges.
+            let open = &mut entries[index];
+            let mut entry = open.clone();
+            entry.units = fill.units.min(open.units);
+            entry.charges = open
+                .charges
+                .checked_mul(entry.units)
+                .and_then(|charges| charges.checked_div(open.units))
+                .unwrap_or(open.charges);
+            open.units -= entry.units;
+            open.charges -= entry.charges;
+            if open.units.is_zero() {
+                entries.remove(index);
+            }
             trades.push(Trade {
-                entry: entries.remove(index),
+                entry,
                 exit: fill.clone(),
             });
         }
