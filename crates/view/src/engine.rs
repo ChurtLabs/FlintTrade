@@ -173,6 +173,10 @@ pub mod route {
     /// Needs a session; answers 503 when the engine runs no strategy
     /// runner. Starts nothing.
     pub const STRATEGIES: &str = "/api/v1/strategies";
+    /// The user's saved strategies, every version of each; a new one is
+    /// posted here. Saving never starts one. An engine without them has no
+    /// such path.
+    pub const STRATEGY_FILES: &str = "/api/v1/strategy-files";
     /// The most log lines one read returns.
     pub const STRATEGY_LOG_LINES: u32 = 100;
     /// The strategies registered with the engine's in-process scheduler, with
@@ -344,6 +348,18 @@ pub mod route {
     #[must_use]
     pub fn page(list: &str, limit: u32, offset: u64) -> String {
         format!("{list}?limit={limit}&offset={offset}")
+    }
+
+    /// One saved strategy.
+    #[must_use]
+    pub fn strategy_file(id: i64) -> String {
+        format!("{STRATEGY_FILES}/{id}")
+    }
+
+    /// Brings a removed strategy back.
+    #[must_use]
+    pub fn strategy_restore(id: i64) -> String {
+        format!("{STRATEGY_FILES}/{id}/restore")
     }
 
     /// [`JOURNAL_NOTE`] for one IST day.
@@ -2076,6 +2092,41 @@ pub struct Coverage {
     /// The bars it lacks, by time (RFC 3339).
     #[serde(default)]
     pub missing: Vec<String>,
+}
+
+/// [`route::STRATEGY_FILES`]'s data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyFiles {
+    /// The one saved last first.
+    pub strategies: Vec<SavedStrategy>,
+}
+
+/// A saved strategy, as the list gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedStrategy {
+    /// Its number.
+    pub id: i64,
+    /// Its name in the latest version.
+    pub name: String,
+    /// The latest version, from 1.
+    pub latest: i64,
+    /// The short name of the platform it was imported from; none when it was
+    /// made here.
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// When it was first saved.
+    pub created_ms: i64,
+    /// When the latest version was saved.
+    pub updated_ms: i64,
+}
+
+/// What saving a strategy answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategySaved {
+    /// Its number.
+    pub id: i64,
+    /// The version saved.
+    pub version: i64,
 }
 
 /// [`route::STRATEGIES`]'s data.

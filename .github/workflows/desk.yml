@@ -21,6 +21,7 @@ on:
       - crates/store/**
       - crates/automation/**
       - crates/strategy/**
+      - crates/strategy-import/**
       - crates/studio/**
       - crates/models/**
       - deny.toml

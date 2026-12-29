@@ -24,7 +24,7 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{automation, desk, evaluation, first_run, journal, studio},
+    words::{automation, desk, evaluation, first_run, journal, strategies, studio},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -60,12 +60,13 @@ use crate::{
     settings_panel::Section,
     settings_window::SettingsView,
     shortcuts::{
-        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio,
-        QuitDesk, StopNewOrders, ToggleNotices,
+        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStrategies,
+        OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
     },
     signals::SignalDesk,
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
+    strategies_window::StrategiesView,
     studio::{
         StudioRunner, chat::Conversation, decision::DecisionModels, documents::Documents,
         media::Media, models::ModelShelf, train::Training,
@@ -191,6 +192,8 @@ pub struct Desk {
     opening_settings: bool,
     journal: Option<AnyWindowHandle>,
     opening_journal: bool,
+    strategies: Option<AnyWindowHandle>,
+    opening_strategies: bool,
     automation: Option<AnyWindowHandle>,
     opening_automation: bool,
     evaluation: Option<AnyWindowHandle>,
@@ -242,6 +245,9 @@ impl Desk {
         });
         cx.on_action(|_: &OpenJournal, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_journal(cx));
+        });
+        cx.on_action(|_: &OpenStrategies, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_strategies(cx));
         });
         cx.on_action(|_: &OpenAutomation, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_automation(cx));
@@ -451,6 +457,8 @@ impl Desk {
             opening_settings: false,
             journal: None,
             opening_journal: false,
+            strategies: None,
+            opening_strategies: false,
             automation: None,
             opening_automation: false,
             evaluation: None,
@@ -653,6 +661,23 @@ impl Desk {
         cx.defer(move |cx| open_journal(desk, cx));
     }
 
+    /// Opens the Strategies window, or brings it to the front.
+    pub fn open_strategies(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.strategies {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.strategies = None;
+        }
+        if self.opening_strategies {
+            return;
+        }
+        self.opening_strategies = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_strategies(desk, cx));
+    }
+
     /// Opens the Automation window, or brings it to the front.
     pub fn open_automation(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.automation {
@@ -810,6 +835,9 @@ impl Desk {
         }
         if self.journal.is_some_and(|h| h.window_id() == id) {
             self.journal = None;
+        }
+        if self.strategies.is_some_and(|h| h.window_id() == id) {
+            self.strategies = None;
         }
         if self.automation.is_some_and(|h| h.window_id() == id) {
             self.automation = None;
@@ -1221,6 +1249,34 @@ fn open_journal(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.journal = Some(handle),
                 Err(e) => logbook::note(&format!("journal: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_strategies(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1180.), px(780.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", strategies::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| StrategiesView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_strategies = false;
+            match result {
+                Ok((handle, _)) => d.strategies = Some(handle),
+                Err(e) => logbook::note(&format!("strategies: cannot open the window ({e})")),
             }
             cx.notify();
         });

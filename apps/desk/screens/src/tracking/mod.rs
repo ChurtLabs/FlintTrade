@@ -56,6 +56,7 @@ pub mod plot;
 pub mod pomodoro;
 pub mod safety;
 pub mod scalper;
+pub mod script;
 pub mod straddle;
 pub mod ticket;
 pub mod watchlists;
@@ -528,6 +529,11 @@ pub fn ink(tone: Tone) -> AdaptiveColor {
 /// The host's numbers typeface (empty: NSH's own).
 pub(crate) fn numbers() -> SharedString {
     theme().font_mono.clone().unwrap_or_default()
+}
+
+/// The typeface of code, where every character has the same width.
+pub(crate) fn code() -> SharedString {
+    flinttrade_view::theme::type_faces::GEIST_MONO.into()
 }
 
 /// What the host sent last; one per surface.
