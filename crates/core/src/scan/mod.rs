@@ -18,7 +18,9 @@
 //!   conditions combines into a match and a score;
 //! - [`rank`]: how matched symbols are rounded and ordered.
 //!
-//! The arithmetic is Python's and NumPy's to the last bit, including Python's
+//! [`list`] is new in Rust: the live scanner's ranked lists.
+//!
+//! The arithmetic of the others is Python's and NumPy's to the last bit, including Python's
 //! slicing and indexing with negative or zero periods. Where Python raised,
 //! these answer [`Raise`] with the exception's class; a scan counts such a
 //! condition as not matched. Parameters are read through [`evaluate::Params`]
@@ -29,6 +31,7 @@
 pub mod condition;
 pub mod evaluate;
 pub mod figures;
+pub mod list;
 pub mod rank;
 
 /// The Python exception a scan figure stands for, where Python raised one.

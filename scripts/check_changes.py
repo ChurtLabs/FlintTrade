@@ -249,8 +249,8 @@ def python_reached_only_through_rust(paths: Sequence[str]) -> bool:
     return True
 
 
-# Shards of the Python package tests for each selection (python-tests runs the
-# first, python-shards the rest). They follow the recorded test times.
+# Shards of the Python package tests for each selection. They follow the
+# recorded test times.
 PYTHON_SHARDS = {"all": 8, "wanted": 6, "rust": 1, "none": 0}
 
 
@@ -276,7 +276,7 @@ def ci_plan(
     plan["widgets"] = str(surfaces["terminal"] and not paused).lower()
     plan["python_tests"] = python_tests
     plan["python_shard_count"] = str(count)
-    plan["python_shards"] = json.dumps(list(range(1, count)))
+    plan["python_shards"] = json.dumps(list(range(count)))
     return plan
 
 
