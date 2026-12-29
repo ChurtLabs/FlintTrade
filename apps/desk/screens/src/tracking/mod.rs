@@ -311,6 +311,12 @@ pub enum Action {
     },
     /// Watchlists: remove the open list.
     RemoveList,
+    /// Watchlists: look up the shares `text` finds, or none when it is
+    /// empty.
+    FindShare {
+        /// What was typed.
+        text: String,
+    },
     /// Watchlists: add the symbol `key` to the open list.
     AddSymbol {
         /// The symbol's key, as the menu named it.

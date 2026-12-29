@@ -694,7 +694,7 @@ def _scope_label(raw: Mapping[str, Any]) -> str:
     parts = [
         "all exchanges" if exchange == "all" else exchange,
         "all brokers" if broker == "all" else _BROKER_LABELS.get(broker, broker),
-        {"all": "all instruments", "derivative": "futures and options"}.get(instrument, f"{instrument}s"),
+        {"all": "all instruments", "derivative": "futures and options", "equity": "shares"}.get(instrument, f"{instrument}s"),
     ]
     order_types = [str(item) for item in scope["order_types"]]
     if "all" not in order_types:

@@ -8,9 +8,6 @@ pub enum FeedError {
     /// The bytes are not a feed message.
     #[error("the feed frame could not be read: {0}")]
     Malformed(String),
-    /// A tick size that is zero or negative.
-    #[error("a tick size must be more than zero")]
-    BadTick,
     /// An instrument key that is not `SEGMENT|TOKEN` for a segment
     /// FlintTrade knows.
     #[error("{0:?} is not an instrument FlintTrade can name on Upstox")]

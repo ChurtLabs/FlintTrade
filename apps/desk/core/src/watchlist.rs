@@ -2,7 +2,7 @@
 //! beside the layout file, shared by every watchlists and heatmap widget.
 //!
 //! A watchlist is a named list of instruments (the future, its options
-//! and the stocks), or a scan view: a saved scan whose matches on the
+//! and shares), or a scan view: a saved scan whose matches on the
 //! market's candles stand in for the list (see
 //! [`crate::scan_view`]). The file is read leniently: an entry that cannot
 //! be read is dropped and the rest kept, an instrument the desk does
@@ -249,25 +249,19 @@ impl Default for Watchlists {
 
 impl Watchlists {
     /// The watchlists a desk starts with: the future and some
-    /// stocks, a few options around the money of the test market, and a
+    /// well-known shares, a few options around the money of the test market, and a
     /// scan view.
     #[must_use]
     pub fn seeded() -> Self {
-        let stock = |index| Instrument::Stock { index };
+        let mut first = vec![Instrument::Future];
+        first.extend(crate::share::starters().into_iter().map(Instrument::Share));
         Self {
             version: WATCH_VERSION,
             lists: vec![
                 Watchlist {
                     id: 1,
                     name: desk::MY_WATCHLIST.to_owned(),
-                    items: vec![
-                        Instrument::Future,
-                        stock(0),
-                        stock(2),
-                        stock(4),
-                        stock(7),
-                        stock(9),
-                    ],
+                    items: first,
                     scan: None,
                 },
                 Watchlist {
@@ -587,8 +581,7 @@ mod tests {
         let layout = dir.join("desk-layout.json");
         let mut w = Watchlists::seeded();
         let id = w.add_list().expect("added");
-        w.add_item(id, Instrument::Stock { index: 5 })
-            .expect("added");
+        w.add_item(id, Instrument::test_share(5)).expect("added");
         w.add_item(id, Instrument::Put { strike: 23_500 })
             .expect("added");
         w.rename(id, "  Swing picks ");
@@ -646,11 +639,12 @@ mod tests {
                 { "id": 1, "name": "Good", "items": [
                     { "kind": "future" },
                     { "kind": "future" },
-                    { "kind": "stock", "index": 99 },
+                    { "kind": "stock", "index": 2 },
+                    { "kind": "share", "exchange": "NSE", "symbol": "NOT ONE" },
                     { "kind": "call", "strike": 24010 },
                     { "kind": "radar" },
                     "not an instrument",
-                    { "kind": "stock", "index": 3 }
+                    { "kind": "share", "exchange": "NSE", "symbol": "DUNE" }
                 ], "scan": 77 },
                 { "id": 1, "name": "Same id" },
                 { "name": "No id" },
@@ -682,7 +676,7 @@ mod tests {
         let good = &w.lists[0];
         assert_eq!(
             good.items,
-            vec![Instrument::Future, Instrument::Stock { index: 3 }]
+            vec![Instrument::Future, Instrument::test_share(3)]
         );
         // A scan that is not saved: the list is a plain list.
         assert_eq!(good.scan, None);
@@ -706,13 +700,13 @@ mod tests {
         let mut w = Watchlists::seeded();
         let id = w.add_list().expect("added");
         assert_eq!(w.list(id).expect("list").name, "Watchlist 4");
-        let amber = Instrument::Stock { index: 0 };
-        let dune = Instrument::Stock { index: 3 };
+        let amber = Instrument::test_share(0);
+        let dune = Instrument::test_share(3);
         assert_eq!(w.add_item(id, amber), Ok(()));
         assert_eq!(w.add_item(id, amber), Err(AddRefused::Listed));
         assert_eq!(w.add_item(id, dune), Ok(()));
         assert_eq!(
-            w.add_item(id, Instrument::Stock { index: 50 }),
+            w.add_item(id, Instrument::Call { strike: 24_010 }),
             Err(AddRefused::Unknown)
         );
         assert_eq!(w.add_item(999, amber), Err(AddRefused::NoList));

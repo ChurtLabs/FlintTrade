@@ -7,7 +7,7 @@ Short meanings, written for someone who is new. The app reads them from this pag
 | Word | Meaning |
 |---|---|
 | Limit order | Buys or sells at your price or better. It may not fill |
-| Market order | Takes the best price now. Brokers do not accept it from apps on F&O, so FlintTrade sends a limit just past the best price |
+| Market order | Takes the best price now. Most exchanges and brokers do not accept it from apps, so an app usually sends a limit just past the best price |
 | Stop-loss limit (SL) | Waits until the price reaches your trigger, then sends a limit order |
 | Stop-loss market (SL-M) | The same, but sends a market order. Not accepted on options |
 | GTT | "Good till triggered". An order the broker holds for days until your price is reached |

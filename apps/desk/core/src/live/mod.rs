@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId};
-use flinttrade_view::engine::{PriceEvent, PriceInstruments, VaultAccount, VaultAccounts};
+use flinttrade_view::engine::{
+    PriceEvent, PriceInstruments, PriceShares, VaultAccount, VaultAccounts,
+};
 
 use crate::{
     engine::{
@@ -31,6 +33,7 @@ use crate::{
         stream::{EventStream, Next},
     },
     logbook,
+    share::Share,
 };
 use source::{Account, Accounts, EngineFailure, EngineSide, Incoming, PriceStream};
 
@@ -150,6 +153,21 @@ impl EngineSide for EngineReads {
         } = &self.reader;
         match client
             .price_instruments(session, &account.adapter, &account.account, UNDERLYING)
+            .map_err(|e| link_failure(&e))?
+        {
+            BrokerRead::Read(read) => Ok(read),
+            BrokerRead::NotAllowed => Err(EngineFailure::NotAllowed),
+            BrokerRead::Unavailable => Err(EngineFailure::Unavailable),
+        }
+    }
+
+    fn shares(&mut self, shares: &[Share]) -> Result<PriceShares, EngineFailure> {
+        let Reader {
+            client, session, ..
+        } = &self.reader;
+        let names: Vec<String> = shares.iter().map(Share::key).collect();
+        match client
+            .price_shares(session, &names)
             .map_err(|e| link_failure(&e))?
         {
             BrokerRead::Read(read) => Ok(read),

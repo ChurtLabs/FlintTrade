@@ -94,7 +94,7 @@ const ORDER_TYPE_ALIASES: Record<string, string> = {
   STOP_LOSS_MARKET: "SL-M",
 };
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const NAMED_INDICES = ["SENSEX50", "SENSEX", "BANKEX", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTY"];
+const NAMED_INDICES = ["SENSEX50", "SENSEX", "BANKEX", "FOCIT", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTY"];
 const CONTRACT_TAIL = new RegExp(`^(\\d{1,2})?(${MONTHS.join("|")})(\\d{2})(\\d+(?:\\.\\d+)?)(CE|PE)$`);
 
 const ROWS = (table as { rules: RuleRow[] }).rules;
@@ -251,7 +251,23 @@ function scopeMatches(row: RuleRow, facts: Facts): boolean {
   return true;
 }
 
-function evaluateRow(row: RuleRow, facts: Facts): RuleResult | null {
+interface AuctionWindow {
+  from: string;
+  to: string;
+  effective_from: string;
+}
+
+/** Whether a market order is inside an auction the row lets it through in (mirrors ``in_auction_window``). */
+function inAuctionWindow(params: Record<string, unknown>, facts: Facts, on: string): boolean {
+  const at = facts.atMinutes;
+  const venue = facts.exchange.trim().toUpperCase();
+  if (at === null || at === undefined || facts.orderType !== "MARKET" || venue === "CDS" || venue === "BCD") return false;
+  return ((params.auction_windows ?? []) as AuctionWindow[]).some(
+    (window) => window.effective_from <= on && minutesOf(window.from) <= at && at < minutesOf(window.to),
+  );
+}
+
+function evaluateRow(row: RuleRow, facts: Facts, on: string): RuleResult | null {
   const source = fill(row.source, { broker_name: facts.brokerName || "Broker" });
   const params = row.parameters ?? {};
   const result = (message: string): RuleResult => ({ level: row.level, source, rule_id: row.id, message });
@@ -297,6 +313,8 @@ function evaluateRow(row: RuleRow, facts: Facts): RuleResult | null {
       if (trigger === null || limit === null || paise(limit) !== paise(trigger)) return null;
       return result(row.message);
     }
+    case "algo_market_order":
+      return inAuctionWindow(params, facts, on) ? null : result(row.message);
     case "note":
     case "market_price_cap":
       return result(fill(row.message, params));
@@ -372,7 +390,7 @@ export function evaluateOrderRules(input: OrderRuleInput, on: string = istToday(
     if (row.family && settled.has(row.family)) return;
     if (!inForce(row, on) || !scopeMatches(row, facts)) return;
     if (row.family) settled.add(row.family);
-    const result = evaluateRow(row, facts);
+    const result = evaluateRow(row, facts, on);
     if (result) scored.push({ key: [LEVELS.indexOf(result.level), AUTHORITIES.indexOf(row.authority), index], result });
   });
   scored.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2]);

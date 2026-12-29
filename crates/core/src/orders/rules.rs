@@ -82,6 +82,9 @@ crate::codes::codes! {
         OrderRate => "order_rate",
         /// A note that always applies in scope.
         Note => "note",
+        /// A market order through a broker's API, which the exchange counts as
+        /// an algo order and takes only while an auction takes market orders.
+        AlgoMarketOrder => "algo_market_order",
         /// The worst price a simulated market order fills at.
         MarketPriceCap => "market_price_cap",
         /// Stop-loss and target placed as separate orders.
@@ -667,6 +670,7 @@ pub fn underlying_of(symbol: &str) -> String {
         "SENSEX50",
         "SENSEX",
         "BANKEX",
+        "FOCIT",
         "BANKNIFTY",
         "FINNIFTY",
         "MIDCPNIFTY",
@@ -891,6 +895,32 @@ fn minutes(hhmm: &str) -> Option<u32> {
     hours.checked_mul(60)?.checked_add(mins)
 }
 
+/// Whether an `algo_market_order` row lets this order through: a plain
+/// market order, on a venue with a pre-open, at a known time inside one of
+/// the row's `auction_windows` in force on `on`. A stop is never an auction
+/// order, and currency trades from 09:00 with no pre-open.
+fn in_auction_window(row: &Rule, facts: &OrderFacts, on: Date) -> Result<bool, OrderError> {
+    let Some(windows) = row.parameters.get("auction_windows") else {
+        return Ok(false);
+    };
+    let malformed = || OrderError::InvalidParameter {
+        rule: row.id.clone(),
+        name: "auction_windows",
+    };
+    let venue = facts.exchange.trim().to_uppercase();
+    let mut inside = false;
+    for window in windows.as_array().ok_or_else(malformed)? {
+        let text = |name: &str| window.get(name).and_then(Value::as_str);
+        let from = text("from").and_then(minutes).ok_or_else(malformed)?;
+        let to = text("to").and_then(minutes).ok_or_else(malformed)?;
+        let since = text("effective_from")
+            .and_then(parse_date)
+            .ok_or_else(malformed)?;
+        inside |= since <= on && facts.at_minutes.is_some_and(|at| (from..to).contains(&at));
+    }
+    Ok(inside && facts.order_type == OrderType::Market && !matches!(venue.as_str(), "CDS" | "BCD"))
+}
+
 // ---------------------------------------------------------------------------
 // Evaluator
 // ---------------------------------------------------------------------------
@@ -992,6 +1022,7 @@ fn evaluate_row(
     row: &'static Rule,
     facts: &OrderFacts,
     context: &Context,
+    on: Date,
 ) -> Result<Option<RuleResult>, OrderError> {
     let hit = |values| Ok(Some(RuleResult::new(row, values)));
     match row.check {
@@ -1068,6 +1099,13 @@ fn evaluate_row(
                 result.level = Level::Warn;
             }
             Ok(Some(result))
+        }
+        Check::AlgoMarketOrder => {
+            if in_auction_window(row, facts, on)? {
+                Ok(None)
+            } else {
+                hit(Vec::new())
+            }
         }
         Check::Note | Check::MarketPriceCap => hit(row.parameter_values()),
         Check::SeparateStopLossTarget => {
@@ -1182,7 +1220,7 @@ pub fn evaluate(facts: &OrderFacts, on: Date) -> Result<Vec<RuleResult>, OrderEr
             // The first matching row of a family decides it, even when it passes.
             settled.push(family);
         }
-        if let Some(result) = evaluate_row(row, facts, &context)? {
+        if let Some(result) = evaluate_row(row, facts, &context, on)? {
             let key = (
                 rank(Level::ALL, result.level),
                 rank(Authority::ALL, row.authority),

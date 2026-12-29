@@ -12,8 +12,8 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::{
-    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
-    VaultAccounts,
+    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, PriceShare,
+    PriceShares, StopReason, VaultAccounts,
 };
 use flinttrade_view::model::Feed as FeedWord;
 use time::{Date, Month, Time};
@@ -27,6 +27,7 @@ use super::source::{
     closed_wait, next_backoff, reopen_at, run,
 };
 use crate::instrument::Instrument;
+use crate::share::Share;
 
 const INDEX: &str = "NSE_INDEX:Nifty 50";
 const FUTURE: &str = "NFO:49229";
@@ -104,7 +105,7 @@ fn a_snapshot_gives_exact_prices_and_previous_closes() {
     assert_eq!(live.index().expect("index").last, d("26010.40"));
     // No price yet for a strike nobody sent, and none for a test stock.
     assert_eq!(live.quote(Instrument::Put { strike: 25_950 }), None);
-    assert_eq!(live.quote(Instrument::Stock { index: 0 }), None);
+    assert_eq!(live.quote(Instrument::test_share(0)), None);
     // At the money on the 50-point grid, from the future.
     assert_eq!(live.atm_strike(), Some(26_100));
     // A snapshot only sets where the volume starts: no candle yet.
@@ -169,7 +170,7 @@ fn an_order_uses_only_a_fresh_streamed_price() {
         Err(PriceRefusal::NoContract)
     );
     assert_eq!(
-        live.order_price(Instrument::Stock { index: 0 }, at(10, 0, 1)),
+        live.order_price(Instrument::test_share(0), at(10, 0, 1)),
         Err(PriceRefusal::NoContract)
     );
     assert_eq!(
@@ -582,6 +583,10 @@ fn backoff_doubles_to_a_minute_and_closed_waits_reach_the_open() {
 struct Calls {
     accounts: usize,
     instruments: usize,
+    /// Each read of shares, by what it asked for.
+    shares: Vec<Vec<String>>,
+    /// How many reads of shares fail before one is answered.
+    shares_fail: usize,
     /// Each stream opened, by its ids.
     opened: Vec<Vec<String>>,
     /// Each stream opened, by its ids and their detail.
@@ -641,6 +646,18 @@ impl EngineSide for FakeEngine {
     fn instruments(&mut self, _: &Account) -> Result<PriceInstruments, EngineFailure> {
         self.calls.lock().expect("calls").instruments += 1;
         Ok(engine_answer())
+    }
+
+    fn shares(&mut self, shares: &[Share]) -> Result<PriceShares, EngineFailure> {
+        let mut calls = self.calls.lock().expect("calls");
+        calls.shares.push(shares.iter().map(Share::key).collect());
+        if calls.shares_fail > 0 {
+            calls.shares_fail -= 1;
+            return Err(EngineFailure::Failed);
+        }
+        Ok(PriceShares {
+            shares: shares.iter().filter_map(listed_share).collect(),
+        })
     }
 
     fn open(
@@ -798,6 +815,109 @@ fn feed(
         streams: streams.into(),
     };
     (calls, engine)
+}
+
+/// The share as the engine names it. DUNE is not listed.
+fn listed_share(share: &Share) -> Option<PriceShare> {
+    let symbol = share.symbol.as_str();
+    (symbol != "DUNE").then(|| PriceShare {
+        exchange: share.exchange.code().to_owned(),
+        symbol: symbol.to_owned(),
+        company: format!("{symbol} Limited"),
+        instrument: format!("{}:{symbol}-ID", share.exchange.code()),
+    })
+}
+
+/// The last book the thread told the desk.
+fn last_book(pilot: &FakePilot) -> &IdBook {
+    pilot
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::Book(book) => Some(book),
+            _ => None,
+        })
+        .expect("a book")
+}
+
+#[test]
+fn shares_are_named_before_the_stream_opens_and_each_is_asked_for_once() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected()]), Ok(vec![connected()])],
+    );
+    let (amber, dune) = (Instrument::test_share(0), Instrument::test_share(3));
+    let more: Shown = [Instrument::Future, amber, dune, Instrument::test_share(4)]
+        .into_iter()
+        .collect();
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(9);
+    pilot.orders.push_front((4, Control::Watch(more)));
+    let first: Shown = [Instrument::Future, amber, dune].into_iter().collect();
+    run(engine, first, &mut pilot);
+    let calls = calls.lock().expect("calls");
+    // DUNE is not listed: it is not asked for again, and has no price.
+    assert_eq!(
+        calls.shares,
+        [vec!["NSE:AMBER", "NSE:DUNE"], vec!["NSE:EGRET"]]
+    );
+    assert_eq!(calls.opened.len(), 2);
+    assert!(calls.opened[0].contains(&"NSE:AMBER-ID".to_owned()));
+    assert!(calls.opened[1].contains(&"NSE:EGRET-ID".to_owned()));
+    let book = last_book(&pilot);
+    assert_eq!(
+        book.company(amber.as_share().expect("share")),
+        Some("AMBER Limited")
+    );
+    assert_eq!(book.id(dune), None);
+    assert_eq!(calls.instruments, 1);
+}
+
+#[test]
+fn shares_the_engine_cannot_name_leave_the_other_prices_running() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected(), priced()]), Ok(vec![connected()])],
+    );
+    calls.lock().expect("calls").shares_fail = 1;
+    let shown: Shown = [Instrument::Future, Instrument::test_share(0)]
+        .into_iter()
+        .collect();
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(70);
+    run(engine, shown, &mut pilot);
+    let calls = calls.lock().expect("calls");
+    assert_eq!(pilot.quotes(), 1);
+    // Asked again a minute later, then the stream opens with the share.
+    assert_eq!(calls.shares.len(), 2);
+    assert_eq!(calls.opened.len(), 2);
+    assert!(!calls.opened[0].contains(&"NSE:AMBER-ID".to_owned()));
+    assert!(calls.opened[1].contains(&"NSE:AMBER-ID".to_owned()));
+    assert!(pilot.ended().is_empty());
+}
+
+#[test]
+fn a_share_keeps_its_price_when_another_is_named() {
+    let mut live = live();
+    let (amber, egret) = (Instrument::test_share(0), Instrument::test_share(4));
+    let mut book = live.book().expect("a book").clone();
+    let named = |instrument: Instrument| PriceShares {
+        shares: vec![listed_share(&instrument.as_share().expect("share")).expect("listed")],
+    };
+    book.take_shares(&named(amber));
+    live.set_book(book.clone());
+    live.apply(
+        &quote("NSE:AMBER-ID", "1240.55", at(10, 0, 0), "1230.00", true),
+        at(10, 0, 0),
+    );
+    book.take_shares(&named(egret));
+    live.set_book(book);
+    let price = live.quote(amber).expect("a price");
+    assert_eq!(price.last_text(), "1,240.55");
+    assert_eq!(price.change_text(), "+10.55");
+    assert_eq!(live.quote(egret), None);
+    // Nothing on the desk can order a share yet.
+    let book = live.book().expect("a book");
+    assert_eq!(book.contract(amber, "NIFTY"), None);
 }
 
 fn watching() -> Shown {
@@ -1137,7 +1257,7 @@ fn showing_other_instruments_opens_the_stream_again_for_them() {
     let stock: Shown = watching()
         .all
         .into_iter()
-        .chain([Instrument::Stock { index: 1 }])
+        .chain([Instrument::test_share(1)])
         .collect();
     let more: Shown = watching()
         .all

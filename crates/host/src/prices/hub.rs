@@ -27,7 +27,6 @@ use flinttrade_core::session::{SpecialSession, builtin_special_sessions};
 use flinttrade_feed::decode::decode_response;
 use flinttrade_feed::market::{Window, window};
 use flinttrade_feed::model::{Detail, FrameKind, InstrumentId, Quote};
-use flinttrade_feed::price::Ticks;
 use flinttrade_feed::subscribe::{Method, Mode, Subscriptions, check_limits, key_for};
 use flinttrade_view::engine::{FeedState, FeedStatus, PriceEvent, StopReason};
 use tokio::sync::mpsc;
@@ -123,7 +122,6 @@ pub struct Hub {
     connector: SharedConnector,
     clock: Arc<dyn Clock>,
     specials: Vec<SpecialSession>,
-    ticks: Ticks,
     config: HubConfig,
     events: mpsc::UnboundedSender<(u64, SourceEvent)>,
     state: Mutex<State>,
@@ -154,7 +152,6 @@ impl Hub {
             connector,
             clock,
             specials: builtin_special_sessions(),
-            ticks: Ticks::nse_fno(),
             config,
             events,
             state: Mutex::new(State::default()),
@@ -407,7 +404,7 @@ impl Hub {
                 }
             }
             SourceEvent::Message(response) => {
-                let Some(frame) = decode_response(&response, &self.ticks) else {
+                let Some(frame) = decode_response(&response) else {
                     return;
                 };
                 let snapshot = frame.kind == FrameKind::Snapshot;

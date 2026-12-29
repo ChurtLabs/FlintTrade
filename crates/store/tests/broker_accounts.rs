@@ -613,3 +613,21 @@ fn the_rust_written_workspace_holds_together() {
     let receipt = sample.accounts().recover().expect("recover");
     assert_eq!(receipt.expect("finished").state, Stage::Committed);
 }
+
+#[test]
+fn a_new_account_whose_first_sign_in_got_no_answer_can_be_added_again() {
+    let sample = enrolled();
+    let account = main_account();
+    let first = request(&sample, Kind::Connect, &account);
+    let id = &first.operation_id;
+    let accounts = sample.accounts();
+    accounts.admit(&first).expect("admit");
+    accounts.start_sign_in(id).expect("start");
+    let receipt = accounts.abandon(id, "outcome_unknown").expect("abandon");
+    assert_eq!(receipt.state, Stage::AuthenticationUnknown);
+    accounts.release_unconfirmed(id).expect("release");
+
+    change(&sample, &request(&sample, Kind::Connect, &account), false);
+    assert!(sample.vault.account(&account).expect("read").is_some());
+    assert_eq!(accounts.sign_in_outcome(&account).expect("read"), None);
+}

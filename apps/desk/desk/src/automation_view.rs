@@ -48,7 +48,7 @@ mod tests {
         let mut scans = ready_made_scans();
         // A scan the core cannot read is never asked about.
         scans[1].rules.clear();
-        let stock = Instrument::Stock { index: 3 };
+        let stock = Instrument::test_share(3);
         let mut asked = Vec::new();
         let alerts = scan_alerts(&scans, |s| {
             asked.push(s.id);

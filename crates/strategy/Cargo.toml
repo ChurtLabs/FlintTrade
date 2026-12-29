@@ -1,0 +1,20 @@
+[package]
+name = "flinttrade-strategy"
+description = "FlintTrade's strategy file, its code view and the runner that turns finished candles into order requests, with no input or output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true
