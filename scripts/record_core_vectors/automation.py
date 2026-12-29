@@ -227,7 +227,7 @@ class _Capture:
     def __init__(self, **_kwargs: Any) -> None:
         pass
 
-    def run(self, trades: list[Any], report_date: str = "") -> Any:
+    def run(self, trades: list[Any], report_date: str = "", account: str = "") -> Any:
         _Capture.trades = trades
         report = MagicMock()
         report.report_date = report_date

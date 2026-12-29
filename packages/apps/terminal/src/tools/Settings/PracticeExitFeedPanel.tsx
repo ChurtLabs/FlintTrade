@@ -1,11 +1,11 @@
 /**
- * PracticeExitFeedPanel — let the server read live prices for Practice exits.
+ * PracticeExitFeedPanel — let the server read live prices for Practice.
  *
- * Without this, a Practice exit fires only on prices that reach the server
- * while FlintTrade is open. Turning the feed on grants the server a bounded,
+ * Without this, a Practice exit or a resting order acts only on prices that
+ * reach the server while FlintTrade is open. Turning the feed on grants the server a bounded,
  * read-only quote allowance on one connected account: it ends by itself, it
  * spends at most the chosen number of reads, and it reads only the
- * instruments an active Practice exit watches, during market hours. It can
+ * instruments an active exit or a resting order needs, during market hours. It can
  * never place a broker order. Turning it on or off needs a fresh sign-in on
  * this computer.
  */
@@ -101,11 +101,11 @@ export function PracticeExitFeedPanel() {
   return (
     <section className="p-4 rounded-lg border border-border-default bg-surface-card space-y-3" aria-labelledby="exit-feed-title">
       <div>
-        <h3 id="exit-feed-title" className="text-sm font-semibold text-text-primary">Server price feed for exits</h3>
+        <h3 id="exit-feed-title" className="text-sm font-semibold text-text-primary">Server price feed for Practice</h3>
         <p className="text-xs text-text-muted">
-          Lets Practice stop losses, targets and trailing stops fire while FlintTrade is closed. The server reads
-          live prices for those positions only, during market hours, from the account you choose. It never places a
-          broker order.
+          Lets Practice limit and stop orders fill, and stop losses, targets and trailing stops fire, while this
+          window is closed. The server reads live prices for those orders and positions only, during market hours,
+          from the account you choose. It never places a broker order.
         </p>
       </div>
 
@@ -122,7 +122,7 @@ export function PracticeExitFeedPanel() {
             {state.policy?.max_reads.toLocaleString("en-IN")} reads used · every {state.policy?.interval_seconds}s
           </p>
           {state.last_error && (
-            <p className="text-xs text-warning">The last price read failed. Exits wait for the next price.</p>
+            <p className="text-xs text-warning">The last price read failed. Orders and exits wait for the next price.</p>
           )}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void turnOff()}>
             {busy ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : null}

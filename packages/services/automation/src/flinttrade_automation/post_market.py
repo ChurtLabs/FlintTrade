@@ -174,13 +174,14 @@ class PostMarketAnalysis:
         trades: list[TradeEntry],
         report_date: str = "",
         include_llm: bool = True,
+        account: str = "",
     ) -> DailyReport:
         """Run complete post-market analysis.
 
         1. Build report from trades
         2. Optionally generate LLM analysis
         3. Store in DuckDB
-        4. Send Telegram summary
+        4. Send Telegram summary, opened with ``account`` when it is given
         """
         report = build_report(trades, report_date)
 
@@ -195,6 +196,8 @@ class PostMarketAnalysis:
         # Send Telegram
         if self._telegram and report.total_trades > 0:
             msg = format_report_telegram(report)
+            if account:
+                msg = f"{account} account\n{msg}"
             try:
                 if hasattr(self._telegram, "send_message"):
                     self._telegram.send_message(msg)

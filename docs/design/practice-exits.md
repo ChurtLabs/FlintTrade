@@ -36,7 +36,8 @@ Every live price that reaches the book runs the check for exits on that
 instrument:
 
 1. `process_tick` from tick capture (when it runs).
-2. `POST /v1/sandbox/exits/marks` from the open terminal. It reads the same
+2. `POST /v1/sandbox/exits/marks` from the open terminal, on every screen. It
+   also fills resting orders while their market is open. It reads the same
    tick atoms the Order Pad fills at, never the book's own mark.
 3. The server price feed (below) when the operator has granted one.
 
@@ -58,7 +59,8 @@ protection-grant pattern:
   selector, an end time (at most 24 hours), a read budget (at most 100,000)
   and an interval (1 to 60 seconds). Stored durably in
   `workspace/practice/exit_feed.sqlite` with a revision.
-- A worker reads the quote of each instrument an active exit watches, during
+- A worker reads the quote of each instrument an active exit or a resting
+  Practice order watches, during
   market hours only. Each read rechecks the grant and runtime, spends one read,
   binds an exact read port, is audited as `PRACTICE_EXIT_QUOTE`, checks the
   session and credential versions, and revokes the port.
@@ -86,10 +88,11 @@ row reads `Exits SL 95.00 · Trail 2.00 (stop now 99.00)` or
 `Exits None on this position` with **Edit** / **Set exits**, opening the same
 dialog.
 
-**Settings → Practice.** A **Server price feed for exits** card. Off: account,
+**Settings → Practice.** A **Server price feed for Practice** card. Off: account,
 For (hours), Every (seconds), Most reads, **Turn on**. On:
 `On until 15:30 · 12 of 20,000 reads used · every 5s` and **Turn off**. A failed
-last read says `The last price read failed. Exits wait for the next price.`
+last read says
+`The last price read failed. Orders and exits wait for the next price.`
 
 **Notification.** When an exit fires: title `Practice exit filled`, body
 `Practice · INFY closed on its trailing stop.`
