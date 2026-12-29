@@ -55,17 +55,25 @@ thread_local! {
     static MOST_LOTS: Cell<u32> = const { Cell::new(START_LOTS) };
 }
 
+/// What a lots box is held to when the user switched the limit off. The
+/// engine still refuses more than the exchange's freeze.
+pub const NO_LIMIT_LOTS: u32 = 10_000;
+
 /// The most lots one order of the user's may carry: FlintTrade's one size
-/// limit, as the engine last said it.
+/// limit, as the engine last said it, or [`NO_LIMIT_LOTS`].
 #[must_use]
 pub fn max_lots() -> u32 {
     MOST_LOTS.get()
 }
 
-/// Takes the engine's limit, or [`START_LOTS`] when it is not known. The
+/// Takes the engine's limit, 0 for none, or [`START_LOTS`] when it is not known. The
 /// engine checks every order against its own whatever is set here.
 pub fn set_max_lots(most: Option<u32>) {
-    MOST_LOTS.set(most.unwrap_or(START_LOTS).max(MIN_LOTS));
+    MOST_LOTS.set(match most {
+        None => START_LOTS,
+        Some(0) => NO_LIMIT_LOTS,
+        Some(most) => most,
+    });
 }
 
 /// Lots held to [`MIN_LOTS`]..=[`max_lots`].
@@ -797,6 +805,8 @@ mod tests {
         assert_eq!((clamp_lots(12), read_lots("8")), (9, Some(8)));
         set_max_lots(Some(2));
         assert_eq!((clamp_lots(5), read_lots("3")), (2, Some(2)));
+        set_max_lots(Some(0));
+        assert_eq!(clamp_lots(500), 500, "switched off");
         set_max_lots(None);
         assert_eq!(clamp_lots(12), START_LOTS);
     }

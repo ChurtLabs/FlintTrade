@@ -710,12 +710,12 @@ Merged and running, observe-only:
   `GET /api/v1/safety/shadow`.
 
 The desk's own `order_gate` sends Practice orders only, of at most the user's
-lots limit (5 unless changed).
+lots limit (5 unless changed or switched off).
 
 The Rust order routes (`FLINTTRADE_RUST_ORDER_ROUTES`, off by default) differ
 from the rules above in how they size an order. An F&O order that adds risk is
-at most 5 lots from the user and 1 lot from AI, and never above the exchange's
-freeze quantity. The lot and the freeze come from the broker's contract file
+at most 5 lots from the user, unless they change that or switch it off, and 1
+lot from AI, and never above the exchange's freeze quantity. The lot and the freeze come from the broker's contract file
 for the day, not from the request, and an entry whose lot is not in it is
 refused. MCX, NCDEX and NCO orders are refused at every broker until the unit
 each one counts in is proven.
@@ -736,16 +736,31 @@ values below.
 
 | Limit | Starts at | May be |
 |---|---|---|
-| Lots per order | 5 | 1 to 500, and never above the exchange's freeze |
-| Lots per AI order | 1 | 1 to 500, never more than the user's |
-| Daily loss that pauses entries | 3% of the day's opening money | 0.1% to 50% |
-| Daily loss that closes everything | 5% of it, or ₹50,000 if that is lower | 0.1% to 50%, and ₹100 or more |
-| Open positions | 10 | 1 to 100 |
-| Margin in use, with the order's own | 60% | 1% to 100% |
+| Lots per order | 5 | 0 (off) to 500, and never above the exchange's freeze |
+| Lots per AI order | 1 | 1 to 500, never more than the user's while theirs is on |
+| Daily loss that pauses entries | 3% of the day's opening money | 0 (off) to 50% |
+| Daily loss that closes everything | 5% of it, or ₹50,000 if that is lower | 0 to 50%, and ₹0 or more; both 0 is off |
+| Open positions | 10 | 0 (off) to 100 |
+| Margin in use, with the order's own | 60% | 0 (off) to 100% |
 | Wait between entries in one contract | 60 seconds | 0 (off) to 3,600 |
 | Entries in one contract a day | 10 | 0 (off) to 1,000 |
 | Losses in a row that pause entries | 3 | 0 (off) to 100 |
-| How long that pause lasts | 300 seconds | 0 to 86,400 |
+| How long that pause lasts | 300 seconds | 0 (off) to 86,400 |
+| Price past the market, on the side that fills badly | 5%, or ₹2 if that is more | 0 to 100%, and ₹0 to ₹1,00,000; both 0 is off |
+
+These are FlintTrade's own limits, so the user may switch any of them off for
+their own orders. What the exchange, SEBI or the broker sets is not here and no
+setting changes it: the freeze, lots and ticks, the price range, market hours,
+the F&O ban, intraday lists, margin the broker asks for, and the order rate.
+
+AI, and anything that trades with an API key, is never without a limit. A limit
+the user switches off holds AI at its starting value, AI's price guard is never
+wider than the starting one, and its share orders stay at most 50,000 shares.
+A day's loss that reaches AI's steps before the user's own stops only AI, and
+closes nothing. Switching a loss step off also lifts what it stopped that day
+for the user's own orders, and switched on again it starts afresh; AI stays
+stopped until the next day. A changed step that stays on holds until the next
+day. A close already under way is finished.
 
 A day's loss is measured on the money the day began with. A pause leaves
 resting orders in place. At the second step Practice cancels every resting

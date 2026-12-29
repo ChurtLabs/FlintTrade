@@ -2770,12 +2770,10 @@ pub struct LossDay {
     /// The day's P&L.
     #[serde(with = "flinttrade_core::journal::money::wire")]
     pub pnl: Decimal,
-    /// The loss at which new entries stop.
-    #[serde(with = "flinttrade_core::journal::money::wire")]
-    pub pauses_at_loss: Decimal,
-    /// The loss at which everything is closed.
-    #[serde(with = "flinttrade_core::journal::money::wire")]
-    pub closes_at_loss: Decimal,
+    /// The loss at which new entries stop; `None` when that step is off.
+    pub pauses_at_loss: Option<LimitValue>,
+    /// The loss at which everything is closed; `None` when that step is off.
+    pub closes_at_loss: Option<LimitValue>,
     /// Whether new entries are stopped today.
     pub paused: bool,
     /// Whether everything was closed today.

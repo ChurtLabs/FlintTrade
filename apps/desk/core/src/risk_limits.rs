@@ -11,7 +11,7 @@ use std::str::FromStr as _;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::safety::limits::FIELDS;
-use flinttrade_view::engine::{LimitRange, LossDay, OrderLimitsPage};
+use flinttrade_view::engine::{LimitRange, LimitValue, LossDay, OrderLimitsPage};
 use flinttrade_view::{en_in, words::settings as w};
 
 /// The most lots one order of the user's may have.
@@ -116,7 +116,9 @@ fn range_words(name: &str, range: &LimitRange) -> String {
         }
     };
     let words = w::limit_range(&amount(range.least), &amount(range.most));
-    if range.least.is_zero() {
+    if name.starts_with("loss_close_") || name.starts_with("price_guard_") {
+        format!("{words}. {}", w::BOTH_ZERO_IS_OFF)
+    } else if range.least.is_zero() {
         format!("{words}. {}", w::ZERO_IS_OFF)
     } else {
         words
@@ -129,9 +131,13 @@ pub fn day_rows(day: &LossDay) -> [(&'static str, String); 4] {
     [
         (w::DAY_OPENING, en_in::rupees(day.opening, 2)),
         (w::DAY_PNL, en_in::signed(day.pnl, 2)),
-        (w::DAY_PAUSES_AT, en_in::rupees(day.pauses_at_loss, 2)),
-        (w::DAY_CLOSES_AT, en_in::rupees(day.closes_at_loss, 2)),
+        (w::DAY_PAUSES_AT, step_words(day.pauses_at_loss)),
+        (w::DAY_CLOSES_AT, step_words(day.closes_at_loss)),
     ]
+}
+
+fn step_words(at: Option<LimitValue>) -> String {
+    at.map_or_else(|| w::LIMIT_OFF.to_owned(), |at| en_in::rupees(at.0, 2))
 }
 
 /// What the day's loss has stopped, in words, if anything.
@@ -150,7 +156,6 @@ pub const fn day_words(day: &LossDay) -> Option<&'static str> {
 mod tests {
     use super::*;
     use flinttrade_core::safety::limits::OrderLimits;
-    use flinttrade_view::engine::LimitValue;
 
     fn page() -> OrderLimitsPage {
         let limits = OrderLimits::START
@@ -180,8 +185,8 @@ mod tests {
             practice_day: LossDay {
                 opening: rupees(1_000_000),
                 pnl: rupees(-120),
-                pauses_at_loss: rupees(30_000),
-                closes_at_loss: rupees(50_000),
+                pauses_at_loss: Some(LimitValue(rupees(30_000))),
+                closes_at_loss: Some(LimitValue(rupees(50_000))),
                 paused: false,
                 closed: false,
             },
@@ -194,11 +199,19 @@ mod tests {
         assert_eq!(boxes.len(), FIELDS.len());
         let of = |name: &str| boxes.iter().find(|b| b.name == name).expect("a box");
         assert_eq!(of(LOTS).value, "5");
-        assert_eq!(of(LOTS).range, "From 1 to 500");
-        assert_eq!(of("loss_pause_pct").range, "From 0.1% to 50%");
+        assert_eq!(of(LOTS).range, "From 0 to 500. 0 turns it off.");
+        assert_eq!(of("ai_lots_per_order").range, "From 1 to 500");
+        assert_eq!(
+            of("losses_pause_seconds").range,
+            "From 0 seconds to 86,400 seconds. 0 turns it off."
+        );
+        assert_eq!(
+            of("loss_pause_pct").range,
+            "From 0% to 50%. 0 turns it off."
+        );
         assert_eq!(
             of("loss_close_rupees").range,
-            "From ₹100 to ₹1,00,00,00,000"
+            "From ₹0 to ₹1,00,00,00,000. It is off when both the percent and the rupees are 0."
         );
         assert_eq!(
             of("entry_wait_seconds").range,
@@ -225,7 +238,7 @@ mod tests {
     #[test]
     fn a_limit_that_cannot_be_sent_holds_the_whole_change() {
         let page = page();
-        for text in ["", "abc", "0", "501", "2.5"] {
+        for text in ["", "abc", "-1", "501", "2.5"] {
             let mut form = Form::default();
             form.set(LOTS, text);
             form.set("open_positions", "8");
@@ -245,6 +258,12 @@ mod tests {
         let mut day = page().practice_day;
         assert_eq!(day_words(&day), None);
         assert_eq!(day_rows(&day)[1], (w::DAY_PNL, "-120.00".to_owned()));
+        assert_eq!(
+            day_rows(&day)[2],
+            (w::DAY_PAUSES_AT, "₹30,000.00".to_owned())
+        );
+        day.pauses_at_loss = None;
+        assert_eq!(day_rows(&day)[2], (w::DAY_PAUSES_AT, "Off".to_owned()));
         day.paused = true;
         assert_eq!(day_words(&day), Some(w::DAY_PAUSED));
         day.closed = true;

@@ -659,6 +659,7 @@ fn overtrading_keeps_one_guard_per_account_selector() {
         &account.inputs(),
         &mut guards,
         "upstox:A1",
+        flinttrade_core::orders::lots::Trader::Ai,
     )
     .unwrap();
     assert!(first.passed());
@@ -670,6 +671,7 @@ fn overtrading_keeps_one_guard_per_account_selector() {
         &account.inputs(),
         &mut guards,
         "upstox:A1",
+        flinttrade_core::orders::lots::Trader::Ai,
     )
     .unwrap();
     assert_eq!(
@@ -684,6 +686,7 @@ fn overtrading_keeps_one_guard_per_account_selector() {
         &account.inputs(),
         &mut guards,
         "upstox:A2",
+        flinttrade_core::orders::lots::Trader::Ai,
     )
     .unwrap();
     assert!(other.passed());
@@ -705,6 +708,7 @@ fn overtrading_keeps_one_guard_per_account_selector() {
             &account.inputs(),
             &mut guards,
             selector,
+            flinttrade_core::orders::lots::Trader::Ai,
         )
         .unwrap();
         assert_eq!(

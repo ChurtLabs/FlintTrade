@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product};
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::{
     EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, PracticeBook,
@@ -501,6 +502,7 @@ impl PracticeDesk {
         exit: bool,
         admitted: bool,
         unit_margin: Option<Decimal>,
+        trader: Trader,
         market: &dyn Market,
         feed: &dyn TickFeed,
         now: IstDateTime,
@@ -519,6 +521,7 @@ impl PracticeDesk {
             exit_only: order.exit_only,
             fill_price: None,
             unit_margin,
+            trader,
         };
         if order.order_type == OrderType::Market {
             if parse_option_symbol(&order.symbol).is_some()

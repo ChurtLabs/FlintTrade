@@ -31,6 +31,10 @@ pub struct SafetyConfig {
     /// L4: the hard stop in rupees, when it is reached before the percentage.
     /// Not a stored field here: [`super::limits::OrderLimits`] sets it.
     pub pnl_kill_rupees: Option<Decimal>,
+    /// L1: how far past the reference a price may be in rupees, when that is
+    /// wider than [`Self::price_deviation_pct`]. Not a stored field here
+    /// either.
+    pub price_guard_inr: Decimal,
     /// L1: whether market hours are checked.
     pub check_market_hours: bool,
 }
@@ -47,6 +51,7 @@ impl Default for SafetyConfig {
             pnl_pause_pct: daily::DEFAULT_PAUSE_PCT,
             pnl_kill_pct: daily::DEFAULT_KILL_PCT,
             pnl_kill_rupees: None,
+            price_guard_inr: order::PRICE_GUARD_FLOOR_INR,
             check_market_hours: true,
         }
     }
@@ -229,6 +234,7 @@ impl SafetyConfig {
             pnl_pause_pct,
             pnl_kill_pct,
             pnl_kill_rupees: None,
+            price_guard_inr: order::PRICE_GUARD_FLOOR_INR,
             check_market_hours,
         })
     }
@@ -268,6 +274,7 @@ impl SafetyConfig {
         order::Limits {
             price_deviation_pct: self.price_deviation_pct,
             price_guard: order::PriceGuard::BadSide,
+            price_guard_inr: self.price_guard_inr,
             qty_limits: self.qty_limits.clone(),
             check_market_hours: self.check_market_hours,
         }

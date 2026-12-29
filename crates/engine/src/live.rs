@@ -499,7 +499,7 @@ fn needs_lot(order: &OrderBody) -> bool {
         || parse_contract(SymbolStyle::Canonical, &order.symbol).is_some()
 }
 
-/// The most shares one order may carry, as L1 holds a Live one.
+/// The most shares one order of AI's may carry, as L1 holds a Live one.
 const SHARES_PER_ORDER: u64 = 50_000;
 
 /// What [`quantity_refusal`] checks an order's quantity against.
@@ -527,7 +527,8 @@ pub struct Sizing {
 /// intraday, HTTP 400 `intraday_blocked`; then a derivative whose lot is not known, then over
 /// the freeze's cap, then not a lot multiple, then no known freeze on a
 /// segment that has one, each HTTP 400 `quantity_admission`; then
-/// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`. Nothing is
+/// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`, unless the
+/// user switched theirs off. Nothing is
 /// split here.
 ///
 /// `exit` says whether the order is proven only to reduce an open position.
@@ -616,14 +617,22 @@ pub fn quantity_refusal(
     if let Some(message) = message {
         return Some(refuse(&message));
     }
-    if !needs_lot(order) && sizing.adds && quantity > SHARES_PER_ORDER && !exit() {
+    if !needs_lot(order)
+        && sizing.adds
+        && sizing.trader == Trader::Ai
+        && quantity > SHARES_PER_ORDER
+        && !exit()
+    {
         return Some(refuse(&format!(
             "Max {} per order for {}. Place smaller orders.",
             words::indian_quantity(SHARES_PER_ORDER),
             label()
         )));
     }
-    let most = u64::from(sizing.limits.of(sizing.trader));
+    let most = match sizing.limits.of(sizing.trader) {
+        0 => return None,
+        most => u64::from(most),
+    };
     let cap = most.saturating_mul(lot?);
     if !sizing.adds || quantity <= cap || exit() {
         return None;
@@ -846,7 +855,7 @@ pub fn safety_refusal(
     config: &SafetyConfig,
     kill: &KillSwitch,
     guards: &mut OvertradingGuards,
-    selector: &str,
+    (selector, trader): (&str, Trader),
     order: &OrderBody,
     inputs: &LiveInputs,
     day: &(StoredState, Option<Latch>),
@@ -886,10 +895,16 @@ pub fn safety_refusal(
         },
     };
     let answer = match check {
-        Check::Entry => {
-            safety::check_account_entry(config, kill, &fields, &check_inputs, guards, selector)
-                .map(|entry| (entry.layers, entry.overtrading))
-        }
+        Check::Entry => safety::check_account_entry(
+            config,
+            kill,
+            &fields,
+            &check_inputs,
+            guards,
+            selector,
+            trader,
+        )
+        .map(|entry| (entry.layers, entry.overtrading)),
         Check::Layers => {
             safety::check_order(config, kill, &fields, &check_inputs).map(|layers| (layers, None))
         }

@@ -119,6 +119,7 @@ use time::{Date, Time};
 pub use config::{ConfigError, SafetyConfig};
 
 use crate::ist::IstDateTime;
+use crate::orders::lots::Trader;
 use crate::session::{Calendar, Reason};
 
 /// One of the five layers.
@@ -723,8 +724,9 @@ pub fn check_entry(
 
 /// [`check_entry`] on the account's own guard: the guard for `selector`
 /// (`adapter:account`) out of `guards`, one per account as the engine keeps
-/// them. A selector that is not one canonical account has no guard, and an
-/// entry that reaches the guard is refused with
+/// them, held to the rules that apply to `trader`. A selector that is not one
+/// canonical account has no guard, and an entry that reaches the guard is
+/// refused with
 /// [`OvertradingRefusal::Unavailable`](overtrading::OvertradingRefusal::Unavailable).
 ///
 /// # Errors
@@ -737,11 +739,14 @@ pub fn check_account_entry(
     inputs: &OrderCheckInputs<'_>,
     guards: &mut overtrading::OvertradingGuards,
     selector: &str,
+    trader: Trader,
 ) -> Result<EntryCheck, CheckError> {
     let layers = check_order(config, kill_switch, order, inputs)?;
     let overtrading =
         if layers.passed() && !position::is_strict_reduction(Some(order), inputs.positions) {
-            guards.admit(selector, order.symbol, inputs.market.at).err()
+            guards
+                .admit(selector, trader, order.symbol, inputs.market.at)
+                .err()
         } else {
             None
         };

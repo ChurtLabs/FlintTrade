@@ -80,6 +80,8 @@ pub struct Limits {
     pub price_deviation_pct: f64,
     /// Which side of the reference the guard refuses.
     pub price_guard: PriceGuard,
+    /// How far past it a price may be in rupees whatever the percentage.
+    pub price_guard_inr: Decimal,
     /// Single-order quantity limits by exchange code. An empty map means the
     /// engine's defaults, as in the Python.
     pub qty_limits: BTreeMap<String, i64>,
@@ -92,6 +94,7 @@ impl Default for Limits {
         Self {
             price_deviation_pct: DEFAULT_PRICE_DEVIATION_PCT,
             price_guard: PriceGuard::BadSide,
+            price_guard_inr: PRICE_GUARD_FLOOR_INR,
             qty_limits: super::default_qty_limits(),
             check_market_hours: true,
         }
@@ -204,13 +207,17 @@ fn quantity_refusal(
 
 /// Whether the guard on the bad side lets `price` through. A percentage no
 /// decimal holds is compared as the band compares it, without the floor.
-fn within_bad_side(side: Side, limit_pct: f64, price: Decimal, reference: Decimal) -> bool {
+fn within_bad_side(
+    side: Side,
+    (limit_pct, floor): (f64, Decimal),
+    price: Decimal,
+    reference: Decimal,
+) -> bool {
     let past = match side {
         Side::Buy => price - reference,
         Side::Sell => reference - price,
     };
-    past <= PRICE_GUARD_FLOOR_INR
-        || ratio::compare_pct(past, reference, limit_pct) != Some(Ordering::Greater)
+    past <= floor || ratio::compare_pct(past, reference, limit_pct) != Some(Ordering::Greater)
 }
 
 /// The price an order's limit is guarded from, and the side it may not pass;
@@ -247,7 +254,7 @@ fn guarded_from(
 }
 
 fn price_band(
-    limit_pct: f64,
+    (limit_pct, floor): (f64, Decimal),
     price: &str,
     ltp: Decimal,
     side: Option<Side>,
@@ -260,7 +267,7 @@ fn price_band(
     let Some(price) = ratio::decimal_of(price) else {
         return Ok(Some(Refusal::PriceUnbounded { ltp, limit_pct }));
     };
-    if side.is_some_and(|side| within_bad_side(side, limit_pct, price, ltp)) {
+    if side.is_some_and(|side| within_bad_side(side, (limit_pct, floor), price, ltp)) {
         return Ok(None);
     }
     let distance = (price - ltp).abs();
@@ -343,7 +350,12 @@ pub fn check(
     if matches!(order.price_type, "LIMIT" | "SL")
         && let Some((reference, side)) =
             guarded_from(order, ltp, limits.price_guard, market.risk_increasing)
-        && let Some(refusal) = price_band(limits.price_deviation_pct, order.price, reference, side)?
+        && let Some(refusal) = price_band(
+            (limits.price_deviation_pct, limits.price_guard_inr),
+            order.price,
+            reference,
+            side,
+        )?
     {
         return fail(refusal);
     }

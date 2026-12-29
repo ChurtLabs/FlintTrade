@@ -17,6 +17,7 @@ use crate::codes::{OrderType, Product, Side};
 use crate::ist::IstDateTime;
 use crate::orders::charges::estimate_practice_fill;
 use crate::orders::expiry::contract_expiry_date;
+use crate::orders::lots::Trader;
 use crate::orders::rules::{
     OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, rules_broker,
 };
@@ -58,6 +59,8 @@ pub struct PlaceRequest {
     /// first or a future ([`PracticeBook::margin_units`]). Without it no
     /// short opens, and a future bought blocks the policy's margin.
     pub unit_margin: Option<Decimal>,
+    /// Who the order comes from, for the overtrading guard.
+    pub trader: Trader,
 }
 
 impl PlaceRequest {
@@ -78,6 +81,7 @@ impl PlaceRequest {
             exit_only: false,
             fill_price: None,
             unit_margin: None,
+            trader: Trader::User,
         }
     }
 }
@@ -452,7 +456,7 @@ impl PracticeBook {
 
     /// The Practice route's overtrading check, after the decision model and
     /// before the book: a new entry is checked and counted on the book's own
-    /// guard at `now` ([`OvertradingGuard::admit`](crate::safety::overtrading::OvertradingGuard::admit));
+    /// guard at `now` ([`OvertradingGuard::admit_from`](crate::safety::overtrading::OvertradingGuard::admit_from));
     /// an exit ([`Self::is_exit`]) is never checked or counted.
     ///
     /// # Errors
@@ -466,7 +470,8 @@ impl PracticeBook {
         if self.is_exit(request) {
             return Ok(());
         }
-        self.overtrading.admit(&clean(&request.symbol), now)
+        self.overtrading
+            .admit_from(request.trader, &clean(&request.symbol), now)
     }
 
     /// What a limit order placed now fills at when `ltp`, the live price, has

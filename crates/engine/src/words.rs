@@ -114,7 +114,7 @@ pub fn safety_words(refusal: &SafetyRefusal) -> String {
         }
         SafetyRefusal::PriceOutsideBand { ltp, .. } | SafetyRefusal::PriceUnbounded { ltp, .. } => {
             format!(
-                "The price is too far past the last price of {}, so it could fill badly.",
+                "The price is too far past the last price of {}, so it could fill badly. Check it, or change the limit in Settings.",
                 money(*ltp)
             )
         }
