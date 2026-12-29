@@ -99,6 +99,11 @@ opt-level = 3
 [profile.dev.package.digest]
 opt-level = 3
 
+# The rounds are generic code, so they are compiled in the crate that asks for
+# them and not in the crates above.
+[profile.dev.package.flinttrade-store]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
