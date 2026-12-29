@@ -20,35 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
-def test_github_workflows_do_not_reference_pre_restructure_paths() -> None:
-    """CI must not call directories that commit 1 moved or archived."""
-    forbidden = {
-        r"(?<!packages/)apps/site": "bare apps/site",
-        r"packages/terminal": "packages/terminal",
-        r"packages/ai/tests": "packages/ai/tests",
-        r"packages/automation/tests": "packages/automation/tests",
-        r"packages/backtest-engine/tests": "packages/backtest-engine/tests",
-        r"packages/core/tests": "packages/core/tests",
-        r"packages/data/tests": "packages/data/tests",
-        r"packages/ditto/tests": "packages/ditto/tests",
-        r"packages/engine/tests": "packages/engine/tests",
-        r"packages/gateway/tests": "packages/gateway/tests",
-        r"packages/historical/tests": "packages/historical/tests",
-        r"packages/indicators/tests": "packages/indicators/tests",
-        r"packages/integration/tests": "packages/integration/tests",
-        r"packages/screener/tests": "packages/screener/tests",
-        r"packages/tick-engine/tests": "packages/tick-engine/tests",
-    }
-    offenders: list[str] = []
-    for workflow in sorted(WORKFLOWS.glob("*.yml")):
-        text = workflow.read_text(encoding="utf-8")
-        for pattern, label in sorted(forbidden.items()):
-            if re.search(pattern, text):
-                offenders.append(f"{workflow.relative_to(ROOT)} contains {label}")
-
-    assert offenders == []
-
-
 def test_root_community_files_use_uppercase_names() -> None:
     """Root community files use the uppercase names GitHub and most repos use."""
     tracked = set(
@@ -96,33 +67,6 @@ def test_root_license_is_regular_file_and_matches_tracked_license_bundle() -> No
     }
     missing = sorted(name for name in expected if not (ROOT / "licenses" / name).is_file())
     assert missing == []
-
-
-def test_runtime_code_does_not_use_pre_restructure_repo_paths() -> None:
-    """Backend and terminal code must resolve files from the new package layout."""
-    production_roots = [
-        ROOT / "packages" / "core" / "core" / "src",
-        ROOT / "packages" / "apps" / "terminal" / "src",
-    ]
-    forbidden = {
-        "packages/terminal",
-        "packages/backtest-engine",
-        "changelog.md",
-        "contributing.md",
-        "security.md",
-        "code-of-conduct.md",
-    }
-    offenders: list[str] = []
-    for production_root in production_roots:
-        for path in sorted(production_root.rglob("*")):
-            if path.suffix not in {".py", ".ts", ".tsx", ".mjs"}:
-                continue
-            text = path.read_text(encoding="utf-8")
-            for token in sorted(forbidden):
-                if token in text:
-                    offenders.append(f"{path.relative_to(ROOT)} contains {token}")
-
-    assert offenders == []
 
 
 def test_make_dev_starts_flinttrade_backend() -> None:

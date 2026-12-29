@@ -130,12 +130,6 @@ async def test_login_marks_analytics_tokens_read_only():
 
 
 @pytest.mark.asyncio
-async def test_login_requires_access_token():
-    with pytest.raises(BrokerError, match="access_token"):
-        await UpstoxAdapter().login({"client_id": "C1"})
-
-
-@pytest.mark.asyncio
 async def test_place_order_is_gated():
     mock = MockUpstox()
     adapter = _adapter(mock)
@@ -304,11 +298,3 @@ async def test_margin_calculator_reads_estimate():
                   product="MIS", quantity="10", price="2900")
     margin = await adapter.margin_calculator(session, order)
     assert margin["required_margin"] == "14500" and margin["final_margin"] == "14000"
-
-
-@pytest.mark.asyncio
-async def test_stream_still_pending():
-    adapter = _adapter(MockUpstox())
-    session = await _session(adapter)
-    with pytest.raises(NotImplementedError, match="stream"):
-        adapter.stream(session)

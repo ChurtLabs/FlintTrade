@@ -543,7 +543,10 @@ def test_copied_execution_book_after_restart_cannot_transfer_grant(protection_de
     assert grant(desk).status_code == 201
     desk.run.adapter.close()
     _wait_for(lambda: desk.run.cleanup_complete)
-    desk.sandbox._conn.execute("PRAGMA wal_checkpoint(FULL)")
+    # The engine's other threads use this connection under its lock; a checkpoint
+    # beside an unfinished read fails with "database table is locked".
+    with desk.sandbox._lock:
+        desk.sandbox._conn.execute("PRAGMA wal_checkpoint(FULL)")
     target = tmp_path / "substituted.sqlite"
     shutil.copyfile(desk.sandbox._db_path, target)
     replacement = SandboxEngine(str(target), strict_existing=True)

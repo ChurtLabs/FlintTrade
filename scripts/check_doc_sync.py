@@ -31,7 +31,6 @@ REQUIRED_BY_COMMIT: dict[str, set[str]] = {
         "scripts/rehearse-baseline-rollback.py",
         "scripts/verify-visual-regression-capture.py",
         "flinttrade-design/baselines/visual-regression-policy.md",
-        "tests/test_baseline_artifacts.py",
     },
     "1": {
         ".github/workflows/site.yml",

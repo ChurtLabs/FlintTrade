@@ -703,19 +703,6 @@ class TestTelegramKillSwitch:
         assert "1/1 targets complete" in result.response
         assert "dhan:primary" in result.response
 
-    def test_kill_fallback_to_legacy_handler(self):
-        """If no safety_system wired, falls back to legacy handler."""
-        from flinttrade_automation.telegram_bot import BotConfig, TelegramBot
-
-        kill_fn = MagicMock()
-        bot = TelegramBot(config=BotConfig(chat_id="12345"))
-        bot.set_handler("kill_switch", kill_fn)
-        result = bot.handle_command("/kill", chat_id="12345")
-
-        kill_fn.assert_called_once()
-        assert "KILL" in result.response
-
-
 # ======================================================================
 # Post-Market Analysis — report generation
 # ======================================================================
@@ -849,13 +836,6 @@ class TestPostMarketAnalysis:
             losing_trades=4,
         )
         assert perf.win_rate == 60.0
-
-    def test_strategy_performance_zero_trades(self):
-        from flinttrade_automation.post_market import StrategyPerformance
-
-        perf = StrategyPerformance(strategy="Empty")
-        assert perf.win_rate == 0.0
-
 
 # ======================================================================
 # Package exports

@@ -1,24 +1,15 @@
 name: Desk
-# The native desk (apps/desk), Demo only so far. Pull requests and main pushes
-# that touch it, or the crates it shares with the rest of FlintTrade (core,
+# The native desk (apps/desk), Demo only so far. Pull requests, merge queue
+# groups (both through test.yml) and main pushes that touch it, or the crates it shares with the rest of FlintTrade (core,
 # view, feed for the live prices' model and candles, and store with
-# automation for the notice history), get a Linux
+# automation for the notice history, studio and models), get a Linux
 # build, its tests, a supply-chain check of its separate lock and a short
 # start-up run on software rendering. A manual run also builds the desk and
 # runs its tests on macOS and Windows.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, ready_for_review, reopened]
-    paths:
-      - apps/desk/**
-      - crates/core/**
-      - crates/view/**
-      - crates/feed/**
-      - crates/store/**
-      - crates/automation/**
-      - deny.toml
-      - .github/workflows/desk.yml
+  # Test calls this for pull requests and merge queue groups, so a failing desk
+  # blocks a merge (its rust-ticks-tests job).
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -28,6 +19,8 @@ on:
       - crates/feed/**
       - crates/store/**
       - crates/automation/**
+      - crates/studio/**
+      - crates/models/**
       - deny.toml
       - .github/workflows/desk.yml
   workflow_dispatch:
@@ -66,6 +59,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desk
+          # Nothing can read what a merge queue run saves.
+          save-if: ${{ github.event_name != 'merge_group' }}
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-deny@0.22.3
@@ -77,9 +72,13 @@ jobs:
         run: cargo test --locked
       - name: cargo-deny on the desk's lock
         run: cargo deny --locked check
+      # A merge queue group skips the release build: its pull request has already
+      # made one, and the push to main makes another.
       - name: Release build
+        if: github.event_name != 'merge_group'
         run: cargo build --release --locked
       - name: Start-up run on software rendering
+        if: github.event_name != 'merge_group'
         # A CI runner has no GPU, so the frame numbers only catch large
         # regressions. The run proves the window opens and closes cleanly.
         run: |
@@ -102,7 +101,8 @@ jobs:
             cat "$RUNNER_TEMP/bench-nsh.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: github.event_name != 'merge_group'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flinttrade-desk-linux-x64
           path: apps/desk/target/release/flinttrade-desk
@@ -113,7 +113,8 @@ jobs:
     # (tests/test_workflow_policy.py), and only a debug build and the tests.
     # Linux above does the lints, the supply-chain check, the release build
     # and the start-up run.
-    if: github.event_name == 'workflow_dispatch'
+    # Test also calls this workflow, so its own manual runs do not count.
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Desk'
     strategy:
       fail-fast: false
       matrix:

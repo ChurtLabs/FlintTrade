@@ -13,6 +13,7 @@ trigger-level reachability.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.check_changes import PYTHON_SHARDS, ci_plan, classify_paths
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _WORKFLOW_PATH = _REPO_ROOT / ".github" / "workflows" / "test.yml"
@@ -111,9 +113,9 @@ def test_classifier_outputs_reach_each_required_surface():
     assert "scripts/check_changes.py" in script
     assert "--full --github-output" in script
     for name, surface in {
-        "node-core-tests": "terminal", "node-widget-tests-1": "terminal",
-        "node-widget-tests-2a": "terminal", "node-widget-tests-2b": "terminal",
-        "node-widget-tests-3": "terminal", "rust-ticks-tests": "rust", "rust-workspace": "rust",
+        "node-core-tests": "terminal", "node-widget-tests-1": "widgets",
+        "node-widget-tests-2a": "widgets", "node-widget-tests-2b": "widgets",
+        "node-widget-tests-3": "widgets", "rust-workspace": "rust", "desk": "desk",
         "electron-desktop-suite": "desktop",
     }.items():
         assert jobs[name]["needs"] == "changed-surfaces"
@@ -140,23 +142,28 @@ def test_browser_journeys_run_inside_a_terminal_lane():
         assert required in runs
 
 
-def _python_lanes(jobs: dict) -> dict[str, dict]:
-    return {"python-tests": jobs["python-tests"], "python-shards": jobs["python-shards"]}
-
-
-def test_python_lanes_classify_without_waiting_on_another_job():
+def test_required_python_context_classifies_without_waiting_on_another_job():
     jobs = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
-    classifier_script = _classify_script(jobs["changed-surfaces"])
-    for name, job in _python_lanes(jobs).items():
-        assert "needs" not in job, f"{name} must queue as soon as the run starts"
-        assert "github.event.pull_request.draft != true" in job["if"]
-        checkout = job["steps"][0]
-        assert checkout["uses"].startswith("actions/checkout@") and checkout["with"]["fetch-depth"] == 0
-        assert _classify_script(job) == classifier_script
-        selected = "steps.classify.outputs.python == 'true'"
-        for step in job["steps"]:
-            if step.get("run", "").startswith("uv ") or "pytest packages/" in step.get("run", ""):
-                assert selected in step["if"], f"{name}: {step} must only run when Python is selected"
+    job = jobs["python-tests"]
+    assert "needs" not in job, "python-tests must queue as soon as the run starts"
+    assert job["if"] == "github.event.pull_request.draft != true"
+    checkout = job["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@") and checkout["with"]["fetch-depth"] == 0
+    assert _classify_script(job) == _classify_script(jobs["changed-surfaces"])
+    selected = "steps.classify.outputs.python == 'true'"
+    for step in job["steps"]:
+        if step.get("run", "").startswith("uv ") or "pytest packages/" in step.get("run", ""):
+            assert selected in step["if"], f"{step} must only run when Python is selected"
+
+
+def test_other_python_shards_follow_the_classifier():
+    jobs = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    shards = jobs["python-shards"]
+    assert shards["needs"] == "changed-surfaces"
+    assert shards["if"] == (
+        "github.event.pull_request.draft != true && needs.changed-surfaces.outputs.python_shard_count > 1"
+    )
+    assert shards["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.changed-surfaces.outputs.python_shards) }}"
 
 
 def test_required_python_context_retains_all_packages_and_root_invariants():
@@ -168,15 +175,16 @@ def test_required_python_context_retains_all_packages_and_root_invariants():
     assert "ruff check packages/ tests/" in runs
     assert "--offline --days 0" in runs
     shards = jobs["python-shards"]
-    assert shards["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5, 6, 7]
     assert shards["strategy"]["fail-fast"] is False
     aggregate = jobs["python-tests"]
     assert "continue-on-error" not in aggregate
     assert "strategy" not in aggregate
     indices = []
-    for job in (aggregate, shards):
+    for job, plan in ((aggregate, "steps.classify"), (shards, "needs.changed-surfaces")):
         run = next(step["run"] for step in job["steps"] if step.get("name") == "Run Python package shard")
-        for required in ("python -m pytest packages/*/*/tests/", "-p scripts.pytest_shard", "--ft-shard-count=8",
+        for required in ("python -m pytest packages/*/*/tests/", "-p scripts.pytest_shard",
+                         f"--ft-shard-count=${{{{ {plan}.outputs.python_shard_count }}}}",
+                         f"--ft-selection=${{{{ {plan}.outputs.python_tests }}}}",
                          "--ft-shard-durations=scripts/pytest_shard_durations.json",
                          "--timeout=60", "--timeout-method=thread"):
             assert required in run
@@ -185,7 +193,13 @@ def test_required_python_context_retains_all_packages_and_root_invariants():
     # python-tests runs shard 0; the matrix covers the rest, so together they
     # cover every index from 0 to count - 1 exactly once.
     assert indices == ["0", "${{"]
-    assert sorted([0, *shards["strategy"]["matrix"]["shard"]]) == list(range(8))
+    for selection, count in PYTHON_SHARDS.items():
+        pause = {"paused": selection != "all"}
+        path = {"rust": "crates/core/src/lib.rs", "none": "README.md"}.get(selection, "conftest.py")
+        plan = ci_plan(classify_paths([path]), [path], full=False, pause=pause)
+        assert plan["python_tests"] == selection
+        assert plan["python_shard_count"] == str(count)
+        assert json.loads(plan["python_shards"]) == list(range(1, count))
     assert (_REPO_ROOT / "scripts" / "pytest_shard_durations.json").is_file()
 
 
@@ -198,10 +212,61 @@ def test_required_python_context_waits_for_every_sibling_lane():
     assert aggregate["steps"][-1] is step
     run = step["run"]
     assert "scripts/ci_require_jobs.py" in run
-    expected = ["python-invariants"] + [f"python-shards ({index})" for index in jobs["python-shards"]["strategy"]["matrix"]["shard"]]
-    for name in expected:
-        assert f"--job {name}" in run or f'--job "{name}"' in run
-    assert "true|false) ;;" in run and "exit 1" in run
+    assert step["env"]["SHARD_COUNT"] == "${{ steps.classify.outputs.python_shard_count }}"
+    # Run the step with a stand-in for the waiting script to see what it waits for.
+    script = run.replace("python scripts/ci_require_jobs.py", "printf '%s\\n'")
+    for count in (0, 1, 6, 8):
+        result = subprocess.run(["bash", "-ec", script], capture_output=True, text=True, check=True,
+                                env=os.environ | {"SHARD_COUNT": str(count)})
+        assert [line for line in result.stdout.splitlines() if not line.startswith("--")][1:] == [
+            "changed-surfaces", "python-invariants", *(f"python-shards ({index})" for index in range(1, count))]
+    for broken in ("", "true", "12"):
+        assert subprocess.run(["bash", "-ec", script], capture_output=True, check=False,
+                              env=os.environ | {"SHARD_COUNT": broken}).returncode == 1
+
+
+def _rust_gate(**values: str) -> subprocess.CompletedProcess[str]:
+    jobs = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    step = jobs["rust-ticks-tests"]["steps"][0]
+    script = textwrap.dedent("\n".join(step["run"].splitlines()[1:-1]))
+    defaults = {"CLASSIFIER_RESULT": "success", "RUST": "true", "PYTHON": "true", "DESK": "true",
+                "WORKSPACE_RESULT": "success", "GOLDEN_RESULT": "success", "DESK_RESULT": "success"}
+    assert set(step["env"]) == set(defaults)
+    return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False,
+                          env=os.environ | defaults | values)
+
+
+def test_required_rust_context_stands_for_every_rust_check():
+    """rust-ticks-tests is the name branch protection knows; the others block through it."""
+    jobs = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    gate = jobs["rust-ticks-tests"]
+    assert "name" not in gate and "continue-on-error" not in gate
+    assert set(gate["needs"]) == {"changed-surfaces", "rust-workspace", "golden-contracts", "desk"}
+    assert gate["if"] == "always() && github.event.pull_request.draft != true"
+    assert jobs["desk"]["uses"] == "./.github/workflows/desk.yml"
+    assert "cargo nextest run --workspace" in str(jobs["rust-workspace"]["steps"])
+    desk = yaml.safe_load((_WORKFLOW_PATH.parent / "desk.yml").read_text(encoding="utf-8"))
+    assert "workflow_call" in _normalise_on(desk)
+    commands = {step["name"]: step for step in desk["jobs"]["linux"]["steps"] if "name" in step}
+    for name in ("rustfmt", "clippy (warnings are errors)", "Tests"):
+        assert "if" not in commands[name]
+
+
+@pytest.mark.parametrize("values,expected", [
+    ({}, 0),
+    ({"RUST": "false", "PYTHON": "false", "DESK": "false", "WORKSPACE_RESULT": "skipped",
+      "GOLDEN_RESULT": "skipped", "DESK_RESULT": "skipped"}, 0),
+    ({"RUST": "false", "DESK": "false", "WORKSPACE_RESULT": "skipped", "DESK_RESULT": "skipped"}, 0),
+    ({"WORKSPACE_RESULT": "failure"}, 1),
+    ({"WORKSPACE_RESULT": "skipped"}, 1),
+    ({"GOLDEN_RESULT": "cancelled"}, 1),
+    ({"DESK_RESULT": "failure"}, 1),
+    ({"CLASSIFIER_RESULT": "failure"}, 1),
+    ({"RUST": ""}, 1),
+])
+def test_required_rust_context_fails_with_any_rust_check(values, expected):
+    result = _rust_gate(**values)
+    assert result.returncode == expected, result.stdout + result.stderr
 
 
 def test_python_workers_do_not_multiply_native_numerical_threads():

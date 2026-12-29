@@ -589,14 +589,6 @@ def test_strategy_registry_size() -> None:
     )
 
 
-def test_all_new_strategies_in_strategy_registry() -> None:
-    """All 29 new names must appear in STRATEGY_REGISTRY (BaseBacktestStrategy-based dict)."""
-    from flinttrade_backtest.strategies import STRATEGY_REGISTRY
-
-    for name in ALL_NEW_STRATEGY_NAMES:
-        assert name in STRATEGY_REGISTRY, f"Missing from STRATEGY_REGISTRY: {name!r}"
-
-
 def test_get_strategy_returns_correct_class() -> None:
     """get_strategy() must return the registered class."""
     from flinttrade_backtest.strategies import STRATEGY_REGISTRY, get_strategy

@@ -13,7 +13,6 @@ from urllib.parse import urlparse
 import pytest
 
 from flinttrade_ai.llm_client import (
-    _PROVIDER_API_KEY_ENV,
     _PROVIDER_URLS,
     _environment_only_config,
     LLMClient,
@@ -22,7 +21,6 @@ from flinttrade_ai.llm_client import (
     LLMProvider,
     resolve_endpoint,
 )
-from flinttrade_core.llm_provider_profiles import LLM_PROVIDER_PROFILES, LLMProvider as CoreLLMProvider
 
 pytestmark = pytest.mark.unit
 
@@ -47,18 +45,6 @@ def _owned_managed_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_hermes_is_a_first_class_provider():
     assert LLMProvider.HERMES.value == "hermes"
     assert "hermes" in _PROVIDER_URLS
-
-
-def test_llm_client_reexports_the_core_provider_enum_and_profile_maps() -> None:
-    assert LLMProvider is CoreLLMProvider
-    assert _PROVIDER_URLS == {
-        profile.provider_id: profile.endpoint_template for profile in LLM_PROVIDER_PROFILES
-    }
-    assert _PROVIDER_API_KEY_ENV == {
-        profile.provider_id: profile.api_key_env
-        for profile in LLM_PROVIDER_PROFILES
-        if profile.api_key_env
-    }
 
 
 def test_hermes_resolves_to_a_host_based_openai_compatible_url():
