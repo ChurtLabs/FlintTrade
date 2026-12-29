@@ -2,6 +2,7 @@
 //! exactly the batch results, and a few facts that hold for any input.
 
 use flinttrade_core::indicators::catalogue::{self, Bars, Params, STREAM_CODES, Series};
+use flinttrade_core::indicators::trend::{Supertrend, SupertrendStart};
 use flinttrade_core::indicators::{average, momentum, volatility};
 use proptest::prelude::*;
 
@@ -124,5 +125,53 @@ proptest! {
                 }
             }
         }
+    }
+
+    #[test]
+    fn standard_deviation_is_the_bollinger_half_width((_, _, c, _, _) in bars(), period in 1usize..30) {
+        prop_assume!(c.len() >= period);
+        let deviations = volatility::std_dev(&c, period).unwrap();
+        let mut state = volatility::StdDev::new(period).unwrap();
+        let (upper, middle, _) = volatility::bollinger_bands(&c, period, 1.0).unwrap();
+        for i in 0..c.len() {
+            let streamed = state.update(c[i]);
+            prop_assert_eq!(streamed.is_none(), i + 1 < period);
+            if let Some(value) = streamed {
+                prop_assert_eq!(value.to_bits(), deviations[i].to_bits());
+                prop_assert!((upper[i] - middle[i] - value).abs() < 1e-9);
+            } else {
+                prop_assert!(deviations[i].is_nan());
+            }
+        }
+    }
+
+    /// Two Supertrends that start in opposite directions run on the same
+    /// bands, so once both point the same way they are the same for good.
+    #[test]
+    fn supertrend_starts_agree_for_good_once_they_meet((h, l, c, _, _) in bars(), period in 1usize..15) {
+        let mut by_close = Supertrend::new(period, 2.0).unwrap();
+        let mut down = Supertrend::with_start(period, 2.0, SupertrendStart::Down).unwrap();
+        let (mut met, mut first) = (false, true);
+        for i in 0..c.len() {
+            let (a, b) = (by_close.update(h[i], l[i], c[i]), down.update(h[i], l[i], c[i]));
+            prop_assert_eq!(a.is_some(), b.is_some());
+            let (Some(a), Some(b)) = (a, b) else { continue };
+            if first {
+                prop_assert!(!b.uptrend);
+                first = false;
+            }
+            if met {
+                prop_assert_eq!(a, b);
+            }
+            met |= a == b;
+        }
+    }
+}
+
+/// The indicators an imported strategy asks for one candle at a time.
+#[test]
+fn imported_strategies_can_stream_what_they_use() {
+    for code in ["hull", "vwma", "cci", "roc", "linreg", "mfi"] {
+        assert!(STREAM_CODES.contains(&code), "{code}");
     }
 }

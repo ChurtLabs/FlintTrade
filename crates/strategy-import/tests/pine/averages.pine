@@ -1,0 +1,19 @@
+//@version=6
+strategy("Averages", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+len = input.int(20, "Length", minval=2, maxval=200)
+kind = input.string("Hull", "Average", options=["Simple", "Hull", "Weighted", "Volume"])
+average(float src, simple int n, string t) =>
+    switch t
+        "Simple" => ta.sma(src, n)
+        "Hull" => ta.hma(src, n)
+        "Volume" => ta.vwma(src, n)
+        => ta.wma(src, n)
+middle = average(close, len, kind)
+line = ta.linreg(hlc3, 15, 0)
+up = ta.rising(middle, 2) and line > middle
+down = ta.falling(middle, 2) and line < middle
+if up
+    strategy.entry("Long", strategy.long)
+else if down
+    strategy.entry("Short", strategy.short)
+plot(middle, color=up ? color.green : color.red)

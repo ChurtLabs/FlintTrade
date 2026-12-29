@@ -1,0 +1,18 @@
+//@version=5
+strategy("Percent exits", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+tp = input.float(1.5, "Take profit %", step=0.1) / 100
+sl = input.float(0.8, "Stop loss %", step=0.1) / 100
+longCondition = ta.crossover(ta.sma(close, 14), ta.sma(close, 28))
+shortCondition = ta.crossunder(ta.sma(close, 14), ta.sma(close, 28))
+if (longCondition)
+    strategy.entry("Buy", strategy.long)
+if (shortCondition)
+    strategy.entry("Sell", strategy.short)
+longStop = strategy.position_avg_price * (1 - sl)
+longTake = strategy.position_avg_price * (1 + tp)
+shortStop = strategy.position_avg_price * (1 + sl)
+shortTake = strategy.position_avg_price * (1 - tp)
+if strategy.position_size > 0
+    strategy.exit("Exit long", "Buy", stop=longStop, limit=longTake)
+if strategy.position_size < 0
+    strategy.exit("Exit short", from_entry="Sell", stop=shortStop, limit=shortTake)

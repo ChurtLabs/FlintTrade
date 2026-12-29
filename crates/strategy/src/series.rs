@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 
 use flinttrade_core::indicators::{
-    Atr, BollingerBands, Dmi, Ema, EmaSeed, IndicatorResult, Macd, Obv, ParabolicSar, Rma, Rsi,
-    Sma, Stochastic, Supertrend, Vwap, Wma,
+    Atr, BollingerBands, Dmi, Ema, EmaSeed, IndicatorError, IndicatorResult, Macd, Obv,
+    ParabolicSar, Rma, Rsi, Sma, Stochastic, Supertrend, Vwap, Wma,
 };
 
 use crate::file::EmaStart;
@@ -34,6 +34,14 @@ pub enum Engine {
     Highest(Window),
     Lowest(Window),
     Total(Window),
+    SinceHighest(Window),
+    SinceLowest(Window),
+    TotalToday(Option<f64>),
+    TotalSoFar(f64),
+    MeanDeviation(Window),
+    Percentile(Window, f64),
+    PercentRank(Window),
+    Weighted(Window, Vec<f64>),
     Macd(Macd),
     Bollinger(BollingerBands),
     Atr(Atr),
@@ -64,13 +72,114 @@ impl Window {
 
     /// Adds a value and folds the window once it is full.
     fn fold(&mut self, value: f64, with: fn(f64, f64) -> f64) -> Option<f64> {
+        self.push(value)
+            .then(|| self.values.iter().copied().reduce(with))
+            .flatten()
+    }
+
+    /// Adds a value, and answers whether the window is full.
+    fn push(&mut self, value: f64) -> bool {
         if self.values.len() == self.size {
             self.values.pop_front();
         }
         self.values.push_back(value);
-        (self.values.len() == self.size)
-            .then(|| self.values.iter().copied().reduce(with))
-            .flatten()
+        self.values.len() == self.size
+    }
+
+    /// Adds a value and, once the window is full, finds how far the values
+    /// are from their average, on average.
+    fn mean_deviation(&mut self, value: f64) -> Option<f64> {
+        if !self.push(value) {
+            return None;
+        }
+        #[allow(clippy::cast_precision_loss)] // a period is small
+        let count = self.values.len() as f64;
+        let average = self.values.iter().sum::<f64>() / count;
+        let apart = self.values.iter().map(|value| (value - average).abs());
+        Some(apart.sum::<f64>() / count)
+    }
+
+    /// Adds a value and, once the window is full, finds the one `percent` of
+    /// the way up, between two of them where it falls between.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )] // a place inside a small window
+    fn percentile(&mut self, value: f64, percent: f64) -> Option<f64> {
+        if !self.push(value) {
+            return None;
+        }
+        let mut sorted: Vec<f64> = self.values.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        let place = percent / 100.0 * (sorted.len() - 1) as f64;
+        // A place a hair from a whole one is that one.
+        let place = if (place - place.round()).abs() < 1e-9 {
+            place.round()
+        } else {
+            place
+        };
+        let low = sorted.get(place.floor() as usize)?;
+        let high = sorted.get(place.ceil() as usize)?;
+        Some(low + place.fract() * (high - low))
+    }
+
+    /// Adds a value and, once the window is full, finds the percent of the
+    /// values before it that are no higher.
+    fn percent_rank(&mut self, value: f64) -> Option<f64> {
+        if !self.push(value) {
+            return None;
+        }
+        let before = self.values.len() - 1;
+        let not_higher = self.values.iter().take(before).filter(|v| **v <= value);
+        #[allow(clippy::cast_precision_loss)] // a period is small
+        Some(100.0 * not_higher.count() as f64 / before as f64)
+    }
+
+    /// Adds a value and, once the window is full, averages the values with a
+    /// weight for each, the oldest first.
+    fn weighted(&mut self, value: f64, weights: &[f64]) -> Option<f64> {
+        if !self.push(value) {
+            return None;
+        }
+        let sum: f64 = self.values.iter().zip(weights).map(|(v, w)| v * w).sum();
+        Some(sum / weights.iter().sum::<f64>())
+    }
+
+    /// Adds a value and, once the window is full, counts the candles since
+    /// the one no other is `better` than. The latest of equals wins.
+    fn since(&mut self, value: f64, better: fn(&f64, &f64) -> bool) -> Option<f64> {
+        if !self.push(value) {
+            return None;
+        }
+        let mut best = (0_u32, value);
+        for (back, value) in (0_u32..).zip(self.values.iter().rev()) {
+            if better(value, &best.1) {
+                best = (back, *value);
+            }
+        }
+        Some(f64::from(best.0))
+    }
+}
+
+/// The weights of an Arnaud Legoux moving average, the oldest first: a bell
+/// `offset` of the way to the newest candle, narrower as `sigma` grows.
+fn bell(period: usize, offset: f64, sigma: f64) -> IndicatorResult<Vec<f64>> {
+    let is_usable = sigma > 0.0 && (0.0..=1.0).contains(&offset);
+    #[allow(clippy::cast_precision_loss)] // a period is small
+    let weights: Vec<f64> = (0..period)
+        .map(|at| {
+            let centre = offset * (period - 1) as f64;
+            let width = period as f64 / sigma;
+            let apart = at as f64 - centre;
+            (-(apart * apart) / (2.0 * width * width)).exp()
+        })
+        .collect();
+    // A very narrow bell between two candles gives every candle no weight.
+    if is_usable && weights.iter().sum::<f64>() > 0.0 {
+        Ok(weights)
+    } else {
+        Err(IndicatorError::BadParameter)
     }
 }
 
@@ -109,6 +218,37 @@ pub fn engine(
         "highest" => ("highest", 0, Ok(Engine::Highest(Window::new(period(0))))),
         "lowest" => ("lowest", 0, Ok(Engine::Lowest(Window::new(period(0))))),
         "total" => ("total", 0, Ok(Engine::Total(Window::new(period(0))))),
+        "candles_since_highest" => {
+            let window = Window::new(period(0));
+            ("since_highest", 0, Ok(Engine::SinceHighest(window)))
+        }
+        "candles_since_lowest" => {
+            let window = Window::new(period(0));
+            ("since_lowest", 0, Ok(Engine::SinceLowest(window)))
+        }
+        "total_today" => ("total_today", 0, Ok(Engine::TotalToday(None))),
+        "total_so_far" => ("total_so_far", 0, Ok(Engine::TotalSoFar(0.0))),
+        "mean_deviation" => {
+            let window = Window::new(period(0));
+            ("mean_deviation", 0, Ok(Engine::MeanDeviation(window)))
+        }
+        "percentile" => {
+            let engine = if (0.0..=100.0).contains(&number(1)) {
+                Ok(Engine::Percentile(Window::new(period(0)), number(1)))
+            } else {
+                Err(IndicatorError::BadParameter)
+            };
+            ("percentile", 0, engine)
+        }
+        "percent_rank" => {
+            let window = Window::new(period(0) + 1);
+            ("percent_rank", 0, Ok(Engine::PercentRank(window)))
+        }
+        "alma" => {
+            let weights = bell(period(0), number(1), number(2));
+            let engine = |weights| Engine::Weighted(Window::new(period(0)), weights);
+            ("alma", 0, weights.map(engine))
+        }
         "macd" => ("macd", 0, macd()),
         "macd_signal" => ("macd", 1, macd()),
         "macd_histogram" => ("macd", 2, macd()),
@@ -151,6 +291,33 @@ impl Engine {
             Self::Highest(w) => out[0] = some(source.and_then(|v| w.fold(v, f64::max))),
             Self::Lowest(w) => out[0] = some(source.and_then(|v| w.fold(v, f64::min))),
             Self::Total(w) => out[0] = some(source.and_then(|v| w.fold(v, |a, b| a + b))),
+            Self::SinceHighest(w) => out[0] = some(source.and_then(|v| w.since(v, f64::gt))),
+            Self::SinceLowest(w) => out[0] = some(source.and_then(|v| w.since(v, f64::lt))),
+            Self::TotalToday(total) => {
+                if bar.new_day {
+                    *total = None;
+                }
+                if let Some(value) = source {
+                    *total = Some(total.unwrap_or(0.0) + value);
+                }
+                out[0] = some(*total);
+            }
+            Self::TotalSoFar(total) => {
+                if let Some(value) = source {
+                    *total += value;
+                    out[0] = some(Some(*total));
+                }
+            }
+            Self::MeanDeviation(w) => {
+                out[0] = some(source.and_then(|v| w.mean_deviation(v)));
+            }
+            Self::Percentile(w, percent) => {
+                out[0] = some(source.and_then(|v| w.percentile(v, *percent)));
+            }
+            Self::PercentRank(w) => out[0] = some(source.and_then(|v| w.percent_rank(v))),
+            Self::Weighted(w, weights) => {
+                out[0] = some(source.and_then(|v| w.weighted(v, weights)));
+            }
             Self::Macd(e) => {
                 if let Some(bar) = source.and_then(|v| e.update(v)) {
                     out = [some(Some(bar.macd)), some(bar.signal), some(bar.histogram)];

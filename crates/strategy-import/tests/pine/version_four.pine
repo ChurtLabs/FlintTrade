@@ -1,0 +1,14 @@
+//@version=4
+strategy(title="Version four", shorttitle="V4", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+len = input(title="Length", type=input.integer, defval=14, minval=1)
+src = input(close, "Source", type=input.source)
+useFilter = input(true, title="Use filter", type=input.bool)
+f_basis(_s, _l) =>
+    sma(_s, _l)
+r = rsi(src, len)
+basis = f_basis(close, 50)
+ok = useFilter ? close > basis : true
+strategy.entry("L", strategy.long, when=crossover(r, 40) and ok)
+strategy.entry("S", strategy.short, when=crossunder(r, 60) and not ok)
+strategy.exit("XL", "L", stop=valuewhen(crossover(r, 40), low, 0) * 0.99, limit=close * 1.02, when=strategy.position_size > 0)
+plotshape(crossover(r, 40), style=shape.triangleup, color=color.new(color.red, 50), transp=0)

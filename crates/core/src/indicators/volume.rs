@@ -2,8 +2,8 @@
 //! the money flow index, Chaikin money flow, and VWAP with its deviation
 //! bands.
 
-use super::numeric;
-use super::{IndicatorResult, check_period, check_same};
+use super::numeric::{self, Window};
+use super::{IndicatorResult, check_period, check_same, or_nan};
 
 // ---------------------------------------------------------------------------
 // OBV, A/D, PVT
@@ -91,6 +91,46 @@ pub fn pvt(close: &[f64], volume: &[f64]) -> IndicatorResult<Vec<f64>> {
 // MFI and CMF
 // ---------------------------------------------------------------------------
 
+/// Money flow index, one bar at a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mfi {
+    prev_typical: Option<f64>,
+    rising: Window,
+    falling: Window,
+}
+
+impl Mfi {
+    /// A new index over `period` bars (at least 1).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 1)?;
+        Ok(Self {
+            prev_typical: None,
+            rising: Window::new(period),
+            falling: Window::new(period),
+        })
+    }
+
+    /// Adds a bar and returns the index, 0 to 100, once `period + 1` bars
+    /// are in: 100 when there is no negative flow.
+    pub fn update(&mut self, high: f64, low: f64, close: f64, volume: f64) -> Option<f64> {
+        let tp = (high + low + close) / 3.0;
+        let prev = self.prev_typical.replace(tp)?;
+        let flow = tp * volume;
+        self.rising.push(if tp > prev { flow } else { 0.0 });
+        self.falling.push(if tp < prev { flow } else { 0.0 });
+        if !self.rising.is_full() {
+            return None;
+        }
+        let up = numeric::sum(&self.rising.ordered());
+        let down = numeric::sum(&self.falling.ordered());
+        Some(if down == 0.0 {
+            100.0
+        } else {
+            100.0 - 100.0 / (1.0 + up / down)
+        })
+    }
+}
+
 /// Money flow index over `period` bars, 0 to 100 (100 when there is no
 /// negative flow). Needs `period + 1` bars.
 pub fn mfi(
@@ -101,31 +141,10 @@ pub fn mfi(
     period: usize,
 ) -> IndicatorResult<Vec<f64>> {
     let n = check_same(&[high, low, close, volume], period + 1)?;
-    check_period(period, 1)?;
-    let tp: Vec<f64> = (0..n)
-        .map(|i| (high[i] + low[i] + close[i]) / 3.0)
-        .collect();
-    let mut pos = vec![0.0; n];
-    let mut neg = vec![0.0; n];
-    for i in 1..n {
-        let flow = tp[i] * volume[i];
-        if tp[i] > tp[i - 1] {
-            pos[i] = flow;
-        } else if tp[i] < tp[i - 1] {
-            neg[i] = flow;
-        }
-    }
-    let mut out = vec![f64::NAN; n];
-    for i in period..n {
-        let pos_sum = numeric::sum(&pos[i + 1 - period..=i]);
-        let neg_sum = numeric::sum(&neg[i + 1 - period..=i]);
-        out[i] = if neg_sum == 0.0 {
-            100.0
-        } else {
-            100.0 - 100.0 / (1.0 + pos_sum / neg_sum)
-        };
-    }
-    Ok(out)
+    let mut state = Mfi::new(period)?;
+    Ok((0..n)
+        .map(|i| or_nan(state.update(high[i], low[i], close[i], volume[i])))
+        .collect())
 }
 
 /// Chaikin money flow over `period` bars (0 when the window has no volume).

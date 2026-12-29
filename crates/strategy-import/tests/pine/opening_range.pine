@@ -1,0 +1,19 @@
+//@version=6
+strategy("Opening range", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+newday = ta.change(dayofmonth) != 0
+var float hi = na
+var float lo = na
+var bool done = false
+if newday
+    hi := high
+    lo := low
+    done := false
+mins = hour * 60 + minute
+if not newday and not done and mins < 14 * 60 and close > hi
+    strategy.entry("L", strategy.long)
+    done := true
+if not newday and not done and mins < 14 * 60 and close < lo
+    strategy.entry("S", strategy.short)
+    done := true
+if mins >= 15 * 60
+    strategy.close_all()

@@ -1,0 +1,10 @@
+//@version=5
+strategy("Partial exits", overlay=true, default_qty_type=strategy.fixed, default_qty_value=7, initial_capital=1000000)
+gap = ta.atr(14)
+if ta.crossover(ta.ema(close, 9), ta.ema(close, 21)) and strategy.position_size == 0 and bar_index > 20
+    strategy.entry("L", strategy.long)
+    strategy.exit("T1", "L", limit=close + gap, stop=close - 2 * gap, qty_percent=50)
+    strategy.exit("T2", "L", limit=close + 3 * gap, stop=close - 2 * gap, qty=2)
+    strategy.exit("Rest", "L", limit=close + 5 * gap, stop=close - 2 * gap)
+if ta.crossunder(close, ta.sma(close, 40)) and strategy.position_size > 1
+    strategy.close("L", qty_percent=30)

@@ -352,21 +352,40 @@ pub fn trima(values: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
 // Hull, ALMA, KAMA, McGinley
 // ---------------------------------------------------------------------------
 
-/// Hull moving average:
+/// Hull moving average, one bar at a time:
 /// `WMA(2 * WMA(period / 2) - WMA(period), floor(sqrt(period)))`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hull {
+    half: Wma,
+    full: Wma,
+    smooth: Wma,
+}
+
+impl Hull {
+    /// A new average over `period` bars (at least 1).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 1)?;
+        Ok(Self {
+            half: Wma::new((period / 2).max(1))?,
+            full: Wma::new(period)?,
+            smooth: Wma::new(((period as f64).sqrt() as usize).max(1))?,
+        })
+    }
+
+    /// Adds a bar and returns the average once
+    /// `period + floor(sqrt(period)) - 1` bars are in.
+    pub fn update(&mut self, value: f64) -> Option<f64> {
+        let half = self.half.update(value);
+        let full = self.full.update(value);
+        self.smooth.update(2.0 * half? - full?)
+    }
+}
+
+/// Hull moving average. The first `period + floor(sqrt(period)) - 2` values
+/// are NaN.
 pub fn hull(values: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
     check_len(values.len(), 1)?;
-    check_period(period, 1)?;
-    let half = (period / 2).max(1);
-    let root = ((period as f64).sqrt() as usize).max(1);
-    let wma_half = wma(values, half)?;
-    let wma_full = wma(values, period)?;
-    let diff: Vec<f64> = wma_half
-        .iter()
-        .zip(&wma_full)
-        .map(|(h, f)| 2.0 * h - f)
-        .collect();
-    wma(&diff, root)
+    Ok(run(values, Hull::new(period)?, Hull::update))
 }
 
 /// Arnaud Legoux moving average: Gaussian weights centred at
@@ -459,19 +478,45 @@ pub fn mcginley_dynamic(values: &[f64], period: usize) -> IndicatorResult<Vec<f6
 // VWMA and envelopes
 // ---------------------------------------------------------------------------
 
+/// Volume-weighted moving average, one bar at a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vwma {
+    products: Window,
+    volumes: Window,
+}
+
+impl Vwma {
+    /// A new average over `period` bars (at least 1).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 1)?;
+        Ok(Self {
+            products: Window::new(period),
+            volumes: Window::new(period),
+        })
+    }
+
+    /// Adds a bar and returns the average once `period` bars are in, or
+    /// `None` while their volume adds up to zero.
+    pub fn update(&mut self, close: f64, volume: f64) -> Option<f64> {
+        self.products.push(close * volume);
+        self.volumes.push(volume);
+        if !self.volumes.is_full() {
+            return None;
+        }
+        let total = numeric::sum(&self.volumes.ordered());
+        (total > 0.0).then(|| numeric::sum(&self.products.ordered()) / total)
+    }
+}
+
 /// Volume-weighted moving average. NaN where the window's volume is zero.
 pub fn vwma(close: &[f64], volume: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
-    let n = check_same(&[close, volume], period)?;
-    check_period(period, 1)?;
-    let products: Vec<f64> = close.iter().zip(volume).map(|(c, v)| c * v).collect();
-    let mut out = vec![f64::NAN; n];
-    for i in period - 1..n {
-        let sum_vol = numeric::sum(&volume[i + 1 - period..=i]);
-        if sum_vol > 0.0 {
-            out[i] = numeric::sum(&products[i + 1 - period..=i]) / sum_vol;
-        }
-    }
-    Ok(out)
+    check_same(&[close, volume], period)?;
+    let mut state = Vwma::new(period)?;
+    Ok(close
+        .iter()
+        .zip(volume)
+        .map(|(&c, &v)| or_nan(state.update(c, v)))
+        .collect())
 }
 
 /// Which average sits in the middle of the envelopes.
