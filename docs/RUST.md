@@ -22,6 +22,7 @@ crates/
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary); runs the broker market data feed and streams live prices
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
+  strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -42,6 +43,19 @@ More crates join as the migration reaches them: flinttrade-runtime next. Every c
 - **EMA.** The EMA crossover uses `indicators::Ema`, seeded with the mean of the first `period` closes. The seed now sums in NumPy's pairwise order rather than left to right, which moves an EMA by a few units in its last place (at most 3e-16 relative in the recorded series) and changed no crossover signal there. A NaN close among the first `period` closes is left out of the seed (register: `tick-engine-ema-nan-seed`).
 
 The pairs strategy's regression and z-score, the metrics and Monte Carlo have no counterpart in the core and stay in the engine. `crates/backtest/tests/vectors/` holds what the engine's own copies answered, recorded before they were deleted (cases over 19 dates and non-dates, 16 tracker runs, 3,886 Greeks cases and 8 EMA series), and `crates/backtest/tests/core_port.rs` checks every case: the same answer, within the stated tolerance, or as a register row says. Money is compared within a millionth of a paisa, since the copies rounded it to doubles and the engine no longer does.
+
+### Strategies
+
+`flinttrade-strategy` holds one saved strategy and everything needed to edit, check and run it. It reads no file, clock, network or key, and it only ever asks for orders: whoever fills them (a test, a Practice account, the engine) decides what happens to a request.
+
+- **The file.** `file::StrategyFile` is a versioned JSON tree: prices, settings, calculations, remembered values, exits and limits, test rules, and rules that run when a candle finishes. Unknown fields and newer versions are refused. `check()` answers with every problem as a JSON pointer into the file and a plain sentence, so an editor can mark the block it belongs to.
+- **The code view.** `code::write` and `code::read` turn the tree into text in Python's writing style and back. The two are exact opposites for any strategy that passes its checks, comments included; a property test holds them to it. The text is parsed in Rust and never run as Python. `words` lists every built-in word with its inputs and meaning, for both editors.
+- **The runner.** `Runner::on_candle` takes a finished candle, the account and the news of earlier orders, and answers with order requests and the entries it left out, with reasons. Built-in calculations such as `ema` read only prices, settings and calculations; they run once on every candle wherever they are written, so one inside an `if` never misses a candle. A missing value answers no to every question, and an entry whose stop, price or size is missing is not asked for. Each candle has an allowance of work, so endless rules are stopped. `save` and `restore` carry a run over a restart.
+- **The plain filler.** `plain::PlainFiller` fills as another platform's test would, with no charges, to compare an imported strategy trade by trade. It is not for judging a strategy: that is `flinttrade-backtest`'s job.
+
+`crates/strategy/tests/vectors/pine.json` holds 3,250 made-up candles and the trades PineWASM made from six Pine strategies. The same six written as FlintTrade strategies give the same trades, candle and price, except that TradingView's Supertrend starts by pointing down and so takes one more trade at the start. They have not been compared with TradingView's own trade lists.
+
+Not in version 1: candles of a second size, several instruments, option legs chosen by strike, lists, and functions of the user's own.
 
 ### Storage
 

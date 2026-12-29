@@ -1,0 +1,10 @@
+strategy("Bracket", candle="15m", holding="overnight")
+
+# 300 and 600 ticks of 0.05.
+up = highest(high, 20)[1]
+
+test(path="nearest_first", tick=0.05)
+
+def on_candle():
+    if close > up and position == 0:
+        buy(units=1, stop=15, target=30, id="L")
