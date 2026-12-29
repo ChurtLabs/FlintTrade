@@ -132,6 +132,10 @@ pub struct Report {
     pub assumed_worst: usize,
     /// Intraday positions closed at an old price because nothing traded.
     pub untraded_closes: usize,
+    /// Fills whose brokerage is not known, so their costs are too low.
+    pub brokerage_left_out: usize,
+    /// Fills older than the broker's price they were charged.
+    pub later_brokerage: usize,
 }
 
 impl Report {
@@ -234,6 +238,8 @@ pub fn examine(
         estimated_charges: real.estimated_charges,
         assumed_worst: real.assumed_worst,
         untraded_closes: real.untraded_closes,
+        brokerage_left_out: real.brokerage_left_out,
+        later_brokerage: real.later_brokerage,
     })
 }
 

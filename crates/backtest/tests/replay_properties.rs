@@ -10,6 +10,7 @@ use flinttrade_core::instrument::{
     Instrument, InstrumentId, InstrumentKind, LotSchedule, LotTerms, SettlementKind,
 };
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::brokerage::Fee;
 use proptest::prelude::*;
 use time::Duration;
 use time::macros::{date, time};
@@ -68,10 +69,10 @@ fn setup(product: Product, slip: u32) -> Setup {
         product,
         capital: Decimal::from(20_000),
         margin: Margin::Full,
-        brokerage: Brokerage {
-            per_order: Decimal::from(20),
-            fraction: Some(Decimal::new(3, 4)),
-        },
+        brokerage: Brokerage::Own(Fee {
+            pct: Some(Decimal::new(3, 2)),
+            ..Fee::flat(Decimal::from(20))
+        }),
         slippage: Slippage {
             fraction: Decimal::new(5, 4),
             ticks: slip,

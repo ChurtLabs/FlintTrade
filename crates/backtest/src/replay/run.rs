@@ -7,6 +7,9 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::data::bar::check_bar;
 use flinttrade_core::instrument::{InstrumentKind, LotTerms, SettlementKind};
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::brokerage::{
+    BrokerSegment, Channel, Extra, Fee, broker_rate, extra_charge,
+};
 use flinttrade_core::orders::charges::{
     ChargeExchange, Component, RateSide, Segment, calculate_leg, classify_fill, lookup_rate,
     option_exercise_stt,
@@ -17,8 +20,8 @@ use time::Date;
 use super::book::Book;
 use super::fill::{Slip, Terms, Touch};
 use super::{
-    Candle, Cause, Fill, Margin, Order, OrderState, PlayError, Quantity, Refusal, Replay, Request,
-    Setup, Strategy, Update, Validity, View,
+    Brokerage, Candle, Cause, Fill, Margin, Order, OrderState, PlayError, Quantity, Refusal,
+    Replay, Request, Setup, Strategy, Update, Validity, View,
 };
 use crate::money;
 
@@ -68,6 +71,11 @@ struct Run<'a> {
     assumed_worst: usize,
     estimated_charges: usize,
     untraded_closes: usize,
+    brokerage_left_out: usize,
+    later_brokerage: usize,
+    fee: Option<Fee>,
+    fee_from: Option<Date>,
+    demat_paid: Option<Date>,
 }
 
 impl Replay {
@@ -113,8 +121,11 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
         return Err(PlayError::Setting("cost_multiple must be at least 1"));
     }
     if negative(setup.slippage.fraction)
-        || negative(setup.brokerage.per_order)
-        || setup.brokerage.fraction.is_some_and(negative)
+        || matches!(&setup.brokerage, Brokerage::Own(fee)
+            if [fee.flat, fee.pct, fee.minimum, fee.per_lot]
+                .into_iter()
+                .flatten()
+                .any(negative))
     {
         return Err(PlayError::Setting("costs cannot be negative"));
     }
@@ -160,6 +171,21 @@ fn check(setup: &Setup, candles: &[Candle]) -> Result<(ChargeExchange, Segment),
     Ok(charge)
 }
 
+/// The broker's price for an order, and the day it was read when it is a
+/// published one.
+fn price_of(setup: &Setup, segment: Segment) -> Result<(Option<Fee>, Option<Date>), PlayError> {
+    let (broker, plan) = match &setup.brokerage {
+        Brokerage::LeftOut => return Ok((None, None)),
+        Brokerage::Own(fee) => return Ok((Some(*fee), None)),
+        Brokerage::Published { broker, plan } => (broker, plan.as_deref()),
+    };
+    let Some(segment) = BrokerSegment::of(segment, setup.product.code()) else {
+        return Ok((None, None));
+    };
+    let rate = broker_rate(broker, plan, segment, Channel::Api).map_err(PlayError::NoCharges)?;
+    Ok((rate.map(|rate| rate.fee), rate.map(|rate| rate.read_on)))
+}
+
 /// Plays the first `length` candles. The rest only tell the replay which
 /// candle ends a day, so a day cut short does not look finished.
 pub(super) fn play(
@@ -169,6 +195,7 @@ pub(super) fn play(
     strategy: &mut impl Strategy,
 ) -> Result<(Replay, Vec<Decision>), PlayError> {
     let charge = check(setup, all)?;
+    let (fee, fee_from) = price_of(setup, charge.1)?;
     let candles = &all[..length];
     let mut run = Run {
         setup,
@@ -186,6 +213,11 @@ pub(super) fn play(
         assumed_worst: 0,
         estimated_charges: 0,
         untraded_closes: 0,
+        brokerage_left_out: 0,
+        later_brokerage: 0,
+        fee,
+        fee_from,
+        demat_paid: None,
     };
     let mut equity = Vec::with_capacity(candles.len());
     let mut decisions = Vec::with_capacity(candles.len());
@@ -247,6 +279,8 @@ pub(super) fn play(
         assumed_worst: run.assumed_worst,
         estimated_charges: run.estimated_charges,
         untraded_closes: run.untraded_closes,
+        brokerage_left_out: run.brokerage_left_out,
+        later_brokerage: run.later_brokerage,
     };
     Ok((replay, decisions))
 }
@@ -772,14 +806,11 @@ impl Run<'_> {
         let value = money::mul(price.abs(), Decimal::from(units))
             .and_then(|value| money::mul(value, self.per_unit(day).ok()?))
             .ok_or(PlayError::Overflow)?;
-        let plan = self.setup.brokerage;
-        let brokerage = match plan.fraction {
-            Some(fraction) => money::mul(value, fraction)
-                .ok_or(PlayError::Overflow)?
-                .min(plan.per_order),
-            None => plan.per_order,
-        };
         let lots = units / self.lots(day).map_or(1, |terms| terms.lot_size);
+        let brokerage = match self.fee {
+            Some(fee) => fee.amount(value, lots).map_err(PlayError::NoCharges)?,
+            None => Decimal::ZERO,
+        };
         let leg = calculate_leg(
             exchange,
             segment,
@@ -790,7 +821,23 @@ impl Run<'_> {
             lots,
         )
         .map_err(PlayError::NoCharges)?;
-        self.times(leg.total)
+        let sold_shares = self.setup.product == Product::Cnc && side == Side::Sell;
+        let extra = if sold_shares && self.demat_paid != Some(day) {
+            self.extra(Extra::DematSale, day)?
+        } else {
+            Decimal::ZERO
+        };
+        self.times(money::add(leg.total, extra).ok_or(PlayError::Overflow)?)
+    }
+
+    /// A published broker's other charge; zero when it publishes none.
+    fn extra(&self, kind: Extra, day: Date) -> Result<Decimal, PlayError> {
+        let Brokerage::Published { broker, plan } = &self.setup.brokerage else {
+            return Ok(Decimal::ZERO);
+        };
+        extra_charge(broker, plan.as_deref(), kind, self.rules(day))
+            .map(Option::unwrap_or_default)
+            .map_err(PlayError::NoCharges)
     }
 
     fn times(&self, cost: Decimal) -> Result<Decimal, PlayError> {
@@ -819,6 +866,13 @@ impl Run<'_> {
         if fill.cause != Cause::Expiry && self.is_estimate(fill.side, day)? {
             self.estimated_charges += 1;
         }
+        if fill.cause != Cause::Expiry {
+            self.brokerage_left_out += usize::from(self.fee.is_none());
+            self.later_brokerage += usize::from(self.fee_from.is_some_and(|from| day < from));
+            if self.setup.product == Product::Cnc && fill.side == Side::Sell {
+                self.demat_paid = Some(day);
+            }
+        }
         let per_unit = self.per_unit(day)?;
         self.book.take(fill, from, per_unit)
     }
@@ -832,7 +886,12 @@ impl Run<'_> {
         let day = at.date();
         let side = position.side.opposite();
         let price = self.slip.apply(market, side)?;
-        let charges = self.charges(price, position.units, side, day)?;
+        let mut charges = self.charges(price, position.units, side, day)?;
+        if cause == Cause::DayEnd {
+            // Nobody closed it at the square-off time, so the broker did.
+            let extra = self.times(self.extra(Extra::AutoSquareOff, day)?)?;
+            charges = money::add(charges, extra).ok_or(PlayError::Overflow)?;
+        }
         self.fill(
             Fill {
                 order: String::new(),
