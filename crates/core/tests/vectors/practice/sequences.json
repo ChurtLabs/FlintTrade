@@ -4787,9 +4787,15 @@
         "strategy": "",
         "price_source": null,
         "traded_at": 1797827580,
-        "charges_total": "0.0",
+        "charges_total": "0.6",
         "charges": {
-         "unavailable": "unknown_exchange"
+         "stt": "0.0",
+         "exchange_charges": "0.34",
+         "exchange_label": "NSE transaction",
+         "sebi_fee": "0.09",
+         "stamp_duty": "0.09",
+         "gst": "0.08",
+         "total": "0.6"
         }
        }
       ],
@@ -4799,21 +4805,21 @@
         "realised": "5000.0",
         "unrealised": "0.0",
         "gross": "5000.0",
-        "charges": "105.52000000000001",
-        "net": "4894.48",
+        "charges": "106.12",
+        "net": "4893.88",
         "total_trades": 3,
         "high_water_mark": "4894.48",
-        "max_drawdown": "0.0",
+        "max_drawdown": "0.5999999999994543",
         "updated_at": 1797827580
        }
       ],
       "views": {
        "available": "919876.6",
        "ledger": "1005000.0",
-       "charges": "105.52000000000001",
+       "charges": "106.12",
        "realised": "5000.0",
        "unrealised": "0.0",
-       "net": "4894.48"
+       "net": "4893.88"
       }
      }
     }
@@ -5014,9 +5020,15 @@
         "strategy": "",
         "price_source": null,
         "traded_at": 1797827580,
-        "charges_total": "0.0",
+        "charges_total": "0.6",
         "charges": {
-         "unavailable": "unknown_exchange"
+         "stt": "0.0",
+         "exchange_charges": "0.34",
+         "exchange_label": "NSE transaction",
+         "sebi_fee": "0.09",
+         "stamp_duty": "0.09",
+         "gst": "0.08",
+         "total": "0.6"
         }
        },
        {
@@ -5031,9 +5043,15 @@
         "strategy": "",
         "price_source": null,
         "traded_at": 1797827640,
-        "charges_total": "0.0",
+        "charges_total": "0.51",
         "charges": {
-         "unavailable": "unknown_exchange"
+         "stt": "0.0",
+         "exchange_charges": "0.34",
+         "exchange_label": "NSE transaction",
+         "sebi_fee": "0.09",
+         "stamp_duty": "0.0",
+         "gst": "0.08",
+         "total": "0.51"
         }
        }
       ],
@@ -5043,21 +5061,21 @@
         "realised": "5076.599999999999",
         "unrealised": "0.0",
         "gross": "5076.599999999999",
-        "charges": "105.52000000000001",
-        "net": "4971.079999999999",
+        "charges": "106.63000000000001",
+        "net": "4969.969999999999",
         "total_trades": 4,
-        "high_water_mark": "4971.079999999999",
-        "max_drawdown": "0.0",
+        "high_water_mark": "4969.969999999999",
+        "max_drawdown": "0.5999999999994543",
         "updated_at": 1797827640
        }
       ],
       "views": {
        "available": "1005076.6",
        "ledger": "1005076.6",
-       "charges": "105.52000000000001",
+       "charges": "106.63000000000001",
        "realised": "5076.599999999999",
        "unrealised": "0.0",
-       "net": "4971.079999999999"
+       "net": "4969.969999999999"
       }
      }
     }

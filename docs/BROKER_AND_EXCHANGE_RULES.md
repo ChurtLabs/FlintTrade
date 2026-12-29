@@ -137,4 +137,14 @@ intraday position itself, and Delta Exchange's fees.
   too, because brokers do not publish their old prices.
 
 The state's and the exchanges' charges are in `indian_charges.json`, each with
-the dates it applies from and to.
+the dates it applies from and to. Checked on 29 December 2026:
+
+- Futures and options on USDINR, EURINR, GBPINR and JPYINR pay no transaction
+  tax. The [exchange charge](https://zerodha.com/charges/) is ₹0.35 a lakh on
+  NSE futures and ₹31.10 a lakh of premium on NSE options, plus NSE's investor
+  protection contribution of ₹0.05 and ₹2; BSE charges ₹0.45 and ₹1. Pairs
+  quoted in dollars and interest rate contracts have no rates here, so no
+  estimate is shown for them.
+- The buyer of a commodity option that is exercised pays
+  [0.0001% of the strike price](https://www.nccl.co.in/clearing-settlement/commodity-transaction-tax/)
+  as transaction tax.

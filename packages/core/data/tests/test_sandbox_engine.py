@@ -617,16 +617,16 @@ class TestPracticeCharges:
         assert engine.get_pnl()["net"] == pytest.approx(engine.get_pnl()["gross"] - engine.get_pnl()["charges"])
 
     def test_a_fill_the_table_cannot_price_records_no_charges(self) -> None:
-        """A currency fill keeps no borrowed NSE charges, and shows no estimate."""
+        """A dollar pair keeps no borrowed rupee charges, and shows no estimate."""
         import json
 
         from flinttrade_data.sandbox_engine import _charges_for_fill
 
         total, payload = _charges_for_fill(
-            symbol="USDINR26DECFUT", exchange="CDS", product="NRML", action="BUY", quantity=1, price=84.0
+            symbol="EURUSD26DECFUT", exchange="CDS", product="NRML", action="BUY", quantity=1, price=1.1
         )
         assert total == 0.0
-        assert json.loads(payload) == {"unavailable": "unknown_exchange"}
+        assert json.loads(payload) == {"unavailable": "unknown_instrument"}
 
     def test_practice_fill_uses_the_named_contracts_lot(
         self, engine: SandboxEngine, monkeypatch: pytest.MonkeyPatch
