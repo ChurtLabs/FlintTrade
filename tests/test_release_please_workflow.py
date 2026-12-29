@@ -31,6 +31,21 @@ def test_locked_packages_are_installed_before_the_lock_is_refreshed() -> None:
     assert commands.index(sync) < bump < commands.index("uv lock")
 
 
+def test_an_ordinary_merge_does_not_refresh_the_release_pull_request() -> None:
+    """Each refresh starts every check of that pull request again, ahead of the merge queue."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    triggers = workflow.get("on", workflow.get(True))
+    assert {"schedule", "workflow_dispatch", "push"} == set(triggers)
+    condition = workflow["jobs"]["release-please"]["if"]
+    assert condition.startswith("github.event_name != 'push'")
+    # Merging the release pull request must still create the release, also when
+    # the queue lands it together with others in one push.
+    assert "github.event.commits.*.message" in condition
+    assert "'chore(main): release '" in condition
+    for name, job in workflow["jobs"].items():
+        assert name == "release-please" or "release-please" in job["needs"]
+
+
 def test_a_release_starts_the_native_desk_installers_only() -> None:
     """The first release is the Rust desk; the Electron installers run by hand only."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))

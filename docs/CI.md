@@ -69,7 +69,8 @@ The table shows the work with nothing paused.
 | Rust compiled into the Python app (`crates/core`, `store`, `automation`, `view`, `backtest`, `py`, `backtest-py`; `packages/core/native`, `packages/core/ticks`) | Rust checks, golden contracts and Python package suites, including binding contracts |
 | Other Rust (`apps/`, `xtask/`, and crates the Python app doesn't load, such as `host`, `brokers`, `feed`, `studio` and `golden`) | Rust checks, golden contracts and repository/script invariants |
 | The desk (`apps/desk`) or a crate it uses | The desk checks as well |
-| Dependencies, shared configuration, installation scripts or unknown paths | Every selected surface; dependency assurance also runs |
+| Root tests (`tests/test_*.py`), `supply-chain/` files and workflows that Test does not use | Repository/script invariants and dependency assurance; the desk checks as well for `desk.yml` |
+| Dependencies, shared configuration, shared test helpers, `test.yml`, installation scripts or unknown paths | Every selected surface; dependency assurance also runs |
 
 All repository and Python script tests run in `python-invariants` on every non-draft PR. Documentation guards, install/frozen-lockfile rules, catalogue/count pins and workflow-coverage guards remain present even on docs-only changes.
 
@@ -81,7 +82,7 @@ The required `python-tests` context stands for `changed-surfaces`, `python-invar
 
 Rust changes run up to three jobs, and a merge needs all of them: the required `rust-ticks-tests` context fails unless every selected one succeeded. It keeps its old name because branch protection requires it. `rust-workspace` runs rustfmt, Clippy, the workspace tests (the tick engine's included), cargo-deny and a WebAssembly build of `flinttrade-core` and `flinttrade-view`. `golden-contracts`, which also runs for Python changes, starts a fresh backend behind the Rust host and replays the recorded HTTP exchanges against it. The desk is outside that workspace: Test calls `desk.yml` when `apps/desk` or a crate it uses changes. A merge queue group skips the desk's release build and start-up run, which its pull request has already passed.
 
-A pull request or merge queue run can read a build cache only from its own branch or from main, and Test does not run on main. `rust-cache.yml` therefore compiles the dependencies there, and `rust-workspace`, `golden-contracts` and the Python jobs read the result without saving their own. The `CARGO_*` variables are part of the cache key, so change them in both files; `tests/test_rust_cache_workflow.py` checks that.
+A pull request or merge queue run can read a build cache only from its own branch or from main, and Test does not run on main. `rust-cache.yml` therefore compiles the dependencies there, and `rust-workspace`, `golden-contracts` and the Python jobs read the result without saving their own. The `CARGO_*` variables are part of the cache key, so change them in both files; `tests/test_rust_cache_workflow.py` checks that. The repository's caches share 10 GB, and GitHub drops the least recently used when they pass it. The desk's cache is therefore saved only on main too: do not save a large cache from a pull request.
 
 The Python jobs keep each test's temporary files in memory (`/dev/shm`), because the databases under test sync to disk on every commit, and delete them when the test passes.
 
@@ -105,7 +106,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 | `native-wheels.yml` | Builds and import-checks the two Rust extensions (`tick_engine`, `flinttrade_native`) as wheels for each desktop platform. Called by `desktop-release.yml` and the weekly cross-platform run, or run by hand; publishes nothing |
 | `desktop-release.yml` | manual dispatch only; a release does not start it. A maintainer supplies the immutable release tag and expected commit SHA. Builds the four Electron installers with the wheels from `native-wheels.yml` inside, verifies their packaged contract and publishes them with `SHA256SUMS.txt` only to an empty release target. Without a tag it only uploads build artefacts. The macOS app is signed and notarised only when the complete Apple secret sets are present, otherwise it is sealed ad hoc; the workflow has no Windows signing step. |
 | `pr-title.yml` | Checks that each pull request title follows Conventional Commits (`type(scope): summary`); the title becomes the squash-merge subject on main |
-| `release-please.yml` | Conventional-Commit release/version automation on main; a new release starts `desk-installers.yml` only |
+| `release-please.yml` | Conventional-Commit release/version automation: brings the release pull request up to date daily at 01:30 in India or on a manual run, not after every merge, because each update starts all of its checks again. Run it by hand just before merging that pull request. Merging it creates the release, which starts `desk-installers.yml` only |
 | `refresh-vuln-snapshot.yml` | Weekly/manual offline vulnerability-snapshot refresh |
 | `status-report.yml` | Weekly/manual repository-health report |
 | `site-deploy.yml` | Rebuilds the website (churtlabs/FlintTrade-Website) and puts it online on Cloudflare when docs, READMEs, the design system, the terminal or the install scripts change on main; builds without going online when the `CLOUDFLARE_API_TOKEN` secret is not set |

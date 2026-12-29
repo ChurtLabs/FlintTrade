@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +54,40 @@ def test_previous_inert_paths_stay_non_code_but_licence_checks_run(path: str) ->
 ])
 def test_uncertain_or_shared_changes_run_every_surface(path: str) -> None:
     assert all(classify_paths([path]).values())
+
+
+@pytest.mark.parametrize("path", [
+    ".github/workflows/release-please.yml", ".github/workflows/supply-chain.yml", "tests/test_workflow_policy.py",
+    "supply-chain/cargo-deny-advisories.toml",
+])
+def test_changes_outside_the_app_leave_out_the_package_suites(path: str) -> None:
+    result = classify_paths([path])
+    assert result["dependencies"]
+    assert not any(result[key] for key in ("python", "terminal", "desktop", "rust", "desk"))
+
+
+def test_the_desk_workflow_runs_the_desk() -> None:
+    result = classify_paths([".github/workflows/desk.yml"])
+    assert result["desk"] and not result["python"]
+
+
+@pytest.mark.parametrize("path", [
+    ".github/workflows/rust-cache.yml", ".github/actions/setup/action.yml",
+    "tests/lot_clock.py", "tests/fixtures/test_shape.py",
+])
+def test_inputs_of_the_test_workflow_and_shared_helpers_run_every_surface(path: str) -> None:
+    assert all(classify_paths([path]).values())
+
+
+def test_no_package_test_reads_a_root_test_module() -> None:
+    # The selection above rests on this: root test files are not shared code.
+    reader = re.compile(r"""^\s*(from|import) tests\.test_|["']tests["'] */ *["']test_|["']tests/test_""", re.MULTILINE)
+    root_tests = {path.name for path in (ROOT / "tests").glob("test_*.py")}
+    readers = [
+        path for path in _package_tests()
+        if reader.search(text := (ROOT / path).read_text(encoding="utf-8")) and any(name in text for name in root_tests)
+    ]
+    assert not readers
 
 
 def test_known_python_leaf_does_not_build_unrelated_apps() -> None:
