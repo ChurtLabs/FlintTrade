@@ -781,6 +781,308 @@
         "last_price": "40"
       },
       "expected": []
+    },
+    {
+      "name": "nse share market through an api",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 660
+      },
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "algo-market-orders-nse-shares",
+          "message": "Market orders on shares aren't accepted outside the auctions. Use a limit price."
+        }
+      ]
+    },
+    {
+      "name": "nse share market in the closing auction",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 931
+      },
+      "expected": []
+    },
+    {
+      "name": "nse share market after the closing auction stops taking them",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 936
+      },
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "algo-market-orders-nse-shares",
+          "message": "Market orders on shares aren't accepted outside the auctions. Use a limit price."
+        }
+      ]
+    },
+    {
+      "name": "nse share stop market in the closing auction",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "SELL",
+        "pricetype": "SL-M",
+        "trigger_price": "1500"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 931
+      },
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "algo-market-orders-nse-shares",
+          "message": "Market orders on shares aren't accepted outside the auctions. Use a limit price."
+        }
+      ]
+    },
+    {
+      "name": "nse future market in the pre-open",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "NIFTY29DEC26FUT",
+        "exchange": "NFO",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 541
+      },
+      "expected": []
+    },
+    {
+      "name": "currency future market at the open",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "USDINR29DEC26FUT",
+        "exchange": "CDS",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 541
+      },
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "algo-market-orders-fo-rejected",
+          "message": "Market orders in F&O aren't accepted. Use a limit price."
+        }
+      ]
+    },
+    {
+      "name": "mcx future market through an api",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "GOLDM05JAN27FUT",
+        "exchange": "MCX",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
+        "broker": "upstox",
+        "broker_name": "Upstox",
+        "at_minutes": 660
+      },
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "algo-market-orders-mcx-futures",
+          "message": "Market orders on MCX aren't accepted. Use a limit price."
+        }
+      ]
+    },
+    {
+      "name": "focused it option inside its range",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "FOCIT31DEC2630000CE",
+        "exchange": "BFO",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "90"
+      },
+      "context": {
+        "last_price": "10"
+      },
+      "expected": []
+    },
+    {
+      "name": "focused it option outside its range",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "FOCIT31DEC2630000CE",
+        "exchange": "BFO",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "361"
+      },
+      "context": {
+        "last_price": "200"
+      },
+      "expected": [
+        {
+          "level": "warn",
+          "source": "Exchange",
+          "rule_id": "bse-lpp-focused-it",
+          "message": "Price may be outside the exchange band (₹40–₹360)."
+        }
+      ]
+    },
+    {
+      "name": "bse index future outside its range",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "SENSEX31DEC26FUT",
+        "exchange": "BFO",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "81700"
+      },
+      "context": {
+        "last_price": "80000"
+      },
+      "expected": [
+        {
+          "level": "warn",
+          "source": "Exchange",
+          "rule_id": "bse-lpp-index-futures",
+          "message": "Price may be outside the exchange band (₹78400–₹81600)."
+        }
+      ]
+    },
+    {
+      "name": "focused it future stop past the gap",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "FOCIT31DEC26FUT",
+        "exchange": "BFO",
+        "action": "SELL",
+        "pricetype": "SL",
+        "trigger_price": "9500",
+        "price": "9299"
+      },
+      "context": {},
+      "expected": [
+        {
+          "level": "block",
+          "source": "Exchange",
+          "rule_id": "bse-stop-limit-gap-index-futures",
+          "message": "Stop-loss limit must be within ₹200 of trigger."
+        },
+        {
+          "level": "warn",
+          "source": "Exchange",
+          "rule_id": "bse-lpp-index-futures",
+          "message": "Price may be outside the exchange band (₹9300–₹9700)."
+        }
+      ]
+    },
+    {
+      "name": "dhan mcx intraday at 15:30",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "GOLDM05JAN27FUT",
+        "exchange": "MCX",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "100",
+        "product": "MIS"
+      },
+      "context": {
+        "broker": "dhan",
+        "broker_name": "Dhan",
+        "at_minutes": 930
+      },
+      "expected": []
+    },
+    {
+      "name": "dhan mcx intraday near the winter square off",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "GOLDM05JAN27FUT",
+        "exchange": "MCX",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "100",
+        "product": "MIS"
+      },
+      "context": {
+        "broker": "dhan",
+        "broker_name": "Dhan",
+        "at_minutes": 1416
+      },
+      "expected": [
+        {
+          "level": "warn",
+          "source": "Dhan",
+          "rule_id": "dhan-mcx-square-off-winter",
+          "message": "Intraday MCX positions are closed from 23:40. Exit before then."
+        }
+      ]
+    },
+    {
+      "name": "dhan share intraday near square off",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "pricetype": "LIMIT",
+        "price": "100",
+        "product": "MIS"
+      },
+      "context": {
+        "broker": "dhan",
+        "broker_name": "Dhan",
+        "at_minutes": 916
+      },
+      "expected": [
+        {
+          "level": "warn",
+          "source": "Dhan",
+          "rule_id": "dhan-shares-square-off",
+          "message": "Intraday share positions are closed from 15:20. Exit before then."
+        }
+      ]
     }
   ],
   "stop_loss_limits": [

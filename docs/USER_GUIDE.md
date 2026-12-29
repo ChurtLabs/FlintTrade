@@ -314,7 +314,7 @@ call `POST /v1/auth/mode` while the signed-in name is **Guest**.
 A Live session downgrades with that route. **Connected (read)** is not in the Mode menu.
 Choose **Live** only when the item is enabled. Opening the menu
 does not open the Live dialog. The first eligible Live choice opens
-**Turn on Live** with the line `Orders will be sent from this computer through your broker account. Losses from your own strategy or automation aren't covered by the exchange grievance process.`
+**Turn on Live** with the line `Orders will be sent from this computer through your broker account. The exchange requires your broker to have this undertaking from you: “As a 'Tech Savvy Client' since we are developing our own algos using programming knowledge, we shall have no recourse to the Investor Grievance mechanism of the Exchange in the event of losses incurred on account of the logic of Algo used.”`
 **Turn on Live** stays disabled until **I understand** is ticked. **Cancel**
 leaves the current Mode. The dialog is asked once and comes back only when
 that line changes. Practice never shows it. After **Turn on Live**, or straight

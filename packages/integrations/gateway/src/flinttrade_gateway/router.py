@@ -27,6 +27,7 @@ from flinttrade_core.order_rules import (
     evaluate_order,
     exit_admission,
     facts_from_order,
+    ist_minutes,
 )
 from flinttrade_engine.request_context import RequestContext, parse_selector
 from flinttrade_engine.safety import (
@@ -1051,6 +1052,7 @@ class BrokerRouter:
             order,
             broker=profile["broker"],
             broker_name=profile["broker_name"],
+            at_minutes=ist_minutes(),
         )
         if blocking(results):
             raise OrderRuleRefused(results)

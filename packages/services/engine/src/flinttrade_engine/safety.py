@@ -2089,17 +2089,21 @@ def is_market_open(
     return True
 
 
-def get_expiry_time(exchange: str) -> dt_time:
-    """Return the expiry/settlement time for the given exchange.
+def get_expiry_time(exchange: str, *, on: date | None = None) -> dt_time:
+    """Return the expiry/settlement time for the given exchange on a date (today by default).
 
-    Used for accurate Greeks/theta calculations.
+    Used for accurate Greeks/theta calculations. MCX contracts stop at MCX's
+    close, which moves between 23:30 and 23:55 with the US clock.
     """
+    if exchange == "MCX":
+        from flinttrade_engine import sessions  # noqa: PLC0415
+
+        return sessions.standard_hours("MCX", on or datetime.now(IST).date())[1]
     expiry_times: dict[str, dt_time] = {
         "NFO": dt_time(15, 30),
         "BFO": dt_time(15, 30),
         "CDS": dt_time(12, 30),
         "BCD": dt_time(12, 30),
-        "MCX": dt_time(23, 30),
         "NCO": dt_time(17, 0),
         "DELTA": dt_time(18, 0),  # BTC/ETH weekly options + daily futures: 12:30 UTC = 18:00 IST
     }

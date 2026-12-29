@@ -76,8 +76,8 @@
       "authority": "regulatory",
       "level": "block",
       "source": "Exchange",
-      "description": "NSE rejects API market orders in F&O. Brokers convert them to limit orders with price protection, which may not fill in a fast market.",
-      "check": "note",
+      "description": "NSE takes no market orders from a broker's API in F&O, except from 09:00 to 09:05 in the pre-open session. Some brokers convert them to limit orders with price protection, which may not fill in a fast market.",
+      "check": "algo_market_order",
       "scope": {
         "exchange": "NSE",
         "broker": "all",
@@ -94,8 +94,133 @@
       },
       "effective_from": "2025-08-04",
       "effective_to": null,
+      "parameters": {
+        "auction_windows": [
+          {
+            "from": "09:00",
+            "to": "09:05",
+            "effective_from": "2026-09-07"
+          }
+        ]
+      },
+      "message": "Market orders in F&O aren't accepted. Use a limit price."
+    },
+    {
+      "id": "algo-market-orders-nse-shares",
+      "authority": "regulatory",
+      "level": "block",
+      "source": "Exchange",
+      "description": "NSE takes no market orders from a broker's API on shares, except while an auction takes them: 09:00 to 09:05 in the pre-open and 15:31 to 15:36 in the closing auction.",
+      "check": "algo_market_order",
+      "scope": {
+        "exchange": "NSE",
+        "broker": "all",
+        "instrument": "equity",
+        "order_types": [
+          "MARKET",
+          "SL-M"
+        ],
+        "unless_broker": [
+          "dhan",
+          "kotakneo",
+          "practice"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {
+        "auction_windows": [
+          {
+            "from": "09:00",
+            "to": "09:05",
+            "effective_from": "2026-09-07"
+          },
+          {
+            "from": "15:31",
+            "to": "15:36",
+            "effective_from": "2026-12-07"
+          }
+        ]
+      },
+      "message": "Market orders on shares aren't accepted outside the auctions. Use a limit price."
+    },
+    {
+      "id": "algo-market-orders-bse-shares",
+      "authority": "regulatory",
+      "level": "block",
+      "source": "Exchange",
+      "description": "BSE takes no market orders from a broker's API on shares.",
+      "check": "algo_market_order",
+      "scope": {
+        "exchange": "BSE",
+        "broker": "all",
+        "instrument": "equity",
+        "order_types": [
+          "MARKET",
+          "SL-M"
+        ],
+        "unless_broker": [
+          "dhan",
+          "kotakneo",
+          "practice"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {},
+      "message": "Market orders on shares aren't accepted. Use a limit price."
+    },
+    {
+      "id": "algo-market-orders-bse-futures",
+      "authority": "regulatory",
+      "level": "block",
+      "source": "Exchange",
+      "description": "BSE takes no market orders from a broker's API in F&O.",
+      "check": "algo_market_order",
+      "scope": {
+        "exchange": "BSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "MARKET",
+          "SL-M"
+        ],
+        "unless_broker": [
+          "dhan",
+          "kotakneo",
+          "practice"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
       "parameters": {},
       "message": "Market orders in F&O aren't accepted. Use a limit price."
+    },
+    {
+      "id": "algo-market-orders-mcx-futures",
+      "authority": "regulatory",
+      "level": "block",
+      "source": "Exchange",
+      "description": "MCX takes no market orders from a broker's API.",
+      "check": "algo_market_order",
+      "scope": {
+        "exchange": "MCX",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "MARKET",
+          "SL-M"
+        ],
+        "unless_broker": [
+          "dhan",
+          "kotakneo",
+          "practice"
+        ]
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {},
+      "message": "Market orders on MCX aren't accepted. Use a limit price."
     },
     {
       "id": "market-order-needs-trade-today",
@@ -192,6 +317,36 @@
       "message": "Stop-loss limit must be within ₹{max_gap} of trigger."
     },
     {
+      "id": "bse-stop-limit-gap-index-futures",
+      "authority": "exchange",
+      "level": "block",
+      "source": "Exchange",
+      "description": "BSE rejects a stop-loss limit on an index future more than 2% from its trigger price, or ₹200 for a trigger up to ₹10,000.",
+      "check": "stop_limit_gap",
+      "scope": {
+        "exchange": "BSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "SL"
+        ],
+        "underlying": [
+          "SENSEX",
+          "SENSEX50",
+          "BANKEX",
+          "FOCIT"
+        ]
+      },
+      "effective_from": "2026-02-09",
+      "effective_to": null,
+      "parameters": {
+        "max_gap_pct": 2,
+        "min_gap_inr": 200,
+        "flat_gap_up_to_trigger_inr": 10000
+      },
+      "message": "Stop-loss limit must be within ₹{max_gap} of trigger."
+    },
+    {
       "id": "nse-options-operating-range",
       "authority": "exchange",
       "level": "warn",
@@ -242,6 +397,34 @@
       "family": "option_price_band"
     },
     {
+      "id": "bse-lpp-focused-it",
+      "authority": "exchange",
+      "level": "warn",
+      "source": "Exchange",
+      "description": "BSE's price protection range on Focused IT options is wider: 80% of the reference price, and at least ₹80.",
+      "check": "price_band",
+      "scope": {
+        "exchange": "BSE",
+        "broker": "all",
+        "instrument": "option",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ],
+        "underlying": [
+          "FOCIT"
+        ]
+      },
+      "effective_from": "2026-05-11",
+      "effective_to": null,
+      "parameters": {
+        "band_pct": 80,
+        "min_band_inr": 80
+      },
+      "message": "Price may be outside the exchange band (₹{low}–₹{high}).",
+      "family": "option_price_band"
+    },
+    {
       "id": "bse-limit-price-protection",
       "authority": "exchange",
       "level": "warn",
@@ -265,6 +448,62 @@
       },
       "message": "Price may be outside the exchange band (₹{low}–₹{high}).",
       "family": "option_price_band"
+    },
+    {
+      "id": "bse-lpp-index-futures",
+      "authority": "exchange",
+      "level": "warn",
+      "source": "Exchange",
+      "description": "BSE rejects limit orders on an index future outside its price protection range: 2% of the reference price, and at least ₹200.",
+      "check": "price_band",
+      "scope": {
+        "exchange": "BSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ],
+        "underlying": [
+          "SENSEX",
+          "SENSEX50",
+          "BANKEX",
+          "FOCIT"
+        ]
+      },
+      "effective_from": "2025-12-01",
+      "effective_to": null,
+      "parameters": {
+        "band_pct": 2,
+        "min_band_inr": 200
+      },
+      "message": "Price may be outside the exchange band (₹{low}–₹{high}).",
+      "family": "future_price_band"
+    },
+    {
+      "id": "bse-lpp-stock-futures",
+      "authority": "exchange",
+      "level": "warn",
+      "source": "Exchange",
+      "description": "BSE rejects limit orders on a stock future outside its price protection range: 3% of the reference price, and at least ₹1.50.",
+      "check": "price_band",
+      "scope": {
+        "exchange": "BSE",
+        "broker": "all",
+        "instrument": "future",
+        "order_types": [
+          "LIMIT",
+          "SL"
+        ]
+      },
+      "effective_from": "2025-12-01",
+      "effective_to": null,
+      "parameters": {
+        "band_pct": 3,
+        "min_band_inr": 1.5
+      },
+      "message": "Price may be outside the exchange band (₹{low}–₹{high}).",
+      "family": "future_price_band"
     },
     {
       "id": "nse-limit-price-protection-options",
@@ -375,7 +614,7 @@
       "authority": "regulatory",
       "level": "warn",
       "source": "Regulation",
-      "description": "Live API trading requires a client undertaking to the broker that the strategy is self-built. Losses from its logic are outside the exchange grievance process.",
+      "description": "Brokers take a written undertaking from every client who trades through an API. It says the client develops their own algos using programming knowledge, and gives up the exchange's grievance process for losses from an algo's logic. A broker can refuse API access without it.",
       "check": "live_acknowledgement",
       "scope": {
         "exchange": "all",
@@ -388,7 +627,7 @@
       "effective_from": "2026-11-20",
       "effective_to": null,
       "parameters": {},
-      "message": "Orders will be sent from this computer through your broker account. Losses from your own strategy or automation aren't covered by the exchange grievance process."
+      "message": "Orders will be sent from this computer through your broker account. The exchange requires your broker to have this undertaking from you: “As a 'Tech Savvy Client' since we are developing our own algos using programming knowledge, we shall have no recourse to the Investor Grievance mechanism of the Exchange in the event of losses incurred on account of the logic of Algo used.”"
     },
     {
       "id": "kotak-market-order-no-ltp",
@@ -617,6 +856,56 @@
       "message": "Market orders are sent as limits within {band} of the last price and may not fill."
     },
     {
+      "id": "dhan-mcx-square-off-winter",
+      "authority": "broker",
+      "level": "warn",
+      "source": "Dhan",
+      "description": "Dhan squares off open intraday MCX positions from 23:40 while MCX closes at 23:55.",
+      "check": "square_off",
+      "scope": {
+        "exchange": "MCX",
+        "broker": "dhan",
+        "instrument": "derivative",
+        "order_types": [
+          "all"
+        ],
+        "product": "MIS"
+      },
+      "effective_from": "2026-11-02",
+      "effective_to": "2027-03-12",
+      "parameters": {
+        "square_off_from": "23:40",
+        "warn_minutes_before": 5
+      },
+      "message": "Intraday MCX positions are closed from {square_off_from}. Exit before then.",
+      "family": "dhan_square_off"
+    },
+    {
+      "id": "dhan-mcx-square-off",
+      "authority": "broker",
+      "level": "warn",
+      "source": "Dhan",
+      "description": "Dhan squares off open intraday MCX positions from 23:15 while MCX closes at 23:30.",
+      "check": "square_off",
+      "scope": {
+        "exchange": "MCX",
+        "broker": "dhan",
+        "instrument": "derivative",
+        "order_types": [
+          "all"
+        ],
+        "product": "MIS"
+      },
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "parameters": {
+        "square_off_from": "23:15",
+        "warn_minutes_before": 5
+      },
+      "message": "Intraday MCX positions are closed from {square_off_from}. Exit before then.",
+      "family": "dhan_square_off"
+    },
+    {
       "id": "dhan-intraday-square-off",
       "authority": "broker",
       "level": "warn",
@@ -638,7 +927,58 @@
         "square_off_from": "15:25",
         "warn_minutes_before": 5
       },
-      "message": "Intraday F&O positions are closed from {square_off_from}. Exit before then."
+      "message": "Intraday F&O positions are closed from {square_off_from}. Exit before then.",
+      "family": "dhan_square_off"
+    },
+    {
+      "id": "dhan-shares-square-off",
+      "authority": "broker",
+      "level": "warn",
+      "source": "Dhan",
+      "description": "Dhan squares off open intraday share positions from 15:20.",
+      "check": "square_off",
+      "scope": {
+        "exchange": "all",
+        "broker": "dhan",
+        "instrument": "equity",
+        "order_types": [
+          "all"
+        ],
+        "product": "MIS"
+      },
+      "effective_from": "2026-12-07",
+      "effective_to": null,
+      "parameters": {
+        "square_off_from": "15:20",
+        "warn_minutes_before": 5
+      },
+      "message": "Intraday share positions are closed from {square_off_from}. Exit before then.",
+      "family": "dhan_square_off"
+    },
+    {
+      "id": "dhan-shares-square-off-before-december-2026",
+      "authority": "broker",
+      "level": "warn",
+      "source": "Dhan",
+      "description": "Dhan squared off open intraday share positions from 15:10 until 6 December 2026.",
+      "check": "square_off",
+      "scope": {
+        "exchange": "all",
+        "broker": "dhan",
+        "instrument": "equity",
+        "order_types": [
+          "all"
+        ],
+        "product": "MIS"
+      },
+      "effective_from": "2026-08-03",
+      "effective_to": "2026-12-06",
+      "parameters": {
+        "square_off_from": "15:10",
+        "warn_minutes_before": 5
+      },
+      "message": "Intraday share positions are closed from {square_off_from}. Exit before then.",
+      "family": "dhan_square_off"
     },
     {
       "id": "practice-market-price-cap",

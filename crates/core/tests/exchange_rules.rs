@@ -236,3 +236,231 @@ fn a_practice_exit_past_the_range_is_accepted_and_can_be_moved() {
     book.modify(placed.order_id, &moved(10), now)
         .expect("exit moved");
 }
+
+/// A market or stop-market order sent through a broker's API, at `at` minutes.
+fn api_market(symbol: &str, exchange: &str, order_type: OrderType, at: Option<u32>) -> OrderFacts {
+    let mut facts = OrderFacts::new(symbol, exchange, order_type, Side::Buy);
+    facts.broker = "upstox".to_owned();
+    facts.at_minutes = at;
+    facts
+}
+
+const fn hm(hour: u32, minute: u32) -> u32 {
+    hour * 60 + minute
+}
+
+/// Every client order through an API is an algo order, and the exchanges take
+/// no algo market orders: NSE/MSD/67753 of 29 April 2025, point 8.1.1.12 (all
+/// segments) and 8.1.2.1 (commodities); BSE notice 20240212-41.
+#[test]
+fn an_api_market_order_is_refused_on_shares_futures_and_mcx() {
+    for (symbol, exchange, rule) in [
+        ("RELIANCE", "NSE", "algo-market-orders-nse-shares"),
+        ("RELIANCE", "BSE", "algo-market-orders-bse-shares"),
+        (INDEX_FUTURE, "NFO", "algo-market-orders-fo-rejected"),
+        ("SENSEX31DEC26FUT", "BFO", "algo-market-orders-bse-futures"),
+        ("GOLDM05JAN27FUT", "MCX", "algo-market-orders-mcx-futures"),
+    ] {
+        for order_type in [OrderType::Market, OrderType::StopMarket] {
+            let facts = api_market(symbol, exchange, order_type, Some(hm(11, 0)));
+            assert_eq!(blocks(&facts), [rule], "{exchange} {order_type:?}");
+        }
+        // The brokers that turn a market order into a protected limit, and
+        // Practice, which sends nothing to an exchange.
+        for broker in ["dhan", "kotakneo", "practice"] {
+            let mut facts = api_market(symbol, exchange, OrderType::Market, Some(hm(11, 0)));
+            facts.broker = broker.to_owned();
+            assert!(blocks(&facts).is_empty(), "{exchange} {broker}");
+        }
+    }
+    let share = api_market("RELIANCE", "NSE", OrderType::Market, None);
+    assert!(blocks_on(&share, date!(2026 - 03 - 31)).is_empty());
+    // Crypto is not on an Indian exchange.
+    let crypto = api_market("BTCUSD", "CRYPTO", OrderType::Market, None);
+    assert!(blocks(&crypto).is_empty());
+}
+
+/// NSE/CMTR/73362, 4.4.2, and NSE's pre-open pages: an algo market order is
+/// taken while the auctions take market orders.
+#[test]
+fn nse_takes_an_api_market_order_in_its_auctions_only() {
+    let share = |at| blocks(&api_market("RELIANCE", "NSE", OrderType::Market, at));
+    let refused = ["algo-market-orders-nse-shares"];
+    assert_eq!(share(Some(hm(8, 59))), refused);
+    assert!(share(Some(hm(9, 0))).is_empty());
+    assert!(share(Some(hm(9, 4))).is_empty());
+    assert_eq!(share(Some(hm(9, 5))), refused);
+    assert_eq!(share(Some(hm(15, 30))), refused);
+    assert!(share(Some(hm(15, 31))).is_empty());
+    assert!(share(Some(hm(15, 35))).is_empty());
+    assert_eq!(share(Some(hm(15, 36))), refused);
+    // A time nobody gave is not an auction.
+    assert_eq!(share(None), refused);
+    // The auctions take limit and market orders, never a stop.
+    let stop = api_market("RELIANCE", "NSE", OrderType::StopMarket, Some(hm(15, 32)));
+    assert_eq!(blocks(&stop), refused);
+    // Before each auction's own first day.
+    let closing = api_market("RELIANCE", "NSE", OrderType::Market, Some(hm(15, 32)));
+    assert_eq!(blocks_on(&closing, date!(2026 - 12 - 04)), refused);
+    let opening = api_market("RELIANCE", "NSE", OrderType::Market, Some(hm(9, 1)));
+    assert_eq!(blocks_on(&opening, date!(2026 - 09 - 04)), refused);
+
+    // Futures have the pre-open and no closing auction.
+    let future =
+        |exchange, symbol, at| blocks(&api_market(symbol, exchange, OrderType::Market, Some(at)));
+    let refused = ["algo-market-orders-fo-rejected"];
+    assert!(future("NFO", INDEX_FUTURE, hm(9, 2)).is_empty());
+    assert_eq!(future("NFO", INDEX_FUTURE, hm(15, 32)), refused);
+    // Currency trades from 09:00 and has no pre-open.
+    assert_eq!(future("CDS", "USDINR29DEC26FUT", hm(9, 2)), refused);
+    // The exceptions are NSE's own.
+    assert!(!future("BFO", "SENSEX31DEC26FUT", hm(9, 2)).is_empty());
+    assert!(!future("MCX", "GOLDM05JAN27FUT", hm(9, 2)).is_empty());
+}
+
+fn on_bse(mut facts: OrderFacts) -> OrderFacts {
+    facts.exchange = "BFO".to_owned();
+    facts
+}
+
+fn warned(facts: &OrderFacts, on: Date) -> Vec<&'static str> {
+    evaluate(facts, on)
+        .expect("rules")
+        .iter()
+        .filter(|r| r.level == Level::Warn)
+        .map(|r| r.rule_id)
+        .collect()
+}
+
+/// BSE's Focused IT contracts (May 2026): options 80%, ₹80 at least; futures
+/// 2%, ₹200 at least.
+#[test]
+fn focused_it_options_have_their_own_wider_range() {
+    let on = date!(2026 - 05 - 11);
+    let buy = |price, last| on_bse(limit("FOCIT28MAY2630000CE", Side::Buy, price, last));
+    assert!(warned(&buy("90", "10"), on).is_empty());
+    assert_eq!(warned(&buy("90.05", "10"), on), ["bse-lpp-focused-it"]);
+    assert!(warned(&buy("360", "200"), on).is_empty());
+    assert_eq!(warned(&buy("360.05", "200"), on), ["bse-lpp-focused-it"]);
+    // The others keep 40% and ₹20.
+    let sensex = on_bse(limit("SENSEX28MAY2680000CE", Side::Buy, "281", "200"));
+    assert_eq!(warned(&sensex, on), ["bse-limit-price-protection"]);
+}
+
+/// BSE notice 20251128-56: index futures 2%, ₹200 at least.
+#[test]
+fn bse_futures_have_ranges() {
+    for symbol in ["SENSEX31DEC26FUT", "BANKEX31DEC26FUT", "FOCIT31DEC26FUT"] {
+        let ok = on_bse(limit(symbol, Side::Buy, "81600", "80000"));
+        assert!(warned(&ok, TODAY).is_empty(), "{symbol}");
+        let high = on_bse(limit(symbol, Side::Buy, "81601", "80000"));
+        assert_eq!(warned(&high, TODAY), ["bse-lpp-index-futures"], "{symbol}");
+    }
+    let small = on_bse(limit("FOCIT31DEC26FUT", Side::Sell, "4800", "5000"));
+    assert!(warned(&small, TODAY).is_empty());
+    let share = on_bse(limit("RELIANCE31DEC26FUT", Side::Buy, "1031", "1000"));
+    assert_eq!(warned(&share, TODAY), ["bse-lpp-stock-futures"]);
+    let share = on_bse(limit("RELIANCE31DEC26FUT", Side::Buy, "1030", "1000"));
+    assert!(warned(&share, TODAY).is_empty());
+}
+
+/// BSE notice 20260114-28: an index future's stop keeps its limit within
+/// ₹200 up to a trigger of ₹10,000, else within 2%.
+#[test]
+fn bse_index_future_stops_keep_the_limit_near_the_trigger() {
+    let stop = |symbol, trigger, price| on_bse(stop(symbol, Side::Sell, trigger, price));
+    const RULE: &str = "bse-stop-limit-gap-index-futures";
+    assert!(blocks(&stop("SENSEX31DEC26FUT", "80000", "78400")).is_empty());
+    assert_eq!(blocks(&stop("SENSEX31DEC26FUT", "80000", "78399")), [RULE]);
+    assert!(blocks(&stop("FOCIT31DEC26FUT", "10000", "9800")).is_empty());
+    assert_eq!(blocks(&stop("FOCIT31DEC26FUT", "10000", "9799")), [RULE]);
+    // The notice covers index contracts only.
+    assert!(blocks(&stop("RELIANCE31DEC26FUT", "1000", "900")).is_empty());
+    // A protective stop FlintTrade prices lands inside it.
+    let placed = stop_loss_limit_price(
+        "SENSEX31DEC26FUT",
+        "BFO",
+        Side::Sell,
+        d("80000"),
+        "all",
+        "",
+        d("0.05"),
+        TODAY,
+    );
+    assert_eq!(placed, Ok(d("78400.00")));
+}
+
+/// Dhan's square-off times: its notice of 3 December 2026 (shares 15:20 and
+/// F&O 15:25 from 7 December), and its post of 6 November 2026 for MCX.
+#[test]
+fn dhan_closes_each_segment_at_its_own_time() {
+    let warned_at = |symbol, exchange, at, on| {
+        let mut facts = OrderFacts::new(symbol, exchange, OrderType::Limit, Side::Buy);
+        facts.price = Some(d("100"));
+        facts.broker = "dhan".to_owned();
+        facts.product = "MIS".to_owned();
+        facts.at_minutes = Some(at);
+        warned(&facts, on)
+    };
+    for (symbol, exchange, on, from, rule) in [
+        (
+            "RELIANCE",
+            "NSE",
+            TODAY,
+            hm(15, 20),
+            "dhan-shares-square-off",
+        ),
+        (
+            "RELIANCE",
+            "BSE",
+            TODAY,
+            hm(15, 20),
+            "dhan-shares-square-off",
+        ),
+        (
+            "RELIANCE",
+            "NSE",
+            date!(2026 - 12 - 04),
+            hm(15, 10),
+            "dhan-shares-square-off-before-december-2026",
+        ),
+        (
+            INDEX_FUTURE,
+            "NFO",
+            TODAY,
+            hm(15, 25),
+            "dhan-intraday-square-off",
+        ),
+        (
+            "GOLDM05JAN27FUT",
+            "MCX",
+            TODAY,
+            hm(23, 40),
+            "dhan-mcx-square-off-winter",
+        ),
+        (
+            "GOLDM05APR27FUT",
+            "MCX",
+            date!(2027 - 03 - 15),
+            hm(23, 15),
+            "dhan-mcx-square-off",
+        ),
+    ] {
+        assert!(
+            warned_at(symbol, exchange, from - 6, on).is_empty(),
+            "{rule}"
+        );
+        assert_eq!(warned_at(symbol, exchange, from - 5, on), [rule]);
+    }
+}
+
+/// NSE/INSP/77559 of 20 November 2026, paragraph 4.
+#[test]
+fn the_live_message_shows_the_undertaking_in_full() {
+    let row = rule_by_id("self-built-algo-undertaking").expect("row");
+    assert!(row.message.contains(
+        "“As a 'Tech Savvy Client' since we are developing our own algos using programming \
+         knowledge, we shall have no recourse to the Investor Grievance mechanism of the Exchange \
+         in the event of losses incurred on account of the logic of Algo used.”"
+    ));
+}

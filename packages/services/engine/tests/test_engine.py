@@ -208,7 +208,11 @@ class TestMarketHours:
 
     def test_get_expiry_time_mcx(self):
         from flinttrade_engine.safety import get_expiry_time
-        assert get_expiry_time("MCX") == time(23, 30)
+        # 23:55 while US daylight saving is off, 2 Nov 2026 to 12 Mar 2027.
+        assert get_expiry_time("MCX", on=date(2026, 10, 30)) == time(23, 30)
+        assert get_expiry_time("MCX", on=date(2026, 11, 2)) == time(23, 55)
+        assert get_expiry_time("MCX", on=date(2027, 3, 12)) == time(23, 55)
+        assert get_expiry_time("MCX", on=date(2027, 3, 15)) == time(23, 30)
 
     def test_get_expiry_time_default(self):
         from flinttrade_engine.safety import get_expiry_time
