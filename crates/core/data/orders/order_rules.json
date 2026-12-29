@@ -122,8 +122,10 @@
         ],
         "unless_broker": [
           "dhan",
+          "indmoney",
           "kotakneo",
-          "practice"
+          "practice",
+          "upstox"
         ]
       },
       "effective_from": "2026-04-01",
@@ -161,8 +163,10 @@
         ],
         "unless_broker": [
           "dhan",
+          "indmoney",
           "kotakneo",
-          "practice"
+          "practice",
+          "upstox"
         ]
       },
       "effective_from": "2026-04-01",

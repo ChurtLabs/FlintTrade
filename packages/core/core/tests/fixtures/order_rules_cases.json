@@ -792,8 +792,8 @@
         "pricetype": "MARKET"
       },
       "context": {
-        "broker": "upstox",
-        "broker_name": "Upstox",
+        "broker": "groww",
+        "broker_name": "Groww",
         "at_minutes": 660
       },
       "expected": [
@@ -815,9 +815,25 @@
         "pricetype": "MARKET"
       },
       "context": {
+        "broker": "groww",
+        "broker_name": "Groww",
+        "at_minutes": 931
+      },
+      "expected": []
+    },
+    {
+      "name": "nse share market through a broker that protects the price",
+      "on": "2026-12-21",
+      "order": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "pricetype": "MARKET"
+      },
+      "context": {
         "broker": "upstox",
         "broker_name": "Upstox",
-        "at_minutes": 931
+        "at_minutes": 660
       },
       "expected": []
     },
@@ -831,8 +847,8 @@
         "pricetype": "MARKET"
       },
       "context": {
-        "broker": "upstox",
-        "broker_name": "Upstox",
+        "broker": "groww",
+        "broker_name": "Groww",
         "at_minutes": 936
       },
       "expected": [
@@ -855,8 +871,8 @@
         "trigger_price": "1500"
       },
       "context": {
-        "broker": "upstox",
-        "broker_name": "Upstox",
+        "broker": "groww",
+        "broker_name": "Groww",
         "at_minutes": 931
       },
       "expected": [

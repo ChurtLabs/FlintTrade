@@ -240,7 +240,7 @@ fn a_practice_exit_past_the_range_is_accepted_and_can_be_moved() {
 /// A market or stop-market order sent through a broker's API, at `at` minutes.
 fn api_market(symbol: &str, exchange: &str, order_type: OrderType, at: Option<u32>) -> OrderFacts {
     let mut facts = OrderFacts::new(symbol, exchange, order_type, Side::Buy);
-    facts.broker = "upstox".to_owned();
+    facts.broker = "groww".to_owned();
     facts.at_minutes = at;
     facts
 }
@@ -278,6 +278,20 @@ fn an_api_market_order_is_refused_on_shares_futures_and_mcx() {
     // Crypto is not on an Indian exchange.
     let crypto = api_market("BTCUSD", "CRYPTO", OrderType::Market, None);
     assert!(blocks(&crypto).is_empty());
+}
+
+/// Upstox puts its own price protection on a market order on shares, and
+/// INDmoney turns it into a limit order at the live price, so nothing the
+/// exchange refuses is sent. Groww publishes no such step.
+#[test]
+fn brokers_that_protect_market_orders_on_shares_take_them() {
+    for exchange in ["NSE", "BSE"] {
+        for (broker, refusals) in [("indmoney", 0), ("upstox", 0), ("groww", 1)] {
+            let mut facts = api_market("RELIANCE", exchange, OrderType::Market, Some(hm(11, 0)));
+            facts.broker = broker.to_owned();
+            assert_eq!(blocks(&facts).len(), refusals, "{exchange} {broker}");
+        }
+    }
 }
 
 /// NSE/CMTR/73362, 4.4.2, and NSE's pre-open pages: an algo market order is
