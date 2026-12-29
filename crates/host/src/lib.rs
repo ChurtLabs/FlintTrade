@@ -32,6 +32,7 @@ mod local;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
+pub mod reports;
 pub mod signin;
 pub mod terminal;
 
@@ -55,6 +56,7 @@ use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
+use crate::reports::ReportRoutes;
 use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
 
@@ -66,6 +68,7 @@ pub struct Host {
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
     backups: Option<Arc<BackupRoutes>>,
+    reports: Option<Arc<ReportRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
@@ -90,6 +93,7 @@ impl Host {
             prices: None,
             engine: None,
             backups: None,
+            reports: None,
             sign_in: None,
             recorder: None,
             brokers: None,
@@ -121,6 +125,13 @@ impl Host {
     #[must_use]
     pub fn with_backups(mut self, routes: BackupRoutes) -> Self {
         self.backups = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves the problem and crash report routes too.
+    #[must_use]
+    pub fn with_reports(mut self, routes: ReportRoutes) -> Self {
+        self.reports = Some(Arc::new(routes));
         self
     }
 
@@ -188,6 +199,11 @@ impl Host {
             && BackupRoutes::serves(request.uri().path())
         {
             return backups.handle(request, peer).await;
+        }
+        if let Some(reports) = &self.reports
+            && ReportRoutes::serves(request.uri().path())
+        {
+            return reports.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())

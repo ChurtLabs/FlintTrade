@@ -30,10 +30,12 @@ use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
+use flinttrade_host::reports::{self, ReportRoutes, Sender};
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
+use flinttrade_report::{App, Reports};
 use flinttrade_store::{Workspace, WorkspaceLease};
 use tokio::sync::watch;
 
@@ -98,6 +100,9 @@ impl Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    if let Some(folder) = reports::folder() {
+        flinttrade_report::crash::record_crashes(App::Engine, folder);
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -265,6 +270,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         println!("FLINTTRADE_HOST_RUST_ORDER_ROUTES on");
     }
     host = host.with_backups(BackupRoutes::of(&workspace));
+    let sender =
+        reports::folder().map(|folder| Sender::new(Reports::at(folder), reports::RECEIVER));
+    if let Some(sender) = &sender {
+        host = host.with_reports(ReportRoutes::new(&workspace, sender.clone()));
+    }
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
     let mut gateways = Vec::new();
     if let Some(dir) = remote_dir {
@@ -288,6 +298,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     }
     println!("FLINTTRADE_HOST_READY listen={host_addr}");
     let backing_up = tokio::spawn(daily_backup.keep());
+    let reporting = sender.map(|sender| tokio::spawn(sender.keep_sending()));
 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {
@@ -304,6 +315,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         0
     };
     backing_up.abort();
+    if let Some(reporting) = reporting {
+        reporting.abort();
+    }
     let _ = shutdown.send(true);
     let _ = server.await;
     for gateway in gateways {

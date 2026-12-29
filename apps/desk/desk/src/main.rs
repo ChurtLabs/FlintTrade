@@ -90,6 +90,13 @@ fn main() {
         gpu_info();
         return;
     }
+    // The engine looks in the same folder (crates/host/src/reports.rs).
+    flinttrade_report::crash::record_crashes(
+        flinttrade_report::App::Desk,
+        flinttrade_desk_core::settings::config_dir()
+            .join("logs")
+            .join("problem-reports"),
+    );
     match logbook::init(&options.log) {
         Ok(path) => logbook::note(&format!("log: writing to {}", path.display())),
         Err(e) => eprintln!(
