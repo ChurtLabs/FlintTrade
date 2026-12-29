@@ -3,13 +3,15 @@
 //!
 //! Every submit route (place, routed place, exit-all, a bracket) goes
 //! through admission before anything is placed (row 8). A Practice place
-//! then reaches the Practice book; a Live write stops after its admission
-//! with HTTP 403 `live_path_locked` and nothing is sent.
+//! then reaches the Practice book; a Live place, change or cancel goes to
+//! the sender ([`crate::live_orders`]), which in the app answers HTTP 403
+//! `live_path_locked` and sends nothing. A bracket and exit-all are never
+//! handed to it: they stop at the same answer here.
 
 use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
-use flinttrade_core::ai_orders::AiSource;
+use flinttrade_core::ai_orders::{AI_ACTOR_ID, AiSource};
 use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
@@ -17,6 +19,7 @@ use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::closed::{Net, closed_results};
+use flinttrade_core::safety::gate::{ActorType, Mode as GateMode, RequestIdentity};
 use flinttrade_core::safety::kill::WriteRefusal;
 use flinttrade_core::safety::shock::Leg;
 use flinttrade_core::session::Calendar;
@@ -30,6 +33,7 @@ use crate::live::{
     live_path_locked, live_target, one_percent_warning, order_type_of, price_of, quantity_of,
     quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warnings,
 };
+use crate::live_orders::{LiveOrders, LiveWrite, Turn};
 use crate::margins::{self, Opening};
 use crate::mode_switch::trader;
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
@@ -42,6 +46,9 @@ pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
 
 /// The exit-all route.
 pub const EXIT_ALL_PATH: &str = "/api/v1/positions/exit-all";
+
+/// How long a Live write waits for the one before it on its account.
+const TURN_WAIT: Duration = Duration::from_secs(20);
 
 /// How often a waiting order looks for its first price.
 const PRICE_LOOK: Duration = Duration::from_millis(50);
@@ -194,19 +201,19 @@ fn by_ai(state: &mut Held<'_>, services: &Services, request: &Request, ai: AiSou
     if let Some(refused) = kill_block(state, services, &selector) {
         return refused;
     }
+    let by = ai_identity(ai);
     match action {
         "cancel" => match ai_permission::check(state, services, ai, &selector, || true) {
             Some(refused) => refused,
-            None => live_cancel(state, services, &body, &selector),
+            None => live_cancel(state, services, &body, &selector, &by),
         },
         "modify" => {
-            if let Some(refused) = ai_permission::check(state, services, ai, &selector, || false) {
+            if let Some(refused) = ai_refused(state, services, ai, &selector, None) {
                 return refused;
             }
             match ai_change(state, services, &body, &selector) {
-                Ok(answer) => {
-                    ai_permission::check(state, services, ai, &selector, || false).unwrap_or(answer)
-                }
+                Ok(change) => ai_refused(state, services, ai, &selector, None)
+                    .unwrap_or_else(|| send_change(state, services, &selector, &by, change)),
                 Err(refused) => refused,
             }
         }
@@ -215,8 +222,7 @@ fn by_ai(state: &mut Held<'_>, services: &Services, request: &Request, ai: AiSou
                 Ok(order) => order,
                 Err(refused) => return refused,
             };
-            let closes = || reduces_live(services, &selector, &order, None);
-            if let Some(refused) = ai_permission::check(state, services, ai, &selector, closes) {
+            if let Some(refused) = ai_refused(state, services, ai, &selector, Some(&order)) {
                 return refused;
             }
             let admitted = admit_live(
@@ -229,12 +235,121 @@ fn by_ai(state: &mut Held<'_>, services: &Services, request: &Request, ai: AiSou
                 None,
             );
             match admitted {
-                Ok(warnings) => ai_permission::check(state, services, ai, &selector, closes)
-                    .unwrap_or_else(|| with_warnings(live_path_locked(), warnings)),
+                Ok(admitted) => ai_refused(state, services, ai, &selector, Some(&order))
+                    .unwrap_or_else(|| {
+                        send_place(state, services, &selector, &by, &order, admitted)
+                    }),
                 Err(refused) => refused,
             }
         }
     }
+}
+
+/// Why `ai` may not send for `selector` now. After its permission's last day
+/// an `order` that closes a position still may, and the account is read for
+/// that with the state let go.
+fn ai_refused(
+    state: &mut Held<'_>,
+    services: &Services,
+    ai: AiSource,
+    selector: &str,
+    order: Option<&OrderBody>,
+) -> Option<Response> {
+    let refused = ai_permission::check(state, services, ai, selector, || false)?;
+    let closes =
+        order.is_some_and(|order| state.unlocked(|| reduces_live(services, selector, order, None)));
+    if !closes {
+        return Some(refused);
+    }
+    ai_permission::check(state, services, ai, selector, || true)
+}
+
+/// An AI with no session of the person's, as the gate signs it.
+fn ai_identity(ai: AiSource) -> RequestIdentity {
+    RequestIdentity {
+        jti: ai.code().to_owned(),
+        actor_type: ActorType::Agent,
+        actor_id: AI_ACTOR_ID.to_owned(),
+        mode: GateMode::Live,
+        intent_source: Some(ai.code().to_owned()),
+        external_nonce_hash: None,
+    }
+}
+
+/// Whoever is behind an order in `session`, as the gate signs them.
+fn identity(session: &Session, trader: Trader) -> RequestIdentity {
+    RequestIdentity {
+        jti: session.token_id(),
+        actor_type: match trader {
+            Trader::User => ActorType::Human,
+            Trader::Ai => ActorType::Agent,
+        },
+        actor_id: session.subject(),
+        mode: GateMode::Live,
+        intent_source: None,
+        external_nonce_hash: None,
+    }
+}
+
+/// The account's turn to write, waited for with the state let go.
+fn turn<'s>(
+    state: &mut Held<'_>,
+    services: &'s Services,
+    selector: &str,
+) -> Result<Turn<'s>, Response> {
+    state
+        .unlocked(|| services.turns.take(selector, TURN_WAIT))
+        .ok_or_else(|| {
+            Response::coded(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "live_account_busy",
+                "Not sent. The order before it on this account is still on its way. Try again in a moment.",
+            )
+        })
+}
+
+/// Hands one write to the sender, with the state let go.
+fn send(
+    state: &mut Held<'_>,
+    services: &Services,
+    selector: &str,
+    by: &RequestIdentity,
+    write: impl FnOnce(&dyn LiveOrders, &LiveWrite<'_>) -> Response,
+) -> Response {
+    state.sending_on(services, selector, |latch| {
+        write(
+            services.live_orders.as_ref(),
+            &LiveWrite::new(selector, by, latch),
+        )
+    })
+}
+
+fn send_place(
+    state: &mut Held<'_>,
+    services: &Services,
+    selector: &str,
+    by: &RequestIdentity,
+    order: &OrderBody,
+    admitted: Admitted<'_>,
+) -> Response {
+    let answer = send(state, services, selector, by, |orders, write| {
+        orders.place(write, order, admitted.last)
+    });
+    with_warnings(answer, admitted.warnings)
+}
+
+fn send_change(
+    state: &mut Held<'_>,
+    services: &Services,
+    selector: &str,
+    by: &RequestIdentity,
+    change: Change<'_>,
+) -> Response {
+    let mut answer = send(state, services, selector, by, |orders, write| {
+        orders.modify(write, &change.current, &change.to, change.admitted.last)
+    });
+    answer.body["risk_increasing"] = Value::Bool(change.risk_increasing);
+    with_warnings(answer, change.admitted.warnings)
 }
 
 /// `POST /api/v1/orders/place`: the GTT refusal, the mode guard, then
@@ -592,6 +707,23 @@ fn sizing(
     }
 }
 
+/// A Live order that passed its checks, with its account's turn to write.
+pub struct Admitted<'s> {
+    /// What it is warned about.
+    pub warnings: Warnings,
+    /// The contract's last price the checks used.
+    last: Option<Decimal>,
+    _turn: Turn<'s>,
+}
+
+/// A change to a resting Live order that passed its checks.
+struct Change<'s> {
+    current: OpenOrder,
+    to: OrderBody,
+    risk_increasing: bool,
+    admitted: Admitted<'s>,
+}
+
 /// Whether the account's own positions and resting orders prove `order` only
 /// reduces a position. `replaces` is the resting order it takes the place of.
 /// An unreadable account proves nothing.
@@ -756,7 +888,7 @@ fn practice_resize_refusal(
     quantity_refusal(order, sizing, || state.practice.book.is_exit(&added))
 }
 
-/// A Live place's admission, then the lock: the PIN unlock, the target,
+/// A Live place's admission, then the sender: the PIN unlock, the target,
 /// the order rules, the quantity admission, the account reads, the decision
 /// model, then the five layers and the account's overtrading guard.
 pub fn live_place(
@@ -790,7 +922,10 @@ pub fn live_place(
         trader,
         None,
     ) {
-        Ok(warnings) => with_warnings(live_path_locked(), warnings),
+        Ok(admitted) => {
+            let by = identity(session, trader);
+            send_place(state, services, &selector, &by, &order, admitted)
+        }
         Err(refused) => refused,
     }
 }
@@ -800,21 +935,22 @@ pub fn live_place(
 /// reduces a position skips the model, and so does a bracket's exit leg
 /// ([`Check::Layers`]): the note is about its entry. The state is let go while the model is
 /// asked, and the account is read again after, so the layers check it as it
-/// is then. `replaces` is the resting order this one takes the place of, with
+/// is then. That last look is on the account's turn, which the answer keeps
+/// until the order has gone. `replaces` is the resting order this one takes the place of, with
 /// its id: it closes nothing more by itself, and gives its margin back.
 ///
 /// # Errors
 ///
 /// The first refusal.
-pub fn admit_live(
+pub fn admit_live<'s>(
     state: &mut Held<'_>,
-    services: &Services,
+    services: &'s Services,
     selector: &str,
     order: &OrderBody,
     check: Check,
     trader: Trader,
     replaces: Option<(&str, &OrderBody)>,
-) -> Result<Warnings, Response> {
+) -> Result<Admitted<'s>, Response> {
     let replaced = replaces.map(|(id, _)| id);
     let now = services.clock.now();
     let broker = selector.split(':').next().unwrap_or_default();
@@ -822,15 +958,17 @@ pub fn admit_live(
         return Err(refused);
     }
     let sizing = sizing(state, services, order, trader, true, upstox(selector));
-    if let Some(refused) = quantity_refusal(order, sizing, || {
-        reduces_live(services, selector, order, replaced)
-    }) {
-        return Err(refused);
-    }
-    if services.live.safety_inputs(selector, order).is_none() {
-        return Err(state_unavailable());
-    }
-    let exit = reduces_live(services, selector, order, replaced);
+    let exit = state.unlocked(|| {
+        if let Some(refused) = quantity_refusal(order, sizing, || {
+            reduces_live(services, selector, order, replaced)
+        }) {
+            return Err(refused);
+        }
+        if services.live.safety_inputs(selector, order).is_none() {
+            return Err(state_unavailable());
+        }
+        Ok(reduces_live(services, selector, order, replaced))
+    })?;
     let model = if exit || check == Check::Layers {
         None
     } else {
@@ -841,27 +979,24 @@ pub fn admit_live(
         model,
         ..Warnings::default()
     };
-    let Some(mut inputs) = services.live.safety_inputs(selector, order) else {
+    let turn = turn(state, services, selector)?;
+    let inputs = state.unlocked(|| {
+        let mut inputs = services.live.safety_inputs(selector, order)?;
+        if !exit && check == Check::Entry {
+            // The margin in use once this order is in, not before it.
+            let margin = services.live.required_margin(selector, order)?;
+            let back = match replaces {
+                Some((_, held)) => services.live.required_margin(selector, held)?,
+                None => Decimal::ZERO,
+            };
+            inputs.used_margin += (margin - back).max(Decimal::ZERO);
+        }
+        // The position may have closed since: this is no longer an exit.
+        (!exit || reduces_live(services, selector, order, replaced)).then_some(inputs)
+    });
+    let Some(inputs) = inputs else {
         return Err(state_unavailable());
     };
-    if !exit && check == Check::Entry {
-        // The margin in use once this order is in, not before it.
-        let Some(margin) = services.live.required_margin(selector, order) else {
-            return Err(state_unavailable());
-        };
-        let back = match replaces {
-            Some((_, held)) => services
-                .live
-                .required_margin(selector, held)
-                .ok_or_else(state_unavailable)?,
-            None => Decimal::ZERO,
-        };
-        inputs.used_margin += (margin - back).max(Decimal::ZERO);
-    }
-    // The position may have closed since: this is no longer an exit.
-    if exit && !reduces_live(services, selector, order, replaced) {
-        return Err(state_unavailable());
-    }
     let now = services.clock.now();
     let state: &mut State = state;
     if let Some(refused) = journal_block(state, services, selector) {
@@ -895,7 +1030,11 @@ pub fn admit_live(
             (None, None) => None,
         };
     }
-    Ok(warnings)
+    Ok(Admitted {
+        warnings,
+        last: inputs.ltp,
+        _turn: turn,
+    })
 }
 
 /// The five layers (and the guard, for an entry) on one Live order, with
@@ -993,10 +1132,12 @@ fn routed(
                 Ok(selector) => selector,
                 Err(refused) => return refused,
             };
+            let trader = trader(request);
+            let by = identity(&session, trader);
             if action == "modify" {
-                live_modify(state, services, &body, &selector, trader(request))
+                live_modify(state, services, &body, &selector, trader, &by)
             } else {
-                live_cancel(state, services, &body, &selector)
+                live_cancel(state, services, &body, &selector, &by)
             }
         }
     }
@@ -1032,7 +1173,12 @@ fn practice_change(
 }
 
 /// `POST /api/v1/orders/modify|cancel|cancel-all`.
-fn dispatch(state: &mut State, services: &Services, request: &Request, action: &str) -> Response {
+fn dispatch(
+    state: &mut Held<'_>,
+    services: &Services,
+    request: &Request,
+    action: &str,
+) -> Response {
     let (mode, session) = match order_mode(services.verifier.as_ref(), request) {
         Ok(found) => found,
         Err(refused) => return refused,
@@ -1051,9 +1197,11 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
+    let trader = trader(request);
+    let by = identity(&session, trader);
     match action {
-        "modify" => live_modify(state, services, &body, &selector, trader(request)),
-        "cancel" => live_cancel(state, services, &body, &selector),
+        "modify" => live_modify(state, services, &body, &selector, trader, &by),
+        "cancel" => live_cancel(state, services, &body, &selector, &by),
         _ => {
             let scoped = body
                 .get("strategy")
@@ -1068,7 +1216,13 @@ fn dispatch(state: &mut State, services: &Services, request: &Request, action: &
             if let Some(refused) = kill_block(state, services, &selector) {
                 return refused;
             }
-            live_path_locked()
+            let _turn = match turn(state, services, &selector) {
+                Ok(turn) => turn,
+                Err(refused) => return refused,
+            };
+            send(state, services, &selector, &by, |orders, write| {
+                orders.cancel_all(write)
+            })
         }
     }
 }
@@ -1120,15 +1274,27 @@ fn order_id_text(body: &Body) -> Option<String> {
         })
 }
 
-/// A Live cancel: blocked while Layer 5 is latched, then the lock.
-fn live_cancel(state: &mut State, services: &Services, body: &Body, selector: &str) -> Response {
+/// A Live cancel: blocked while Layer 5 is latched, then the sender.
+fn live_cancel(
+    state: &mut Held<'_>,
+    services: &Services,
+    body: &Body,
+    selector: &str,
+    by: &RequestIdentity,
+) -> Response {
     if let Some(refused) = kill_block(state, services, selector) {
         return refused;
     }
-    if order_id_text(body).is_none() {
+    let Some(order_id) = order_id_text(body) else {
         return Response::error(StatusCode::BAD_REQUEST, "order_id is required");
-    }
-    live_path_locked()
+    };
+    let _turn = match turn(state, services, selector) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
+    send(state, services, selector, by, |orders, write| {
+        orders.cancel(write, &order_id)
+    })
 }
 
 /// The modify a body asks for, applied to the resting order.
@@ -1209,17 +1375,16 @@ fn as_held(current: &OpenOrder, proposed: &OrderBody) -> OrderBody {
 /// side and product stay, and unless it only takes units off, the whole order
 /// as it would rest passes every check a new one does. The order must still
 /// rest as it was once they are done.
-fn ai_change(
+fn ai_change<'s>(
     state: &mut Held<'_>,
-    services: &Services,
+    services: &'s Services,
     body: &Body,
     selector: &str,
-) -> Result<Response, Response> {
+) -> Result<Change<'s>, Response> {
     let order_id = order_id_text(body)
         .ok_or_else(|| Response::error(StatusCode::BAD_REQUEST, "order_id is required"))?;
-    let current = services
-        .live
-        .open_order(selector, &order_id)
+    let current = state
+        .unlocked(|| services.live.open_order(selector, &order_id))
         .ok_or_else(state_unavailable)?;
     let proposed = proposed(&current, body)?;
     let held = as_held(&current, &proposed);
@@ -1239,9 +1404,9 @@ fn ai_change(
         && proposed.price == held.price
         && proposed.trigger_price == held.trigger_price;
     if only_fewer {
-        return Ok(live_modify(state, services, body, selector, Trader::Ai));
+        return check_modify(state, services, body, selector, Trader::Ai);
     }
-    let warnings = admit_live(
+    let admitted = admit_live(
         state,
         services,
         selector,
@@ -1250,40 +1415,60 @@ fn ai_change(
         Trader::Ai,
         Some((&order_id, &held)),
     )?;
-    if services.live.open_order(selector, &order_id).as_ref() != Some(&current) {
+    let now = state.unlocked(|| services.live.open_order(selector, &order_id));
+    if now.as_ref() != Some(&current) {
         return Err(state_unavailable());
     }
-    let mut locked = live_path_locked();
-    locked.body["risk_increasing"] = Value::Bool(true);
-    Ok(with_warnings(locked, warnings))
+    Ok(Change {
+        current,
+        to: proposed,
+        risk_increasing: true,
+        admitted,
+    })
 }
 
-/// A Live modify (row 30): blocked while Layer 5 is latched; then the
-/// resting order is read. A changed quantity, contract, side or product is
-/// checked as a new order's is. Then the replacement is classified. A replacement
-/// proven not to add exposure or margin (same contract, side and product,
-/// no more units, no more margin) skips the layers; any other runs the five
-/// layers on the proposed order. Then the lock.
+/// A Live modify: its checks, then the sender.
 fn live_modify(
-    state: &mut State,
+    state: &mut Held<'_>,
     services: &Services,
     body: &Body,
     selector: &str,
     trader: Trader,
+    by: &RequestIdentity,
 ) -> Response {
+    match check_modify(state, services, body, selector, trader) {
+        Ok(change) => send_change(state, services, selector, by, change),
+        Err(refused) => refused,
+    }
+}
+
+/// What a Live modify passes (row 30): blocked while Layer 5 is latched; then
+/// the resting order is read, on the account's turn. A changed quantity,
+/// contract, side or product is checked as a new order's is. Then the
+/// replacement is classified. A replacement proven not to add exposure or
+/// margin (same contract, side and product, no more units, no more margin)
+/// skips the layers; any other runs the five layers on the proposed order.
+fn check_modify<'s>(
+    state: &mut Held<'_>,
+    services: &'s Services,
+    body: &Body,
+    selector: &str,
+    trader: Trader,
+) -> Result<Change<'s>, Response> {
     if let Some(refused) = kill_block(state, services, selector) {
-        return refused;
+        return Err(refused);
     }
     let Some(order_id) = order_id_text(body) else {
-        return Response::error(StatusCode::BAD_REQUEST, "order_id is required");
+        return Err(Response::error(
+            StatusCode::BAD_REQUEST,
+            "order_id is required",
+        ));
     };
-    let Some(current) = services.live.open_order(selector, &order_id) else {
-        return state_unavailable();
-    };
-    let proposed = match proposed(&current, body) {
-        Ok(proposed) => proposed,
-        Err(refused) => return refused,
-    };
+    let turn = turn(state, services, selector)?;
+    let current = state
+        .unlocked(|| services.live.open_order(selector, &order_id))
+        .ok_or_else(state_unavailable)?;
+    let proposed = proposed(&current, body)?;
     let held = as_held(&current, &proposed);
     let same_contract = held.symbol == proposed.symbol && held.exchange == proposed.exchange;
     let same_exposure =
@@ -1291,29 +1476,43 @@ fn live_modify(
     if !same_exposure || proposed.quantity != held.quantity {
         let adds = !same_exposure || proposed.quantity > held.quantity;
         let sizing = sizing(state, services, &proposed, trader, adds, upstox(selector));
-        if let Some(refused) = quantity_refusal(&proposed, sizing, || {
-            reduces_live(services, selector, &proposed, Some(&order_id))
-        }) {
-            return refused;
+        let refused = state.unlocked(|| {
+            quantity_refusal(&proposed, sizing, || {
+                reduces_live(services, selector, &proposed, Some(&order_id))
+            })
+        });
+        if let Some(refused) = refused {
+            return Err(refused);
         }
     }
-    let (Some(held_margin), Some(proposed_margin)) = (
-        services.live.required_margin(selector, &held),
-        services.live.required_margin(selector, &proposed),
-    ) else {
-        return state_unavailable();
-    };
+    let (held_margin, proposed_margin) = state
+        .unlocked(|| {
+            Some((
+                services.live.required_margin(selector, &held)?,
+                services.live.required_margin(selector, &proposed)?,
+            ))
+        })
+        .ok_or_else(state_unavailable)?;
     let no_increase =
         same_exposure && proposed.quantity <= held.quantity && proposed_margin <= held_margin;
+    let mut last = None;
     if !no_increase {
-        let Some(mut inputs) = services.live.safety_inputs(selector, &proposed) else {
-            return state_unavailable();
-        };
+        let (mut inputs, exit) = state
+            .unlocked(|| {
+                Some((
+                    services.live.safety_inputs(selector, &proposed)?,
+                    reduces_live(services, selector, &proposed, Some(&order_id)),
+                ))
+            })
+            .ok_or_else(state_unavailable)?;
         inputs.used_margin += (proposed_margin - held_margin).max(Decimal::ZERO);
+        last = inputs.ltp;
         let now = services.clock.now();
-        let exit = reduces_live(services, selector, &proposed, Some(&order_id));
-        if !exit && let Err(refused) = state.limits_ready(now) {
-            return refused;
+        if let Some(refused) = journal_block(state, services, selector) {
+            return Err(refused);
+        }
+        if !exit {
+            state.limits_ready(now)?;
         }
         if let Some(refused) = live_layers(
             state,
@@ -1324,18 +1523,29 @@ fn live_modify(
             now,
             Check::Layers,
         ) {
-            return refused;
+            return Err(refused);
         }
     }
-    let mut locked = live_path_locked();
-    locked.body["risk_increasing"] = Value::Bool(!no_increase);
-    locked
+    // Pressed while the account was read.
+    if let Some(refused) = kill_block(state, services, selector) {
+        return Err(refused);
+    }
+    Ok(Change {
+        current,
+        to: proposed,
+        risk_increasing: !no_increase,
+        admitted: Admitted {
+            warnings: Warnings::default(),
+            last,
+            _turn: turn,
+        },
+    })
 }
 
 /// `POST /api/v1/positions/exit-all`: GTT, a Live session unlocked with
 /// the PIN, the operator's explicit `confirm`, Layer 5, then a readable
 /// position book to prove the exits only reduce. Then the lock.
-fn exit_all(state: &mut State, services: &Services, request: &Request) -> Response {
+fn exit_all(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     let body = request.json_object();
     if let Some(refused) = gtt::body_refusal(&body) {
         return refused;
@@ -1364,7 +1574,8 @@ fn exit_all(state: &mut State, services: &Services, request: &Request) -> Respon
     if let Some(refused) = kill_block(state, services, &selector) {
         return refused;
     }
-    if services.live.positions(&selector).is_none() {
+    let positions = state.unlocked(|| services.live.positions(&selector));
+    if positions.is_none() {
         return Response::error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Exit-all needs a readable position book to prove it only reduces; nothing was sent.",

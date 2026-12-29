@@ -220,7 +220,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         trader(request),
         None,
     ) {
-        Ok(warnings) => warnings,
+        Ok(admitted) => admitted.warnings,
         Err(refused) => return refused,
     };
     if let Err(refused) = admit_live(

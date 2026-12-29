@@ -53,10 +53,11 @@
 //!
 //! A Live request runs its whole admission here: the mode guard, the PIN
 //! unlock, the order rules, the quantity admission, the decision model, the
-//! five safety layers and the overtrading guard. Then it stops with HTTP
-//! 403 `live_path_locked` and nothing is sent: this crate has no broker
-//! write at all. Opening the Live path is a later change, behind the unlock
-//! criteria in `docs/ORDER_SAFETY.md`.
+//! five safety layers and the overtrading guard. Then it goes to the sender
+//! ([`live_orders`]), and the one the app has answers HTTP 403
+//! `live_path_locked` and sends nothing: this crate has no broker write at
+//! all. Opening the Live path is a later change, behind the unlock criteria
+//! in `docs/ORDER_SAFETY.md`.
 //!
 //! # Money
 //!
@@ -74,6 +75,7 @@ pub mod kill;
 pub mod ledger;
 pub mod limits;
 pub mod live;
+pub mod live_orders;
 pub mod margins;
 pub mod market;
 pub mod mode_switch;
@@ -98,6 +100,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::lots::LotLimits;
 use flinttrade_core::practice::{IntradaySquareOff, PracticeBook, PracticeConfig, Refusal};
 use flinttrade_core::safety::SafetyConfig;
+use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::overtrading::{OvertradingConfig, OvertradingGuards};
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_store::{EmergencyJournal, PracticeStore};
@@ -108,6 +111,7 @@ pub use crate::http::{InProcess, Request, Response};
 use crate::kill::{EmergencyRunner, KillAudit, KillState, NoAudit, NoEmergency};
 use crate::limits::{BRACKETS, ORDER_ROUTES, RouteLimiter, SMART_ORDERS};
 use crate::live::{DecisionModel, DecisionModelDown, LiveAccounts, NoLiveAccounts};
+use crate::live_orders::{LiveLocked, LiveOrders, Turns};
 use crate::margins::{BrokerMargins, NoMargins};
 use crate::mode_switch::{NoModeSwitch, ScreenModeSwitch};
 use crate::order_limits::Remembered;
@@ -202,6 +206,10 @@ pub struct Services {
     pub decision: Box<dyn DecisionModel>,
     /// Live account reads.
     pub live: Box<dyn LiveAccounts>,
+    /// Sends Live orders that passed their checks.
+    pub live_orders: Box<dyn LiveOrders>,
+    /// Whose turn it is to write to each Live account.
+    pub turns: Turns,
     /// The market calendar.
     pub market: Box<dyn Market>,
     /// The live price stream.
@@ -235,6 +243,8 @@ impl Services {
             journal: None,
             decision: Box::new(DecisionModelDown),
             live: Box::new(NoLiveAccounts),
+            live_orders: Box::new(LiveLocked),
+            turns: Turns::default(),
             market: Box::new(NoMarket),
             feed: Box::new(NoTickFeed),
             contracts: Box::new(NoListings),
@@ -295,8 +305,29 @@ impl<'a> Held<'a> {
     /// go on meanwhile. Another route may have changed the state by the time
     /// it is taken again: check again what was read before.
     pub fn unlocked<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        self.sending(|_| f())
+    }
+
+    /// The same for a Live write: `f` gets the kill switch as it is each time
+    /// it asks, the emergency journal of `services` read again.
+    fn sending_on<T>(
+        &mut self,
+        services: &Services,
+        selector: &str,
+        f: impl FnOnce(&dyn Fn() -> KillSwitch) -> T,
+    ) -> T {
+        self.sending(|mutex| {
+            f(&|| {
+                Held::take(mutex)
+                    .kill
+                    .for_a_write(services.journal.as_ref(), selector)
+            })
+        })
+    }
+
+    fn sending<T>(&mut self, f: impl FnOnce(&Mutex<State>) -> T) -> T {
         self.guard = None;
-        let out = f();
+        let out = f(self.mutex);
         *self = Self::take(self.mutex);
         out
     }
