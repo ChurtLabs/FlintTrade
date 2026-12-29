@@ -103,6 +103,9 @@ crate::codes::codes! {
         CircuitBand => "circuit_band",
         /// A broker's market-protection band.
         MarketBand => "market_band",
+        /// A limit price outside the band the exchange keeps on both sides
+        /// during one session.
+        SessionBand => "session_band",
     }
 }
 
@@ -1127,6 +1130,39 @@ fn evaluate_row(
             hit(vec![
                 ("low", RuleValue::Rupees(low)),
                 ("high", RuleValue::Rupees(high)),
+            ])
+        }
+        Check::SessionBand => {
+            let time = |name: &'static str| {
+                let text = row.parameters.get(name).and_then(Value::as_str);
+                text.and_then(|text| Some((text, minutes(text)?)))
+                    .ok_or_else(|| OrderError::InvalidParameter {
+                        rule: row.id.clone(),
+                        name,
+                    })
+            };
+            let ((_, from), (until, to)) = (time("from")?, time("to")?);
+            if !facts.at_minutes.is_some_and(|at| (from..to).contains(&at)) {
+                return Ok(None);
+            }
+            let (Some(reference), Some(limit)) = (
+                priced(facts.last_price, context.sign),
+                priced(facts.price, context.sign),
+            ) else {
+                return Ok(None);
+            };
+            let band = PriceBand {
+                band_pct: row.decimal("band_pct", Decimal::from(3))?,
+                min_band_inr: Decimal::ZERO,
+            };
+            let (low, high) = price_band(reference, &band)?;
+            if low <= limit && limit <= high {
+                return Ok(None);
+            }
+            hit(vec![
+                ("low", RuleValue::Rupees(low)),
+                ("high", RuleValue::Rupees(high)),
+                ("to", RuleValue::Parameter(until.to_owned())),
             ])
         }
         Check::MarketBand => {
