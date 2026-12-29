@@ -15,6 +15,7 @@ use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, u
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::SafetyConfig;
+use flinttrade_core::safety::closed::{Net, closed_results};
 use flinttrade_core::safety::kill::WriteRefusal;
 use flinttrade_core::safety::shock::Leg;
 use flinttrade_core::session::Calendar;
@@ -314,6 +315,8 @@ fn practice_limits(
         net_vega: 0.0,
         daily_pnl: Some(loss.pnl),
         starting_capital: Some(loss.opening),
+        carried: Vec::new(),
+        fills: Vec::new(),
         calendar: Calendar::default(),
         expiry_calendar: None,
     };
@@ -749,6 +752,23 @@ fn live_layers(
         state.remembered.day(selector, today),
         state.remembered.unsaved(selector, today),
     );
+    if !exit
+        && check == Check::Entry
+        && let Ok(guard) = state.live_guards.guard(selector)
+    {
+        // A quantity that doesn't read leaves its contract out.
+        let held: Vec<Net<'_>> = inputs
+            .positions
+            .iter()
+            .map(|held| Net {
+                exchange: &held.exchange,
+                symbol: &held.symbol,
+                product: &held.product,
+                quantity: held.quantity.trim().parse().unwrap_or(i64::MAX),
+            })
+            .collect();
+        guard.follow_results(&closed_results(&inputs.carried, &inputs.fills, &held));
+    }
     let (refused, effect) = safety_refusal(
         &state.safety,
         &state.kill.switch,

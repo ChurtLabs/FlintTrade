@@ -3,6 +3,8 @@
 
 mod support;
 
+use flinttrade_core::codes::Side;
+use flinttrade_core::safety::closed::Fill;
 use flinttrade_engine::live::Verdict;
 use http::StatusCode;
 use serde_json::json;
@@ -89,6 +91,40 @@ fn a_live_place_needs_the_pin_unlock_and_a_named_account() {
         StatusCode::BAD_REQUEST,
         "routed is Live only"
     );
+}
+
+#[test]
+fn losing_live_trades_in_a_row_pause_live_entries() {
+    let (engine, world) = engine();
+    let live = live_token();
+    let fill = |order: &str, side, price, minutes: i64| Fill {
+        order_id: order.to_owned(),
+        symbol: "SAIL".to_owned(),
+        exchange: "NSE".to_owned(),
+        product: "MIS".to_owned(),
+        side,
+        quantity: 10,
+        price: d(price),
+        at: flinttrade_core::ist::IstDateTime::from_offset(
+            open_market().as_offset() - time::Duration::minutes(minutes),
+        ),
+    };
+    let trade = |n: i64, out| {
+        [
+            fill(&format!("in{n}"), Side::Buy, "100", 20 - n),
+            fill(&format!("out{n}"), Side::Sell, out, 20 - n),
+        ]
+    };
+    let place = || engine.handle(&post(PLACE, Some(&live), &limit_buy(1)));
+    // Three losses, the last a minute ago: a pause of five minutes.
+    let mut fills = [trade(1, "99"), trade(2, "98"), trade(19, "97")].concat();
+    world.with(|w| w.fills = fills.clone());
+    assert_eq!(place().code(), "overtrading_paused");
+    // Reading the same fills again counts none twice, and a trade that did
+    // not lose in between breaks the streak.
+    fills[3].price = d("101");
+    world.with(|w| w.fills = fills);
+    assert_eq!(place().code(), "live_path_locked");
 }
 
 #[test]

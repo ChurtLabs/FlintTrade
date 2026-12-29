@@ -28,6 +28,7 @@ use flinttrade_core::orders::freeze::{QuantityRefusal, admit_quantity};
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::orders::lots::{LotLimits, Trader};
 use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
+use flinttrade_core::safety::closed::{Carried, Fill};
 use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::order::PriceGuard;
@@ -716,6 +717,12 @@ pub struct LiveInputs {
     pub daily_pnl: Option<Decimal>,
     /// The opening capital seen now.
     pub starting_capital: Option<Decimal>,
+    /// The positions the day began with, delivery holdings included when
+    /// [`Self::positions`] has them.
+    pub carried: Vec<Carried>,
+    /// Every fill of the day, oldest first, FlintTrade's or not: closing ones
+    /// feed the account's losing streak.
+    pub fills: Vec<Fill>,
     /// Holidays and special sessions.
     pub calendar: Calendar,
     /// Listed expiry dates, when known.
