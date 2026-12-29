@@ -14,6 +14,7 @@ use flinttrade_core::instrument::{
     Instrument, InstrumentId, InstrumentKind, LotRevision, LotSchedule, LotTerms, SettlementKind,
 };
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::brokerage::Fee;
 use time::macros::{date, time};
 use time::{Date, Duration, Time};
 
@@ -99,7 +100,7 @@ fn setup(instrument: Instrument, product: Product) -> Setup {
         product,
         capital: d("1000000"),
         margin: Margin::Full,
-        brokerage: Brokerage::NONE,
+        brokerage: Brokerage::LeftOut,
         slippage: Slippage::NONE,
         square_off: Some(time!(15:15)),
         settlement_price: None,
@@ -156,10 +157,10 @@ fn a_known_trade_repeats_to_the_paisa_with_that_days_charges() {
         ],
     );
     let mut setup = setup(share(), Product::Mis);
-    setup.brokerage = Brokerage {
-        per_order: d("20"),
-        fraction: Some(d("0.0003")),
-    };
+    setup.brokerage = Brokerage::Own(Fee {
+        pct: Some(d("0.03")),
+        ..Fee::flat(d("20"))
+    });
     let run = || {
         Replay::run(
             &setup,
@@ -186,6 +187,98 @@ fn a_known_trade_repeats_to_the_paisa_with_that_days_charges() {
     assert_eq!(replay.net, d("924.12"));
     assert_eq!(replay.equity.last().expect("equity").1, d("1000924.12"));
     assert_eq!(replay, run(), "the same run gives the same answer");
+}
+
+/// One purchase sold in two parts at the same price, so only costs show.
+fn costs(product: Product, brokerage: Brokerage, day: Date) -> Replay {
+    let mut setup = setup(share(), product);
+    setup.brokerage = brokerage;
+    Replay::run(
+        &setup,
+        &flat(day, "1000", 6),
+        &mut script(vec![
+            (0, vec![place(market("in", Side::Buy, 100))]),
+            (2, vec![place(market("out", Side::Sell, 60))]),
+            (3, vec![place(market("rest", Side::Sell, 40))]),
+        ]),
+    )
+    .expect("replay")
+}
+
+fn published(broker: &str) -> Brokerage {
+    Brokerage::Published {
+        broker: broker.into(),
+        plan: None,
+    }
+}
+
+#[test]
+fn brokerage_that_is_not_known_is_counted_as_left_out() {
+    let none = costs(Product::Mis, Brokerage::LeftOut, DAY);
+    assert_eq!((none.brokerage_left_out, none.later_brokerage), (3, 0));
+    let nobody = costs(Product::Mis, published("nobody"), DAY);
+    assert_eq!(nobody.brokerage_left_out, 3);
+    assert_eq!(nobody.charges, none.charges);
+    let free = costs(Product::Mis, Brokerage::Own(Fee::flat(d("0"))), DAY);
+    assert_eq!(free.brokerage_left_out, 0);
+    assert_eq!(free.charges, none.charges);
+}
+
+#[test]
+fn a_brokers_published_price_is_charged_and_dated() {
+    use flinttrade_core::orders::brokerage::{BrokerSegment, Channel, broker_rate};
+    let rate = broker_rate("zerodha", None, BrokerSegment::Intraday, Channel::Api)
+        .expect("table")
+        .expect("price");
+    let old = costs(Product::Mis, published("zerodha"), DAY);
+    let own = costs(Product::Mis, Brokerage::Own(rate.fee), DAY);
+    assert_eq!(old.charges, own.charges);
+    assert!(DAY < rate.read_on);
+    assert_eq!((old.brokerage_left_out, old.later_brokerage), (0, 3));
+    let new = costs(Product::Mis, published("zerodha"), rate.read_on);
+    assert_eq!(new.later_brokerage, 0);
+}
+
+#[test]
+fn sold_shares_leave_the_demat_account_once_a_day() {
+    use flinttrade_core::orders::brokerage::{
+        BrokerSegment, Channel, Extra, broker_rate, extra_charge,
+    };
+    let fee = broker_rate("zerodha", None, BrokerSegment::Delivery, Channel::Api)
+        .expect("table")
+        .expect("price")
+        .fee;
+    let demat = extra_charge("zerodha", None, Extra::DematSale, DAY)
+        .expect("table")
+        .expect("price");
+    assert!(demat > d("0"));
+    let all = costs(Product::Cnc, published("zerodha"), DAY);
+    let without = costs(Product::Cnc, Brokerage::Own(fee), DAY);
+    assert_eq!(all.charges - without.charges, demat);
+}
+
+#[test]
+fn a_broker_charges_for_closing_an_intraday_position_itself() {
+    use flinttrade_core::orders::brokerage::{Extra, extra_charge};
+    let fee = extra_charge("zerodha", None, Extra::AutoSquareOff, DAY)
+        .expect("table")
+        .expect("price");
+    let close = |square_off: Time| {
+        let mut setup = setup(share(), Product::Mis);
+        setup.brokerage = published("zerodha");
+        setup.square_off = Some(square_off);
+        Replay::run(
+            &setup,
+            &flat(DAY, "1000", 4),
+            &mut script(vec![(0, vec![place(market("in", Side::Buy, 100))])]),
+        )
+        .expect("replay")
+    };
+    let ours = close(time!(09:25));
+    let theirs = close(time!(15:15));
+    assert_eq!(ours.fills[1].cause, Cause::SquareOff);
+    assert_eq!(theirs.fills[1].cause, Cause::DayEnd);
+    assert_eq!(theirs.charges - ours.charges, fee);
 }
 
 #[test]
@@ -591,6 +684,90 @@ fn a_stop_set_off_in_a_thin_candle_is_not_forgotten() {
     .expect("replay");
     assert_eq!(replay.fills[1].cause, Cause::Stop);
     assert_eq!(replay.fills[1].price, d("99"), "sold at the next open");
+}
+
+/// Candles on `DAY`, with nothing traded in those listed.
+fn quiet(rows: &[[&str; 4]], empty: &[usize]) -> Vec<Candle> {
+    let mut candles = candles_on(DAY, rows);
+    for &at in empty {
+        candles[at].bar.volume = Some(d("0"));
+    }
+    candles
+}
+
+#[test]
+fn a_candle_with_no_trades_does_not_count_as_a_late_one() {
+    let candles = quiet(
+        &[["100"; 4], ["100"; 4], ["100"; 4], ["103"; 4], ["104"; 4]],
+        &[1, 2],
+    );
+    let mut setup = setup(share(), Product::Mis);
+    setup.late_candles = 1;
+    let replay = Replay::run(
+        &setup,
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[0].price, d("104"));
+}
+
+#[test]
+fn a_candle_with_no_trades_sets_off_no_stop() {
+    // The empty candle repeats a price under the stop; the next trade is
+    // above it.
+    let mut order = market("in", Side::Buy, 1);
+    order.stop = Some(d("95"));
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &quiet(&[["100"; 4], ["100"; 4], ["94"; 4], ["101"; 4]], &[2]),
+        &mut script(vec![(0, vec![place(order)])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[1].cause, Cause::DayEnd);
+    assert_eq!(replay.fills[1].price, d("101"));
+    assert_eq!(replay.untraded_closes, 0);
+}
+
+#[test]
+fn a_day_order_lapses_after_a_day_with_no_trades() {
+    let mut candles = quiet(&[["100"; 4], ["100"; 4]], &[1]);
+    candles.extend(candles_on(date!(2026 - 06 - 02), &[["100"; 4], ["100"; 4]]));
+    let replay = Replay::run(
+        &setup(share(), Product::Cnc),
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert!(replay.fills.is_empty());
+    assert_eq!(
+        replay.updates.last().expect("update").state,
+        OrderState::Lapsed
+    );
+}
+
+#[test]
+fn the_square_off_waits_for_a_trade_and_a_day_without_one_is_counted() {
+    let rows = [["100"; 4], ["100"; 4], ["100"; 4], ["90"; 4]];
+    let mut setup = setup(share(), Product::Mis);
+    setup.square_off = Some(time!(09:25));
+    let run = |empty: &[usize]| {
+        Replay::run(
+            &setup,
+            &quiet(&rows, empty),
+            &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+        )
+        .expect("replay")
+    };
+    let waited = run(&[2]);
+    assert_eq!(waited.fills[1].cause, Cause::SquareOff);
+    assert_eq!(waited.fills[1].price, d("90"));
+    assert_eq!(waited.untraded_closes, 0);
+    // Nothing traded again that day: closed at the last price known, and
+    // said so.
+    let stuck = run(&[2, 3]);
+    assert_eq!(stuck.fills[1].cause, Cause::DayEnd);
+    assert_eq!(stuck.untraded_closes, 1);
 }
 
 // Stops and targets.

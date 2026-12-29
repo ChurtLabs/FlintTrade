@@ -8,14 +8,12 @@
 //! [`Seats::version`] names one set of choices. Changing any of them gives
 //! another version, which starts its test record again.
 //!
-//! [`Seats::trading`] says whether the chooser may start a trade by itself.
-//! Only one that runs on the user's computer may. OpenAI's
-//! [usage policies](https://openai.com/policies/usage-policies/) (17 December
-//! 2026) prohibit automating high-stakes financial actions without human
-//! review, and Google's
-//! [prohibited use policy](https://policies.google.com/terms/generative-ai/use-policy)
-//! asks for human supervision in finance. So a cloud chooser can only hold
-//! back a trade that tested rules chose.
+//! [`Seats::trading`] says whether the chooser may trade alone in Live. One on
+//! the user's computer may. A cloud provider's rules can speak against it, so
+//! the app shows that provider's [`Warning`] first, and the user decides.
+//! Accepting it is the user's step: nothing an agent can call may reach
+//! [`Seats::accept`]. It turns on nothing else; Live, the limits and the stop
+//! button keep their own checks.
 
 use std::fmt::Write as _;
 
@@ -186,13 +184,73 @@ impl Seat {
     }
 }
 
-/// What the chooser may do with a trade.
+/// What a cloud provider's own rules say about trading alone, for the app to
+/// show before the user decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Warning {
+    /// Whose rules.
+    pub provider: Provider,
+    /// The code of what they say.
+    pub code: &'static str,
+    /// Where they are.
+    pub rules: &'static str,
+    /// The day they were read, as `YYYY-MM-DD`. A new day here asks the user
+    /// again.
+    pub read_on: &'static str,
+}
+
+impl Provider {
+    /// The warning for this provider, or `None` where there is no provider
+    /// or its rules have not been read.
+    #[must_use]
+    pub const fn warning(self) -> Option<Warning> {
+        let (code, rules) = match self {
+            // "automation of high-stakes actions in sensitive areas without
+            // human review", which names financial activities.
+            Self::OpenAi => (
+                "prohibits_without_human_review",
+                "https://openai.com/policies/usage-policies/",
+            ),
+            // Personal advice to buy or sell is high-risk use, which needs a
+            // qualified person's review and a notice that AI was used.
+            Self::Claude => (
+                "asks_for_qualified_review",
+                "https://www.anthropic.com/legal/aup",
+            ),
+            // Automated decisions that harm individual rights in finance need
+            // human supervision.
+            Self::Gemini => (
+                "asks_for_human_supervision",
+                "https://policies.google.com/terms/generative-ai/use-policy",
+            ),
+            Self::Local | Self::Grok | Self::Copilot => return None,
+        };
+        Some(Warning {
+            provider: self,
+            code,
+            rules,
+            read_on: "2026-12-29",
+        })
+    }
+}
+
+/// Whether the chooser may trade alone in Live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trading {
-    /// Take a trade that tested rules chose, or skip it.
-    Start,
-    /// Only stop or shrink one.
-    HoldBack,
+    /// It may take or skip a trade that tested rules chose.
+    Alone,
+    /// The user must see this warning and accept it first.
+    WarnFirst(Warning),
+    /// No AI has the job, or its provider is closed.
+    NoChooser,
+}
+
+/// A warning the user accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Accepted {
+    provider: Provider,
+    read_on: String,
 }
 
 /// The AI chosen for each job. A job with none is not done by an AI.
@@ -202,6 +260,9 @@ pub struct Seats {
     forecaster: Option<Seat>,
     chooser: Option<Seat>,
     reader: Option<Seat>,
+    /// The warning the user accepted for the chooser's provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accepted: Option<Accepted>,
 }
 
 impl Seats {
@@ -215,8 +276,14 @@ impl Seats {
         }
     }
 
-    /// Gives a job to an AI, or to none.
+    /// Gives a job to an AI, or to none. A chooser from another provider
+    /// needs the user's yes to that provider's warning.
     pub fn set(&mut self, job: Job, seat: Option<Seat>) {
+        if job == Job::Chooser
+            && seat.as_ref().map(Seat::provider) != self.chooser.as_ref().map(Seat::provider)
+        {
+            self.accepted = None;
+        }
         match job {
             Job::Forecaster => self.forecaster = seat,
             Job::Chooser => self.chooser = seat,
@@ -224,20 +291,52 @@ impl Seats {
         }
     }
 
-    /// Whether the chooser may start a trade by itself.
+    /// Whether the chooser may trade alone in Live.
     #[must_use]
     pub fn trading(&self) -> Trading {
-        match &self.chooser {
-            Some(seat) if seat.provider == Provider::Local => Trading::Start,
-            _ => Trading::HoldBack,
+        let Some(chooser) = &self.chooser else {
+            return Trading::NoChooser;
+        };
+        if chooser.provider == Provider::Local {
+            return Trading::Alone;
         }
+        let Some(warning) = chooser.provider.warning() else {
+            return Trading::NoChooser;
+        };
+        let accepted = self.accepted.as_ref().is_some_and(|accepted| {
+            accepted.provider == warning.provider && accepted.read_on == warning.read_on
+        });
+        if accepted {
+            Trading::Alone
+        } else {
+            Trading::WarnFirst(warning)
+        }
+    }
+
+    /// Records that the user accepted the warning they were shown. Answers
+    /// `false`, and records nothing, when it is not the chooser's warning as
+    /// it stands now.
+    pub fn accept(&mut self, shown: Warning) -> bool {
+        let current = self
+            .chooser
+            .as_ref()
+            .and_then(|seat| seat.provider.warning());
+        if current != Some(shown) {
+            return false;
+        }
+        self.accepted = Some(Accepted {
+            provider: shown.provider,
+            read_on: shown.read_on.to_owned(),
+        });
+        true
     }
 
     /// The name of this exact set of choices, as 64 hexadecimal digits.
     #[must_use]
     pub fn version(&self) -> String {
         // Hashed as it is saved, so a rename in this file changes no version.
-        let saved = serde_json::json!(self).to_string();
+        // Accepting a warning is not a change of AI, so it is left out.
+        let saved = serde_json::json!([self.forecaster, self.chooser, self.reader]).to_string();
         let mut text = String::new();
         for byte in Sha256::digest(saved) {
             let _ = write!(text, "{byte:02x}");

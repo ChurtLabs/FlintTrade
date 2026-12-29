@@ -48,6 +48,12 @@ pub struct Outcome {
     pub estimated_charges: usize,
     /// Stops taken in a candle that also held the target.
     pub assumed_worst: usize,
+    /// Intraday positions closed at an old price because nothing traded.
+    pub untraded_closes: usize,
+    /// Fills whose brokerage is not known, so their costs are too low.
+    pub brokerage_left_out: usize,
+    /// Fills older than the broker's price they were charged.
+    pub later_brokerage: usize,
 }
 
 /// Picks a version for each round and records every one of them as tried.
@@ -193,6 +199,9 @@ impl Outcome {
         self.unfinished += other.unfinished;
         self.estimated_charges += other.estimated_charges;
         self.assumed_worst += other.assumed_worst;
+        self.untraded_closes += other.untraded_closes;
+        self.brokerage_left_out += other.brokerage_left_out;
+        self.later_brokerage += other.later_brokerage;
         Ok(())
     }
 
@@ -214,6 +223,9 @@ impl Outcome {
             unfinished: usize::from(replay.open.is_some()),
             estimated_charges: replay.estimated_charges,
             assumed_worst: replay.assumed_worst,
+            untraded_closes: replay.untraded_closes,
+            brokerage_left_out: replay.brokerage_left_out,
+            later_brokerage: replay.later_brokerage,
         })
     }
 }

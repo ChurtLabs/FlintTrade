@@ -103,7 +103,7 @@ fn case(candles: Vec<Candle>) -> Case {
             product: Product::Mis,
             capital: d("1000000"),
             margin: Margin::Full,
-            brokerage: Brokerage::NONE,
+            brokerage: Brokerage::LeftOut,
             slippage: Slippage::NONE,
             square_off: Some(time!(15:15)),
             settlement_price: None,

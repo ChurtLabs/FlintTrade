@@ -45,6 +45,7 @@ use flinttrade_core::data::bar::{Bar, BarFault};
 use flinttrade_core::instrument::{Instrument, InstrumentError};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::OrderError;
+use flinttrade_core::orders::brokerage::Fee;
 use thiserror::Error;
 use time::{Date, Time};
 
@@ -84,21 +85,24 @@ impl Slippage {
     };
 }
 
-/// A broker's fee for one executed order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Brokerage {
-    /// Rupees per order, or the most it can be when `fraction` is given.
-    pub per_order: Decimal,
-    /// A fraction of the order's value; the lower of the two is charged.
-    pub fraction: Option<Decimal>,
-}
-
-impl Brokerage {
-    /// No brokerage.
-    pub const NONE: Self = Self {
-        per_order: Decimal::ZERO,
-        fraction: None,
-    };
+/// What the broker charges, on top of the state's and the exchange's charges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Brokerage {
+    /// Not known, so left out. The result counts every fill it is missing
+    /// from.
+    LeftOut,
+    /// The user's own price for an executed order.
+    Own(Fee),
+    /// The price the broker publishes for orders by API, with its charges
+    /// for taking sold shares out of the demat account and for closing an
+    /// intraday position itself. Only today's price is known, so an older
+    /// fill is charged at that and counted.
+    Published {
+        /// The broker's key, such as `zerodha`.
+        broker: String,
+        /// The plan; the broker's standard one when not given.
+        plan: Option<String>,
+    },
 }
 
 /// The money an open position needs.
@@ -123,7 +127,7 @@ pub struct Setup {
     pub capital: Decimal,
     /// The money a position needs.
     pub margin: Margin,
-    /// The broker's fee.
+    /// The broker's charges.
     pub brokerage: Brokerage,
     /// Slippage on every trade at the market.
     pub slippage: Slippage,
@@ -301,6 +305,13 @@ pub struct Replay {
     /// Fills dated before the charges table's first row for them, charged at
     /// that first rate. Those costs are an estimate.
     pub estimated_charges: usize,
+    /// Intraday positions closed at the day's end at the last known price
+    /// because nothing traded any more. Really, they might not have closed.
+    pub untraded_closes: usize,
+    /// Fills whose brokerage is not known. Their costs are too low.
+    pub brokerage_left_out: usize,
+    /// Fills older than the broker's price they were charged.
+    pub later_brokerage: usize,
 }
 
 /// Why a run could not be made.
