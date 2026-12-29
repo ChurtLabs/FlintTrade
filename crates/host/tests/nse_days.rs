@@ -66,6 +66,7 @@ async fn serve(archive: Arc<Archive>) -> SocketAddr {
                     match path.strip_prefix("/products/content/sec_bhavdata_full_") {
                         Some(day) => day.strip_suffix(".csv"),
                         None => (path.starts_with("/content/fo/")
+                            || path.starts_with("/download/Bhavcopy/Derivative/")
                             || path.starts_with("/archives/equities/bhavcopy/pr/"))
                         .then_some(name),
                     }
@@ -121,7 +122,7 @@ async fn host() -> Running {
     let archive = Arc::new(Archive::default());
     let base = format!("http://{}", serve(Arc::clone(&archive)).await);
     let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
-    let routes = DailyRoutes::new(&base, clock, dir.path()).expect("routes");
+    let routes = DailyRoutes::new(&base, &base, clock, dir.path()).expect("routes");
     let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .expect("bind");
@@ -222,8 +223,8 @@ async fn an_ask_that_does_not_read_is_refused() {
 /// NSE's futures and options file of 28 December, `count` times in a zip.
 fn settlements(count: usize) -> Vec<u8> {
     use std::io::Write as _;
-    let text = "TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\n\
-        2026-12-28,IDO,NIFTY,2026-12-29,26000.00,CE,25390.65,0.05\n";
+    let text = "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\n\
+        NSE,2026-12-28,IDO,NIFTY,2026-12-29,26000.00,CE,25390.65,0.05\n";
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for n in 0..count {
         let options = zip::write::SimpleFileOptions::default();
@@ -256,14 +257,68 @@ async fn an_option_has_its_settlement_price_under_its_lasting_name() {
             "missing": [],
         })
     );
-    let bse = ask.replace("NFO:NIFTY", "BFO:SENSEX");
-    let (status, answer) = host.ask(&bse).await;
+    let commodity = ask.replace("NFO:NIFTY", "MCX:GOLD");
+    let (status, answer) = host.ask(&commodity).await;
     assert_eq!((status, &answer["error"]), (404, &json!("no_settlement")));
     let (status, answer) = host.ask("settlement?symbol=ITC").await;
     assert_eq!(
         (status, &answer["error"]),
         (400, &json!("settlement_invalid"))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sensex_option_is_settled_from_bses_own_file() {
+    const FILE: &str = "BhavCopy_BSE_FO_0_0_0_20261224_F_0000.CSV";
+    let host = host().await;
+    host.archive.put(
+        FILE,
+        200,
+        "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\n\
+         BSE,2026-12-24,IDO,SENSEX,2026-12-24,85000.00,CE,85100.10,85229.35\n",
+    );
+    let ask = "settlement?contract=BFO:SENSEX:2026-12-24:85000:CE&from=2026-12-24&to=2026-12-24";
+    for _ in 0..2 {
+        let (status, answer) = host.ask(ask).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            answer["data"]["days"],
+            json!([{"day": "2026-12-24", "price": "229.35", "final_level": "85229.35", "underlying": "85100.1"}])
+        );
+    }
+    // Asked of BSE alone, and once.
+    assert_eq!(host.archive.asked(), [FILE]);
+    // NSE's file of that day is still to come.
+    host.ask(&ask.replace("BFO:SENSEX", "NFO:NIFTY")).await;
+    assert_eq!(
+        host.archive.asked(),
+        ["BhavCopy_NSE_FO_0_0_0_20261224_F_0000.csv.zip"]
+    );
+}
+
+/// BSE answers a day with no file with a web page, not a 404.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_page_from_bse_leaves_a_weekday_missing_and_the_later_days_read() {
+    let host = host().await;
+    let named = |day: &str| format!("BhavCopy_BSE_FO_0_0_0_{day}_F_0000.CSV");
+    for day in ["20261225", "20261226", "20261227"] {
+        let page = "<!DOCTYPE html>\r\n<html></html>";
+        host.archive.put(&named(day), 200, page);
+    }
+    host.archive.put(
+        &named("20261228"),
+        200,
+        "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\r\n\
+         BSE,2026-12-28,IDF,SENSEX,2026-12-31,,,85100.10,85300.00\r\n",
+    );
+    let ask = "settlement?contract=BFO:SENSEX:2026-12-31:FUT&from=2026-12-25&to=2026-12-28";
+    let (_, answer) = host.ask(ask).await;
+    assert_eq!(answer["data"]["days"][0]["price"], "85300");
+    // The weekend is settled; whether Friday was a holiday is not known.
+    assert_eq!(answer["data"]["missing"], json!(["2026-12-25"]));
+    host.archive.asked();
+    host.ask(ask).await;
+    assert_eq!(host.archive.asked(), [named("20261225")]);
 }
 
 fn zipped(files: &[(&str, &str)]) -> Vec<u8> {

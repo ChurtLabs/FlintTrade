@@ -1,5 +1,6 @@
-//! What NSE's daily files say of past days: how much of each share's trading
-//! was delivered, each future's and option's settlement price, and companies'
+//! What NSE's daily files say of past days, and BSE's of its contracts: how
+//! much of each share's trading was delivered, each future's and option's
+//! settlement price, and companies'
 //! dividends, splits, bonuses, board meetings and results days.
 //!
 //! - `GET /api/v1/prices/delivery?symbol=ITC&from=2026-12-01&to=2026-12-28`
@@ -8,7 +9,7 @@
 //!   those NSE told of the events, which happen on days of their own
 //!
 //! All answer from the workspace ([`flinttrade_store::delivery`],
-//! [`flinttrade_store::settlement`], [`flinttrade_store::events`]) and download NSE's file for each day
+//! [`flinttrade_store::settlement`], [`flinttrade_store::events`]) and download the exchange's file for each day
 //! never downloaded, one file for the whole market. A day whose file could
 //! not be had is named in the answer as missing, never given as zero.
 
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use flinttrade_core::codes::Exchange;
 use flinttrade_core::data::nse_delivery::{self, Delivery};
 use flinttrade_core::data::nse_events::{self, Event, EventKind, Terms};
 use flinttrade_core::data::nse_settlement::{self, Settlement};
@@ -35,7 +37,7 @@ use hyper::body::Incoming;
 use serde_json::{Value, json};
 use time::format_description::well_known::Iso8601;
 use time::macros::{format_description, time};
-use time::{Date, Time};
+use time::{Date, Time, Weekday};
 
 use crate::engine;
 use crate::link::decode;
@@ -45,6 +47,8 @@ use crate::prices::hub::Clock;
 use crate::prices::query;
 use crate::proxy::Body;
 
+/// Where BSE publishes its daily files.
+pub const BSE_FILES: &str = "https://www.bseindia.com";
 /// The delivery figures' path.
 pub const DELIVERY_PATH: &str = "/api/v1/prices/delivery";
 /// The settlement prices' path.
@@ -74,6 +78,10 @@ trait Daily: Send + Sized + 'static {
     /// Whether NSE's files can have `name` in them.
     fn covers(name: &str) -> bool;
     fn path(day: Date) -> String;
+    /// Whether `file` is a web page sent in place of a file not there.
+    fn is_page(_file: &[u8]) -> bool {
+        false
+    }
     /// The day the file is of and its rows, or why it does not read.
     fn parse(file: Vec<u8>) -> Result<(Date, Vec<Self::Row>), String>;
     fn open(workspace: &Path) -> Kept<Self>;
@@ -117,42 +125,61 @@ impl Daily for Deliveries {
     }
 }
 
-impl Daily for Settlements {
+/// The settlement prices of BSE, or of NSE.
+struct Settling<const BSE: bool>(Settlements);
+
+impl<const BSE: bool> Daily for Settling<BSE> {
     type Row = Settlement;
     type Found = Settled;
 
     fn covers(name: &str) -> bool {
-        name.starts_with("NFO:")
+        name.starts_with(if BSE { "BFO:" } else { "NFO:" })
     }
 
     fn path(day: Date) -> String {
         let (year, month, day) = day.to_calendar_date();
-        let month = u8::from(month);
-        format!("content/fo/BhavCopy_NSE_FO_0_0_0_{year:04}{month:02}{day:02}_F_0000.csv.zip")
+        let day = format!("{year:04}{:02}{day:02}", u8::from(month));
+        if BSE {
+            format!("download/Bhavcopy/Derivative/BhavCopy_BSE_FO_0_0_0_{day}_F_0000.CSV")
+        } else {
+            format!("content/fo/BhavCopy_NSE_FO_0_0_0_{day}_F_0000.csv.zip")
+        }
+    }
+
+    fn is_page(file: &[u8]) -> bool {
+        BSE && file.trim_ascii_start().starts_with(b"<!DOCTYPE")
     }
 
     fn parse(file: Vec<u8>) -> Result<(Date, Vec<Settlement>), String> {
+        if BSE {
+            let text = String::from_utf8_lossy(&file);
+            return nse_settlement::from_exchange(&text, Exchange::Bfo).map_err(unread);
+        }
         let files = unpack(file, |_| true).ok_or(PACKED)?;
         let [(_, text)] = files.as_slice() else {
             return Err(PACKED.to_owned());
         };
-        nse_settlement::from_nse(text).map_err(unread)
+        nse_settlement::from_exchange(text, Exchange::Nfo).map_err(unread)
     }
 
     fn open(workspace: &Path) -> Kept<Self> {
-        Self::open(workspace)
+        if BSE {
+            Settlements::open_bse(workspace).map(Self)
+        } else {
+            Settlements::open(workspace).map(Self)
+        }
     }
 
     fn save(&mut self, day: Date, at: IstDateTime, rows: &[Settlement]) -> Kept<()> {
-        self.save(day, at, rows)
+        self.0.save(day, at, rows)
     }
 
     fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>> {
-        self.missing(days)
+        self.0.missing(days)
     }
 
     fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Settled>> {
-        self.read(name, days, as_of)
+        self.0.read(name, days, as_of)
     }
 }
 
@@ -293,7 +320,7 @@ impl<T: Daily> Figures<T> {
         .await
         .ok()?
         .inspect_err(|error: &CandlesError| {
-            eprintln!("flinttrade-host: NSE's daily figures: {error}")
+            eprintln!("flinttrade-host: the exchanges' daily figures: {error}")
         })
         .ok()
     }
@@ -304,6 +331,13 @@ impl<T: Daily> Figures<T> {
         let path = T::path(day);
         let failed = |why: String| format!("{path} could not be read, {why}");
         let file = self.archive.download(&path).await.map_err(failed)?;
+        // A page does not say why there is no file, so only a weekend is taken
+        // as a day without trading; any other day stays missing.
+        let page = file.as_deref().is_some_and(T::is_page);
+        if page && !matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday) {
+            return Ok(Some(()));
+        }
+        let file = file.filter(|_| !page);
         let read = tokio::task::spawn_blocking(move || file.map(T::parse).transpose());
         let read = read
             .await
@@ -331,7 +365,7 @@ impl<T: Daily> Figures<T> {
             match self.download(day).await {
                 Ok(kept) => kept?,
                 Err(why) => {
-                    eprintln!("flinttrade-host: NSE's {why}");
+                    eprintln!("flinttrade-host: the exchange's {why}");
                     break;
                 }
             }
@@ -365,7 +399,8 @@ fn parse(text: Option<&str>, key: &str, today: Date) -> Option<(String, (Date, D
 #[derive(Clone)]
 pub struct DailyRoutes {
     delivery: Arc<Figures<Deliveries>>,
-    settlement: Arc<Figures<Settlements>>,
+    settlement: Arc<Figures<Settling<false>>>,
+    bse_settlement: Arc<Figures<Settling<true>>>,
     events: Arc<Figures<Events>>,
     verifier: Arc<JwtVerifier>,
 }
@@ -378,15 +413,16 @@ impl std::fmt::Debug for DailyRoutes {
 
 impl DailyRoutes {
     /// The routes over the figures of the workspace at `root`, downloaded
-    /// from `base`, for its operator.
+    /// from NSE at `base` and BSE at `bse`, for its operator.
     ///
     /// # Errors
     ///
     /// When the secure connection cannot be set up on this computer.
-    pub fn new(base: &str, clock: Arc<dyn Clock>, root: &Path) -> anyhow::Result<Self> {
+    pub fn new(base: &str, bse: &str, clock: Arc<dyn Clock>, root: &Path) -> anyhow::Result<Self> {
         Ok(Self {
             delivery: Arc::new(Figures::new(base, Arc::clone(&clock), root)?),
             settlement: Arc::new(Figures::new(base, Arc::clone(&clock), root)?),
+            bse_settlement: Arc::new(Figures::new(bse, Arc::clone(&clock), root)?),
             events: Arc::new(Figures::new(base, clock, root)?),
             verifier: Arc::new(engine::verifier(root)),
         })
@@ -418,10 +454,14 @@ impl DailyRoutes {
         engine::answer(if !signed_in {
             refuse(StatusCode::UNAUTHORIZED, "Unauthorized")
         } else if path == SETTLEMENT_PATH {
-            answer(&self.settlement, query, "contract", "settlement", |found| {
-                days(found, settled)
-            })
-            .await
+            let rows = |found: &[Settled]| days(found, settled);
+            let of_bse = parse(query, "contract", self.settlement.clock.now().date())
+                .is_some_and(|(name, _)| Settling::<true>::covers(&name));
+            if of_bse {
+                answer(&self.bse_settlement, query, "contract", "settlement", rows).await
+            } else {
+                answer(&self.settlement, query, "contract", "settlement", rows).await
+            }
         } else if path == EVENTS_PATH {
             answer(&self.events, query, "symbol", "events", events).await
         } else {

@@ -27,7 +27,7 @@ use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
-use flinttrade_host::nse_days::DailyRoutes;
+use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
@@ -227,6 +227,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
     host = host.with_daily(DailyRoutes::new(
         NSE_ARCHIVES,
+        BSE_FILES,
         Arc::new(SystemClock),
         workspace.root(),
     )?);

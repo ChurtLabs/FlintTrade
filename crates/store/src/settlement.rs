@@ -1,4 +1,4 @@
-//! Each NSE future's and option's settlement price by day, kept with when it
+//! Each NSE and BSE future's and option's settlement price by day, kept with when it
 //! was known.
 //!
 //! The exchange settles on this price, not on the last trade: an option that
@@ -17,7 +17,8 @@ use time::Date;
 use crate::candles::CandlesError;
 use crate::nse_days;
 
-const FILE: &str = "settlement.duckdb";
+const NSE: &str = "settlement.duckdb";
+const BSE: &str = "settlement-bse.duckdb";
 
 type Result<T> = std::result::Result<T, CandlesError>;
 
@@ -37,20 +38,33 @@ pub struct Settled {
     pub known_at: IstDateTime,
 }
 
-/// The settlement prices of one workspace, beside its candles.
+/// The settlement prices of one exchange, beside the workspace's candles.
 #[derive(Debug)]
 pub struct Settlements {
     connection: Connection,
 }
 
 impl Settlements {
-    /// The prices of the workspace at `workspace`, made when not there.
+    /// NSE's prices of the workspace at `workspace`, made when not there.
     ///
     /// # Errors
     ///
     /// When they cannot be made or opened.
     pub fn open(workspace: &Path) -> Result<Self> {
-        let connection = nse_days::open(workspace, FILE)?;
+        Self::at(workspace, NSE)
+    }
+
+    /// BSE's prices, apart from NSE's as each exchange has its own days.
+    ///
+    /// # Errors
+    ///
+    /// When they cannot be made or opened.
+    pub fn open_bse(workspace: &Path) -> Result<Self> {
+        Self::at(workspace, BSE)
+    }
+
+    fn at(workspace: &Path, file: &str) -> Result<Self> {
+        let connection = nse_days::open(workspace, file)?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS settlements (
                  day DATE NOT NULL, contract VARCHAR NOT NULL,

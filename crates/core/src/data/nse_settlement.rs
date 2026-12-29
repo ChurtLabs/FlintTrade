@@ -1,5 +1,6 @@
 //! Each future's and option's settlement price, from NSE's daily
-//! `BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv`.
+//! `BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv` and BSE's
+//! `BhavCopy_BSE_FO_0_0_0_YYYYMMDD_F_0000.CSV`, which have the same columns.
 //!
 //! The exchange settles a day on this price, which for an option is often
 //! not its close and is there also when it did not trade.
@@ -12,10 +13,12 @@ use time::Date;
 use time::format_description::well_known::Iso8601;
 
 use crate::Decimal;
+use crate::codes::Exchange;
 use crate::orders::nse_daily::{DailyFault, DailyFileError, fields, lines, refuse};
 
-/// The columns read, by the names NSE gives them.
-const COLUMNS: [&str; 8] = [
+/// The columns read, by the names the exchanges give them.
+const COLUMNS: [&str; 9] = [
+    "Src",
     "TradDt",
     "FinInstrmTp",
     "TckrSymb",
@@ -41,13 +44,22 @@ pub struct Settlement {
     pub underlying: Option<Decimal>,
 }
 
-/// Reads the file: the day it is of, and every contract's settlement.
+/// Reads the file of `exchange` ([`Exchange::Bfo`] for BSE's, NSE's for any
+/// other): the day it is of, and every contract's settlement.
 ///
 /// # Errors
 ///
 /// A [`DailyFileError`] naming the first line that does not fit. A file with
-/// two days in it, or a kind of contract not known, does not.
-pub fn from_nse(text: &str) -> Result<(Date, Vec<Settlement>), DailyFileError> {
+/// two days in it, of the other exchange, or with a kind of contract not
+/// known, does not.
+pub fn from_exchange(
+    text: &str,
+    exchange: Exchange,
+) -> Result<(Date, Vec<Settlement>), DailyFileError> {
+    let (source, market) = match exchange {
+        Exchange::Bfo => ("BSE", "BFO"),
+        _ => ("NSE", "NFO"),
+    };
     let mut rows = lines(text);
     let (mut last, header) = rows.next().ok_or(refuse(DailyFault::BadHeader, 1))?;
     let header = fields(header);
@@ -67,8 +79,17 @@ pub fn from_nse(text: &str) -> Result<(Date, Vec<Settlement>), DailyFileError> {
         if fields.len() != header.len() {
             return Err(bad);
         }
-        let [on, kind, symbol, expiry, strike, side, underlying, price] =
-            at.map(|column| fields[column]);
+        let [
+            src,
+            on,
+            kind,
+            symbol,
+            expiry,
+            strike,
+            side,
+            underlying,
+            price,
+        ] = at.map(|column| fields[column]);
         let date = |text| Date::parse(text, &Iso8601::DATE).map_err(|_| bad);
         let number = |text: &str| {
             text.parse::<Decimal>()
@@ -77,7 +98,7 @@ pub fn from_nse(text: &str) -> Result<(Date, Vec<Settlement>), DailyFileError> {
                 .ok_or(bad)
         };
         let on = date(on)?;
-        if symbol.is_empty() || *day.get_or_insert(on) != on {
+        if src != source || symbol.is_empty() || *day.get_or_insert(on) != on {
             return Err(bad);
         }
         let expiry = date(expiry)?;
@@ -101,7 +122,7 @@ pub fn from_nse(text: &str) -> Result<(Date, Vec<Settlement>), DailyFileError> {
             _ => return Err(bad),
         };
         found.push(Settlement {
-            contract: format!("NFO:{}:{expiry}:{terms}", symbol.to_ascii_uppercase()),
+            contract: format!("{market}:{}:{expiry}:{terms}", symbol.to_ascii_uppercase()),
             price,
             final_level,
             underlying: match underlying {
@@ -124,6 +145,10 @@ mod tests {
     const OPTION: &str = "2026-12-28,2026-12-28,FO,NSE,STO,70696,,ABCAPITAL,,2026-12-29,2026-12-29,340.00,CE,ABCAPITAL26DEC340CE,0.00,0.00,0.00,54.90,0.00,54.90,405.15,65.21,0,0,0,0.00,0,F1,1550,,,,,";
     const FUTURE: &str = "2026-12-28,2026-12-28,FO,NSE,STF,58917,,BANDHANBNK,,2026-12-29,2026-12-29,,,BANDHANBNK26DECFUT,152.50,152.50,149.23,149.89,150.13,152.57,150.49,149.89,60231600,-15847200,4926,2669248260.00,3153,F1,3600,,,,,";
 
+    fn from_nse(text: &str) -> Result<(Date, Vec<Settlement>), DailyFileError> {
+        from_exchange(text, Exchange::Nfo)
+    }
+
     fn file(rows: &[&str]) -> String {
         format!("{HEAD}\n{}\n", rows.join("\n"))
     }
@@ -138,6 +163,22 @@ mod tests {
         assert_eq!(rows[0].underlying, Some("405.15".parse().expect("price")));
         assert_eq!(rows[1].contract, "NFO:BANDHANBNK:2026-12-29:FUT");
         assert_eq!(rows[2].contract, "NFO:ABCAPITAL:2026-12-29:262.5:CE");
+    }
+
+    #[test]
+    fn a_bse_file_names_its_contracts_as_bses() {
+        let sensex = OPTION
+            .replace("FO,NSE", "FO,BSE")
+            .replace("STO", "IDO")
+            .replace("ABCAPITAL", "SENSEX")
+            .replace("340.00", "85000.00");
+        let (_, rows) = from_exchange(&file(&[&sensex]), Exchange::Bfo).expect("reads");
+        assert_eq!(rows[0].contract, "BFO:SENSEX:2026-12-29:85000:CE");
+        // Neither exchange's file is ever taken for the other's.
+        for (row, exchange) in [(sensex.as_str(), Exchange::Nfo), (OPTION, Exchange::Bfo)] {
+            let error = from_exchange(&file(&[row]), exchange).expect_err("refused");
+            assert_eq!((error.fault, error.line), (DailyFault::BadRow, 2));
+        }
     }
 
     #[test]
