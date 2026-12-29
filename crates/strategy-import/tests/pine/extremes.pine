@@ -1,0 +1,11 @@
+//@version=5
+strategy("Extremes", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+up = 100 * (ta.highestbars(high, 26) + 25) / 25
+down = 100 * (ta.lowestbars(25) + 24) / 24
+v = ta.vwap(close, timeframe.change("D"))
+if ta.crossover(up, down) and close > v
+    strategy.entry("L", strategy.long)
+if ta.crossunder(up, down) or close < v * 0.98
+    strategy.close("L")
+if ta.highestbars(volume, 5) == 0 and close < v and bar_index > 25
+    strategy.entry("S", strategy.short)

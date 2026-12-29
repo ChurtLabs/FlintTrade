@@ -1,0 +1,18 @@
+//@version=6
+strategy("Yesterday's levels", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+levels(simple string size) =>
+    request.security(syminfo.tickerid, size, [high[1], low[1], close[1]], barmerge.gaps_off, barmerge.lookahead_on)
+[top, bottom, last] = levels("D")
+pivot = request.security(syminfo.tickerid, "D", (high[1] + low[1] + close[1]) / 3, lookahead=barmerge.lookahead_on)
+opened = request.security(syminfo.tickerid, "D", open, lookahead=barmerge.lookahead_on)
+average = request.security(syminfo.tickerid, "D", ta.sma(close, 3)[1], lookahead=barmerge.lookahead_on)
+week = request.security(syminfo.tickerid, "W", close[1], lookahead=barmerge.lookahead_on)
+late = request.security(syminfo.tickerid, "D", close)
+if ta.crossover(close, top) and close > opened and close > week
+    strategy.entry("Break", strategy.long)
+if ta.crossunder(close, bottom) and close < average
+    strategy.entry("Drop", strategy.short)
+crossed = ta.cross(close, pivot)
+under = ta.crossunder(close, late)
+if crossed or close < last * 0.98 or under
+    strategy.close_all()

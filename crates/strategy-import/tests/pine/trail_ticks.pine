@@ -1,0 +1,5 @@
+//@version=6
+strategy("Trailing ticks", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+if ta.crossover(ta.ema(close, 5), ta.ema(close, 13)) and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+    strategy.exit("X", "L", loss=200, trail_points=150, trail_offset=60)

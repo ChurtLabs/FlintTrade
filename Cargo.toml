@@ -23,6 +23,7 @@ flinttrade-automation = { path = "crates/automation" }
 flinttrade-brokers = { path = "crates/brokers" }
 flinttrade-engine = { path = "crates/engine" }
 flinttrade-studio = { path = "crates/studio" }
+flinttrade-strategy = { path = "crates/strategy" }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
@@ -61,6 +62,12 @@ tract-onnx = { version = "=0.23.12", default-features = false }
 # LightGBM). Apache-2.0, pure Rust; it needs no hyper-parameter search, only a
 # fitting budget.
 perpetual = "=2.7.1"
+# flinttrade-strategy-import only: PineWASM's parser reads Pine Script. It is
+# not on crates.io, so its source is kept here; crates/pinewasm-parse/README.md
+# says which commit it is.
+pinewasm_parse = { path = "crates/pinewasm-parse" }
+pinewasm_span = { path = "crates/pinewasm-span" }
+pinewasm_syntax = { path = "crates/pinewasm-syntax" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

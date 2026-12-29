@@ -4,6 +4,7 @@ mod common;
 
 use common::{OPEN, Ran, candle, candles, dec, flat, instrument, run, run_with, strategy};
 use flinttrade_core::Decimal;
+use flinttrade_strategy::code;
 use flinttrade_strategy::file::{Side, StrategyFile};
 use flinttrade_strategy::orders::{
     Account, Ask, ExitLevel, Fill, FillReason, Filler, OrderState, Quantity,
@@ -89,6 +90,25 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
         &["", "", "4", "3"],
     );
     check("", "total(close, 2)", &["", "21", "24", "25"]);
+    check(
+        "",
+        "candles_since_highest(close, 3) + 1",
+        &["", "", "1", "2"],
+    );
+    check(
+        "",
+        "candles_since_lowest(close, 2) + 1",
+        &["", "2", "2", "1"],
+    );
+    check("", "total_today(close)", &["10", "21", "34", "46"]);
+    check("", "total_so_far(close)", &["10", "21", "34", "46"]);
+    check("", "mean_deviation(close, 2)", &["", "0.5", "1", "0.5"]);
+    check("", "percentile(close, 2, 50)", &["", "10.5", "12", "12.5"]);
+    check("", "percentile(close, 3, 25)", &["", "", "10.5", "11.5"]);
+    check("", "percentile(close, 3, 100)", &["", "", "13", "13"]);
+    check("", "percent_rank(close, 2)", &["", "", "100", "50"]);
+    check("", "alma(close, 1)", &["10", "11", "13", "12"]);
+    check("", "alma(close, 2, 0.5)", &["", "10.5", "12", "12.5"]);
     check("", "10 + change(close)", &["", "11", "12", "9"]);
     check("", "candles_since(close > 12) + 1", &["", "", "1", "2"]);
     check("", "value_when(close > 10, close)", &["", "11", "13", "12"]);
@@ -101,6 +121,43 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
         "2 if crosses_above(close, 12) else 3 if crosses_below(close, 12.5) else 1",
         &["1", "1", "2", "3"],
     );
+}
+
+#[test]
+fn the_account_s_money_and_closed_trades_can_be_read() {
+    let file = strategy(
+        "exits(open_entries=1)",
+        "    if closed_trades < 1:\n        if position == 0:\n            buy(units=equity / 100)\n        else:\n            close_position()",
+    );
+    let rules = PlainRules::of(&file, Decimal::ONE, Some(dec("1000")));
+    let ran = run_with(&file, rules, &flat(&["10", "11", "13", "12", "12", "12"]));
+    // One trade of 1000 / 100 units, and none after it closed.
+    assert_eq!(
+        fills(&ran),
+        [
+            filled(FillReason::Entry, Side::Buy, "11"),
+            filled(FillReason::Close, Side::Sell, "13"),
+        ]
+    );
+    // Without money of its own, a size made from it is no size.
+    let rules = PlainRules::of(&file, Decimal::ONE, None);
+    let ran = run_with(&file, rules, &flat(&["10", "11"]));
+    assert_eq!(ran.decisions[0].skipped[0].reason, SkipReason::NoSize);
+}
+
+#[test]
+fn numbers_that_differ_only_by_rounding_are_equal() {
+    let prices = flat(&["10"]);
+    for (expr, expected) in [
+        ("0.1 + 0.2 == 0.3", "2"),
+        ("0.1 + 0.2 > 0.3", "1"),
+        ("0.3 >= 0.1 + 0.2", "2"),
+        ("0.3 != 0.1 + 0.2", "1"),
+        ("0.3 < 0.300001", "2"),
+    ] {
+        let expr = format!("2 if {expr} else 1");
+        assert_eq!(values("", &expr, &prices), some(&[expected]), "{expr}");
+    }
 }
 
 #[test]
@@ -354,6 +411,116 @@ fn money_buys_whole_lots() {
     assert_eq!(bought("lots=1e15"), TOO_LARGE);
 }
 
+/// Every fill's reason, price and units.
+fn parts(ran: &Ran) -> Vec<(FillReason, String, String)> {
+    let show = |number: Decimal| number.normalize().to_string();
+    ran.updates
+        .iter()
+        .filter_map(|update| match &update.state {
+            OrderState::Filled(fill) => Some((fill.reason, show(fill.price), show(fill.units))),
+            _ => None,
+        })
+        .collect()
+}
+
+fn part(reason: FillReason, price: &str, units: &str) -> (FillReason, String, String) {
+    (reason, price.to_owned(), units.to_owned())
+}
+
+#[test]
+fn an_entry_can_have_several_exits_for_parts_of_it() {
+    use FillReason::{Entry, Stop, Target};
+    let file = strategy(
+        "",
+        "    if candle_number == 0:
+        buy(units=10, id=\"L\")
+    protect(target=10, stop=20, id=\"L\", percent=50, name=\"T1\")
+    protect(target=20, stop=20, id=\"L\", units=3, name=\"T2\")
+    protect(target=30, stop=5, id=\"L\", name=\"rest\")",
+    );
+    // The first exit is set again on every candle but works once.
+    let ran = run(
+        &file,
+        &flat(&["100", "100", "112", "114", "121", "94", "94"]),
+    );
+    assert_eq!(
+        parts(&ran),
+        [
+            part(Entry, "100", "10"),
+            part(Target, "112", "5"),
+            part(Target, "121", "3"),
+            part(Stop, "94", "2"),
+        ]
+    );
+    let pairs = trades(&ran.updates);
+    assert_eq!(pairs.len(), 3);
+    assert_eq!(pairs[1].entry.units, dec("3"));
+    assert_eq!(pairs[1].entry.entry, pairs[1].exit.entry);
+}
+
+#[test]
+fn a_part_is_whole_lots_and_never_more_than_is_open() {
+    use FillReason::{Close, Entry};
+    let file = strategy(
+        "",
+        "    if candle_number == 0:
+        buy(lots=3, id=\"L\")
+    if candle_number == 1:
+        close_position(\"L\", percent=50)
+    if candle_number == 2:
+        close_position(\"L\", lots=5)",
+    );
+    let rules = PlainRules::of(&file, dec("75"), None);
+    let ran = run_with(&file, rules, &flat(&["100", "101", "102", "103"]));
+    assert_eq!(
+        parts(&ran),
+        [
+            part(Entry, "101", "225"),
+            part(Close, "102", "75"),
+            part(Close, "103", "150"),
+        ]
+    );
+}
+
+#[test]
+fn a_filled_entry_cancels_the_others_of_its_group() {
+    let rules = |group: &str| {
+        format!(
+            "    if candle_number == 0:
+        buy(units=1, trigger=105, id=\"up\"{group})
+        sell(units=1, trigger=95, id=\"down\"{group})"
+        )
+    };
+    let count = |group: &str| {
+        let ran = run(
+            &strategy("", &rules(group)),
+            &flat(&["100", "106", "94", "94"]),
+        );
+        fills(&ran).len()
+    };
+    assert_eq!(count(""), 3);
+    assert_eq!(count(", group=\"breakout\""), 1);
+}
+
+#[test]
+fn equity_counts_what_an_open_position_has_made() {
+    let file = strategy(
+        "exits(open_entries=2)",
+        "    if candle_number == 0:
+        buy(units=100, id=\"first\")
+    if candle_number == 2:
+        buy(equity_percent=100, id=\"second\")",
+    );
+    let rules = PlainRules::of(&file, Decimal::ONE, Some(dec("10000")));
+    let ran = run_with(&file, rules, &flat(&["100", "100", "200", "200"]));
+    // 100 units bought at 100 are worth 20,000 at 200: enough for 100 more.
+    let units = ran.updates.iter().filter_map(|update| match &update.state {
+        OrderState::Filled(fill) => Some(fill.units.normalize().to_string()),
+        _ => None,
+    });
+    assert_eq!(units.collect::<Vec<_>>(), ["100", "100"]);
+}
+
 #[test]
 fn prices_are_clean_decimals() {
     let file = strategy("", "    buy(units=1, limit=101.1 + 0.2, stop=0.1 + 0.2)");
@@ -476,4 +643,58 @@ fn a_saved_run_carries_on_as_if_never_stopped() {
         }
         assert_eq!(decisions, whole.decisions, "saved after {split} candles");
     }
+}
+
+#[test]
+fn the_hour_and_minute_are_numbers() {
+    let prices = flat(&["10", "11", "13", "12"]);
+    let expected = some(&["555", "570", "585", "600"]);
+    assert_eq!(values("", "hour * 60 + minute", &prices), expected);
+}
+
+#[test]
+fn closing_an_entry_that_was_not_converted_is_not_a_second_problem() {
+    let rules =
+        |line: &str| format!("    {line}\n    if close > 1:\n        close_position(\"a\")");
+    let line = "not_converted(\"strategy.entry('a', way)\", reason=\"no side\")";
+    let file = strategy("", &rules(line));
+    assert_eq!(file.check(), Ok(()));
+    let text = code::write(&file).replace(line, "buy(units=1, id=\"b\")");
+    let problems = code::read(&text).unwrap_err();
+    assert_eq!(problems[0].message, "no entry is called \"a\"");
+}
+
+#[test]
+fn a_strategy_with_a_line_not_converted_can_be_saved_but_not_run() {
+    let file = strategy(
+        "",
+        "    if close > 1:\n        buy(units=1)\n        not_converted(\"strategy.exit(qty=1)\", reason=\"part of an entry\")",
+    );
+    let json = file.to_json().unwrap();
+    assert_eq!(StrategyFile::from_json(&json).as_ref(), Ok(&file));
+    assert_eq!(code::read(&code::write(&file)), Ok(file.clone()));
+    let problems = Runner::new(&file, instrument()).unwrap_err();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].place, "/rules/0/action/if/do/1/action");
+    assert_eq!(
+        problems[0].message,
+        "this line was not converted: strategy.exit(qty=1) (part of an entry)"
+    );
+}
+
+#[test]
+fn a_close_leaves_alone_an_entry_asked_for_with_it() {
+    let file = strategy(
+        "",
+        "    if candle_number == 0:\n        buy(units=1, id=\"Up\")\n    elif candle_number == 1:\n        sell(units=2, id=\"Down\")\n        close_position()",
+    );
+    let ran = run(&file, &flat(&["100", "101", "102", "103"]));
+    let trades = trades(&ran.updates);
+    // The turn closed the first entry, so nothing was left to close.
+    assert_eq!(trades.len(), 1);
+    assert_eq!(trades[0].entry.side, Side::Buy);
+    assert!(ran.updates.iter().any(|update| matches!(
+        &update.state,
+        OrderState::Refused { code } if code == NOTHING_TO_CLOSE
+    )));
 }

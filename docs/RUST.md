@@ -23,6 +23,7 @@ crates/
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
+  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script first) into the strategy file, with a line-by-line report, with no input or output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -80,7 +81,30 @@ Random entries repeat the real trades' number, direction, size and holding time 
 
 `crates/strategy/tests/vectors/pine.json` holds 3,250 made-up candles and the trades PineWASM made from six Pine strategies. The same six written as FlintTrade strategies give the same trades, candle and price, except that TradingView's Supertrend starts by pointing down and so takes one more trade at the start. They have not been compared with TradingView's own trade lists.
 
-Not in version 1: candles of a second size, several instruments, option legs chosen by strike, lists, and functions of the user's own.
+Two numbers less than 1e-10 apart are equal, as in Pine, so rounding never decides a comparison.
+
+A calculation can be worked out on larger candles: `trend = larger("60m", ema(close, 20))`. The runner builds them from the strategy's own candles, with hours counted from the market's opening time, so nothing else has to supply them. The value changes only when a larger candle is finished. For NSE and BSE shares and derivatives that is at the session's close, from `flinttrade-core`'s calendar. Elsewhere, where the close depends on the season or the contract, a day is finished when the next one begins. A value can therefore come one candle late, never early. `previous=True` reads the larger candle before the one the strategy is in, so yesterday's high stays the same all day.
+
+Not in version 1: monthly candles, several instruments, option legs chosen by strike, lists, and functions of the user's own.
+
+### Imported strategies
+
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`); the script is only read, never run.
+
+- **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
+- **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.
+- **Choices.** When a setting picks between two ways and only the one it is set to can be converted, the other choice is taken away and the report says so. If it is the chosen way that can't be converted, the line is not converted.
+- **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's trades are recorded in `trades.json` beside the scripts. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
+
+`request.security` for a larger candle of the same instrument becomes a calculation on larger candles. Pine's `lookahead_on` is converted only when every price it reads is from an earlier larger candle, such as `high[1]`, or is the day's own opening price. Anything else reads the future in a test, so it is refused.
+
+`compare::read_trade_list` reads a strategy tester's list of trades (CSV, columns found by name), and `compare::compare` sets it against the import's trades one by one: candle, side, price and size. The answer is one label (matches, matches except for the listed trades, does not match, or not compared), every trade that differs, and a likely reason, such as another time zone or fills one candle apart. At least nine in ten trades must be equal for "matches except". The file reader follows the column names TradingView is known to use, but it has not been tried on a file exported from TradingView yet.
+
+Known gaps, each refused by name: `request.security` for another instrument, a smaller candle or a month, order groups that shrink each other (`strategy.oca.reduce`), `strategy.order`, `strategy.risk.*` other than `allow_entry_in`, results of closed trades beyond their number, arrays, maps and own types, `while`, and a function that keeps a value between candles when it is called only on some of them. A loop inside a function is written out turn by turn, so a setting it counts with becomes a plain number.
+
+An entry can have several named exits, each for a part of it. A named exit works once per entry. Pine's documentation does not say whether one that is asked for again on later candles would work twice, and PineWASM lets it, so the report marks these lines as changed.
+
+An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
 
 ### Storage
 

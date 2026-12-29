@@ -1,0 +1,10 @@
+//@version=6
+strategy("EMA cross", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+f = input.int(9, "Fast")
+s = input.int(21, "Slow")
+fast = ta.ema(close, f)
+slow = ta.ema(close, s)
+if ta.crossover(fast, slow)
+    strategy.entry("L", strategy.long)
+if ta.crossunder(fast, slow)
+    strategy.entry("S", strategy.short)

@@ -1,0 +1,9 @@
+//@version=2
+strategy("Version two", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+length = input(9)
+longCondition = crossover(sma(close, length), sma(close, 28))
+if (longCondition)
+    strategy.entry("Long", strategy.long)
+shortCondition = crossunder(sma(close, length), sma(close, 28))
+if (shortCondition)
+    strategy.entry("Short", strategy.short)

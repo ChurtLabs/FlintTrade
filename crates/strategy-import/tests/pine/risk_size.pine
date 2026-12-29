@@ -1,0 +1,12 @@
+//@version=5
+strategy("Risk size", overlay=true, initial_capital=1000000)
+risk = input.float(1.0, "Risk %")
+away = 2 * ta.atr(14)
+units = math.floor(strategy.equity * risk / 100 / away)
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+if ta.crossover(fast, slow) and strategy.closedtrades < 40
+    strategy.entry("L", strategy.long, qty=units)
+    strategy.exit("X", "L", stop=close - away, limit=close + 2 * away)
+if ta.crossunder(fast, slow)
+    strategy.close("L")

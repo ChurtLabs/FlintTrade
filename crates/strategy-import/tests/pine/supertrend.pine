@@ -1,0 +1,7 @@
+//@version=6
+strategy("Supertrend", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+[st, dir] = ta.supertrend(3, 10)
+if ta.change(dir) < 0
+    strategy.entry("L", strategy.long)
+if ta.change(dir) > 0
+    strategy.entry("S", strategy.short)

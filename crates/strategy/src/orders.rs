@@ -33,7 +33,8 @@ pub struct Account {
     pub position: Option<Position>,
     /// Entries still waiting to fill.
     pub waiting: Vec<WaitingEntry>,
-    /// The strategy's money, for sizes given as a percentage of it.
+    /// The strategy's money, for sizes given as a percentage of it: with
+    /// closed trades settled and an open position valued at the candle's close.
     pub equity: Option<Decimal>,
     /// Units in one lot today; 1 for shares.
     pub lot_size: Decimal,
@@ -107,23 +108,41 @@ pub enum Ask {
         limit: Option<Decimal>,
         /// The price that sets the order off.
         trigger: Option<Decimal>,
+        /// Its group. When one entry of a group fills, the others still
+        /// waiting are cancelled.
+        group: Option<String>,
         /// Its exits, active from the moment it fills.
         exits: ExitLevels,
         /// The most entries open at once in one direction.
         open_entries: u32,
     },
-    /// Give open and waiting entries these exits in place of their old ones.
-    /// A trailing stop keeps the best price it has seen.
+    /// Give open and waiting entries these exits.
+    ///
+    /// Whoever works them keeps four rules. They replace the entry's exits of
+    /// the same name (those in [`Ask::Enter`] have none), and a trailing stop
+    /// keeps the best price it has seen. Exits claim their parts in the order
+    /// they were first named, each from what the earlier ones left. A part
+    /// smaller than a lot is refused with [`PART_TOO_SMALL`] and claims
+    /// nothing. An exit that has filled is spent: asking for it again changes
+    /// nothing for that entry.
     Protect {
         /// Only this entry; every one when `None`.
         id: Option<String>,
+        /// The exit's name.
+        name: Option<String>,
+        /// How much of the entry it closes; all that is left when `None`.
+        part: Option<Part>,
         /// The new exits.
         exits: ExitLevels,
     },
-    /// Close at market.
+    /// Close at market what is open when this is asked. An entry that fills
+    /// after that, such as one asked for on the same candle, stays open.
     Close {
         /// Only this entry; the whole position when `None`.
         id: Option<String>,
+        /// How much of each entry; all of it when `None`. A percentage is of
+        /// the units still open.
+        part: Option<Part>,
     },
     /// Cancel waiting entries.
     Cancel {
@@ -134,6 +153,42 @@ pub enum Ask {
 
 /// The refusal code for an entry beyond the strategy's `open_entries`.
 pub const TOO_MANY_ENTRIES: &str = "too_many_entries";
+
+/// The refusal code for an exit from a part smaller than one lot.
+pub const PART_TOO_SMALL: &str = "part_too_small";
+
+/// How much of an entry to close, in whole lots, rounded down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    /// This percentage: of all the units the entry has filled in
+    /// [`Ask::Protect`], of those still open in [`Ask::Close`].
+    Percent(Decimal),
+    /// Units.
+    Units(Decimal),
+    /// Lots.
+    Lots(Decimal),
+}
+
+impl Part {
+    /// Its units, out of `whole` units in lots of `lot`. Zero when it is
+    /// smaller than a lot.
+    #[must_use]
+    pub fn units(self, whole: Decimal, lot: Decimal) -> Decimal {
+        let units = match self {
+            Self::Percent(percent) => whole
+                .checked_mul(percent)
+                .and_then(|units| units.checked_div(Decimal::ONE_HUNDRED)),
+            Self::Units(units) => Some(units),
+            // More lots than can be counted are more than any entry has.
+            Self::Lots(lots) => lots.checked_mul(lot).or(Some(whole)),
+        };
+        units
+            .and_then(|units| units.min(whole).checked_div(lot))
+            .and_then(|lots| lots.floor().checked_mul(lot))
+            .unwrap_or_default()
+    }
+}
 
 /// How much an entry asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

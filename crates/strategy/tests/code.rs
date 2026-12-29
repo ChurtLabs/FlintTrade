@@ -8,7 +8,8 @@ use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::code;
 use flinttrade_strategy::file::{
     Action, Branch, Calculation, CandleSize, Clock, CompareOp, Entry, Exits, Expr, Holding, Level,
-    MathOp, Protection, Remembered, Setting, SettingKind, SettingValue, Side, Size, Step, Trail,
+    MathOp, Part, Protection, Remembered, Setting, SettingKind, SettingValue, Side, Size, Step,
+    Trail,
 };
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::{RunError, Runner, replay};
@@ -31,6 +32,9 @@ trend = ema(close, fast)
 # Middle of the band.
 middle = (high + low) / 2
 odd = -(1) * -2 - (3 - 4) - -trend
+# On daily candles.
+daily = larger("1d", ema(close, 20))
+yesterday = larger("1d", daily[1], previous=True)
 
 count = remember(0)
 last_high = remember(None)
@@ -44,7 +48,7 @@ test(fill="same_close", path="nearest_first", ema_start="first_value", tick=0.05
 def on_candle():
     # Only in a trend.
     if mode == "trend" and time >= start and not (shorts or count > 3):
-        buy(lots=1, limit=close - 1, trigger=high, stop_price=low, id="L")
+        buy(lots=1, limit=close - 1, trigger=high, stop_price=low, id="L", group="In")
         count = count + 1
         # Nothing else yet.
     # Otherwise.
@@ -59,8 +63,9 @@ def on_candle():
         pass
         # To do.
     change_now = close if close > open else open if open > low else low
-    protect(trail_percent=width, id="L")
-    close_position("L")
+    protect(trail_percent=width, id="L", percent=50, name="Half")
+    protect(stop=9, id="L")
+    close_position("L", lots=1)
     cancel()
     close_position()
     # The end.
@@ -441,6 +446,12 @@ fn leaf_step() -> impl Strategy<Value = Step> {
                 }),
             };
             let id = (pick[2] & 1 > 0).then(|| "L \"1\"".to_owned());
+            let part = match pick[2] % 5 {
+                0 => Some(Part::Percent(a.clone())),
+                1 => Some(Part::Units(a.clone())),
+                2 => Some(Part::Lots(a.clone())),
+                _ => None,
+            };
             let size = match pick[3] % 4 {
                 0 => Size::Lots(a.clone()),
                 1 => Size::Units(a.clone()),
@@ -461,12 +472,18 @@ fn leaf_step() -> impl Strategy<Value = Step> {
                     size,
                     limit: (pick[1] & 32 > 0).then(|| b.clone()),
                     trigger: (pick[1] & 64 > 0).then_some(b),
+                    group: id.clone(),
                     id,
                     protection,
                 })),
-                3 if !protection.is_empty() => Action::Protect { id, protection },
+                3 if !protection.is_empty() => Action::Protect {
+                    name: id.clone(),
+                    id,
+                    part,
+                    protection,
+                },
                 4 => Action::Cancel { id },
-                _ => Action::Close { id },
+                _ => Action::Close { id, part },
             };
             Step { comment, action }
         },
@@ -573,6 +590,7 @@ fn strategies() -> impl Strategy<Value = StrategyFile> {
                         limit: None,
                         trigger: None,
                         id,
+                        group: None,
                         protection: Protection::default(),
                     };
                     rules.insert(0, Action::Enter(Box::new(entry)).into());
@@ -620,6 +638,7 @@ fn strategies() -> impl Strategy<Value = StrategyFile> {
                 file.calculations = vec![Calculation {
                     name: "calc".to_owned(),
                     comment: middle,
+                    larger: None,
                     value: Expr::Name("close".to_owned()),
                 }];
                 file.remembered = vec![Remembered {

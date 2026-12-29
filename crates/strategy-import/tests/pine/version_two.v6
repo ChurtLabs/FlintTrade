@@ -1,0 +1,8 @@
+//@version=6
+strategy("Version two", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+a = ta.sma(close, 9)
+b = ta.sma(close, 28)
+if ta.crossover(a, b)
+    strategy.entry("Long", strategy.long)
+if ta.crossunder(a, b)
+    strategy.entry("Short", strategy.short)

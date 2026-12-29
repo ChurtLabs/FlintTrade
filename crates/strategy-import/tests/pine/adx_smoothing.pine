@@ -1,0 +1,9 @@
+//@version=5
+strategy("ADX smoothing", overlay=true, initial_capital=1000000)
+[up, down, strength] = ta.dmi(17, 9)
+if strength > 20 and up > down
+    strategy.entry("L", strategy.long)
+if strength > 20 and up < down
+    strategy.entry("S", strategy.short)
+if strength < 18
+    strategy.close_all()

@@ -1,0 +1,21 @@
+# Copied from PineWASM. crates/pinewasm-parse/README.md says from where and
+# what differs.
+[package]
+name = "pinewasm_parse"
+description = "PineWASM's lexer and parser for Pine Script, version 6"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository = "https://github.com/artificial-intelligence-edge/PineWASM"
+
+[dependencies]
+pinewasm_span = { workspace = true }
+pinewasm_syntax = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true
