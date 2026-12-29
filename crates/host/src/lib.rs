@@ -35,6 +35,7 @@ pub mod nse_lists;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
+pub mod results;
 pub mod signin;
 pub mod terminal;
 
@@ -60,6 +61,7 @@ use crate::nse_days::DailyRoutes;
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
+use crate::results::ResultsRoutes;
 use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
 
@@ -76,6 +78,7 @@ pub struct Host {
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
+    results: Option<ResultsRoutes>,
 }
 
 impl Host {
@@ -92,6 +95,7 @@ impl Host {
             listed: None,
             history: None,
             daily: None,
+            results: None,
         }
     }
 
@@ -157,6 +161,13 @@ impl Host {
         self
     }
 
+    /// Serves companies' result figures.
+    #[must_use]
+    pub fn with_results(mut self, routes: ResultsRoutes) -> Self {
+        self.results = Some(routes);
+        self
+    }
+
     /// Answers one request from a loopback client.
     pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
         self.handle_from(request, SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -216,6 +227,11 @@ impl Host {
             && DailyRoutes::serves(request.method(), request.uri().path())
         {
             return daily.handle(request, peer).await;
+        }
+        if let Some(results) = &self.results
+            && ResultsRoutes::serves(request.method(), request.uri().path())
+        {
+            return results.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

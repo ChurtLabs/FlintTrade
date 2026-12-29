@@ -33,6 +33,7 @@ use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
+use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
@@ -227,6 +228,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_daily(DailyRoutes::new(
         NSE_ARCHIVES,
         Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    host = host.with_results(ResultsRoutes::new(
+        UPSTOX_API,
+        Arc::clone(&listed),
+        Arc::clone(&prices),
         workspace.root(),
     )?);
     let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);

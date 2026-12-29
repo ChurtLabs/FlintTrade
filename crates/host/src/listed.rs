@@ -85,7 +85,7 @@ impl ListedBook {
             .clone()
     }
 
-    fn list(&self, exchange: Exchange) -> Option<Arc<Listed>> {
+    pub(crate) fn list(&self, exchange: Exchange) -> Option<Arc<Listed>> {
         self.held(exchange).map(|(_, listed)| listed)
     }
 
@@ -406,7 +406,7 @@ impl ListedRoutes {
 
 /// The shares a comma-separated query value names, each `EXCHANGE:SYMBOL`;
 /// `None` when one does not read, or there are none or too many.
-fn named(list: &str) -> Option<Vec<(Exchange, String)>> {
+pub(crate) fn named(list: &str) -> Option<Vec<(Exchange, String)>> {
     let shares = list
         .split(',')
         .map(|raw| {
