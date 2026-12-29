@@ -89,7 +89,7 @@ Not in version 1: monthly candles, several instruments, option legs chosen by st
 
 ### Imported strategies
 
-`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`); the script is only read, never run.
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), and OpenAlgo Flow workflows exported as JSON. The original is only read, never run.
 
 - **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
 - **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.
@@ -105,6 +105,14 @@ Known gaps, each refused by name: `request.security` for another instrument, a s
 An entry can have several named exits, each for a part of it. A named exit works once per entry. Pine's documentation does not say whether one that is asked for again on later candles would work twice, and PineWASM lets it, so the report marks these lines as changed.
 
 An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
+
+**OpenAlgo Flow.** `flow::convert` reads a workflow, and its report has one line for each node. OpenAlgo walks a workflow afresh on every run, so the importer walks it once and writes what a run does as the steps of a candle's close. The candle follows from the schedule: a workflow that runs every 5 minutes becomes a 5-minute strategy, and one that runs daily at 09:20 acts on the candle that closes then.
+
+- What an order does depends on the position: selling closes what was bought, or opens a short position when there is nothing. The importer works out which positions the workflow can hold at each order and writes only the steps that can happen.
+- OpenAlgo sees the position change in the middle of a run; a strategy here sees it at the next candle. An order or question that depends on an earlier order of the same run is converted when its answer is certain. When it depends on which way the run went, the line is marked changed or refused.
+- Indicators are written in FlintTrade's own words and give OpenAlgo's numbers: 107 of its 116, compared at 30 places in the 3,250 made-up candles with version 2.4.1 of its Python package. Three of them (the two Aroon ones and Parabolic SAR) differ on a few candles, and the report says so where they are used.
+- Refused by name: options picked by strike, baskets, a second instrument, monthly candles, changing or cancelling one order by its number, waiting in the middle of a run, and workflows started by a webhook, an order, a button or one fixed date.
+- `tests/flow/` holds workflows with the report and code expected of each. `tests/flow_walk.rs` converts random ones and compares the position after every candle with a separate walker written from OpenAlgo's description of a run. Nothing has been compared with a running OpenAlgo.
 
 ### Storage
 

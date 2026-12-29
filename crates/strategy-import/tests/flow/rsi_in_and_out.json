@@ -1,0 +1,203 @@
+{
+ "name": "RSI in and out",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "start",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "scheduleType": "interval",
+    "intervalValue": 15,
+    "intervalUnit": "minutes"
+   }
+  },
+  {
+   "id": "r",
+   "type": "indicator",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "interval": "15m",
+    "indicatorName": "rsi",
+    "params": "{\"period\": 14}",
+    "outputVariable": "rsi"
+   }
+  },
+  {
+   "id": "low",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{rsi.latest.value}}",
+    "operator": "<",
+    "rightValue": "30",
+    "label": "Oversold?"
+   }
+  },
+  {
+   "id": "high",
+   "type": "varCondition",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "leftValue": "{{rsi.latest.value}}",
+    "operator": ">",
+    "rightValue": "70"
+   }
+  },
+  {
+   "id": "none",
+   "type": "positionCheck",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "CNC",
+    "condition": "not_exists"
+   }
+  },
+  {
+   "id": "some",
+   "type": "positionCheck",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "CNC",
+    "condition": "exists"
+   }
+  },
+  {
+   "id": "g1",
+   "type": "andGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "inputCount": 2
+   }
+  },
+  {
+   "id": "g2",
+   "type": "andGate",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "inputCount": 2
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 10,
+    "product": "CNC",
+    "label": "Buy the dip"
+   }
+  },
+  {
+   "id": "x",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "SELL",
+    "quantity": 10,
+    "product": "CNC"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "r"
+  },
+  {
+   "id": "e1",
+   "source": "r",
+   "target": "low"
+  },
+  {
+   "id": "e2",
+   "source": "r",
+   "target": "high"
+  },
+  {
+   "id": "e3",
+   "source": "s",
+   "target": "none"
+  },
+  {
+   "id": "e4",
+   "source": "s",
+   "target": "some"
+  },
+  {
+   "id": "e5",
+   "source": "low",
+   "target": "g1"
+  },
+  {
+   "id": "e6",
+   "source": "none",
+   "target": "g1"
+  },
+  {
+   "id": "e7",
+   "source": "high",
+   "target": "g2"
+  },
+  {
+   "id": "e8",
+   "source": "some",
+   "target": "g2"
+  },
+  {
+   "id": "e9",
+   "source": "g1",
+   "target": "b",
+   "sourceHandle": "true"
+  },
+  {
+   "id": "e10",
+   "source": "g2",
+   "target": "x",
+   "sourceHandle": "true"
+  }
+ ]
+}

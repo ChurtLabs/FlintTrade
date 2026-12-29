@@ -10,10 +10,10 @@ mod dates;
 mod inputs;
 mod larger;
 mod live;
-mod names;
+pub(crate) mod names;
 mod orders;
-mod steps;
-mod value;
+pub(crate) mod steps;
+pub(crate) mod value;
 mod words;
 
 use std::collections::{HashMap, HashSet};

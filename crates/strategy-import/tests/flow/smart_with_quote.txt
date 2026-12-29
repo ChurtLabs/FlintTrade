@@ -1,0 +1,25 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 priceCondition u: Converted
+3 notGate n: Converted
+4 smartOrder b: Converted
+5 smartOrder x: Converted
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Smart with quote", candle="5m", holding="intraday")
+
+day_open = value_when(new_day, open)
+
+exits(square_off="15:15")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if day_open > 600:
+        if position != 20:
+            buy(units=20)
+    if day_open <= 600:
+        if position != 0:
+            close_position()

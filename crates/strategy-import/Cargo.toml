@@ -14,11 +14,11 @@ pinewasm_parse = { workspace = true }
 pinewasm_span = { workspace = true }
 pinewasm_syntax = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 time = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-serde_json = { workspace = true }
 
 [lints]
 workspace = true

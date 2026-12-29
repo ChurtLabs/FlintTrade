@@ -140,7 +140,8 @@ pub enum Ask {
     Close {
         /// Only this entry; the whole position when `None`.
         id: Option<String>,
-        /// How much of each entry; all of it when `None`. A percentage is of
+        /// How much of each entry, or of all of them together for
+        /// [`Part::TotalUnits`]; everything when `None`. A percentage is of
         /// the units still open.
         part: Option<Part>,
     },
@@ -168,6 +169,8 @@ pub enum Part {
     Units(Decimal),
     /// Lots.
     Lots(Decimal),
+    /// Units in all, from the oldest entry on. Only in [`Ask::Close`].
+    TotalUnits(Decimal),
 }
 
 impl Part {
@@ -179,7 +182,7 @@ impl Part {
             Self::Percent(percent) => whole
                 .checked_mul(percent)
                 .and_then(|units| units.checked_div(Decimal::ONE_HUNDRED)),
-            Self::Units(units) => Some(units),
+            Self::Units(units) | Self::TotalUnits(units) => Some(units),
             // More lots than can be counted are more than any entry has.
             Self::Lots(lots) => lots.checked_mul(lot).or(Some(whole)),
         };

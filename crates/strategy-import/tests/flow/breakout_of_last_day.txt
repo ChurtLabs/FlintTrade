@@ -1,0 +1,33 @@
+1 start s: Converted
+2 priorPeriodOhlc p: Converted
+3 getQuote q: Converted
+4 varCondition a: Converted
+5 varCondition b: Converted
+6 positionCheck n: Converted
+7 andGate g: Converted
+8 smartOrder o: Converted
+9 placeOrder sl: Changed
+  once its trigger is reached it sells or buys at the market here, not at its limit
+  here it belongs to the position: when a stop or target closes it, the other one is cancelled, while OpenAlgo's order would stay and could open a new position
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+* Its orders are MIS, so everything is closed at 15:15, as OpenAlgo's practice account does. Your broker may close at another time.
+
+strategy("Breakout of last day", candle="5m", holding="intraday")
+
+last_day_high = larger("1d", high, previous=True)
+last_day_close = larger("1d", close, previous=True)
+
+# The day's low so far.
+day_low = remember(None)
+
+exits(square_off="15:15")
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    day_low = low if new_day else min(day_low, low)
+    if close_time >= "09:20" and close_time <= "15:00":
+        if close > last_day_high and day_low <= last_day_high and position == 0:
+            buy(units=10)
+            protect(stop_price=last_day_close, name="stop")

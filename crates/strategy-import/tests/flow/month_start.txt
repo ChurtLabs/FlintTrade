@@ -1,0 +1,27 @@
+1 start s: Changed
+  it runs before the day has a candle; here it runs when the day's first candle closes
+2 calendar c: Converted
+3 varCondition v: Converted
+4 placeOrder b: Converted
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+5 varCondition m: Converted
+6 placeOrder x: Converted
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("Month start", candle="15m", holding="overnight")
+
+last_day_month = larger("1d", month, previous=True)
+
+exits(open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if new_day:
+        if month != last_day_month:
+            buy(units=10)
+        else:
+            if month == 4:
+                if position > 0:
+                    close_position(total_units=5)

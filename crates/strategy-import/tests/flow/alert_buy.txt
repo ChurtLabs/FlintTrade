@@ -1,0 +1,21 @@
+1 priceAlert s: Changed
+  OpenAlgo watches every price; here the price is looked at when each candle closes
+2 placeOrder b: Converted
+3 delay d: Changed
+  there is no wait here: what follows happens at the same candle's close
+4 cancelAllOrders c: Changed
+  OpenAlgo cancels every order in the account here; this cancels only the strategy's own
+* It trades SBIN on NSE: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("Alert buy", candle="15m", holding="overnight")
+
+# The alert acts once.
+alert_done = remember(False)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if not alert_done and crosses_above(close, 650):
+        alert_done = True
+        buy(units=10)

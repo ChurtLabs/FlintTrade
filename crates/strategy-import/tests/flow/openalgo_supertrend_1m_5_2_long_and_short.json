@@ -1,0 +1,157 @@
+{
+  "name": "Supertrend 1m (5, 2) long and short",
+  "nodes": [
+    {
+      "id": "node_1",
+      "type": "start",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "label": "Every minute",
+        "scheduleType": "interval",
+        "intervalValue": 1,
+        "intervalUnit": "minutes",
+        "marketHoursOnly": true,
+        "marketHoursStart": "09:15",
+        "marketHoursEnd": "15:15",
+        "marketHoursExchange": "NSE"
+      }
+    },
+    {
+      "id": "node_2",
+      "type": "indicator",
+      "position": {
+        "x": 0,
+        "y": 120
+      },
+      "data": {
+        "label": "Supertrend 1m (period 5, mult 2)",
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "interval": "1m",
+        "indicatorName": "supertrend",
+        "source": "api",
+        "lookbackBars": 200,
+        "offsetBars": 1,
+        "params": "{\"period\": 5, \"multiplier\": 2}",
+        "outputVariable": "st"
+      }
+    },
+    {
+      "id": "node_3",
+      "type": "log",
+      "position": {
+        "x": 0,
+        "y": 240
+      },
+      "data": {
+        "label": "Signal bars",
+        "level": "info",
+        "message": "supertrend on close: this={{st.latest.out1}} prev={{st.previous.out1}} line={{st.latest.out0}} bars={{st.bars_used}}"
+      }
+    },
+    {
+      "id": "node_4",
+      "type": "varCondition",
+      "position": {
+        "x": 0,
+        "y": 360
+      },
+      "data": {
+        "label": "Direction changed?",
+        "leftValue": "{{st.latest.out1}}",
+        "operator": "!=",
+        "rightValue": "{{st.previous.out1}}"
+      }
+    },
+    {
+      "id": "node_5",
+      "type": "varCondition",
+      "position": {
+        "x": 0,
+        "y": 480
+      },
+      "data": {
+        "label": "Flipped to uptrend?",
+        "leftValue": "{{st.latest.out1}}",
+        "operator": "<",
+        "rightValue": "0"
+      }
+    },
+    {
+      "id": "node_6",
+      "type": "smartOrder",
+      "position": {
+        "x": -190,
+        "y": 610
+      },
+      "data": {
+        "label": "Reverse to long 1",
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "quantity": 1,
+        "positionSize": 1,
+        "product": "MIS",
+        "priceType": "MARKET",
+        "outputVariable": "longResult"
+      }
+    },
+    {
+      "id": "node_7",
+      "type": "smartOrder",
+      "position": {
+        "x": 190,
+        "y": 610
+      },
+      "data": {
+        "label": "Reverse to short 1",
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "SELL",
+        "quantity": 1,
+        "positionSize": -1,
+        "product": "MIS",
+        "priceType": "MARKET",
+        "outputVariable": "shortResult"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "node_1",
+      "target": "node_2"
+    },
+    {
+      "id": "e2",
+      "source": "node_2",
+      "target": "node_3"
+    },
+    {
+      "id": "e3",
+      "source": "node_3",
+      "target": "node_4"
+    },
+    {
+      "id": "e4",
+      "source": "node_4",
+      "sourceHandle": "true",
+      "target": "node_5"
+    },
+    {
+      "id": "e5",
+      "source": "node_5",
+      "sourceHandle": "true",
+      "target": "node_6"
+    },
+    {
+      "id": "e6",
+      "source": "node_5",
+      "sourceHandle": "false",
+      "target": "node_7"
+    }
+  ]
+}

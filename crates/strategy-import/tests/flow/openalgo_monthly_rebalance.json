@@ -1,0 +1,93 @@
+{
+  "name": "T10 monthly rebalance",
+  "nodes": [
+    {
+      "id": "n1",
+      "type": "start",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "scheduleType": "daily",
+        "time": "09:20",
+        "marketHoursOnly": true,
+        "marketHoursStart": "09:15",
+        "marketHoursEnd": "15:15",
+        "marketHoursExchange": "NSE"
+      }
+    },
+    {
+      "id": "cal",
+      "type": "calendar",
+      "position": {
+        "x": 0,
+        "y": 100
+      },
+      "data": {
+        "outputVariable": "cal"
+      }
+    },
+    {
+      "id": "isnew",
+      "type": "varCondition",
+      "position": {
+        "x": 0,
+        "y": 200
+      },
+      "data": {
+        "leftValue": "{{cal.is_new_month}}",
+        "operator": "==",
+        "rightValue": "true"
+      }
+    },
+    {
+      "id": "go",
+      "type": "log",
+      "position": {
+        "x": 0,
+        "y": 300
+      },
+      "data": {
+        "message": "New month opened on {{cal.date}} ({{cal.weekday}}) - rebalancing. Quarter {{cal.quarter}}, week {{cal.week_of_year}}.",
+        "level": "info"
+      }
+    },
+    {
+      "id": "skip",
+      "type": "log",
+      "position": {
+        "x": 260,
+        "y": 300
+      },
+      "data": {
+        "message": "{{cal.date}} is not the first trading day of the month - nothing to do",
+        "level": "info"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "source": "n1",
+      "target": "cal"
+    },
+    {
+      "id": "e2",
+      "source": "cal",
+      "target": "isnew"
+    },
+    {
+      "id": "e3",
+      "source": "isnew",
+      "sourceHandle": "true",
+      "target": "go"
+    },
+    {
+      "id": "e4",
+      "source": "isnew",
+      "sourceHandle": "false",
+      "target": "skip"
+    }
+  ]
+}

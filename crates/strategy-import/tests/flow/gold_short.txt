@@ -1,0 +1,37 @@
+1 start s: Changed
+  OpenAlgo also runs as the market opens, before the day has a candle; here the first run is when the first candle closes
+2 indicator f: Converted
+3 indicator w: Converted
+4 varCondition a: Converted
+5 varCondition b: Converted
+6 andGate g: Converted
+7 splitOrder x: Converted
+  it is one order here; FlintTrade splits it where the exchange's freeze quantity asks for it
+  it can add to its position on every run, as in OpenAlgo; ask about the position first to stop that
+8 placeOrder t: NotConverted
+  nothing before this sets {{low}}
+9 timeCondition e: Converted
+10 closePositions c: Changed
+  in live trading OpenAlgo closes every position in the account here; this closes only the strategy's own
+  another order of the same run may come before it: OpenAlgo sees the position after that order, and here the rules see the position as the candle closed
+* It trades GOLDM05JAN27FUT on MCX: pick that instrument when you test or start it.
+* OpenAlgo runs a workflow about two seconds after the clock time and orders at once. Here the rules run when the candle closes, and a test fills their orders at the next candle's open.
+
+strategy("Gold short", candle="30m", holding="overnight")
+
+fast_period = setting(9)
+slow_period = setting(21)
+
+fast = ema(close, fast_period)
+slow = ema(close, slow_period)
+
+exits(open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if fast < slow and fast[1] >= slow[1]:
+        sell(units=100)
+        not_converted("placeOrder t, action: BUY, exchange: MCX, price: {{low}}, priceType: LIMIT, quantity: 50, symbol: GOLDM05JAN27FUT", reason="nothing before this sets {{low}}")
+    if close_time >= "23:00":
+        close_position()

@@ -494,6 +494,7 @@ pub enum Share {
     Percent,
     Units,
     Lots,
+    TotalUnits,
 }
 
 /// How a level is measured.
@@ -824,6 +825,8 @@ impl Compiler {
                     });
                     let column = c.column(Column::Rules);
                     c.remembered.push((column, start));
+                    // It is carried over from the candle before.
+                    c.draft.reach = c.draft.reach.max(1);
                     c.name(&remembered.name, Named::Changing(column), kind);
                 });
             }
@@ -1419,6 +1422,9 @@ impl Compiler {
                 if let Some(name) = name {
                     c.short_name(name, "exit");
                 }
+                if matches!(part, Some(Part::TotalUnits(_))) {
+                    c.problem("only a close can count units in all; use units here");
+                }
                 let part = part.as_ref().map(|part| c.part(part));
                 if protection.is_empty() {
                     c.problem("give a stop, a target or a trailing stop");
@@ -1499,6 +1505,7 @@ impl Compiler {
             Part::Percent(expr) => (Share::Percent, "part/percent", expr),
             Part::Units(expr) => (Share::Units, "part/units", expr),
             Part::Lots(expr) => (Share::Lots, "part/lots", expr),
+            Part::TotalUnits(expr) => (Share::TotalUnits, "part/total_units", expr),
         };
         (share, self.wanted(place, expr, Kind::Number))
     }

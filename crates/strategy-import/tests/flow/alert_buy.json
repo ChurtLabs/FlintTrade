@@ -1,0 +1,74 @@
+{
+ "name": "Alert buy",
+ "description": "",
+ "version": "1.0",
+ "nodes": [
+  {
+   "id": "s",
+   "type": "priceAlert",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "condition": "crossing_up",
+    "price": 650,
+    "trigger": "once"
+   }
+  },
+  {
+   "id": "b",
+   "type": "placeOrder",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 10,
+    "product": "CNC"
+   }
+  },
+  {
+   "id": "d",
+   "type": "delay",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {
+    "delayValue": 5
+   }
+  },
+  {
+   "id": "c",
+   "type": "cancelAllOrders",
+   "position": {
+    "x": 0,
+    "y": 0
+   },
+   "data": {}
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "s",
+   "target": "b"
+  },
+  {
+   "id": "e1",
+   "source": "b",
+   "target": "d"
+  },
+  {
+   "id": "e2",
+   "source": "d",
+   "target": "c"
+  }
+ ]
+}
