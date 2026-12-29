@@ -177,8 +177,8 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 /// The feed of `panel`, when an NSH screen draws it.
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
-        assistant, automation, basket, calculator, chain, chart, coming, depth, heatmap, news,
-        open_interest, orders, payoff, pnl, pomodoro, portfolio, positions, safety, scalper,
+        agent, assistant, automation, basket, calculator, chain, chart, coming, depth, heatmap,
+        news, open_interest, orders, payoff, pnl, pomodoro, portfolio, positions, safety, scalper,
         straddle, strategy, ticket, video, watchlists,
     };
     let view = panel.view();
@@ -267,6 +267,10 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         Err(view) => view,
     };
     let view = match view.downcast::<automation::AutomationPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    let view = match view.downcast::<agent::AgentPanel>() {
         Ok(e) => return Some(Rc::new(e)),
         Err(view) => view,
     };

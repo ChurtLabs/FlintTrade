@@ -757,6 +757,7 @@ mod tests {
             WidgetKind::Video,
             WidgetKind::Safety,
             WidgetKind::Automation,
+            WidgetKind::Agent,
             WidgetKind::Basket,
             WidgetKind::Payoff,
             WidgetKind::StrategyBuilder,

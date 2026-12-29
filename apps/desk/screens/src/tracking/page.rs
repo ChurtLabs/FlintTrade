@@ -175,6 +175,12 @@ pub enum Part {
         /// The lines.
         lines: Vec<LogLine>,
     },
+    /// What happened and why, newest first, each entry on as many lines as
+    /// it needs.
+    Story {
+        /// Top to bottom.
+        entries: Vec<StoryEntry>,
+    },
     /// A plot, scaled and worded by the host.
     Plot {
         /// The plot.
@@ -430,6 +436,25 @@ pub struct LogLine {
     pub tone: Tone,
 }
 
+/// One thing that happened.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryEntry {
+    /// When.
+    #[serde(default)]
+    pub time: String,
+    /// What.
+    pub what: String,
+    /// Why, or what it means.
+    #[serde(default)]
+    pub why: String,
+    /// The colour of the mark beside it.
+    #[serde(default)]
+    pub tone: Tone,
+    /// A quiet word after it (how many times).
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
 /// Which block, without its figures: a block is drawn again only when
 /// this changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,6 +471,7 @@ enum Kind {
     Choices,
     Figure,
     Lines,
+    Story,
     Plot,
     Chat,
     Bars,
@@ -468,6 +494,7 @@ impl Part {
             Self::Choices { .. } => Kind::Choices,
             Self::Figure { .. } => Kind::Figure,
             Self::Lines { .. } => Kind::Lines,
+            Self::Story { .. } => Kind::Story,
             Self::Plot { .. } => Kind::Plot,
             Self::Chat { .. } => Kind::Chat,
             Self::Bars { .. } => Kind::Bars,
@@ -554,17 +581,29 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
         let Some(kind) = kind.get() else {
             return view().into_element();
         };
-        // Inside a widget the blocks keep the widget's own margin.
-        let pad = move |v: View| if dense { v.px_2() } else { v };
+        // Inside a widget the blocks keep the widget's own margin, and stand
+        // close together, but a new subject, a box or a button gets room
+        // above it.
+        let above = match kind {
+            Kind::Title | Kind::Heading => 8.0,
+            Kind::Field | Kind::Pair => 6.0,
+            Kind::Controls | Kind::Tiles => 4.0,
+            _ => 0.0,
+        };
+        let pad = move |v: View| {
+            if dense { v.px_2().pt(px(above)) } else { v }
+        };
         match kind {
-            Kind::Title => text(move || match part.get() {
-                Some(Part::Title { text }) => text,
-                _ => String::new(),
-            })
-            .when(guided, |t| t.text_2xl())
-            .when(!guided, |t| t.text_lg())
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(move || theme().foreground)
+            Kind::Title => pad(view().child(
+                text(move || match part.get() {
+                    Some(Part::Title { text }) => text,
+                    _ => String::new(),
+                })
+                .when(guided, |t| t.text_2xl())
+                .when(!guided, |t| t.text_lg())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+            ))
             .into_element(),
             Kind::Heading => pad(heading(part)).into_element(),
             Kind::Text => pad(view().child(words(part))).into_element(),
@@ -575,7 +614,7 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
                 };
                 empty_state(move || found().0, move || found().1).into_element()
             }
-            Kind::Tiles => pad(tiles(part)).into_element(),
+            Kind::Tiles => pad(tiles(part, dense)).into_element(),
             Kind::Controls => pad(controls(key, part)).into_element(),
             Kind::Table => table(
                 key,
@@ -586,10 +625,11 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
                 }),
             ),
             Kind::Field => pad(field(key, name.clone(), part)).into_element(),
-            Kind::Pair => pad(pair(key, part)).into_element(),
+            Kind::Pair => pad(pair(key, part, dense)).into_element(),
             Kind::Choices => pad(choices(key, part)).into_element(),
             Kind::Figure => pad(figure(part)).into_element(),
             Kind::Lines => pad(lines(part)).into_element(),
+            Kind::Story => pad(story(part)).into_element(),
             Kind::Plot => {
                 let shown = computed(move || match part.get() {
                     Some(Part::Plot { plot, .. }) => *plot,
@@ -679,7 +719,8 @@ fn words(part: Memo<Option<Part>>) -> Text {
         .text_color(move || ink(found.get().1))
 }
 
-fn tiles(part: Memo<Option<Part>>) -> View {
+/// The figures side by side: in a widget (`dense`) they share its width.
+fn tiles(part: Memo<Option<Part>>, dense: bool) -> View {
     let list = computed(move || match part.get() {
         Some(Part::Tiles { tiles }) => tiles,
         _ => Vec::new(),
@@ -687,12 +728,11 @@ fn tiles(part: Memo<Option<Part>>) -> View {
     view().flex_row().flex_wrap().gap_2().child(each(
         move || list.get().into_iter().enumerate().collect::<Vec<_>>(),
         |(i, t): &(usize, Tile)| (*i, t.label.clone()),
-        |t, _| {
+        move |t, _| {
             let t = computed(move || t.with(|(_, t)| t.clone()));
             view()
-                .w(px(170.0))
-                .p_3()
-                .gap_1()
+                .when(dense, |v| v.flex_1().min_w(px(92.0)).px_2().py_1())
+                .when(!dense, |v| v.w(px(170.0)).p_3().gap_1())
                 .rounded_lg()
                 .border_1()
                 .border_color(move || token(LOOK_TOKENS.card_line))
@@ -799,7 +839,7 @@ fn control(key: &str, c: Control, large: bool) -> AnyElement {
             .rounded_full()
             .px_3()
             .py_1()
-            .when(chosen, |b| b.bg(move || token(LOOK_TOKENS.tab_active)))
+            .when(chosen, |b| b.bg(move || token(LOOK_TOKENS.pill)))
             .when(!chosen, |b| {
                 b.hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
             })
@@ -928,8 +968,9 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
         }))
 }
 
-/// The boxes of a pair, each kept by its id.
-fn pair(key: String, part: Memo<Option<Part>>) -> View {
+/// The boxes of a pair, each kept by its id. In a widget (`dense`) they
+/// share the row's width; on a page each keeps a readable one.
+fn pair(key: String, part: Memo<Option<Part>>, dense: bool) -> View {
     let list = computed(move || match part.get() {
         Some(Part::Pair { boxes }) => boxes,
         _ => Vec::new(),
@@ -945,7 +986,8 @@ fn pair(key: String, part: Memo<Option<Part>>) -> View {
             let boxed = computed(move || own.get().map(|b| Part::Field { field: b.field }));
             let note = computed(move || own.get().filter(|b| b.field.error.is_none())?.note);
             view()
-                .w(px(PAIR_W))
+                .when(dense, |v| v.flex_1().min_w(px(PAIR_MIN_W)))
+                .when(!dense, |v| v.w(px(PAIR_W)))
                 .gap_1()
                 .child(field(key.clone(), name, boxed))
                 .child(dynamic(move || {
@@ -963,6 +1005,8 @@ fn pair(key: String, part: Memo<Option<Part>>) -> View {
 
 /// How wide a box of a pair, and a card to choose, is.
 const PAIR_W: f32 = 380.0;
+/// The least width of a box of a pair in a widget.
+const PAIR_MIN_W: f32 = 130.0;
 
 fn choices(key: String, part: Memo<Option<Part>>) -> View {
     let list = computed(move || match part.get() {
@@ -1384,6 +1428,80 @@ fn key(low: String, high: String) -> View {
         .child(swatch(Tone::Plain, 0))
         .children([1, 2, 3].map(|s| swatch(Tone::Up, s)))
         .child(quiet(high))
+}
+
+/// What happened: a mark in the entry's colour, what, why under it, and
+/// when at the right.
+fn story(part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Story { entries }) => entries,
+        _ => Vec::new(),
+    });
+    view().w_full().child(dynamic(move || {
+        view()
+            .w_full()
+            .children(list.get().into_iter().enumerate().map(|(i, entry)| {
+                let tone = entry.tone;
+                view()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
+                    .py_2()
+                    .when(i > 0, |v| {
+                        v.border_t_1()
+                            .border_color(move || token(LOOK_TOKENS.pane_line))
+                    })
+                    .child(
+                        view()
+                            .flex_none()
+                            .mt(px(6.0))
+                            .w(px(8.0))
+                            .h(px(8.0))
+                            .rounded_full()
+                            .bg(move || match tone {
+                                Tone::Plain => theme().muted_foreground.opacity(0.5),
+                                tone => ink(tone),
+                            }),
+                    )
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                text(entry.what)
+                                    .selectable(true)
+                                    .text_sm()
+                                    .text_color(move || theme().foreground),
+                            )
+                            .children((!entry.why.is_empty()).then(|| {
+                                text(entry.why)
+                                    .selectable(true)
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                            })),
+                    )
+                    .child(
+                        view()
+                            .flex_none()
+                            .items_end()
+                            .gap_0p5()
+                            .child(
+                                text(entry.time)
+                                    .text_xs()
+                                    .font_family(numbers)
+                                    .tabular_nums()
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .children(entry.note.map(|n| {
+                                text(n)
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                            })),
+                    )
+            }))
+            .into_element()
+    }))
 }
 
 fn lines(part: Memo<Option<Part>>) -> View {

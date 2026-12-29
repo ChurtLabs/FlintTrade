@@ -794,7 +794,7 @@ decision or a step of its own; the reason says why.
 | Item | Where | Decision | Reason |
 |---|---|---|---|
 | AI Centre route `/ai` | `terminal/src/routes/AIRoute.tsx` | Cut | Replaced by a small screen: "AI now lives in the desk's Studio window", with an **Open Unsloth Studio** link to `http://127.0.0.1:8888` (Unsloth Studio's own default port) only. The old route's own test went with it. |
-| Practice agent panel | `terminal/src/routes/ai/AgentPanel.tsx` | Keep (frozen) | Still shown on `/ai` in Practice, so a running Practice agent can be watched and stopped (square off). Moves to the desk later. |
+| Practice agent panel | `terminal/src/routes/ai/AgentPanel.tsx` | Keep (frozen) | Still shown on `/ai` in Practice, so a running Practice agent can be watched and stopped (square off). The desk's **Agent** widget now does the same. |
 | Strategy suggestions, regime and sentiment panels | `terminal/src/routes/ai/{AISuggestionsPanel,RegimePanel,SentimentPanel}.tsx` | Later (frozen) | No longer mounted. They are market tools, not chat; whether they move to the desk or go is open. Their tests still run. |
 | AI Advisor chat widget | `terminal/src/widgets/utility/AIAdvisor` | Move to Unsloth Studio | Frozen by the Assistant step (#582). Still in the widget catalogue until the terminal goes. |
 | AI tutor pill | `terminal/src/components/help/AITutorPill.tsx` | Move to Unsloth Studio (frozen) | Chat is Unsloth Studio's Assistant tab. Shown from the top bar until the terminal goes. |

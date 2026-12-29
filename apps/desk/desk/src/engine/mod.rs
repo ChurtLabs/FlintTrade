@@ -15,9 +15,10 @@
 //! and route the React terminal uses, and the order gate sends a Practice
 //! order to the engine's one place route, `POST /api/v1/orders/place`,
 //! marked `X-FlintTrade-Mode: practice` so the engine refuses it unless the
-//! session is Practice ([`crate::practice_order`]). This link sends no Live
-//! order, never asks the engine to change its mode and changes nothing else
-//! in the engine.
+//! session is Practice ([`crate::practice_order`]). The Agent widget's Start
+//! and Stop go to the engine's Practice agent with the same mark. This link
+//! sends no Live order, never asks the engine to change its mode and changes
+//! nothing else in the engine.
 //!
 //! - [`http`]: the loopback-only HTTP/1.1 transport.
 //! - [`client`]: the typed requests and what each answer means.

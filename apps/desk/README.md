@@ -65,6 +65,16 @@ One window holds, inside a dock layout:
   seconds (`GET /api/v1/native/accounts/<broker>/<account>/{funds,holdings,positions}`).
   A figure the broker leaves out reads "Not given", never zero, and a holding
   without a price is left out of the totals and counted under them.
+- **Agent:** the engine's Practice agent, in Practice only. **Start in
+  Practice** takes the NSE shares it may trade, the most shares in one
+  position, entries a day, stop-loss, target and the day's loss it stops at;
+  from then on the engine places Practice orders by itself. The widget shows
+  what it holds and each thing it did with its reason, its limits, and its
+  earlier runs, and **Stop and close its positions** ends it. The kill switch
+  ends it too. It is off until `ai.autonomous_agent.enabled` is set in the
+  workspace (see [the agent's own page](../../docs/AGENT_HARNESS.md)). It
+  sends `POST /api/v1/ai/agent/start` and `/stop`, marked Practice; it never
+  touches Live.
 - **Positions, Orders, Watchlists, Heatmap and News:** the Practice
   account's positions and orders, today's desk orders with the gate's
   reasons, watchlists and scan views, a heatmap of the change from the
@@ -1045,7 +1055,7 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
-- **Control:** Safety, Automation
+- **Control:** Safety, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, P&L dashboard
 
 Every widget is built. A layout saved with a placeholder for a widget that

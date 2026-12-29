@@ -1019,6 +1019,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Video,
         WidgetKind::Safety,
         WidgetKind::Automation,
+        WidgetKind::Agent,
         WidgetKind::Basket,
         WidgetKind::Payoff,
         WidgetKind::StrategyBuilder,

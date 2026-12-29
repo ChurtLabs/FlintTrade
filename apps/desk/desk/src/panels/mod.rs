@@ -1,6 +1,7 @@
 //! The desk's panels. Each widget is a dock panel that the saved layout can
 //! rebuild by name.
 
+pub mod agent;
 pub mod assistant;
 pub mod automation;
 pub mod basket;
@@ -80,7 +81,7 @@ pub struct WidgetHandles {
 /// The option chain, open interest, straddle, depth, order ticket,
 /// positions, portfolio, orders,
 /// watchlists, news, heatmap, assistant, pomodoro, calculator, video,
-/// safety, automation, basket, payoff, strategy builder or P&L dashboard
+/// safety, automation, agent, basket, payoff, strategy builder or P&L dashboard
 /// widget, restored from `saved` or new on `link`; `None` for any other
 /// kind.
 pub fn built_widget(
@@ -143,6 +144,7 @@ pub fn built_widget(
         WidgetKind::Automation => {
             panel_handle(cx.new(|cx| automation::AutomationPanel::new(&h, cx)))
         }
+        WidgetKind::Agent => panel_handle(cx.new(|cx| agent::AgentPanel::new(&h, cx))),
         WidgetKind::Basket => panel_handle(cx.new(|cx| basket::BasketPanel::new(&h, cx))),
         WidgetKind::Payoff => panel_handle(cx.new(|cx| payoff::PayoffPanel::new(&h, saved, cx))),
         WidgetKind::StrategyBuilder => {
@@ -259,6 +261,7 @@ mod tests {
             ("strategy", include_str!("strategy.rs")),
             ("pnl", include_str!("pnl.rs")),
             ("portfolio", include_str!("portfolio.rs")),
+            ("agent", include_str!("agent.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode

@@ -1,0 +1,81 @@
+{
+ "status": 200,
+ "body": {
+  "data": [
+   {
+    "config": {
+     "cycle_interval_sec": 60,
+     "daily_stop_loss": -10000.0,
+     "entry_rationale": "",
+     "exchange": "NSE",
+     "max_position_size": 1,
+     "max_trades_per_symbol": 5,
+     "model_call_limit": 500,
+     "model_output_limit": 512,
+     "owner": "operator:test",
+     "product": "MIS",
+     "stop_loss_pct": 2.0,
+     "symbols": [
+      "RELIANCE"
+     ],
+     "take_profit_pct": 4.0
+    },
+    "created_at": "2026-12-29T10:31:56.079897+00:00",
+    "error": null,
+    "mode": "practice",
+    "run_id": "00000000-0000-4000-8000-000000000001",
+    "snapshot": {
+     "active_positions": {},
+     "actor_id": "autonomous-trader",
+     "agent_status": "stopped",
+     "cycle_count": 1,
+     "daily_pnl": 0.0,
+     "enabled": true,
+     "error": "",
+     "last_signals": {
+      "RELIANCE": "BUY"
+     },
+     "mode": "practice",
+     "model_usage": {
+      "model_call_limit": 500,
+      "model_calls_remaining": 499,
+      "model_calls_used": 1,
+      "model_output_limit": 512,
+      "status": "available"
+     },
+     "params": {
+      "cycle_interval_sec": 60,
+      "daily_stop_loss": -10000.0,
+      "entry_rationale": "",
+      "exchange": "NSE",
+      "max_position_size": 1,
+      "max_trades_per_symbol": 5,
+      "model_call_limit": 500,
+      "model_output_limit": 512,
+      "product": "MIS",
+      "stop_loss_pct": 2.0,
+      "symbols": [
+       "RELIANCE"
+      ],
+      "take_profit_pct": 4.0
+     },
+     "position_details": {},
+     "run_id": "00000000-0000-4000-8000-000000000001",
+     "running": false,
+     "shutdown_complete": true,
+     "squared_off": true,
+     "started_at": "2026-12-29T10:31:56.079897+00:00",
+     "status": "stopped",
+     "stop_failure": "",
+     "stop_loss_hit": false,
+     "trade_counts": {
+      "RELIANCE": 1
+     }
+    },
+    "status": "stopped",
+    "updated_at": "2026-12-29T10:31:56.824069+00:00"
+   }
+  ],
+  "status": "success"
+ }
+}

@@ -2030,3 +2030,71 @@ fn finishing_setup_again_leaves_an_open_vault_alone() {
     let (seen, connections) = fake.finish();
     assert_eq!((seen.len(), connections), (3, 3));
 }
+
+#[test]
+fn the_agent_is_asked_once_marked_practice_and_its_answers_are_told_apart() {
+    use super::client::AgentAnswer;
+    use flinttrade_view::agent::{Stage, StartForm};
+
+    let mut form = StartForm::default();
+    form.typed("symbols", "TCS".to_owned());
+    let start = form.start().expect("a start");
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            202,
+            r#"{"status":"success","data":{"status":"starting","run_id":"r1"}}"#.to_owned(),
+        ),
+        Reply::Sized(
+            409,
+            r#"{"status":"error","message":"A Practice agent worker is still owned; stop it first"}"#
+                .to_owned(),
+        ),
+        Reply::Hang,
+        recorded("session_ended"),
+        Reply::Sized(
+            200,
+            r#"{"status":"success","data":{"status":"stopping"}}"#.to_owned(),
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let Ok(AgentAnswer::Taken(state)) = client.start_agent(&session, &start) else {
+        panic!("started");
+    };
+    assert_eq!(state.stage(), Stage::Starting);
+    assert_eq!(
+        client.start_agent(&session, &start),
+        Ok(AgentAnswer::Refused(Some(
+            "A Practice agent worker is still owned; stop it first".to_owned()
+        )))
+    );
+    // It went out and the line closed: it may be at work.
+    assert_eq!(
+        client.start_agent(&session, &start),
+        Ok(AgentAnswer::Unknown)
+    );
+    assert_eq!(client.stop_agent(&session), Err(LinkError::SessionEnded));
+    let Ok(AgentAnswer::Taken(state)) = client.stop_agent(&session) else {
+        panic!("stopped");
+    };
+    assert_eq!(state.stage(), Stage::Stopping);
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 5, "nothing retried");
+    let body = |request: &str| -> Value {
+        serde_json::from_str(request.split("\r\n\r\n").nth(1).expect("body")).expect("json")
+    };
+    for request in &seen {
+        let path = if body(request).get("symbols").is_some() {
+            "start"
+        } else {
+            "stop"
+        };
+        assert!(request.starts_with(&format!("POST /api/v1/ai/agent/{path} HTTP/1.1\r\n")));
+        assert!(request.contains("X-FlintTrade-Mode: practice\r\n"));
+        assert!(request.contains("Authorization: Bearer "));
+    }
+    assert_eq!(body(&seen[0])["mode"], "practice");
+    assert_eq!(body(&seen[0])["symbols"], serde_json::json!(["TCS"]));
+    let last = seen.last().expect("the stop");
+    assert_eq!(body(last), serde_json::json!({"square_off": true}));
+}

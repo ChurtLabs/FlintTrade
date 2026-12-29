@@ -26,7 +26,7 @@ const fn widget(code: &'static str, name: &'static str, group: &'static str) -> 
 }
 
 /// Every widget, in the order of the Widgets menu.
-pub static WIDGETS: [Widget; 23] = [
+pub static WIDGETS: [Widget; 24] = [
     widget("chart", words::CHART, words::GROUP_TRADING),
     widget("option_chain", glossary::OPTION_CHAIN, words::GROUP_TRADING),
     widget("scalper", words::SCALPER, words::GROUP_TRADING),
@@ -62,6 +62,7 @@ pub static WIDGETS: [Widget; 23] = [
     widget("video", words::WIDGET_VIDEO, words::GROUP_UTILITIES),
     widget("safety", words::WIDGET_SAFETY, words::GROUP_CONTROL),
     widget("automation", words::WIDGET_AUTOMATION, words::GROUP_CONTROL),
+    widget("agent", words::WIDGET_AGENT, words::GROUP_CONTROL),
     widget("basket", words::WIDGET_BASKET, words::GROUP_TOOLS),
     widget("payoff", words::WIDGET_PAYOFF, words::GROUP_TOOLS),
     widget(
