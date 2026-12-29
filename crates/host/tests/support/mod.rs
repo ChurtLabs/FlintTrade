@@ -95,6 +95,13 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
         );
         return Response::new(full(Bytes::from(list)));
     }
+    if path.starts_with("/candles/NSE_INDEX%7CNifty%2050/days/1/") {
+        let day =
+            |day: &str, close: f64| json!([format!("{day}T00:00:00+05:30"), 1, 2, 1, close, 0, 0]);
+        let candles = [day("2026-12-29", 24_300.5), day("2026-12-22", 24_150.25)];
+        let answer = json!({"status": "success", "data": {"candles": candles}});
+        return Response::new(full(Bytes::from(answer.to_string())));
+    }
     let body = match (method.as_str(), path.as_str()) {
         ("POST", "/api/v1/safety/kill-switch") => json!({
             "status": "success",
@@ -160,6 +167,7 @@ fn contract_file() -> Vec<u8> {
     let expiry = time::macros::datetime!(2036-12-30 23:59:59 +5:30).unix_timestamp() * 1_000;
     packed(&json!([{
         "segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
+        "underlying_key": "NSE_INDEX|Nifty 50",
         "expiry": expiry, "strike_price": 24500.0, "lot_size": 65, "freeze_quantity": 1800.0
     }]))
 }

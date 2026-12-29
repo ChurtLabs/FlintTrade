@@ -48,6 +48,9 @@
 //!   with Upstox's daily files ([`contracts`]);
 //! - the margin Upstox blocks for a contract Practice sells first:
 //!   [`UpstoxMargins`], its own calculator ([`margins`]);
+//! - the closing prices expired Practice contracts settle at:
+//!   [`UpstoxCloses`], its daily candles ([`closes`]), looked for every
+//!   [`SETTLE_EVERY`] while something has expired;
 //! - ticks: the host's own price hubs ([`ticks`]), with a square-off check
 //!   every [`SQUARE_OFF_EVERY`];
 //! - the decision model: [`NoteModel`] on the Unsloth Studio the desk
@@ -65,6 +68,7 @@
 
 pub mod audit;
 pub mod calendar;
+pub mod closes;
 pub mod contracts;
 pub mod emergency;
 pub mod margins;
@@ -97,6 +101,7 @@ use tokio::runtime::Handle;
 
 use self::audit::ChainAudit;
 use self::calendar::HolidayLink;
+use self::closes::UpstoxCloses;
 use self::contracts::ContractFiles;
 use self::emergency::FlaskEmergency;
 use self::margins::UpstoxMargins;
@@ -116,6 +121,9 @@ pub const MOST_BODY_BYTES: usize = 1 << 20;
 
 /// How often the Practice MIS square-off is checked.
 pub const SQUARE_OFF_EVERY: Duration = Duration::from_secs(30);
+
+/// How often Practice contracts past their expiry day are looked for.
+pub const SETTLE_EVERY: Duration = Duration::from_secs(60);
 
 /// The engine and what it hands on to Flask.
 pub struct EngineRoutes {
@@ -306,6 +314,11 @@ pub struct Wiring {
     pub ban_list: String,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
     pub margins: String,
+    /// The broker's daily candles ([`closes::UPSTOX_CANDLES`]).
+    pub candles: String,
+    /// How often Practice contracts past their expiry day are looked for
+    /// ([`SETTLE_EVERY`]).
+    pub settle_every: Duration,
     /// The broker accounts signed in here, for the checks on a Live order;
     /// `None` where Flask keeps them, and then no Live order passes.
     pub accounts: Option<Arc<Accounts>>,
@@ -363,6 +376,11 @@ pub fn services(
     services.margins = Box::new(UpstoxMargins::new(
         Arc::clone(&wiring.prices),
         &wiring.margins,
+        runtime.clone(),
+    )?);
+    services.closes = Box::new(UpstoxCloses::new(
+        Arc::clone(&wiring.prices),
+        &wiring.candles,
         runtime.clone(),
     )?);
     services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
@@ -440,6 +458,19 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
                     engine.practice_square_off()
                 };
                 let _ = tokio::task::spawn_blocking(check).await;
+            }
+        });
+    }
+    {
+        let engine = Arc::clone(&engine);
+        let mut every = tokio::time::interval(wiring.settle_every);
+        tokio::spawn(async move {
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                every.tick().await;
+                let engine = Arc::clone(&engine);
+                let settle = move || engine.settle_practice_expiry();
+                let _ = tokio::task::spawn_blocking(settle).await;
             }
         });
     }

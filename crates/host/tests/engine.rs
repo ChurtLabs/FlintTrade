@@ -4,6 +4,7 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -13,11 +14,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
 use flinttrade_engine::market::Exchange;
+use flinttrade_feed::subscribe::Mode;
 use flinttrade_host::engine::calendar::HolidayLink;
 use flinttrade_host::engine::{self, Wiring};
-use flinttrade_host::link::{FlaskLink, LinkSecret};
+use flinttrade_host::link::{
+    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, FlaskLink, LinkFuture,
+    LinkSecret,
+};
 use flinttrade_host::prices::hub::SystemClock;
-use flinttrade_host::prices::source::UpstoxConnector;
+use flinttrade_host::prices::source::{EventSink, FeedConnection, FeedConnector, UpstoxConnector};
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
@@ -97,7 +102,68 @@ struct Running {
     _shutdown: watch::Sender<bool>,
 }
 
+/// Flask's side of the private link: an Upstox account that is signed in.
+struct SignedIn;
+
+impl EngineLink for SignedIn {
+    fn feed_session<'a>(
+        &'a self,
+        _desk: &'a DeskSession,
+        _account: &'a AccountRef,
+    ) -> LinkFuture<'a, FeedCredential> {
+        Box::pin(async {
+            Ok(FeedCredential {
+                token: AccessToken::new("synthetic-upstox-token"),
+                expires_at: 4_102_444_800,
+            })
+        })
+    }
+
+    fn feed_instruments<'a>(
+        &'a self,
+        _desk: &'a DeskSession,
+        _account: &'a AccountRef,
+        _underlying: &'a str,
+    ) -> LinkFuture<'a, Bytes> {
+        Box::pin(async { Ok(Bytes::new()) })
+    }
+}
+
+/// A price feed that never connects.
+struct NoFeed;
+
+impl FeedConnector for NoFeed {
+    fn open(&self, _token: &AccessToken, _sink: EventSink) -> Box<dyn FeedConnection> {
+        Box::new(Self)
+    }
+}
+
+impl FeedConnection for NoFeed {
+    fn held(&self) -> BTreeMap<String, Mode> {
+        BTreeMap::new()
+    }
+
+    fn subscribe(&self, _keys: &[String], _mode: Mode) -> bool {
+        false
+    }
+
+    fn change_mode(&self, _keys: &[String], _mode: Mode) -> bool {
+        false
+    }
+
+    fn unsubscribe(&self, _keys: &[String]) -> bool {
+        false
+    }
+
+    fn close(&self) {}
+}
+
 async fn host(rust_routes: bool) -> Running {
+    host_with(rust_routes, None).await
+}
+
+/// The host, with its price feed over `link` when one is given.
+async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Running {
     let seen: Seen = Arc::default();
     let flask_addr = flask(Arc::clone(&seen)).await;
     let dir = workspace();
@@ -105,12 +171,20 @@ async fn host(rust_routes: bool) -> Running {
         .await
         .expect("listen");
     let addr = listener.local_addr().expect("addr");
-    let prices = PriceService::new(
+    let connector: Arc<dyn FeedConnector> = if link.is_some() {
+        Arc::new(NoFeed)
+    } else {
+        Arc::new(UpstoxConnector::default())
+    };
+    let link = link.unwrap_or_else(|| {
         Arc::new(FlaskLink::new(
             flask_addr,
             LinkSecret::generate().expect("secret"),
-        )),
-        Arc::new(UpstoxConnector::default()),
+        ))
+    });
+    let prices = PriceService::new(
+        link,
+        connector,
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );
@@ -123,6 +197,8 @@ async fn host(rust_routes: bool) -> Running {
             contract_files: format!("http://{flask_addr}/files"),
             ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
             margins: format!("http://{flask_addr}/margin"),
+            candles: format!("http://{flask_addr}/candles"),
+            settle_every: Duration::from_millis(100),
             accounts: None,
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");
@@ -392,6 +468,59 @@ async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
     )
     .await;
     assert_eq!(body["from"], "flask");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_practice_option_settles_by_itself_once_upstox_is_signed_in() {
+    let running = host_with(true, Some(Arc::new(SignedIn))).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let settled = || async {
+        let headers = [("Authorization", practice.as_str())];
+        let (_, body) = send(
+            running.addr,
+            "GET",
+            "/v1/sandbox/trades",
+            &headers,
+            &json!({}),
+        )
+        .await;
+        body["data"]["trades"]
+            .as_array()
+            .expect("trades")
+            .iter()
+            .filter(|trade| trade["symbol"] == "NIFTY22DEC2624000CE" && trade["action"] == "SELL")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        settled().await,
+        Vec::<Value>::new(),
+        "no account is signed in"
+    );
+
+    // The desk opens its prices, which brings the account's sign-in here.
+    let mut stream = tokio::net::TcpStream::connect(running.addr)
+        .await
+        .expect("connect");
+    let ask = format!(
+        "GET /api/v1/prices/stream?account=upstox/main&instruments=NSE_INDEX:Nifty%2050 HTTP/1.1\r\nHost: 127.0.0.1:5100\r\nAuthorization: {practice}\r\n\r\n"
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, ask.as_bytes())
+        .await
+        .expect("ask");
+    let mut last = Vec::new();
+    for _ in 0..100 {
+        last = settled().await;
+        if !last.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(last.len(), 1, "{last:?}");
+    assert_eq!(last[0]["price"], json!(150.25), "{last:?}");
+    assert_eq!(last[0]["quantity"], 75);
+    assert_eq!(last[0]["strategy"], "EXPIRY", "{last:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
