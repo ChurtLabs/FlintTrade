@@ -1,8 +1,8 @@
 //! The engine's Rust order routes, served by the host behind a switch.
 //!
-//! With the switch off (the default, [`SWITCH_ENV`] unset) the host does not
-//! build the engine at all and every order request goes to Flask as before.
-//! With it on, the routes the Rust engine answers ([`Engine::routes`]) are
+//! The switch ([`SWITCH_ENV`]) is on by default on Linux and macOS. With it
+//! off the host does not build the engine at all and every order request goes
+//! to Flask. With it on, the routes the Rust engine answers ([`Engine::routes`]) are
 //! answered here and never reach Flask:
 //!
 //! - place, modify, cancel and cancel-all, the routed writes, a bracket,
@@ -118,7 +118,8 @@ use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
 
-/// The switch: `1`, `true`, `yes` or `on` serves the Rust order routes.
+/// The switch: `0`, `false`, `no` or `off` leaves the order routes to Flask;
+/// `1`, `true`, `yes` or `on` serves them here.
 pub const SWITCH_ENV: &str = "FLINTTRADE_RUST_ORDER_ROUTES";
 
 /// The largest request body an order route reads.
@@ -456,12 +457,14 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             .spawn(move || ticks::deliver(&engine, &ticks, clock.as_ref(), quotes))?;
     }
     {
+        let prices = Arc::clone(&wiring.prices);
         let engine = Arc::clone(&engine);
         tokio::spawn(async move {
             let mut every = tokio::time::interval(SQUARE_OFF_EVERY);
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 every.tick().await;
+                prices.open_kept().await;
                 let engine = Arc::clone(&engine);
                 let check = move || {
                     engine.watch_practice();
@@ -474,11 +477,13 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
     }
     {
         let engine = Arc::clone(&engine);
+        let prices = Arc::clone(&wiring.prices);
         let mut every = tokio::time::interval(wiring.settle_every);
         tokio::spawn(async move {
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 every.tick().await;
+                prices.open_kept().await;
                 let engine = Arc::clone(&engine);
                 let settle = move || engine.settle_practice_expiry();
                 let _ = tokio::task::spawn_blocking(settle).await;

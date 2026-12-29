@@ -25,8 +25,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode};
 use http_body_util::{BodyExt as _, Empty, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use serde::Deserialize;
+
+use crate::proxy::flask_client;
 
 /// The environment variable the secret reaches Flask in.
 pub const LINK_ENV: &str = "FLINTTRADE_HOST_LINK_SECRET";
@@ -240,6 +241,10 @@ impl LinkRefusal {
 /// A boxed future, so the link can stand behind a trait object.
 pub type LinkFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, LinkRefusal>> + Send + 'a>>;
 
+/// What [`EngineLink::kept_sessions`] gives.
+pub type KeptSessions<'a> =
+    Pin<Box<dyn Future<Output = Option<Vec<(AccountRef, FeedCredential)>>> + Send + 'a>>;
+
 /// The private calls the price service makes.
 pub trait EngineLink: Send + Sync + 'static {
     /// Checks the desk's session for `account` (the operator session,
@@ -259,6 +264,13 @@ pub trait EngineLink: Send + Sync + 'static {
         account: &'a AccountRef,
         underlying: &'a str,
     ) -> LinkFuture<'a, Bytes>;
+
+    /// The feed credentials of every account signed in to here, for the
+    /// host's own work, which has no desk session to show. `None` when the
+    /// accounts are kept elsewhere.
+    fn kept_sessions(&self) -> KeptSessions<'_> {
+        Box::pin(async { None })
+    }
 }
 
 /// The link to the Flask child on its private loopback port.
@@ -297,13 +309,10 @@ impl FlaskLink {
     /// A link to Flask at `addr` with `secret`.
     #[must_use]
     pub fn new(addr: SocketAddr, secret: LinkSecret) -> Self {
-        let client = Client::builder(TokioExecutor::new())
-            .retry_canceled_requests(false)
-            .build_http();
         Self {
             addr,
             secret,
-            client,
+            client: flask_client(),
         }
     }
 

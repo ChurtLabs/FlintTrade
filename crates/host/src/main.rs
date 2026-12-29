@@ -47,10 +47,16 @@ struct Args {
     /// Seconds to wait for the backend's first answer.
     #[arg(long, default_value_t = 300)]
     ready_timeout: u64,
-    /// Serve the engine's Rust order routes here instead of Flask's. Off by
-    /// default: Flask keeps every order route until the cutover. Live stays
-    /// locked either way.
-    #[arg(long, env = "FLINTTRADE_RUST_ORDER_ROUTES", default_value_t = false)]
+    /// Serve the order routes here, in Rust, instead of Flask's. On by
+    /// default on Linux and macOS; on Windows, where Flask still holds the
+    /// workspace, off. Live stays locked on them.
+    #[arg(
+        long,
+        env = engine::SWITCH_ENV,
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        default_value_t = cfg!(unix)
+    )]
     rust_order_routes: bool,
     /// Serve setup, sign-in, the PIN and sign-out here instead of Flask's.
     /// Off by default. Both sides share the account's files.
@@ -281,5 +287,37 @@ async fn stop_requested() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rust_orders(more: &[&str]) -> Result<bool, clap::Error> {
+        let mut words = vec!["flinttrade-host"];
+        words.extend(more);
+        words.extend(["--", "flask"]);
+        Args::try_parse_from(words).map(|args| args.rust_order_routes)
+    }
+
+    /// The setting is not in the environment the tests run in.
+    #[test]
+    fn practice_runs_here_unless_it_is_turned_off() {
+        assert_eq!(rust_orders(&[]).expect("read"), cfg!(unix));
+        for (word, on) in [
+            ("on", true),
+            ("1", true),
+            ("yes", true),
+            ("true", true),
+            ("off", false),
+            ("0", false),
+            ("no", false),
+            ("false", false),
+        ] {
+            let set = format!("--rust-order-routes={word}");
+            assert_eq!(rust_orders(&[&set]).expect("read"), on, "{word}");
+        }
+        assert!(rust_orders(&["--rust-order-routes=maybe"]).is_err());
     }
 }

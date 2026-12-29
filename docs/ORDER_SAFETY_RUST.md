@@ -32,7 +32,8 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 | **Total** | **102** |
 
 Rules this check added to the Rust, each stricter than before. Those the
-engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
+engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on, as it
+is by default on Linux and macOS:
 
 - **One order size limit, in lots.** On the engine's order routes an F&O order
   that adds risk is held to 5 lots from the user, unless they change that or
@@ -114,7 +115,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   from its latest tick. Every Live write stops after its admission with
   `live_path_locked`.
 - **The engine's routes in the host, behind a switch.** With
-  `FLINTTRADE_RUST_ORDER_ROUTES` on (off by default), the host answers the
+  `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
   routes above itself and Flask keeps the rest. Sessions are checked as the
   Python's `decode_token` checks them, from the same `jwt_secret`, revoked
   ids, password change and account binding (`engine::jwt`), and stricter

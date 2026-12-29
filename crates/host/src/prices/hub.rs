@@ -242,6 +242,15 @@ impl Hub {
         }
     }
 
+    /// The account is signed in no more: its credential is dropped, and a
+    /// feed that was open closes.
+    pub fn release(self: &Arc<Self>) {
+        let mut state = self.lock();
+        if state.credential.take().is_some() {
+            self.reconcile_locked(&mut state);
+        }
+    }
+
     /// Looks at the clock and the streams again and acts on them.
     pub fn reconcile(self: &Arc<Self>) {
         let mut state = self.lock();

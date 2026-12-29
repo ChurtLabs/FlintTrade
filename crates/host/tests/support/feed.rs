@@ -10,7 +10,8 @@ use bytes::Bytes;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::subscribe::Mode;
 use flinttrade_host::link::{
-    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, LinkFuture, LinkRefusal,
+    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, KeptSessions, LinkFuture,
+    LinkRefusal,
 };
 use flinttrade_host::prices::hub::{Clock, HubConfig};
 use flinttrade_host::prices::source::{EventSink, FeedConnection, FeedConnector, SourceEvent};
@@ -54,6 +55,8 @@ pub struct FakeLink {
     pub token: Mutex<String>,
     pub calls: Mutex<u32>,
     pub session_ended: Mutex<bool>,
+    /// The accounts signed in to here, when the host keeps them.
+    pub kept: Mutex<Option<Vec<(AccountRef, FeedCredential)>>>,
 }
 
 impl FakeLink {
@@ -62,6 +65,7 @@ impl FakeLink {
             token: Mutex::new(TOKEN.to_owned()),
             calls: Mutex::new(0),
             session_ended: Mutex::new(false),
+            kept: Mutex::new(None),
         })
     }
 }
@@ -116,6 +120,10 @@ impl EngineLink for FakeLink {
                 serde_json::from_str(&vector("feed_instruments.json")).expect("vector");
             Ok(Bytes::from(recorded["body"].to_string()))
         })
+    }
+
+    fn kept_sessions(&self) -> KeptSessions<'_> {
+        Box::pin(async { self.kept.lock().expect("kept").clone() })
     }
 }
 

@@ -36,6 +36,24 @@ const HOP_BY_HOP: [&str; 8] = [
 /// How long an idle connection to Flask is kept for the next request.
 const IDLE_CONNECTION: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The HTTP client every call to Flask goes through.
+pub(crate) fn flask_client<B>() -> Client<HttpConnector, B>
+where
+    B: hyper::body::Body + Send,
+    B::Data: Send,
+{
+    let mut connector = HttpConnector::new();
+    connector.set_nodelay(true);
+    Client::builder(TokioExecutor::new())
+        // Flask answers on a fixed host; never retry a request it may have acted on.
+        .retry_canceled_requests(false)
+        // Flask's graceful stop waits for open connections, so an idle
+        // one must not outlive a burst of requests by much.
+        .pool_idle_timeout(IDLE_CONNECTION)
+        .pool_timer(TokioTimer::new())
+        .build(connector)
+}
+
 /// A client for the Flask child on one loopback port.
 #[derive(Clone)]
 pub struct Upstream {
@@ -46,17 +64,10 @@ pub struct Upstream {
 impl Upstream {
     /// A client for `addr`.
     pub fn new(addr: SocketAddr) -> Self {
-        let mut connector = HttpConnector::new();
-        connector.set_nodelay(true);
-        let client = Client::builder(TokioExecutor::new())
-            // Flask answers on a fixed host; never retry a request it may have acted on.
-            .retry_canceled_requests(false)
-            // Flask's graceful stop waits for open connections, so an idle
-            // one must not outlive a burst of requests by much.
-            .pool_idle_timeout(IDLE_CONNECTION)
-            .pool_timer(TokioTimer::new())
-            .build(connector);
-        Self { addr, client }
+        Self {
+            addr,
+            client: flask_client(),
+        }
     }
 
     /// Where the child listens.

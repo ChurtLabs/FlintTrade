@@ -23,6 +23,7 @@ use flinttrade_core::session::Calendar;
 use http::StatusCode;
 use serde_json::Value;
 
+use crate::contracts::priced_by;
 use crate::http::{InProcess, Request, Response};
 use crate::live::{
     Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Warnings, decision_check,
@@ -270,6 +271,13 @@ pub fn practice_place(
     if let Some(refused) = rule_refusal(&order, "practice", now.date(), minutes_of(now)) {
         return refused;
     }
+    order.instrument = priced_by(
+        services.contracts.as_ref(),
+        &order.exchange,
+        &order.symbol,
+        order.instrument.take(),
+        now,
+    );
     let exchange = (!order.exchange.is_empty()).then_some(order.exchange.as_str());
     if let Err(refused) = state
         .practice

@@ -62,6 +62,10 @@ pub struct World {
     pub ltp: Option<Decimal>,
     pub feed_up: bool,
     pub subscribed: Vec<String>,
+    /// The instrument each of those named.
+    pub instruments: Vec<Option<String>>,
+    /// The broker's keys in the day's file, by `EXCHANGE:SYMBOL`.
+    pub keys: BTreeMap<String, String>,
     pub session_open: bool,
     pub switch_calls: Vec<String>,
     pub emergency_complete: Option<bool>,
@@ -203,6 +207,10 @@ impl ContractListings for Shared {
         self.with(|w| w.terms.get(&format!("{exchange}:{symbol}")).copied())
     }
 
+    fn key(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<String> {
+        self.with(|w| w.keys.get(&format!("{exchange}:{symbol}")).cloned())
+    }
+
     fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
         (exchange == "NFO").then(|| match underlying {
             "NIFTY" => "NSE_INDEX|Nifty 50".to_owned(),
@@ -270,8 +278,9 @@ impl PinCheck for Shared {
 }
 
 impl TickFeed for Shared {
-    fn subscribe(&self, exchange: &str, symbol: &str, _instrument: Option<&str>) -> bool {
+    fn subscribe(&self, exchange: &str, symbol: &str, instrument: Option<&str>) -> bool {
         self.with(|w| {
+            w.instruments.push(instrument.map(ToOwned::to_owned));
             w.subscribed.push(format!("{exchange}:{symbol}"));
             w.feed_up
         })

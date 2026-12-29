@@ -789,3 +789,45 @@ async fn the_engine_holds_a_resting_orders_contract_beside_the_desks_and_taps_it
     // An instrument the broker does not serve is refused.
     assert!(hub.hold("NCDEX:1".parse().expect("id"), tap).is_err());
 }
+
+#[tokio::test]
+async fn the_hosts_own_accounts_give_prices_with_no_desk_until_they_are_removed() {
+    let rig = rig();
+    let account = AccountRef::parse("upstox/main").expect("account");
+    let other = AccountRef::parse("dhan/main").expect("account");
+    let credential = FeedCredential {
+        token: AccessToken::new(TOKEN),
+        expires_at: 4_102_444_800,
+    };
+    // Accounts kept elsewhere: a desk's stream brings the sign-in, and only
+    // its own checks change it.
+    rig.service.open_kept().await;
+    assert!(rig.service.hubs().is_empty());
+    let desk = open(&rig, Some(DESK), &["NFO:35000"], "last").await;
+    rig.service.open_kept().await;
+    assert!(rig.service.hub(&account).expect("hub").has_credential());
+    drop(desk);
+
+    let rig = self::rig();
+    *rig.link.kept.lock().expect("kept") = Some(vec![
+        (account.clone(), credential.clone()),
+        (other.clone(), credential),
+    ]);
+    rig.service.open_kept().await;
+    assert!(
+        rig.service.hub(&other).is_none(),
+        "it has no price feed here"
+    );
+    let hub = rig.service.hub(&account).expect("hub");
+    assert!(hub.has_credential());
+    assert_eq!(rig.connector.opens(), 0, "nothing wants a price yet");
+    let (tap, _quotes) = tokio::sync::mpsc::unbounded_channel();
+    hub.hold("NFO:35000".parse().expect("id"), tap)
+        .expect("held");
+    assert_eq!(rig.connector.opens(), 1);
+
+    *rig.link.kept.lock().expect("kept") = Some(Vec::new());
+    rig.service.open_kept().await;
+    assert!(!hub.has_credential());
+    assert!(rig.connector.last().2.lock().expect("wire").closed);
+}
