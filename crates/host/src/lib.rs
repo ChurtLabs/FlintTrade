@@ -35,6 +35,7 @@ pub mod recorder;
 pub mod reports;
 pub mod signin;
 pub mod terminal;
+pub mod updates;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -59,6 +60,7 @@ use crate::recorder::RecorderRoutes;
 use crate::reports::ReportRoutes;
 use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
+use crate::updates::UpdateRoutes;
 
 /// What the host answers with.
 #[derive(Clone)]
@@ -72,6 +74,7 @@ pub struct Host {
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
+    updates: Option<Arc<UpdateRoutes>>,
 }
 
 impl Host {
@@ -97,6 +100,7 @@ impl Host {
             sign_in: None,
             recorder: None,
             brokers: None,
+            updates: None,
         }
     }
 
@@ -139,6 +143,13 @@ impl Host {
     #[must_use]
     pub fn upstream(&self) -> Upstream {
         self.upstream.clone()
+    }
+
+    /// Serves the update routes too.
+    #[must_use]
+    pub fn with_updates(mut self, routes: UpdateRoutes) -> Self {
+        self.updates = Some(Arc::new(routes));
+        self
     }
 
     /// Serves the live price routes from `prices` too.
@@ -204,6 +215,11 @@ impl Host {
             && ReportRoutes::serves(request.uri().path())
         {
             return reports.handle(request, peer).await;
+        }
+        if let Some(updates) = &self.updates
+            && UpdateRoutes::serves(request.uri().path())
+        {
+            return updates.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())

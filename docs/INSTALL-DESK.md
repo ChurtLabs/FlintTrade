@@ -111,7 +111,30 @@ Quit the desk first if it is running (its tray icon > **Quit**).
   Mac: "Apple M…" is Apple Silicon, "Intel" is Intel) and drag
   **FlintTrade Desk** to **Applications**.
 
-## Update in place
+## Update
+
+FlintTrade can fetch and install a new version itself, from
+`GET /v1/updates` and the routes under it; the screen for it is still to
+come. It works like this:
+
+1. Once a day it looks on GitHub for a later release. You can turn that off.
+   GitHub sees your internet address, as for any download, and nothing about
+   you or your trades.
+2. When you ask, it downloads the installer, and this version's own as the way
+   back. It keeps an installer only if GitHub's signed proof says that this
+   repository's Desk Installers workflow built it from that version's tag.
+3. It never installs by itself. If you ask while a market is open, or when it
+   cannot see your open positions, it says so and asks again.
+4. The desk closes. A helper copies your workspace (not the prices you can
+   download again), makes your [encrypted backup](setup/backup.md) if you set
+   one up, installs, and opens the new version. On Debian and Ubuntu your
+   system asks for your password.
+5. If the new version does not start within three minutes, the helper puts
+   back the old one and your workspace as it was, and opens it.
+
+A FlintTrade built from source does not update itself.
+
+### By hand
 
 Install the newer version over the older one, exactly as above. The program
 is replaced and the workspace, layouts and log are kept.
@@ -126,9 +149,17 @@ Before an update, [make a backup](setup/backup.md), or copy the workspace
 folder (table above). That is how you go back exactly if the newer version
 changes how it stores something.
 
-## Roll back
+## Go back a version
 
-Rolling back is installing the previous version again; your workspace is
+After an update FlintTrade keeps the version before, so you can go back one
+version. If the older version cannot read the newer files, your workspace goes
+back to how it was at the update too. Your keys, the stop button, the day's
+loss and the orders sent stay as they are now, and everything that was replaced
+is kept in `snapshots/.replaced-<time>` in your workspace.
+
+### By hand
+
+Going back by hand is installing the previous version again; your workspace is
 kept, as for an update. Keep the previous release's installer and its
 `SHA256SUMS.txt`, and check it first.
 

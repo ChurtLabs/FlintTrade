@@ -33,6 +33,7 @@ use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
+use flinttrade_host::updates::{self, UpdateRoutes};
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
 use flinttrade_report::{App, Reports};
@@ -99,6 +100,9 @@ impl Args {
 }
 
 fn main() -> ExitCode {
+    if let Some(done) = updates::helper_mode() {
+        return done;
+    }
     let args = Args::parse();
     if let Some(folder) = reports::folder() {
         flinttrade_report::crash::record_crashes(App::Engine, folder);
@@ -147,6 +151,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     // on Windows, where it can't, it takes them itself.
     if cfg!(unix) || args.command.is_empty() {
         let held = lease.insert(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
+        updates::recover(&workspace, held)?;
         backups::finish_restore(&workspace, held);
     }
     let daily_backup = DailyBackup::of(&workspace);
@@ -275,6 +280,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if let Some(sender) = &sender {
         host = host.with_reports(ReportRoutes::new(&workspace, sender.clone()));
     }
+    if alone {
+        host = host.with_updates(UpdateRoutes::new(&workspace));
+    }
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
     let mut gateways = Vec::new();
     if let Some(dir) = remote_dir {
@@ -299,6 +307,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     println!("FLINTTRADE_HOST_READY listen={host_addr}");
     let backing_up = tokio::spawn(daily_backup.keep());
     let reporting = sender.map(|sender| tokio::spawn(sender.keep_sending()));
+    let started = tokio::spawn(updates::say_started(workspace.clone()));
+    let looking = alone.then(|| tokio::spawn(updates::keep_looking(workspace)));
 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {
@@ -317,6 +327,10 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     backing_up.abort();
     if let Some(reporting) = reporting {
         reporting.abort();
+    }
+    started.abort();
+    if let Some(looking) = looking {
+        looking.abort();
     }
     let _ = shutdown.send(true);
     let _ = server.await;

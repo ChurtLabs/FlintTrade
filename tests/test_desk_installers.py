@@ -270,13 +270,21 @@ def test_workflow_pins_every_action_by_full_commit() -> None:
         assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", action), action
 
 
-def test_workflow_reads_no_secrets_and_cannot_write() -> None:
+def test_workflow_reads_no_secrets_and_only_a_release_tag_can_write() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "secrets." not in text
     workflow = yaml.safe_load(text)
     assert workflow["permissions"] == {"contents": "read"}
-    for job in workflow["jobs"].values():
-        assert "permissions" not in job
+    # What builds the installers can write nothing. Only the last job can, on
+    # a release tag: it runs none of the repository's code.
+    writes = {name for name, job in workflow["jobs"].items() if "permissions" in job}
+    assert writes == {"release"}
+    release = workflow["jobs"]["release"]
+    assert release["if"] == "startsWith(github.ref, 'refs/tags/v')"
+    assert release["permissions"] == {
+        "contents": "write", "attestations": "write", "id-token": "write",
+    }
+    assert not any("checkout" in step.get("uses", "") for step in release["steps"])
 
 
 def test_workflow_builds_every_target_and_sums_them() -> None:
@@ -302,6 +310,26 @@ def test_linux_installers_are_built_on_an_older_system() -> None:
     script = (ROOT / "scripts" / "build-linux-installers.sh").read_text(encoding="utf-8")
     assert re.search(r'^IMAGE="ubuntu@sha256:[0-9a-f]{64}"$', script, re.M)
     assert f"CARGO_PACKAGER_VERSION:-{build.PACKAGER_VERSION}" in script
+
+
+def test_the_updater_looks_for_the_names_and_the_workflow_used_here() -> None:
+    update = ROOT / "crates" / "update" / "src"
+    names = (update / "release.rs").read_text(encoding="utf-8")
+    for triple, fmt in (
+        ("x86_64-unknown-linux-gnu", "appimage"),
+        ("x86_64-unknown-linux-gnu", "deb"),
+        ("x86_64-pc-windows-msvc", "nsis"),
+        ("aarch64-apple-darwin", "dmg"),
+        ("x86_64-apple-darwin", "dmg"),
+    ):
+        name = build.canonical_name("1.2.3", triple, fmt).removeprefix("FlintTrade-Desk-1.2.3-")
+        assert f'"{name}"' in names
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "FlintTrade-Desk-${VERSION}.sigstore.json" in text
+    assert "FlintTrade-Desk-{version}.sigstore.json" in names
+    updates = (update / "updates.rs").read_text(encoding="utf-8")
+    assert f'".github/workflows/{WORKFLOW.name}"' in updates
+    assert "repository: repository::id()," in updates
 
 
 # --- trying a finished installer -------------------------------------------

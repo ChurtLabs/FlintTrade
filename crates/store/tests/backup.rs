@@ -639,3 +639,59 @@ fn a_waiting_restore_that_fails_is_tried_once_and_changes_nothing() {
     assert_eq!(old.everything(), before);
     assert_eq!(backups.finish_restore(&lease).expect("start"), None);
 }
+
+#[test]
+fn an_update_that_fails_puts_everything_back_but_the_prices() {
+    let here = Computer::new();
+    here.database("journal.sqlite", "before");
+    here.write("master_password", "key");
+    here.write("ticks.duckdb", "prices");
+    let lease = WorkspaceLease::acquire(&here.workspace()).expect("lease");
+    let snapshot = Backups::before_update(&lease, "0.1.0").expect("snapshot");
+    assert!(!snapshot.dir().join("ticks.duckdb").exists());
+
+    here.database("journal.sqlite", "moved to a new layout");
+    here.write("master_password", "changed");
+    here.write("ticks.duckdb", "more prices");
+    here.write("new.sqlite", "only the new version has it");
+    here.write("updates/state.json", "{}");
+    snapshot.restore(&lease).expect("restore");
+    assert_eq!(here.note("journal.sqlite"), "before");
+    assert_eq!(here.read("master_password"), "key");
+    assert_eq!(here.read("ticks.duckdb"), "more prices");
+    assert!(!here.has("new.sqlite"));
+    assert!(here.has("updates/state.json"));
+}
+
+#[test]
+fn going_back_later_keeps_the_keys_and_the_safety_records() {
+    let here = Computer::new();
+    here.write(
+        "workspace.json",
+        r#"{"theme": "old", "workspace_generation": 3}"#,
+    );
+    here.database("journal.sqlite", "before");
+    here.database("daily_pnl_state.sqlite", "no loss yet");
+    here.write("credentials.db", "one broker");
+    here.write("remote/devices.json", "two phones");
+    let lease = WorkspaceLease::acquire(&here.workspace()).expect("lease");
+    let snapshot = Backups::before_update(&lease, "0.1.0").expect("snapshot");
+
+    here.write(
+        "workspace.json",
+        r#"{"theme": "new", "workspace_generation": 9}"#,
+    );
+    here.database("journal.sqlite", "after");
+    here.database("daily_pnl_state.sqlite", "a loss today");
+    here.write("credentials.db", "two brokers");
+    here.write("remote/devices.json", "one phone");
+    let done = Backups::new(&here.workspace(), None)
+        .restore_snapshot(&lease, &snapshot)
+        .expect("restore");
+    assert_eq!(here.note("journal.sqlite"), "before");
+    assert_eq!(here.note("daily_pnl_state.sqlite"), "a loss today");
+    assert_eq!(here.read("credentials.db"), "two brokers");
+    assert_eq!(here.read("remote/devices.json"), "one phone");
+    assert!(here.read("workspace.json").contains("old"));
+    assert!(done.replaced_dir.is_some());
+}
