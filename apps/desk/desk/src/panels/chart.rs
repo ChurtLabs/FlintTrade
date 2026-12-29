@@ -19,9 +19,10 @@
 //! an order.
 
 use flinttrade_core::Decimal;
-use flinttrade_desk_core::candles::{Series, decimal};
+use flinttrade_core::codes::Side as TradeSide;
+use flinttrade_desk_core::{basket::NewLeg, candles::Series, chain_view};
 use flinttrade_screens::tracking::{
-    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen,
+    Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen, candles::Quotes,
 };
 use flinttrade_view::{
     en_in,
@@ -29,14 +30,17 @@ use flinttrade_view::{
     words::{desk as words_desk, prices as prices_words},
 };
 use gpui_kit::component::{
+    WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     menu::PopupMenu,
+    notification::Notification,
 };
 use gpui_kit::*;
 use serde_json::Value;
 
 use super::SaveRequest;
 use crate::{
+    basket::BasketStore,
     chart_screen::LiveChart,
     feed::OptionCandles,
     instrument::{Instrument, LinkBus},
@@ -45,6 +49,7 @@ use crate::{
     screen_host::{self, Mount, ScreenPanel},
     signals::SignalDesk,
     stats::FrameStats,
+    underlying::Underlying,
 };
 
 /// The name the layout knows this panel by.
@@ -112,6 +117,7 @@ pub struct ChartPanel {
     save: Entity<SaveRequest>,
     stats: Entity<FrameStats>,
     signals: Entity<SignalDesk>,
+    basket: Entity<BasketStore>,
     live: LiveChart,
     link: LinkColour,
     /// The chart's own pick, kept for when it is not linked.
@@ -131,6 +137,7 @@ impl ChartPanel {
         save: Entity<SaveRequest>,
         stats: Entity<FrameStats>,
         signals: Entity<SignalDesk>,
+        basket: Entity<BasketStore>,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
@@ -160,6 +167,7 @@ impl ChartPanel {
             save,
             stats,
             signals,
+            basket,
             live,
             link: super::saved_link(saved, default_link),
             own: saved_instrument(saved),
@@ -209,6 +217,25 @@ impl ChartPanel {
         self.save.update(cx, |_, cx| cx.notify());
     }
 
+    /// Adds what the chart shows to the basket, one lot, bought or sold as
+    /// `trade` says. The basket's own button is what places orders.
+    fn add_leg(&mut self, trade: TradeSide, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(leg) = basket_leg(self.market.read(cx), self.shown(cx), trade) else {
+            return;
+        };
+        let added = self.basket.update(cx, |b, cx| {
+            let mut added = None;
+            b.change(cx, |basket| added = basket.add(leg));
+            added
+        });
+        let notice = if added.is_some() {
+            Notification::info(words_desk::LEG_ADDED)
+        } else {
+            Notification::warning(words_desk::BASKET_FULL)
+        };
+        window.push_notification(notice, cx);
+    }
+
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
         if link == self.link {
             return;
@@ -220,6 +247,53 @@ impl ChartPanel {
         self.save.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
+}
+
+/// One lot of `shown` for the basket, bought or sold as `trade` says: a
+/// NIFTY option on the expiry that trades, the only one the basket takes
+/// from a chart.
+fn basket_leg(market: &Market, shown: Instrument, trade: TradeSide) -> Option<NewLeg> {
+    if shown.written_on() != Some(Underlying::NIFTY) {
+        return None;
+    }
+    let (kind, strike) = shown.as_option()?;
+    let strike = f64::from(strike.whole()?);
+    let expiry = match market.feed.as_ref() {
+        Some(feed) => feed.expiry,
+        None => {
+            let chain = market.live.book()?.chain(Underlying::NIFTY)?;
+            chain_view::expiry_cutoff(chain.option_expiry?)
+        }
+    };
+    Some(chain_view::leg_for(trade, kind, strike, expiry, 1))
+}
+
+/// The best prices of `shown` for the chart's corner, when it has both. On
+/// a NIFTY option a press adds that side to the basket, where the chart
+/// takes a `press`; elsewhere they only show the prices.
+pub fn quotes(market: &Market, shown: Instrument, press: bool) -> Option<Quotes> {
+    let (Some(bid), Some(ask)) = market.live.detail(shown)?.best() else {
+        return None;
+    };
+    let legs = press && basket_leg(market, shown, TradeSide::Buy).is_some();
+    let word = |leg: &str, only: &str| if legs { leg } else { only }.to_owned();
+    Some(Quotes {
+        sell: (
+            en_in::number(bid, 2),
+            word(words_desk::SELL_WORD, words_desk::BID),
+        ),
+        buy: (
+            en_in::number(ask, 2),
+            word(words_desk::BUY_WORD, words_desk::ASK),
+        ),
+        gap: en_in::number(ask - bid, 2),
+        press: legs.then(|| {
+            (
+                words_desk::ADD_SELL_LEG.to_owned(),
+                words_desk::ADD_BUY_LEG.to_owned(),
+            )
+        }),
+    })
 }
 
 /// The frame rate beside a chart's tools, while there is one to show
@@ -236,37 +310,25 @@ impl ScreenPanel for ChartPanel {
         if !market.has_prices() {
             return super::payoff::no_market_data();
         }
-        let price = match &market.feed {
-            Some(feed) => feed.has(shown).then(|| decimal(feed.price(shown))),
-            None => market.live.live_quote(shown).map(|q| q.last),
-        };
-        let offered = super::depth::choices(market, shown);
+        let mut bar = self.live.toolbar(overlay(self.stats.read(cx)));
+        bar.picker = Some(Choices {
+            group: Group::Instrument,
+            choices: super::depth::choices(market, shown)
+                .into_iter()
+                .map(|(i, label)| Choice {
+                    label,
+                    chosen: i == shown,
+                })
+                .collect(),
+        });
         Screen::Candles(Box::new(CandleWidget {
-            picker_label: words_desk::INSTRUMENT.to_owned(),
-            picker: Some(Choices {
-                group: Group::Instrument,
-                choices: offered
-                    .iter()
-                    .map(|(i, label)| Choice {
-                        label: label.clone(),
-                        chosen: *i == shown,
-                    })
-                    .collect(),
-            }),
-            price: format!(
-                "{} {}",
-                shown.short(),
-                price.map_or_else(
-                    || prices_words::NO_LIVE_PRICE.to_owned(),
-                    |p| en_in::rupees(p, 2)
-                )
-            ),
-            chart: self.live.screen(0, overlay(self.stats.read(cx))),
+            bar,
+            chart: self.live.screen(0, quotes(market, shown, true)),
             no_price: prices_words::NO_LIVE_PRICE.to_owned(),
         }))
     }
 
-    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
         match action {
             Action::Choose {
                 group: Group::Instrument,
@@ -277,8 +339,19 @@ impl ScreenPanel for ChartPanel {
                     self.pick(*instrument, cx);
                 }
             }
+            Action::Chart {
+                chart: 0,
+                input: ChartInput::Quote { sell },
+            } => {
+                let trade = if sell {
+                    TradeSide::Sell
+                } else {
+                    TradeSide::Buy
+                };
+                self.add_leg(trade, window, cx);
+            }
             Action::Chart { chart: 0, input } => {
-                let switched = input == ChartInput::Signals;
+                let switched = matches!(input, ChartInput::Signals | ChartInput::Interval { .. });
                 let changed = self.live.input(input);
                 if switched && changed.shown {
                     self.refresh(cx);
@@ -423,5 +496,28 @@ mod tests {
             saved_instrument(Some(&json!({ "instrument": { "kind": "swap" } }))),
             Instrument::NIFTY_FUT
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_a_nifty_option_can_be_added_to_the_basket_from_the_chart() {
+        use flinttrade_core::options::payoff::LegKind;
+
+        let mut market = Market::empty();
+        // No prices: nothing to add.
+        let call = Instrument::nifty_call(24_000);
+        assert!(basket_leg(&market, call, TradeSide::Buy).is_none());
+        assert!(quotes(&market, call, true).is_none());
+        market.feed = Some(crate::feed::Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        ));
+        let leg = basket_leg(&market, call, TradeSide::Sell).expect("a leg");
+        assert_eq!(
+            (leg.kind, leg.strike, leg.lots, leg.side),
+            (LegKind::Call, 24_000, 1, TradeSide::Sell)
+        );
+        for other in [Instrument::NIFTY_FUT, Instrument::test_share(0)] {
+            assert!(basket_leg(&market, other, TradeSide::Buy).is_none());
+        }
     }
 }

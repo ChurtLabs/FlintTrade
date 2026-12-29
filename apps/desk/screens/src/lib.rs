@@ -22,6 +22,7 @@
 //! copy of what the host sent last.
 
 pub mod chrome;
+pub mod icons;
 pub mod link;
 pub mod look;
 pub mod parts;

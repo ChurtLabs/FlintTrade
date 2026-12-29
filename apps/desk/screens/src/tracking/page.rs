@@ -650,7 +650,9 @@ fn control(key: &str, c: Control) -> AnyElement {
                 .when(look != Look::Primary && !disabled, |b| {
                     b.hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
                 })
-                .when(primary, |b| b.bg(move || theme().primary))
+                .when(primary, |b| {
+                    b.bg(move || theme().foreground).hover(|s| s.opacity(0.9))
+                })
                 .when(!primary && disabled && look == Look::Primary, |b| {
                     b.bg(move || theme().muted)
                 })
@@ -658,7 +660,7 @@ fn control(key: &str, c: Control) -> AnyElement {
                 .on_press(move || post(&key, Action::Press { id: id.clone() }))
                 .child(text(label).text_xs().text_color(move || {
                     if primary {
-                        theme().primary_foreground
+                        theme().background
                     } else if disabled {
                         theme().muted_foreground
                     } else {

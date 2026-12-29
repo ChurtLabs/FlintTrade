@@ -7,7 +7,7 @@
 //! nothing here places, changes or cancels an order.
 
 use flinttrade_screens::tracking::{
-    Action, Screen, Tone as Ink,
+    Action, Art, Choice, Choices, Group, Screen, Tone as Ink,
     board::{Board, Body, Cell, Column, Table},
 };
 use flinttrade_view::{
@@ -19,7 +19,7 @@ use gpui_kit::component::{
     menu::PopupMenu,
 };
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::WidgetHandles;
 use crate::orders_view::{self, OrdersView, Tone};
@@ -28,11 +28,16 @@ use crate::screen_host::{self, Mount, ScreenPanel};
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Orders";
 
+/// The saved setting that shows every order of the day.
+const ALL: &str = "all";
+
 /// The orders panel.
 pub struct OrdersPanel {
     h: WidgetHandles,
     link: LinkColour,
     view: OrdersView,
+    /// In Practice: every order of the day, not only the open ones.
+    all: bool,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -53,6 +58,7 @@ impl OrdersPanel {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             view: OrdersView::default(),
+            all: saved.is_some_and(|v| v[ALL] == true),
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
@@ -94,7 +100,7 @@ impl BasePanel for OrdersPanel {
     }
     fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        state.info = PanelInfo::panel(super::with_link(Value::Null, self.link));
+        state.info = PanelInfo::panel(super::with_link(json!({ ALL: self.all }), self.link));
         state
     }
 }
@@ -118,11 +124,37 @@ impl Panel for OrdersPanel {
     }
 }
 
-/// Today's Practice orders as a board.
+/// Today's Practice orders as a board, `all` of them or the open ones,
+/// under their two tabs.
 #[must_use]
-pub fn practice_board(practice: &crate::practice::PracticeDesk) -> Board {
+pub fn practice_board(practice: &crate::practice::PracticeDesk, all: bool) -> Board {
+    use crate::practice_sheet::{open_only, orders};
+    let sheet = orders(practice.book());
+    let sheet = if all { sheet } else { open_only(sheet) };
+    let none = matches!(sheet.body, Err(w::NO_ORDERS | w::NO_OPEN_ORDERS));
+    let mut board = orders_board(sheet);
+    if let (true, Body::Note { text }) = (none, &board.body) {
+        board.body = Body::Empty {
+            heading: text.clone(),
+            detail: String::new(),
+            art: Art::Orders,
+        };
+    }
+    let tab = |label: &str, chosen: bool| Choice {
+        label: label.to_owned(),
+        chosen,
+    };
+    board.tabs = Some(Choices {
+        group: Group::Tab,
+        choices: vec![tab(w::OPEN_ORDERS, !all), tab(w::TODAYS_ORDERS, all)],
+    });
+    board.foot = board.heading.take().and_then(|h| h.read_at);
+    board
+}
+
+fn orders_board(sheet: crate::practice_sheet::Sheet<flinttrade_view::practice::OrderRow>) -> Board {
     screen_host::practice_board(
-        crate::practice_sheet::orders(practice.book()),
+        sheet,
         w::SYMBOL,
         &[
             (w::SIDE, 44.),
@@ -159,6 +191,7 @@ pub fn journal_board(view: &OrdersView) -> Board {
         Body::Empty {
             heading: desk::NO_ORDERS.to_owned(),
             detail: desk::NO_ORDERS_DETAIL.to_owned(),
+            art: Art::Orders,
         }
     } else {
         Body::Table(Table {
@@ -212,9 +245,9 @@ pub fn journal_board(view: &OrdersView) -> Board {
         })
     };
     Board {
-        heading: None,
         body,
         foot: Some(desk::ORDERS_DETAIL.to_owned()),
+        ..Board::default()
     }
 }
 
@@ -222,13 +255,27 @@ impl ScreenPanel for OrdersPanel {
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
         Screen::Board(if practice.in_practice() {
-            practice_board(practice)
+            practice_board(practice, self.all)
         } else {
             journal_board(&self.view)
         })
     }
 
-    fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let Action::Choose {
+            group: Group::Tab,
+            index,
+        } = action
+        else {
+            return;
+        };
+        let all = index == 1;
+        if all != self.all {
+            self.all = all;
+            self.h.save.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
+    }
 }
 
 impl Render for OrdersPanel {

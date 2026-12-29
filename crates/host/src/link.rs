@@ -178,6 +178,19 @@ impl AccountRef {
         })
     }
 
+    /// The account a request removes, if it is one that does: `DELETE
+    /// /api/v1/native/accounts/<adapter>/<account>`.
+    #[must_use]
+    pub fn removed_by(method: &http::Method, path: &str) -> Option<Self> {
+        if method != http::Method::DELETE {
+            return None;
+        }
+        let path = path.strip_prefix("/ft-api").unwrap_or(path);
+        let named = path.strip_prefix("/api/v1/native/accounts/")?;
+        let (adapter, account) = named.split_once('/')?;
+        Self::parse(&format!("{adapter}/{}", decode(account, false)?))
+    }
+
     /// The account's path on Flask: `/api/v1/native/accounts/<adapter>/<account>/<last>`.
     #[must_use]
     pub fn path(&self, last: &str) -> String {

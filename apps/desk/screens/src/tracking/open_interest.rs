@@ -84,8 +84,9 @@ enum Shape {
 
 /// The widget `oi` holds, for the widget `key`.
 pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
-    let controls =
-        computed(move || oi.with(|o| (o.underlyings.clone(), o.tabs.clone(), o.strikes.clone())));
+    let tabs = computed(move || oi.with(|o| o.tabs.clone()));
+    let controls = computed(move || oi.with(|o| (o.underlyings.clone(), o.strikes.clone())));
+    let k_tabs = key.clone();
     let figures = computed(move || oi.with(|o| o.figures.clone()));
     let keys = computed(move || oi.with(|o| o.key.clone()));
     let shape = computed(move || {
@@ -98,29 +99,26 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
         .size_full()
         .flex_col()
         .child(dynamic(move || {
-            let (underlyings, tabs, strikes) = controls.get();
+            view()
+                .flex_none()
+                .px_2()
+                .border_b_1()
+                .border_color(move || theme().border)
+                .child(options::choices(&k_tabs, tabs.get()))
+                .into_element()
+        }))
+        .child(dynamic(move || {
+            let (underlyings, strikes) = controls.get();
             let first = underlyings.map(|row| options::choices(&key, row));
             options::controls()
-                .children(first)
                 .child(
                     options::row()
-                        .child(options::choices(&key, tabs))
-                        .child(view().flex_1())
+                        .children(first)
                         .child(options::stepper(&key, strikes)),
                 )
                 .into_element()
         }))
-        .child(
-            view()
-                .flex_none()
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(options::figures(figures)),
-        )
-        .child(dynamic(move || {
-            let keys = keys.get();
-            (!keys.is_empty()).then(|| options::key_row(keys))
-        }))
+        .child(view().flex_none().child(options::figures(figures)))
         .child(
             // In a short widget the notes give way, not the plot: at its
             // least height they would be drawn over it.
@@ -143,6 +141,17 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
                     }
                 })),
         )
+        .child(dynamic(move || {
+            let keys = keys.get();
+            (!keys.is_empty()).then(|| {
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .justify_center()
+                    .pb_1()
+                    .child(options::key_row(keys))
+            })
+        }))
         .child(options::notes(computed(move || {
             oi.with(|o| o.notes.clone())
         })))

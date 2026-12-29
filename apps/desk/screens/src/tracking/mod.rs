@@ -420,6 +420,16 @@ pub enum Action {
         /// The call or the put.
         side: chain::OptionSide,
     },
+    /// Option chain: add an option to the basket as a bought or a sold leg,
+    /// by its row's place. No order: the basket holds it until it is placed.
+    AddLeg {
+        /// The row's place.
+        row: usize,
+        /// The call or the put.
+        side: chain::OptionSide,
+        /// A sold leg, else a bought one.
+        sell: bool,
+    },
     /// Option chain: one of its switches.
     Flip {
         /// Which.
@@ -516,7 +526,7 @@ pub fn ink(tone: Tone) -> AdaptiveColor {
 }
 
 /// The host's numbers typeface (empty: NSH's own).
-fn numbers() -> SharedString {
+pub(crate) fn numbers() -> SharedString {
     theme().font_mono.clone().unwrap_or_default()
 }
 
@@ -553,10 +563,13 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
         let key = key.clone();
         match kind.get() {
             None => view().into_element(),
-            Some(Kind::Board) => board::draw(computed(move || match screen.with(Clone::clone) {
-                Some(Screen::Board(b)) => b,
-                _ => Board::default(),
-            })),
+            Some(Kind::Board) => board::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Board(b)) => b,
+                    _ => Board::default(),
+                }),
+            ),
             Some(Kind::Safety) => safety::draw(
                 key,
                 computed(move || match screen.with(Clone::clone) {
@@ -741,11 +754,48 @@ fn post(key: &str, action: Action) {
     }
 }
 
+/// The drawing over an empty widget's words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Art {
+    /// A box: no figures.
+    #[default]
+    Box,
+    /// An open parcel: no orders.
+    Orders,
+    /// Boxes over water: no positions.
+    Positions,
+    /// Field glasses: nothing watched.
+    Watch,
+}
+
+impl Art {
+    const fn glyph(self) -> crate::icons::Glyph {
+        use crate::icons::Glyph;
+        match self {
+            Self::Box => Glyph::Box,
+            Self::Orders => Glyph::Parcel,
+            Self::Positions => Glyph::Stacked,
+            Self::Watch => Glyph::Glasses,
+        }
+    }
+}
+
 /// An empty widget's heading and how to fill it, centred.
 fn empty_state(
     heading: impl Fn() -> String + 'static,
     detail: impl Fn() -> String + 'static,
 ) -> View {
+    empty_with(Art::default(), heading, detail)
+}
+
+/// The same, under the drawing `art`.
+fn empty_with(
+    art: Art,
+    heading: impl Fn() -> String + 'static,
+    detail: impl Fn() -> String + 'static,
+) -> View {
+    let side = if art == Art::Box { 44.0 } else { 60.0 };
     view()
         .flex_1()
         .items_center()
@@ -753,9 +803,16 @@ fn empty_state(
         .gap_1()
         .p_4()
         .child(
+            view()
+                .pb_2()
+                .child(crate::icons::icon_in(art.glyph(), side, || {
+                    theme().muted_foreground
+                })),
+        )
+        .child(
             text(heading)
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
         .child(
@@ -777,26 +834,38 @@ fn foot_note(words: impl Fn() -> String + 'static) -> Text {
         .text_color(move || theme().muted_foreground)
 }
 
-/// A small round button: `chosen` on a raised ground, the rest quiet.
-fn tab_button(label: String, chosen: bool, on_press: impl Fn() + 'static) -> AnyElement {
+/// A tab over a line: `chosen` bright with the line under it.
+fn underline_tab(label: String, chosen: bool, on_press: impl Fn() + 'static) -> AnyElement {
     button()
         .selected(chosen)
-        .rounded_full()
+        .flex_none()
+        .flex_col()
+        .justify_center()
+        .h(px(30.0))
         .px_3()
-        .py_1()
-        .when(chosen, |b| {
-            b.bg(move || crate::chrome::token(crate::look::LOOK_TOKENS.tab_active))
-        })
-        .hover(|s| s.bg(move || crate::chrome::token(crate::look::LOOK_TOKENS.pill_hover)))
-        .active(|s| s.bg(move || theme().accent))
+        .relative()
         .on_press(on_press)
-        .child(text(label).text_xs().text_color(move || {
-            if chosen {
-                theme().foreground
-            } else {
-                theme().muted_foreground
-            }
+        .children(chosen.then(|| {
+            view()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .h(px(2.0))
+                .bg(move || theme().foreground)
         }))
+        .child(
+            text(label)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if chosen {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
         .into_element()
 }
 

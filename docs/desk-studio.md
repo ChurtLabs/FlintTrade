@@ -664,7 +664,7 @@ never writes one itself.
 ## Evaluation
 
 The Evaluation window reads how the engine judged a model and which model it
-put to use. It is a window of its own, opened from the View menu, the profile
+put to use. It is a window of its own, opened from the Tools menu, the profile
 menu or Ctrl+Shift+E (Cmd+Shift+E on a Mac); Escape closes it. It reads the
 engine on this computer with the session the System section signs in with, and
 writes nothing. Without a session (signed out, engine not running) it

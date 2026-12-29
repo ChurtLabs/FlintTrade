@@ -62,6 +62,15 @@ pub enum KeyLook {
     Danger,
 }
 
+/// The size of a display of `length` characters: large while it is short.
+const fn digits(length: usize) -> f32 {
+    match length {
+        0..=7 => 52.0,
+        8..=11 => 36.0,
+        _ => 24.0,
+    }
+}
+
 /// The calculator screen `calc` holds, for the widget `key`.
 pub(super) fn draw(key: String, calc: Memo<Calculator>) -> AnyElement {
     let failed = computed(move || calc.with(|c| c.failed));
@@ -70,16 +79,15 @@ pub(super) fn draw(key: String, calc: Memo<Calculator>) -> AnyElement {
     // The keyboard carries on from the widget after a key is pressed.
     let me = element_ref();
     let display = view()
-        .flex_none()
+        .flex_grow(2.0)
+        .basis(px(0.0))
         .items_end()
         .justify_end()
         .gap_0p5()
         .min_h(px(84.0))
         .px_3()
-        .py_2()
+        .py_3()
         .rounded_lg()
-        .border_1()
-        .border_color(move || token(LOOK_TOKENS.card_line))
         .bg(move || token(LOOK_TOKENS.card))
         .child(
             scroll().horizontal().w_full().child(
@@ -87,7 +95,7 @@ pub(super) fn draw(key: String, calc: Memo<Calculator>) -> AnyElement {
                     .test_id("calc-value")
                     .w_full()
                     .text_right()
-                    .text_2xl()
+                    .text_size(move || px(calc.with(|c| digits(c.display.chars().count()))))
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_family(numbers)
                     .tabular_nums()
@@ -112,7 +120,8 @@ pub(super) fn draw(key: String, calc: Memo<Calculator>) -> AnyElement {
             ),
         );
     let pad = view()
-        .flex_1()
+        .flex_grow(3.0)
+        .basis(px(0.0))
         .min_h(px(150.0))
         .gap_1()
         .child(dynamic(move || {
@@ -168,12 +177,12 @@ fn pad_button(key: &str, index: usize, pad_key: PadKey, me: ElementRef) -> AnyEl
     let key = key.to_owned();
     let look = pad_key.look;
     let ground = move || match look {
-        KeyLook::Primary => theme().primary,
+        KeyLook::Primary => theme().foreground,
         KeyLook::Danger => parts::soft(Tone::Bad),
         KeyLook::Outline => token(LOOK_TOKENS.pill),
     };
     let label_ink = move || match look {
-        KeyLook::Primary => theme().primary_foreground,
+        KeyLook::Primary => theme().background,
         KeyLook::Danger => ink(Tone::Bad),
         KeyLook::Outline => theme().foreground,
     };
@@ -200,7 +209,13 @@ fn pad_button(key: &str, index: usize, pad_key: PadKey, me: ElementRef) -> AnyEl
                     me.focus();
                     post(&key, Action::Key { index });
                 })
-                .child(text(pad_key.label).text_sm().text_color(label_ink)),
+                .child(
+                    text(pad_key.label)
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(numbers)
+                        .text_color(label_ink),
+                ),
         )
         .into_element()
 }

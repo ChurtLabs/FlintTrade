@@ -90,7 +90,7 @@ mod tests {
         // The shipped faces, the defaults, round-trip too.
         let shipped = Look {
             interface_face: InterfaceFace::Barlow,
-            numbers_face: NumbersFace::GeistMono,
+            numbers_face: NumbersFace::Barlow,
             ..look
         };
         write_json(&look_path(&layout), &shipped).expect("write look");

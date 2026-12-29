@@ -135,7 +135,7 @@ fn keys(state: &nsh_base::dock::DockAreaState) -> Vec<String> {
 }
 
 #[test]
-fn the_shell_shows_the_layouts_and_a_tab_per_widget() {
+fn the_shell_shows_a_tab_per_widget_under_the_hosts_own_bar() {
     let host = HostChannel::new();
     host.send(STATE_EVENT, serde_json::to_value(state(None)).unwrap())
         .unwrap();
@@ -143,10 +143,6 @@ fn the_shell_shows_the_layouts_and_a_tab_per_widget() {
         .unwrap();
     let (mut app, posts) = start(&host);
 
-    for shown in ["Scalper Zone", "Options Desk", "+"] {
-        app.wait_for(&format!("text:{shown}"))
-            .unwrap_or_else(|e| panic!("{shown}: {e}"));
-    }
     for id in [
         "top-bar", "tab-w1", "tab-w2", "tab-w3", "panel-w1", "panel-w3",
     ] {
@@ -156,11 +152,8 @@ fn the_shell_shows_the_layouts_and_a_tab_per_widget() {
     // No Practice band without Practice.
     assert_eq!(app.screen().count("id:practice-band"), Ok(0));
 
-    // A layout tab tells the host which.
-    app.press("id:layout-1").expect("press the second layout");
-    let switch: Switch =
-        serde_json::from_value(wait_for_post(&mut app, &posts, SWITCH_POST)).unwrap();
-    assert_eq!(switch, Switch { index: 1 });
+    // The host's bar has the layouts, so the shell does not repeat them.
+    assert_eq!(app.screen().count("id:layout-bar"), Ok(0));
 
     // Closing a tab removes the widget and reports the new layout.
     app.press("id:close-w2").expect("close the second widget");
@@ -315,6 +308,19 @@ fn a_host_without_views_gets_the_top_bar_and_its_menus() {
     );
     app.wait_for_gone("id:row-light", Duration::from_secs(5))
         .unwrap();
+}
+
+#[test]
+fn a_layout_tab_tells_the_host_which() {
+    let (mut app, posts) = start_drawn_here(&drawn_here(), 1200.0, 800.0);
+    for shown in ["Scalper Zone", "Options Desk", "+"] {
+        app.wait_for(&format!("text:{shown}"))
+            .unwrap_or_else(|e| panic!("{shown}: {e}"));
+    }
+    app.press("id:layout-1").expect("press the second layout");
+    let switch: Switch =
+        serde_json::from_value(wait_for_post(&mut app, &posts, SWITCH_POST)).unwrap();
+    assert_eq!(switch, Switch { index: 1 });
 }
 
 #[test]

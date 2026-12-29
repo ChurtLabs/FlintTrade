@@ -29,7 +29,13 @@ const FEWEST_PLACES: u32 = 2;
 /// to zero, which is never a price.
 #[must_use]
 pub fn read(value: f64) -> Option<Decimal> {
-    let exact = money::exact(value)?;
+    tidy(money::exact(value)?)
+}
+
+/// An exact price written the one way FlintTrade writes prices: at most
+/// [`PLACES`] places, at least two, and `None` for zero.
+#[must_use]
+pub fn tidy(exact: Decimal) -> Option<Decimal> {
     let mut price = exact
         .round_dp_with_strategy(PLACES, RoundingStrategy::MidpointAwayFromZero)
         .normalize();

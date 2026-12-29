@@ -4,7 +4,7 @@
 //! screen: six masked boxes that take digits only, an Unlock button and one
 //! line of status. Each try is checked and recorded by [`crate::pin`] on a
 //! background thread. The desk locks again from the top bar's Lock button,
-//! the View menu, the tray, the shortcut (Ctrl+Shift+L, or Cmd+Shift+L on a
+//! the Tools menu, the tray, the shortcut (Ctrl+Shift+L, or Cmd+Shift+L on a
 //! Mac), or after the idle lock set in Settings (15 minutes unless changed)
 //! without a key press, click, scroll or pointer move.
 //!

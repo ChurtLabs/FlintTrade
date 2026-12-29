@@ -9,18 +9,22 @@
 //! Every figure is worked out by `flinttrade-core` in
 //! [`crate::straddle_view`]; this only draws. Nothing here places an order.
 //! There is one underlying, so the widget reads the same on every link
-//! colour; its colour is kept for when there are more. The widget does not
-//! read the live prices yet, so it shows its empty state outside the
-//! tests. Its screen is NSH's ([`crate::screen_host`]).
+//! colour; its colour is kept for when there are more. In Practice with
+//! Upstox connected it reads the candles the desk has built from the live
+//! prices since it first asked for these strikes. Its screen is NSH's
+//! ([`crate::screen_host`]).
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use flinttrade_core::{
     Decimal,
     codes::{OptionKind, Side},
 };
 use flinttrade_screens::tracking::{
-    Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
-    plot::{Ink, Mark, Series},
-    straddle::Straddle,
+    Action, Chart, Choice, Choices, Dial, Figure, Group, Screen, Stepper, Tone,
+    plot::{Ink, Mark, Ring, Series},
+    straddle::{Line, Straddle},
 };
 use flinttrade_view::{
     en_in,
@@ -36,13 +40,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::SaveRequest;
+use super::open_interest::{LIVE_EVERY, live_due};
 use crate::{
-    feed::{CANDLE_SECONDS, Feed, SESSION_SECONDS, STRIKE_STEP},
+    chain_view::{streamed_strikes, wanted},
+    feed::STRIKE_STEP,
+    instrument::LinkBus,
     look::Appearance,
     market::Market,
     plot_screen::{PlotSpec, per_slot},
     screen_host::{self, Mount, ScreenPanel},
-    straddle_view::{self, Legs, Session, StraddleView, Strategy},
+    straddle_view::{self, Legs, Now, Session, StraddleView, Strategy},
+    underlying::{Strike, Underlying},
 };
 
 /// The name the layout knows this panel by.
@@ -100,6 +108,19 @@ pub struct Settings {
     /// Lots of each leg, for the day P&L.
     #[serde(default = "default_lots")]
     pub lots: u32,
+    /// The future beside the premium, on an axis of its own.
+    #[serde(default)]
+    pub future: bool,
+    /// The synthetic future beside the premium, on that axis too.
+    #[serde(default)]
+    pub synthetic: bool,
+    /// A ring where the strike at the money moved.
+    #[serde(default = "default_moves")]
+    pub moves: bool,
+}
+
+const fn default_moves() -> bool {
+    true
 }
 
 const fn default_side() -> Side {
@@ -118,6 +139,9 @@ impl Default for Settings {
             legs: None,
             side: default_side(),
             lots: default_lots(),
+            future: false,
+            synthetic: false,
+            moves: default_moves(),
         }
     }
 }
@@ -150,13 +174,15 @@ pub fn step_strike(strike: u32, steps: i32, lowest: u32, highest: u32) -> u32 {
     u32::try_from(moved.clamp(i64::from(lowest), i64::from(highest))).unwrap_or(strike)
 }
 
-/// The chain's lowest and highest strikes, and the strike at the money.
-fn strikes(feed: &Feed) -> (u32, u32, u32) {
+/// The lowest and highest strikes with a price `now`, and the strike at
+/// the money.
+fn strikes(now: &Now) -> (u32, u32, u32) {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let whole = |s: f64| s.round() as u32;
-    let lowest = feed.chain.first().map_or(0, |r| whole(r.strike));
-    let highest = feed.chain.last().map_or(0, |r| whole(r.strike));
-    (lowest, highest, whole(feed.atm_strike))
+    let atm = whole((now.future / STRIKE_STEP).round() * STRIKE_STEP);
+    let lowest = now.quotes.first().map_or(atm, |q| whole(q.0));
+    let highest = now.quotes.last().map_or(atm, |q| whole(q.0));
+    (lowest, highest, atm)
 }
 
 /// The straddle panel.
@@ -165,12 +191,21 @@ pub struct StraddlePanel {
     appearance: Entity<Appearance>,
     save: Entity<SaveRequest>,
     link: LinkColour,
+    links: Entity<LinkBus>,
     settings: Settings,
     session: Session,
     /// What the widget shows; none while the market has no prices.
     view: Option<StraddleView>,
-    /// The market second the view was worked out on.
+    /// The market the view was worked out on.
+    now: Option<Now>,
+    /// The test market's second the view was worked out on.
     at: u64,
+    /// When the view was last worked out on the live prices.
+    live_at: Option<Instant>,
+    /// Works the view out once [`LIVE_EVERY`] has passed.
+    held: Option<Task<()>>,
+    /// The strikes the live prices are asked for.
+    streamed: BTreeSet<Strike>,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -183,66 +218,120 @@ impl StraddlePanel {
         market: Entity<Market>,
         appearance: Entity<Appearance>,
         save: Entity<SaveRequest>,
+        links: Entity<LinkBus>,
         saved: Option<&Value>,
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let settings = Settings::saved(saved);
-        let (session, view, at) = match market.read(cx).feed.as_ref() {
-            Some(feed) => {
-                let (session, view) = Self::work_out(feed, settings, Session::default());
-                (session, Some(view), feed.seconds)
-            }
-            None => (Session::default(), None, 0),
-        };
         let on_tick = cx.observe(&market, |this: &mut Self, market, cx| {
-            let Some(seconds) = market.read(cx).feed.as_ref().map(|f| f.seconds) else {
+            if let Some(seconds) = market.read(cx).feed.as_ref().map(|f| f.seconds) {
+                if seconds != this.at {
+                    this.at = seconds;
+                    this.rebuild(cx);
+                }
                 return;
-            };
-            if seconds != this.at {
-                this.at = seconds;
+            }
+            // The live prices' at most every [`LIVE_EVERY`].
+            let now = Instant::now();
+            if live_due(this.live_at, now) {
                 this.rebuild(cx);
+            } else if this.held.is_none() {
+                let wait = this
+                    .live_at
+                    .map_or(Duration::ZERO, |at| LIVE_EVERY.saturating_sub(now - at));
+                this.held = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.held = None;
+                        this.rebuild(cx);
+                    });
+                }));
             }
         });
+        // The live prices stop streaming this widget's strikes once it
+        // closes.
+        let id = cx.entity_id().as_u64();
+        let bus = links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.chain_shows(id, None, cx));
+        })
+        .detach();
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
-        Self {
+        let mut panel = Self {
             market,
             appearance,
             save,
+            links,
             link: super::saved_link(saved, default_link),
             settings,
-            session,
-            view,
-            at,
+            session: Session::default(),
+            view: None,
+            now: None,
+            at: 0,
+            live_at: None,
+            held: None,
+            streamed: BTreeSet::new(),
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_look],
-        }
+        };
+        panel.rebuild(cx);
+        panel
     }
 
-    fn work_out(feed: &Feed, settings: Settings, mut session: Session) -> (Session, StraddleView) {
-        let (_, _, atm) = strikes(feed);
-        let legs = settings.legs_or(atm);
-        session.update(feed, legs);
-        let view = straddle_view::build(
-            &session,
-            feed,
+    /// The view of `now` with `settings`, on `session` brought up to it.
+    fn work_out(session: &Session, now: &Now, settings: Settings) -> StraddleView {
+        let (_, _, atm) = strikes(now);
+        straddle_view::build(
+            session,
+            now,
             settings.strategy,
-            legs,
+            settings.legs_or(atm),
             settings.side,
             settings.lots,
-        );
-        (session, view)
+        )
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(feed) = self.market.read(cx).feed.as_ref() else {
-            return;
+        let market = self.market.read(cx);
+        let legs = |now: &Now| self.settings.legs_or(strikes(now).2);
+        let now = if let Some(feed) = market.feed.as_ref() {
+            let now = Now::from_feed(feed);
+            self.session.update(feed, legs(&now));
+            Some(now)
+        } else {
+            let live = &market.live;
+            let underlying = Underlying::NIFTY;
+            let now = Now::from_live(live, underlying, crate::top_bar::now());
+            if let Some(now) = &now {
+                self.session.follow(live, underlying, legs(now), now);
+            }
+            self.live_at = Some(Instant::now());
+            // The strikes near the money, and the custom legs.
+            let chain = live.book().and_then(|book| book.chain(underlying));
+            let mut streamed = match (chain, live.atm_strike(underlying)) {
+                (Some(chain), Some(centre)) => {
+                    streamed_strikes(&chain.strikes(), centre, EACH_SIDE, &self.streamed)
+                }
+                _ => BTreeSet::new(),
+            };
+            self.streamed.clone_from(&streamed);
+            if let (Strategy::Custom, Some(legs)) = (self.settings.strategy, self.settings.legs) {
+                streamed.extend([legs.call, legs.put].map(Strike::rupees));
+            }
+            let wanted = wanted(underlying, &streamed);
+            let id = cx.entity_id().as_u64();
+            self.links
+                .update(cx, |l, cx| l.chain_shows(id, Some(wanted), cx));
+            now
         };
-        let session = std::mem::take(&mut self.session);
-        let (session, view) = Self::work_out(feed, self.settings, session);
-        self.session = session;
-        self.view = Some(view);
+        // A straddle is shown once both legs at the money have had a price.
+        let now = now.filter(|_| !self.session.points.is_empty());
+        self.view = now
+            .as_ref()
+            .map(|now| Self::work_out(&self.session, now, self.settings));
+        self.now = now;
         cx.notify();
     }
 
@@ -314,9 +403,11 @@ const IV_SPAN: f64 = 1.0;
 /// steps are not drawn as a swing.
 const BASIS_SPAN: f64 = 2.0;
 
-/// Minutes in a session, the premium and IV plots' width.
-#[allow(clippy::cast_possible_truncation)]
-const SESSION_MINUTES: usize = (SESSION_SECONDS / CANDLE_SECONDS) as usize;
+/// The fewest minutes the plots over time are wide.
+const LEAST_MINUTES: usize = 30;
+
+/// Strikes either side of the money the live prices are asked for.
+const EACH_SIDE: usize = 8;
 
 fn number(value: f64) -> String {
     en_in::number(flinttrade_desk_core::candles::decimal(value), 2)
@@ -326,45 +417,78 @@ fn percent(value: f64) -> String {
     en_in::percent(flinttrade_desk_core::candles::decimal(value), 1)
 }
 
-/// The plot of `v` on `tab`, with the future at `forward`, or why there
-/// is none.
+/// The plot of `v` with `settings`, with the future at `forward`, or why
+/// there is none.
 #[must_use]
-pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
+pub fn chart(v: &StraddleView, settings: Settings, forward: f64) -> Chart {
+    let slots = v.minutes.max(LEAST_MINUTES);
     let line = |values: &[(f64, f64)], ink: Ink| Series {
-        values: per_slot(values, SESSION_MINUTES),
+        values: per_slot(values, slots),
         ink,
+        right: true,
         ..Series::default()
+    };
+    // Where the line is now: a dotted level with its figure on the axis.
+    let last = |values: &[(f64, f64)], ink: Ink, words: &dyn Fn(f64) -> String| {
+        values
+            .last()
+            .map(|&(_, at)| Mark {
+                at,
+                ink,
+                label: words(at),
+                right: true,
+                tag: true,
+            })
+            .into_iter()
+            .collect::<Vec<_>>()
     };
     let unavailable = |why: String| Chart::Unavailable {
         heading: desk::NOT_AVAILABLE.to_owned(),
         detail: Some(why),
     };
-    let plot = match tab {
-        Tab::Premium => PlotSpec::lines(
-            SESSION_MINUTES,
-            vec![
-                Series {
+    let plot = match settings.tab {
+        Tab::Premium => {
+            let mut lines = Vec::new();
+            if settings.future {
+                lines.push(Series {
                     dashed: true,
-                    right: true,
+                    right: false,
                     ..line(&v.future, Ink::Dim)
-                },
-                Series {
-                    right: true,
+                });
+            }
+            if settings.synthetic {
+                lines.push(Series {
+                    right: false,
                     ..line(&v.synthetic, Ink::Warn)
-                },
-                line(&v.premium, Ink::Accent),
-            ],
-            &number,
-        )
-        .right(&number)
-        .x_labels(v.hours.clone())
-        .finish(),
+                });
+            }
+            lines.push(line(&v.premium, Ink::Up));
+            let rings = v
+                .moves
+                .iter()
+                .filter(|_| settings.moves)
+                .map(|&(at, value, up)| Ring {
+                    at,
+                    value,
+                    ink: if up { Ink::Up } else { Ink::Down },
+                    right: true,
+                })
+                .collect();
+            PlotSpec::lines(slots, lines, &number)
+                .right(&number)
+                .levels(last(&v.premium, Ink::Up, &number))
+                .rings(rings)
+                .x_labels(v.hours.clone())
+                .finish()
+        }
         Tab::Iv => {
             if v.iv.is_empty() {
                 return unavailable(v.atm_iv_now.clone());
             }
-            PlotSpec::lines(SESSION_MINUTES, vec![line(&v.iv, Ink::Accent)], &percent)
+            PlotSpec::lines(slots, vec![line(&v.iv, Ink::Up)], &percent)
+                .right(&percent)
                 .min_span(IV_SPAN)
+                .levels(last(&v.iv, Ink::Up, &percent))
                 .x_labels(v.hours.clone())
                 .finish()
         }
@@ -373,14 +497,13 @@ pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
                 return unavailable(v.basis_now.clone());
             }
             PlotSpec::lines(
-                SESSION_MINUTES,
-                vec![
-                    line(&v.synthetic_basis, Ink::Warn),
-                    line(&v.basis, Ink::Accent),
-                ],
+                slots,
+                vec![line(&v.synthetic_basis, Ink::Warn), line(&v.basis, Ink::Up)],
                 &number,
             )
+            .right(&number)
             .min_span(BASIS_SPAN)
+            .levels(last(&v.basis, Ink::Up, &number))
             .x_labels(v.hours.clone())
             .finish()
         }
@@ -401,6 +524,7 @@ pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
                     .collect(),
                 ink,
                 dots,
+                right: true,
                 ..Series::default()
             };
             let strikes: Vec<f64> = points.iter().map(|p| p.0).collect();
@@ -416,7 +540,7 @@ pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
                         at,
                         ink: Ink::Ink,
                         label: desk::ATM.to_owned(),
-                        right: false,
+                        ..Mark::default()
                     }
                 });
             #[allow(clippy::cast_precision_loss)]
@@ -437,6 +561,7 @@ pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
                 ],
                 &percent,
             )
+            .right(&percent)
             .x_labels(labels)
             .live(atm.into_iter().collect())
             .finish()
@@ -445,16 +570,12 @@ pub fn chart(v: &StraddleView, tab: Tab, forward: f64) -> Chart {
     Chart::Plot(Box::new(plot))
 }
 
-/// The straddle widget's screen: `v` with `settings`, on a chain of
-/// `(lowest, highest, atm)` strikes with the future at `forward`.
+/// The straddle widget's screen: `v` with `settings`, on the market
+/// `now`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub fn screen(
-    v: &StraddleView,
-    settings: Settings,
-    (lowest, highest, atm): (u32, u32, u32),
-    forward: f64,
-) -> Straddle {
+pub fn screen(v: &StraddleView, settings: Settings, now: &Now) -> Straddle {
+    let (lowest, highest, atm) = strikes(now);
     let tone = |up: Option<bool>| match up {
         Some(true) => Tone::Up,
         Some(false) => Tone::Down,
@@ -479,61 +600,85 @@ pub fn screen(
         up: step_strike(strike, 1, lowest, highest) != strike,
         names: None,
     };
-    let figures = if settings.tab == Tab::Basis {
-        vec![
+    let [(call, call_price), (put, put_price)] = v.legs_now.clone();
+    let figures = match settings.tab {
+        Tab::Premium => vec![
+            Figure::new(desk::PREMIUM, v.premium_now.clone()),
+            Figure::new(desk::FUTURE, v.future_now.clone()),
+            Figure::new(call, call_price),
+            Figure::new(put, put_price),
+            Figure::new(desk::STRADDLE_WIDTH, v.width_now.clone()),
+            Figure::new(desk::DAYS_TO_EXPIRY, v.days_now.clone()),
+            Figure::new(desk::DAY_PNL, v.pnl.clone()).toned(tone(v.pnl_up)),
+        ],
+        Tab::Iv => vec![
+            Figure::new(desk::ATM_IV, v.atm_iv_now.clone()),
+            Figure::new(desk::SKEW, v.smile.skew.clone()),
+            Figure::new(desk::DAYS_TO_EXPIRY, v.days_now.clone()),
+        ],
+        Tab::Basis => vec![
             Figure::new(desk::FUTURE, v.future_now.clone()),
             Figure::new(desk::SYNTHETIC_FUTURE, v.synthetic_now.clone()),
             Figure::new(desk::SPOT, v.spot_now.clone()),
             Figure::new(desk::BASIS, v.basis_now.clone()),
             Figure::new(desk::BASIS_PERCENT, v.basis_percent_now.clone()),
             Figure::new(desk::PARITY_GAP, v.parity_gap_now.clone()),
-        ]
-    } else {
-        vec![
-            Figure {
-                under: Some((format!("{} {}", v.change, desk::SINCE_OPEN), tone(v.up))),
-                ..Figure::new(desk::PREMIUM, v.premium_now.clone())
-            },
-            Figure::new(glossary::STRIKE, v.strike_now.clone()),
-            Figure::new(desk::FUTURE, v.future_now.clone()),
-            Figure::new(desk::SYNTHETIC_FUTURE, v.synthetic_now.clone()),
-            Figure::new(desk::ATM_IV, v.atm_iv_now.clone()),
-            Figure::new(desk::SKEW, v.smile.skew.clone()),
-            Figure::new(desk::DAY_PNL, v.pnl.clone()).toned(tone(v.pnl_up)),
-        ]
-    };
-    let key = |label: &str, ink: Ink| Key {
-        label: label.to_owned(),
-        ink,
-        swatch: Swatch::Line,
-    };
-    let keys = match settings.tab {
-        Tab::Premium => vec![
-            key(&v.name, Ink::Accent),
-            key(desk::FUTURE, Ink::Dim),
-            key(desk::SYNTHETIC_FUTURE, Ink::Warn),
-        ],
-        Tab::Iv => vec![key(desk::ATM_IV, Ink::Accent)],
-        Tab::Basis => vec![
-            key(desk::BASIS, Ink::Accent),
-            key(desk::SYNTHETIC_BASIS, Ink::Warn),
         ],
         Tab::Smile => vec![
-            key(desk::CALL_IV, Ink::Down),
-            key(desk::PUT_IV, Ink::Up),
-            key(desk::MID_IV, Ink::Accent),
+            Figure::new(desk::ATM_IV, v.smile.atm_iv.clone()),
+            Figure::new(desk::SKEW, v.smile.skew.clone()),
+            Figure::new(desk::SYNTHETIC_FUTURE, v.synthetic_now.clone()),
         ],
     };
-    let note = match settings.tab {
-        Tab::Smile => v
-            .smile
-            .missing
-            .clone()
-            .map_or(desk::FORWARD_NOTE.to_owned(), |m| {
-                format!("{} {m}.", desk::FORWARD_NOTE)
-            }),
-        Tab::Basis => desk::BASIS_DETAIL.to_owned(),
-        _ => format!("{} · {}", v.legs_now, desk::DAY_PNL_DETAIL),
+    let drawn = |label: &str, ink: Ink| Line {
+        label: label.to_owned(),
+        ink,
+        on: true,
+        press: None,
+    };
+    let choice = |index: usize, label: &str, ink: Ink, on: bool| Line {
+        label: label.to_owned(),
+        ink,
+        on,
+        press: Some(index),
+    };
+    let lines = match settings.tab {
+        Tab::Premium => {
+            let mut lines = vec![
+                drawn(desk::PREMIUM, Ink::Up),
+                choice(0, desk::FUTURE, Ink::Dim, settings.future),
+                choice(1, desk::SYNTHETIC_FUTURE, Ink::Warn, settings.synthetic),
+            ];
+            if settings.strategy == Strategy::Atm {
+                lines.push(choice(2, desk::STRIKE_MOVES, Ink::Ink, settings.moves));
+            }
+            lines
+        }
+        Tab::Iv => vec![drawn(desk::ATM_IV, Ink::Up)],
+        Tab::Basis => vec![
+            drawn(desk::BASIS, Ink::Up),
+            drawn(desk::SYNTHETIC_BASIS, Ink::Warn),
+        ],
+        Tab::Smile => vec![
+            drawn(desk::CALL_IV, Ink::Down),
+            drawn(desk::PUT_IV, Ink::Up),
+            drawn(desk::MID_IV, Ink::Accent),
+        ],
+    };
+    let notes = match settings.tab {
+        Tab::Smile => std::iter::once(desk::FORWARD_NOTE.to_owned())
+            .chain(v.smile.missing.iter().map(|m| format!("{m}.")))
+            .collect(),
+        Tab::Basis => vec![desk::BASIS_DETAIL.to_owned()],
+        Tab::Iv => vec![desk::FORWARD_NOTE.to_owned()],
+        Tab::Premium => vec![desk::DAY_PNL_DETAIL.to_owned()],
+    };
+    let expiry = Choices {
+        group: Group::Expiry,
+        choices: vec![Choice {
+            label: en_in::date(now.cutoff.date()),
+            chosen: true,
+        }],
     };
     Straddle {
         strategies: row(
@@ -578,10 +723,14 @@ pub fn screen(
             up: settings.lots < MAX_LOTS,
             names: None,
         },
+        expiry: Some(expiry),
+        title: format!("{} \u{b7} {}", Underlying::NIFTY.as_str(), v.name),
+        change: (settings.tab == Tab::Premium)
+            .then(|| (format!("{} {}", v.change, v.since), tone(v.up))),
         figures,
-        key: keys,
-        chart: chart(v, settings.tab, forward),
-        note,
+        lines,
+        chart: chart(v, settings, now.future),
+        notes,
     }
 }
 
@@ -648,29 +797,39 @@ pub fn acted(
                 .clamp(1, MAX_LOTS),
             ..settings
         },
+        Action::Choose {
+            group: Group::Line,
+            index,
+        } => match index {
+            0 => Settings {
+                future: !settings.future,
+                ..settings
+            },
+            1 => Settings {
+                synthetic: !settings.synthetic,
+                ..settings
+            },
+            2 => Settings {
+                moves: !settings.moves,
+                ..settings
+            },
+            _ => return None,
+        },
         _ => return None,
     };
     (next != settings).then_some(next)
 }
 
 impl ScreenPanel for StraddlePanel {
-    fn screen(&self, cx: &App) -> Screen {
-        let market = self
-            .market
-            .read(cx)
-            .feed
-            .as_ref()
-            .map(|f| (strikes(f), f.ltp));
-        match (self.view.as_ref(), market) {
-            (Some(v), Some((strikes, forward))) => {
-                Screen::Straddle(Box::new(screen(v, self.settings, strikes, forward)))
-            }
+    fn screen(&self, _: &App) -> Screen {
+        match (self.view.as_ref(), self.now.as_ref()) {
+            (Some(v), Some(now)) => Screen::Straddle(Box::new(screen(v, self.settings, now))),
             _ => super::payoff::no_market_data(),
         }
     }
 
     fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(chain) = self.market.read(cx).feed.as_ref().map(strikes) else {
+        let Some(chain) = self.now.as_ref().map(strikes) else {
             return;
         };
         if let Some(next) = acted(self.settings, &action, chain) {
@@ -717,6 +876,7 @@ mod tests {
             }),
             side: Side::Buy,
             lots: 3,
+            ..Settings::default()
         };
         let saved = super::super::with_link(json!(s), LinkColour::Purple);
         assert_eq!(saved["link"], json!("purple"));
@@ -786,15 +946,17 @@ mod tests {
             time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
         );
         let s = Settings::default();
-        let (_, view) = StraddlePanel::work_out(&feed, s, Session::default());
+        let now = Now::from_feed(&feed);
+        let view = StraddlePanel::work_out(&Session::default(), &now, s);
         for tab in Tab::ALL {
-            let shown = screen(&view, Settings { tab, ..s }, strikes(&feed), feed.ltp);
+            let shown = screen(&view, Settings { tab, ..s }, &now);
             assert!(shown.legs.is_empty(), "no strikes to move at the money");
             match (tab, &shown.chart) {
                 (Tab::Premium, Chart::Plot(p)) => {
-                    assert_eq!(p.slots, SESSION_MINUTES);
-                    assert!(p.right.is_some(), "the future on the right");
-                    assert_eq!(shown.key.len(), 3);
+                    assert!(p.slots >= LEAST_MINUTES);
+                    // The premium has the axis; the future keeps its own scale.
+                    assert_eq!(p.right.is_some(), !view.premium.is_empty());
+                    assert!(!shown.lines.is_empty());
                 }
                 (Tab::Smile, Chart::Plot(p)) => {
                     assert!(p.lines[0].dots);
@@ -802,16 +964,18 @@ mod tests {
                 }
                 (_, Chart::Plot(_) | Chart::Unavailable { .. }) => {}
             }
-            assert_eq!(shown.figures.len(), if tab == Tab::Basis { 6 } else { 7 });
+            let count = match tab {
+                Tab::Premium => 7,
+                Tab::Basis => 6,
+                Tab::Iv | Tab::Smile => 3,
+            };
+            assert_eq!(shown.figures.len(), count, "{tab:?}");
         }
         let custom = Settings {
             strategy: Strategy::Custom,
             ..s
         };
-        assert_eq!(
-            screen(&view, custom, strikes(&feed), feed.ltp).legs.len(),
-            2
-        );
+        assert_eq!(screen(&view, custom, &now).legs.len(), 2);
     }
 
     #[::core::prelude::v1::test]
@@ -824,7 +988,6 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_plots_fill_the_session_from_the_left() {
-        assert_eq!(SESSION_MINUTES, 375);
         let slots = per_slot(&[(0.0, 10.0), (2.0, 12.0), (500.0, 1.0)], 4);
         assert_eq!(slots, vec![Some(10.0), None, Some(12.0), None]);
         let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();

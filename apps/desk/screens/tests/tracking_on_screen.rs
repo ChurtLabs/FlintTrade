@@ -10,6 +10,7 @@ use flinttrade_screens::tracking::{
     board::{Board, Body, Cell, Column, Heading, Table},
     calculator::{Calculator, KeyLook, PadKey},
     news::{News, Stories, Story},
+    options::{Choice, Choices, Group},
     pomodoro::{FieldRow, Pomodoro, SettingsSection},
     safety::{Card, KillButton, KillPress, Line, Safety, Word},
 };
@@ -91,6 +92,7 @@ fn positions() -> Board {
             ]],
         }),
         foot: None,
+        ..Board::default()
     }
 }
 
@@ -118,14 +120,54 @@ fn a_board_shows_its_heading_columns_and_rows() {
 }
 
 #[test]
+fn a_board_picks_its_view_and_its_account() {
+    let choices = |group, labels: &[&str]| {
+        Some(Choices {
+            group,
+            choices: labels
+                .iter()
+                .enumerate()
+                .map(|(i, label)| Choice {
+                    label: (*label).into(),
+                    chosen: i == 0,
+                })
+                .collect(),
+        })
+    };
+    let mut board = positions();
+    board.tabs = choices(Group::Tab, &["Holdings (8)", "Margin"]);
+    board.account = choices(Group::Account, &["Upstox ••••5678", "Zerodha ••••5432"]);
+    if let Body::Table(table) = &mut board.body {
+        // Wider than the surface, so each row is stacked and still keeps
+        // the line under its first cell.
+        table.columns[0].width = 900.0;
+        table.rows[0][0].note = Some("150 pledged".into());
+    }
+    let (mut app, _, acts) = start(Screen::Board(board));
+    app.wait_for("text:150 pledged")
+        .expect("the first cell's line");
+    app.press("text:Margin").expect("the other view");
+    app.press("id:pick-account").expect("the accounts");
+    app.wait_for("id:choice-account-1").expect("the menu");
+    app.press("id:choice-account-1").expect("the other account");
+    let choose = |group| Action::Choose { group, index: 1 };
+    assert_eq!(
+        actions(&acts_after(&mut app, &acts, 2)),
+        vec![choose(Group::Tab), choose(Group::Account)]
+    );
+}
+
+#[test]
 fn an_empty_board_says_where_figures_come_from() {
     let board = Board {
         heading: None,
         body: Body::Empty {
+            art: flinttrade_screens::tracking::Art::default(),
             heading: "No market data".into(),
             detail: "Connect a broker.".into(),
         },
         foot: Some("Orders go through the order gate.".into()),
+        ..Board::default()
     };
     let (mut app, host, _) = start(Screen::Board(board));
     for shown in [
@@ -144,6 +186,7 @@ fn an_empty_board_says_where_figures_come_from() {
                 text: "Not read yet".into(),
             },
             foot: None,
+            ..Board::default()
         }),
     );
     app.wait_for("text:Not read yet").expect("the note");
@@ -251,7 +294,7 @@ fn news_posts_its_topic_and_filter_and_shows_stories() {
     let (mut app, host, acts) = start(Screen::News(news(false)));
     app.wait_for("text:No news yet").expect("the empty state");
     app.press("text:Stocks").expect("a topic");
-    app.press("text:Linked instrument only")
+    app.press("label:Linked instrument only")
         .expect("the filter");
     assert_eq!(
         actions(&acts_after(&mut app, &acts, 2)),
@@ -342,6 +385,7 @@ fn pomodoro(settings: bool) -> Pomodoro {
         session: "Session 1 of 4".into(),
         reset_label: "Reset".into(),
         start_label: "Start".into(),
+        running: false,
         skip_label: "Skip".into(),
         done: "Focus sessions done: 0".into(),
         detail: "Plays the timer sound.".into(),
@@ -355,7 +399,7 @@ fn the_pomodoro_posts_its_buttons_and_shows_the_hosts_clock() {
         app.wait_for(&format!("text:{shown}"))
             .unwrap_or_else(|e| panic!("{shown}: {e}"));
     }
-    app.press("text:Start").expect("start");
+    app.press("id:timer-start").expect("start");
     app.press("text:Short break").expect("a period");
     app.press("label:Timer settings").expect("settings");
     assert_eq!(

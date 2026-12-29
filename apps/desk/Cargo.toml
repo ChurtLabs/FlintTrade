@@ -40,8 +40,10 @@ flinttrade-screens = { path = "screens" }
 # is young and its crates of one release only work with each other; a test
 # in flinttrade-screens fails the build if the lock holds any other. We
 # upgrade every second or third minor release, one pull request each.
-# Features stay off: no QuickJS, web views, editors or charts.
-nsh-core = { version = "=0.11.1", default-features = false }
+# Features stay off (no QuickJS, web views, editors or charts) but `svg`,
+# which draws the icons (screens/src/icons.rs) as shapes, sharp at every
+# size, through the resvg already in this lock.
+nsh-core = { version = "=0.11.1", default-features = false, features = ["svg"] }
 nsh-base = { version = "=0.11.1", default-features = false }
 nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-platform-gpui = { version = "=0.11.1", default-features = false }

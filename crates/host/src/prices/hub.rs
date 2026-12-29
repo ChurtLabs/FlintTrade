@@ -16,6 +16,11 @@
 //! The engine can hold instruments too ([`Hub::hold`]): a resting Practice
 //! order's contract stays subscribed for as long as the hub runs, beside
 //! what the streams want, and its quotes are sent to the engine's tap.
+//!
+//! The price recorder ([`Hub::record`]) is given every quote, and keeps its
+//! own instruments subscribed, with or without a stream. They take only the
+//! room one connection has left: where they do not all fit beside what the
+//! streams and the engine want, none is subscribed.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -27,7 +32,9 @@ use flinttrade_core::session::{SpecialSession, builtin_special_sessions};
 use flinttrade_feed::decode::decode_response;
 use flinttrade_feed::market::{Window, window};
 use flinttrade_feed::model::{Detail, FrameKind, InstrumentId, Quote};
-use flinttrade_feed::subscribe::{Method, Mode, Subscriptions, check_limits, key_for};
+use flinttrade_feed::subscribe::{
+    Method, Mode, Subscriptions, check_limits, instrument_for, key_for,
+};
 use flinttrade_view::engine::{FeedState, FeedStatus, PriceEvent, StopReason};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -35,6 +42,7 @@ use tokio::task::JoinHandle;
 use super::source::{EventSink, FeedConnection, SharedConnector, SourceEvent};
 use super::wire;
 use crate::link::{AccessToken, FeedCredential};
+use crate::recorder::FeedTap;
 
 /// Reads "now", so the hub can be tested at any moment.
 pub trait Clock: Send + Sync + 'static {
@@ -112,6 +120,7 @@ struct State {
     timer: Option<JoinHandle<()>>,
     held: BTreeMap<InstrumentId, Detail>,
     tap: Option<mpsc::UnboundedSender<Quote>>,
+    recorder: Option<FeedTap>,
 }
 
 /// The most last values kept for instruments no stream wants now.
@@ -248,7 +257,7 @@ impl Hub {
     /// The Upstox keys wanted now, each in its mode.
     #[must_use]
     pub fn wanted(&self) -> BTreeMap<String, Mode> {
-        keys(&union(&self.lock()))
+        keys(&wanted(&self.lock()))
     }
 
     /// Whether the hub holds a broker credential it may still use: one that
@@ -300,6 +309,32 @@ impl Hub {
         Ok(())
     }
 
+    /// Gives the price recorder everything this feed carries, and keeps
+    /// what it wants itself subscribed.
+    pub fn record(self: &Arc<Self>, recorder: FeedTap) {
+        let mut state = self.lock();
+        if state.connected {
+            recorder.connected(self.clock.now());
+        }
+        state.recorder = Some(recorder);
+        self.reconcile_locked(&mut state);
+    }
+
+    /// Closes the feed for good and forgets its credential: the account was
+    /// removed. Its streams end.
+    pub fn end(&self) {
+        let mut state = self.lock();
+        close(&mut state, self.clock.now());
+        if let Some(timer) = state.timer.take() {
+            timer.abort();
+        }
+        *state = State {
+            generation: state.generation,
+            next_id: state.next_id,
+            ..State::default()
+        };
+    }
+
     /// The instruments the engine holds.
     #[must_use]
     pub fn held(&self) -> Vec<InstrumentId> {
@@ -321,9 +356,9 @@ impl Hub {
     }
 
     fn reconcile_locked(self: &Arc<Self>, state: &mut State) {
-        let union = union(state);
+        let union = wanted(state);
         if union.is_empty() {
-            close(state);
+            close(state, self.clock.now());
             state.status = None;
             state.retry_at = None;
             if let Some(timer) = state.timer.take() {
@@ -337,7 +372,7 @@ impl Hub {
         let exchanges: Vec<_> = union.keys().map(InstrumentId::exchange).collect();
         let closes = match window(&self.specials, exchanges, now) {
             Window::Closed { opens } => {
-                close(state);
+                close(state, now);
                 state.retry_at = None;
                 let mut closed = status(FeedState::Stopped, Some(StopReason::MarketClosed));
                 closed.next_open = opens;
@@ -355,7 +390,7 @@ impl Hub {
                 && state.refused.as_ref() != Some(&credential.token)
         });
         let Some(token) = usable.map(|credential| credential.token.clone()) else {
-            close(state);
+            close(state, now);
             if set_status(
                 state,
                 status(FeedState::Stopped, Some(StopReason::SignInNeeded)),
@@ -380,7 +415,7 @@ impl Hub {
                 return self.reconcile_locked(state);
             }
         } else if state.connected {
-            subscribe(state, &union);
+            subscribe(state, &union, now);
         }
         self.wake_at(state, Some(closes));
     }
@@ -392,15 +427,19 @@ impl Hub {
         if generation != state.generation || state.conn.is_none() {
             return;
         }
+        let now = self.clock.now();
         match event {
             SourceEvent::Open => {
                 state.connected = true;
                 state.retry_at = None;
+                if let Some(recorder) = &state.recorder {
+                    recorder.connected(now);
+                }
                 if set_status(&mut state, status(FeedState::Connected, None)) {
                     self.reconcile_locked(&mut state);
                 } else {
-                    let union = union(&state);
-                    subscribe(&mut state, &union);
+                    let union = wanted(&state);
+                    subscribe(&mut state, &union, now);
                 }
             }
             SourceEvent::Message(response) => {
@@ -410,6 +449,9 @@ impl Hub {
                 let snapshot = frame.kind == FrameKind::Snapshot;
                 let mut slow = Vec::new();
                 for quote in frame.quotes {
+                    if let Some(recorder) = &state.recorder {
+                        recorder.quote(now, &quote, snapshot);
+                    }
                     let message = wire::sse(&wire::quote(&quote, snapshot));
                     for (id, listener) in &state.listeners {
                         if listener.wants.contains_key(&quote.instrument)
@@ -439,6 +481,9 @@ impl Hub {
             }
             SourceEvent::Reconnecting { attempt } => {
                 state.connected = false;
+                if let Some(recorder) = &state.recorder {
+                    recorder.closed(now);
+                }
                 let mut again = status(FeedState::Reconnecting, None);
                 again.attempt = Some(attempt);
                 if set_status(&mut state, again) {
@@ -446,7 +491,7 @@ impl Hub {
                 }
             }
             SourceEvent::Rejected => {
-                close(&mut state);
+                close(&mut state, now);
                 state.refused = state.credential.take().map(|credential| credential.token);
                 if set_status(
                     &mut state,
@@ -456,10 +501,8 @@ impl Hub {
                 }
             }
             SourceEvent::Stopped => {
-                close(&mut state);
-                let retry_at = IstDateTime::from_offset(
-                    self.clock.now().as_offset() + self.config.retry_after,
-                );
+                close(&mut state, now);
+                let retry_at = IstDateTime::from_offset(now.as_offset() + self.config.retry_after);
                 state.retry_at = Some(retry_at);
                 if set_status(
                     &mut state,
@@ -508,6 +551,25 @@ fn union(state: &State) -> BTreeMap<InstrumentId, Detail> {
     union
 }
 
+/// [`union`] with the recorder's own instruments, where one connection
+/// holds them all.
+fn wanted(state: &State) -> BTreeMap<InstrumentId, Detail> {
+    let asked = union(state);
+    let Some(recorder) = &state.recorder else {
+        return asked;
+    };
+    let mut all = asked.clone();
+    for (instrument, detail) in recorder.wants() {
+        let held = all.entry(instrument).or_insert(detail);
+        *held = (*held).max(detail);
+    }
+    if check_limits(&keys(&all)).is_ok() {
+        all
+    } else {
+        asked
+    }
+}
+
 /// The Upstox keys and modes for `union`; an instrument with no key was
 /// refused when its stream joined.
 fn keys(union: &BTreeMap<InstrumentId, Detail>) -> BTreeMap<String, Mode> {
@@ -524,7 +586,7 @@ fn keys(union: &BTreeMap<InstrumentId, Detail>) -> BTreeMap<String, Mode> {
 /// Asks the connection for the difference between what it holds and
 /// `union`. A step that does not go through (the socket closed meanwhile)
 /// is asked again when it opens.
-fn subscribe(state: &mut State, union: &BTreeMap<InstrumentId, Detail>) {
+fn subscribe(state: &mut State, union: &BTreeMap<InstrumentId, Detail>, now: IstDateTime) {
     let Some(conn) = state.conn.as_ref() else {
         return;
     };
@@ -541,14 +603,28 @@ fn subscribe(state: &mut State, union: &BTreeMap<InstrumentId, Detail>) {
         if !sent {
             return;
         }
+        if request.method == Method::Unsubscribe
+            && let Some(recorder) = &state.recorder
+        {
+            for instrument in request
+                .keys
+                .iter()
+                .filter_map(|key| instrument_for(key).ok())
+            {
+                recorder.unsubscribed(now, instrument);
+            }
+        }
     }
 }
 
-fn close(state: &mut State) {
+fn close(state: &mut State, now: IstDateTime) {
     if let Some(conn) = state.conn.take() {
         conn.close();
     }
     state.connected = false;
+    if let Some(recorder) = &state.recorder {
+        recorder.closed(now);
+    }
     state.generation += 1;
 }
 

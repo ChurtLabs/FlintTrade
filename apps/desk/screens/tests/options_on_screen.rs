@@ -14,7 +14,7 @@ use flinttrade_screens::tracking::{
     open_interest::{OiBody, OpenInterest, Tracker, TrackerRow, TrackerSection},
     payoff::{Payoff, PayoffBody, Strategy},
     plot::{Axis, BarSet, Ink, Mark, Plot, Series, Tick},
-    straddle::Straddle,
+    straddle::{Line, Straddle},
 };
 use nsh_core::{Size, prelude::px};
 use nsh_engine::{EngineConfig, HostChannel};
@@ -68,6 +68,26 @@ fn wait_all(app: &mut Headless, words: &[&str]) {
         app.wait_for(&format!("text:{shown}"))
             .unwrap_or_else(|e| panic!("{shown}: {e}"));
     }
+}
+
+/// Opens the notes at the widget's foot, checks they say `words` and
+/// closes them.
+fn notes_say(app: &mut Headless, words: &str) {
+    assert!(!app.screen().shows(words), "the notes wait to be asked for");
+    app.press("id:notes").expect("the notes");
+    wait_all(app, &[words]);
+    app.press_key("Escape").expect("closed again");
+    app.wait_for_gone(&format!("text:{words}"), Duration::from_secs(5))
+        .expect("the notes closed");
+}
+
+/// Picks choice `index` from the list under the pill of `group`.
+fn pick(app: &mut Headless, group: &str, index: usize) {
+    app.press(&format!("id:pick-{group}")).expect("the list");
+    app.wait_for(&format!("id:choice-{group}-{index}"))
+        .expect("the choice");
+    app.press(&format!("id:choice-{group}-{index}"))
+        .expect("pick it");
 }
 
 fn stepper(dial: Dial, label: &str, value: &str, down: bool) -> Stepper {
@@ -147,13 +167,13 @@ fn plot(forward: f64, lift: f64) -> Plot {
             at: 2.0,
             ink: Ink::Dim,
             label: String::new(),
-            right: false,
+            ..Mark::default()
         }],
         live: vec![Mark {
             at: forward,
             ink: Ink::Ink,
             label: format!("LTP {:.2}", 24_000.0 + forward),
-            right: false,
+            ..Mark::default()
         }],
         ..Plot::default()
     }
@@ -171,6 +191,7 @@ fn payoff(forward: f64, lift: f64, target: &str) -> Screen {
                 Figure::new("Max loss", "₹1,800.00").toned(Tone::Down),
                 Figure::new("Breakevens", "23,940"),
             ],
+            premium: Figure::new("Net premium", "Credit ₹4,250.00"),
             greeks_heading: "Net Greeks, per position".into(),
             greeks: vec![Figure::new("Delta", "12.50")],
             key: vec![Key {
@@ -194,15 +215,22 @@ fn the_payoff_shows_its_figures_and_posts_its_steppers() {
             "Now",
             "Max profit",
             "₹4,250.00",
-            "Net Greeks, per position",
-            "Delta",
+            "Net premium",
             "At expiry (15 Dec 2026)",
             "₹200",
             "23,800",
             "LTP 24002.00",
-            "Payoffs are estimates.",
         ],
     );
+    // The Greeks take the figures' place when they are chosen.
+    assert!(!app.screen().shows("Delta"));
+    app.press("text:Net Greeks, per position")
+        .expect("the Greeks");
+    wait_all(&mut app, &["Delta", "12.50"]);
+    assert!(!app.screen().shows("Max profit"));
+    app.press("text:Stats").expect("the figures");
+    wait_all(&mut app, &["Max profit"]);
+    notes_say(&mut app, "Payoffs are estimates.");
     // Back a day is off on the first; the IV goes either way.
     assert!(!app.screen().enabled("label:Target day −").unwrap());
     app.press("label:Target day +").expect("on a day");
@@ -257,9 +285,9 @@ fn a_notice_stands_in_for_the_figures_with_its_banner_and_foot() {
             "Practice: orders go to the engine's Practice account.",
             "The basket is empty",
             "Add legs from the option chain.",
-            "Place basket sends every leg.",
         ],
     );
+    notes_say(&mut app, "Place basket sends every leg.");
     show(&host, payoff(2.0, 0.0, "Now"));
     app.wait_for("text:Max profit")
         .expect("the figures once there are legs");
@@ -299,18 +327,18 @@ fn the_strategy_builder_posts_its_choices_and_add() {
         &mut app,
         &[
             "Neutral",
-            "Iron condor",
-            "22 Dec",
+            "Short straddle",
+            "15 Dec",
             "Strike gap",
             "Sell 1 × 24,000 PE",
             "Add to basket",
             "Max profit",
-            "Strategies are built around the money.",
         ],
     );
+    notes_say(&mut app, "Strategies are built around the money.");
     assert!(app.screen().matches("id:strategy-plot-still").unwrap());
-    app.press("text:Iron condor").expect("a strategy");
-    app.press("text:22 Dec").expect("an expiry");
+    pick(&mut app, "preset", 1);
+    pick(&mut app, "expiry", 1);
     app.press("label:Strike gap +").expect("a wider gap");
     app.press("id:strategy-add").expect("add");
     assert_eq!(
@@ -375,6 +403,9 @@ fn depth(bid: &str) -> Screen {
             Figure::new("Spread", "0.05"),
             Figure::new("Total ask", "750").toned(Tone::Down),
         ],
+        in_day: Some(0.4),
+        note: None,
+        orders: true,
         bid_share: 0.6,
         shares: ("60%".into(), "40%".into()),
     }))
@@ -412,7 +443,7 @@ fn the_depth_shows_five_levels_and_keeps_them_on_a_tick() {
         );
     }
     assert!(!app.screen().shows("24,012.30"), "no old bid is left");
-    app.press("text:ATM CE").expect("the call");
+    pick(&mut app, "instrument", 1);
     assert_eq!(
         acts_after(&mut app, &acts, 1),
         [Action::Choose {
@@ -491,13 +522,13 @@ fn bars(spot: f64) -> OiBody {
             at: 1.0,
             ink: Ink::Accent,
             label: "Max pain 24,000".into(),
-            right: false,
+            ..Mark::default()
         }],
         live: vec![Mark {
             at: spot,
             ink: Ink::Ink,
             label: format!("Spot {spot:.2}"),
-            right: false,
+            ..Mark::default()
         }],
         ..Plot::default()
     })))
@@ -516,9 +547,9 @@ fn open_interest_draws_bars_then_the_tracker_and_posts_its_controls() {
             "Put OI",
             "Max pain 24,000",
             "Spot 1.20",
-            "Live: from the engine's prices.",
         ],
     );
+    notes_say(&mut app, "Live: from the engine's prices.");
     let still = app.screen().id("id:oi-plot-still").expect("the bars");
     // A working-out a second later: new figures, the spot moved.
     show(&host, oi(bars(1.3), "1.15"));
@@ -527,7 +558,7 @@ fn open_interest_draws_bars_then_the_tracker_and_posts_its_controls() {
     assert_eq!(app.screen().id("id:oi-plot-still").unwrap(), still);
     app.press("text:OI tracker").expect("the tracker");
     app.press("label:More strikes").expect("more strikes");
-    app.press("text:BANKNIFTY").expect("another index");
+    pick(&mut app, "underlying", 1);
     assert_eq!(
         acts_after(&mut app, &acts, 3),
         [
@@ -608,16 +639,10 @@ fn leg(id: u64, price: &str) -> LegRow {
 fn basket(prices: [&str; 2]) -> Screen {
     Screen::Basket(Box::new(Basket {
         banner: Some("Practice".into()),
-        columns: [
-            "Side",
-            "Instrument",
-            "Strike",
-            "Expiry",
-            "Lots",
-            "At market",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
+        name: "NIFTY".into(),
+        columns: ["Side", "Expiry", "Strike", "CE/PE", "Lots", "At market"]
+            .map(str::to_owned)
+            .to_vec(),
         legs: vec![leg(1, prices[0]), leg(2, prices[1])],
         multiplier: stepper(Dial::Multiplier, "Multiplier", "×1", false),
         premium: Figure::new("Net premium", "Credit ₹6,018.75"),
@@ -626,6 +651,7 @@ fn basket(prices: [&str; 2]) -> Screen {
             hint: "Why you are placing it".into(),
             ..flinttrade_screens::tracking::order_note::OrderNote::default()
         },
+        blocked: None,
         clear: "Clear".into(),
         place: "Place basket (2)".into(),
         foot: "Each leg goes through the order gate.".into(),
@@ -645,9 +671,9 @@ fn the_basket_posts_each_legs_edits_and_keeps_its_rows_on_a_tick() {
             "120.50",
             "Credit ₹6,018.75",
             "Place basket (2)",
-            "Each leg goes through the order gate.",
         ],
     );
+    notes_say(&mut app, "Each leg goes through the order gate.");
     let rows = [
         app.screen().id("id:basket-leg-1").expect("leg 1"),
         app.screen().id("id:basket-leg-2").expect("leg 2"),
@@ -699,6 +725,20 @@ fn the_basket_posts_each_legs_edits_and_keeps_its_rows_on_a_tick() {
     );
 }
 
+#[test]
+fn a_basket_that_cannot_be_placed_says_why_and_posts_nothing() {
+    let Screen::Basket(mut b) = basket(["120.50", "40.25"]) else {
+        unreachable!("a basket")
+    };
+    b.blocked = Some("Place each leg from the order ticket.".into());
+    let (mut app, _host, acts) = start(Screen::Basket(b));
+    wait_all(&mut app, &["Place each leg from the order ticket."]);
+    assert!(!app.screen().enabled("id:basket-place").unwrap());
+    let _ = app.press("id:basket-place");
+    app.idle(Duration::from_millis(100)).expect("settle");
+    assert!(acts.lock().expect("acts").is_empty());
+}
+
 fn straddle(chart: Chart) -> Screen {
     Screen::Straddle(Box::new(Straddle {
         strategies: choices(Group::Strategy, &["ATM straddle", "Custom"], 1),
@@ -719,13 +759,17 @@ fn straddle(chart: Chart) -> Screen {
             under: Some(("+12.40 since open".into(), Tone::Up)),
             ..Figure::new("Premium", "312.40")
         }],
-        key: vec![Key {
-            label: "Future".into(),
+        expiry: Some(choices(Group::Expiry, &["15 Dec"], 0)),
+        title: "NIFTY · Custom".into(),
+        change: Some(("+12.40 since the open".into(), Tone::Up)),
+        lines: vec![Line {
+            label: "FUT".into(),
             ink: Ink::Dim,
-            swatch: Swatch::Line,
+            on: true,
+            press: Some(0),
         }],
         chart,
-        note: "Day P&L on the lots shown.".into(),
+        notes: vec!["Day P&L on the lots shown.".into()],
     }))
 }
 
@@ -739,13 +783,13 @@ fn the_straddle_posts_its_controls_and_says_when_a_view_has_no_figures() {
             "Call strike (CE)",
             "Short",
             "312.40",
-            "+12.40 since open",
-            "Future",
-            "Day P&L on the lots shown.",
+            "+12.40 since the open",
+            "FUT",
         ],
     );
+    notes_say(&mut app, "Day P&L on the lots shown.");
     assert!(app.screen().matches("id:straddle-plot-still").unwrap());
-    app.press("text:IV smile").expect("the smile");
+    pick(&mut app, "tab", 3);
     app.press("label:Call strike (CE) +").expect("the call up");
     app.press("text:Long").expect("long");
     assert_eq!(

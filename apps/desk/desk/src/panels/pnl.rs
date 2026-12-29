@@ -1,10 +1,10 @@
-//! The P&L dashboard: the day's P&L through the session, by position, and
-//! the orders behind it, marked at market prices. It does not read the live
-//! prices yet, so it shows its empty state and says where the Practice
-//! account's figures are, never a made-up figure. Nothing here places an
-//! order. Its screen is NSH's ([`crate::screen_host`]).
+//! The P&L dashboard: the Practice account's P&L today, open and booked, by
+//! position, those closed today too, as the engine marks them. Outside
+//! Practice it shows its empty state and says why, never a made-up figure.
+//! Nothing here places an order. Its screen is NSH's
+//! ([`crate::screen_host`]).
 
-use flinttrade_screens::tracking::{Action, Screen};
+use flinttrade_screens::tracking::{Action, Art, Screen};
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::*;
@@ -31,7 +31,10 @@ impl PnlPanel {
             h: h.clone(),
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![cx.observe(&h.appearance, |_, _, cx| cx.notify())],
+            _subs: vec![
+                cx.observe(&h.appearance, |_, _, cx| cx.notify()),
+                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+            ],
         }
     }
 }
@@ -68,11 +71,13 @@ impl Panel for PnlPanel {
     }
 }
 impl ScreenPanel for PnlPanel {
-    fn screen(&self, _: &App) -> Screen {
-        Screen::Board(screen_host::empty_board(
-            desk::NO_MARKET_DATA,
-            desk::PNL_DASHBOARD_DETAIL,
-        ))
+    fn screen(&self, cx: &App) -> Screen {
+        let practice = self.h.practice.read(cx);
+        Screen::Board(if practice.in_practice() {
+            super::positions::day_board(practice)
+        } else {
+            screen_host::empty_board(Art::Box, desk::NO_MODE, desk::PNL_DASHBOARD_DETAIL)
+        })
     }
 
     fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}

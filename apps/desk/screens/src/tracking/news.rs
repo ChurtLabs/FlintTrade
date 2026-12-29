@@ -3,14 +3,14 @@
 //! The desk has no news source yet and never makes up a headline, so the
 //! host sends the empty state until it has one.
 
-use nsh_base::{checkbox, theme};
+use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Tone, empty_state, numbers, post, tab_button};
+use super::{Action, empty_state, numbers, post, underline_tab};
 use crate::chrome::token;
-use crate::look::LOOK_TOKENS;
-use crate::parts;
+use crate::icons::{Glyph, icon_in};
+use crate::look::{LOOK_TOKENS, size};
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -75,7 +75,6 @@ pub(super) fn draw(key: String, news: Memo<News>) -> AnyElement {
             .test_id("news-topics")
             .flex_row()
             .items_center()
-            .gap_1()
             .child(dynamic(move || {
                 let (names, chosen) = tabs.get();
                 names
@@ -83,35 +82,43 @@ pub(super) fn draw(key: String, news: Memo<News>) -> AnyElement {
                     .enumerate()
                     .map(|(index, name)| {
                         let key = k1.clone();
-                        tab_button(name, index == chosen, move || {
+                        underline_tab(name, index == chosen, move || {
                             post(&key, Action::Topic { index });
                         })
                     })
                     .collect::<Vec<_>>()
             })),
     );
-    let linked = checkbox()
-        .test_id("news-linked")
-        .checked(move || on.get())
-        .flex_row()
-        .items_center()
-        .gap_1p5()
-        .indicator_class(
-            "size-3.5 rounded-sm border border-input checked:bg-primary checked:border-primary",
-        )
-        .on_change(move |next: &bool| post(&k2, Action::LinkedOnly { on: *next }))
-        .child(
-            text(move || news.with(|n| n.linked_label.clone()))
-                .text_xs()
-                .text_color(move || theme().foreground),
-        );
+    let linked = dynamic(move || {
+        let (key, on) = (k2.clone(), on.get());
+        button()
+            .test_id("news-linked")
+            .selected(on)
+            .accessibility_label(news.with(|n| n.linked_label.clone()))
+            .size(px(size::PILL))
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .when(on, |b| b.bg(move || token(LOOK_TOKENS.pill)))
+            .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+            .on_press(move || post(&key, Action::LinkedOnly { on: !on }))
+            .child(icon_in(Glyph::Linked, 16.0, move || {
+                if on {
+                    theme().primary
+                } else {
+                    theme().muted_foreground
+                }
+            }))
+            .into_element()
+    });
     let head = view()
         .flex_none()
         .flex_row()
         .items_center()
         .gap_2()
         .px_2()
-        .py_1()
+        .pt_1()
         .border_b_1()
         .border_color(move || token(LOOK_TOKENS.pane_line))
         .child(topics)
@@ -128,39 +135,61 @@ pub(super) fn draw(key: String, news: Memo<News>) -> AnyElement {
                 .test_id("news-stories")
                 .flex_1()
                 .min_h_0()
-                .child(view().p_2().gap_2().children(rows.into_iter().map(story)))
+                .children(
+                    rows.into_iter()
+                        .enumerate()
+                        .map(|(i, row)| story(row, i % 2 == 1)),
+                )
                 .into_element(),
         }))
         .into_element()
 }
 
-/// One story's row.
-fn story(story: Story) -> AnyElement {
-    parts::card(false)
+/// One story's row: who sent it and when over the headline, its topic at
+/// the right; every other row on a raised ground.
+fn story(story: Story, raised: bool) -> AnyElement {
+    let quiet = |words: String| {
+        text(words)
+            .text_xs()
+            .font_family(numbers)
+            .tabular_nums()
+            .text_color(move || theme().muted_foreground)
+    };
+    view()
+        .flex_none()
+        .px_3()
+        .py_2p5()
+        .gap_1p5()
+        .when(raised, |v| {
+            v.bg(move || token(LOOK_TOKENS.pill).opacity(0.5))
+        })
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(quiet(story.source))
+                .child(quiet(story.time).flex_1())
+                .child(
+                    view()
+                        .flex_none()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(move || theme().border)
+                        .child(
+                            text(story.topic)
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                ),
+        )
         .child(
             text(story.headline)
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    text(story.time)
-                        .text_xs()
-                        .font_family(numbers)
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(
-                    text(story.source)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(parts::chip(story.topic, Tone::Muted)),
         )
         .into_element()
 }

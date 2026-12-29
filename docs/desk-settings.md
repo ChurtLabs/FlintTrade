@@ -38,7 +38,7 @@ System panel.
 ## The native panel
 
 Settings opens from the profile menu (the round initial at the right of the top
-bar), the View menu, the tray menu or Ctrl+, (Cmd+, on a Mac). Its sections, in
+bar), the Tools menu, the tray menu or Ctrl+, (Cmd+, on a Mac). Its sections, in
 four groups:
 
 | Group | Section | Owner |

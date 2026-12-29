@@ -15,6 +15,7 @@
 //! over a private link ([`link`]) and never passed on, streamed to the desk
 //! as FlintTrade's common price model. The public proxy refuses the private
 //! link's route and drops its header from every request it passes on.
+//! [`recorder`] keeps those prices on the disk, for replays and tests.
 //!
 //! Behind a switch that is off by default it also serves the engine's Rust
 //! order routes ([`engine`]); with it off every order request still goes
@@ -27,6 +28,7 @@ pub mod engine;
 pub mod link;
 pub mod prices;
 pub mod proxy;
+pub mod recorder;
 pub mod signin;
 pub mod terminal;
 
@@ -45,9 +47,10 @@ use tokio::sync::watch;
 
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
-use crate::link::{LINK_HEADER, is_private_path};
+use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
+use crate::recorder::RecorderRoutes;
 use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
 
@@ -59,6 +62,7 @@ pub struct Host {
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
+    recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
 }
 
@@ -71,6 +75,7 @@ impl Host {
             prices: None,
             engine: None,
             sign_in: None,
+            recorder: None,
             brokers: None,
         }
     }
@@ -109,6 +114,13 @@ impl Host {
         self
     }
 
+    /// Serves the price recorder's routes from `routes` instead of Flask.
+    #[must_use]
+    pub fn with_recorder(mut self, routes: RecorderRoutes) -> Self {
+        self.recorder = Some(routes);
+        self
+    }
+
     /// Answers one request from a loopback client.
     pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
         self.handle_from(request, SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -118,9 +130,21 @@ impl Host {
     /// Answers one request from the client at `peer`.
     pub async fn handle_from(
         &self,
-        mut request: Request<Incoming>,
+        request: Request<Incoming>,
         peer: SocketAddr,
     ) -> Response<Body> {
+        let removing = AccountRef::removed_by(request.method(), request.uri().path());
+        let response = self.route(request, peer).await;
+        // Whoever answered it: a removed account's prices stop at once.
+        if let (Some(account), Some(prices)) = (removing, &self.prices)
+            && response.status().is_success()
+        {
+            prices.forget(&account);
+        }
+        response
+    }
+
+    async fn route(&self, mut request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
         // Flask's private link is the host's own: never from a client.
         if is_private_path(request.uri().path()) {
             return proxy::json_error(http::StatusCode::NOT_FOUND, "Not found");
@@ -141,6 +165,11 @@ impl Host {
             && EngineRoutes::serves(request.method(), request.uri().path())
         {
             return engine.handle(request, peer).await;
+        }
+        if let Some(recorder) = &self.recorder
+            && RecorderRoutes::serves(request.method(), request.uri().path())
+        {
+            return recorder.handle(request, peer).await;
         }
         if let Some(prices) = &self.prices
             && PriceService::serves(request.uri().path())

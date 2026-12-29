@@ -1,4 +1,5 @@
-//! The heatmap widget: one tile per symbol, all the same size, coloured by
+//! The heatmap widget: one tile per symbol, all the same size and together
+//! filling the widget, coloured by
 //! its change from the previous close in seven steps of the theme's rise
 //! and fall colours, with a legend of the steps, under a menu of which
 //! symbols it shows.
@@ -14,15 +15,47 @@ use nsh_base::{menu, menu_item, menu_separator, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::options::pill_words;
 use super::{Action, empty_state, numbers, post};
+use crate::chrome::token;
+use crate::icons::{Glyph, icon_in};
+use crate::look::{LOOK_TOKENS, size};
 use crate::theme::{heat_ink_token, heat_token};
 
 /// How many steps a change falls into, fall to rise.
 pub const STEPS: usize = 7;
 
-/// Every tile's size.
-const TILE_W: f32 = 128.0;
-const TILE_H: f32 = 64.0;
+/// The least a tile may measure; with no room for that, the tiles scroll.
+const LEAST_W: f32 = 72.0;
+const LEAST_H: f32 = 44.0;
+
+/// The gap between two tiles.
+const GAP: f32 = 2.0;
+
+/// How many columns and rows of tiles fill a room `w` by `h` with `n`
+/// tiles nearest to three wide for every two high.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn grid(n: usize, w: f32, h: f32) -> (usize, usize) {
+    let n = n.max(1);
+    if w <= 0.0 || h <= 0.0 {
+        return (1, n);
+    }
+    let most = ((w / LEAST_W) as usize).clamp(1, n);
+    let shape = |columns: usize| {
+        let rows = n.div_ceil(columns);
+        let ratio = (w / columns as f32) / (h / rows as f32) / 1.5;
+        let empty = (columns * rows - n) as f32 / n as f32;
+        ratio.max(1.0 / ratio) + empty
+    };
+    let columns = (1..=most)
+        .min_by(|&a, &b| shape(a).total_cmp(&shape(b)))
+        .unwrap_or(1);
+    (columns, n.div_ceil(columns))
+}
 
 /// What the widget draws.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,34 +194,94 @@ pub(super) fn draw(key: String, heat: Memo<Heatmap>) -> AnyElement {
                         .into_element();
                 }
                 let key = k2.clone();
-                scroll()
-                    .test_id("heat-tiles")
+                let room = signal((0.0_f32, 0.0_f32));
+                let fit = computed(move || {
+                    let (w, h) = room.get();
+                    let n = tiles.with(Vec::len);
+                    let (_, rows) = grid(n, w, h);
+                    Fit { n, rows, h }
+                });
+                view()
                     .flex_1()
                     .min_h_0()
-                    .child(view().flex_row().flex_wrap().gap_1p5().p_2().child(each(
-                        move || tiles.get(),
-                        |t: &Tile| t.key.clone(),
-                        move |tile, _| {
-                            let key = key.clone();
-                            tile_view(key, tile, chosen)
-                        },
-                    )))
+                    .p_1()
+                    .child(
+                        scroll()
+                            .test_id("heat-tiles")
+                            .flex_1()
+                            .min_h_0()
+                            .on_layout(move |b: &Bounds<Points>| {
+                                room.set((b.size.width.0, b.size.height.0));
+                            })
+                            .child(
+                                view()
+                                    .relative()
+                                    .w_full()
+                                    .h(move || px(fit.get().height()))
+                                    .child(each(
+                                        move || tiles.get(),
+                                        |t: &Tile| t.key.clone(),
+                                        move |tile, at| {
+                                            let key = key.clone();
+                                            tile_view(key, tile, at, fit, chosen)
+                                        },
+                                    )),
+                            ),
+                    )
                     .into_element()
             }))
             .child(dynamic(move || {
                 let (label, steps) = legend.get();
                 legend_bar(label, steps)
             }))
-            .child(
-                text(move || map.with(|m| m.detail.clone()))
-                    .flex_none()
-                    .px_2()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
-            )
+            .child(super::foot_note(move || map.with(|m| m.detail.clone())))
             .into_element()
     })
+}
+
+/// How the tiles share the room.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
+    n: usize,
+    rows: usize,
+    h: f32,
+}
+
+#[allow(clippy::cast_precision_loss)]
+impl Fit {
+    /// One tile's height, its gap included.
+    fn row(self) -> f32 {
+        (self.h / self.rows as f32).max(LEAST_H)
+    }
+
+    fn height(self) -> f32 {
+        self.row() * self.rows as f32
+    }
+
+    /// The row tile `i` is on, its place there, and how many share the row:
+    /// the first rows hold one more when the tiles don't divide evenly.
+    fn place(self, i: usize) -> (usize, usize, usize) {
+        let rows = self.rows.max(1);
+        let (least, over) = (self.n / rows, self.n % rows);
+        let long = over * (least + 1);
+        if i < long {
+            (i / (least + 1), i % (least + 1), least + 1)
+        } else {
+            let (i, least) = (i - long, least.max(1));
+            (over + i / least, i % least, least)
+        }
+    }
+
+    /// Where tile `i` starts and how wide it is, as parts of the room.
+    fn across(self, i: usize) -> (f32, f32) {
+        let (_, column, across) = self.place(i);
+        let part = 1.0 / across as f32;
+        (column as f32 * part, part)
+    }
+
+    fn top(self, i: usize) -> f32 {
+        self.place(i).0 as f32 * self.row()
+    }
 }
 
 /// The words before the source's menu, and the menu.
@@ -243,14 +336,9 @@ fn source_bar(
         .items_center()
         .gap_2()
         .px_2()
-        .py_1()
-        .border_b_1()
-        .border_color(move || theme().border)
-        .child(
-            text(label)
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
-        )
+        .pt_3()
+        .pb_1()
+        .label(SharedString::from(label))
         .child(
             menu()
                 .popup_class("bg-popover border border-border rounded-md p-1 min-w-44 shadow-md")
@@ -261,21 +349,13 @@ fn source_bar(
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .rounded_md()
-                        .px_2()
-                        .py_0p5()
-                        .border_1()
-                        .border_color(move || theme().border)
-                        .child(
-                            text(source)
-                                .text_xs()
-                                .text_color(move || theme().foreground),
-                        )
-                        .child(
-                            text("\u{25be}")
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground),
-                        ),
+                        .h(px(size::PILL))
+                        .px_3()
+                        .rounded_full()
+                        .bg(move || token(LOOK_TOKENS.pill))
+                        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+                        .child(pill_words(source, move || theme().foreground))
+                        .child(icon_in(Glyph::Down, 12.0, move || theme().foreground)),
                 )
                 .children(children),
         )
@@ -286,6 +366,8 @@ fn source_bar(
 fn tile_view(
     key: String,
     tile: ReadSignal<Tile>,
+    at: ReadSignal<usize>,
+    fit: Memo<Fit>,
     chosen: Memo<(Option<String>, Option<String>)>,
 ) -> AnyElement {
     let step = computed(move || tile.with(|t| t.step));
@@ -299,21 +381,12 @@ fn tile_view(
             "heat-tile-{}",
             tile.with_untracked(|t| t.code.clone())
         ))
-        .w(px(TILE_W))
-        .h(px(TILE_H))
-        .flex_none()
-        .p_1p5()
-        .justify_between()
-        .rounded_md()
-        .border_1()
-        .border_color(move || {
-            let t = theme();
-            match link.get() {
-                Some(token) if is_chosen.get() => t.color(&token).unwrap_or(t.primary),
-                _ => t.border,
-            }
-        })
-        .bg(move || step_colour(step.get(), false))
+        .absolute()
+        .left(move || relative(fit.get().across(at.get()).0))
+        .top(move || px(fit.get().top(at.get())))
+        .w(move || relative(fit.get().across(at.get()).1))
+        .h(move || px(fit.get().row()))
+        .p(px(GAP / 2.0))
         .on_press(move || {
             post(
                 &key,
@@ -324,9 +397,21 @@ fn tile_view(
         })
         .child(
             view()
-                .flex_row()
-                .justify_between()
+                .size_full()
                 .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(move || match link.get() {
+                    Some(token) if is_chosen.get() => {
+                        let t = theme();
+                        t.color(&token).unwrap_or(t.primary)
+                    }
+                    _ => step_colour(step.get(), false),
+                })
+                .bg(move || step_colour(step.get(), false))
+                .hover(|s| s.opacity(0.88))
                 .child(
                     text(move || tile.with(|t| t.code.clone()))
                         .text_sm()
@@ -340,55 +425,48 @@ fn tile_view(
                         .font_family(numbers)
                         .tabular_nums()
                         .text_color(move || step_colour(step.get(), true)),
-                ),
-        )
-        .child(
-            text(move || tile.with(|t| t.ltp.clone()))
-                .text_xs()
-                .font_family(numbers)
-                .tabular_nums()
-                .text_color(move || step_colour(step.get(), true)),
+                )
+                .child(dynamic(move || {
+                    (fit.get().row() >= 64.0).then(|| {
+                        text(move || tile.with(|t| t.ltp.clone()))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .font_family(numbers)
+                            .tabular_nums()
+                            .text_color(move || step_colour(step.get(), true))
+                    })
+                })),
         )
         .into_element()
 }
 
-/// The legend: its heading, then a swatch and range per step.
+/// The legend: one bar in the steps' colours, each with its range.
 fn legend_bar(label: String, steps: Vec<String>) -> AnyElement {
     view()
         .test_id("heat-legend")
+        .label(SharedString::from(label))
         .flex_none()
         .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_x_3()
-        .gap_y_1()
-        .px_2()
-        .py_1()
-        .border_t_1()
-        .border_color(move || theme().border)
-        .child(
-            text(label)
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
-        )
+        .mx_1p5()
+        .mt_0p5()
+        .mb_1()
+        .h(px(20.0))
+        .rounded(px(3.0))
+        .overflow_hidden()
         .children(steps.into_iter().enumerate().map(|(i, range)| {
             view()
-                .flex_row()
+                .flex_1()
+                .min_w_0()
                 .items_center()
-                .gap_0p5()
-                .child(
-                    view()
-                        .size(px(10.0))
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(move || theme().border)
-                        .bg(move || step_colour(i, false)),
-                )
+                .justify_center()
+                .bg(move || step_colour(i, false))
                 .child(
                     text(range)
-                        .text_xs()
+                        .text_size(px(10.0))
+                        .number_of_lines(1)
                         .font_family(numbers)
-                        .text_color(move || theme().foreground),
+                        .tabular_nums()
+                        .text_color(move || step_colour(i, true)),
                 )
         }))
         .into_element()
@@ -397,6 +475,25 @@ fn legend_bar(label: String, steps: Vec<String>) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tiles_fill_the_room_and_share_a_short_last_row() {
+        let (columns, rows) = grid(14, 700.0, 640.0);
+        assert!(columns * rows >= 14 && (3..=4).contains(&columns));
+        // No room yet, or none at all: one under another.
+        assert_eq!(grid(3, 0.0, 0.0), (1, 3));
+        assert_eq!(grid(0, 100.0, 100.0), (1, 1));
+        let fit = Fit {
+            n: 5,
+            rows: 2,
+            h: 200.0,
+        };
+        assert_eq!(fit.across(1), (1.0 / 3.0, 1.0 / 3.0));
+        assert_eq!(fit.across(4), (0.5, 0.5));
+        assert_eq!((fit.top(4), fit.height()), (100.0, 200.0));
+        // Short of room, a tile keeps its least height and the rest scroll.
+        assert_eq!(Fit { h: 20.0, ..fit }.height(), LEAST_H * 2.0);
+    }
 
     #[test]
     fn a_heatmap_round_trips_through_json() {

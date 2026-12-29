@@ -654,7 +654,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
     let send = button()
         .test_id("ticket-send")
         .disabled(move || shown.with(|t| !t.may_send()))
-        .rounded_lg()
+        .rounded_full()
         .h(px(36.0))
         .items_center()
         .justify_center()
@@ -729,7 +729,6 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
 
     scroll()
         .flex_1()
-        .bg(move || theme().background)
         .child(
             view()
                 .p_3()

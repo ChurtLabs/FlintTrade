@@ -1,5 +1,5 @@
-//! The main window's shell on NSH, the trial `--nsh-shell` turns on: the
-//! Practice frame, the layout bar and the dock are NSH's
+//! The main window's shell on NSH (`--kit-shell` puts GPUI Kit's back): the
+//! Practice frame, the price ticker and the dock are NSH's
 //! ([`flinttrade_screens::shell`]), drawn by one `AppView` inside the
 //! window; every widget's screen is NSH's too, and the top bar and the
 //! menus keep working inside it as NSH native components.
@@ -31,14 +31,15 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
+use flinttrade_screens::icons::Glyph;
 use flinttrade_screens::shell::{
-    self as screen, ADD_LAYOUT_POST, Action, LAYOUT_EVENT, LAYOUT_POST, LayoutChanged, PANEL_EVENT,
-    PanelAction, REMOVED_POST, Removed, STATE_EVENT, SWITCH_POST, ShellState, ShownLayout, Switch,
+    self as screen, Action, LAYOUT_EVENT, LAYOUT_POST, LayoutChanged, PANEL_EVENT, PanelAction,
+    REMOVED_POST, Removed, STATE_EVENT, ShellState, ShownLayout, TICKER_EVENT, Ticker,
 };
 use flinttrade_screens::tracking::{ACT_POST, Act, Screen};
 use flinttrade_view::words::desk;
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{
         BasePanelView, DockArea, DockAreaState, PanelBuildContext, PanelHandle, PanelRegistry,
@@ -55,7 +56,7 @@ use serde_json::{Value, json};
 use crate::{
     logbook,
     screen_host::{self, Feed},
-    top_bar::TopBarView,
+    top_bar::{TopBarView, glyph},
     workspace::Workspace,
 };
 
@@ -66,10 +67,6 @@ const APP_ID: &str = "com.churtlabs.flinttrade.desk.shell";
 pub enum Post {
     /// The dock changed.
     Layout(Box<LayoutChanged>),
-    /// A layout tab was pressed.
-    Switch(usize),
-    /// The **+** was pressed.
-    AddLayout,
     /// A widget left the dock.
     Removed(String),
     /// A press on a widget's NSH screen.
@@ -160,6 +157,8 @@ pub struct NshShell {
     version: Option<usize>,
     /// The state sent last.
     sent: Option<ShellState>,
+    /// The ticker sent last.
+    ticker: Ticker,
     /// The theme file sent last.
     theme: String,
     /// The text size set last.
@@ -205,15 +204,6 @@ impl NshShell {
             }),
         );
         host.handle(
-            SWITCH_POST,
-            read(&tx, |v| {
-                serde_json::from_value::<Switch>(v.clone())
-                    .ok()
-                    .map(|s| Post::Switch(s.index))
-            }),
-        );
-        host.handle(ADD_LAYOUT_POST, read(&tx, |_| Some(Post::AddLayout)));
-        host.handle(
             ACT_POST,
             read(&tx, |v| {
                 serde_json::from_value::<Act>(v.clone()).ok().map(Post::Act)
@@ -245,6 +235,7 @@ impl NshShell {
             serial: 0,
             version: None,
             sent: None,
+            ticker: Ticker::default(),
             theme: String::new(),
             text_scale: None,
         };
@@ -275,6 +266,17 @@ impl NshShell {
                 Err(e) => log::warn!("{STATE_EVENT}: {e}"),
             }
             self.sent = Some(state);
+        }
+    }
+
+    /// Sends the ticker's prices when any changed.
+    pub fn show_ticker(&mut self, ticker: Ticker, cx: &App) {
+        if self.ticker != ticker {
+            match serde_json::to_value(&ticker) {
+                Ok(data) => self.send(TICKER_EVENT, data, cx),
+                Err(e) => log::warn!("{TICKER_EVENT}: {e}"),
+            }
+            self.ticker = ticker;
         }
     }
 
@@ -558,7 +560,12 @@ fn register(
                         Some(handle) => handle.title(window, cx),
                         None => panel.panel_name(cx).into_any_element(),
                     };
-                    Some(kit_text(title, cx).text_sm().into_any_element())
+                    Some(
+                        kit_text(title, cx)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .into_any_element(),
+                    )
                 }))
             })),
         );
@@ -580,7 +587,7 @@ fn register(
                             Button::new("widget-menu")
                                 .xsmall()
                                 .ghost()
-                                .icon(IconName::Ellipsis)
+                                .icon(glyph(Glyph::More))
                                 .tooltip(desk::MORE)
                                 .dropdown_menu(move |menu, window, cx| {
                                     let menu = handle.dropdown_menu(menu, window, cx);
@@ -622,23 +629,6 @@ fn register(
             })
         })),
     );
-    {
-        let workspace = workspace.clone();
-        view.register_component(
-            screen::LAYOUT_MENUS,
-            factory(Rc::new(move |context| {
-                let workspace = workspace.clone();
-                Box::new(Measured::new(context, true, move |_, _, cx| {
-                    workspace
-                        .update(cx, |w, cx| {
-                            let menus = w.layout_menus(cx);
-                            kit_text(menus, cx).into_any_element()
-                        })
-                        .ok()
-                }))
-            })),
-        );
-    }
     view.register_component(
         screen::PICKER,
         factory(Rc::new(move |_| {
@@ -989,6 +979,7 @@ mod tests {
             }),
             side: flinttrade_core::codes::Side::Buy,
             lots: 3,
+            ..straddle::Settings::default()
         };
         let mut depth_state = with_link(Value::Null, LinkColour::Blue);
         depth_state["instrument"] = json!(depth);
