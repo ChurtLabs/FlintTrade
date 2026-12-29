@@ -190,6 +190,13 @@ impl LoadedMarket {
         held.get(exchange).map(|(year, _)| *year)
     }
 
+    /// The calendar of the venue `code` for the day `on`; `None` while its
+    /// holidays for that year are not held.
+    #[must_use]
+    pub fn calendar(&self, code: &str, on: Date) -> Option<Calendar> {
+        self.with(code, on, |calendar, _| calendar.clone())
+    }
+
     fn with<T>(&self, code: &str, on: Date, ask: impl FnOnce(&Calendar, Venue) -> T) -> Option<T> {
         let venue = Venue::parse(code)?;
         let exchange = Exchange::of(venue)?;

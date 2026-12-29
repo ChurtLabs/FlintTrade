@@ -25,9 +25,11 @@ pub mod indmoney_reads;
 pub mod kotakneo;
 pub mod kotakneo_reads;
 pub mod reads;
+pub mod tradesmart;
 pub mod upstox;
 pub mod upstox_reads;
 pub mod wire;
+pub mod zerodha;
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -130,6 +132,10 @@ broker_codes! {
         Delta => "deltaexchange",
         /// Groww.
         Groww => "groww",
+        /// Zerodha (Kite Connect).
+        Zerodha => "zerodha",
+        /// TradeSmart (its API V2).
+        TradeSmart => "tradesmart",
     }
 }
 
@@ -150,7 +156,9 @@ pub const fn oi_unit(broker: Broker) -> OiUnit {
         | Broker::KotakNeo
         | Broker::IndMoney
         | Broker::Delta
-        | Broker::Groww => OiUnit::Unknown,
+        | Broker::Groww
+        | Broker::Zerodha
+        | Broker::TradeSmart => OiUnit::Unknown,
     }
 }
 

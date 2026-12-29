@@ -11,6 +11,8 @@
 //!   group or the master, and finding one by its broker and account id;
 //! - [`book`]: what a broker says one account holds, the same for every
 //!   broker: funds, holdings, positions, orders and trades;
+//! - [`today`]: what those books add up to for the checks on an order: what
+//!   is open, the day's profit or loss, and the options' Greeks;
 //! - [`mirror`]: how a source order is sized for each target account
 //!   (equal, weighted, by free margin, in whole lots, or by a multiplier),
 //!   which accounts are skipped and why, which trading mode may mirror, and
@@ -50,6 +52,7 @@ pub mod mirror;
 pub mod positions;
 pub mod risk;
 pub mod session;
+pub mod today;
 pub mod trailing;
 
 use rust_decimal::Decimal;

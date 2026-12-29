@@ -13,7 +13,12 @@ use anyhow::Result;
 use clap::Parser;
 use std::sync::Arc;
 
+use flinttrade_brokers::delta::DeltaAccount;
+use flinttrade_brokers::groww::GrowwAccount;
+use flinttrade_brokers::indmoney::IndMoneyAccount;
+use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
+use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::engine::{self, Wiring};
@@ -147,7 +152,14 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if let Some(lease) = lease.as_ref() {
         let (routes, over) = brokers::start(brokers::Wiring {
             lease: Arc::clone(lease),
-            brokers: vec![Arc::new(UpstoxAccount::live()?)],
+            brokers: vec![
+                Arc::new(UpstoxAccount::live()?),
+                Arc::new(ZerodhaAccount::default()),
+                Arc::new(TradeSmartAccount::default()),
+                Arc::new(DeltaAccount::live()?),
+                Arc::new(GrowwAccount::live()?),
+                Arc::new(IndMoneyAccount::live()?),
+            ],
             redirect: brokers::redirect(
                 std::env::var("FLINTTRADE_OAUTH_REDIRECT_URI").ok(),
                 public_port,
@@ -182,7 +194,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         ));
         println!("FLINTTRADE_HOST_RECORDER on");
     }
+    let mut signed_in = None;
     if let Some(accounts) = accounts {
+        signed_in = Some(Arc::clone(accounts.accounts()));
         host = host.with_brokers(accounts);
     }
     if args.rust_sign_in {
@@ -199,6 +213,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),
             candles: engine::closes::UPSTOX_CANDLES.to_owned(),
             settle_every: engine::SETTLE_EVERY,
+            accounts: signed_in,
         };
         let routes = engine::start(&wiring, host.upstream())?;
         host = host.with_engine(routes);

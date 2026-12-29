@@ -126,6 +126,27 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
              "login_error": "old"},
             {"adapter_id": "dhan", "account_id": "main", "label": "Other", "has_session": false},
         ]}}),
+        // The brokers Flask knows, as it lists them.
+        ("GET", "/api/v1/native/brokers") => json!({"status": "success", "data": {"brokers": [
+            {"adapter_id": "kotakneo", "display_name": "Kotak Neo", "connectable": true,
+             "auth_methods": [{"id": "totp_mpin"}], "sdk_pin": "kotakneoapi",
+             "sdk_attestation": {"status": "ok"}},
+            {"adapter_id": "upstox", "display_name": "Upstox", "connectable": true,
+             "exchanges": ["NSE"], "requires_static_ip": true, "native_connect_blockers": [],
+             "auth_methods": [{"id": "oauth"}], "mcp": {"docs_url": "x"},
+             "postback_uri": "http://127.0.0.1/post", "sdk_pin": "upstox-python-sdk",
+             "sdk_attestation": {"status": "missing"}},
+            {"adapter_id": "groww", "display_name": "Groww", "connectable": false,
+             "exchanges": ["NSE", "MCX"], "requires_static_ip": true,
+             "native_connect_blockers": ["Live order-safety proof"],
+             "auth_methods": [{"id": "api_key_totp"}], "sdk_pin": "growwapi",
+             "sdk_attestation": {"status": "missing"}},
+        ]}}),
+        ("GET", "/api/v1/broker/mcp") => json!({"status": "success", "count": 2, "brokers": [
+            {"adapter_id": "groww", "connectable": false,
+             "native_connect_blockers": ["Live order-safety proof"]},
+            {"adapter_id": "else", "connectable": false, "native_connect_blockers": ["x"]},
+        ]}),
         ("GET", "/api/v1/accounts/status") => json!({"status": "success", "data": {
             "accounts": [
                 {"broker": "upstox", "account_id": "main", "enabled": false, "connected": false,

@@ -1,10 +1,14 @@
 //! Reading a broker account, the same way for every broker.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
+use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::BrokerErrorKind;
+use flinttrade_core::codes::{Product, Side};
+use rust_decimal::Decimal;
 use serde::Serialize;
 use time::Date;
 
@@ -138,7 +142,49 @@ pub trait MarketReads: Send + Sync {
     ) -> Call<'a, IndexContracts, ReadError>;
 }
 
-/// A broker whose accounts sign in and are read here.
-pub trait BrokerAccount: crate::signin::BrokerSignIn + AccountReads + MarketReads {}
+/// One order as a broker's margin calculator is asked about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarginFor {
+    /// The broker's key for the instrument.
+    pub instrument: String,
+    /// Buy or sell.
+    pub side: Side,
+    /// The product.
+    pub product: Product,
+    /// Units, above zero.
+    pub units: i64,
+    /// The limit price, when the order has one.
+    pub price: Option<Decimal>,
+}
 
-impl<T: crate::signin::BrokerSignIn + AccountReads + MarketReads> BrokerAccount for T {}
+/// What the checks before an order read, besides the account's books. An
+/// instrument the broker gives no figure for is left out of the answer.
+pub trait OrderReads: Send + Sync {
+    /// The last price and previous close of each instrument, by the broker's
+    /// key.
+    fn prices<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        instruments: &'a [String],
+    ) -> Call<'a, BTreeMap<String, Price>, ReadError>;
+    /// One unit's Greeks of each option, by the broker's key.
+    fn greeks<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        options: &'a [String],
+    ) -> Call<'a, BTreeMap<String, Greek>, ReadError>;
+    /// The margin the broker would block for one order.
+    fn margin<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        order: &'a MarginFor,
+    ) -> Call<'a, Decimal, ReadError>;
+}
+
+/// A broker whose accounts sign in and are read here.
+pub trait BrokerAccount:
+    crate::signin::BrokerSignIn + AccountReads + MarketReads + OrderReads
+{
+}
+
+impl<T: crate::signin::BrokerSignIn + AccountReads + MarketReads + OrderReads> BrokerAccount for T {}

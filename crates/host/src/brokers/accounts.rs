@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use flinttrade_brokers::signin::{Given, Secret, SignInError, Step};
+use flinttrade_brokers::signin::{Given, Secret, SignInError, Step, Way};
 use flinttrade_brokers::{AccessToken, BrokerAccount, BrokerSession};
 use flinttrade_store::WorkspaceLease;
 use flinttrade_store::account::vault_password;
@@ -33,6 +33,10 @@ use crate::prices::hub::Clock;
 
 /// How long a person has to finish on the broker's page.
 const PAGE_OPEN: Duration = Duration::from_secs(600);
+/// The way in by a page of the broker's.
+pub const PAGE: &str = "browser";
+/// Stands for whichever of the broker's other ways was filled in.
+pub const AT_ONCE: &str = "";
 /// The most sign-ins waiting on a broker's page at once.
 const MOST_WAITING: usize = 16;
 
@@ -61,6 +65,8 @@ pub enum Refused {
     WrongUser,
     /// Another account here is the same user at the same broker.
     AlreadyConnected,
+    /// An account at another broker has this name: a name is one account's.
+    NameTaken,
     /// It could not be kept in the vault.
     NotSaved,
 }
@@ -81,8 +87,24 @@ impl Refused {
             Self::OutcomeUnknown => "account_sign_in_unconfirmed",
             Self::WrongUser => "account_wrong_user",
             Self::AlreadyConnected => "account_already_connected",
+            Self::NameTaken => "account_name_taken",
             Self::NotSaved => "account_not_saved",
         }
+    }
+}
+
+/// Whether no other broker's account is called `selector`'s name. The vault
+/// refuses a second one.
+fn name_is_free(vault: &Vault, selector: &BrokerSelector) -> Result<(), Refused> {
+    let accounts = vault.accounts().map_err(|_| Refused::NotSaved)?;
+    let taken = accounts.iter().any(|account| {
+        account.selector.account_id() == selector.account_id()
+            && account.selector.adapter_id() != selector.adapter_id()
+    });
+    if taken {
+        Err(Refused::NameTaken)
+    } else {
+        Ok(())
     }
 }
 
@@ -120,7 +142,7 @@ pub struct Ask {
     pub label: String,
     /// Who asked, and in which session.
     pub actor: Actor,
-    /// The way in.
+    /// The way in: a [`Way::code`], or [`AT_ONCE`].
     pub way: String,
     /// What they gave for it. Empty means what the vault holds.
     pub given: Given,
@@ -239,6 +261,47 @@ fn held_text(held: &pyjson::Value, name: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// An account the vault holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The broker, and the account's id there.
+    pub place: AccountRef,
+    /// The name the person gave it.
+    pub label: String,
+    /// Whether it is marked primary.
+    pub is_primary: bool,
+}
+
+/// Whether `way` asks for `name`, and it was filled in.
+fn asks_for(way: &Way, name: &str, value: &Secret) -> bool {
+    way.fields.iter().any(|field| field.name == name) && !value.expose().trim().is_empty()
+}
+
+/// Which of the ways without a page of the broker's a sign-in goes by: the
+/// one everything was given for. With nothing given it is the one the
+/// account last went by, or else a pasted token.
+fn way_at_once<'a>(
+    ways: &'a [Way],
+    given: &Given,
+    held: Option<&pyjson::Value>,
+) -> Option<&'a Way> {
+    let ways = || ways.iter().filter(|way| way.code != PAGE);
+    let filled = |way: &&Way| {
+        given
+            .iter()
+            .filter(|(name, value)| asks_for(way, name, value))
+            .count()
+    };
+    if ways().any(|way| filled(&way) > 0) {
+        // Half a set of keys is a mistake, not a wish for the old ones.
+        return ways().find(|way| filled(way) == way.fields.len());
+    }
+    let last = held.and_then(|held| held_text(held, "way"));
+    ways()
+        .find(|way| Some(way.code) == last.as_deref())
+        .or_else(|| ways().find(|way| way.code == "token"))
+}
+
 /// The session the vault's credentials hold, when they hold a whole one.
 /// Ones an older FlintTrade kept have no user or end, and give none.
 fn restored(held: &pyjson::Value) -> Option<BrokerSession> {
@@ -279,6 +342,12 @@ impl Accounts {
         self.brokers
             .iter()
             .find(|broker| broker.broker().code() == adapter)
+    }
+
+    /// The brokers signed in to here.
+    #[must_use]
+    pub fn brokers(&self) -> &[Arc<dyn BrokerAccount>] {
+        &self.brokers
     }
 
     /// Where the brokers send people back to.
@@ -334,6 +403,29 @@ impl Accounts {
         let _ = blocking(move || this.open_vault().map(|_| ())).await;
     }
 
+    /// The accounts the vault holds at the brokers signed in to here, oldest
+    /// first; none when it cannot be read.
+    pub async fn held(self: &Arc<Self>) -> Vec<Held> {
+        let this = Arc::clone(self);
+        let read = blocking(move || {
+            let accounts = this.open_vault()?.accounts();
+            let accounts = accounts.map_err(|_| Refused::VaultClosed)?;
+            let ours = accounts.into_iter().filter_map(|account| {
+                let place = AccountRef {
+                    adapter: account.selector.adapter_id().to_owned(),
+                    account: account.selector.account_id().to_owned(),
+                };
+                this.broker(&place.adapter).is_some().then_some(Held {
+                    place,
+                    label: account.label,
+                    is_primary: account.is_primary,
+                })
+            });
+            Ok(ours.collect())
+        });
+        read.await.unwrap_or_default()
+    }
+
     /// The account's session, while it lasts. [`wake`](Self::wake) first.
     #[must_use]
     pub fn session(&self, account: &AccountRef) -> Option<Arc<BrokerSession>> {
@@ -365,15 +457,19 @@ impl Accounts {
     /// blocks.
     fn fill(&self, ask: &mut Ask) -> Result<(), Refused> {
         let broker = self.broker(&ask.account.adapter).ok_or(Refused::Invalid)?;
-        let way = broker
-            .ways()
-            .iter()
-            .find(|way| way.code == ask.way)
-            .ok_or(Refused::Invalid)?;
+        let vault = self.open_vault()?;
+        // Said before the person goes to the broker, not after.
+        name_is_free(&vault, &selector(&ask.account)?)?;
+        let held = held(&vault, &selector(&ask.account)?);
+        let way = if ask.way == AT_ONCE {
+            way_at_once(broker.ways(), &ask.given, held.as_ref())
+        } else {
+            broker.ways().iter().find(|way| way.code == ask.way)
+        }
+        .ok_or(Refused::Invalid)?;
+        way.code.clone_into(&mut ask.way);
         // Only what the way asks for is kept or sent.
-        ask.given.retain(|name, value| {
-            way.fields.iter().any(|field| field.name == name) && !value.expose().trim().is_empty()
-        });
+        ask.given.retain(|name, value| asks_for(way, name, value));
         if ask.given.len() == way.fields.len() {
             return Ok(());
         }
@@ -381,8 +477,7 @@ impl Accounts {
             // Half a set of keys is a mistake, not a wish for the old ones.
             return Err(Refused::Invalid);
         }
-        let vault = self.open_vault()?;
-        let held = held(&vault, &selector(&ask.account)?).ok_or(Refused::NotFound)?;
+        let held = held.ok_or(Refused::NotFound)?;
         // One kept as read-only stays so.
         ask.read_only |= restored(&held).is_none_or(|session| session.read_only);
         for field in way.fields {
@@ -445,13 +540,31 @@ impl Accounts {
         let state = returned
             .iter()
             .find(|(name, _)| name == "state")
-            .map(|(_, state)| state.as_str())
-            .unwrap_or_default();
-        let page = locked(&self.waiting)
-            .remove(state)
+            .map(|(_, state)| state.clone());
+        let page = {
+            let mut waiting = locked(&self.waiting);
+            state
+                .or_else(|| self.newest_without_state(&waiting))
+                .and_then(|state| waiting.remove(&state))
+        };
+        let page = page
             .filter(|page| page.since.elapsed() < PAGE_OPEN)
             .ok_or(Refused::PageExpired)?;
         self.change(page.ask, Some(returned)).await
+    }
+
+    /// The page a way back without a `state` answers: the last one opened at
+    /// a broker that cannot bring it back. The code it brings is good only
+    /// with the key and secret given for that page, which the broker checks.
+    fn newest_without_state(&self, waiting: &HashMap<String, Waiting>) -> Option<String> {
+        waiting
+            .iter()
+            .filter(|(_, page)| {
+                self.broker(&page.ask.account.adapter)
+                    .is_some_and(|broker| !broker.returns_state())
+            })
+            .max_by_key(|(_, page)| page.since)
+            .map(|(state, _)| state.clone())
     }
 
     /// Signs in at once with what was given or, when nothing was, with what
@@ -574,6 +687,7 @@ impl Accounts {
         if let Some(done) = Self::repeated(&ledger, ask)? {
             return Ok(Some(done));
         }
+        name_is_free(&vault, &selector(&ask.account)?)?;
         let known = vault
             .account(&selector(&ask.account)?)
             .map_err(|_| Refused::NotSaved)?

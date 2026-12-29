@@ -21,7 +21,7 @@ use serde_json::Value;
 fn vectors() -> Vec<(Broker, Value)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/brokers");
     let mut out = Vec::new();
-    for broker in Broker::ALL {
+    for (broker, _) in wire::OPERATIONS {
         let path = dir.join(format!("{}.json", broker.code()));
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{}", path.display()));
         out.push((*broker, serde_json::from_str(&text).expect("vector JSON")));
