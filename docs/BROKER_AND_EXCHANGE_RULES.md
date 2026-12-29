@@ -116,6 +116,11 @@ used where the exchange's own page could not be opened.
 MCX also refuses an algo order that is Immediate or Cancel. FlintTrade does
 not check an order's validity against this table yet.
 
+Once a week, a GitHub job looks for these figures on the pages listed in
+`scripts/rule_sources.json`. It opens an issue when a figure is gone or nobody
+has read a page for 120 days. It does not change a rule: a person reads the page
+and corrects it. Notices never change, so they are not listed there.
+
 ## Checked by the broker
 
 These rules apply to Live orders but are enforced by the broker, not by
