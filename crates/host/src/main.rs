@@ -204,6 +204,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             Arc::clone(&prices),
             workspace.root(),
         ));
+        tokio::spawn(Arc::clone(&prices).keep_recording());
         println!("FLINTTRADE_HOST_RECORDER on");
     }
     let mut signed_in = None;

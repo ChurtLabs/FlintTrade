@@ -14,7 +14,7 @@ use feed::*;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_feed::subscribe::Mode;
-use flinttrade_host::link::AccountRef;
+use flinttrade_host::link::{AccessToken, AccountRef, FeedCredential};
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::prices::source::SourceEvent;
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
@@ -659,4 +659,71 @@ async fn a_limit_reached_by_today_alone_stops_the_recording() {
     big.store(false, Ordering::SeqCst);
     r.until("resumes", |r| r.recorder.report().faults.is_empty())
         .await;
+}
+
+fn signed_in(account: &str, token: &str) -> (AccountRef, FeedCredential) {
+    let account = AccountRef {
+        adapter: "upstox".to_owned(),
+        account: account.to_owned(),
+    };
+    let credential = FeedCredential {
+        token: AccessToken::new(token),
+        expires_at: 4_102_444_800,
+    };
+    (account, credential)
+}
+
+#[tokio::test]
+async fn it_records_with_no_desk_open_once_an_account_is_signed_in() {
+    let r = recording();
+    let keep = |kept| *r.rig.link.kept.lock().expect("kept") = Some(kept);
+    keep(Vec::new());
+    r.rig.service.open_kept().await;
+    assert_eq!(r.rig.connector.opens(), 0, "nobody signed in");
+
+    keep(vec![signed_in("main", "one"), signed_in("second", "two")]);
+    let looking = tokio::spawn(Arc::clone(&r.rig.service).keep_recording());
+    r.until("not opened", |r| r.rig.connector.opens() == 2)
+        .await;
+    looking.abort();
+    let opened: Vec<_> = {
+        let opened = r.rig.connector.opened.lock().expect("opened");
+        opened
+            .iter()
+            .map(|(_, sink, wire)| (sink.clone(), Arc::clone(wire)))
+            .collect()
+    };
+    for (sink, wire) in &opened {
+        wire.lock().expect("wire").open = true;
+        sink.send(SourceEvent::Open);
+    }
+    r.until("not subscribed", |_| {
+        opened
+            .iter()
+            .all(|(_, wire)| wire.lock().expect("wire").held.contains_key(NIFTY))
+    })
+    .await;
+    // The second's first: whichever comes first is the one written.
+    for (sink, _) in opened.iter().rev() {
+        sink.send(frame(Type::LiveFeed, vec![(NIFTY, ltpc(25_350.15))]));
+    }
+    r.written(1).await;
+    r.stop().await;
+    let rows = short(&r.read(DAY).await);
+    let quotes = rows
+        .iter()
+        .filter(|row| row.starts_with("25350.15"))
+        .count();
+    assert_eq!(quotes, 1, "both accounts carry it, one is written");
+}
+
+#[tokio::test]
+async fn it_opens_nothing_while_recording_is_off() {
+    let r = recording();
+    let mut settings = r.recorder.settings();
+    settings.enabled = false;
+    r.recorder.set(settings).expect("off");
+    *r.rig.link.kept.lock().expect("kept") = Some(vec![signed_in("main", "one")]);
+    r.rig.service.open_kept().await;
+    assert_eq!(r.rig.connector.opens(), 0);
 }

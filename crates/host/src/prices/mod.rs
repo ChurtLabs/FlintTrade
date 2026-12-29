@@ -62,6 +62,8 @@ pub const INSTRUMENTS_PATH: &str = "/api/v1/prices/instruments";
 
 /// The only broker whose feed the host runs today.
 const FEED_ADAPTER: &str = "upstox";
+/// How often the recorder looks for an account signed in or renewed.
+const SESSIONS_LOOK: Duration = Duration::from_secs(10);
 
 /// How the price service behaves.
 #[derive(Debug, Clone)]
@@ -252,10 +254,19 @@ impl PriceService {
         })
     }
 
-    /// Records every account's feed with `recorder`, from the first stream
-    /// on. Set once, before the first stream.
+    /// Records every account's feed with `recorder`. Set once, before
+    /// the first stream.
     pub fn record_with(&self, recorder: Arc<Recorder>) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Keeps the accounts signed in to here on the feed, forever, so that
+    /// the recorder has prices with no desk open and no engine running.
+    pub async fn keep_recording(self: Arc<Self>) {
+        loop {
+            self.open_kept().await;
+            tokio::time::sleep(SESSIONS_LOOK).await;
+        }
     }
 
     /// Has every account's feed, now and later, open for the special sessions
