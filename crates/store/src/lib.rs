@@ -25,6 +25,7 @@
 //! [`strategies`] is the fifth: the user's strategies with every version saved
 //! and the original of each import.
 //! [`backup`] makes the user's one encrypted backup file and restores it.
+//! [`live_attempts`] is the sixth: the Live orders whose outcome is not known.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -41,6 +42,7 @@ pub mod duck;
 pub mod emergency_journal;
 pub mod journal;
 pub mod lease;
+pub mod live_attempts;
 pub mod notices;
 pub mod order_limits;
 pub mod practice;
@@ -66,6 +68,7 @@ pub use emergency_journal::{EmergencyJournal, EmergencyJournalError};
 #[cfg(unix)]
 pub use lease::SharedLocks;
 pub use lease::{LeaseError, WorkspaceLease};
+pub use live_attempts::{LiveAttemptsDb, LiveAttemptsError};
 pub use order_limits::{OrderLimitsDb, OrderLimitsError};
 pub use practice::{PracticeRead, PracticeStore, PracticeStoreError};
 pub use snapshot::{Restored, Snapshot, SnapshotError, SnapshotFile, SnapshotKind};

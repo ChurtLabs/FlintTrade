@@ -14,6 +14,7 @@
 //! An answer never holds the broker's own words, which may name the account.
 
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,7 @@ use flinttrade_core::safety::gate::{
     ActorType, Boundary, GATE_ID_BYTES, GateOptions, GateOrder, GateSecret, MIN_SECRET_LEN,
     Minting, Payload, SafetyContext, Value as Field, gate_order,
 };
+use flinttrade_core::safety::lifecycle::{LifecycleError, LifecycleLedger};
 use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_engine::contracts::LoadedListings;
@@ -41,6 +43,7 @@ use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
 use flinttrade_engine::practice::rate_refusal;
 use flinttrade_engine::{Response, words};
+use flinttrade_store::LiveAttemptsDb;
 use flinttrade_store::emergency_journal::{EmergencyJournal, EmergencySource, IntentState};
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -311,6 +314,10 @@ fn router_answer(refusal: &RouterRefusal, action: &str) -> Response {
         RouterRefusal::ReadOnlySession => {
             "Not sent. This account is signed in for reading only. Sign in again to trade."
         }
+        RouterRefusal::AttemptNotKept
+        | RouterRefusal::Lifecycle(LifecycleError::HealthCritical(_)) => {
+            "Not sent. FlintTrade could not read or save its record of sent orders. Check that the disk is not full, then restart FlintTrade."
+        }
         RouterRefusal::LifecycleFaulted | RouterRefusal::Lifecycle(_) => {
             "Not sent. Upstox gave no clear answer about an earlier order. Check Orders first."
         }
@@ -357,7 +364,10 @@ fn answer(failed: &Failed, action: &str) -> Response {
 
 impl LiveWriter {
     /// A writer for the accounts `reads` reads, sending over
-    /// `configuration`'s address and HTTP client.
+    /// `configuration`'s address and HTTP client. Orders with no clear answer
+    /// are kept in the database at `attempts`, and those already there hold
+    /// back new orders on their account until the next day. When it cannot be
+    /// read, only cancels go.
     ///
     /// # Errors
     ///
@@ -366,6 +376,7 @@ impl LiveWriter {
         reads: Arc<LiveReads>,
         configuration: Configuration,
         journal: EmergencyJournal,
+        attempts: &Path,
     ) -> std::io::Result<Self> {
         let secret = GateSecret::new(&random::<MIN_SECRET_LEN>()?)
             .map_err(|_| std::io::Error::other("the gate secret is too short"))?;
@@ -376,6 +387,18 @@ impl LiveWriter {
             .collect();
         let no_tags: [(String, AlgoTagConfig); 0] = [];
         let no_rates: [(String, Option<Decimal>); 0] = [];
+        let mut router = WriteRouter::new(
+            AlgoTagGuard::new(no_tags),
+            OrderRateLimiter::new(no_rates),
+            LiveBand::l1_default(),
+        );
+        match LiveAttemptsDb::open(attempts).and_then(|db| Ok((db.kept()?, db))) {
+            Ok((kept, db)) => {
+                router.restore_lifecycle(LifecycleLedger::of_kept(kept), reads.now());
+                router.keep_attempts(Box::new(db));
+            }
+            Err(_) => router.mark_lifecycle_critical("attempts_unreadable"),
+        }
         Ok(Self {
             reads,
             transport: SdkTransport::new(configuration),
@@ -383,11 +406,7 @@ impl LiveWriter {
             secret,
             incarnation,
             started: Instant::now(),
-            router: Mutex::new(WriteRouter::new(
-                AlgoTagGuard::new(no_tags),
-                OrderRateLimiter::new(no_rates),
-                LiveBand::l1_default(),
-            )),
+            router: Mutex::new(router),
         })
     }
 
@@ -474,6 +493,8 @@ impl LiveWriter {
         let account = desk.account.account.as_str();
         let acls = Self::allowed(write, account);
         let now = self.reads.now();
+        // Every order sent here is good for the day at most.
+        router.end_past_days(now.date());
         let context = self.sign(order, write, account, now)?;
         let mut mtm = MtmLatches::new();
         match self.journal.blocks(EmergencySource::Mtm, write.selector) {

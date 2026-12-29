@@ -36,12 +36,18 @@
 //!   the current router has cleared that attempt's fault and its receipt
 //!   verifies.
 //!
-//! Durable storage, the audit chain and the operator's session and PIN stay
+//! Attempts are kept on disk through an [`AttemptRecord`], and a kept one
+//! comes back with [`LifecycleLedger::of_kept`]. An order that is good for the
+//! day only has ended by the next one, so [`LifecycleLedger::end_past_days`]
+//! then lets its attempt go.
+//!
+//! The storage itself, the audit chain and the operator's session and PIN stay
 //! with the caller, which passes their answers in.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use time::Date;
 
 use super::gate::sha256_hex;
@@ -65,11 +71,14 @@ pub const MODIFY_RECOVERY_FIELDS: [&str; 10] = [
     "validity",
 ];
 
+/// What an attempt's id begins with, before its number.
+const ATTEMPT_ID: &str = "attempt-";
+
 /// The longest operator note.
 pub const MAX_NOTE_CHARS: usize = 500;
 
 /// Where one write attempt stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DispatchState {
     /// The intent is recorded; the adapter has not been called.
     Prepared,
@@ -107,7 +116,7 @@ impl DispatchState {
 }
 
 /// One field of a modify, as asked or as it stood before.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FieldValue {
     /// A code or a name, compared without regard to case.
     Text(String),
@@ -128,7 +137,7 @@ impl FieldValue {
 }
 
 /// What one placed order was meant to be.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OrderIntent {
     /// Contract symbol.
     pub symbol: String,
@@ -155,7 +164,7 @@ pub struct OrderIntent {
 }
 
 /// What a write meant to do, recorded before the adapter is called.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DispatchIntent {
     /// The adapter.
     pub adapter_id: String,
@@ -176,7 +185,7 @@ pub struct DispatchIntent {
 }
 
 /// One write attempt.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DispatchAttempt {
     /// Its id.
     pub attempt_id: String,
@@ -392,6 +401,28 @@ fn change_state(order: &ObservedOrder, intent: &DispatchIntent) -> ChangeState {
         ChangeState::Unverifiable
     }
 }
+
+/// Where the attempts that a restart must not forget are kept.
+pub trait AttemptRecord: std::fmt::Debug + Send {
+    /// Keeps `attempt` as it stands, over an earlier copy of it. It is on
+    /// disk when this returns.
+    ///
+    /// # Errors
+    ///
+    /// When it could not be written.
+    fn keep(&mut self, attempt: &DispatchAttempt) -> Result<(), AttemptNotKept>;
+
+    /// Forgets an attempt that ended.
+    ///
+    /// # Errors
+    ///
+    /// When it could not be removed: it then comes back at a restart.
+    fn forget(&mut self, attempt_id: &str) -> Result<(), AttemptNotKept>;
+}
+
+/// The record could not be changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttemptNotKept;
 
 /// Why the ledger refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -625,6 +656,45 @@ impl LifecycleLedger {
         Self::default()
     }
 
+    /// A ledger of the attempts an earlier process kept. What the broker
+    /// showed before then is gone, so none of them can be proven not applied.
+    /// The caller goes on with [`Self::recover_after_restart`].
+    #[must_use]
+    pub fn of_kept(attempts: Vec<DispatchAttempt>) -> Self {
+        let mut ledger = Self::new();
+        for mut attempt in attempts {
+            attempt.history_complete = false;
+            let number = attempt
+                .attempt_id
+                .strip_prefix(ATTEMPT_ID)
+                .and_then(|number| number.parse().ok())
+                .unwrap_or(0);
+            ledger.attempt_sequence = ledger.attempt_sequence.max(number);
+            ledger.attempts.insert(attempt.attempt_id.clone(), attempt);
+        }
+        ledger
+    }
+
+    /// Lets go of every attempt made before `today`, unknown ones too:
+    /// an order good for the day has ended with it, and what it did is in the
+    /// broker's positions. Answers their ids. Only for a caller whose orders
+    /// are all good for the day at most.
+    pub fn end_past_days(&mut self, today: Date) -> Vec<String> {
+        let past: Vec<String> = self
+            .attempts
+            .values()
+            .filter(|attempt| attempt.business_date < today)
+            .map(|attempt| attempt.attempt_id.clone())
+            .collect();
+        for id in &past {
+            self.attempts.remove(id);
+            if let Some(resolution) = self.by_attempt.remove(id) {
+                self.resolutions.remove(&resolution);
+            }
+        }
+        past
+    }
+
     /// The attempt with this id.
     #[must_use]
     pub fn attempt(&self, attempt_id: &str) -> Option<&DispatchAttempt> {
@@ -705,7 +775,7 @@ impl LifecycleLedger {
             return Err(LifecycleError::IntentIncomplete);
         }
         self.attempt_sequence += 1;
-        let attempt_id = format!("attempt-{:012}", self.attempt_sequence);
+        let attempt_id = format!("{ATTEMPT_ID}{:012}", self.attempt_sequence);
         self.attempts.insert(
             attempt_id.clone(),
             DispatchAttempt {

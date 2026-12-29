@@ -97,6 +97,7 @@ use flinttrade_engine::pin::WorkspacePin;
 use flinttrade_engine::practice::read_of;
 use flinttrade_engine::strategies;
 use flinttrade_engine::{Engine, Services};
+use flinttrade_store::live_attempts;
 use flinttrade_store::order_limits;
 use flinttrade_store::practice::practice_path;
 use flinttrade_store::strategies::DB_NAME as STRATEGIES_DB;
@@ -391,6 +392,7 @@ pub fn services(
                 Arc::clone(&reads),
                 live_configuration(WRITE_LIMIT)?,
                 EmergencyJournal::new(root),
+                &root.join(live_attempts::DB_NAME),
             )?;
             let workspace = root.to_path_buf();
             services.live_orders = Box::new(AuditedOrders::new(writer, move || {

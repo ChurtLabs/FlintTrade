@@ -1105,7 +1105,9 @@ fn an_actor_not_listed_for_the_account_is_refused_before_the_gate() {
 // The lifecycle ledger and unknown outcomes
 // ---------------------------------------------------------------------------
 
-use flinttrade_core::safety::lifecycle::DispatchState;
+use flinttrade_core::safety::lifecycle::{
+    AttemptNotKept, AttemptRecord, DispatchAttempt, DispatchState, LifecycleLedger,
+};
 
 #[test]
 fn the_attempt_is_written_to_the_ledger_before_the_adapter_is_called() {
@@ -1224,6 +1226,83 @@ fn an_unknown_outcome_holds_back_only_its_own_account() {
         let here = place(router, &broker, &limit_order(), &call, seed + 1);
         assert_eq!(here.map_err(|r| r.code()), Err("lifecycle_faulted"));
     }
+}
+
+/// What is on disk: each attempt as it was last kept.
+#[derive(Debug, Default)]
+struct Disk {
+    kept: std::collections::BTreeMap<String, DispatchAttempt>,
+    full: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Record(std::sync::Arc<std::sync::Mutex<Disk>>);
+
+impl AttemptRecord for Record {
+    fn keep(&mut self, attempt: &DispatchAttempt) -> Result<(), AttemptNotKept> {
+        let mut disk = self.0.lock().unwrap();
+        if disk.full {
+            return Err(AttemptNotKept);
+        }
+        disk.kept
+            .insert(attempt.attempt_id.clone(), attempt.clone());
+        Ok(())
+    }
+
+    fn forget(&mut self, attempt_id: &str) -> Result<(), AttemptNotKept> {
+        self.0.lock().unwrap().kept.remove(attempt_id);
+        Ok(())
+    }
+}
+
+#[test]
+fn an_order_is_on_disk_before_it_is_sent_and_until_it_is_answered() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let mut call = Call::live();
+    let record = Record::default();
+    let disk = std::sync::Arc::clone(&record.0);
+    let mut before = router();
+    before.keep_attempts(Box::new(record.clone()));
+
+    // A full disk: nothing opens, a cancel goes.
+    disk.lock().unwrap().full = true;
+    mock.answer("/v3/order/place", 200, &ACK());
+    let refused = place(&mut before, &broker, &limit_order(), &call, 91);
+    assert_eq!(refused.map_err(|r| r.code()), Err("attempt_not_kept"));
+    assert!(mock.sent().is_empty());
+    let cancel = op_payload(&[("_op", text("cancel")), ("order_id", text("7"))]);
+    let context = mint(&cancel, &call.identity, "upstox", 92);
+    let _ = run(before.cancel(&broker, context, cancel, &call.write_call()));
+    assert_eq!(mock.sent().len(), 1);
+    disk.lock().unwrap().full = false;
+
+    let mut before = router();
+    before.keep_attempts(Box::new(record.clone()));
+    place(&mut before, &broker, &limit_order(), &call, 93).unwrap();
+    assert!(disk.lock().unwrap().kept.is_empty(), "answered");
+    mock.answer("/v3/order/place", 200, &json!({"status": "success"}));
+    assert!(place(&mut before, &broker, &limit_order(), &call, 94).is_err());
+    let mut kept: Vec<_> = disk.lock().unwrap().kept.values().cloned().collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, DispatchState::OutcomeUnknown);
+
+    // The same after a crash while the broker had not answered yet.
+    kept[0].state = DispatchState::Invoked;
+    let mut after = router();
+    after.keep_attempts(Box::new(record));
+    after.restore_lifecycle(LifecycleLedger::of_kept(kept), now());
+    mock.answer("/v3/order/place", 200, &ACK());
+    let held = place(&mut after, &broker, &limit_order(), &call, 95);
+    assert_eq!(held.map_err(|r| r.code()), Err("lifecycle_faulted"));
+
+    // Not on the same day, but on the next one.
+    after.end_past_days(now().date());
+    assert_eq!(after.lifecycle_faults().len(), 1);
+    after.end_past_days(now().date().next_day().unwrap());
+    assert!(disk.lock().unwrap().kept.is_empty());
+    call.monotonic += Decimal::from(5);
+    place(&mut after, &broker, &limit_order(), &call, 96).unwrap();
 }
 
 #[test]

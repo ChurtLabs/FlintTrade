@@ -48,6 +48,7 @@ use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::emergency_journal::{
     EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource, NewIntent,
 };
+use flinttrade_store::live_attempts;
 use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
 use http::{HeaderMap, Request, Response};
 use http_body_util::BodyExt as _;
@@ -1453,10 +1454,7 @@ fn person() -> RequestIdentity {
     }
 }
 
-async fn writing() -> Writing {
-    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
-    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
-    desk.sign_in().await;
+fn writer(dir: &Path, upstox: &Upstox, reads: &Arc<LiveReads>) -> Arc<LiveWriter> {
     let mut configuration = Configuration::new();
     configuration.base_path.clone_from(&upstox.base);
     configuration.client = reqwest::Client::builder()
@@ -1464,11 +1462,19 @@ async fn writing() -> Writing {
         .build()
         .expect("client");
     let writer = LiveWriter::new(
-        Arc::clone(&reads),
+        Arc::clone(reads),
         configuration,
-        EmergencyJournal::new(dir.path()),
-    )
-    .expect("writer");
+        EmergencyJournal::new(dir),
+        &dir.join(live_attempts::DB_NAME),
+    );
+    Arc::new(writer.expect("writer"))
+}
+
+async fn writing() -> Writing {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let writer = writer(dir.path(), &upstox, &reads);
     upstox.will(PLACE_PATH, 200, &data(&json!({"order_ids": ["51"]})));
     upstox.will(MODIFY_PATH, 200, &data(&json!({"order_id": "7"})));
     upstox.will(CANCEL_PATH, 200, &data(&json!({"order_id": "7"})));
@@ -1477,7 +1483,7 @@ async fn writing() -> Writing {
         upstox,
         desk,
         reads,
-        writer: Arc::new(writer),
+        writer,
     }
 }
 
@@ -1861,6 +1867,47 @@ async fn a_refusal_is_told_from_no_answer() {
     assert_eq!(held.code(), "lifecycle_faulted");
     assert_eq!(held.body["dispatch_outcome"], "refused_before_dispatch");
     assert_eq!(live.sent(PLACE_PATH).len(), sent);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_with_no_answer_is_remembered_after_a_restart() {
+    let mut live = writing().await;
+    let order = call(Side::Buy, 65);
+    assert_eq!(live.place(order.clone()).await.status, 200);
+    live.writer = writer(live.dir.path(), &live.upstox, &live.reads);
+    // One the broker answered holds nothing back.
+    assert_eq!(live.place(order.clone()).await.status, 200);
+    live.upstox.will_hang_up(PLACE_PATH);
+    assert_eq!(live.place(order.clone()).await.status, 500);
+
+    live.upstox
+        .will(PLACE_PATH, 200, &data(&json!({"order_ids": ["52"]})));
+    let sent = live.sent(PLACE_PATH).len();
+    live.writer = writer(live.dir.path(), &live.upstox, &live.reads);
+    let held = live.place(order.clone()).await;
+    assert_eq!(held.code(), "lifecycle_faulted", "{:?}", held.body);
+    assert_eq!(live.sent(PLACE_PATH).len(), sent);
+    // A cancel still goes.
+    let cancelled = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
+
+    // A record that cannot be read says so, and only a cancel goes.
+    let spoiled = tempfile::tempdir().expect("dir");
+    std::fs::write(
+        spoiled.path().join(live_attempts::DB_NAME),
+        "not a database",
+    )
+    .expect("spoiled");
+    live.writer = writer(spoiled.path(), &live.upstox, &live.reads);
+    let held = live.place(order).await;
+    assert_eq!(held.code(), "lifecycle_critical", "{:?}", held.body);
+    let cancelled = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
     live.desk.stop().await;
 }
 

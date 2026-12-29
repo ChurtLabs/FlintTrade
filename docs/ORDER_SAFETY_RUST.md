@@ -131,10 +131,15 @@ is by default on Linux and macOS:
   record is written after the answer, so a crash in between loses it. A
   bracket and exit-all are never handed over. Tried only against a stand-in Upstox.
 
-  Before `LIVE_ORDERS_OPEN` may be true: the lifecycle ledger kept on disk
-  and a screen that settles an order whose outcome is unknown (until then one
-  lost answer stops every later order on its account until a restart, which
-  forgets it);
+  An order is saved in `live_attempts.sqlite` before it is sent and removed
+  once Upstox has answered. One with no clear answer, or in flight at a crash,
+  holds back new orders on its account after a restart too, until the next
+  day: every order sent here is good for the day at most, and what it did is
+  then in the positions. Cancels still go. When the record cannot be saved
+  nothing but a cancel is sent.
+
+  Before `LIVE_ORDERS_OPEN` may be true: a screen that settles an order whose
+  outcome is unknown on the same day;
   the daily-loss breaker's caller (row 62); brackets and exit-all; and the owner's yes.
 - **The engine's routes in the host, behind a switch.** With
   `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
