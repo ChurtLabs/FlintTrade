@@ -329,6 +329,11 @@ the host on `http://127.0.0.1:5100`) over its HTTP API, the way the React
 terminal does. It never opens the engine's files, which the engine holds
 locked.
 
+An installed desk starts the engine itself: when `flinttrade-host` sits beside
+the desk's program, the desk starts it on that address and holds its standard
+input open, so it ends with the desk (`core/src/engine/launch.rs`). Its log is
+`engine.log`, beside the desk's. A desk run from source starts none.
+
 - **Signing in.** When the engine runs, System asks for the FlintTrade
   account password, and the authenticator code when one is set up, and
   signs in with them exactly as the terminal does. The password and the code

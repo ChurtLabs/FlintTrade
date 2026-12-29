@@ -66,6 +66,10 @@ struct Args {
     /// Seconds the backend gets to stop before it is ended.
     #[arg(long, default_value_t = 30)]
     stop_grace: u64,
+    /// Stop when standard input closes. The desk starts the host this way, so
+    /// that it never outlives the desk, however the desk ends.
+    #[arg(long, default_value_t = false)]
+    stop_with_stdin: bool,
     /// Turn remote access on at this Tailscale address (repeat or separate
     /// with commas). Off when not given: nothing listens for other devices.
     #[arg(long, env = "FLINTTRADE_REMOTE_LISTEN", value_delimiter = ',')]
@@ -126,6 +130,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         (_, Some(dir)) => Some(RemoteDir::at(dir)),
         (_, None) => Some(RemoteDir::of_workspace()?),
     };
+    let mut parent = args.stop_with_stdin.then(stdin_closed);
     let listener = bind_loopback(args.listen).await?;
     let host_addr = listener.local_addr()?;
     let public_port = listener.local_addr()?.port();
@@ -168,7 +173,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
                     return Ok(exit_code(status));
                 }
             }
-            () = stop_requested() => {
+            () = stop_requested(&mut parent) => {
                 let status = started.stop(grace).await?;
                 return Ok(exit_code(status));
             }
@@ -284,7 +289,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {
             status = backend.wait() => status?,
-            () = stop_requested() => {
+            () = stop_requested(&mut parent) => {
                 // Stop taking new connections first, so Flask's drain has an end.
                 let _ = shutdown.send(true);
                 backend.stop(grace).await?
@@ -292,7 +297,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         };
         exit_code(status)
     } else {
-        stop_requested().await;
+        stop_requested(&mut parent).await;
         0
     };
     backing_up.abort();
@@ -307,8 +312,35 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     Ok(code)
 }
 
+/// Turns true once standard input has closed.
+fn stdin_closed() -> watch::Receiver<bool> {
+    let (closed, receiver) = watch::channel(false);
+    // Its own thread: a runtime waits for its blocking reads when it ends.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        let _ = closed.send(true);
+    });
+    receiver
+}
+
+/// Resolves when the parent is gone, if it is watched, or when asked to stop.
+async fn stop_requested(parent: &mut Option<watch::Receiver<bool>>) {
+    let gone = async {
+        match parent {
+            Some(closed) => {
+                let _ = closed.wait_for(|closed| *closed).await;
+            }
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = gone => {}
+        () = signalled() => {}
+    }
+}
+
 /// Resolves on Ctrl+C, or on SIGTERM where there is one.
-async fn stop_requested() {
+async fn signalled() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};

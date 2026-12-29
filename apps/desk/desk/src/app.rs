@@ -17,7 +17,7 @@
 
 use std::{
     cell::Cell,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -32,7 +32,11 @@ use gpui_kit::*;
 use crate::{
     automation_window::AutomationView,
     basket::BasketStore,
-    engine::EngineLink,
+    engine::{
+        EngineLink,
+        http::Address,
+        launch::{self, OwnEngine},
+    },
     evaluation_window::EvaluationView,
     first_run_window::FirstRunView,
     gpu::GpuCheck,
@@ -139,6 +143,9 @@ pub struct Desk {
     /// The section the Settings window shows; the profile menu can ask for
     /// one.
     pub settings_section: Section,
+    /// The engine installed beside the desk, which ends when the desk does.
+    /// `None` when the desk was built from source.
+    _own_engine: Option<OwnEngine>,
     /// The link to the engine on this computer, which the System section
     /// reads. Signed out when the desk locks or quits.
     pub engine: Entity<EngineLink>,
@@ -212,6 +219,27 @@ pub struct Desk {
 pub struct DeskHandle(pub Entity<Desk>);
 
 impl Global for DeskHandle {}
+
+/// Starts the engine installed beside the desk, if there is one. A bench run
+/// starts nothing.
+fn start_own_engine(options: &Options, prefs: &Prefs) -> Option<OwnEngine> {
+    if options.bench.is_some() {
+        return None;
+    }
+    let program = launch::installed()?;
+    let address = Address::parse(&prefs.engine_url).ok()?;
+    let logs = options.log.parent().unwrap_or(Path::new("."));
+    match launch::start(&program, address, options.workspace.as_deref(), logs) {
+        Ok(engine) => {
+            logbook::note(&format!("engine: started {}", program.display()));
+            Some(engine)
+        }
+        Err(e) => {
+            logbook::note(&format!("engine: cannot start {} ({e})", program.display()));
+            None
+        }
+    }
+}
 
 impl Desk {
     /// The running desk.
@@ -304,6 +332,7 @@ impl Desk {
         look::apply(initial.look, initial.day, cx);
         let appearance = cx.new(|_| initial);
         let desk_lock = cx.new(|_| DeskLock::new(guard));
+        let own_engine = start_own_engine(&options, &prefs);
         let engine = cx.new(|cx| EngineLink::new(&prefs.engine_url, cx));
         let practice = {
             let engine = engine.clone();
@@ -461,6 +490,7 @@ impl Desk {
             opening_first_run: false,
             setup_offered: false,
             settings_section: Section::FIRST,
+            _own_engine: own_engine,
             engine,
             practice,
             _live: live,

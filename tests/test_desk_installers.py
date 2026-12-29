@@ -172,7 +172,13 @@ def test_version_comes_from_the_version_file(tmp_path: Path) -> None:
 def test_packager_config_is_unsigned_and_absolute(tmp_path: Path) -> None:
     config = build.packager_config("0.1.0", "x86_64-unknown-linux-gnu", tmp_path / "bin", tmp_path / "out")
     assert config["version"] == "0.1.0"
-    assert config["binaries"] == [{"path": "flinttrade-desk", "main": True}]
+    # The desk finds its engine by this name, beside itself.
+    assert config["binaries"] == [
+        {"path": "flinttrade-desk", "main": True},
+        {"path": "flinttrade-host", "main": False},
+    ]
+    launch = (ROOT / "apps" / "desk" / "core" / "src" / "engine" / "launch.rs").read_text(encoding="utf-8")
+    assert 'const PROGRAM: &str = "flinttrade-host";' in launch
     for icon in config["icons"]:
         assert Path(icon).is_absolute() and Path(icon).is_file(), icon
     for resource in config["resources"]:
@@ -283,3 +289,14 @@ def test_workflow_builds_every_target_and_sums_them() -> None:
     run = "\n".join(step.get("run", "") for step in workflow["jobs"]["checksums"]["steps"])
     assert "scripts/check-sha256sums.py dist-desk --write" in run
     assert "sha256sum --check" in run
+
+
+def test_linux_installers_are_built_on_an_older_system() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = {step.get("name", ""): step for step in workflow["jobs"]["build"]["steps"]}
+    linux = steps["Build the Linux installers"]
+    assert linux["if"] == "runner.os == 'Linux'"
+    assert steps["Build the installers"]["if"] == "runner.os != 'Linux'"
+    script = (ROOT / "scripts" / "build-linux-installers.sh").read_text(encoding="utf-8")
+    assert re.search(r'^IMAGE="ubuntu@sha256:[0-9a-f]{64}"$', script, re.M)
+    assert f"CARGO_PACKAGER_VERSION:-{build.PACKAGER_VERSION}" in script

@@ -4,11 +4,13 @@
 //! - [`http`]: the loopback-only HTTP/1.1 transport.
 //! - [`client`]: the typed requests and what each answer means.
 //! - [`stream`]: the live price stream, read as it arrives.
+//! - [`launch`]: starting the engine installed beside the desk.
 //! - [`LinkState`], [`SignInNote`] and [`Reader`]: where the link stands,
 //!   what the last sign-in said, and what another screen reads with.
 
 pub mod client;
 pub mod http;
+pub mod launch;
 pub mod stream;
 
 use std::sync::Arc;

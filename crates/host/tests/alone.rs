@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 fn start(home: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_flinttrade-host"))
-        .args(["--listen", "127.0.0.1:0"])
+        .args(["--listen", "127.0.0.1:0", "--stop-with-stdin"])
         .env_clear()
         .env("HOME", home)
         .env("APPDATA", home)
@@ -16,6 +16,7 @@ fn start(home: &Path) -> Child {
             std::env::var_os("SystemRoot").unwrap_or_default(),
         )
         .env("FLINTTRADE_WORKSPACE_DIR", home.join("flinttrade"))
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -81,6 +82,7 @@ fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
         .map_while(Result::ok)
         .any(|line| line.starts_with("FLINTTRADE_HOST_READY"));
     assert!(ready);
-    again.kill().expect("stop");
-    again.wait().expect("ended");
+    // The desk is gone: so is the host, in order.
+    drop(again.stdin.take());
+    assert!(again.wait().expect("ended").success());
 }
