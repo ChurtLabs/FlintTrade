@@ -57,19 +57,53 @@ fn a_key_belongs_to_a_cloud_provider_and_a_model_has_a_name() {
 }
 
 #[test]
-fn only_the_local_chooser_may_start_a_trade() {
+fn a_local_chooser_trades_and_a_cloud_one_waits_for_the_user() {
     let mut seats = Seats::default();
-    // An empty seat never starts one.
-    assert_eq!(seats.trading(), Trading::HoldBack);
+    assert_eq!(seats.trading(), Trading::NoChooser);
     seats.set(Job::Chooser, Some(local("perpetual")));
-    assert_eq!(seats.trading(), Trading::Start);
+    assert_eq!(seats.trading(), Trading::Alone);
     // The other seats don't choose, so a cloud reader changes nothing.
     seats.set(Job::Reader, Some(seat(Provider::OpenAi, WayIn::Key, "m")));
-    assert_eq!(seats.trading(), Trading::Start);
+    assert_eq!(seats.trading(), Trading::Alone);
     for provider in [Provider::OpenAi, Provider::Claude, Provider::Gemini] {
         seats.set(Job::Chooser, Some(seat(provider, WayIn::Key, "m")));
-        assert_eq!(seats.trading(), Trading::HoldBack, "{provider:?}");
+        let Trading::WarnFirst(warning) = seats.trading() else {
+            panic!("{provider:?} must warn first");
+        };
+        assert_eq!(warning.provider, provider);
+        assert!(warning.rules.starts_with("https://"));
+        assert!(seats.accept(warning));
+        assert_eq!(seats.trading(), Trading::Alone);
     }
+}
+
+#[test]
+fn an_accepted_warning_covers_one_provider_and_the_rules_as_read() {
+    let mut seats = Seats::default();
+    seats.set(Job::Chooser, Some(seat(Provider::OpenAi, WayIn::Key, "a")));
+    let warning = Provider::OpenAi.warning().expect("warning");
+    assert!(!seats.accept(Provider::Gemini.warning().expect("warning")));
+    assert!(matches!(seats.trading(), Trading::WarnFirst(_)));
+    let before = seats.version();
+    assert!(seats.accept(warning));
+    // Accepting is not a change of AI.
+    assert_eq!(seats.version(), before);
+    // Another model of the same provider is under the same rules.
+    seats.set(Job::Chooser, Some(seat(Provider::OpenAi, WayIn::Key, "b")));
+    assert_eq!(seats.trading(), Trading::Alone);
+    // It is kept when saved, unless the rules were read again since.
+    let text = serde_json::to_string(&seats).expect("json");
+    let kept: Seats = serde_json::from_str(&text).expect("seats");
+    assert_eq!(kept.trading(), Trading::Alone);
+    let older = text.replace(warning.read_on, "2026-01-01");
+    assert_ne!(older, text);
+    let older: Seats = serde_json::from_str(&older).expect("seats");
+    assert!(matches!(older.trading(), Trading::WarnFirst(_)));
+    // Another provider needs its own yes, and coming back needs a new one.
+    seats.set(Job::Chooser, Some(seat(Provider::Gemini, WayIn::Key, "a")));
+    assert!(matches!(seats.trading(), Trading::WarnFirst(_)));
+    seats.set(Job::Chooser, Some(seat(Provider::OpenAi, WayIn::Key, "a")));
+    assert!(matches!(seats.trading(), Trading::WarnFirst(_)));
 }
 
 #[test]
