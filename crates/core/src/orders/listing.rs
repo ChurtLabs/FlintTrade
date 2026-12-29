@@ -6,6 +6,9 @@
 //! quantity is checked against these terms and never against a lot size or a
 //! freeze the order itself names.
 //!
+//! [`ContractListing::from_zerodha`] reads Zerodha's, for the names its orders
+//! and positions carry.
+//!
 //! Only `NSE_FO` and `BSE_FO` rows are read. Whether the file, or an order,
 //! counts a commodity or a currency contract in lots or in units is not
 //! proven, so no terms are given for one and an order on it is refused.
@@ -189,6 +192,127 @@ impl Row {
     }
 }
 
+/// The columns read of Kite's file, by its heading.
+const KITE_COLUMNS: [&str; 7] = [
+    "exchange",
+    "segment",
+    "tradingsymbol",
+    "name",
+    "expiry",
+    "strike",
+    "instrument_type",
+];
+const KITE_LOT: &str = "lot_size";
+
+/// What Kite adds to the symbol of a share outside the main series: traded
+/// for delivery only, or a small company's.
+const KITE_SERIES: [&str; 5] = ["-BE", "-BZ", "-SM", "-ST", "-SZ"];
+
+/// The fields of one line of a comma-separated file. A quoted field may hold
+/// commas, and `""` for a quote.
+fn fields(line: &str) -> Vec<String> {
+    let mut fields = vec![String::new()];
+    let mut quoted = false;
+    let mut letters = line.chars().peekable();
+    while let Some(letter) = letters.next() {
+        match letter {
+            '"' if quoted && letters.peek() == Some(&'"') => {
+                letters.next();
+                if let Some(field) = fields.last_mut() {
+                    field.push('"');
+                }
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(String::new()),
+            letter => {
+                if let Some(field) = fields.last_mut() {
+                    field.push(letter);
+                }
+            }
+        }
+    }
+    fields
+}
+
+/// One line of Kite's file.
+struct KiteRow {
+    exchange: String,
+    segment: String,
+    symbol: String,
+    name: String,
+    expiry: String,
+    strike: String,
+    kind: String,
+    lot: String,
+}
+
+impl KiteRow {
+    fn key(&self) -> String {
+        format!("{}:{}", self.exchange, self.symbol)
+    }
+
+    fn contract(&self, exchange: Exchange) -> Option<(Key, ContractTerms)> {
+        let kind = match self.kind.as_str() {
+            "FUT" => InstrumentKind::Future,
+            "CE" => InstrumentKind::Call,
+            "PE" => InstrumentKind::Put,
+            _ => return None,
+        };
+        let strike = if kind == InstrumentKind::Future {
+            None
+        } else {
+            let strike = Decimal::from_str(&self.strike).ok()?;
+            Some(strike.normalize()).filter(|strike| *strike > Decimal::ZERO)
+        };
+        if kind != InstrumentKind::Future && strike.is_none() {
+            return None;
+        }
+        let day = time::macros::format_description!("[year]-[month]-[day]");
+        let underlying = normalise_symbol(&self.name);
+        (!underlying.is_empty()).then_some((
+            Key {
+                exchange,
+                underlying,
+                kind,
+                strike,
+                expiry: Date::parse(&self.expiry, day).ok()?,
+            },
+            ContractTerms {
+                lot_size: self.lot.parse().ok().filter(|lot| *lot > 0)?,
+                freeze: None,
+            },
+        ))
+    }
+}
+
+/// The rows of Kite's file; `None` when it has not Kite's columns. A line
+/// with too few fields is left out.
+fn kite_rows(csv: &[u8]) -> Option<impl Iterator<Item = KiteRow>> {
+    let mut lines = std::str::from_utf8(csv).ok()?.lines();
+    let heading = fields(lines.next()?.trim_start_matches('\u{feff}'));
+    let at = |name: &str| heading.iter().position(|column| column.trim() == name);
+    let mut columns = [0; KITE_COLUMNS.len()];
+    for (column, name) in columns.iter_mut().zip(KITE_COLUMNS) {
+        *column = at(name)?;
+    }
+    let lot = at(KITE_LOT)?;
+    let [exchange, segment, symbol, name, expiry, strike, kind] = columns;
+    Some(lines.filter_map(move |line| {
+        let mut row = fields(line);
+        let mut take = |column: usize| row.get_mut(column).map(std::mem::take);
+        Some(KiteRow {
+            exchange: take(exchange)?,
+            segment: take(segment)?,
+            symbol: take(symbol)?,
+            name: take(name)?,
+            expiry: take(expiry)?,
+            strike: take(strike)?,
+            kind: take(kind)?,
+            lot: take(lot)?,
+        })
+    }))
+}
+
 /// Keeps `value` for `key`, or `None` once it has had two values.
 fn once<K: Eq + std::hash::Hash, V: PartialEq>(map: &mut HashMap<K, Option<V>>, key: K, value: V) {
     match map.entry(key) {
@@ -214,10 +338,7 @@ impl ContractListing {
     /// [`ListingFault`]; nothing of a refused file is kept.
     pub fn from_upstox(json: &[u8]) -> Result<Self, ListingFault> {
         let rows: Vec<Row> = serde_json::from_slice(json).map_err(|_| ListingFault::Unreadable)?;
-        let mut contracts: HashMap<Key, Option<ContractTerms>> = HashMap::new();
-        let mut underlyings: HashMap<(Exchange, String), Option<String>> = HashMap::new();
-        let mut keys: HashMap<Listed, Option<String>> = HashMap::new();
-        let mut names: HashMap<String, Option<Listed>> = HashMap::new();
+        let mut listing = Self::default();
         for row in &rows {
             let contract = row.contract();
             let listed = match &contract {
@@ -226,34 +347,97 @@ impl ContractListing {
             };
             let key = row.instrument_key.as_str().filter(|key| !key.is_empty());
             if let (Some(listed), Some(key)) = (listed, key) {
-                once(&mut keys, listed.clone(), key.to_owned());
-                once(&mut names, key.to_owned(), listed);
+                listing.name(listed, key);
             }
             let Some((key, terms)) = contract else {
                 continue;
             };
             if let Some(price) = row.underlying_key.as_str().filter(|key| !key.is_empty()) {
                 let name = (key.exchange, key.underlying.clone());
-                once(&mut underlyings, name, price.to_owned());
+                once(&mut listing.underlyings, name, price.to_owned());
             }
-            contracts
-                .entry(key)
-                .and_modify(|held| {
-                    if *held != Some(terms) {
-                        *held = None;
-                    }
-                })
-                .or_insert(Some(terms));
+            once(&mut listing.contracts, key, terms);
         }
-        if contracts.is_empty() {
+        listing.some()
+    }
+
+    /// Reads Zerodha's instrument file, which holds every exchange in one, for
+    /// the shares, futures and options of `exchange` (NSE or BSE). A key is
+    /// Kite's exchange and symbol, `NFO:NIFTY26DECFUT`. The file gives no
+    /// freeze.
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault`]; nothing of a refused file is kept.
+    pub fn from_zerodha(exchange: Exchange, csv: &[u8]) -> Result<Self, ListingFault> {
+        let derivatives = match exchange {
+            Exchange::Nse => Exchange::Nfo,
+            Exchange::Bse => Exchange::Bfo,
+            _ => return Err(ListingFault::NoContracts),
+        };
+        let (futures, options) = (
+            format!("{}-FUT", derivatives.code()),
+            format!("{}-OPT", derivatives.code()),
+        );
+        let mut listing = Self::default();
+        let mut series = Vec::new();
+        for row in kite_rows(csv).ok_or(ListingFault::Unreadable)? {
+            if row.exchange == exchange.code() && row.segment == "INDICES" {
+                let name = (derivatives, normalise_symbol(&row.symbol));
+                once(&mut listing.underlyings, name, row.key());
+            } else if row.exchange == exchange.code() && row.segment == exchange.code() {
+                let cut = KITE_SERIES
+                    .iter()
+                    .find_map(|series| row.symbol.strip_suffix(series));
+                if let Some(plain) = cut {
+                    series.push((normalise_symbol(plain), row.key(), row.symbol));
+                } else if !row.symbol.is_empty() {
+                    let share = Listed::Share(exchange, normalise_symbol(&row.symbol));
+                    listing.name(share, &row.key());
+                }
+            } else if (row.segment == futures || row.segment == options)
+                && let Some((key, terms)) = row.contract(derivatives)
+            {
+                listing.name(Listed::Contract(key.clone()), &row.key());
+                once(&mut listing.contracts, key, terms);
+            }
+        }
+        // Under its plain symbol, unless that names another share.
+        for (plain, key, symbol) in series {
+            let plain = Listed::Share(exchange, plain);
+            let share = if listing.keys.contains_key(&plain) {
+                Listed::Share(exchange, symbol)
+            } else {
+                plain
+            };
+            listing.name(share, &key);
+        }
+        let stocks: Vec<(String, String)> = listing
+            .contracts
+            .keys()
+            .filter_map(|contract| {
+                let share = Listed::Share(exchange, contract.underlying.clone());
+                let key = listing.keys.get(&share)?.clone()?;
+                Some((contract.underlying.clone(), key))
+            })
+            .collect();
+        for (stock, key) in stocks {
+            once(&mut listing.underlyings, (derivatives, stock), key);
+        }
+        listing.some()
+    }
+
+    fn name(&mut self, listed: Listed, key: &str) {
+        once(&mut self.keys, listed.clone(), key.to_owned());
+        once(&mut self.names, key.to_owned(), listed);
+    }
+
+    /// The listing, unless it holds no contract.
+    fn some(self) -> Result<Self, ListingFault> {
+        if self.contracts.is_empty() {
             return Err(ListingFault::NoContracts);
         }
-        Ok(Self {
-            contracts,
-            underlyings,
-            keys,
-            names,
-        })
+        Ok(self)
     }
 
     /// The broker's key for `symbol` on `exchange`, by FlintTrade's names;
@@ -572,5 +756,82 @@ mod tests {
             ContractListing::from_upstox(br#"[{"segment":"NSE_EQ","lot_size":1}]"#),
             Err(ListingFault::NoContracts)
         );
+    }
+
+    const KITE: &str = "\
+instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange
+256265,1001,NIFTY 50,NIFTY 50,0,,0,0,0,EQ,INDICES,NSE
+779521,3045,SBIN,\"STATE BANK OF INDIA, LTD\",0,,0,0.05,1,EQ,NSE,NSE
+1,1,OLD-BE,OLD MILLS,0,,0,0.05,1,EQ,NSE,NSE
+2,2,BOTH,BOTH,0,,0,0.05,1,EQ,NSE,NSE
+3,3,BOTH-BE,BOTH,0,,0,0.05,1,EQ,NSE,NSE
+6,6,M&M,MAHINDRA,0,,0,0.05,1,EQ,NSE,NSE
+4,4,BAJAJ-AUTO,BAJAJ AUTO,0,,0,0.05,1,EQ,NSE,NSE
+11,35000,NIFTY26DEC26000CE,\"NIFTY\",0,2026-12-29,26000,0.05,65,CE,NFO-OPT,NFO
+12,35001,NIFTY26D2226000.5PE,NIFTY,0,2026-12-22,26000.5,0.05,65,PE,NFO-OPT,NFO
+13,35002,M&M26DECFUT,M&M,0,2026-12-29,0,0.05,200,FUT,NFO-FUT,NFO
+14,35003,SENSEX26DECFUT,SENSEX,0,2026-12-31,0,0.05,20,FUT,BFO-FUT,BFO
+265,1,SENSEX,SENSEX,0,,0,0,0,EQ,INDICES,BSE
+15,35004,CRUDEOIL26DECFUT,CRUDEOIL,0,2026-12-18,0,1,1,FUT,MCX-FUT,MCX
+16,35005,USDINR26DECFUT,USDINR,0,2026-12-29,0,0.0025,1,FUT,CDS-FUT,CDS
+17,broken
+";
+
+    #[test]
+    fn kites_file_names_shares_and_contracts_as_kite_does() {
+        let nse = ContractListing::from_zerodha(Exchange::Nse, KITE.as_bytes()).expect("nse");
+        let bse = ContractListing::from_zerodha(Exchange::Bse, KITE.as_bytes()).expect("bse");
+        let both = [
+            ("NSE", "SBIN", "NSE:SBIN"),
+            ("NSE", "BAJAJ-AUTO", "NSE:BAJAJ-AUTO"),
+            // Traded for delivery only: Kite adds the series to the symbol.
+            ("NSE", "OLD", "NSE:OLD-BE"),
+            ("NSE", "BOTH", "NSE:BOTH"),
+            ("NFO", "NIFTY29DEC2626000CE", "NFO:NIFTY26DEC26000CE"),
+            ("NFO", "NIFTY22DEC2626000.5PE", "NFO:NIFTY26D2226000.5PE"),
+            ("NFO", "M&M29DEC26FUT", "NFO:M&M26DECFUT"),
+            ("BFO", "SENSEX31DEC26FUT", "BFO:SENSEX26DECFUT"),
+        ];
+        for (exchange, symbol, key) in both {
+            let file = if exchange == "BFO" { &bse } else { &nse };
+            assert_eq!(file.key(exchange, symbol), Some(key));
+            let (named, back) = file.named(key).expect(key);
+            assert_eq!((named.code(), back.as_str()), (exchange, symbol));
+        }
+        assert_eq!(
+            nse.named("NSE:BOTH-BE"),
+            Some((Exchange::Nse, "BOTH-BE".to_owned()))
+        );
+        assert_eq!(nse.key("NSE", "NIFTY"), None, "an index is not a share");
+        assert_eq!(nse.key("MCX", "CRUDEOIL18DEC26FUT"), None);
+        assert_eq!(nse.named("CDS:USDINR26DECFUT"), None);
+        assert_eq!(nse.underlying_key("NFO", "NIFTY"), Some("NSE:NIFTY 50"));
+        assert_eq!(bse.underlying_key("BFO", "SENSEX"), Some("BSE:SENSEX"));
+        assert_eq!(nse.underlying_key("NFO", "M&M"), Some("NSE:M&M"));
+        let terms = nse.terms("NFO", "M&M29DEC26FUT").expect("terms");
+        assert_eq!(bse.key("NFO", "M&M29DEC26FUT"), None, "in the other file");
+        assert_eq!((terms.lot_size, terms.freeze), (200, None));
+    }
+
+    #[test]
+    fn a_file_kite_did_not_write_is_refused() {
+        let read = |text: &str| ContractListing::from_zerodha(Exchange::Nse, text.as_bytes());
+        assert_eq!(read("<html>").err(), Some(ListingFault::Unreadable));
+        assert_eq!(read("").err(), Some(ListingFault::Unreadable));
+        let heading = KITE.lines().next().expect("heading");
+        assert_eq!(read(heading).err(), Some(ListingFault::NoContracts));
+        // Its columns may move.
+        let moved = "exchange,segment,tradingsymbol,name,expiry,strike,lot_size,instrument_type\nNFO,NFO-FUT,M&M26DECFUT,M&M,2026-12-29,0,200,FUT\n";
+        let file = read(moved).expect("listing");
+        assert_eq!(file.key("NFO", "M&M29DEC26FUT"), Some("NFO:M&M26DECFUT"));
+    }
+
+    #[test]
+    fn a_contract_kite_lists_twice_has_no_name() {
+        let mut twice = KITE.to_owned();
+        twice.push_str("18,9,NIFTY26DECX26000CE,NIFTY,0,2026-12-29,26000,0.05,65,CE,NFO-OPT,NFO\n");
+        let file = ContractListing::from_zerodha(Exchange::Nse, twice.as_bytes()).expect("listing");
+        assert_eq!(file.key("NFO", "NIFTY29DEC2626000CE"), None);
+        assert_eq!(file.named("NFO:NIFTY26DEC26000CE"), None);
     }
 }
