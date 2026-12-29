@@ -148,3 +148,15 @@ the dates it applies from and to. Checked on 29 December 2026:
 - The buyer of a commodity option that is exercised pays
   [0.0001% of the strike price](https://www.nccl.co.in/clearing-settlement/commodity-transaction-tax/)
   as transaction tax.
+
+## Expiry days and settlement by date
+
+`crates/core/data/orders/expiry_history.json` holds the weekday each index and
+stock contract expired on and how its final price was set, with the dates each
+applied and the notice it was read from, for backtests of past dates. Weekly
+Bank Nifty, Midcap Select, Financial Services, Bankex and Sensex 50 contracts
+end there in November 2024. Most rows start in 2023, where the notices read
+begin. An earlier date is unknown, and is never given today's weekday.
+
+Contracts settle on the 15:00 to 15:30 average of the cash market, except from
+3 August to 6 December 2026, when they settled on the closing auction price.
