@@ -34,6 +34,7 @@ def _key_inputs(workflow: dict[str, Any], job: str) -> tuple[dict[str, Any], dic
     ("writer", "reader"),
     [
         ("workspace", "rust-workspace"),
+        ("golden-contracts", "golden-contracts"),
         ("python-extensions", "python-invariants"),
         ("python-extensions", "python-shards"),
         ("python-extensions", "python-tests"),
