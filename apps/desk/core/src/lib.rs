@@ -43,6 +43,7 @@ pub mod depth;
 pub mod depth_view;
 pub mod engine;
 pub mod feed;
+pub mod first_run;
 pub mod heatmap_view;
 pub mod instrument;
 pub mod live;

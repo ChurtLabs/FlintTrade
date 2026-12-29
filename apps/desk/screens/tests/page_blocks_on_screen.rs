@@ -2,14 +2,17 @@
 //! own engine without a window: named figures with their bars, months of
 //! days shaded by what each made or lost with the shades' key, a box of
 //! several lines where Return adds a line and presses nothing, and a
-//! masked box that takes no paste.
+//! masked box that takes no paste. And a window gone through in order: its
+//! steps, its cards to choose from, its large figure and its buttons.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
-    page::{BarRow, Block, Day, Field, Month, Page, Part},
+    page::{
+        BarRow, Block, Choice, Control, Day, Field, Guide, Look, Month, NotedField, Page, Part,
+    },
 };
 use nsh_core::{Size, prelude::px};
 use nsh_engine::{EngineConfig, HostChannel};
@@ -133,6 +136,7 @@ fn page(note_reset: u64) -> Page {
         ],
         dense: false,
         place: String::new(),
+        guide: None,
     }
 }
 
@@ -251,4 +255,93 @@ fn a_box_that_takes_no_paste_keeps_only_what_is_typed() {
         screen.input_text("id:field-key").unwrap(),
         Some("sk-pasted")
     );
+}
+
+#[test]
+fn a_guide_keeps_its_steps_and_buttons_around_the_page() {
+    let button = |id: &str, label: &str, look: Look| Control::Button {
+        id: id.into(),
+        label: label.into(),
+        look,
+        disabled: false,
+    };
+    let choice = |id: &str, title: &str, chosen: bool| Choice {
+        id: id.into(),
+        title: title.into(),
+        detail: String::new(),
+        chosen,
+    };
+    let noted = |id: &str, note: &str| NotedField {
+        id: id.into(),
+        note: Some(note.into()),
+        field: Field::default(),
+    };
+    let (mut app, _host, acts) = start(Page {
+        blocks: vec![
+            Block::new(
+                "figure",
+                Part::Figure {
+                    value: "87.7%".into(),
+                    text: "lost money".into(),
+                    tone: Tone::Warn,
+                },
+            ),
+            Block::new(
+                "kinds",
+                Part::Choices {
+                    choices: vec![
+                        choice("buy", "I buy options", false),
+                        choice("sell", "I sell options", true),
+                    ],
+                },
+            ),
+            Block::new(
+                "boxes",
+                Part::Pair {
+                    boxes: vec![noted("one", "Too short."), noted("two", "Not the same.")],
+                },
+            ),
+        ],
+        guide: Some(Guide {
+            steps: vec!["Welcome".into(), "Account".into(), "Ready".into()],
+            at: 1,
+            back: vec![button("back", "Back", Look::Ghost)],
+            go: vec![button("next", "Continue", Look::Primary)],
+        }),
+        ..Page::default()
+    });
+    for shown in [
+        "87.7%",
+        "lost money",
+        "I buy options",
+        "I sell options",
+        "Too short.",
+        "Not the same.",
+        "Welcome",
+        "Account",
+        "Ready",
+        // The step being done and the one after it have numbers; the one
+        // before has a tick.
+        "2",
+        "3",
+    ] {
+        app.wait_for(&format!("text:{shown}"))
+            .unwrap_or_else(|e| panic!("{shown}: {e}"));
+    }
+    app.press("text:I buy options").expect("choose");
+    app.press("text:Back").expect("back");
+    app.press("text:Continue").expect("continue");
+    settle(&mut app);
+    let posted: Vec<Action> = acts
+        .lock()
+        .expect("acts")
+        .iter()
+        .map(|a| a.action.clone())
+        .collect();
+    for id in ["buy", "back", "next"] {
+        assert!(
+            posted.contains(&Action::Press { id: id.into() }),
+            "{id}: {posted:?}"
+        );
+    }
 }

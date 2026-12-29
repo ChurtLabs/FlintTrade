@@ -8,7 +8,9 @@
 //! up) to `POST /v1/auth/login`, which answers with a session. That session
 //! is kept in memory only, never written to disk or the log, and is retired
 //! (`POST /v1/auth/logout`) and wiped when the desk locks, quits or signs
-//! out. Every other request is a GET, but two: the Journal saves the day's
+//! out. An account is made the same way, by the setup window, on an engine
+//! that has none. Apart from those and the writes the client's own tests
+//! list, every other request is a GET, but two: the Journal saves the day's
 //! note with `PUT /api/v1/journal/notes/<day>`, through the same session
 //! and route the React terminal uses, and the order gate sends a Practice
 //! order to the engine's one place route, `POST /api/v1/orders/place`,
@@ -31,6 +33,7 @@ pub mod entry;
 pub use flinttrade_desk_core::engine::*;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::engine::AuthStatus;
@@ -39,6 +42,8 @@ use zeroize::Zeroizing;
 
 use crate::logbook;
 use client::{Client, LinkError, Session, SignInError, Snapshot};
+use first_run::Need;
+use flinttrade_desk_core::first_run;
 use http::{Address, AddressRefused};
 
 /// The desk's link to the engine: one per desk, read by the System section.
@@ -47,6 +52,8 @@ pub struct EngineLink {
     state: LinkState,
     /// Whether the account uses an authenticator, from the last look.
     totp: bool,
+    /// What setup still needs, from the last look.
+    need: Option<Need>,
     session: Option<Arc<Session>>,
     snapshot: Option<Snapshot>,
     note: Option<SignInNote>,
@@ -54,12 +61,14 @@ pub struct EngineLink {
     /// request is dropped instead of shown.
     generation: u64,
     busy: Option<Task<()>>,
+    looking: Option<Task<()>>,
     _on_quit: Subscription,
 }
 
 impl EngineLink {
     /// The link for the address in the settings. Nothing is read until the
-    /// System section asks. Quitting the desk retires the session.
+    /// desk looks at its start ([`Self::first_look`]) or the System section
+    /// asks. Quitting the desk retires the session.
     pub fn new(url: &str, cx: &mut Context<'_, Self>) -> Self {
         let address = Address::parse(url);
         let on_quit = cx.on_app_quit(|this: &mut Self, cx| {
@@ -81,11 +90,13 @@ impl EngineLink {
             },
             address,
             totp: false,
+            need: None,
             session: None,
             snapshot: None,
             note: None,
             generation: 0,
             busy: None,
+            looking: None,
             _on_quit: on_quit,
         }
     }
@@ -94,6 +105,28 @@ impl EngineLink {
     #[must_use]
     pub const fn state(&self) -> LinkState {
         self.state
+    }
+
+    /// What setup still needs before the desk can sign in, from the last
+    /// look.
+    #[must_use]
+    pub const fn need(&self) -> Option<Need> {
+        self.need
+    }
+
+    /// The client setup talks to the engine with, before there is a
+    /// session.
+    #[must_use]
+    pub fn setup_client(&self) -> Option<Client> {
+        self.address.ok().map(Client::new)
+    }
+
+    /// Takes the session a finished setup ended with, as a sign-in's.
+    pub fn adopt(&mut self, session: Session, cx: &mut Context<'_, Self>) {
+        self.forget(LinkState::Checking);
+        self.need = None;
+        self.signed_in(Ok(session), cx);
+        cx.notify();
     }
 
     /// The address, as the desk shows it, when it is one the desk reads.
@@ -247,9 +280,33 @@ impl EngineLink {
         cx.notify();
     }
 
+    /// Looks whether the engine is set up, every three seconds for the first
+    /// two minutes until it answers: it may still be starting beside the
+    /// desk.
+    pub fn first_look(&mut self, cx: &mut Context<'_, Self>) {
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            for _ in 0..40 {
+                let Ok(answered) = this.update(cx, |this, cx| {
+                    let waiting = matches!(this.state, LinkState::Checking | LinkState::NotRunning);
+                    if waiting {
+                        this.refresh(cx);
+                    }
+                    !waiting
+                }) else {
+                    return;
+                };
+                if answered {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            }
+        }));
+    }
+
     fn read_status(&mut self, result: Result<AuthStatus, LinkError>) {
         if let Ok(status) = &result {
             self.totp = status.totp_enabled;
+            self.need = first_run::need(status);
         }
         if let Err(LinkError::Unreadable(why)) = &result {
             logbook::note(&format!("engine: {why}"));

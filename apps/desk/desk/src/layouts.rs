@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use flinttrade_desk_core::first_run::TraderKind;
 use flinttrade_view::{theme::LinkColour, words::desk};
 use gpui_kit::component::dock::{DockAreaState, PanelInfo, PanelState};
 use gpui_kit::{Axis, px};
@@ -103,16 +104,22 @@ pub enum Template {
     Watchlist,
     /// Chart beside straddle and open interest.
     Market,
+    /// The broker's holdings under watchlists and a chart.
+    Holdings,
+    /// Strategies beside their P&L and a chart.
+    Strategies,
 }
 
 impl Template {
     /// Every template, in the picker's order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Scalper,
         Self::Volatility,
         Self::Classic,
         Self::Watchlist,
         Self::Market,
+        Self::Holdings,
+        Self::Strategies,
     ];
 
     /// The template's name.
@@ -124,6 +131,8 @@ impl Template {
             Self::Classic => desk::TEMPLATE_CLASSIC,
             Self::Watchlist => desk::TEMPLATE_WATCHLIST,
             Self::Market => desk::TEMPLATE_MARKET,
+            Self::Holdings => desk::TEMPLATE_HOLDINGS,
+            Self::Strategies => desk::TEMPLATE_STRATEGIES,
         }
     }
 
@@ -136,6 +145,8 @@ impl Template {
             Self::Classic => desk::TEMPLATE_CLASSIC_DETAIL,
             Self::Watchlist => desk::TEMPLATE_WATCHLIST_DETAIL,
             Self::Market => desk::TEMPLATE_MARKET_DETAIL,
+            Self::Holdings => desk::TEMPLATE_HOLDINGS_DETAIL,
+            Self::Strategies => desk::TEMPLATE_STRATEGIES_DETAIL,
         }
     }
 
@@ -211,8 +222,61 @@ impl Template {
                     ),
                 ],
             ),
+            Self::Holdings => split(
+                100.0,
+                vec![
+                    pane(26.5306, &[W::Watchlists, W::News]),
+                    split(
+                        73.4694,
+                        vec![
+                            pane(50.0, &[W::Chart, W::Heatmap]),
+                            pane(50.0, &[W::Portfolio, W::Positions, W::Orders]),
+                        ],
+                    ),
+                ],
+            ),
+            Self::Strategies => split(
+                100.0,
+                vec![
+                    pane(40.0, &[W::Automation]),
+                    split(
+                        60.0,
+                        vec![
+                            pane(55.0, &[W::Chart]),
+                            pane(45.0, &[W::PnlDashboard, W::Positions, W::Orders, W::Safety]),
+                        ],
+                    ),
+                ],
+            ),
         }
     }
+}
+
+/// The layout that suits a kind of trader.
+#[must_use]
+pub const fn template_for(kind: TraderKind) -> Template {
+    match kind {
+        TraderKind::BuyOptions | TraderKind::Scalp => Template::Scalper,
+        TraderKind::SellOptions => Template::Volatility,
+        TraderKind::Learning | TraderKind::Futures => Template::Classic,
+        TraderKind::SharesToday => Template::Watchlist,
+        TraderKind::Hold | TraderKind::Tomorrow | TraderKind::Pledge => Template::Holdings,
+        TraderKind::Strategies => Template::Strategies,
+    }
+}
+
+/// The layouts for the kinds chosen, in order, each once and at most
+/// [`MAX_LAYOUTS`].
+#[must_use]
+pub fn templates_for(kinds: &[TraderKind]) -> Vec<Template> {
+    let mut out = Vec::new();
+    for &kind in kinds {
+        let template = template_for(kind);
+        if !out.contains(&template) && out.len() < MAX_LAYOUTS {
+            out.push(template);
+        }
+    }
+    out
 }
 
 /// A widget's saved state as a new widget: its panel name, and its link
@@ -374,6 +438,32 @@ impl LayoutSet {
                 name: template.name().to_owned(),
                 dock: template_state(template, link),
             }],
+        }
+    }
+
+    /// Puts `templates` at the top of the desk and shows the first. A desk
+    /// with one layout gives it up for them; one with more keeps them and
+    /// takes as many new ones as still fit.
+    pub fn lay_out(&mut self, templates: &[Template], link: LinkColour) {
+        let Some((&first, rest)) = templates.split_first() else {
+            return;
+        };
+        if self.layouts.len() == 1 {
+            *self = Self::from_template(first, link);
+            for &template in rest {
+                self.add(template.name(), template_state(template, link));
+            }
+            self.active = 0;
+            return;
+        }
+        let mut shown = None;
+        for &template in templates {
+            let there = self.layouts.iter().position(|l| l.name == template.name());
+            let at = there.or_else(|| self.add(template.name(), template_state(template, link)));
+            shown = shown.or(at);
+        }
+        if let Some(at) = shown {
+            self.active = at;
         }
     }
 
@@ -584,6 +674,33 @@ mod tests {
             let w = t.tree().widgets();
             assert!(w.contains(&W::Chart) || w.contains(&W::Scalper), "{t:?}");
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_kinds_chosen_become_layouts_once_each() {
+        use TraderKind as K;
+        assert_eq!(
+            templates_for(&[K::Scalp, K::BuyOptions, K::Pledge, K::Hold]),
+            [Template::Scalper, Template::Holdings]
+        );
+        assert!(templates_for(&[]).is_empty());
+        assert_eq!(templates_for(&K::ALL).len(), MAX_LAYOUTS);
+
+        let link = LinkColour::Blue;
+        let names = |set: &LayoutSet| -> Vec<String> {
+            set.layouts.iter().map(|l| l.name.clone()).collect()
+        };
+        // A new desk's one layout makes way.
+        let mut set = LayoutSet::from_template(Template::Scalper, link);
+        set.lay_out(&[Template::Holdings, Template::Classic], link);
+        assert_eq!(names(&set), ["Holdings", "Classic"]);
+        assert_eq!(set.active, 0);
+        // A desk already arranged keeps what it has.
+        set.lay_out(&[Template::Strategies, Template::Classic], link);
+        assert_eq!(names(&set), ["Holdings", "Classic", "Strategies"]);
+        assert_eq!(set.active, 2);
+        set.lay_out(&[], link);
+        assert_eq!(set.active, 2);
     }
 
     #[::core::prelude::v1::test]

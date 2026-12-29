@@ -15,7 +15,8 @@ use flinttrade_view::engine::{Ai, Condition};
 use serde_json::Value;
 
 use super::client::{
-    Change, Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, Part, Session, SignInError,
+    Change, Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, NewAccount, Part, Session,
+    SetupError, SignInError,
 };
 use super::http::{Address, Limits};
 use super::{LinkState, now_ist, state_without_session};
@@ -1905,4 +1906,127 @@ fn a_broker_sign_in_sends_what_was_typed_once_and_reads_why_not() {
     // A version-4 UUID, a new one each time.
     assert_eq!((once.len(), &once[14..15]), (36, "4"));
     assert_ne!(new_change(), Some(once));
+}
+
+/// The engine's public status part way through a first setup.
+fn setup_status(vault_open: bool, finished: bool) -> Reply {
+    let mut body: Value = serde_json::from_str(&vector("auth_status").1).expect("json");
+    body["data"]["vault_open"] = vault_open.into();
+    body["data"]["setup_finished"] = finished.into();
+    Reply::Sized(200, body.to_string())
+}
+
+fn sent_body(request: &str) -> Value {
+    let body = request.split("\r\n\r\n").nth(1).expect("body");
+    serde_json::from_str(body).expect("JSON body")
+}
+
+#[test]
+fn a_new_account_is_sent_once_and_as_typed() {
+    let fake = Fake::start(vec![Reply::Sized(201, vector("sign_in").1)]);
+    let account = NewAccount {
+        username: "asha",
+        email: "asha@example.com",
+        password: &typed_phrase(),
+        pin: b"482915",
+    };
+    let session = fake.client().set_up(&account).expect("made");
+    assert!(!format!("{session:?}").contains("recorded-session"));
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 1);
+    assert!(seen[0].starts_with("POST /v1/auth/setup HTTP/1.1\r\n"));
+    let sent = sent_body(&seen[0]);
+    assert_eq!(sent["username"], "asha");
+    assert_eq!(sent["email"], "asha@example.com");
+    assert_eq!(
+        sent["password"].as_str().map(str::as_bytes),
+        Some(typed_phrase().as_slice())
+    );
+    assert_eq!(sent["pin"], "482915");
+    assert_eq!(sent.as_object().map(serde_json::Map::len), Some(4));
+}
+
+#[test]
+fn setup_refusals_are_told_apart() {
+    let refused = |status: u16| {
+        let fake = Fake::start(vec![Reply::Sized(status, "{}".to_owned())]);
+        let answer = fake.client().resume_setup(&typed_phrase(), None);
+        let (_, connections) = fake.finish();
+        assert_eq!(connections, 1, "{status} was not sent again");
+        answer.expect_err("refused")
+    };
+    assert_eq!(refused(401), SetupError::Wrong);
+    assert_eq!(refused(429), SetupError::TooManyTries);
+    assert_eq!(refused(503), SetupError::NotRunning);
+    assert!(matches!(refused(418), SetupError::Failed(_)));
+    let fake = Fake::start(vec![Reply::Sized(409, "{}".to_owned())]);
+    let account = NewAccount {
+        username: "asha",
+        email: "asha@example.com",
+        password: &typed_phrase(),
+        pin: b"482915",
+    };
+    assert_eq!(
+        fake.client().set_up(&account).expect_err("one exists"),
+        SetupError::Exists
+    );
+    fake.finish();
+}
+
+#[test]
+fn finishing_setup_opens_a_shut_vault_with_a_new_secret_each_time() {
+    let mut secrets = Vec::new();
+    for _ in 0..2 {
+        let done = || Reply::Sized(200, "{\"status\":\"success\",\"data\":{}}".to_owned());
+        let fake = Fake::start(vec![
+            recorded("alive"),
+            setup_status(false, false),
+            done(),
+            done(),
+        ]);
+        fake.client()
+            .finish_setup(&recorded_session())
+            .expect("finished");
+        let (seen, _) = fake.finish();
+        assert!(seen[2].starts_with("POST /v1/auth/setup/vault HTTP/1.1\r\n"));
+        assert!(seen[3].starts_with("POST /v1/auth/setup/complete HTTP/1.1\r\n"));
+        assert!(seen[2].contains("Authorization: Bearer "));
+        let sent = sent_body(&seen[2]);
+        let secret = sent["master_password"].as_str().expect("secret").to_owned();
+        assert_eq!(secret.len(), 64);
+        assert!(secret.bytes().all(|b| b.is_ascii_hexdigit()));
+        secrets.push(secret);
+    }
+    assert_ne!(secrets[0], secrets[1]);
+}
+
+#[test]
+fn finishing_setup_again_leaves_an_open_vault_alone() {
+    let done = Reply::Sized(200, "{\"status\":\"success\",\"data\":{}}".to_owned());
+    let fake = Fake::start(vec![recorded("alive"), setup_status(true, false), done]);
+    fake.client()
+        .finish_setup(&recorded_session())
+        .expect("finished");
+    let (seen, _) = fake.finish();
+    assert!(seen[2].starts_with("POST /v1/auth/setup/complete HTTP/1.1\r\n"));
+
+    let fake = Fake::start(vec![recorded("alive"), setup_status(true, true)]);
+    fake.client()
+        .finish_setup(&recorded_session())
+        .expect("finished already");
+    let (seen, _) = fake.finish();
+    assert_eq!(seen.len(), 2);
+
+    // A vault that will not open stops there: setup is not marked done.
+    let fake = Fake::start(vec![
+        recorded("alive"),
+        setup_status(false, false),
+        Reply::Sized(500, "{}".to_owned()),
+    ]);
+    assert!(matches!(
+        fake.client().finish_setup(&recorded_session()),
+        Err(SetupError::Failed(_))
+    ));
+    let (seen, connections) = fake.finish();
+    assert_eq!((seen.len(), connections), (3, 3));
 }
