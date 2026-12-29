@@ -71,12 +71,12 @@ It does not check exchange price bands or freeze quantities, and it handles one 
 - **A simple rule.** The result must also beat a plain rule on the same days, by more than luck explains.
 - **The sealed period.** `Seal::close` takes the newest dates away. `sealed_check` opens them once for each playbook, whichever version is used, and passes when the version makes money and more than the simple rule.
 
-Random entries repeat the real trades' number, direction, size and holding time at random times on random days of the same round. They are not kept on their own days, because what a day had already done is often why a trade was made, and an earlier entry in the same direction would know what was coming. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
+Random entries repeat the real trades' number, direction, size and holding time at random times on random days of the same round. They are not kept on their own days, because what a day had already done is often why a trade was made, and an earlier entry in the same direction would know what was coming. A trade still open when a round ends is judged at the last price and counted in `unfinished`, since a slow strategy's winners are often the ones still open. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
 
-**Example playbooks.** `flinttrade_backtest::playbooks` holds the opening range breakout as a strategy file, its six versions and the simple rule it must beat. It is there to read, change and test, not to trade as it is: on five-minute candles of the NIFTYBEES and BANKBEES funds it lost money after costs from January 2023 to December 2025 and failed all eight checks. To test it on your own candles, saved as described at the top of `crates/backtest/examples/playbook.rs`:
+**Example playbooks.** `flinttrade_backtest::playbooks` holds two well-known ideas as strategy files, each with its versions and the simple rule it must beat. They are there to read, change and test, not to trade as they are. On five-minute candles of the NIFTYBEES and BANKBEES funds, from January 2023 to December 2025, the opening range breakout lost money after costs and failed all eight checks. The daily trend made money, but less than buying the funds and keeping them, and no more than random entries did. To test one on your own candles, saved as described at the top of `crates/backtest/examples/playbook.rs`:
 
 ```text
-cargo run --release -p flinttrade-backtest --example playbook -- FOLDER NIFTYBEES BANKBEES
+cargo run --release -p flinttrade-backtest --example playbook -- daily_trend FOLDER NIFTYBEES BANKBEES
 ```
 
 ### Strategies

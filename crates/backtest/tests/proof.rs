@@ -391,6 +391,42 @@ fn a_rise_that_any_entry_would_have_caught_is_not_a_good_entry() {
     assert!(!report.passed());
 }
 
+/// A slow strategy's winners are often still open when a round ends. Left
+/// out, only its losers would be judged.
+#[test]
+fn a_trade_still_open_when_a_round_ends_is_judged_at_the_last_price() {
+    let days = weekdays(100);
+    let mut case = case(candles(&days, |day, candle| {
+        100_000 + 200 * day as i64 + noise(day, candle)
+    }));
+    case.setup.product = Product::Cnc;
+    let last = |to: Date| {
+        let mut of_day = case.candles.iter().filter(|c| c.open_at.date() == to);
+        of_day.next_back().expect("candle").bar.close
+    };
+    let ends = [last(days[61]), last(days[81]), last(days[99])];
+    let hold = Version::new("hold", |_: &Instrument| {
+        |view: &View<'_>| match view.position() {
+            None => vec![Request::Place(Order::market(
+                &format!("in{}", view.candles().len()),
+                Side::Buy,
+                Quantity::Units(100),
+            ))],
+            Some(_) => Vec::new(),
+        }
+    });
+    let (cases, versions) = ([case], [hold]);
+    let walk =
+        walk_forward("hold", &cases, &versions, &plan(), &mut Memory::default()).expect("walk");
+    let outcome = walk.outcome(&cases, &versions).expect("outcome");
+    assert_eq!((outcome.trades.len(), outcome.unfinished), (3, 3));
+    let exits: Vec<_> = outcome.trades.iter().map(|trade| trade.exit).collect();
+    assert_eq!(exits, ends);
+    let from_trades: Decimal = outcome.trades.iter().map(|trade| trade.net).sum();
+    assert_eq!(outcome.net, from_trades);
+    assert!(outcome.net > Decimal::ZERO);
+}
+
 /// Half the days fall and half rise, all before candle 6, and stay there.
 /// Buying after a fall and selling after a rise earns nothing. A random entry
 /// earlier on the same day, in the same direction, would walk into the move

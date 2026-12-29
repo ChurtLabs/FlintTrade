@@ -34,14 +34,15 @@ pub struct Walk {
 /// What trading on the tested dates came to, over every case.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
-    /// Every finished trade.
+    /// Every trade. One still open when its dates ended counts as closed at
+    /// the last price, or a slow strategy would be judged by its losers.
     pub trades: Vec<Trade>,
     /// The change in money on each tested day, days without a trade included.
     pub daily: BTreeMap<Date, Decimal>,
     /// Profit after charges.
     pub net: Decimal,
-    /// Positions still open when their dates ended. `net` counts them at the
-    /// last close, without the cost of closing.
+    /// How many of the trades were still open when their dates ended. They
+    /// have no cost of closing.
     pub unfinished: usize,
     /// Fills charged at a later day's rates, because none are known for
     /// theirs.
@@ -219,11 +220,14 @@ impl Outcome {
             }
             before = equity;
         }
+        let mut trades = replay.trades;
+        let unfinished = usize::from(replay.unfinished.is_some());
+        trades.extend(replay.unfinished);
         Ok(Self {
-            trades: replay.trades,
+            trades,
             daily,
             net: replay.net,
-            unfinished: usize::from(replay.open.is_some()),
+            unfinished,
             estimated_charges: replay.estimated_charges,
             assumed_worst: replay.assumed_worst,
             untraded_closes: replay.untraded_closes,

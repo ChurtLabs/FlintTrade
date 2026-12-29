@@ -166,9 +166,19 @@ pub(super) fn walk(
         ));
     }
 
+    let unfinished = match candles.last() {
+        Some(candle) => {
+            let per_unit = market.per_unit(candle.open_at.date())?;
+            market
+                .book
+                .unfinished(candle.bar.close, candle.end_at, per_unit)?
+        }
+        None => None,
+    };
     let last = equity.last().map_or(setup.capital, |&(_, equity)| equity);
     Ok(Replay {
         open: market.book.position(),
+        unfinished,
         net: money::sub(last, setup.capital).ok_or(PlayError::Overflow)?,
         charges: market.book.charges,
         slippage: market.book.slippage,

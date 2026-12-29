@@ -100,7 +100,7 @@ pub struct Report {
     /// Whether it did better than the simple rule on the same days, by more
     /// than luck explains.
     pub beats_simple: bool,
-    /// Finished trades.
+    /// Trades, those still open when their dates ended included.
     pub trades: u64,
     /// Trades needed to spot an edge this size. `None` when it lost.
     pub trades_needed: Option<u64>,
@@ -273,7 +273,7 @@ fn better(one: &Outcome, other: &Outcome) -> Result<DailyResult, PlayError> {
 pub struct SealedResult {
     /// Whether it made money after costs and more than the simple rule.
     pub passed: bool,
-    /// Finished trades.
+    /// Trades, those still open when their dates ended included.
     pub trades: usize,
     /// Profit after costs.
     pub net: Decimal,

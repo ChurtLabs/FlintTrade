@@ -305,6 +305,9 @@ pub struct Replay {
     /// The position still open after the last candle. `net` counts it at
     /// that candle's close, with no charge for closing it.
     pub open: Option<Position>,
+    /// The trade that position belongs to, as if closed at that price and
+    /// moment. It is not among `trades`.
+    pub unfinished: Option<Trade>,
     /// Every change to every order.
     pub updates: Vec<Update>,
     /// Cash and position value at the end of each candle.
