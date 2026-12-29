@@ -52,6 +52,7 @@ pub mod error;
 pub mod gated;
 pub mod groww;
 pub mod indmoney;
+pub mod kotakneo;
 pub mod live;
 pub mod router;
 mod row;
