@@ -14,6 +14,7 @@ use clap::Parser;
 use std::sync::Arc;
 
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
@@ -112,6 +113,8 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
     if cfg!(unix) {
         *lease = Some(WorkspaceLease::acquire_to_run(&workspace)?);
     }
+    let daily_backup = DailyBackup::of(&workspace);
+    daily_backup.before_start().await;
     if args.rust_sign_in {
         // Before the backend, which keeps the secret it first reads.
         flinttrade_engine::jwt::ensure_secret(workspace.root())?;
@@ -184,6 +187,7 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
         println!("FLINTTRADE_REMOTE_READY listen={}", at.join(","));
     }
     println!("FLINTTRADE_HOST_READY listen={}", args.listen);
+    let backing_up = tokio::spawn(daily_backup.keep());
 
     let status = tokio::select! {
         status = backend.wait() => status?,
@@ -193,6 +197,7 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
             backend.stop(Duration::from_secs(args.stop_grace)).await?
         }
     };
+    backing_up.abort();
     let _ = shutdown.send(true);
     let _ = server.await;
     for gateway in gateways {

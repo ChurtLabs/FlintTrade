@@ -2557,8 +2557,9 @@ curl -fsSL https://flinttrade.churtlabs.workers.dev/uninstall.sh | bash -s -- --
 & ([scriptblock]::Create((irm https://flinttrade.churtlabs.workers.dev/uninstall.ps1))) -Purge
 ```
 
-Ordinary backup archives bhavcopy CSVs only. It does not capture workspace
-settings or credentials. See [Backup and restore](setup/backup.md).
+To keep your settings, journal and strategies, make an encrypted backup first
+and copy it out of the workspace. It holds no keys. See
+[Backup and restore](setup/backup.md).
 
 ### If the site is unreachable
 

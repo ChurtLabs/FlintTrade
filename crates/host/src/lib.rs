@@ -22,6 +22,7 @@
 //! the PIN and sign-out ([`signin`]).
 
 pub mod child;
+pub mod daily_backup;
 pub mod engine;
 pub mod link;
 pub mod prices;
