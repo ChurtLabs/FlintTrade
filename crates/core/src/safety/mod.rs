@@ -564,8 +564,8 @@ pub struct CheckError {
 }
 
 /// Runs the five layers in the engine's order, L5, L4, L1, L2, L3, and
-/// stops at the first refusal. L4 does not refuse an order that only reduces
-/// an open position, though it still latches the losing day.
+/// stops at the first refusal. L4 and L3 do not refuse an order that only
+/// reduces an open position, though L4 still latches the losing day.
 ///
 /// # Errors
 ///
@@ -658,11 +658,12 @@ pub fn check_order(
         });
     }
 
-    results.push(greeks::check(
-        &config.greeks_limits(),
-        inputs.net_delta,
-        inputs.net_vega,
-    ));
+    // Past a Greeks limit is when a position most needs closing too.
+    results.push(if reducing {
+        LayerResult::pass(Layer::Portfolio)
+    } else {
+        greeks::check(&config.greeks_limits(), inputs.net_delta, inputs.net_vega)
+    });
     Ok(OrderCheck {
         results,
         daily_effect,

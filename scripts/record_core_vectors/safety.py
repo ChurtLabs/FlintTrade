@@ -1307,6 +1307,8 @@ def record_check_order() -> None:
     case("L2 margin", order(), used=65_000.0, total=100_000.0)
     case("L3 delta", order(), delta=-750.0)
     case("L3 vega", order(), vega=10_500.0)
+    case("L3 delta, an exit passes", closing, delta=-750.0, positions=held)
+    case("L3 vega, an exit passes", closing, vega=10_500.0, positions=held)
     case(
         "an exit is not blocked by an unconfirmed expiry",
         order(

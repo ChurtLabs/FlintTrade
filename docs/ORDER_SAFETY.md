@@ -487,7 +487,7 @@ first refusal: L5, L4, L1, L2, L3. The defaults below are `SafetyConfig`'s.
 | L4 Daily P&L | Pause or hard-stop subsequent new orders when daily loss thresholds are hit. | Default pause at 3 % and hard stop at 15 % of the frozen opening capital; no broker-side cancel or flatten. A strict reduction passes, so a position can always be closed on a losing day. |
 | L1 Order validation | Reject malformed or disallowed orders before routing. | Tradeable exchange, market hours, market and stop-market orders refused while entry is limit only, symbol, positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000), the same cap on a second leg, validity (`DAY`, `IOC`, `GTC`, `GTD`, `EOS`), and a LIMIT or SL price within 5 % of the last price. |
 | L2 Position limits | Prevent local workflows from exceeding configured exposure. | Default max five open positions and 60 % margin-use guard; a strict reduction passes. |
-| L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. |
+| L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. A strict reduction passes. |
 
 The Rust app's L1 holds a price only on the side that fills badly (a buy above
 the last price, or a sell below it), by 5 % or ₹2, whichever is larger.
@@ -682,7 +682,7 @@ until it is wired in. [RUST.md](RUST.md) has the details.
 Merged on main, with nothing calling them yet:
 
 - **Five safety layers** (`flinttrade_core::safety`): L5, L4, L1, L2 and L3
-  with `check_order`, matched to `flinttrade_engine.safety` by 403 vectors.
+  with `check_order`, matched to `flinttrade_engine.safety` by 405 vectors.
   7 carry the exact-decimal Rust answer (register: `safety-exact-ratio`).
   `check_entry` runs the overtrading guard after them for a new entry that is
   not a strict reduction, as `SafetySystem.check_order` does.

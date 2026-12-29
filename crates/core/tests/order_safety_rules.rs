@@ -491,6 +491,25 @@ fn l3_holds_net_delta_within_500_and_net_vega_within_10000() {
     );
 }
 
+#[test]
+fn l3_blocks_entries_past_the_greeks_limits_but_never_an_exit() {
+    for (net_delta, net_vega) in [(500.5, 0.0), (0.0, -10_000.5)] {
+        let account = Account {
+            net_delta,
+            net_vega,
+            positions: vec![position("RELIANCE", "100")],
+            ..Account::default()
+        };
+        let mut exit = buy("100", "2500");
+        exit.action = "SELL";
+        assert_eq!(first_refusal(&account, &exit), None);
+        assert!(first_refusal(&account, &buy("10", "2500")).is_some());
+        // Selling more than is held would open a short.
+        exit.quantity = "101";
+        assert!(first_refusal(&account, &exit).is_some());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Overtrading guard
 // ---------------------------------------------------------------------------
