@@ -23,6 +23,7 @@ crates/
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   recordings/       flinttrade-recordings: the live prices the host records: one folder a day, text while it is written and Parquet after
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
+  learn/            flinttrade-learn: the Learn area's lessons and trading words, built in from docs/learn, sorted by kind of trader; its tests check the pages' links and sums
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
   strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
