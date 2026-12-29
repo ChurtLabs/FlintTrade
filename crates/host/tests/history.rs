@@ -27,12 +27,19 @@ use tokio::sync::watch;
 struct Upstox {
     asked: Mutex<Vec<String>>,
     answer: Mutex<(u16, String)>,
+    /// What it answers for daily candles, when not the same.
+    daily: Mutex<Option<String>>,
 }
 
 impl Upstox {
     fn set(&self, status: u16, candles: &Value) {
         let body = json!({"status": "success", "data": {"candles": candles}});
         *self.answer.lock().expect("answer") = (status, body.to_string());
+    }
+
+    fn set_daily(&self, candles: &Value) {
+        let body = json!({"status": "success", "data": {"candles": candles}});
+        *self.daily.lock().expect("daily") = Some(body.to_string());
     }
 
     fn asked(&self) -> Vec<String> {
@@ -48,6 +55,7 @@ async fn upstox() -> (SocketAddr, Arc<Upstox>) {
     let upstox = Arc::new(Upstox {
         asked: Mutex::default(),
         answer: Mutex::new((200, String::new())),
+        daily: Mutex::default(),
     });
     let serving = Arc::clone(&upstox);
     tokio::spawn(async move {
@@ -56,8 +64,12 @@ async fn upstox() -> (SocketAddr, Arc<Upstox>) {
             let count = stream.read(&mut ask).await.unwrap_or(0);
             let ask = String::from_utf8_lossy(&ask[..count]).into_owned();
             let path = ask.split(' ').nth(1).unwrap_or_default().to_owned();
+            let (status, mut body) = serving.answer.lock().expect("answer").clone();
+            let daily = serving.daily.lock().expect("daily").clone();
+            if let Some(daily) = daily.filter(|_| path.contains("/days/")) {
+                body = daily;
+            }
             serving.asked.lock().expect("asked").push(path);
-            let (status, body) = serving.answer.lock().expect("answer").clone();
             let reply = format!(
                 "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -140,6 +152,15 @@ async fn downloads_a_day_once_and_answers_from_disk_after() {
             ["2026-12-17T09:15:00+05:30", 7.4, 7.5, 7.4, 7.43, 20, 0],
         ]),
     );
+    host.upstox.set_daily(&json!([[
+        "2026-12-17T00:00:00+05:30",
+        7.4,
+        7.5,
+        7.4,
+        7.45,
+        30,
+        0
+    ]]));
     let days = format!("{ITC}&interval=1m&from=2026-12-16&to=2026-12-17");
     let (status, answer) = host.get(&days).await;
     assert_eq!(status, 200, "{answer}");
@@ -147,6 +168,7 @@ async fn downloads_a_day_once_and_answers_from_disk_after() {
         answer["data"],
         json!({
             "instrument": "NSE:INE154A01025",
+            "adjusted_for": ["split", "bonus"],
             "candles": [
                 ["2026-12-17T09:15:00+05:30", "7.4", "7.5", "7.4", "7.43", "20", "0"],
                 ["2026-12-17T09:16:00+05:30", "7.43", "7.5", "7.4", "7.4525", "10", "0"],
@@ -155,7 +177,10 @@ async fn downloads_a_day_once_and_answers_from_disk_after() {
     );
     assert_eq!(
         host.upstox.asked(),
-        ["/v3/historical-candle/NSE_EQ%7CINE154A01025/minutes/1/2026-12-17/2026-12-16"]
+        [
+            "/v3/historical-candle/NSE_EQ%7CINE154A01025/days/1/2026-12-17/2026-12-10",
+            "/v3/historical-candle/NSE_EQ%7CINE154A01025/minutes/1/2026-12-17/2026-12-16",
+        ]
     );
     // No internet now, and not needed.
     host.upstox.set(500, &json!([]));
@@ -188,8 +213,109 @@ async fn todays_finished_minutes_come_too_and_are_asked_for_again() {
     // Today's daily candle is not known today.
     host.upstox.asked();
     let daily = format!("{ITC}&interval=1d&from=2026-12-18&to=2026-12-18");
+    host.upstox.set_daily(&json!([]));
     assert_eq!(count(&host.get(&daily).await.1), Some(0));
-    assert!(host.upstox.asked().is_empty());
+    assert_eq!(
+        host.upstox.asked(),
+        ["/v3/historical-candle/NSE_EQ%7CINE154A01025/days/1/2026-12-17/2026-12-10"]
+    );
+}
+
+/// Upstox divides a share's past prices after a split, so what was kept
+/// before it is on another scale than what is downloaded after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_makes_the_kept_days_before_it_be_read_again() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path()).await;
+    let minutes = |thursday: f64, friday: f64| {
+        json!([
+            [
+                "2026-12-18T09:15:00+05:30",
+                friday,
+                friday,
+                friday,
+                friday,
+                10,
+                0
+            ],
+            [
+                "2026-12-17T09:15:00+05:30",
+                thursday,
+                thursday,
+                thursday,
+                thursday,
+                10,
+                0
+            ],
+        ])
+    };
+    let daily = |thursday: f64| {
+        json!([
+            ["2026-12-18T00:00:00+05:30", 50, 50, 50, 50, 10, 0],
+            [
+                "2026-12-17T00:00:00+05:30",
+                thursday,
+                thursday,
+                thursday,
+                thursday,
+                10,
+                0
+            ],
+        ])
+    };
+    let closes = |answer: &Value| -> Vec<String> {
+        let candles = answer["data"]["candles"].as_array().expect("candles");
+        let close = |candle: &Value| candle[4].as_str().expect("close").to_owned();
+        candles.iter().map(close).collect()
+    };
+    let days =
+        |from: &str, to: &str| format!("{ITC}&interval=1m&from=2026-12-{from}&to=2026-12-{to}");
+    host.upstox.set(
+        200,
+        &json!([["2026-12-17T09:15:00+05:30", 100, 100, 100, 100, 10, 0]]),
+    );
+    host.upstox.set_daily(&json!([[
+        "2026-12-17T00:00:00+05:30",
+        100,
+        100,
+        100,
+        100,
+        10,
+        0
+    ]]));
+    let thursday = host.get(&days("17", "17")).await.1;
+    assert_eq!(closes(&thursday), ["100"]);
+
+    // Friday was the split's day; Upstox has not divided Thursday yet.
+    host.rig
+        .clock
+        .set(IstDateTime::new(date!(2026 - 12 - 21), time!(9:00)));
+    host.upstox.set(200, &minutes(100.0, 50.0));
+    host.upstox.set_daily(&daily(100.0));
+    assert_eq!(closes(&host.get(&days("17", "18")).await.1), ["100", "50"]);
+
+    // By Tuesday it has.
+    host.rig
+        .clock
+        .set(IstDateTime::new(date!(2026 - 12 - 22), time!(9:00)));
+    host.upstox.set(200, &minutes(50.0, 50.0));
+    host.upstox.set_daily(&daily(50.0));
+    host.upstox.asked();
+    assert_eq!(closes(&host.get(&days("17", "18")).await.1), ["50", "50"]);
+    assert_eq!(
+        host.upstox.asked(),
+        [
+            "/v3/historical-candle/NSE_EQ%7CINE154A01025/days/1/2026-12-21/2026-12-14",
+            "/v3/historical-candle/NSE_EQ%7CINE154A01025/minutes/1/2026-12-17/2026-12-17",
+        ]
+    );
+
+    // With no internet the next day, what is kept still serves.
+    host.rig
+        .clock
+        .set(IstDateTime::new(date!(2026 - 12 - 23), time!(9:00)));
+    host.upstox.set(500, &json!([]));
+    assert_eq!(closes(&host.get(&days("17", "18")).await.1), ["50", "50"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -334,21 +334,77 @@ impl Candles {
         Ok(kept)
     }
 
-    /// The days from `days.0` to `days.1` never downloaded, as ranges in
-    /// order.
+    /// The first day kept of `contract` from `source`, in candles of any
+    /// length.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn first_day(&self, contract: &str, source: &str) -> Result<Option<Date>> {
+        let first: Option<i64> = self.connection.query_row(
+            "SELECT min(open_at) FROM candles WHERE contract = ? AND source = ?",
+            params![contract, source],
+            |row| row.get(0),
+        )?;
+        first
+            .map(|at| {
+                IstDateTime::from_unix_millis(at)
+                    .map(IstDateTime::date)
+                    .ok_or(CandlesError::Unreadable("time"))
+            })
+            .transpose()
+    }
+
+    /// When a download of `series` that began on `from` or before was last
+    /// kept.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn downloaded_from(&self, series: Series<'_>, from: Date) -> Result<Option<IstDateTime>> {
+        let last: Option<i64> = self.connection.query_row(
+            "SELECT max(fetched_at) FROM downloads
+             WHERE contract = ? AND seconds = ? AND source = ? AND from_day <= ?::DATE",
+            params![
+                series.contract,
+                series.interval.seconds(),
+                series.source,
+                from.to_string()
+            ],
+            |row| row.get(0),
+        )?;
+        last.map(|at| IstDateTime::from_unix_millis(at).ok_or(CandlesError::Unreadable("time")))
+            .transpose()
+    }
+
+    /// The days from `days.0` to `days.1` to download, as ranges in order:
+    /// those never downloaded, and those whose own daily candle was given
+    /// other values since, as a source does to the days before a split.
     ///
     /// # Errors
     ///
     /// When the database cannot be read.
     pub fn missing(&self, series: Series<'_>, days: (Date, Date)) -> Result<Vec<(Date, Date)>> {
         let mut statement = self.connection.prepare(
-            "SELECT day::DATE::VARCHAR FROM generate_series(?::DATE, ?::DATE, INTERVAL 1 DAY) d(day)
+            "WITH revised AS (
+                 SELECT DATE '1970-01-01' + ((open_at + 19800000) // 86400000)::INTEGER AS day,
+                     max(fetched_at) AS at
+                 FROM candles
+                 WHERE contract = ? AND seconds = ? AND source = ? AND known_at > end_at
+                 GROUP BY ALL)
+             SELECT d.day::DATE::VARCHAR
+             FROM generate_series(?::DATE, ?::DATE, INTERVAL 1 DAY) d(day)
+             LEFT JOIN revised r ON r.day = d.day::DATE
              WHERE NOT EXISTS (SELECT 1 FROM downloads
                  WHERE contract = ? AND seconds = ? AND source = ?
-                   AND day BETWEEN from_day AND to_day)
-             ORDER BY day",
+                   AND d.day BETWEEN from_day AND to_day
+                   AND fetched_at >= coalesce(r.at, 0))
+             ORDER BY d.day",
         )?;
         let mut rows = statement.query(params![
+            series.contract,
+            BarInterval::DAY.seconds(),
+            series.source,
             days.0.to_string(),
             days.1.to_string(),
             series.contract,

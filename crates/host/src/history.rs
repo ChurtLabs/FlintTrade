@@ -6,6 +6,12 @@
 //! downloaded, from Upstox. While a day is under way its candles so far are
 //! asked for each time and kept as they finish.
 //!
+//! After a split or a bonus Upstox divides a share's past prices, so those
+//! kept from before are on another scale than those downloaded after. Before
+//! a share's candles are given for the first time on a day, its daily ones
+//! are therefore read again from the first day kept: the days whose own
+//! candle changed are downloaded anew, minutes included.
+//!
 //! Upstox's SDK describes these calls as open to anyone and its pages show
 //! them with a token. They are sent without one; should Upstox refuse that,
 //! the answer is `history_sign_in_needed`.
@@ -16,6 +22,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
@@ -27,7 +34,7 @@ use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
 use time::format_description::well_known::{Iso8601, Rfc3339};
-use time::{Date, Time};
+use time::{Date, Duration as Days, Time};
 
 use crate::engine;
 use crate::link::decode;
@@ -53,6 +60,13 @@ const PACE: Duration = Duration::from_millis(250);
 const MINUTE_DAYS: i64 = 31;
 /// The most days of daily candles in one answer.
 const DAILY_DAYS: i64 = 3_660;
+
+/// The days a check of a share's daily candles covers at the least, as the
+/// last one or two do not count as downloaded yet.
+const CHECKED: Days = Days::days(7);
+/// What a share's past prices were divided for. Its other falls, as after a
+/// demerger, rights or a dividend, are in them.
+const ADJUSTED_FOR: [&str; 2] = ["split", "bonus"];
 
 /// Why there are no candles to give.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,10 +262,50 @@ impl History {
         .map(drop)
     }
 
+    /// Reads a share's daily candles again, once a day, so that what a split
+    /// or bonus changed is known.
+    async fn check(&self, name: &str, ask: &Ask) -> Result<(), Fault> {
+        let today = self.clock.now().date();
+        let Some(yesterday) = today.previous_day() else {
+            return Ok(());
+        };
+        let owned = name.to_owned();
+        let first = self
+            .with_store(move |store| store.first_day(&owned, SOURCE))
+            .await?;
+        let from = first
+            .map_or(ask.from, |first| first.min(ask.from))
+            .min(yesterday - CHECKED);
+        let asks = history::asks(Length::Day, from, yesterday);
+        let Some(&(from, _)) = asks.first() else {
+            return Ok(());
+        };
+        let owned = name.to_owned();
+        let last = self
+            .with_store(move |store| store.downloaded_from(series(&owned, Length::Day), from))
+            .await?;
+        if last.is_some_and(|last| last.date() == today) {
+            return Ok(());
+        }
+        // The oldest last: only once it is kept does the check count.
+        for days in asks.into_iter().rev() {
+            let path =
+                history::path(&ask.instrument, Length::Day, days).map_err(|_| Fault::Unknown)?;
+            self.download(name, &ask.instrument, Length::Day, &path, days)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Downloads what is missing of `ask`, kept under `name`.
     async fn fill(&self, name: &str, ask: &Ask) -> Result<(), Fault> {
         let _one = self.downloading.lock().await;
         let today = self.clock.now().date();
+        let checked = if is_share(&ask.instrument) {
+            self.check(name, ask).await
+        } else {
+            Ok(())
+        };
         let (length, range) = (ask.length, (ask.from, ask.to));
         let owned = name.to_owned();
         let missing = self
@@ -261,6 +315,11 @@ impl History {
             let Some(before) = today.previous_day() else {
                 continue;
             };
+            // What is kept was all of one scale at the last check, and can
+            // serve without this one; what is downloaded now may not be.
+            if from <= before {
+                checked?;
+            }
             for days in history::asks(length, from, to.min(before)) {
                 let path =
                     history::path(&ask.instrument, length, days).map_err(|_| Fault::Unknown)?;
@@ -293,6 +352,10 @@ impl History {
         self.with_store(move |store| store.read(series(&name, length), (from, to), as_of))
             .await
     }
+}
+
+fn is_share(instrument: &InstrumentId) -> bool {
+    matches!(instrument.exchange(), Exchange::Nse | Exchange::Bse)
 }
 
 fn series(name: &str, length: Length) -> Series<'_> {
@@ -383,6 +446,7 @@ impl HistoryRoutes {
         match self.history.candles(&ask).await {
             Ok(candles) => success(&json!({
                 "instrument": ask.instrument.to_string(),
+                "adjusted_for": if is_share(&ask.instrument) { &ADJUSTED_FOR[..] } else { &[] },
                 "candles": candles.iter().map(row).collect::<Vec<_>>(),
             })),
             Err(fault) => fault.answer(),

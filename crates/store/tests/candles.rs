@@ -172,3 +172,36 @@ fn a_running_candle_and_an_unfinished_day_are_asked_for_again() {
     );
     assert!(missing(&store, late, early).is_empty());
 }
+
+#[test]
+fn a_day_whose_own_candle_changed_is_downloaded_again() {
+    let (_folder, mut store) = rig();
+    let next = DAY.next_day().unwrap();
+    let whole = |day: Date, close: &str| Downloaded {
+        end_at: at(day.next_day().unwrap(), Time::MIDNIGHT),
+        ..candle(at(day, Time::MIDNIGHT), close)
+    };
+    let days = (DAY, next);
+    let (first, later) = (date!(2026 - 12 - 28), date!(2026 - 12 - 29));
+    let morning = |day| at(day, time!(9:00));
+    let daily = nifty(BarInterval::DAY);
+    assert_eq!(store.first_day(daily.contract, "upstox").unwrap(), None);
+    let mut save = |series, day, candles: &[Downloaded]| {
+        store.save(series, days, morning(day), candles).unwrap();
+        store.missing(nifty(minute()), days).unwrap()
+    };
+    save(daily, first, &[whole(DAY, "7.45"), whole(next, "7.45")]);
+    assert_eq!(save(nifty(minute()), first, &[]), []);
+    // Only the day before the split is given on another scale.
+    let halved = [whole(DAY, "7.41"), whole(next, "7.45")];
+    assert_eq!(save(daily, later, &halved), [(DAY, DAY)]);
+    assert_eq!(save(nifty(minute()), later, &[]), []);
+
+    assert_eq!(
+        store.first_day(daily.contract, "upstox").unwrap(),
+        Some(DAY)
+    );
+    let since = |day| store.downloaded_from(daily, day).unwrap();
+    assert_eq!(since(DAY), Some(morning(later)));
+    assert_eq!(since(DAY.previous_day().unwrap()), None);
+}
