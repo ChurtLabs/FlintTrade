@@ -1,0 +1,39 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class Target(bt.Strategy):
+Converted |     def __init__(self):
+Converted |         self.stoch = bt.ind.Stochastic(self.data, period=14, period_dfast=3, period_dslow=3)
+Converted |         self.long_term = bt.ind.WMA(self.data.close, period=40)
+Blank | 
+Converted |     def next(self):
+Converted |         k, d = self.stoch.percK[0], self.stoch.percD[0]
+Converted |         if k > d and k < 50 and self.data.close[0] > self.long_term[0]:
+Converted |             self.order_target_size(target=6)
+Converted |         elif k > 80:
+Converted |             self.order_target_size(target=0)
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(Target)
+Converted | cerebro.broker.set_cash(1000000)
+Blank | 
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Target", candle="15m", holding="overnight")
+
+stoch_raw = 100 * (close - lowest(low, 14)) / (highest(high, 14) - lowest(low, 14))
+stoch_percK = sma(stoch_raw, 3)
+stoch_percD = sma(stoch_percK, 3)
+long_term = wma(close, 40)
+
+def on_candle():
+    if stoch_percK > stoch_percD and stoch_percK < 50 and close > long_term:
+        if position == 0:
+            buy(units=6)
+    elif stoch_percK > 80:
+        close_position()

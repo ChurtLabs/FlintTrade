@@ -1,0 +1,54 @@
+LeftOut | from backtrader import Strategy, Cerebro
+LeftOut | import backtrader as bt
+LeftOut | import backtrader.indicators as btind
+Blank | 
+Blank | 
+Converted | class Reverse(Strategy):
+Converted |     params = (("fast", 9), ("slow", 21), ("size", 5))
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.fast = btind.EMA(self.data.close, period=self.params.fast)
+Converted |         self.slow = btind.ExponentialMovingAverage(self.data.close, period=self.params.slow)
+Changed |         self.cross = btind.CrossOver(self.fast, self.slow)
+    -> when two lines only touch and part again, Backtrader and FlintTrade can count the cross on another candle
+Blank | 
+Converted |     def next(self):
+Converted |         if self.cross[0] == 1:
+Converted |             if self.position.size < 0:
+Converted |                 self.close()
+Converted |             self.buy(size=self.params.size)
+Converted |         elif self.cross[0] == -1:
+Converted |             if self.position.size > 0:
+Converted |                 self.close()
+Converted |             self.sell(size=self.params.size)
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(Reverse)
+Converted | cerebro.broker.set_cash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Reverse", candle="15m", holding="overnight")
+
+fast = setting(9)
+slow = setting(21)
+size = setting(5)
+
+fast_value = ema(close, fast)
+slow_value = ema(close, slow)
+
+exits(open_entries=1000)
+
+def on_candle():
+    if crosses_above(fast_value, slow_value):
+        if position < 0:
+            close_position()
+        buy(units=size)
+    elif crosses_below(fast_value, slow_value):
+        if position > 0:
+            close_position()
+        sell(units=size)

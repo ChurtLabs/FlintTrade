@@ -1,0 +1,19 @@
+Converted | latest close > latest sma( latest close , 50 )
+Converted | latest rsi( 14 ) > 60
+Converted | 1 day ago close <= 1 day ago ema( latest close , 20 )
+Converted | latest volume > latest sma( volume,20 ) * 1.5
+NotConverted | when to get out
+    -> a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away
+* Chartink looks for shares that pass; here you pick the instrument, and the strategy buys one unit when it passes. Change the size to suit you.
+* Chartink publishes no full description of its formulas, so this was read from its examples. Compare a few days with the scan before you rely on it.
+
+strategy("Scan", candle="1d", holding="overnight")
+
+passes = close > sma(close, 50) and rsi(close, 14) > 60 and close[1] <= ema(close, 20)[1] and volume > sma(volume, 20) * 1.5
+
+def on_candle():
+    if position == 0:
+        if passes:
+            buy(units=1)
+    else:
+        not_converted("when to get out", reason="a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away")

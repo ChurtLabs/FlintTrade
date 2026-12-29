@@ -1,0 +1,25 @@
+Converted | [0] 15 minuteMacd Line(26,12,9)Crossed above[0] 15 minuteMacd Signal(26,12,9)
+Converted | [0] 15 minuteADX DI Positive(14)Greater than equal to[0] 15 minuteADX DI Negative(14)
+Converted | Daily CloseGreater than1 day ago High
+Changed | Latest Close Greater than Latest Ema ( close,200 )
+    -> Chartink reads this larger candle while it is still being formed; here it is the last finished one
+Converted | Weekly Close Greater than 1 week ago Close
+Converted | [0] 15 minute CloseGreater than[=1] 15 minute High
+NotConverted | when to get out
+    -> a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away
+* Chartink looks for shares that pass; here you pick the instrument, and the strategy buys one unit when it passes. Change the size to suit you.
+* Chartink publishes no full description of its formulas, so this was read from its examples. Compare a few days with the scan before you rely on it.
+
+strategy("Scan", candle="15m", holding="overnight")
+
+day_high = larger("1d", high, previous=True)
+day_ema = larger("1d", ema(close, 200))
+week_close = larger("1w", close, previous=True)
+passes = crosses_above(macd(close, 12, 26, 9), macd_signal(close, 12, 26, 9)) and plus_di(14) >= minus_di(14) and close > day_high and close > day_ema and close > week_close and close > value_when(new_day, high)
+
+def on_candle():
+    if position == 0:
+        if passes:
+            buy(units=1)
+    else:
+        not_converted("when to get out", reason="a scan does not say when to get out; add a stop, a target or a rule of your own, and then take this line away")

@@ -1,0 +1,50 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class Channel(bt.Strategy):
+Converted |     params = (('entry', 20), ('exit', 10))
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.up = bt.ind.Highest(self.data.high(-1), period=self.p.entry)
+Converted |         self.down = bt.ind.Lowest(self.data.low(-1), period=self.p.exit)
+Converted |         self.trend = bt.ind.EMA(period=50)
+Converted |         self.count = 0
+Blank | 
+Converted |     def next(self):
+Converted |         if self.position and self.data.close[0] < self.down[0]:
+Converted |             self.sell(size=self.position.size)
+Converted |             self.count += 1
+Converted |         if not self.position and self.count < 25:
+Converted |             if self.data.close[0] > self.up[0] and self.trend[0] > self.trend[-1]:
+Converted |                 self.buy(size=4)
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(Channel)
+Converted | cerebro.broker.set_cash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Channel", candle="15m", holding="overnight")
+
+entry = setting(20)
+exit = setting(10)
+
+up = highest(high[1], entry)
+down = lowest(low[1], exit)
+trend = ema(close, 50)
+
+count = remember(0)
+
+def on_candle():
+    # Backtrader starts once every indicator has a value.
+    if not is_missing(trend):
+        if position != 0 and close < down:
+            close_position()
+            count = count + 1
+        if position == 0 and count < 25:
+            if close > up and trend > trend[1]:
+                buy(units=4)

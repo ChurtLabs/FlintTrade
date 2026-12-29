@@ -1,0 +1,2 @@
+Plot(RSI(14), "RSI", colorRed);
+Buy = 0;

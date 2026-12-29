@@ -43,6 +43,9 @@ allow = [
 exceptions = [
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
     { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # The names of Unicode characters, for flinttrade-strategy-import's Python
+    # parser: a permissive licence that asks only to keep its notice.
+    { crate = "ruff_unicode_names2", allow = ["Unicode-DFS-2016"] },
 ]
 
 [licenses.private]

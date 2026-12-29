@@ -1,0 +1,50 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class Momentum(bt.Strategy):
+Converted |     params = (('period', 40),)
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.mom = bt.indicators.ROC(self.data.close, period=self.p.period)
+Converted |         self.bar = 0
+Blank | 
+Converted |     def next(self):
+Converted |         self.bar += 1
+Converted |         if self.bar % 5 != 0:
+Converted |             return
+Converted |         if self.mom[0] > 0.005:
+Changed |             self.order_target_percent(target=0.95)
+    -> it is sized in whole units at the candle's close
+    -> Backtrader tops up or trims an open position as the price moves; here it stays as it is
+Converted |         elif self.mom[0] < -0.005:
+Converted |             self.order_target_percent(target=0.0)
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+Converted | cerebro.addstrategy(Momentum)
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1, timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.broker.setcash(1000000)
+Changed | cerebro.addsizer(bt.sizers.PercentSizer, percents=90)
+    -> it is sized in whole units at the candle's close
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Momentum", candle="15m", holding="overnight")
+
+period = setting(40)
+
+mom = (close - close[period]) / close[period]
+
+bar = remember(0)
+
+def on_candle():
+    # Backtrader starts once every indicator has a value.
+    if not is_missing(mom):
+        bar = bar + 1
+        if not bar % 5 != 0:
+            if mom > 0.005:
+                if position <= 0:
+                    buy(equity_percent=95)
+            elif mom < -(0.005):
+                close_position()

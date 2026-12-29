@@ -1,0 +1,39 @@
+Blank | /* Always in the market,
+Blank |    long or short, at the close */
+Converted | SetOption("InitialEquity", 200000);
+Converted | SetTradeDelays(0,0,0,0);
+Converted | BuyPrice = SellPrice = ShortPrice = CoverPrice = Close;
+Converted | PositionSize = 25 * BuyPrice;
+Changed | up = C > MA(C, 20) AND RSI(14) > 50;
+    -> AmiBroker starts this average from the first value and FlintTrade from an average; the difference fades over the first candles
+Changed | dn = C < MA(C, 20) AND RSI(14) < 50;
+    -> AmiBroker starts this average from the first value and FlintTrade from an average; the difference fades over the first candles
+Converted | Buy = up;
+Converted | Sell = dn;
+Converted | Short = Sell;
+Converted | Cover = Buy;
+Converted | Buy = ExRem(Buy, Sell); Sell = ExRem(Sell, Buy);
+Converted | Short = ExRem(Short, Cover); Cover = ExRem(Cover, Short);
+LeftOut | Filter = Buy OR Short;
+LeftOut | AddColumn(C, "Close", 1.2);
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+up = close > sma(close, 20) and rsi(close, 14) > 50
+dn = close < sma(close, 20) and rsi(close, 14) < 50
+
+test(fill="same_close", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if up:
+            buy(units=25)
+        elif dn:
+            sell(units=25)
+    elif position > 0:
+        if dn:
+            sell(units=25)
+    elif position < 0:
+        if up:
+            buy(units=25)

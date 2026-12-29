@@ -1,0 +1,23 @@
+Converted | Buy = Ref(Cross(C, WMA(C, 10)), -1);
+Converted | Sell = Ref(Cross(WMA(C, 10), C), -1);
+Converted | BuyPrice = O;
+Converted | SellPrice = O;
+Converted | period = Optimize("Period", 3, 2, 10, 1);
+Converted | Buy = Buy AND Ref(ROC(C, period), -1) > 0;
+* The formula does not say how many candles its orders wait (SetTradeDelays); AmiBroker's own settings do. Here they wait none, as the signals already look one candle back.
+* The formula does not say how much to buy; AmiBroker's own settings do. Here it buys one unit. Change the size to suit you.
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+period = setting(3, min=2, max=10, step=1, label="Period")
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if crosses_above(close, wma(close, 10)) and (close - close[period]) / close[period] * 100 > 0:
+            buy(units=1)
+    elif position > 0:
+        if crosses_above(wma(close, 10), close):
+            close_position()

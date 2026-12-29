@@ -1,0 +1,75 @@
+LeftOut | import pandas as pd
+LeftOut | import numpy as np
+Blank | 
+Converted | STOP_LOSS = 0.01
+Converted | TARGET = 0.02
+Blank | 
+Converted | data = pd.read_csv('data.csv')
+Converted | delta = data['Close'].diff()
+Converted | gain = delta.where(delta > 0, 0).rolling(window=14).mean()
+Converted | loss = -delta.where(delta < 0, 0).rolling(window=14).mean()
+Converted | data['RSI'] = 100 - (100 / (1 + gain / loss))
+Converted | data['SMA'] = data['Close'].rolling(50).mean()
+Blank | 
+Converted | in_position = False
+Converted | buy_price = None
+Converted | wins = 0
+Converted | results = []
+Blank | 
+Converted | for index, row in data.iterrows():
+Converted |     if pd.isna(row['SMA']):
+Converted |         continue
+Converted |     if not in_position:
+Converted |         if row['RSI'] < 35 and row['Close'] > row['SMA'] * 0.99:
+Converted |             in_position = True
+Converted |             buy_price = row['Close']
+Converted |     else:
+Converted |         change = (row['Close'] - buy_price) / buy_price
+Converted |         if change <= -STOP_LOSS or change >= TARGET:
+Converted |             in_position = False
+LeftOut |             results.append(change)
+Converted |             if change > 0:
+Converted |                 wins += 1
+Converted |         elif row['RSI'] > 70:
+Converted |             in_position = False
+LeftOut |             results.append(change)
+Blank | 
+LeftOut | print('Win rate', wins / len(results))
+LeftOut | print('Total', np.sum(results))
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and keeps its own account of its trades, which is left out. Here it holds as many units as the setting called units, bought or sold at the close of the candle on which in_position changes, also where the script counts another price, such as its stop.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+STOP_LOSS = setting(0.01)
+TARGET = setting(0.02)
+# How many units to hold.
+units = setting(1)
+
+delta = close - close[1]
+gain = sma(delta if delta > 0 else 0, 14)
+loss = -sma(delta if delta < 0 else 0, 14)
+RSI = 100 * gain / (gain + loss)
+SMA = sma(close, 50)
+
+in_position = remember(False)
+buy_price = remember(None)
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    if not is_missing(SMA):
+        condition = not in_position
+        if condition:
+            if RSI < 35 and close > SMA * 0.99:
+                in_position = True
+                buy_price = close
+        elif (close - buy_price) / buy_price <= -STOP_LOSS or (close - buy_price) / buy_price >= TARGET:
+            in_position = False
+        elif RSI > 70:
+            in_position = False
+    if in_position:
+        if position == 0:
+            buy(units=units)
+    elif position != 0:
+        close_position()

@@ -1,0 +1,59 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+Blank | 
+Blank | 
+Converted | def rsi(series, period=14):
+Converted |     delta = series.diff()
+Converted |     gain = delta.clip(lower=0)
+Converted |     loss = -delta.clip(upper=0)
+Converted |     avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
+Converted |     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
+Converted |     rs = avg_gain / avg_loss
+Converted |     return 100 - 100 / (1 + rs)
+Blank | 
+Blank | 
+Converted | def backtest(df, lower=30, upper=70):
+Converted |     df = df.copy()
+Converted |     df['rsi'] = rsi(df['Close'], 14)
+Converted |     df['position'] = np.nan
+Converted |     df.loc[df['rsi'] < lower, 'position'] = 1
+Converted |     df.loc[df['rsi'] > upper, 'position'] = -1
+Converted |     df['position'] = df['position'].ffill().fillna(0)
+Converted |     df['returns'] = np.log(df['Close'] / df['Close'].shift(1))
+Converted |     df['strategy'] = df['position'].shift(1) * df['returns']
+Converted |     return df
+Blank | 
+Blank | 
+Converted | if __name__ == '__main__':
+Converted |     df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted |     df = backtest(df)
+LeftOut |     print(np.exp(df['strategy'].cumsum()).iloc[-1])
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and has no size: it works out what holding a position would have earned. Here it holds as many units as the setting called units, bought or sold at the close.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+# How many units to hold.
+units = setting(1)
+
+delta = close - close[1]
+gain = max(delta, 0)
+loss = -min(delta, 0)
+avg_gain = ema(gain, 27)
+avg_loss = ema(loss, 27)
+rsi_ = 100 * avg_gain / (avg_gain + avg_loss)
+position_ = 1 if rsi_ < 30 else None
+position_value = -(1) if rsi_ > 70 else position_
+position_2 = or_else(value_when(not is_missing(position_value), position_value), 0)
+
+test(fill="same_close", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    if position_2 > 0:
+        if position <= 0:
+            buy(units=units)
+    elif position_2 < 0:
+        if position >= 0:
+            sell(units=units)
+    elif position != 0:
+        close_position()

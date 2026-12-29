@@ -1,0 +1,61 @@
+LeftOut | import pandas as pd
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | df['EMA_fast'] = df['Close'].ewm(span=9, adjust=False).mean()
+Converted | df['EMA_slow'] = df['Close'].ewm(span=21, adjust=False).mean()
+Blank | 
+Converted | position = 0
+Converted | entry_price = 0
+Converted | trades = []
+Blank | 
+Converted | for i in range(1, len(df)):
+Blank |     # Bullish crossover
+Converted |     if df['EMA_fast'].iloc[i] > df['EMA_slow'].iloc[i] and df['EMA_fast'].iloc[i-1] <= df['EMA_slow'].iloc[i-1]:
+Converted |         if position == 0:
+Converted |             position = 1
+Converted |             entry_price = df['Close'].iloc[i]
+LeftOut |             trades.append({'type': 'BUY', 'price': entry_price, 'time': df.index[i]})
+Blank |     # Bearish crossover
+Converted |     elif df['EMA_fast'].iloc[i] < df['EMA_slow'].iloc[i] and df['EMA_fast'].iloc[i-1] >= df['EMA_slow'].iloc[i-1]:
+Converted |         if position == 1:
+Converted |             position = 0
+Converted |             exit_price = df['Close'].iloc[i]
+Converted |             pnl = exit_price - entry_price
+LeftOut |             trades.append({'type': 'SELL', 'price': exit_price, 'time': df.index[i], 'pnl': pnl})
+Blank | 
+LeftOut | trades_df = pd.DataFrame(trades)
+    -> it is what the loop leaves at its end
+LeftOut | print(f"Total trades: {len(trades_df)}")
+LeftOut | print(trades_df['pnl'].sum())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and keeps its own account of its trades, which is left out. Here it holds as many units as the setting called units, bought or sold at the close of the candle on which position changes, also where the script counts another price, such as its stop.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+# How many units to hold.
+units = setting(1)
+
+EMA_fast = ema(close, 9)
+EMA_slow = ema(close, 21)
+
+position_ = remember(0)
+
+test(fill="same_close", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # The script's loop starts with this candle.
+    if candle_number >= 1:
+        # Bullish crossover
+        if EMA_fast > EMA_slow and EMA_fast[1] <= EMA_slow[1]:
+            if position_ == 0:
+                position_ = 1
+        # Bearish crossover
+        elif EMA_fast < EMA_slow and EMA_fast[1] >= EMA_slow[1]:
+            condition = position_ == 1
+            if condition:
+                position_ = 0
+        if position_ > 0:
+            if position == 0:
+                buy(units=units)
+        elif position != 0:
+            close_position()

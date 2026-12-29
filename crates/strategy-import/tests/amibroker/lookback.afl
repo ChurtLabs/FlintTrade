@@ -1,0 +1,6 @@
+Buy = Ref(Cross(C, WMA(C, 10)), -1);
+Sell = Ref(Cross(WMA(C, 10), C), -1);
+BuyPrice = O;
+SellPrice = O;
+period = Optimize("Period", 3, 2, 10, 1);
+Buy = Buy AND Ref(ROC(C, period), -1) > 0;
