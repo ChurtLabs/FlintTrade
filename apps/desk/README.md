@@ -107,6 +107,10 @@ and says so plainly when it is not. See [Journal](#journal). An **Automation**
 window (Tools menu, profile menu, the Automation widget, Ctrl+Shift+A or
 Cmd+Shift+A) shows the engine's strategies, scheduled jobs, scan alerts and
 order audit once signed in, read only. See [Automation](#automation).
+A **Strategies** window (Tools menu, profile menu, Ctrl+Shift+S or
+Cmd+Shift+S) turns a script from another platform into a FlintTrade strategy,
+says what became of every line, and lists the saved ones. See
+[Strategies](#strategies).
 An **Unsloth Studio** window (Tools menu, profile menu, Ctrl+Shift+U or Cmd+Shift+U)
 connects to the Unsloth Studio you run yourself, by its address and an API
 key made in Unsloth Studio. See [Unsloth Studio](#unsloth-studio). An **Evaluation** window (Tools menu, profile menu,
@@ -552,6 +556,32 @@ that uses AI are cut.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows
   nothing read, and never a made-up strategy, job or alert.
+
+## Strategies
+
+A window of its own, opened from the Tools menu, the profile menu or
+Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
+**Import** and **Saved**.
+
+- **Import.** Paste a script or open its file, and choose **Convert**. The
+  platform is worked out from the text and can be picked by hand. The candle
+  and the price step are asked for because some scripts leave them out. The
+  desk reads the script itself (`crates/strategy-import`), so this needs no
+  engine and no sign-in, and the script is never run.
+- **What became of each line.** The script stands on the left with a mark on
+  every line. On the right the lines are grouped, what matters most first:
+  **Not converted**, **Works differently**, **Left out, no effect on orders**
+  and **Converted**. Pressing a line shows it in the script.
+- **Saving.** `POST /api/v1/strategy-files` keeps the strategy, the script and
+  the report together, as version 1. It is sent once and never retried; when
+  the answer is lost, the window says it is not known whether it was saved.
+- **Saved.** `GET /api/v1/strategy-files`, with **Remove** (`DELETE`) and
+  **Undo**, which brings it back with `POST`.
+- **What it never does.** It starts no strategy and sends, changes or cancels
+  no order. A saved strategy cannot be started from the desk yet.
+- **Without the engine.** Signed out, a script can still be read, but not
+  saved. The window says so and offers **Open System**. When this engine has
+  no routes for saved strategies, it says that too.
 
 ## Unsloth Studio
 
@@ -1583,7 +1613,7 @@ draw well on a computer. What is NSH, and what the option changes:
   the top bar and the Layouts and Widgets menus are GPUI Kit's, placed by
   the shell.
 - **Every window is an NSH page too**: Automation, Evaluation, Settings,
-  the Journal and Unsloth Studio, each inside its GPUI Kit window, which
+  Strategies, the Journal and Unsloth Studio, each inside its GPUI Kit window, which
   keeps the Practice frame and Escape to close; their reads, their writes,
   their rules and what they never write are as before. Every box keeps
   what is typed while the page changes: the Evaluation window's id boxes,

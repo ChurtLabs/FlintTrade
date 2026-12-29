@@ -2098,3 +2098,87 @@ fn the_agent_is_asked_once_marked_practice_and_its_answers_are_told_apart() {
     let last = seen.last().expect("the stop");
     assert_eq!(body(last), serde_json::json!({"square_off": true}));
 }
+
+#[test]
+fn strategies_are_listed_saved_removed_and_brought_back() {
+    use super::client::Kept;
+
+    let ok = |data: &str| Reply::Sized(200, format!(r#"{{"status":"success","data":{data}}}"#));
+    let fake = Fake::start(vec![
+        ok(
+            r#"{"strategies":[{"id":7,"name":"EMA cross","latest":2,"platform":"pine","created_ms":1,"updated_ms":2},{"id":3,"name":"Mine","latest":1,"platform":null,"created_ms":1,"updated_ms":1}]}"#,
+        ),
+        Reply::Sized(
+            201,
+            r#"{"status":"success","data":{"id":8,"version":1}}"#.to_owned(),
+        ),
+        ok(r#"{"id":8}"#),
+        ok(r#"{"id":8}"#),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let Ok(Kept::Done(list)) = client.strategy_files(&session) else {
+        panic!("the list");
+    };
+    assert_eq!(list.strategies[0].platform.as_deref(), Some("pine"));
+    assert_eq!(list.strategies[1].platform, None);
+    let Ok(Kept::Done(saved)) = client.save_strategy(&session, br#"{"strategy":{}}"#) else {
+        panic!("saved");
+    };
+    assert_eq!((saved.id, saved.version), (8, 1));
+    assert_eq!(client.remove_strategy(&session, 8), Ok(Kept::Done(())));
+    assert_eq!(client.restore_strategy(&session, 8), Ok(Kept::Done(())));
+    let (seen, _) = fake.finish();
+    for (request, line) in seen.iter().zip([
+        "GET /api/v1/strategy-files HTTP",
+        "POST /api/v1/strategy-files HTTP",
+        "DELETE /api/v1/strategy-files/8 HTTP",
+        "POST /api/v1/strategy-files/8/restore HTTP",
+    ]) {
+        assert!(request.starts_with(line), "{request}");
+        assert!(!request.to_lowercase().contains("x-flinttrade-mode"));
+    }
+    assert!(seen[1].ends_with(r#"{"strategy":{}}"#));
+}
+
+#[test]
+fn a_strategy_not_saved_says_why_and_a_lost_answer_is_not_a_refusal() {
+    use super::client::Kept;
+
+    let fake = Fake::start(vec![
+        Reply::Sized(
+            413,
+            r#"{"status":"error","code":"origin_too_large","message":"Not saved. Too large."}"#
+                .to_owned(),
+        ),
+        // An engine without these paths, and a strategy that is gone.
+        Reply::Sized(
+            404,
+            r#"{"status":"error","message":"Not Found"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            404,
+            r#"{"status":"error","code":"strategy_not_found","message":"Gone."}"#.to_owned(),
+        ),
+        Reply::Hang,
+        Reply::Hang,
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert_eq!(
+        client.save_strategy(&session, b"{}"),
+        Ok(Kept::Refused(Some("Not saved. Too large.".to_owned())))
+    );
+    assert_eq!(client.strategy_files(&session), Ok(Kept::NotKept));
+    assert_eq!(
+        client.remove_strategy(&session, 4),
+        Ok(Kept::Refused(Some("Gone.".to_owned())))
+    );
+    assert_eq!(client.save_strategy(&session, b"{}"), Ok(Kept::Unknown));
+    assert!(client.strategy_files(&session).is_err());
+    assert_eq!(
+        client.save_strategy(&session, b"{}"),
+        Err(LinkError::SessionEnded)
+    );
+}

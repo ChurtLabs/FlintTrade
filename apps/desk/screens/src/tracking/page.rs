@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 use super::assistant::{self, Assistant};
 use super::board::{Cell, Table};
 use super::plot::{self, Plot};
-use super::{Action, Tone, empty_state, ink, labelled_switch, numbers, post};
+use super::script::{self, Script};
+use super::{Action, Tone, code, empty_state, ink, labelled_switch, numbers, post};
 use crate::chrome::token;
 use crate::icons::{Glyph, icon_in};
 use crate::look::LOOK_TOKENS;
@@ -235,6 +236,13 @@ pub enum Part {
         #[serde(default)]
         legend: Option<(String, String)>,
     },
+    /// A script beside what became of its lines ([`script`]).
+    Script {
+        /// The script and the groups.
+        script: Box<Script>,
+        /// Its height in points.
+        height: f32,
+    },
     /// A line across.
     Rule,
 }
@@ -442,6 +450,9 @@ pub struct Field {
     /// of it is needed); what is typed is taken as usual.
     #[serde(default)]
     pub no_paste: bool,
+    /// It holds code: small, in the code typeface.
+    #[serde(default)]
+    pub code: bool,
 }
 
 /// One line of a log.
@@ -500,6 +511,7 @@ enum Kind {
     Chat,
     Bars,
     Calendar,
+    Script,
     Rule,
 }
 
@@ -523,6 +535,7 @@ impl Part {
             Self::Chat { .. } => Kind::Chat,
             Self::Bars { .. } => Kind::Bars,
             Self::Calendar { .. } => Kind::Calendar,
+            Self::Script { .. } => Kind::Script,
             Self::Rule => Kind::Rule,
         }
     }
@@ -771,6 +784,16 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
             }
             Kind::Bars => pad(bars(part)).into_element(),
             Kind::Calendar => pad(calendar(part)).into_element(),
+            Kind::Script => {
+                let shown = computed(move || match part.get() {
+                    Some(Part::Script { script, .. }) => *script,
+                    _ => Script::default(),
+                });
+                script::draw(key, shown, move || match part.get() {
+                    Some(Part::Script { height, .. }) => height,
+                    _ => 400.0,
+                })
+            }
             Kind::Rule => view()
                 .w_full()
                 .h(px(1.0))
@@ -982,8 +1005,8 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
         Some(Part::Field { field }) => field,
         _ => Field::default(),
     });
-    let (masked, numeric, width, rows, no_paste) =
-        f.with_untracked(|f| (f.masked, f.numeric, f.width, f.lines, f.no_paste));
+    let (masked, numeric, width, rows, no_paste, is_code) =
+        f.with_untracked(|f| (f.masked, f.numeric, f.width, f.lines, f.no_paste, f.code));
     let multiline = rows.is_some() && !masked;
     let first = f.with_untracked(|f| if f.masked { None } else { f.value.clone() });
     let draft = signal(first.unwrap_or_default());
@@ -1018,7 +1041,7 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                 .value(move || draft.get())
                 .placeholder(move || f.with(|f| f.hint.clone()))
                 .masked(masked)
-                .auto_correct(!masked && !numeric)
+                .auto_correct(!masked && !numeric && !is_code)
                 .when(numeric, |i| i.keyboard_type(KeyboardType::Decimal))
                 .readonly(move || f.with(|f| f.readonly))
                 .multiline(multiline)
@@ -1045,7 +1068,8 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                         theme().input
                     }
                 })
-                .text_sm()
+                .when(!is_code, |i| i.text_sm())
+                .when(is_code, |i| i.text_xs().font_family(code))
                 .when(numeric, |i| i.font_family(numbers))
                 .text_color(move || theme().foreground)
                 .on_change(move |typed: &str| {

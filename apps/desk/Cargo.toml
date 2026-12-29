@@ -31,6 +31,11 @@ flinttrade-models = { path = "../../crates/models", default-features = false }
 flinttrade-report = { path = "../../crates/report" }
 # The notice history (notices.db) only: no DuckDB and no command line.
 flinttrade-store = { path = "../../crates/store", default-features = false }
+# Strategies: the file, and what turns another platform's script into one
+# with a report on every line. Neither reads a file or the network, and a
+# script is only read, never run.
+flinttrade-strategy = { path = "../../crates/strategy" }
+flinttrade-strategy-import = { path = "../../crates/strategy-import" }
 # The desk's logic with no UI toolkit (see core/README.md): no GPUI, GPUI
 # Kit or NSH, which a test in the crate checks against the lock.
 flinttrade-desk-core = { path = "core" }
