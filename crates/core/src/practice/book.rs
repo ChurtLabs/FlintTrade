@@ -1,27 +1,28 @@
 //! The Practice book's operations: place, fill, cancel, modify, mark,
 //! square off, settle, and change capital or policy.
 
+mod expiry;
+
 use std::collections::BTreeMap;
 
-use rust_decimal::{Decimal, RoundingStrategy};
+use rust_decimal::Decimal;
 use time::Date;
 
+pub use self::expiry::{Delivery, Expired, Settled, Settlement};
 use super::config::{MAX_CAPITAL, PracticeConfig};
 use super::margin::{estimate_margin, is_future_position};
 use super::{
-    Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, MAX_PRICE, MAX_QUANTITY, PracticeBook,
-    PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
-    RESTORED_FROM_BACKUP, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS, SQUARE_OFF_STRATEGY,
+    Capital, DailyPnl, FillCharges, MAX_PRICE, MAX_QUANTITY, PracticeBook, PracticeOrder,
+    PracticePosition, PracticeStatus, PracticeTrade, PriceSource, RESTORED_FROM_BACKUP, Refusal,
+    SQUARE_OFF_MARK_MAX_AGE_SECONDS, SQUARE_OFF_STRATEGY,
 };
 use crate::codes::{OrderType, Product, Side};
 use crate::ist::IstDateTime;
 use crate::orders::charges::estimate_practice_fill;
-use crate::orders::expiry::contract_expiry_date;
 use crate::orders::lots::Trader;
 use crate::orders::rules::{
     OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, rules_broker,
 };
-use crate::orders::symbol::parse_option_symbol;
 use crate::orders::tick::{TickRounding, round_to_tick};
 use crate::safety::overtrading::OvertradingRefusal;
 
@@ -114,32 +115,12 @@ pub struct ModifyRequest {
     pub order_type: Option<OrderType>,
 }
 
-/// One option closed at expiry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Settled {
-    /// Contract symbol.
-    pub symbol: String,
-    /// Exchange.
-    pub exchange: String,
-    /// Product.
-    pub product: Product,
-    /// The signed quantity that was open.
-    pub quantity: i64,
-    /// The contract's expiry date.
-    pub expiry: Date,
-    /// The underlying's settlement price.
-    pub settlement_price: Decimal,
-    /// The per-unit value it closed at.
-    pub value: Decimal,
-}
-
-/// What an expiry settlement did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Settlement {
-    /// Options closed, in exchange, symbol and product order.
-    pub settled: Vec<Settled>,
-    /// Underlyings with an expired option but no settlement price, sorted.
-    pub needs_price: Vec<String>,
+/// How a fill is charged.
+enum Charging {
+    /// From the shared table, as any fill.
+    Estimate,
+    /// As given.
+    Set(FillCharges),
 }
 
 /// What the intraday square-off did on one check.
@@ -651,7 +632,7 @@ impl PracticeBook {
                 &strategy,
                 source,
                 unit_margin,
-                true,
+                Charging::Estimate,
                 now,
             );
         }
@@ -801,7 +782,7 @@ impl PracticeBook {
                 &order.strategy,
                 Some(PriceSource::Ltp),
                 order.unit_margin,
-                true,
+                Charging::Estimate,
                 now,
             );
             self.refresh_used_margin();
@@ -1039,7 +1020,7 @@ impl PracticeBook {
                 mark,
                 SQUARE_OFF_STRATEGY,
                 None,
-                true,
+                Charging::Estimate,
                 now,
             );
         }
@@ -1233,7 +1214,7 @@ impl PracticeBook {
                 slipped(price, &exchange, side, self.slippage),
                 SQUARE_OFF_STRATEGY,
                 Some(PriceSource::Ltp),
-                true,
+                Charging::Estimate,
                 now,
             );
         }
@@ -1320,7 +1301,7 @@ impl PracticeBook {
         price: Decimal,
         strategy: &str,
         price_source: Option<PriceSource>,
-        estimate_charges: bool,
+        charging: Charging,
         now: IstDateTime,
     ) {
         let side = if net > 0 { Side::Sell } else { Side::Buy };
@@ -1360,107 +1341,9 @@ impl PracticeBook {
             strategy,
             price_source,
             None,
-            estimate_charges,
+            charging,
             now,
         );
-    }
-
-    /// Closes every option whose expiry day is before `today` at its
-    /// intrinsic value from the underlying's settlement price (`max(0, price
-    /// - strike)` for a call, `max(0, strike - price)` for a put, to the
-    /// paisa, half to even), with no charges, and cancels the resting orders
-    /// on each settled contract. An option whose underlying has no price
-    /// stays open and its underlying is listed under `needs_price`.
-    ///
-    /// `prices` maps an underlying (`NIFTY`) to its settlement price.
-    ///
-    /// # Errors
-    ///
-    /// [`Refusal::SettlementPriceNotPositive`] for a price that is not
-    /// positive; the book is unchanged.
-    pub fn settle_expired_options(
-        &mut self,
-        prices: &BTreeMap<String, Decimal>,
-        today: Date,
-        now: IstDateTime,
-    ) -> Result<Settlement, Refusal> {
-        let mut settlement_prices = BTreeMap::new();
-        for (name, price) in prices {
-            if *price <= Decimal::ZERO || !price_in_range(*price) {
-                return Err(Refusal::SettlementPriceNotPositive(name.clone()));
-            }
-            settlement_prices.insert(clean(name), *price);
-        }
-        let mut open: Vec<&PracticePosition> =
-            self.positions.iter().filter(|p| p.net_qty != 0).collect();
-        open.sort_by(|a, b| {
-            (&a.exchange, &a.symbol, a.product.code()).cmp(&(
-                &b.exchange,
-                &b.symbol,
-                b.product.code(),
-            ))
-        });
-        let mut outcome = Settlement::default();
-        for position in open {
-            let Some(parts) = parse_option_symbol(&position.symbol) else {
-                continue;
-            };
-            let Ok(Some(expiry)) = contract_expiry_date(&parts.expiry, &position.exchange) else {
-                continue;
-            };
-            if expiry >= today {
-                continue;
-            }
-            let Some(settlement) = settlement_prices.get(&parts.underlying).copied() else {
-                if !outcome.needs_price.contains(&parts.underlying) {
-                    outcome.needs_price.push(parts.underlying.clone());
-                }
-                continue;
-            };
-            let Ok(strike) = parts.strike.parse::<Decimal>() else {
-                continue;
-            };
-            let intrinsic = if parts.option_type == "CE" {
-                settlement - strike
-            } else {
-                strike - settlement
-            };
-            let value = intrinsic
-                .max(Decimal::ZERO)
-                .round_dp_with_strategy(2, RoundingStrategy::MidpointNearestEven);
-            outcome.settled.push(Settled {
-                symbol: position.symbol.clone(),
-                exchange: position.exchange.clone(),
-                product: position.product,
-                quantity: position.net_qty,
-                expiry,
-                settlement_price: settlement,
-                value,
-            });
-        }
-        outcome.needs_price.sort();
-        if !outcome.settled.is_empty() {
-            for due in outcome.settled.clone() {
-                self.cancel_where(
-                    |order| order.symbol == due.symbol && order.exchange == due.exchange,
-                    now,
-                );
-                self.close_position(
-                    &due.exchange,
-                    &due.symbol,
-                    due.product,
-                    due.quantity,
-                    due.value,
-                    EXPIRY_STRATEGY,
-                    None,
-                    false,
-                    now,
-                );
-            }
-            self.refresh_used_margin();
-            self.record_daily_pnl(now);
-        }
-        Ok(outcome)
     }
 
     // ------------------------------------------------------------------
@@ -1651,11 +1534,11 @@ impl PracticeBook {
         strategy: &str,
         price_source: Option<PriceSource>,
         unit_margin: Option<Decimal>,
-        estimate_charges: bool,
+        charging: Charging,
         now: IstDateTime,
     ) {
-        let charges = if estimate_charges {
-            match estimate_practice_fill(
+        let charges = match charging {
+            Charging::Estimate => match estimate_practice_fill(
                 symbol,
                 exchange,
                 product.code(),
@@ -1666,9 +1549,8 @@ impl PracticeBook {
             ) {
                 Ok(breakdown) => FillCharges::Estimated(breakdown),
                 Err(refused) => FillCharges::Unavailable(refused.code()),
-            }
-        } else {
-            FillCharges::NotEstimated
+            },
+            Charging::Set(charges) => charges,
         };
         let id = self.next_trade_id;
         self.next_trade_id += 1;

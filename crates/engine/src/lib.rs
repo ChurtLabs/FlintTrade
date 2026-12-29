@@ -43,6 +43,8 @@
 //!   orders rest and fill from live ticks ([`Engine::on_tick`]); the MIS
 //!   square-off prices every open MIS position from its latest tick, no
 //!   older than 120 seconds ([`Engine::practice_square_off`]).
+//! - [`settlement`]: Practice's options and futures after their expiry day
+//!   ([`Engine::settle_practice_expiry`]).
 //!
 //! # Live stays locked
 //!
@@ -77,6 +79,7 @@ pub mod orders;
 pub mod pin;
 pub mod practice;
 pub mod session;
+pub mod settlement;
 pub mod signin;
 pub mod words;
 
@@ -203,6 +206,8 @@ pub struct Services {
     pub contracts: Box<dyn ContractListings>,
     /// The broker's margin for a contract sold first, or a future.
     pub margins: Box<dyn BrokerMargins>,
+    /// The closing prices expired contracts settle at.
+    pub closes: Box<dyn settlement::ClosingPrices>,
     /// The saved Practice account. `None` keeps the book in memory.
     pub practice: Option<PathBuf>,
     /// The saved order limits. `None` keeps them in memory.
@@ -228,6 +233,7 @@ impl Services {
             feed: Box::new(NoTickFeed),
             contracts: Box::new(NoListings),
             margins: Box::new(NoMargins),
+            closes: Box::new(settlement::NoCloses),
             practice: None,
             limits: None,
             pin: Box::new(NoPin),

@@ -19,6 +19,8 @@ exact decimals, so its answer may differ from a float in the last place; the
 replay compares within a part in 10^12. Where float rounding changes a
 decision (a margin that is exactly the capital left), the step carries the
 register entry ``practice-exact-money`` and the exact answer under ``rust``.
+The settlement of an expired option in the money carries
+``practice-expiry-settlement``: the Rust charges the tax on it.
 
 The recorder only reads Python and may be run again at any time::
 
@@ -42,6 +44,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "crates" / "core" / "tests" / "vectors" / "practice"
 IST = timezone(timedelta(hours=5, minutes=30))
 REGISTER = "practice-exact-money"
+EXPIRY_REGISTER = "practice-expiry-settlement"
 # A Monday, mid-session, in IST.
 BASE = datetime(2026, 12, 21, 10, 0, tzinfo=IST)
 
@@ -419,6 +422,7 @@ def record(
     steps: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
     rust: dict[int, Any] | None = None,
+    register: str = REGISTER,
 ) -> dict[str, Any]:
     CLOCK.now = BASE.timestamp()
     IDS.count = 0
@@ -434,7 +438,7 @@ def record(
         answer = run_step(engine, step)
         entry = {"at": at, **step, "python": {"result": result(engine, answer), "state": state(engine)}}
         if rust and index in rust:
-            entry["register"] = REGISTER
+            entry["register"] = register
             entry["rust"] = rust[index]
         recorded.append(entry)
     engine.close()
@@ -720,6 +724,8 @@ def closing_and_money() -> list[dict[str, Any]]:
                 settle({"NIFTY": 24080.35}, "2026-12-23"),
                 settle({"NIFTY": -1.0}, "2026-12-23"),
             ],
+            rust={6: {"needs_price": ["BANKNIFTY"]}},
+            register=EXPIRY_REGISTER,
         ),
         record(
             "capital adjustments",

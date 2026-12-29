@@ -21672,6 +21672,12 @@
        "net": "-9737.62"
       }
      }
+    },
+    "register": "practice-expiry-settlement",
+    "rust": {
+     "needs_price": [
+      "BANKNIFTY"
+     ]
     }
    },
    {

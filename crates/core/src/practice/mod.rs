@@ -57,8 +57,9 @@
 //!   position at a tick no older than
 //!   [`SQUARE_OFF_MARK_MAX_AGE_SECONDS`]; a position without one stays open
 //!   and is tried again on the next check, while the others close.
-//!   [`PracticeBook::settle_expired_options`] closes options after their
-//!   expiry day at intrinsic value, with no charges.
+//!   [`PracticeBook::settle_expired`] closes options and futures after their
+//!   expiry day at the underlying's closing price: an option exercised pays
+//!   the exercise tax, and a stock's contracts end in shares.
 //! - **Overtrading.** Each book has its own overtrading guard
 //!   ([`PracticeBook::admit_entry`]): a new entry is checked and counted; an
 //!   exit (an exit ticket, or an order the book proves only reduces its
@@ -77,8 +78,8 @@ use rust_decimal::Decimal;
 use time::Date;
 
 pub use book::{
-    DayMoney, EntryRefusal, IntradaySquareOff, ModifyRequest, PlaceRequest, Placed, Settled,
-    Settlement,
+    DayMoney, Delivery, EntryRefusal, Expired, IntradaySquareOff, ModifyRequest, PlaceRequest,
+    Placed, Settled, Settlement,
 };
 pub use config::{ConfigRefusal, LeverageSetting, PracticeConfig};
 
@@ -221,7 +222,7 @@ pub enum FillCharges {
     Estimated(ChargeBreakdown),
     /// The table cannot price this fill; the refusal's code.
     Unavailable(&'static str),
-    /// Not estimated (an expiry settlement).
+    /// None: a contract that expired without being exercised.
     NotEstimated,
     /// The total only, of a fill read back from the saved account.
     Recorded(Decimal),
