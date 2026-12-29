@@ -113,6 +113,7 @@ import OrderPadWidget, { stepQuantityOnLotGrid } from "../OrderPadWidget";
 import { practiceRefusal } from "@/lib/orderRules";
 import { OrderApiError, placeOrder, getPositionbook, getSymbol, searchSymbol } from "@/services/api";
 import { OrderPreflightRefusal } from "@/services/orderPreflightRefusal";
+import { useBrokerStore } from "@/stores/brokerStore";
 import { useOperatorSignalStore } from "@/stores/operatorSignalStore";
 import * as jotai from "jotai";
 import { clearPendingOrderOutcomes } from "@/lib/pendingOrderStore";
@@ -167,9 +168,21 @@ describe("stepQuantityOnLotGrid", () => {
   });
 });
 
+/** A connected broker that protects the price of market orders on shares itself. */
+function connectUpstox() {
+  useBrokerStore.setState({
+    accounts: [{
+      account_id: "TEST", broker: "upstox", label: "Test", status: "connected",
+      connected_at: null, error_message: null, is_primary: true, source: "native",
+    }],
+    activeAccountId: "native:upstox:TEST",
+  });
+}
+
 describe("OrderPadWidget", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    connectUpstox();
     selectedMode.current = "practice";
     mockOpenPositions.rows = [];
     mockOpenOrders.rows = [];
@@ -2022,6 +2035,7 @@ describe("OrderPadWidget shared pre-trade guards", () => {
 // ---------------------------------------------------------------------------
 describe("OrderPadWidget Practice review/confirm stage", () => {
   beforeEach(() => {
+    connectUpstox();
     useOperatorSignalStore.setState({ decisionStatus: "ready", layaPracticeStatus: "ready" });
     mockPlaceOrder.mockReset();
     mockPlaceOrder.mockResolvedValue({ orderId: "PRAC001" });

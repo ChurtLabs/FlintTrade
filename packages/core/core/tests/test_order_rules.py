@@ -46,6 +46,7 @@ CHECKS = NOT_PER_ORDER_CHECKS | {
     "exit_position_closed",
     "exit_quantity_capped",
     "price_band",
+    "algo_market_order",
     "note",
     "market_price_cap",
     "separate_stop_loss_target",
@@ -175,6 +176,10 @@ _TRIGGERS: dict[str, tuple[dict, dict]] = {
     ),
     "options-market-order-not-sent": ({"symbol": NIFTY_CE, "exchange": "NFO", "pricetype": "MARKET"}, {}),
     "algo-market-orders-fo-rejected": ({"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "pricetype": "MARKET"}, {}),
+    "algo-market-orders-nse-shares": ({"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "MARKET"}, {}),
+    "algo-market-orders-bse-shares": ({"symbol": "RELIANCE", "exchange": "BSE", "pricetype": "MARKET"}, {}),
+    "algo-market-orders-bse-futures": ({"symbol": "SENSEX31DEC26FUT", "exchange": "BFO", "pricetype": "MARKET"}, {}),
+    "algo-market-orders-mcx-futures": ({"symbol": "GOLDM05JAN27FUT", "exchange": "MCX", "pricetype": "MARKET"}, {}),
     "market-order-needs-trade-today": (
         {"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "pricetype": "MARKET"},
         {"traded_today": False},
@@ -182,6 +187,22 @@ _TRIGGERS: dict[str, tuple[dict, dict]] = {
     "bse-stop-limit-gap": (
         {"symbol": SENSEX_CE, "exchange": "BFO", "pricetype": "SL", "trigger_price": "100", "price": "70"},
         {},
+    ),
+    "bse-stop-limit-gap-index-futures": (
+        {"symbol": "SENSEX31DEC26FUT", "exchange": "BFO", "pricetype": "SL", "trigger_price": "80000", "price": "78000"},
+        {},
+    ),
+    "bse-lpp-focused-it": (
+        {"symbol": "FOCIT31DEC2630000CE", "exchange": "BFO", "pricetype": "LIMIT", "price": "400"},
+        {"last_price": "200"},
+    ),
+    "bse-lpp-index-futures": (
+        {"symbol": "SENSEX31DEC26FUT", "exchange": "BFO", "pricetype": "LIMIT", "price": "82000"},
+        {"last_price": "80000"},
+    ),
+    "bse-lpp-stock-futures": (
+        {"symbol": "RELIANCE31DEC26FUT", "exchange": "BFO", "pricetype": "LIMIT", "price": "1040"},
+        {"last_price": "1000"},
     ),
     "exit-position-closed": (
         {
@@ -244,6 +265,22 @@ _TRIGGERS: dict[str, tuple[dict, dict]] = {
         {"symbol": "NIFTY25NOVFUT", "exchange": "NFO", "pricetype": "LIMIT", "price": "24000", "product": "MIS"},
         {"broker": "dhan", "broker_name": "Dhan", "at_minutes": 15 * 60 + 22},
     ),
+    "dhan-mcx-square-off-winter": (
+        {"symbol": "GOLDM05JAN27FUT", "exchange": "MCX", "pricetype": "LIMIT", "price": "100", "product": "MIS"},
+        {"broker": "dhan", "broker_name": "Dhan", "at_minutes": 23 * 60 + 41},
+    ),
+    "dhan-mcx-square-off": (
+        {"symbol": "GOLDM05JAN27FUT", "exchange": "MCX", "pricetype": "LIMIT", "price": "100", "product": "MIS"},
+        {"broker": "dhan", "broker_name": "Dhan", "at_minutes": 23 * 60 + 16},
+    ),
+    "dhan-shares-square-off": (
+        {"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "LIMIT", "price": "100", "product": "MIS"},
+        {"broker": "dhan", "broker_name": "Dhan", "at_minutes": 15 * 60 + 21},
+    ),
+    "dhan-shares-square-off-before-december-2026": (
+        {"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "LIMIT", "price": "100", "product": "MIS"},
+        {"broker": "dhan", "broker_name": "Dhan", "at_minutes": 15 * 60 + 11},
+    ),
     "practice-market-price-cap": (
         {"symbol": "RELIANCE", "exchange": "NSE", "pricetype": "MARKET"},
         {"broker": "practice", "broker_name": "Practice"},
@@ -301,7 +338,9 @@ def test_live_acknowledgement_starts_on_its_effective_date() -> None:
     assert not _in_force("self-built-algo-undertaking", start - timedelta(days=1))
     assert _in_force("self-built-algo-undertaking", start)
     assert row["level"] == "warn"
-    assert "exchange grievance process" in row["message"]
+    # The words the client signs, in full.
+    assert "we are developing our own algos using programming knowledge" in row["message"]
+    assert "no recourse to the Investor Grievance mechanism of the Exchange" in row["message"]
 
 
 @pytest.mark.parametrize("rule_id", ["dhan-order-rate-limits", "dhan-modifications-per-order"])

@@ -35,19 +35,27 @@ or the wait before the next order).
 | `nse-options-stop-market-discontinued` | Blocks | NSE · all brokers · options · SL-M | 2021-09-27 | NSE stopped taking stop-loss market orders on options. A stop-loss on an option needs a limit price. | Stop-market orders aren't accepted on options. Use stop-limit. |
 | `options-stop-market-not-sent` | Blocks | all exchanges · all brokers · options · SL-M | 2025-08-04 | FlintTrade never sends a stop-loss market order on an option, on any exchange. NSE has its own rule. | Stop-market orders aren't accepted on options. Use stop-limit. |
 | `options-market-order-not-sent` | Blocks | all exchanges · all brokers · options · MARKET | 2025-08-04 | FlintTrade never sends a plain market order on an option. Every option order carries a limit price. | Market orders aren't accepted on options. Use a limit price. |
-| `algo-market-orders-fo-rejected` | Blocks | NSE · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2025-08-04 | NSE rejects API market orders in F&O. Brokers convert them to limit orders with price protection, which may not fill in a fast market. | Market orders in F&O aren't accepted. Use a limit price. |
+| `algo-market-orders-fo-rejected` | Blocks | NSE · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2025-08-04 | NSE takes no market orders from a broker's API in F&O, except from 09:00 to 09:05 in the pre-open session. Some brokers convert them to limit orders with price protection, which may not fill in a fast market. | Market orders in F&O aren't accepted. Use a limit price. |
+| `algo-market-orders-nse-shares` | Blocks | NSE · all brokers · shares · MARKET, SL-M · not Dhan, indmoney, Kotak Neo, Practice, Upstox | 2026-04-01 | NSE takes no market orders from a broker's API on shares, except while an auction takes them: 09:00 to 09:05 in the pre-open and 15:31 to 15:36 in the closing auction. | Market orders on shares aren't accepted outside the auctions. Use a limit price. |
+| `algo-market-orders-bse-shares` | Blocks | BSE · all brokers · shares · MARKET, SL-M · not Dhan, indmoney, Kotak Neo, Practice, Upstox | 2026-04-01 | BSE takes no market orders from a broker's API on shares. | Market orders on shares aren't accepted. Use a limit price. |
+| `algo-market-orders-bse-futures` | Blocks | BSE · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2026-04-01 | BSE takes no market orders from a broker's API in F&O. | Market orders in F&O aren't accepted. Use a limit price. |
+| `algo-market-orders-mcx-futures` | Blocks | MCX · all brokers · futures · MARKET, SL-M · not Dhan, Kotak Neo, Practice | 2026-04-01 | MCX takes no market orders from a broker's API. | Market orders on MCX aren't accepted. Use a limit price. |
 | `market-order-needs-trade-today` | Blocks | NSE · all brokers · futures and options · MARKET, SL-M | 2022-09-05 | Market orders are allowed only on contracts that have traded during the day. | This contract hasn't traded today. Use a limit price. |
 | `nse-stop-limit-gap-options` | Blocks | NSE · all brokers · options · SL | 2023-04-03 | NSE rejects a stop-loss limit on an option more than 20% from its trigger price, or ₹10 for a trigger up to ₹50. | Stop-loss limit must be within ₹{max_gap} of trigger. |
 | `nse-stop-limit-gap-futures` | Blocks | NSE · all brokers · futures · SL | 2023-04-03 | NSE rejects a stop-loss limit on a future more than 3% from its trigger price, or ₹1.50 for a trigger up to ₹50. | Stop-loss limit must be within ₹{max_gap} of trigger. |
 | `bse-stop-limit-gap` | Blocks | BSE · all brokers · options · SL | 2026-02-09 | On BSE the stop-loss limit price must be within a set gap of the trigger price. | Stop-loss limit must be within ₹{max_gap} of trigger. |
+| `bse-stop-limit-gap-index-futures` | Blocks | BSE · all brokers · futures · SL · SENSEX, SENSEX50, BANKEX, FOCIT | 2026-02-09 | BSE rejects a stop-loss limit on an index future more than 2% from its trigger price, or ₹200 for a trigger up to ₹10,000. | Stop-loss limit must be within ₹{max_gap} of trigger. |
 | `nse-options-operating-range` | Warns | NSE · all brokers · options · LIMIT, SL | 2026-04-28 | NSE options trade within a daily operating range taken from the contract's exchange circuit limits. Prices outside it are rejected. | Price may be outside the exchange band (₹{low}–₹{high}). |
 | `bse-lpp-sensex-expiry-day` | Warns | BSE · all brokers · options · LIMIT, SL · SENSEX · expiry day | 2026-03-12 | On SENSEX expiry day the price protection range for low-priced options narrows to ₹10. | Price may be outside the exchange band (₹{low}–₹{high}). |
+| `bse-lpp-focused-it` | Warns | BSE · all brokers · options · LIMIT, SL · FOCIT | 2026-05-11 | BSE's price protection range on Focused IT options is wider: 80% of the reference price, and at least ₹80. | Price may be outside the exchange band (₹{low}–₹{high}). |
 | `bse-limit-price-protection` | Warns | BSE · all brokers · options · LIMIT, SL | 2025-12-01 | BSE rejects limit orders outside its price protection range. | Price may be outside the exchange band (₹{low}–₹{high}). |
+| `bse-lpp-index-futures` | Warns | BSE · all brokers · futures · LIMIT, SL · SENSEX, SENSEX50, BANKEX, FOCIT | 2025-12-01 | BSE rejects limit orders on an index future outside its price protection range: 2% of the reference price, and at least ₹200. | Price may be outside the exchange band (₹{low}–₹{high}). |
+| `bse-lpp-stock-futures` | Warns | BSE · all brokers · futures · LIMIT, SL | 2025-12-01 | BSE rejects limit orders on a stock future outside its price protection range: 3% of the reference price, and at least ₹1.50. | Price may be outside the exchange band (₹{low}–₹{high}). |
 | `nse-limit-price-protection-options` | Blocks | NSE · all brokers · options · LIMIT, SL | 2023-03-31 | NSE refuses an option buy priced above its range, or a sell below it: 40% of the reference price, or ₹20 up to ₹50. The range is worked out from the last price, and for a stop-loss from its trigger. An exit is warned, not blocked. | Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused. |
 | `nse-limit-price-protection-index-futures` | Blocks | NSE · all brokers · futures · LIMIT, SL · NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50 | 2025-04-30 | NSE refuses an index future buy priced above its range, or a sell below it: 2% of the reference price, or 200 points up to 10,000. An exit is warned, not blocked. | Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused. |
 | `nse-limit-price-protection-futures` | Blocks | NSE · all brokers · futures · LIMIT, SL | 2023-02-06 | NSE refuses a future buy priced above its range, or a sell below it: 3% of the reference price, or ₹1.50 up to ₹50. An exit is warned, not blocked. | Exchange range is ₹{low} to ₹{high}. A buy above it or a sell below it is refused. |
 | `order-rate-threshold` | Blocks | all exchanges · all brokers · all instruments | 2026-04-01 | Up to 10 orders per second per exchange. Higher rates need exchange registration. | Not placed. Limit is 10 orders per second per exchange. Retry in 1 second. |
-| `self-built-algo-undertaking` | Warns | all exchanges · all brokers · all instruments | 2026-11-20 | Live API trading requires a client undertaking to the broker that the strategy is self-built. Losses from its logic are outside the exchange grievance process. | Orders will be sent from this computer through your broker account. Losses from your own strategy or automation aren't covered by the exchange grievance process. |
+| `self-built-algo-undertaking` | Warns | all exchanges · all brokers · all instruments | 2026-11-20 | Brokers take a written undertaking from every client who trades through an API. It says the client develops their own algos using programming knowledge, and gives up the exchange's grievance process for losses from an algo's logic. A broker can refuse API access without it. | Orders will be sent from this computer through your broker account. The exchange requires your broker to have this undertaking from you: “As a 'Tech Savvy Client' since we are developing our own algos using programming knowledge, we shall have no recourse to the Investor Grievance mechanism of the Exchange in the event of losses incurred on account of the logic of Algo used.” |
 | `kotak-market-order-no-ltp` | Blocks | all exchanges · Kotak Neo · options · MARKET | 2026-04-01 | Kotak rejects market orders on contracts with no traded price for the day. | This contract hasn't traded today. Use a limit price. |
 | `dhan-order-rate-limits` | Blocks | all exchanges · Dhan · all instruments | 2026-04-01 | Dhan limits orders to 10 per second, 250 per minute, 1,000 per hour and 7,000 per day, with 25 modifications per order. | Not placed. Limit is {limit} orders per {window}. Retry in {wait}. |
 | `dhan-modifications-per-order` | Blocks | all exchanges · Dhan · all instruments | 2026-04-01 | Dhan accepts at most 25 changes to one order. | This order has been modified {limit} times. Place a new order. |
@@ -56,7 +64,11 @@ or the wait before the next order).
 | `modifications-build-up` | Warns | all exchanges · all brokers · all instruments | 2026-04-01 | FlintTrade warns from the 20th change to one order. | This order has been modified {count} times. The limit is 25. |
 | `dhan-market-price-protection` | Info | all exchanges · Dhan · futures and options · MARKET | 2026-04-01 | Dhan sends API market orders as limit orders with market price protection. The band depends on the instrument and time of day. | Market orders are sent as limits near the last price and may not fill. |
 | `kotak-market-price-protection` | Warns | all exchanges · Kotak Neo · all instruments · MARKET | 2026-04-01 | Kotak sends market orders as limit orders within a protection band of the last price. | Market orders are sent as limits within {band} of the last price and may not fill. |
+| `dhan-mcx-square-off-winter` | Warns | MCX · Dhan · futures and options · MIS | 2026-11-02 to 2027-03-12 | Dhan squares off open intraday MCX positions from 23:40 while MCX closes at 23:55. | Intraday MCX positions are closed from 23:40. Exit before then. |
+| `dhan-mcx-square-off` | Warns | MCX · Dhan · futures and options · MIS | 2026-04-01 | Dhan squares off open intraday MCX positions from 23:15 while MCX closes at 23:30. | Intraday MCX positions are closed from 23:15. Exit before then. |
 | `dhan-intraday-square-off` | Warns | all exchanges · Dhan · futures and options · MIS | 2026-04-01 | Dhan squares off open intraday F&O positions from 15:25. | Intraday F&O positions are closed from 15:25. Exit before then. |
+| `dhan-shares-square-off` | Warns | all exchanges · Dhan · shares · MIS | 2026-12-07 | Dhan squares off open intraday share positions from 15:20. | Intraday share positions are closed from 15:20. Exit before then. |
+| `dhan-shares-square-off-before-december-2026` | Warns | all exchanges · Dhan · shares · MIS | 2026-08-03 to 2026-12-06 | Dhan squared off open intraday share positions from 15:10 until 6 December 2026. | Intraday share positions are closed from 15:10. Exit before then. |
 | `practice-market-price-cap` | Info | all exchanges · Practice · all instruments · MARKET, SL-M | 2025-08-04 | Practice and backtests fill a market order only within 3% of the last price. A market order on an option in a backtest becomes a limit at that cap. | Market orders fill within 3% of the last price. |
 | `practice-bracket-unsupported` | Blocks | all exchanges · Practice · all instruments | 2025-08-04 | Practice does not place a stop-loss or target. A Practice bracket is refused. | Not placed. Remove SL and Target for Practice orders. |
 | `broker-separate-stop-loss-target` | Info | all exchanges · all brokers · all instruments | 2025-08-04 | A stop-loss and target are placed as separate orders. | Stop-loss and target are placed as separate orders with this broker. |
@@ -83,6 +95,23 @@ toward that budget but is never refused by it. A 26th change to one order is
 refused with every broker (`modifications-per-order`, and
 `dhan-modifications-per-order` on Dhan).
 
+## Where these rules come from
+
+Checked on 29 December 2026. A "copy" is another firm's copy of the notice,
+used where the exchange's own page could not be opened.
+
+| Rules | Source |
+|---|---|
+| `algo-market-orders-*` | NSE counts every order a client sends through an API as an algo order ([NSE questions and answers, 3 November 2025](https://nsearchives.nseindia.com/web/sites/default/files/inline-files/FAQ_Retail_Algo_03112025_NSE.pdf), questions 8 and 11) and takes no algo market orders (NSE/MSD/67753, 29 April 2025, points 8.1.1.12 and 8.1.2.1). The auction exceptions are in NSE/CMTR/73362 (18 March 2026), point 4.4.2. BSE's rule is notice 20240212-41 of 12 February 2024 ([copy](https://teamleaseregtech.com/updates/article/29790/bse-notified-regarding-market-orders-emanating-from-the-algo/)), which names no exceptions, so FlintTrade allows none. Market orders on shares are left to the brokers that protect the price themselves: [Upstox](https://upstox.com/developer/api-documentation/announcements/market-protection) does so by default from 11 March 2026, and [INDmoney](https://api-docs.indstocks.com/normal_orders/) sends a limit order at the live price. MCX's site could not be read: its rows follow the common commodity standards NSE and NCDEX publish. |
+| `bse-stop-limit-gap*` | BSE notice 20260114-28 (copy). |
+| `bse-lpp-*`, `bse-limit-price-protection` | BSE notice 20251128-56 of 28 November 2025, and BSE's Focused IT notice of 8 May 2026 (copies). The stock futures range is from two brokers' pages. |
+| `self-built-algo-undertaking` | [NSE/INSP/77559 of 20 November 2026](https://nsearchives.nseindia.com/content/circulars/INSP77559.pdf), paragraphs 3 and 4. |
+| `dhan-intraday-square-off`, `dhan-shares-square-off*` | [Dhan, 3 December 2026](https://madefortrade.in/t/important-announcement-intraday-auto-square-off-timings-on-dhan-are-changing-from-7-december/97099): F&O stays at 15:25 after F&O trading moved to 15:45, and shares move to 15:20. |
+| `dhan-mcx-square-off*` | [Dhan, 6 November 2026](https://dhan.co/blog/stock-market/what-are-the-latest-auto-square-off-timings/). |
+
+MCX also refuses an algo order that is Immediate or Cancel. FlintTrade does
+not check an order's validity against this table yet.
+
 ## Checked by the broker
 
 These rules apply to Live orders but are enforced by the broker, not by
@@ -91,3 +120,21 @@ FlintTrade. They are not in `order_rules.json`.
 | Rule | Level | Scope | Effective from | Description |
 |---|---|---|---|---|
 | Static IP for API orders | Broker rejects | all exchanges · all brokers · Live | 2026-04-01 | Brokers must not permit open APIs and allow access only through a unique client-specific API key and a static IP whitelisted by the broker (SEBI circular of 4 February 2025). The framework applies to all brokers from 1 April 2026 (SEBI circular SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/132 of 30 September 2025). Under the exchange implementation standards (NSE circular 471/2025, items A.2 and A.6), a client registers one primary static IP and an optional secondary one, and can change the mapped IP at most once a calendar week. A further change in the same week goes through the broker, in extraordinary cases only. Static IP access is for clients who build their own algos. Your broker may ask for a written undertaking. Orders from an IP the broker has not registered are rejected by the broker. See [Static IP Setup](setup/static-ip-setup.md). |
+
+## What brokers charge
+
+`crates/core/data/orders/broker_charges.json` holds each broker's published
+price for an order: Zerodha, Upstox, Dhan, Groww, INDmoney, Kotak Neo and
+TradeSmart, plan by plan, with the page it is from and the day it was read. It
+also holds what each charges to sell from the demat account and to close an
+intraday position itself, and Delta Exchange's fees.
+
+- A price a broker does not publish is unknown, and is never counted as zero.
+- Where a broker's own pages disagree, the higher price is used.
+- An order FlintTrade sends goes through the broker's API, which INDmoney and
+  Kotak Neo price apart.
+- These are the prices on the day read. A backtest of an earlier year uses them
+  too, because brokers do not publish their old prices.
+
+The state's and the exchanges' charges are in `indian_charges.json`, each with
+the dates it applies from and to.
