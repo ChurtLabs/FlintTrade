@@ -147,7 +147,9 @@ with the tooltip `GTT orders aren't supported right now.`
 **Regular modify and cancel:**
 
 1. Ordinary modify and cancel are blocked while Layer 5 is latched. A
-   cancellation can remove a protective exit, so it is not exempt.
+   cancellation can remove a protective exit, so it is not exempt. On the
+   Rust order routes your own cancels and exits still go (see the kill
+   switch below).
 2. A risk-increasing modify also runs `SafetySystem.check_order` on the
    proposed order. A proven no-increase modify and a cancel skip that chain.
 3. `gate_order` mints the `SafetyContext` over the canonical fingerprint
@@ -607,8 +609,11 @@ Any signed-in session can press it, in either mode, from any device. It is
 saved, so it stays on through a restart. Turning it off takes the PIN on a
 signed-in screen (with no PIN set, none is asked) or, when Live accounts were
 closed with it or that isn't known, the unlocked Live mode. While it is on you
-can still close Practice positions; a Live exit or cancellation of your own is
-refused, so close Live with the second button or at the broker. The Python engine has only
+can still cancel your own orders and close your own positions, in Practice and
+in Live: an order goes only when the account proves it closes a position. An
+AI can do neither. While the second button is closing Live accounts, your own
+orders wait until it has finished (HTTP 409, `kill_switch_closing`), so that
+nothing is closed twice. The Python engine has only
 the second button: it refuses `"action": "stop"` with 400 rather than closing
 anything.
 

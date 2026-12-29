@@ -20,6 +20,7 @@ use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::closed::{Net, closed_results};
 use flinttrade_core::safety::gate::{ActorType, Mode as GateMode, RequestIdentity};
+use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::kill::WriteRefusal;
 use flinttrade_core::safety::shock::Leg;
 use flinttrade_core::session::Calendar;
@@ -198,7 +199,7 @@ fn by_ai(state: &mut Held<'_>, services: &Services, request: &Request, ai: AiSou
     if !state.open_limits() {
         return ai_permission::unavailable();
     }
-    if let Some(refused) = kill_block(state, services, &selector) {
+    if let Some(refused) = kill_block(state, services, &selector, false) {
         return refused;
     }
     let by = ai_identity(ai);
@@ -308,15 +309,18 @@ fn turn<'s>(
         })
 }
 
-/// Hands one write to the sender, with the state let go.
+/// Hands one write to the sender, with the state let go. A write that
+/// `reduces` goes on after a stop when a person sends it.
 fn send(
     state: &mut Held<'_>,
     services: &Services,
     selector: &str,
     by: &RequestIdentity,
+    reduces: bool,
     write: impl FnOnce(&dyn LiveOrders, &LiveWrite<'_>) -> Response,
 ) -> Response {
-    state.sending_on(services, selector, |latch| {
+    let reduces = reduces && by.actor_type == ActorType::Human;
+    state.sending_on(services, selector, reduces, |latch| {
         write(
             services.live_orders.as_ref(),
             &LiveWrite::new(selector, by, latch),
@@ -332,9 +336,14 @@ fn send_place(
     order: &OrderBody,
     admitted: Admitted<'_>,
 ) -> Response {
-    let answer = send(state, services, selector, by, |orders, write| {
-        orders.place(write, order, admitted.last)
-    });
+    let answer = send(
+        state,
+        services,
+        selector,
+        by,
+        admitted.exit,
+        |orders, write| orders.place(write, order, admitted.last),
+    );
     with_warnings(answer, admitted.warnings)
 }
 
@@ -345,7 +354,8 @@ fn send_change(
     by: &RequestIdentity,
     change: Change<'_>,
 ) -> Response {
-    let mut answer = send(state, services, selector, by, |orders, write| {
+    let exit = change.admitted.exit;
+    let mut answer = send(state, services, selector, by, exit, |orders, write| {
         orders.modify(write, &change.current, &change.to, change.admitted.last)
     });
     answer.body["risk_increasing"] = Value::Bool(change.risk_increasing);
@@ -713,6 +723,8 @@ pub struct Admitted<'s> {
     pub warnings: Warnings,
     /// The contract's last price the checks used.
     last: Option<Decimal>,
+    /// The account proved that it only closes a position.
+    exit: bool,
     _turn: Turn<'s>,
 }
 
@@ -969,6 +981,12 @@ pub fn admit_live<'s>(
         }
         Ok(reduces_live(services, selector, order, replaced))
     })?;
+    // A person's exit goes on after a stop, but doesn't wait for its turn while
+    // everything is being closed.
+    let persons_exit = exit && trader == Trader::User;
+    if persons_exit && let Some(refused) = kill_block(state, services, selector, true) {
+        return Err(refused);
+    }
     let model = if exit || check == Check::Layers {
         None
     } else {
@@ -999,7 +1017,12 @@ pub fn admit_live<'s>(
     };
     let now = services.clock.now();
     let state: &mut State = state;
-    if let Some(refused) = journal_block(state, services, selector) {
+    let blocked = if persons_exit {
+        kill_block(state, services, selector, true)
+    } else {
+        journal_block(state, services, selector)
+    };
+    if let Some(refused) = blocked {
         return Err(refused);
     }
     if !exit {
@@ -1033,6 +1056,7 @@ pub fn admit_live<'s>(
     Ok(Admitted {
         warnings,
         last: inputs.ltp,
+        exit,
         _turn: turn,
     })
 }
@@ -1068,9 +1092,16 @@ fn live_layers(
             .collect();
         guard.follow_results(&closed_results(&inputs.carried, &inputs.fills, &held));
     }
+    // A stop is for new orders: a person can still close a position.
+    let off = KillSwitch::new();
+    let kill = if exit && trader == Trader::User {
+        &off
+    } else {
+        &state.kill.switch
+    };
     let (refused, effect) = safety_refusal(
         &state.safety_for(trader),
-        &state.kill.switch,
+        kill,
         &mut state.live_guards,
         (selector, trader),
         order,
@@ -1213,14 +1244,15 @@ fn dispatch(
                     "Strategy-scoped cancel-all is not supported for native brokers. It would cancel every open order on the account, including other strategies' orders. Cancel by tag/segment, or cancel orders individually.",
                 );
             }
-            if let Some(refused) = kill_block(state, services, &selector) {
+            let person = trader == Trader::User;
+            if let Some(refused) = kill_block(state, services, &selector, person) {
                 return refused;
             }
             let _turn = match turn(state, services, &selector) {
                 Ok(turn) => turn,
                 Err(refused) => return refused,
             };
-            send(state, services, &selector, &by, |orders, write| {
+            send(state, services, &selector, &by, true, |orders, write| {
                 orders.cancel_all(write)
             })
         }
@@ -1244,11 +1276,26 @@ fn journal_block(state: &mut State, services: &Services, selector: &str) -> Opti
     }
 }
 
-/// HTTP 403 while Layer 5 is latched, here or in the emergency journal:
-/// ordinary writes, cancels included, are blocked.
-fn kill_block(state: &mut State, services: &Services, selector: &str) -> Option<Response> {
+/// HTTP 403 while Layer 5 is latched, here or in the emergency journal. A
+/// person's cancel or exit (`reduces`) goes on, unless the accounts are being
+/// closed at that moment (HTTP 409).
+fn kill_block(
+    state: &mut State,
+    services: &Services,
+    selector: &str,
+    reduces: bool,
+) -> Option<Response> {
     if let Some(refused) = journal_block(state, services, selector) {
         return Some(refused);
+    }
+    if reduces {
+        return state.kill.closing_live().then(|| {
+            Response::coded(
+                StatusCode::CONFLICT,
+                "kill_switch_closing",
+                "Not sent. FlintTrade is closing everything now. Check Orders and Positions when it has finished.",
+            )
+        });
     }
     let result = state.kill.switch.validate();
     result.refusal.map(|refusal| {
@@ -1274,7 +1321,7 @@ fn order_id_text(body: &Body) -> Option<String> {
         })
 }
 
-/// A Live cancel: blocked while Layer 5 is latched, then the sender.
+/// A Live cancel. After a stop only a person may still make one.
 fn live_cancel(
     state: &mut Held<'_>,
     services: &Services,
@@ -1282,7 +1329,8 @@ fn live_cancel(
     selector: &str,
     by: &RequestIdentity,
 ) -> Response {
-    if let Some(refused) = kill_block(state, services, selector) {
+    let person = by.actor_type == ActorType::Human;
+    if let Some(refused) = kill_block(state, services, selector, person) {
         return refused;
     }
     let Some(order_id) = order_id_text(body) else {
@@ -1292,7 +1340,7 @@ fn live_cancel(
         Ok(turn) => turn,
         Err(refused) => return refused,
     };
-    send(state, services, selector, by, |orders, write| {
+    send(state, services, selector, by, true, |orders, write| {
         orders.cancel(write, &order_id)
     })
 }
@@ -1442,8 +1490,9 @@ fn live_modify(
     }
 }
 
-/// What a Live modify passes (row 30): blocked while Layer 5 is latched; then
-/// the resting order is read, on the account's turn. A changed quantity,
+/// What a Live modify passes (row 30): blocked while Layer 5 is latched,
+/// unless a person changes an order that only closes a position; then the
+/// resting order is read, on the account's turn. A changed quantity,
 /// contract, side or product is checked as a new order's is. Then the
 /// replacement is classified. A replacement proven not to add exposure or
 /// margin (same contract, side and product, no more units, no more margin)
@@ -1455,7 +1504,8 @@ fn check_modify<'s>(
     selector: &str,
     trader: Trader,
 ) -> Result<Change<'s>, Response> {
-    if let Some(refused) = kill_block(state, services, selector) {
+    let person = trader == Trader::User;
+    if let Some(refused) = kill_block(state, services, selector, person) {
         return Err(refused);
     }
     let Some(order_id) = order_id_text(body) else {
@@ -1526,8 +1576,11 @@ fn check_modify<'s>(
             return Err(refused);
         }
     }
-    // Pressed while the account was read.
-    if let Some(refused) = kill_block(state, services, selector) {
+    // Asked again: it may have been pressed while the account was read.
+    let exit = person
+        && state.kill.switch.is_active()
+        && state.unlocked(|| reduces_live(services, selector, &proposed, Some(&order_id)));
+    if let Some(refused) = kill_block(state, services, selector, exit) {
         return Err(refused);
     }
     Ok(Change {
@@ -1537,6 +1590,7 @@ fn check_modify<'s>(
         admitted: Admitted {
             warnings: Warnings::default(),
             last,
+            exit,
             _turn: turn,
         },
     })
@@ -1571,7 +1625,8 @@ fn exit_all(state: &mut Held<'_>, services: &Services, request: &Request) -> Res
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    if let Some(refused) = kill_block(state, services, &selector) {
+    let person = trader(request) == Trader::User;
+    if let Some(refused) = kill_block(state, services, &selector, person) {
         return refused;
     }
     let positions = state.unlocked(|| services.live.positions(&selector));
