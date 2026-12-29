@@ -53,7 +53,7 @@ The Test workflow has no path filter on its pull-request trigger, so every non-d
 
 All repository and Python script tests run in `python-invariants` on every non-draft PR. Documentation guards, install/frozen-lockfile rules, catalogue/count pins and workflow-coverage guards remain present even on docs-only changes.
 
-Python package tests run across five shards: shard 0 inside the required `python-tests` job and shards 1 to 4 in the `python-shards` matrix. `scripts/pytest_shard_durations.json` records how long each test file took in CI, and whole files are placed longest first onto the least loaded shard, so the shards finish close together. Every collected test lands in exactly one shard; a file missing from the record is charged a small default per test and still runs. Within a shard, `--dist worksteal` lets an idle worker take tests queued behind a slow file. Each shard keeps xdist workspace isolation, frozen installation, optional ML compatibility tests, strict markers and watchdog timeouts, and uploads a JUnit artefact. Refresh the record from one full run's artefacts with `python scripts/update_shard_durations.py python-*.xml` when the shards drift apart.
+Python package tests run across eight shards: shard 0 inside the required `python-tests` job and shards 1 to 7 in the `python-shards` matrix. `scripts/pytest_shard_durations.json` records how long each test file took in CI, and whole files are placed longest first onto the least loaded shard, so the shards finish close together. Every collected test lands in exactly one shard; a file missing from the record is charged a small default per test and still runs. Within a shard, `--dist worksteal` lets an idle worker take tests queued behind a slow file. Each shard keeps xdist workspace isolation, frozen installation, optional ML compatibility tests, strict markers and watchdog timeouts, and uploads a JUnit artefact. Refresh the record from one full run's artefacts with `python scripts/update_shard_durations.py python-*.xml` when the shards drift apart.
 
 The Python jobs classify the diff themselves instead of waiting for `changed-surfaces`, so they queue as soon as the run starts. When Python is not selected, each shard reports success without installing anything.
 
@@ -115,6 +115,6 @@ python scripts/ft.py test-fast tests/test_workflow_policy.py tests/test_required
 
 A shard failure is investigated using the named test and uploaded JUnit evidence. An unexpected skip is a failure to schedule required work, not a passing test. Do not weaken an assertion, timeout or safety guard to get a green result.
 
-Five time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
+Eight time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
 
 Hosted runners are shared across every open pull request, so most of a run's wall time is spent waiting for a free runner rather than running tests. Pull request runs of Test, Supply Chain, Desk, Visual and accessibility, and PR Title cancel when a newer commit arrives on the same branch, which frees runners for the newest code. Those workflows' pushes to main and dev are never cancelled, so every protected commit keeps a complete result.

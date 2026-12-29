@@ -103,10 +103,11 @@ jobs:
   # ----------------------------------------------------------------------
   # Python tests
   #
-  # Parallel execution with pytest-xdist. -n logical starts a worker for each
-  # of the runner's four processors; auto counts physical cores and started
-  # two. The test-isolation work
-  # is done: every conftest (root + core/core + core/data) gives each xdist
+  # Parallel execution with pytest-xdist. The repository tests start a worker
+  # for each of the runner's four processors (-n logical). The package shards
+  # keep one for each of its two physical cores (-n auto): with four, tests
+  # that start whole apps ran at the edge of their time limit for little gain.
+  # The test-isolation work is done: every conftest (root + core/core + core/data) gives each xdist
   # worker its own FLINTTRADE_WORKSPACE_DIR keyed on PYTEST_XDIST_WORKER, so
   # the per-worker SQLite/DuckDB files never collide (this fixed the
   # _duckdb.IOException that previously forced serial runs). --timeout=60
@@ -263,7 +264,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -316,7 +317,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run Python package shard
         if: steps.classify.outputs.python == 'true'
-        run: uv run python -m pytest packages/*/*/tests/ -p scripts.pytest_shard --ft-shard-index=${{ matrix.shard }} --ft-shard-count=5 --ft-shard-durations=scripts/pytest_shard_durations.json -n logical --dist worksteal -q --tb=short --import-mode=importlib -o tmp_path_retention_policy=failed --timeout=60 --timeout-method=thread --durations=20 --junitxml=test-results/python-${{ matrix.shard }}.xml
+        run: uv run python -m pytest packages/*/*/tests/ -p scripts.pytest_shard --ft-shard-index=${{ matrix.shard }} --ft-shard-count=8 --ft-shard-durations=scripts/pytest_shard_durations.json -n auto --dist worksteal -q --tb=short --import-mode=importlib -o tmp_path_retention_policy=failed --timeout=60 --timeout-method=thread --durations=20 --junitxml=test-results/python-${{ matrix.shard }}.xml
         env:
           # The tests' databases sync on every commit; memory makes that free.
           TMPDIR: /dev/shm
@@ -339,7 +340,7 @@ jobs:
           cat test-results/durations-${{ matrix.shard }}.json
 
   # Branch protection requires this exact name. This job runs shard 0 itself,
-  # then waits for the root invariants and shards 1 to 4 in the same run and
+  # then waits for the root invariants and shards 1 to 7 in the same run and
   # fails unless every one of them succeeded. A failed, missing, cancelled,
   # skipped or unfinished sibling never turns into a green result. Running the
   # summary here avoids a separate summary job queueing for a fresh runner
@@ -413,7 +414,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run Python package shard
         if: steps.classify.outputs.python == 'true'
-        run: uv run python -m pytest packages/*/*/tests/ -p scripts.pytest_shard --ft-shard-index=0 --ft-shard-count=5 --ft-shard-durations=scripts/pytest_shard_durations.json -n logical --dist worksteal -q --tb=short --import-mode=importlib -o tmp_path_retention_policy=failed --timeout=60 --timeout-method=thread --durations=20 --junitxml=test-results/python-0.xml
+        run: uv run python -m pytest packages/*/*/tests/ -p scripts.pytest_shard --ft-shard-index=0 --ft-shard-count=8 --ft-shard-durations=scripts/pytest_shard_durations.json -n auto --dist worksteal -q --tb=short --import-mode=importlib -o tmp_path_retention_policy=failed --timeout=60 --timeout-method=thread --durations=20 --junitxml=test-results/python-0.xml
         env:
           # The tests' databases sync on every commit; memory makes that free.
           TMPDIR: /dev/shm
@@ -448,7 +449,9 @@ jobs:
           python scripts/ci_require_jobs.py --deadline-minutes 75 \
             --job python-invariants \
             --job "python-shards (1)" --job "python-shards (2)" \
-            --job "python-shards (3)" --job "python-shards (4)"
+            --job "python-shards (3)" --job "python-shards (4)" \
+            --job "python-shards (5)" --job "python-shards (6)" \
+            --job "python-shards (7)"
 
   # NOTE: macOS and Windows cross-platform checks used to run on every push +
   # PR with `continue-on-error: true` (cosmetic — never gated anything). On

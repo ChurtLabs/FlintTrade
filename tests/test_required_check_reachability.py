@@ -168,7 +168,7 @@ def test_required_python_context_retains_all_packages_and_root_invariants():
     assert "ruff check packages/ tests/" in runs
     assert "--offline --days 0" in runs
     shards = jobs["python-shards"]
-    assert shards["strategy"]["matrix"]["shard"] == [1, 2, 3, 4]
+    assert shards["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5, 6, 7]
     assert shards["strategy"]["fail-fast"] is False
     aggregate = jobs["python-tests"]
     assert "continue-on-error" not in aggregate
@@ -176,7 +176,7 @@ def test_required_python_context_retains_all_packages_and_root_invariants():
     indices = []
     for job in (aggregate, shards):
         run = next(step["run"] for step in job["steps"] if step.get("name") == "Run Python package shard")
-        for required in ("python -m pytest packages/*/*/tests/", "-p scripts.pytest_shard", "--ft-shard-count=5",
+        for required in ("python -m pytest packages/*/*/tests/", "-p scripts.pytest_shard", "--ft-shard-count=8",
                          "--ft-shard-durations=scripts/pytest_shard_durations.json",
                          "--timeout=60", "--timeout-method=thread"):
             assert required in run
@@ -185,7 +185,7 @@ def test_required_python_context_retains_all_packages_and_root_invariants():
     # python-tests runs shard 0; the matrix covers the rest, so together they
     # cover every index from 0 to count - 1 exactly once.
     assert indices == ["0", "${{"]
-    assert sorted([0, *shards["strategy"]["matrix"]["shard"]]) == list(range(5))
+    assert sorted([0, *shards["strategy"]["matrix"]["shard"]]) == list(range(8))
     assert (_REPO_ROOT / "scripts" / "pytest_shard_durations.json").is_file()
 
 
