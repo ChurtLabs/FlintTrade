@@ -1,0 +1,1043 @@
+//! The replay: a strategy sees only finished candles, its orders fill only on
+//! later ones, and every fill pays that day's charges.
+
+use std::cell::RefCell;
+
+use flinttrade_backtest::replay::{
+    Brokerage, Candle, Cause, KnownSeries, Margin, Order, OrderState, PlayError, Quantity, Refusal,
+    Replay, Request, Setup, Slippage, Validity, View, find_peek,
+};
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::{Exchange, Product, Side};
+use flinttrade_core::data::bar::Bar;
+use flinttrade_core::instrument::{
+    Instrument, InstrumentId, InstrumentKind, LotRevision, LotSchedule, LotTerms, SettlementKind,
+};
+use flinttrade_core::ist::IstDateTime;
+use time::macros::{date, time};
+use time::{Date, Duration, Time};
+
+const DAY: Date = date!(2026 - 06 - 01);
+
+fn d(text: &str) -> Decimal {
+    text.parse().expect("decimal")
+}
+
+fn at(day: Date, clock: Time) -> IstDateTime {
+    IstDateTime::new(day, clock)
+}
+
+fn later(from: IstDateTime, minutes: i64) -> IstDateTime {
+    IstDateTime::from_offset(from.as_offset() + Duration::minutes(minutes))
+}
+
+/// Five-minute candles from 09:15 on `day`, known the moment they end.
+fn candles_on(day: Date, rows: &[[&str; 4]]) -> Vec<Candle> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, [open, high, low, close])| {
+            let open_at = later(at(day, time!(09:15)), 5 * index as i64);
+            let end_at = later(open_at, 5);
+            Candle {
+                open_at,
+                end_at,
+                known_at: end_at,
+                bar: Bar {
+                    open: d(open),
+                    high: d(high),
+                    low: d(low),
+                    close: d(close),
+                    volume: Some(d("100000")),
+                    oi: None,
+                },
+            }
+        })
+        .collect()
+}
+
+fn flat(day: Date, price: &str, count: usize) -> Vec<Candle> {
+    candles_on(day, &vec![[price; 4]; count])
+}
+
+fn share() -> Instrument {
+    Instrument {
+        id: InstrumentId::new(Exchange::Nse, "3045").expect("id"),
+        symbol: "SBIN".into(),
+        underlying: "SBIN".into(),
+        kind: InstrumentKind::Equity,
+        expiry: None,
+        strike: None,
+        tick_size: d("0.05"),
+        settlement: Some(SettlementKind::Delivery),
+        lots: LotSchedule::fixed(date!(2020 - 01 - 01), LotTerms::per_unit(1)),
+        broker_quantities: Vec::new(),
+    }
+}
+
+fn option(kind: InstrumentKind, expiry: Date) -> Instrument {
+    Instrument {
+        id: InstrumentId::new(Exchange::Nfo, "50001").expect("id"),
+        symbol: if kind == InstrumentKind::Call {
+            "NIFTY02JUN2625000CE".into()
+        } else {
+            "NIFTY02JUN2625000PE".into()
+        },
+        underlying: "NIFTY".into(),
+        kind,
+        expiry: Some(expiry),
+        strike: Some(d("25000")),
+        tick_size: d("0.05"),
+        settlement: Some(SettlementKind::Cash),
+        lots: LotSchedule::fixed(date!(2026 - 01 - 01), LotTerms::per_unit(65)),
+        broker_quantities: Vec::new(),
+    }
+}
+
+fn setup(instrument: Instrument, product: Product) -> Setup {
+    Setup {
+        instrument,
+        product,
+        capital: d("1000000"),
+        margin: Margin::Full,
+        brokerage: Brokerage::NONE,
+        slippage: Slippage::NONE,
+        square_off: Some(time!(15:15)),
+        settlement_price: None,
+        cost_multiple: 1,
+        late_candles: 0,
+        facts: Default::default(),
+    }
+}
+
+fn market(id: &str, side: Side, units: u64) -> Order {
+    Order::market(id, side, Quantity::Units(units))
+}
+
+/// A strategy that makes the given requests after the given candles (0 is
+/// the first candle).
+fn script(steps: Vec<(usize, Vec<Request>)>) -> impl FnMut(&View<'_>) -> Vec<Request> {
+    move |view: &View<'_>| {
+        let seen = view.candles().len() - 1;
+        steps
+            .iter()
+            .filter(|(index, _)| *index == seen)
+            .flat_map(|(_, requests)| requests.clone())
+            .collect()
+    }
+}
+
+fn place(order: Order) -> Request {
+    Request::Place(order)
+}
+
+fn state<'a>(replay: &'a Replay, id: &str) -> &'a OrderState {
+    &replay
+        .updates
+        .iter()
+        .rev()
+        .find(|update| update.id == id)
+        .unwrap_or_else(|| panic!("no update for {id}"))
+        .state
+}
+
+// A result worked by hand, to the paisa.
+
+#[test]
+fn a_known_trade_repeats_to_the_paisa_with_that_days_charges() {
+    let candles = candles_on(
+        DAY,
+        &[
+            ["799", "800", "798", "799"],
+            ["800", "806", "799", "805"],
+            ["805", "809", "804", "809"],
+            ["810", "812", "808", "811"],
+        ],
+    );
+    let mut setup = setup(share(), Product::Mis);
+    setup.brokerage = Brokerage {
+        per_order: d("20"),
+        fraction: Some(d("0.0003")),
+    };
+    let run = || {
+        Replay::run(
+            &setup,
+            &candles,
+            &mut script(vec![
+                (0, vec![place(market("in", Side::Buy, 100))]),
+                (2, vec![place(market("out", Side::Sell, 100))]),
+            ]),
+        )
+        .expect("replay")
+    };
+    let replay = run();
+    // Buy 80,000: brokerage 20, stamp 2.40, exchange 2.46, SEBI 0.08, GST 4.06.
+    assert_eq!(replay.fills[0].price, d("800"));
+    assert_eq!(replay.fills[0].at, candles[1].open_at);
+    assert_eq!(replay.fills[0].charges, d("29.00"));
+    // Sell 81,000: brokerage 20, STT 20.25, exchange 2.49, SEBI 0.08, GST 4.06.
+    assert_eq!(replay.fills[1].price, d("810"));
+    assert_eq!(replay.fills[1].charges, d("46.88"));
+    assert_eq!(replay.trades.len(), 1);
+    assert_eq!(replay.trades[0].gross, d("1000"));
+    assert_eq!(replay.trades[0].charges, d("75.88"));
+    assert_eq!(replay.trades[0].net, d("924.12"));
+    assert_eq!(replay.net, d("924.12"));
+    assert_eq!(replay.equity.last().expect("equity").1, d("1000924.12"));
+    assert_eq!(replay, run(), "the same run gives the same answer");
+}
+
+#[test]
+fn charges_follow_the_trades_own_date() {
+    // STT on an option sale: 0.1% of premium to 31 March 2026, 0.15% after.
+    let stt = |day: Date| {
+        let mut setup = setup(
+            option(InstrumentKind::Call, date!(2026 - 06 - 30)),
+            Product::Nrml,
+        );
+        setup.margin = Margin::PerLot(d("1000"));
+        let replay = Replay::run(
+            &setup,
+            &flat(day, "100", 3),
+            &mut script(vec![(0, vec![place(market("s", Side::Sell, 65))])]),
+        )
+        .expect("replay");
+        replay.fills[0].charges
+    };
+    // 6,500 premium: exchange 2.31, SEBI 0.01, GST 0.42, STT 6.50 or 9.75.
+    assert_eq!(stt(date!(2026 - 03 - 30)), d("9.24"));
+    assert_eq!(stt(date!(2026 - 04 - 01)), d("12.49"));
+}
+
+#[test]
+fn charges_older_than_the_table_are_counted_as_estimates() {
+    let day = date!(2023 - 06 - 01);
+    let count = |day| {
+        Replay::run(
+            &setup(share(), Product::Mis),
+            &flat(day, "100", 3),
+            &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+        )
+        .expect("replay")
+        .estimated_charges
+    };
+    assert_eq!(count(day), 2, "the entry and the day-end close");
+    assert_eq!(count(DAY), 0);
+}
+
+// Only what was known.
+
+#[test]
+fn a_strategy_never_sees_a_candle_before_it_was_known() {
+    let mut candles = flat(DAY, "100", 6);
+    // The second candle arrived two candles late.
+    candles[1].known_at = candles[3].end_at;
+    candles[2].known_at = candles[3].end_at;
+    let seen = RefCell::new(Vec::new());
+    Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut |view: &View<'_>| {
+            assert!(
+                view.candles()
+                    .iter()
+                    .all(|candle| candle.known_at <= view.now())
+            );
+            seen.borrow_mut().push((view.now(), view.candles().len()));
+            Vec::new()
+        },
+    )
+    .expect("replay");
+    let ends = |index: usize| candles[index].end_at;
+    assert_eq!(
+        seen.into_inner(),
+        vec![
+            (ends(0), 1),
+            (ends(3), 2),
+            (ends(3), 3),
+            (ends(3), 4),
+            (ends(4), 5),
+            (ends(5), 6)
+        ]
+    );
+}
+
+#[test]
+fn an_order_never_fills_on_a_candle_that_had_opened_when_it_was_made() {
+    let mut candles = candles_on(
+        DAY,
+        &[
+            ["100", "100", "100", "100"],
+            ["200", "200", "200", "200"],
+            ["300", "300", "300", "300"],
+        ],
+    );
+    // Known one minute after the next candle opened.
+    candles[0].known_at = later(candles[0].end_at, 1);
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[0].price, d("300"));
+}
+
+#[test]
+fn facts_are_the_version_known_at_the_time() {
+    let candles = flat(DAY, "100", 4);
+    let quarter = at(date!(2026 - 03 - 31), time!(00:00));
+    let mut series = KnownSeries::new();
+    series
+        .add(quarter, at(date!(2026 - 05 - 20), time!(18:00)), d("10"))
+        .expect("first");
+    // The company corrected it during the third candle.
+    series
+        .add(quarter, later(candles[2].open_at, 1), d("7"))
+        .expect("correction");
+    let mut setup = setup(share(), Product::Mis);
+    setup.facts.insert("profit".into(), series);
+    let seen = RefCell::new(Vec::new());
+    Replay::run(&setup, &candles, &mut |view: &View<'_>| {
+        seen.borrow_mut().push(view.fact("profit"));
+        assert_eq!(view.fact("nothing"), None);
+        Vec::new()
+    })
+    .expect("replay");
+    assert_eq!(
+        seen.into_inner(),
+        [Some(d("10")), Some(d("10")), Some(d("7")), Some(d("7"))]
+    );
+}
+
+#[test]
+fn a_fact_cannot_be_known_before_the_time_it_describes() {
+    let mut series = KnownSeries::new();
+    let when = at(DAY, time!(10:00));
+    assert!(series.add(when, later(when, -1), d("1")).is_err());
+}
+
+#[test]
+fn a_strategy_that_reads_ahead_is_caught() {
+    let candles = candles_on(
+        DAY,
+        &[
+            ["100", "101", "99", "100"],
+            ["100", "103", "99", "102"],
+            ["102", "103", "100", "101"],
+            ["101", "105", "101", "104"],
+            ["104", "104", "99", "100"],
+            ["100", "101", "95", "96"],
+            ["96", "99", "95", "98"],
+            ["98", "99", "97", "98"],
+        ],
+    );
+    let setup = setup(share(), Product::Mis);
+    // Buys on candle i when candle i + 1 will close higher.
+    let unfair = find_peek(&setup, &candles, 8, |all: &[Candle]| {
+        let rises: Vec<bool> = (0..all.len())
+            .map(|i| {
+                all.get(i + 1)
+                    .is_some_and(|next| next.bar.close > all[i].bar.close)
+            })
+            .collect();
+        move |view: &View<'_>| {
+            let i = view.candles().len() - 1;
+            if rises[i] {
+                vec![place(market(&format!("b{i}"), Side::Buy, 1))]
+            } else {
+                Vec::new()
+            }
+        }
+    })
+    .expect("replays");
+    assert!(unfair.is_some());
+    // Buys when this candle closed higher than the last.
+    let fair = find_peek(&setup, &candles, 8, |_: &[Candle]| {
+        |view: &View<'_>| match view.candles() {
+            [.., before, now] if now.bar.close > before.bar.close => {
+                vec![place(market(
+                    &format!("b{}", view.candles().len()),
+                    Side::Buy,
+                    1,
+                ))]
+            }
+            _ => Vec::new(),
+        }
+    })
+    .expect("replays");
+    assert_eq!(fair, None);
+}
+
+#[test]
+fn a_rare_look_ahead_is_caught_with_few_cuts() {
+    // One jump in 150 candles, bought on the candle before it.
+    let mut candles = flat(DAY, "100", 150);
+    let jump = 110;
+    candles[jump].bar = Bar {
+        high: d("120"),
+        close: d("120"),
+        ..candles[jump].bar
+    };
+    let mut setup = setup(share(), Product::Mis);
+    setup.square_off = Some(time!(23:55));
+    let found = find_peek(&setup, &candles, 3, |all: &[Candle]| {
+        let before = all
+            .windows(2)
+            .position(|pair| pair[1].bar.close > pair[0].bar.close);
+        move |view: &View<'_>| {
+            if Some(view.candles().len() - 1) == before {
+                vec![place(market("a", Side::Buy, 1))]
+            } else {
+                Vec::new()
+            }
+        }
+    })
+    .expect("replays");
+    assert_eq!(found.map(|peek| peek.candle), Some(jump - 1));
+}
+
+#[test]
+fn hiding_the_rest_of_a_day_is_not_mistaken_for_a_peek() {
+    // Fair, but its decisions depend on the position it holds.
+    let candles = flat(DAY, "100", 12);
+    let found = find_peek(
+        &setup(share(), Product::Mis),
+        &candles,
+        11,
+        |_: &[Candle]| {
+            |view: &View<'_>| {
+                let id = view.candles().len().to_string();
+                if view.position().is_some() {
+                    vec![Request::Close(id)]
+                } else {
+                    vec![place(market(&id, Side::Buy, 1))]
+                }
+            }
+        },
+    )
+    .expect("replays");
+    assert_eq!(found, None);
+}
+
+#[test]
+fn lots_follow_the_size_in_force_that_day() {
+    let mut nifty = option(InstrumentKind::Call, date!(2026 - 06 - 30));
+    nifty.lots = LotSchedule::new(vec![
+        LotRevision {
+            effective_from: date!(2026 - 01 - 01),
+            terms: LotTerms::per_unit(75),
+        },
+        LotRevision {
+            effective_from: DAY,
+            terms: LotTerms::per_unit(65),
+        },
+    ])
+    .expect("schedule");
+    let units = |day| {
+        Replay::run(
+            &setup(nifty.clone(), Product::Nrml),
+            &flat(day, "10", 3),
+            &mut script(vec![(
+                0,
+                vec![place(Order::market("a", Side::Buy, Quantity::Lots(2)))],
+            )]),
+        )
+        .expect("replay")
+        .fills[0]
+            .units
+    };
+    assert_eq!(units(date!(2026 - 05 - 29)), 150);
+    assert_eq!(units(DAY), 130);
+
+    let part = Replay::run(
+        &setup(nifty, Product::Nrml),
+        &flat(DAY, "10", 3),
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 75))])]),
+    )
+    .expect("replay");
+    assert_eq!(state(&part, "a"), &OrderState::Refused(Refusal::PartLot));
+}
+
+// How orders fill.
+
+fn one_order(rows: &[[&str; 4]], order: Order) -> Replay {
+    Replay::run(
+        &setup(share(), Product::Mis),
+        &candles_on(DAY, rows),
+        &mut script(vec![(0, vec![place(order)])]),
+    )
+    .expect("replay")
+}
+
+#[test]
+fn a_limit_fills_only_when_the_price_goes_through_it() {
+    let limit = || Order::limit("a", Side::Buy, Quantity::Units(1), d("99"));
+    let touch = one_order(&[["100"; 4], ["100", "101", "99", "100"]], limit());
+    assert!(touch.fills.is_empty(), "touching is not trading");
+    let through = one_order(&[["100"; 4], ["100", "101", "98.95", "100"]], limit());
+    assert_eq!(through.fills[0].price, d("99"));
+    let gap = one_order(&[["100"; 4], ["97", "98", "96", "97"]], limit());
+    assert_eq!(gap.fills[0].price, d("97"), "a better open is taken");
+}
+
+#[test]
+fn a_stop_past_the_open_fills_at_the_open_not_the_stop() {
+    let stop = || Order::stop("a", Side::Buy, Quantity::Units(1), d("105"));
+    let gap = one_order(&[["100"; 4], ["110", "111", "109", "110"]], stop());
+    assert_eq!(gap.fills[0].price, d("110"));
+    let inside = one_order(&[["100"; 4], ["100", "106", "99", "104"]], stop());
+    assert_eq!(inside.fills[0].price, d("105"));
+}
+
+#[test]
+fn a_stop_limit_jumped_over_waits_instead_of_filling() {
+    let order = || Order::stop_limit("a", Side::Buy, Quantity::Units(1), d("105"), d("106"));
+    let rows = [
+        ["100"; 4],
+        ["110", "111", "109", "110"],
+        ["108", "109", "104", "105"],
+    ];
+    let replay = one_order(&rows, order());
+    // Set off by the jump, then filled as a limit on the next candle.
+    assert_eq!(replay.fills[0].price, d("106"));
+    assert_eq!(replay.fills[0].at, later(at(DAY, time!(09:15)), 15));
+    let straight = one_order(&[["100"; 4], ["100", "106", "99", "104"]], order());
+    assert_eq!(straight.fills[0].price, d("105"));
+}
+
+#[test]
+fn slippage_goes_against_the_trader_and_lands_on_a_tick() {
+    let mut setup = setup(share(), Product::Mis);
+    setup.slippage = Slippage {
+        fraction: d("0.001"),
+        ticks: 1,
+    };
+    let candles = flat(DAY, "100.10", 4);
+    let run = |setup: &Setup| {
+        Replay::run(
+            setup,
+            &candles,
+            &mut script(vec![
+                (0, vec![place(market("in", Side::Buy, 10))]),
+                (1, vec![place(market("out", Side::Sell, 10))]),
+            ]),
+        )
+        .expect("replay")
+    };
+    let once = run(&setup);
+    // 100.10 moves by 0.1001 to 100.2001, up to 100.25; down to 99.95.
+    assert_eq!(once.fills[0].price, d("100.25"));
+    assert_eq!(once.fills[1].price, d("99.95"));
+    assert_eq!(once.slippage, d("3.00"));
+    setup.cost_multiple = 2;
+    let twice = run(&setup);
+    assert_eq!(twice.fills[0].price, d("100.35"));
+    assert_eq!(
+        twice.fills[0].charges,
+        once.fills[0].charges + once.fills[0].charges
+    );
+}
+
+#[test]
+fn late_candles_hold_every_order_back() {
+    let candles = candles_on(DAY, &[["100"; 4], ["101"; 4], ["102"; 4], ["103"; 4]]);
+    let mut setup = setup(share(), Product::Mis);
+    setup.late_candles = 2;
+    let replay = Replay::run(
+        &setup,
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[0].price, d("103"));
+}
+
+#[test]
+fn an_order_larger_than_the_candles_trading_waits() {
+    let mut candles = candles_on(DAY, &[["100"; 4], ["101"; 4], ["102"; 4], ["103"; 4]]);
+    candles[1].bar.volume = Some(d("0"));
+    candles[2].bar.volume = Some(d("49"));
+    candles[3].bar.volume = Some(d("50"));
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 50))])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[0].price, d("103"));
+}
+
+#[test]
+fn a_stop_set_off_in_a_thin_candle_is_not_forgotten() {
+    let mut candles = candles_on(
+        DAY,
+        &[
+            ["100"; 4],
+            ["100"; 4],
+            ["100", "100", "94", "100"],
+            ["99"; 4],
+        ],
+    );
+    candles[2].bar.volume = Some(d("5"));
+    let mut order = market("in", Side::Buy, 50);
+    order.stop = Some(d("95"));
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![(0, vec![place(order)])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills[1].cause, Cause::Stop);
+    assert_eq!(replay.fills[1].price, d("99"), "sold at the next open");
+}
+
+// Stops and targets.
+
+fn bracket(stop: &str, target: &str) -> Order {
+    let mut order = market("in", Side::Buy, 1);
+    order.stop = Some(d(stop));
+    order.target = Some(d(target));
+    order
+}
+
+#[test]
+fn a_stop_and_a_target_in_one_candle_count_as_the_stop() {
+    let both = one_order(
+        &[
+            ["100"; 4],
+            ["100", "101", "99", "100"],
+            ["100", "111", "94", "100"],
+        ],
+        bracket("95", "110"),
+    );
+    assert_eq!(both.trades[0].gross, d("-5"));
+    assert_eq!(both.assumed_worst, 1);
+    assert_eq!(both.fills.len(), 2, "the target is cancelled");
+
+    let target = one_order(
+        &[
+            ["100"; 4],
+            ["100", "101", "99", "100"],
+            ["100", "111", "96", "100"],
+        ],
+        bracket("95", "110"),
+    );
+    assert_eq!(target.trades[0].gross, d("10"));
+    assert_eq!(target.assumed_worst, 0);
+}
+
+#[test]
+fn the_stop_works_from_the_entry_candle_on() {
+    let replay = one_order(
+        &[["100"; 4], ["100", "101", "94", "100"], ["100"; 4]],
+        bracket("95", "110"),
+    );
+    assert_eq!(replay.trades[0].gross, d("-5"));
+}
+
+#[test]
+fn a_jump_past_the_stop_on_entry_closes_at_the_open() {
+    // Bought at 90 on the jump; a stop at 95 was already passed.
+    let replay = one_order(
+        &[["100"; 4], ["90", "92", "89", "91"], ["91"; 4]],
+        bracket("95", "110"),
+    );
+    assert_eq!(replay.fills[1].cause, Cause::Stop);
+    assert_eq!(replay.fills[1].price, d("90"));
+}
+
+#[test]
+fn an_entry_inside_a_candle_may_stop_out_there_but_not_win_there() {
+    let mut order = Order::limit("in", Side::Buy, Quantity::Units(1), d("99"));
+    order.stop = Some(d("95"));
+    order.target = Some(d("103"));
+    let rows = [["100"; 4], ["100", "104", "98", "100"], ["100"; 4]];
+    let replay = one_order(&rows, order.clone());
+    assert_eq!(replay.fills[1].price, d("100"), "closed at the day's end");
+    let rows = [["100"; 4], ["100", "104", "94", "100"], ["100"; 4]];
+    let replay = one_order(&rows, order);
+    assert_eq!(replay.fills[1].price, d("95"));
+}
+
+#[test]
+fn closing_by_hand_cancels_the_stop() {
+    let candles = candles_on(DAY, &[["100"; 4], ["100"; 4], ["101"; 4], ["90"; 4]]);
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![
+            (0, vec![place(bracket("95", "110"))]),
+            (1, vec![Request::Close("out".into())]),
+        ]),
+    )
+    .expect("replay");
+    assert_eq!(replay.fills.len(), 2);
+    assert_eq!(replay.trades[0].gross, d("1"));
+}
+
+#[test]
+fn an_order_to_close_never_opens_a_position() {
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &flat(DAY, "100", 3),
+        &mut script(vec![(0, vec![Request::Close("out".into())])]),
+    )
+    .expect("replay");
+    assert!(replay.fills.is_empty());
+    assert_eq!(
+        state(&replay, "out"),
+        &OrderState::Refused(Refusal::NothingToClose)
+    );
+}
+
+#[test]
+fn turning_a_long_into_a_short_makes_two_trades() {
+    let candles = candles_on(DAY, &[["100"; 4], ["100"; 4], ["110"; 4], ["105"; 4]]);
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![
+            (0, vec![place(market("a", Side::Buy, 10))]),
+            (1, vec![place(market("b", Side::Sell, 30))]),
+        ]),
+    )
+    .expect("replay");
+    assert_eq!(replay.trades.len(), 2);
+    assert_eq!(replay.trades[0].gross, d("100"));
+    assert_eq!(
+        (replay.trades[1].side, replay.trades[1].units),
+        (Side::Sell, 20)
+    );
+    assert_eq!(replay.trades[1].gross, d("100"));
+    let by_trade: Decimal = replay.trades.iter().map(|trade| trade.charges).sum();
+    assert_eq!(
+        by_trade, replay.charges,
+        "no charge is lost or counted twice"
+    );
+    assert_eq!(replay.net, d("200") - replay.charges);
+}
+
+// Rules of the product and the day.
+
+#[test]
+fn an_intraday_position_closes_at_the_square_off_time() {
+    let mut candles = flat(DAY, "100", 2);
+    let open_at = at(DAY, time!(15:15));
+    candles.push(Candle {
+        open_at,
+        end_at: later(open_at, 5),
+        known_at: later(open_at, 5),
+        bar: Bar {
+            open: d("104"),
+            ..candles[0].bar
+        },
+    });
+    candles[2].bar.high = d("104");
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 1))])]),
+    )
+    .expect("replay");
+    assert_eq!(replay.trades[0].gross, d("4"));
+}
+
+#[test]
+fn an_intraday_position_never_stays_overnight() {
+    let mut candles = flat(DAY, "100", 3);
+    candles.extend(flat(date!(2026 - 06 - 02), "150", 3));
+    let steps = || script(vec![(0, vec![place(market("a", Side::Buy, 1))])]);
+    let day = Replay::run(&setup(share(), Product::Mis), &candles, &mut steps()).expect("replay");
+    assert_eq!(day.trades[0].gross, d("0"));
+    let kept = Replay::run(&setup(share(), Product::Cnc), &candles, &mut steps()).expect("replay");
+    assert!(kept.trades.is_empty());
+    let open = kept.open.expect("still held");
+    assert_eq!((open.units, open.average), (1, d("100")));
+    assert_eq!(kept.net, d("50") - kept.charges, "valued at the last close");
+}
+
+#[test]
+fn a_day_order_lapses_and_a_standing_order_does_not() {
+    let mut candles = flat(DAY, "100", 2);
+    candles.extend(flat(date!(2026 - 06 - 02), "90", 2));
+    let run = |validity| {
+        let mut order = Order::limit("a", Side::Buy, Quantity::Units(1), d("95"));
+        order.validity = validity;
+        Replay::run(
+            &setup(share(), Product::Cnc),
+            &candles,
+            &mut script(vec![(0, vec![place(order)])]),
+        )
+        .expect("replay")
+    };
+    assert_eq!(state(&run(Validity::Day), "a"), &OrderState::Lapsed);
+    assert_eq!(run(Validity::UntilCancelled).fills[0].price, d("90"));
+}
+
+#[test]
+fn orders_the_market_would_not_take_are_refused_with_a_reason() {
+    let refused = |product, order: Order| {
+        let replay = Replay::run(
+            &setup(share(), product),
+            &flat(DAY, "100", 3),
+            &mut script(vec![(0, vec![place(order)])]),
+        )
+        .expect("replay");
+        assert!(replay.fills.is_empty());
+        match state(&replay, "a") {
+            OrderState::Refused(reason) => *reason,
+            other => panic!("{other:?}"),
+        }
+    };
+    let limit = |price| Order::limit("a", Side::Buy, Quantity::Units(1), d(price));
+    assert_eq!(refused(Product::Mis, limit("99.03")), Refusal::OffTick);
+    assert_eq!(refused(Product::Mis, limit("0")), Refusal::BadPrice);
+    assert_eq!(
+        refused(Product::Mis, market("a", Side::Buy, 0)),
+        Refusal::NoQuantity
+    );
+    assert_eq!(
+        refused(Product::Cnc, market("a", Side::Sell, 1)),
+        Refusal::ShortDelivery
+    );
+    assert_eq!(
+        refused(Product::Mis, market("a", Side::Buy, 10_001)),
+        Refusal::NotEnoughMoney
+    );
+    let mut wrong_way = limit("100");
+    wrong_way.stop = Some(d("101"));
+    assert_eq!(refused(Product::Mis, wrong_way), Refusal::BadStop);
+}
+
+#[test]
+fn an_order_id_is_used_once() {
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &flat(DAY, "100", 4),
+        &mut script(vec![
+            (0, vec![place(market("a", Side::Buy, 1))]),
+            (1, vec![place(market("a", Side::Buy, 1))]),
+        ]),
+    )
+    .expect("replay");
+    assert_eq!(
+        state(&replay, "a"),
+        &OrderState::Refused(Refusal::RepeatedId)
+    );
+    assert_eq!(replay.fills[0].units, 1);
+}
+
+#[test]
+fn an_attached_stops_id_belongs_to_its_entry() {
+    let mut entry = bracket("95", "110");
+    entry.id = "a".into();
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &flat(DAY, "100", 4),
+        &mut script(vec![
+            (0, vec![place(entry)]),
+            (1, vec![place(market("a:stop", Side::Buy, 1))]),
+        ]),
+    )
+    .expect("replay");
+    let states: Vec<&OrderState> = replay
+        .updates
+        .iter()
+        .filter(|update| update.id == "a:stop")
+        .map(|update| &update.state)
+        .collect();
+    assert_eq!(
+        states,
+        [
+            &OrderState::Refused(Refusal::RepeatedId),
+            &OrderState::Cancelled,
+        ],
+        "the day's end closes the position and cancels its stop"
+    );
+}
+
+#[test]
+fn a_contract_priced_per_part_of_a_lot_is_valued_by_its_price_units() {
+    // Gold: a lot of 1 kg, priced per 10 g, so a rupee of price is 100 a lot.
+    let mut gold = option(InstrumentKind::Future, date!(2026 - 06 - 05));
+    gold.id = InstrumentId::new(Exchange::Mcx, "9").expect("id");
+    gold.symbol = "GOLD05JUN26FUT".into();
+    gold.underlying = "GOLD".into();
+    gold.strike = None;
+    gold.tick_size = d("1");
+    gold.lots = LotSchedule::fixed(
+        date!(2026 - 01 - 01),
+        LotTerms {
+            lot_size: 1,
+            price_units_per_lot: d("100"),
+        },
+    );
+    let mut setup = setup(gold, Product::Nrml);
+    setup.margin = Margin::PerLot(d("900000"));
+    let candles = candles_on(DAY, &[["150000"; 4], ["150000"; 4], ["150100"; 4]]);
+    let replay = Replay::run(
+        &setup,
+        &candles,
+        &mut script(vec![
+            (
+                0,
+                vec![place(Order::market("a", Side::Buy, Quantity::Lots(1)))],
+            ),
+            (1, vec![Request::Close("b".into())]),
+        ]),
+    )
+    .expect("replay");
+    assert_eq!(replay.trades[0].gross, d("10000"));
+}
+
+#[test]
+fn a_cancelled_order_does_not_fill() {
+    let candles = candles_on(DAY, &[["100"; 4], ["100"; 4], ["90"; 4]]);
+    let replay = Replay::run(
+        &setup(share(), Product::Mis),
+        &candles,
+        &mut script(vec![
+            (
+                0,
+                vec![place(Order::limit(
+                    "a",
+                    Side::Buy,
+                    Quantity::Units(1),
+                    d("95"),
+                ))],
+            ),
+            (1, vec![Request::Cancel("a".into())]),
+        ]),
+    )
+    .expect("replay");
+    assert!(replay.fills.is_empty());
+    assert_eq!(state(&replay, "a"), &OrderState::Cancelled);
+}
+
+// Expiry.
+
+fn expiring(
+    kind: InstrumentKind,
+    side: Side,
+    settlement: Option<&str>,
+) -> Result<Replay, PlayError> {
+    let day = date!(2026 - 06 - 02);
+    let mut setup = setup(option(kind, day), Product::Nrml);
+    setup.margin = Margin::PerLot(d("1000"));
+    setup.settlement_price = settlement.map(d);
+    Replay::run(
+        &setup,
+        &flat(day, "100", 3),
+        &mut script(vec![(0, vec![place(market("a", side, 65))])]),
+    )
+}
+
+#[test]
+fn an_option_in_the_money_settles_and_the_buyer_pays_the_tax() {
+    let long = expiring(InstrumentKind::Call, Side::Buy, Some("25150")).expect("replay");
+    let last = long.fills.last().expect("settled");
+    assert_eq!(last.price, d("150"));
+    // 0.15% of 150 × 65 = 9,750.
+    assert_eq!(last.charges, d("14.63"));
+    assert_eq!(long.trades[0].gross, d("3250"));
+    let short = expiring(InstrumentKind::Call, Side::Sell, Some("25150")).expect("replay");
+    assert_eq!(short.fills.last().expect("settled").charges, d("0"));
+    assert_eq!(short.trades[0].gross, d("-3250"));
+}
+
+#[test]
+fn an_option_out_of_the_money_expires_worthless() {
+    let long = expiring(InstrumentKind::Put, Side::Buy, Some("25150")).expect("replay");
+    assert_eq!(long.trades[0].gross, d("-6500"));
+    assert_eq!(long.fills.last().expect("settled").charges, d("0"));
+}
+
+#[test]
+fn a_missing_settlement_price_stops_the_run() {
+    assert_eq!(
+        expiring(InstrumentKind::Call, Side::Buy, None).expect_err("refused"),
+        PlayError::NoSettlementPrice
+    );
+}
+
+#[test]
+fn a_contract_that_settles_by_delivery_stops_the_run_when_held_to_expiry() {
+    let day = date!(2026 - 06 - 30);
+    let mut stock = option(InstrumentKind::Call, day);
+    stock.symbol = "SBIN30JUN26800CE".into();
+    stock.underlying = "SBIN".into();
+    stock.settlement = Some(SettlementKind::Delivery);
+    let mut setup = setup(stock, Product::Nrml);
+    setup.settlement_price = Some(d("810"));
+    let run = |steps| Replay::run(&setup, &flat(day, "10", 4), &mut script(steps));
+    let buy = (0, vec![place(market("a", Side::Buy, 65))]);
+    assert_eq!(
+        run(vec![buy.clone()]).expect_err("refused"),
+        PlayError::DeliverySettlement
+    );
+    let closed = run(vec![buy, (1, vec![Request::Close("b".into())])]).expect("replay");
+    assert!(closed.open.is_none());
+}
+
+// Input the replay will not guess about.
+
+#[test]
+fn bad_input_is_refused() {
+    let run = |setup: &Setup, candles: &[Candle]| {
+        Replay::run(setup, candles, &mut |_: &View<'_>| Vec::new()).expect_err("refused")
+    };
+    let fine = setup(share(), Product::Mis);
+    assert_eq!(run(&fine, &[]), PlayError::NoCandles);
+
+    let mut early = flat(DAY, "100", 3);
+    early[1].known_at = early[1].open_at;
+    assert_eq!(run(&fine, &early), PlayError::KnownTooEarly { candle: 1 });
+
+    let mut overlap = flat(DAY, "100", 3);
+    overlap.swap(1, 2);
+    assert_eq!(run(&fine, &overlap), PlayError::OutOfOrder { candle: 2 });
+
+    let broken = candles_on(DAY, &[["100", "99", "101", "100"]]);
+    assert!(matches!(
+        run(&fine, &broken),
+        PlayError::BadCandle { candle: 0, .. }
+    ));
+
+    let mut index = share();
+    index.id = InstrumentId::new(Exchange::NseIndex, "1").expect("id");
+    index.kind = InstrumentKind::Index;
+    index.settlement = None;
+    index.lots = LotSchedule::default();
+    assert_eq!(
+        run(&setup(index, Product::Mis), &flat(DAY, "100", 3)),
+        PlayError::NotTraded
+    );
+
+    let mut currency = option(InstrumentKind::Call, date!(2026 - 06 - 30));
+    currency.id = InstrumentId::new(Exchange::Cds, "1").expect("id");
+    assert!(matches!(
+        run(&setup(currency, Product::Nrml), &flat(DAY, "100", 3)),
+        PlayError::NoCharges(_)
+    ));
+
+    let gone = setup(
+        option(InstrumentKind::Call, date!(2026 - 05 - 26)),
+        Product::Nrml,
+    );
+    assert_eq!(
+        run(&gone, &flat(DAY, "100", 3)),
+        PlayError::AfterExpiry { candle: 0 }
+    );
+
+    let mut no_time = fine.clone();
+    no_time.square_off = None;
+    assert_eq!(run(&no_time, &flat(DAY, "100", 3)), PlayError::NoSquareOff);
+
+    for product in [Product::Mtf, Product::Nrml] {
+        assert_eq!(
+            run(&setup(share(), product), &flat(DAY, "100", 3)),
+            PlayError::Product(product),
+            "MTF interest is not known yet, and shares have no NRML"
+        );
+    }
+}

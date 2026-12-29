@@ -43,6 +43,19 @@ More crates join as the migration reaches them: flinttrade-runtime next. Every c
 
 The pairs strategy's regression and z-score, the metrics and Monte Carlo have no counterpart in the core and stay in the engine. `crates/backtest/tests/vectors/` holds what the engine's own copies answered, recorded before they were deleted (cases over 19 dates and non-dates, 16 tracker runs, 3,886 Greeks cases and 8 EMA series), and `crates/backtest/tests/core_port.rs` checks every case: the same answer, within the stated tolerance, or as a register row says. Money is compared within a millionth of a paisa, since the copies rounded it to doubles and the engine no longer does.
 
+### Replay
+
+`flinttrade_backtest::replay` backtests one contract using only what was known at the time. `Replay::run` walks the candles in order and, after each one becomes known, asks a `Strategy` what to do. Nothing in the app calls it yet: the strategy file's runner and the recorded market data join it next.
+
+- **What a strategy sees.** Each candle, and each value in a `KnownSeries` (open interest, delivery, results), carries the time it became known. The `View` holds nothing later than the moment of the decision, and a corrected value is seen as it stood then.
+- **When an order fills.** Only on a candle that opened at or after the moment the order was made. A limit fills when the price trades past it, not when it touches it. A stop jumped over fills at the open. When a stop and its target lie in one candle the stop is taken, and `assumed_worst` counts how often. An order larger than the candle's volume waits.
+- **What it costs.** Lot sizes come from the contract's `LotSchedule`, statutory charges from `orders::charges`, both by the trade's own date. Brokerage and slippage are settings. A fill older than the charges table's first row for it uses that first rate and is counted in `estimated_charges`.
+- **The end of the day.** MIS closes at the square-off time, or at the day's last candle. A cash-settled contract settles at expiry against the settlement price the caller gives, with the buyer's exercise tax.
+- **What it refuses.** A contract the charges table does not cover, MTF (its interest is not known), a position held to expiry without a settlement price or on a contract settled by delivery, and candles marked known before they ended. The run stops with a `PlayError` instead of a guess.
+- **Reading ahead.** `find_peek` runs a strategy again with the later candles hidden and returns the first decision that changed. `cost_multiple` and `late_candles` repeat a run with higher costs or late entries.
+
+It does not check exchange price bands or freeze quantities, and it handles one contract at a time. Candle prices must be as traded that day, not adjusted later for a split or bonus.
+
 ### Storage
 
 `flinttrade-store` owns the workspace on disk. It resolves the workspace exactly as the backend does (`FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, then the platform default), claims it with the same two kernel locks the backend holds, `<parent>/.<name>.backend-instance.lock` and `backend_instance.lock`, and opens SQLite databases with the backend's pragmas (WAL, `synchronous` NORMAL or FULL, foreign keys on). While the Python backend is running, the store's commands refuse to touch the workspace, and the backend will not start while one of them holds it.

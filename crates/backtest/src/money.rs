@@ -73,18 +73,26 @@ pub fn ratio(numerator: Decimal, denominator: Decimal) -> f64 {
 #[must_use]
 pub fn add(a: Decimal, b: Decimal) -> Option<Decimal> {
     let scale = a.scale().max(b.scale());
-    let sum = exact(a.checked_add(b)?, scale);
-    // rust_decimal drops places rather than overflow; an exact sum keeps
-    // the larger scale.
-    (sum.scale() == scale).then_some(sum)
+    settled(a.checked_add(b)?, a.is_zero() || b.is_zero(), scale)
 }
 
 /// `a - b`, exactly, or `None` when the difference does not fit.
 #[must_use]
 pub fn sub(a: Decimal, b: Decimal) -> Option<Decimal> {
     let scale = a.scale().max(b.scale());
-    let difference = exact(a.checked_sub(b)?, scale);
-    (difference.scale() == scale).then_some(difference)
+    settled(a.checked_sub(b)?, a.is_zero() || b.is_zero(), scale)
+}
+
+/// A sum at the larger scale of its two parts, or `None` when places were
+/// lost: `rust_decimal` drops places rather than overflow. A part that is
+/// zero comes back as the other part at that part's own scale, which loses
+/// nothing, so its places are written out.
+fn settled(sum: Decimal, plus_zero: bool, scale: u32) -> Option<Decimal> {
+    let mut sum = exact(sum, scale);
+    if plus_zero {
+        sum.rescale(scale);
+    }
+    (sum.scale() == scale).then_some(sum)
 }
 
 /// `a * b`, exactly, or `None` when the product does not fit.
@@ -139,6 +147,16 @@ mod tests {
         assert_eq!(text(add(d("1.50"), d("-1.5"))), Some("0.00".into()));
         assert_eq!(text(from_f64(-0.0)), Some("0".into()));
         assert!(!mul(d("-0.00"), d("1")).expect("zero").is_sign_negative());
+    }
+
+    #[test]
+    fn adding_a_zero_with_more_places_is_exact() {
+        // Charges of 0.00 on a small fill, taken from a whole-rupee profit.
+        let text = |value: Option<Decimal>| value.map(|value| value.to_string());
+        assert_eq!(text(add(d("5"), d("0.00"))), Some("5.00".into()));
+        assert_eq!(text(add(d("0.00"), d("5"))), Some("5.00".into()));
+        assert_eq!(text(sub(d("5"), d("0.00"))), Some("5.00".into()));
+        assert_eq!(text(sub(d("0.00"), d("5"))), Some("-5.00".into()));
     }
 
     #[test]

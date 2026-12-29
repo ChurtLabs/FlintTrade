@@ -6,6 +6,8 @@
 //!   and tick size
 //! - Money (prices, fills, charges, P&L, equity) as exact decimals
 //!   ([`money`]); ratios and option maths stay `f64`
+//! - A dated replay of one contract that shows a strategy only what was known,
+//!   with that day's lots and charges ([`replay`])
 //! - Built-in EMA crossover strategy
 //! - Pairs trading with OLS cointegration signal
 //! - Options strategy (straddle / strangle) with Black-Scholes Greeks
@@ -42,6 +44,7 @@ pub mod errors;
 pub mod metrics;
 pub mod money;
 pub mod monte_carlo;
+pub mod replay;
 pub mod session;
 pub mod simulator;
 pub mod strategies;
