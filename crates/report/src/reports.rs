@@ -157,7 +157,8 @@ impl Report {
             _ => "Problem report".to_owned(),
         };
         format!(
-            "https://github.com/churtlabs/flinttrade/issues/new?title={}&body={}",
+            "{}/issues/new?title={}&body={}",
+            flinttrade_core::repository::url(),
             encoded(&title),
             encoded(&self.text())
         )

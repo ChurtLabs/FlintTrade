@@ -1860,6 +1860,7 @@ dependencies = [
 name = "flinttrade-report"
 version = "0.0.0"
 dependencies = [
+ "flinttrade-core",
  "getrandom 0.4.4",
  "serde",
  "serde_json",

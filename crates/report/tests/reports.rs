@@ -53,7 +53,8 @@ fn a_report_holds_the_allowed_facts_and_the_cleaned_note() {
         ]
     );
     let link = report.github_issue();
-    assert!(link.starts_with("https://github.com/churtlabs/flinttrade/issues/new?title="));
+    let form = format!("{}/issues/new?title=", flinttrade_core::repository::url());
+    assert!(link.starts_with(&form), "{link}");
     assert!(!link.contains([' ', '\n', '#']), "{link}");
 
     let changed = reports.add_note(&report.number, "ask asha@example.com");
