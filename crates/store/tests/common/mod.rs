@@ -64,7 +64,8 @@ pub fn recorded_counts() -> BTreeMap<String, BTreeMap<String, usize>> {
         .expect("rows.json parses")
 }
 
-/// Every file under `root` and its bytes.
+/// Every file under `root` and its bytes. The lease's own lock file is left
+/// out: Windows lets nobody read it while the lease is held.
 pub fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
@@ -73,7 +74,7 @@ pub fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             let path = entry.expect("entry").path();
             if path.is_dir() {
                 pending.push(path);
-            } else {
+            } else if path.file_name() != Some("backend_instance.lock".as_ref()) {
                 files.insert(path.clone(), fs::read(&path).expect("read"));
             }
         }

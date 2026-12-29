@@ -5,6 +5,7 @@ use super::*;
 use crate::pairing;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// A stand-in host: answers with what it was sent, and with headers the
 /// gateway must strip.
@@ -474,17 +475,22 @@ async fn bodies_are_limited() {
     let running = running().await;
     let credential = paired(&running).await;
     let practice = format!("Bearer {}", token(r#"{"mode":"practice"}"#));
-    let answer = send(
+    // Only the head is sent: the length it declares is refused before a byte
+    // of the body is read.
+    let head = format!(
+        "POST /api/v1/orders/place HTTP/1.1\r\nhost: {}\r\n{DEVICE_HEADER}: {credential}\r\n\
+         authorization: {practice}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         running.addr,
-        request(&running, "POST", "/api/v1/orders/place")
-            .header(DEVICE_HEADER, &credential)
-            .header("authorization", &practice)
-            .body(Full::new(Bytes::from(vec![b' '; BODY_LIMIT + 1])))
-            .expect("request"),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(answer.code(), "remote_body_too_large");
+        BODY_LIMIT + 1,
+    );
+    let mut stream = tokio::net::TcpStream::connect(running.addr)
+        .await
+        .expect("connect");
+    stream.write_all(head.as_bytes()).await.expect("send");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.expect("answer");
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    assert!(answer.contains("\"remote_body_too_large\""), "{answer}");
 }
 
 #[tokio::test]

@@ -242,7 +242,8 @@ impl AuditChain {
                 return Err(AuditError::Repeated(id.to_owned()));
             }
             // Whoever wrote it may have stopped before it was on the disk.
-            File::open(path)?.sync_all()?;
+            // Windows flushes only a file that was opened for writing.
+            OpenOptions::new().append(true).open(path)?.sync_all()?;
             sync_dir(&self.dir)?;
             return Ok(hash.to_owned());
         }

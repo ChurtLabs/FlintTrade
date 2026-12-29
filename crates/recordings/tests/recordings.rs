@@ -284,7 +284,10 @@ fn recordings_are_private_to_the_user() {
 #[test]
 fn a_folder_name_is_never_read_as_a_pattern() {
     let folder = TempDir::new().unwrap();
-    let store = Recordings::of_workspace(&folder.path().join("my [old] files* it's"));
+    // Windows allows no `*` in a name.
+    let star = if cfg!(windows) { "" } else { "*" };
+    let name = format!("my [old] files{star} it's");
+    let store = Recordings::of_workspace(&folder.path().join(name));
     let rows = [seen(1, quote("NFO:1", "1.05"))];
     store.pack(&write(&store, DAY, &rows)).unwrap();
     assert_eq!(read(&store, DAY), rows);

@@ -626,7 +626,10 @@ pub(crate) fn set_private(path: &Path) -> Result<(), SnapshotError> {
 }
 
 pub(crate) fn sync_file(path: &Path) -> Result<(), SnapshotError> {
-    File::open(path)
+    // Windows flushes only a file that was opened for writing.
+    OpenOptions::new()
+        .write(true)
+        .open(path)
         .and_then(|file| file.sync_all())
         .map_err(io_at("cannot sync", path))
 }
