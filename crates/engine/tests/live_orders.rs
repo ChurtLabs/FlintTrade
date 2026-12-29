@@ -1,0 +1,380 @@
+//! What happens to a Live order once it has passed its checks: it reaches the
+//! sender once, on its account's turn, with the engine free meanwhile. The
+//! app itself has no sender yet, so Live stays locked there.
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+use std::time::Duration;
+
+use flinttrade_core::Decimal;
+use flinttrade_core::ai_orders::AiSource;
+use flinttrade_core::codes::Side;
+use flinttrade_core::safety::gate::{ActorType, Mode};
+use flinttrade_engine::live_orders::Turns;
+use flinttrade_engine::{Engine, InProcess, Response};
+use http::{Method, StatusCode};
+use serde_json::{Value, json};
+use support::*;
+
+/// Longer than anything here takes unless it waits for ever.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Long enough to see that something is waiting.
+const A_WHILE: Duration = Duration::from_millis(200);
+
+fn ask(engine: &Engine, world: &Shared, path: &str, body: &Value) -> Response {
+    world.with(|w| w.monotonic += Decimal::ONE);
+    engine.handle(&post(path, Some(&live_token()), body))
+}
+
+fn on(symbol: &str) -> Value {
+    let mut body = limit_buy(1);
+    body["symbol"] = json!(symbol);
+    body
+}
+
+fn named(extra: &Value) -> Value {
+    let mut body = json!({"order_id": "77", "broker": "upstox", "account_id": "A1"});
+    for (key, value) in extra.as_object().expect("object") {
+        body[key] = value.clone();
+    }
+    body
+}
+
+/// Something that stops half way until it is told to go on.
+struct Halfway {
+    reached: Receiver<()>,
+    go: Sender<()>,
+}
+
+impl Halfway {
+    fn new() -> (Box<dyn FnOnce() + Send>, Self) {
+        let (at, reached) = channel();
+        let (go, going) = channel::<()>();
+        let stop = move || {
+            at.send(()).expect("watched");
+            going.recv_timeout(PATIENCE).expect("told to go on");
+        };
+        (Box::new(stop), Self { reached, go })
+    }
+
+    fn wait(&self) {
+        self.reached.recv_timeout(PATIENCE).expect("got there");
+    }
+
+    fn go_on(&self) {
+        self.go.send(()).expect("waiting");
+    }
+}
+
+/// `ask` on a thread of its own, its answer on a channel.
+fn aside(engine: &Arc<Engine>, path: &'static str, body: Value) -> Receiver<Response> {
+    let (out, answer) = channel();
+    let engine = Arc::clone(engine);
+    thread::spawn(move || {
+        let _ = out.send(engine.handle(&post(path, Some(&live_token()), &body)));
+    });
+    answer
+}
+
+#[test]
+fn an_order_that_passes_is_sent_once_as_it_was_checked() {
+    let (engine, world) = engine_sending();
+    let answer = ask(&engine, &world, PLACE, &limit_buy(3));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "B1");
+    let sent = world.with(|w| w.sent.clone());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].what, "place");
+    assert_eq!(sent[0].selector, "upstox:A1");
+    assert_eq!(sent[0].last, Some(d("2500")));
+    let order = sent[0].order.as_ref().expect("order");
+    assert_eq!(
+        (order.symbol.as_str(), order.quantity, order.side),
+        ("RELIANCE", 3, Side::Buy)
+    );
+    assert_eq!(sent[0].by.mode, Mode::Live);
+    assert_eq!(sent[0].by.actor_type, ActorType::Human);
+    assert_eq!(sent[0].by.actor_id, "owner");
+    assert!(!sent[0].by.jti.is_empty());
+
+    // By the account's own route too.
+    let routed = ask(&engine, &world, ROUTED_PLACE, &on("TCS"));
+    assert_eq!(routed.status, StatusCode::OK, "{:?}", routed.body);
+    assert_eq!(world.with(|w| w.sent.len()), 2);
+}
+
+#[test]
+fn a_refused_order_is_never_sent() {
+    let (engine, world) = engine_sending();
+    let place = |body: &Value| ask(&engine, &world, PLACE, body);
+
+    latch(&engine);
+    assert_eq!(place(&limit_buy(1)).code(), "kill_switch_active");
+    for path in [MODIFY, CANCEL, CANCEL_ALL] {
+        let answer = ask(&engine, &world, path, &named(&json!({"quantity": 5})));
+        assert_eq!(answer.code(), "kill_switch_active", "{path}");
+    }
+    engine.with_state(|state| state.kill.switch.clear());
+
+    world.with(|w| w.inputs_unavailable = true);
+    assert_eq!(place(&limit_buy(1)).status, StatusCode::SERVICE_UNAVAILABLE);
+    world.with(|w| {
+        w.inputs_unavailable = false;
+        w.positions = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
+            .iter()
+            .map(|s| position(s, "1"))
+            .collect();
+    });
+    assert_eq!(place(&limit_buy(1)).code(), "positions_at_limit");
+    // What the engine can't send whole stays locked: a bracket's two orders
+    // and closing the account.
+    world.with(|w| w.positions = Vec::new());
+    let bracket = bracket_body(&json!({"stoploss": "2450"}));
+    assert_eq!(
+        ask(&engine, &world, BRACKET, &bracket).code(),
+        "live_path_locked"
+    );
+    let all = json!({"confirm": true, "broker": "upstox", "account_id": "A1"});
+    assert_eq!(
+        ask(&engine, &world, EXIT_ALL, &all).code(),
+        "live_path_locked"
+    );
+    assert!(world.with(|w| w.sent.is_empty()));
+}
+
+#[test]
+fn a_change_sends_the_whole_order_and_a_cancel_its_number() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.open_order = Some(resting(10, "2500")));
+    let fewer = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 5})));
+    assert_eq!(fewer.status, StatusCode::OK, "{:?}", fewer.body);
+    assert_eq!(fewer.body["risk_increasing"], false);
+    let more = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 12})));
+    assert_eq!(more.body["risk_increasing"], true, "{:?}", more.body);
+    let sent = world.with(|w| w.sent.clone());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].order_id, "77");
+    assert_eq!(sent[0].current, Some(resting(10, "2500")));
+    let order = sent[0].order.as_ref().expect("order");
+    assert_eq!((order.quantity, order.price), (5, d("2500")));
+    // Fewer units need no look at the market; more do.
+    assert_eq!((sent[0].last, sent[1].last), (None, Some(d("2500"))));
+
+    let cancelled = ask(&engine, &world, CANCEL, &named(&json!({})));
+    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.body);
+    let all = ask(&engine, &world, CANCEL_ALL, &named(&json!({})));
+    assert_eq!(all.status, StatusCode::OK, "{:?}", all.body);
+    let sent = world.with(|w| w.sent.clone());
+    assert_eq!((sent[2].what, sent[2].order_id.as_str()), ("cancel", "77"));
+    assert_eq!(sent[3].what, "cancel_all");
+}
+
+fn by_codex(engine: &Engine, world: &Shared, path: &str, body: &Value) -> Response {
+    world.with(|w| w.monotonic += Decimal::ONE);
+    let mode = [("X-FlintTrade-Mode", "live")];
+    let mut request = request(Method::POST, path, None, &mode, body);
+    request.in_process = Some(InProcess::Ai(AiSource::Codex));
+    engine.handle(&request)
+}
+
+fn allow_codex(engine: &Engine) {
+    let until = open_market().date() + time::Duration::days(3);
+    let answer = engine.handle(&request(
+        Method::PUT,
+        "/api/v1/safety/ai-permission",
+        Some(&practice_token()),
+        &[],
+        &json!({
+            "pin": PIN, "ai": "codex", "broker": "upstox", "account_id": "A1",
+            "until": until.to_string()
+        }),
+    ));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+#[test]
+fn an_ai_order_is_signed_as_that_ai() {
+    let (engine, world) = engine_sending();
+    allow_codex(&engine);
+    let answer = by_codex(&engine, &world, PLACE, &limit_buy(1));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    world.with(|w| w.open_order = Some(resting(10, "2500")));
+    let fewer = named(&json!({"quantity": 5}));
+    assert_eq!(
+        by_codex(&engine, &world, MODIFY, &fewer).status,
+        StatusCode::OK
+    );
+    let none = named(&json!({}));
+    assert_eq!(
+        by_codex(&engine, &world, CANCEL, &none).status,
+        StatusCode::OK
+    );
+    let sent = world.with(|w| w.sent.clone());
+    assert_eq!(sent.len(), 3);
+    for write in &sent {
+        assert_eq!(write.by.actor_type, ActorType::Agent, "{}", write.what);
+        assert_eq!(write.by.intent_source.as_deref(), Some("ai:codex"));
+        assert!(!write.by.actor_id.is_empty() && !write.by.jti.is_empty());
+    }
+    // An order in the person's session that a run of its own sent is an
+    // agent's too.
+    let run = independent_run(post(PLACE, Some(&live_token()), &on("TCS")));
+    world.with(|w| w.monotonic += Decimal::ONE);
+    assert_eq!(engine.handle(&run).status, StatusCode::OK);
+    let last = world.with(|w| w.sent.last().cloned()).expect("sent");
+    assert_eq!(last.by.actor_type, ActorType::Agent);
+}
+
+#[test]
+fn an_ai_whose_permission_ends_during_the_checks_sends_nothing() {
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    allow_codex(&engine);
+    let take_away = |engine: &Arc<Engine>| {
+        let engine = Arc::clone(engine);
+        Box::new(move || {
+            let answer = engine.handle(&request(
+                Method::DELETE,
+                "/api/v1/safety/ai-permission",
+                Some(&practice_token()),
+                &[],
+                &json!({}),
+            ));
+            assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        })
+    };
+    world.with(|w| w.while_read = Some(take_away(&engine)));
+    let placed = by_codex(&engine, &world, PLACE, &limit_buy(1));
+    assert_eq!(placed.code(), "ai_live_not_permitted");
+    assert!(world.with(|w| w.sent.is_empty()));
+
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    allow_codex(&engine);
+    world.with(|w| {
+        w.open_order = Some(resting(1, "2500"));
+        w.while_read = Some(take_away(&engine));
+    });
+    let dearer = named(&json!({"price": "2510"}));
+    let changed = by_codex(&engine, &world, MODIFY, &dearer);
+    assert_eq!(
+        changed.code(),
+        "ai_live_not_permitted",
+        "{:?}",
+        changed.body
+    );
+    assert!(world.with(|w| w.sent.is_empty()));
+}
+
+#[test]
+fn the_engine_goes_on_while_an_account_is_read_and_an_order_is_sent() {
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    for sending in [false, true] {
+        let (stop, half) = Halfway::new();
+        world.with(|w| {
+            if sending {
+                w.while_sending = Some(stop);
+            } else {
+                w.while_read = Some(stop);
+            }
+        });
+        let symbol = if sending { "TCS" } else { "INFY" };
+        let answer = aside(&engine, PLACE, on(symbol));
+        half.wait();
+        // The state is free: this would wait for ever otherwise.
+        let (out, free) = channel();
+        let other = Arc::clone(&engine);
+        thread::spawn(move || {
+            let _ = out.send(other.with_state(|state| state.kill.switch.is_active()));
+        });
+        assert_eq!(free.recv_timeout(PATIENCE), Ok(false), "sending {sending}");
+        half.go_on();
+        let answer = answer.recv_timeout(PATIENCE).expect("answered");
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    }
+}
+
+#[test]
+fn the_next_order_on_an_account_is_checked_once_the_one_before_is_in() {
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    let (stop, half) = Halfway::new();
+    world.with(|w| w.while_sending = Some(stop));
+    let first = aside(&engine, PLACE, on("TCS"));
+    half.wait();
+    let second = aside(&engine, PLACE, on("INFY"));
+    // Another account does not wait for this one.
+    let mut elsewhere = on("SBIN");
+    elsewhere["account_id"] = json!("A2");
+    let other = aside(&engine, PLACE, elsewhere);
+    let other = other.recv_timeout(PATIENCE).expect("answered");
+    assert_eq!(other.status, StatusCode::OK, "{:?}", other.body);
+    assert!(second.recv_timeout(A_WHILE).is_err(), "its turn is not yet");
+    half.go_on();
+    for answer in [first, second] {
+        let answer = answer.recv_timeout(PATIENCE).expect("answered");
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    }
+    let order = world.with(|w| w.order_of.clone());
+    let sent: Vec<usize> = (0..order.len()).filter(|i| order[*i] == "sent").collect();
+    assert_eq!(sent.len(), 3);
+    assert!(
+        order[sent[1]..sent[2]].contains(&"read"),
+        "the account was read again between them: {order:?}"
+    );
+}
+
+#[test]
+fn the_kill_switch_waits_for_the_order_on_its_way_before_it_closes() {
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    world.with(|w| w.emergency_complete = Some(true));
+    let (stop, half) = Halfway::new();
+    world.with(|w| w.while_sending = Some(stop));
+    let order = aside(&engine, PLACE, limit_buy(1));
+    half.wait();
+
+    // The press latches at once, and what has not left yet sees it.
+    let press = aside(&engine, KILL, json!({"action": "close"}));
+    while !engine.with_state(|state| state.kill.switch.is_active()) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(press.recv_timeout(A_WHILE).is_err(), "it waits");
+    assert_eq!(world.with(|w| w.emergency_runs), 0);
+    // It can't be turned off meanwhile.
+    let off = engine.handle(&request(
+        Method::DELETE,
+        KILL,
+        Some(&live_token()),
+        &[],
+        &json!({}),
+    ));
+    assert_ne!(off.status, StatusCode::OK, "{:?}", off.body);
+
+    half.go_on();
+    order.recv_timeout(PATIENCE).expect("answered");
+    let pressed = press.recv_timeout(PATIENCE).expect("answered");
+    assert_eq!(pressed.status, StatusCode::OK, "{:?}", pressed.body);
+    world.with(|w| {
+        assert!(w.sent[0].stopped, "asked again just before it left");
+        let done: Vec<_> = w.order_of.iter().filter(|w| **w != "read").collect();
+        assert_eq!(done, [&"sent", &"emergency"]);
+    });
+}
+
+#[test]
+fn an_account_has_one_turn_and_gives_it_back() {
+    let turns = Turns::default();
+    let moment = Duration::from_millis(20);
+    let held = turns.take("upstox:A1", moment).expect("free");
+    assert!(turns.any() && !turns.finished(moment));
+    assert!(turns.take("upstox:A1", moment).is_none());
+    assert!(turns.take("upstox:A2", moment).is_some());
+    drop(held);
+    assert!(turns.finished(moment) && !turns.any());
+    assert!(turns.take("upstox:A1", moment).is_some());
+}

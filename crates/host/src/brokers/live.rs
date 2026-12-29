@@ -60,10 +60,10 @@ struct Added {
 }
 
 /// A signed-in account ready to be read.
-struct Desk {
-    account: AccountRef,
+pub(super) struct Desk {
+    pub(super) account: AccountRef,
     broker: Arc<dyn BrokerAccount>,
-    session: Arc<BrokerSession>,
+    pub(super) session: Arc<BrokerSession>,
 }
 
 /// When an account's books were read, in which session, and the books.
@@ -192,7 +192,7 @@ impl LiveReads {
     /// The account `selector` (`upstox:main`) names, when it is signed in.
     /// The contract files name instruments by Upstox's keys, so an account
     /// at another broker is not read here yet.
-    fn desk(&self, selector: &str) -> Option<Desk> {
+    pub(super) fn desk(&self, selector: &str) -> Option<Desk> {
         let (adapter, name) = selector.split_once(':')?;
         if adapter != Broker::Upstox.code() {
             return None;
@@ -206,6 +206,39 @@ impl LiveReads {
             broker,
             session,
         })
+    }
+
+    pub(super) fn now(&self) -> IstDateTime {
+        self.clock.now()
+    }
+
+    pub(super) fn listings(&self) -> &LoadedListings {
+        &self.listings
+    }
+
+    pub(super) const fn runtime(&self) -> &Handle {
+        &self.runtime
+    }
+
+    /// The contract's last price, asked of the broker now.
+    pub(super) fn last_price(&self, desk: &Desk, exchange: &str, symbol: &str) -> Option<Decimal> {
+        let key = self.listings.key(exchange, symbol, self.clock.now())?;
+        let asked = [key];
+        let prices = self.wait(desk.broker.prices(&desk.session, &asked))?;
+        let prices = self.heard(desk, prices)?;
+        asked.first().and_then(|key| Some(prices.get(key)?.last))
+    }
+
+    /// Reads the account afresh from here on: something was written to it.
+    /// `ended` when the broker no longer takes the session.
+    pub(super) fn written(&self, desk: &Desk, ended: bool) {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&desk.account);
+        if ended {
+            self.accounts.ended(&desk.account, &desk.session);
+        }
     }
 
     /// `answer`'s value. A session the broker no longer takes is forgotten.

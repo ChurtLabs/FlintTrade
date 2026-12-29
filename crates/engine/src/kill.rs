@@ -42,6 +42,8 @@
 //! whether it was written); a reset is refused, and the switch stays
 //! latched, unless its record is written first.
 
+use std::time::Duration;
+
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::{IntradaySquareOff, PracticeStatus};
 use flinttrade_core::safety::KillReason;
@@ -66,6 +68,10 @@ use crate::{Held, Market, Services, State};
 
 /// The route's path.
 pub const KILL_SWITCH_PATH: &str = "/api/v1/safety/kill-switch";
+
+/// How long a press that closes Live accounts waits for the writes already on
+/// their way to a broker: longer than a broker call may take.
+const WRITES_FINISH: Duration = Duration::from_secs(25);
 
 /// The reason recorded when none is given.
 pub const DEFAULT_REASON: &str = "Manual kill switch via API";
@@ -283,6 +289,21 @@ impl KillState {
         if self.press.is_some() && !self.switch.is_active() {
             self.switch.restore_episode();
         }
+    }
+
+    /// The switch as a Live write about to leave meets it, the journal asked
+    /// first ([`Self::admit`]). It is on while the journal can't be read.
+    pub(crate) fn for_a_write(
+        &mut self,
+        journal: Option<&EmergencyJournal>,
+        selector: &str,
+    ) -> KillSwitch {
+        let admitted = self.admit(journal, selector);
+        let mut switch = self.switch.clone();
+        if admitted.is_err() && !switch.is_active() {
+            switch.restore_episode();
+        }
+        switch
     }
 
     /// Whether an ordinary Live write or a Practice entry may start: not
@@ -571,7 +592,10 @@ pub fn activate(state: &mut Held<'_>, services: &Services, request: &Request) ->
         state.kill.last = None;
         state.kill.working += 1;
         let runner = services.emergency.as_ref();
-        let report = match activation_failure(true, true, runner.bound()) {
+        // What is already on its way to a broker is let in first, so that it
+        // is closed too.
+        let sent = state.unlocked(|| services.turns.finished(WRITES_FINISH));
+        let report = match activation_failure(true, sent, runner.bound()) {
             Some(failure) => EmergencyReport::not_run(failure.code()),
             None => state.unlocked(|| runner.run(&principal, request)),
         };
@@ -790,7 +814,7 @@ pub fn reset(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         return incomplete(&state.kill);
     }
     let mut inputs = ResetInputs {
-        work_in_progress: state.kill.working > 0,
+        work_in_progress: state.kill.working > 0 || services.turns.any(),
         require_complete: live && !override_incomplete,
         last_result_complete: last_complete,
         journal: match &episode {

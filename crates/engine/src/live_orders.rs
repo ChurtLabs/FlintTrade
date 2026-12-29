@@ -1,0 +1,193 @@
+//! Sending a Live order, once it has passed its checks.
+//!
+//! [`LiveOrders`] is the last step of the Live routes. The engine makes no
+//! broker call itself: the host gives it a writer, and until it does every
+//! write is answered by [`LiveLocked`], which sends nothing.
+//!
+//! - **One write at a time on an account** ([`Turns`]). A route takes the
+//!   account's turn before it reads the account for the last time and gives
+//!   it back once the broker has answered, so the next order is checked
+//!   against an account that has this one in it.
+//! - **The state is let go** while the account is read and while the broker
+//!   is asked, so the kill switch, Practice and the ticks never wait for a
+//!   broker.
+//! - **The kill switch is asked again** just before a write leaves
+//!   ([`LiveWrite::kill_switch`]). A press that closes Live accounts waits
+//!   for the writes already on their way ([`Turns::finished`]), so what they
+//!   open is closed too.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use flinttrade_core::Decimal;
+use flinttrade_core::safety::gate::RequestIdentity;
+use flinttrade_core::safety::kill::KillSwitch;
+
+use crate::http::Response;
+use crate::live::{OpenOrder, OrderBody, live_path_locked};
+
+/// Who a write is for and where it goes.
+pub struct LiveWrite<'a> {
+    /// The account, `upstox:main`.
+    pub selector: &'a str,
+    /// Who sends it, as the gate signs it.
+    pub by: &'a RequestIdentity,
+    pub(crate) latch: &'a dyn Fn() -> KillSwitch,
+}
+
+impl<'a> LiveWrite<'a> {
+    /// A write by `by` on `selector`, asking `latch` for the kill switch.
+    #[must_use]
+    pub const fn new(
+        selector: &'a str,
+        by: &'a RequestIdentity,
+        latch: &'a dyn Fn() -> KillSwitch,
+    ) -> Self {
+        Self {
+            selector,
+            by,
+            latch,
+        }
+    }
+
+    /// The kill switch as it is now. It reads as on while the emergency
+    /// journal can't be read. Ask it last, after anything that waits.
+    #[must_use]
+    pub fn kill_switch(&self) -> KillSwitch {
+        (self.latch)()
+    }
+}
+
+/// Sends Live orders. Each answer is the route's: what the broker took, or
+/// why it was not sent, or that nobody knows.
+pub trait LiveOrders: Send + Sync {
+    /// Places `order`; `last` is the price it was checked at.
+    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response;
+    /// Makes the resting order `current` into `to`. `last` is the price it
+    /// was checked at, when the checks needed one.
+    fn modify(
+        &self,
+        write: &LiveWrite<'_>,
+        current: &OpenOrder,
+        to: &OrderBody,
+        last: Option<Decimal>,
+    ) -> Response;
+    /// Cancels the resting order `order_id`.
+    fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response;
+    /// Cancels every resting order.
+    fn cancel_all(&self, write: &LiveWrite<'_>) -> Response;
+}
+
+impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
+    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
+        (**self).place(write, order, last)
+    }
+
+    fn modify(
+        &self,
+        write: &LiveWrite<'_>,
+        current: &OpenOrder,
+        to: &OrderBody,
+        last: Option<Decimal>,
+    ) -> Response {
+        (**self).modify(write, current, to, last)
+    }
+
+    fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response {
+        (**self).cancel(write, order_id)
+    }
+
+    fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
+        (**self).cancel_all(write)
+    }
+}
+
+/// Live is locked: every write answers `live_path_locked` and sends nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LiveLocked;
+
+impl LiveOrders for LiveLocked {
+    fn place(&self, _: &LiveWrite<'_>, _: &OrderBody, _: Option<Decimal>) -> Response {
+        live_path_locked()
+    }
+
+    fn modify(
+        &self,
+        _: &LiveWrite<'_>,
+        _: &OpenOrder,
+        _: &OrderBody,
+        _: Option<Decimal>,
+    ) -> Response {
+        live_path_locked()
+    }
+
+    fn cancel(&self, _: &LiveWrite<'_>, _: &str) -> Response {
+        live_path_locked()
+    }
+
+    fn cancel_all(&self, _: &LiveWrite<'_>) -> Response {
+        live_path_locked()
+    }
+}
+
+/// Whose turn it is to write to each account.
+#[derive(Debug, Default)]
+pub struct Turns {
+    writing: Mutex<BTreeSet<String>>,
+    ended: Condvar,
+}
+
+/// An account's turn, given back when dropped.
+#[derive(Debug)]
+#[must_use = "the turn ends when this is dropped"]
+pub struct Turn<'a> {
+    turns: &'a Turns,
+    selector: String,
+}
+
+impl Turns {
+    fn writing(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes `selector`'s turn, waiting up to `limit` for the write before
+    /// it; `None` when that one is still not done.
+    pub fn take(&self, selector: &str, limit: Duration) -> Option<Turn<'_>> {
+        let (mut writing, late) = self
+            .ended
+            .wait_timeout_while(self.writing(), limit, |writing| writing.contains(selector))
+            .unwrap_or_else(PoisonError::into_inner);
+        if late.timed_out() && writing.contains(selector) {
+            return None;
+        }
+        writing.insert(selector.to_owned());
+        Some(Turn {
+            turns: self,
+            selector: selector.to_owned(),
+        })
+    }
+
+    /// Whether any write is on its way.
+    #[must_use]
+    pub fn any(&self) -> bool {
+        !self.writing().is_empty()
+    }
+
+    /// Waits up to `limit` until no write is on its way; whether none is.
+    #[must_use]
+    pub fn finished(&self, limit: Duration) -> bool {
+        self.ended
+            .wait_timeout_while(self.writing(), limit, |writing| !writing.is_empty())
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .is_empty()
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.turns.writing().remove(&self.selector);
+        self.turns.ended.notify_all();
+    }
+}

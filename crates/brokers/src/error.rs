@@ -115,10 +115,9 @@ impl WriteError {
 
     /// Whether this error proves nothing reached the broker: the adapter
     /// refused the write while building it, before anything was sent. Every
-    /// [`Broker`](crate::Broker) answers these only before it sends. Any
-    /// other error (no answer, an answer that could not be read, or the
-    /// broker's own refusal) leaves the outcome unknown, as the gateway's
-    /// lifecycle ledger treats any failure after the adapter was entered.
+    /// [`Broker`](crate::Broker) answers these only before it sends. After
+    /// any other error but a [`refused`](Self::refused) one, nobody knows
+    /// whether the broker took it.
     #[must_use]
     pub const fn sent_nothing(&self) -> bool {
         matches!(
@@ -140,6 +139,7 @@ impl WriteError {
                 | Self::BadOrderId
                 | Self::PositionUnconfirmed
                 | Self::ReadOnlySession
+                | Self::Transport(TransportError::Refused)
                 | Self::UnsupportedVerb
         )
     }

@@ -17,6 +17,8 @@
 //! - [`safety_refusal`]: the five layers and, for a new entry, the
 //!   account's overtrading guard (HTTP 403).
 
+use std::sync::Arc;
+
 use std::str::FromStr;
 
 use flinttrade_core::Decimal;
@@ -774,6 +776,28 @@ pub trait LiveAccounts: Send + Sync {
     fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal>;
     /// The open positions on `selector`.
     fn positions(&self, selector: &str) -> Option<Vec<LivePosition>>;
+}
+
+impl<T: LiveAccounts + ?Sized> LiveAccounts for Arc<T> {
+    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs> {
+        (**self).safety_inputs(selector, order)
+    }
+
+    fn open_order(&self, selector: &str, order_id: &str) -> Option<OpenOrder> {
+        (**self).open_order(selector, order_id)
+    }
+
+    fn open_orders(&self, selector: &str) -> Option<Vec<OpenOrder>> {
+        (**self).open_orders(selector)
+    }
+
+    fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal> {
+        (**self).required_margin(selector, order)
+    }
+
+    fn positions(&self, selector: &str) -> Option<Vec<LivePosition>> {
+        (**self).positions(selector)
+    }
 }
 
 /// No Live account reads: every read is unavailable.

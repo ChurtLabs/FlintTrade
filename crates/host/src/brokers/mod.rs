@@ -20,13 +20,15 @@
 //! lists of brokers so that they offer the brokers signed in to here
 //! ([`catalogue`]).
 //!
-//! No route here can place, change or cancel an order. A token, key or
+//! No route here can place, change or cancel an order; [`orders`] could, for
+//! the engine, and is not used while Live is locked. A token, key or
 //! broker message never leaves in an answer.
 
 pub mod accounts;
 mod catalogue;
 pub mod link;
 pub mod live;
+pub mod orders;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

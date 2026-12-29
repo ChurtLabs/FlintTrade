@@ -718,24 +718,19 @@ pub(super) fn item_text(dict: &Value, key: &str) -> String {
         .to_owned()
 }
 
-/// The net units of one contract and product from a positions answer, as
-/// the gateway's exit cap reads it: each row normalised by the core's
-/// `from_upstox_position`, matched on symbol and exchange (upper case) and
-/// product (MIS when blank). No row is 0.
+/// The net units of the contract `key` names, in one product, from a
+/// positions answer: each row normalised by the core's
+/// `from_upstox_position`, matched on its key and product (MIS when blank).
+/// No row is 0. The gateway matched on the symbol, which Upstox writes its
+/// own way for a future or option, so an exit of one found nothing open.
 ///
 /// # Errors
 ///
 /// [`WriteError::ReadInvalid`] for an answer or row that cannot be read, a
 /// matching row whose quantity is not whole, or two matching rows.
-pub fn net_position(
-    answer: &Value,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Result<i64, WriteError> {
+pub fn net_position(answer: &Value, key: &str, product: &str) -> Result<i64, WriteError> {
     let want = (
-        symbol.to_uppercase(),
-        exchange.to_uppercase(),
+        key.to_owned(),
         if product.is_empty() {
             "MIS".to_owned()
         } else {
@@ -748,8 +743,7 @@ pub fn net_position(
             .map_err(|_| WriteError::ReadInvalid)?;
         let row_product = item_text(&position, "product").to_uppercase();
         let key = (
-            item_text(&position, "symbol").to_uppercase(),
-            item_text(&position, "exchange").to_uppercase(),
+            item_text(&position, "instrument_token"),
             if row_product.is_empty() {
                 "MIS".to_owned()
             } else {

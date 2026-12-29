@@ -9,8 +9,9 @@
 //! unknown, or a decision on one is not yet committed, or a fault this
 //! router saw is not cleared, no ordinary write starts
 //! (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
-//! that proves nothing was sent fails the attempt before invoke; any other
-//! error, or an acknowledgement the ledger cannot record, makes it
+//! that proves nothing was sent, or the broker's own answer that it did not
+//! take the write (a 4xx other than its timeout), fails the attempt; any
+//! other error, or an acknowledgement the ledger cannot record, makes it
 //! `OUTCOME_UNKNOWN`.
 //!
 //! 0. **Write latches**: while the kill switch (Layer 5) is latched, or the
@@ -419,7 +420,7 @@ impl WriteRouter {
                 }
                 "acknowledgement_not_recorded"
             }
-            Err(error) if error.sent_nothing() => {
+            Err(error) if error.sent_nothing() || error.refused() => {
                 if self
                     .lifecycle
                     .mark_not_sent(attempt, error.code(), now)

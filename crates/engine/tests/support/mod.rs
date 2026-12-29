@@ -14,6 +14,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_core::safety::closed::Fill;
+use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
@@ -24,6 +25,7 @@ use flinttrade_engine::kill::{
 use flinttrade_engine::live::{
     DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Verdict,
 };
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
 use flinttrade_engine::margins::{BrokerMargins, Opening};
 use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::pin::{PinAnswer, PinCheck};
@@ -103,6 +105,28 @@ pub struct World {
     pub margin_asks: Vec<Opening>,
     /// Every resting Live order; `None` when they cannot be read.
     pub open_orders: Option<Vec<OpenOrder>>,
+    /// The Live writes that reached the sender.
+    pub sent: Vec<Sent>,
+    /// Runs once while a Live write is on its way.
+    pub while_sending: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs once while a Live account is read.
+    pub while_read: Option<Box<dyn FnOnce() + Send>>,
+    /// What happened, in order: `read`, `sent`, `emergency`.
+    pub order_of: Vec<&'static str>,
+}
+
+/// One Live write as the sender was given it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    pub what: &'static str,
+    pub selector: String,
+    pub by: RequestIdentity,
+    pub order: Option<OrderBody>,
+    pub current: Option<OpenOrder>,
+    pub order_id: String,
+    pub last: Option<Decimal>,
+    /// Whether the kill switch was on just before it left.
+    pub stopped: bool,
 }
 
 #[derive(Clone)]
@@ -156,8 +180,12 @@ impl DecisionModel for Shared {
 
 impl LiveAccounts for Shared {
     fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Option<LiveInputs> {
+        if let Some(meanwhile) = self.with(|w| w.while_read.take()) {
+            meanwhile();
+        }
         self.with(|w| {
             w.live_reads += 1;
+            w.order_of.push("read");
             (!w.inputs_unavailable).then(|| LiveInputs {
                 ltp: Some(w.ltp.unwrap_or_else(|| d("2500"))),
                 positions: w.positions.clone(),
@@ -189,6 +217,90 @@ impl LiveAccounts for Shared {
 
     fn positions(&self, _selector: &str) -> Option<Vec<LivePosition>> {
         self.with(|w| (!w.inputs_unavailable).then(|| w.positions.clone()))
+    }
+}
+
+/// Answers every write as the broker would, and keeps it.
+impl Shared {
+    fn send(&self, write: &LiveWrite<'_>, what: &'static str, sent: Sent) -> Response {
+        if let Some(meanwhile) = self.with(|w| w.while_sending.take()) {
+            meanwhile();
+        }
+        let stopped = write.kill_switch().is_active();
+        self.with(|w| {
+            w.order_of.push("sent");
+            w.sent.push(Sent {
+                what,
+                selector: write.selector.to_owned(),
+                by: write.by.clone(),
+                stopped,
+                ..sent
+            });
+        });
+        Response::new(
+            StatusCode::OK,
+            json!({"status": "success", "order_id": "B1"}),
+        )
+    }
+}
+
+fn nothing_sent() -> Sent {
+    Sent {
+        what: "",
+        selector: String::new(),
+        by: RequestIdentity {
+            jti: String::new(),
+            actor_type: ActorType::Human,
+            actor_id: String::new(),
+            mode: Mode::Live,
+            intent_source: None,
+            external_nonce_hash: None,
+        },
+        order: None,
+        current: None,
+        order_id: String::new(),
+        last: None,
+        stopped: false,
+    }
+}
+
+impl LiveOrders for Shared {
+    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
+        let sent = Sent {
+            order: Some(order.clone()),
+            last,
+            ..nothing_sent()
+        };
+        self.send(write, "place", sent)
+    }
+
+    fn modify(
+        &self,
+        write: &LiveWrite<'_>,
+        current: &OpenOrder,
+        to: &OrderBody,
+        last: Option<Decimal>,
+    ) -> Response {
+        let sent = Sent {
+            order: Some(to.clone()),
+            current: Some(current.clone()),
+            order_id: current.order_id.clone(),
+            last,
+            ..nothing_sent()
+        };
+        self.send(write, "modify", sent)
+    }
+
+    fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response {
+        let sent = Sent {
+            order_id: order_id.to_owned(),
+            ..nothing_sent()
+        };
+        self.send(write, "cancel", sent)
+    }
+
+    fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
+        self.send(write, "cancel_all", nothing_sent())
     }
 }
 
@@ -307,6 +419,7 @@ impl EmergencyRunner for Shared {
     fn run(&self, _principal: &Principal, _request: &Request) -> EmergencyReport {
         self.with(|w| {
             w.emergency_runs += 1;
+            w.order_of.push("emergency");
             let complete = w.emergency_complete.unwrap_or(false);
             EmergencyReport {
                 complete,
@@ -357,27 +470,34 @@ pub fn engine() -> (Engine, Shared) {
 
 /// The same, with `decision` as its decision model when given.
 pub fn engine_on(decision: Option<Box<dyn DecisionModel>>) -> (Engine, Shared) {
-    build(decision, None, None, None, None)
+    build(decision, None, None, None, None, false)
 }
 
 /// The same, with the kill switch's durable latch in the workspace `root`.
 pub fn engine_in(root: &std::path::Path) -> (Engine, Shared) {
-    build(None, Some(EmergencyJournal::new(root)), None, None, None)
+    build(
+        None,
+        Some(EmergencyJournal::new(root)),
+        None,
+        None,
+        None,
+        false,
+    )
 }
 
 /// The same, trading the saved Practice account at `path`.
 pub fn engine_trading(path: &std::path::Path) -> (Engine, Shared) {
-    build(None, None, Some(path.to_path_buf()), None, None)
+    build(None, None, Some(path.to_path_buf()), None, None, false)
 }
 
 /// The same, keeping its order limits at `path`.
 pub fn engine_keeping(path: &std::path::Path) -> (Engine, Shared) {
-    build(None, None, None, Some(path.to_path_buf()), None)
+    build(None, None, None, Some(path.to_path_buf()), None, false)
 }
 
 /// The same, keeping the user's strategies at `path`.
 pub fn engine_saving(path: &std::path::Path) -> (Engine, Shared) {
-    build(None, None, None, None, Some(path.to_path_buf()))
+    build(None, None, None, None, Some(path.to_path_buf()), false)
 }
 
 /// The same, with everything it saves: the durable latch in the workspace
@@ -393,7 +513,13 @@ pub fn engine_with(
         Some(account.to_path_buf()),
         Some(limits.to_path_buf()),
         None,
+        false,
     )
+}
+
+/// The same, with Live open: its writes go to [`World::sent`].
+pub fn engine_sending() -> (Engine, Shared) {
+    build(None, None, None, None, None, true)
 }
 
 /// The Practice account the store's tests use, copied into `dir`.
@@ -411,6 +537,7 @@ fn build(
     practice: Option<std::path::PathBuf>,
     limits: Option<std::path::PathBuf>,
     strategies: Option<std::path::PathBuf>,
+    sending: bool,
 ) -> (Engine, Shared) {
     let shared = Shared(Arc::new(Mutex::new(World {
         feed_up: true,
@@ -433,6 +560,9 @@ fn build(
     services.verifier = Box::new(Tokens);
     services.decision = decision.unwrap_or_else(|| Box::new(shared.clone()));
     services.live = Box::new(shared.clone());
+    if sending {
+        services.live_orders = Box::new(shared.clone());
+    }
     services.market = Box::new(shared.clone());
     services.feed = Box::new(shared.clone());
     services.contracts = Box::new(shared.clone());
