@@ -330,6 +330,8 @@ fn random_workflows_hold_what_openalgo_would() {
         compared += 1;
         traded += usize::from(theirs.iter().any(|units| !units.is_zero()));
     }
-    println!("{compared} compared, {traded} of them traded, {refused} not exact");
-    assert!(traded > 200);
+    assert!(
+        traded > 200,
+        "{compared} compared, {traded} of them traded, {refused} not exact"
+    );
 }
