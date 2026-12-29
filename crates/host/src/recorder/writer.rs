@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Instant;
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_store::recordings::{Event, PartWriter, Recorded, Recordings, RecordingsError};
+use flinttrade_recordings::{Event, PartWriter, Recorded, Recordings, RecordingsError};
 use time::Date;
 
 use super::{Fault, RecorderConfig, Shared};

@@ -19,7 +19,7 @@ use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::prices::source::SourceEvent;
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::{Host, bind_loopback};
-use flinttrade_store::recordings::{Event, Recorded, Recordings};
+use flinttrade_recordings::{Event, Recorded, Recordings};
 use flinttrade_view::engine::{Answer, FeedState, StopReason, TickStatus};
 use serde_json::{Value, json};
 use support::send;

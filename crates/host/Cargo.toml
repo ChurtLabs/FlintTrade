@@ -22,8 +22,8 @@ flinttrade-engine = { workspace = true }
 flinttrade-feed = { workspace = true }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
-# DuckDB packs the recorded prices into Parquet.
-flinttrade-store = { workspace = true, features = ["duckdb"] }
+flinttrade-recordings = { path = "../recordings" }
+flinttrade-store = { workspace = true }
 # The decision model's routes, address rules and order key.
 flinttrade-studio = { workspace = true }
 flinttrade-view = { workspace = true }

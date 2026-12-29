@@ -5,7 +5,7 @@
 //! chart, an option chain, a resting Practice order), and so are the
 //! recorder's own instruments ([`Settings::instruments`], the main indices
 //! at first), which it keeps subscribed after the last desk has closed. The
-//! files are [`flinttrade_store::recordings`]'s.
+//! files are [`flinttrade_recordings`]'s.
 //!
 //! Recording never holds up a price or an order. The feed hands each quote
 //! to a queue of a fixed length and goes on; a thread of the recorder's own
@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId, Quote};
-use flinttrade_store::recordings::{Event, Recorded, Recordings, RecordingsError};
+use flinttrade_recordings::{Event, Recorded, Recordings, RecordingsError};
 
 pub use self::routes::RecorderRoutes;
 pub use self::settings::{LEAST_LIMIT_BYTES, SETTINGS_FILE, Settings, SettingsError};

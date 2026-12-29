@@ -1181,6 +1181,7 @@ dependencies = [
  "flinttrade-core",
  "flinttrade-engine",
  "flinttrade-feed",
+ "flinttrade-recordings",
  "flinttrade-remote",
  "flinttrade-store",
  "flinttrade-studio",
@@ -1233,6 +1234,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-recordings"
+version = "0.0.0"
+dependencies = [
+ "duckdb",
+ "flinttrade-core",
+ "flinttrade-feed",
+ "tempfile",
+ "thiserror",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-remote"
 version = "0.0.0"
 dependencies = [
@@ -1269,7 +1282,6 @@ dependencies = [
  "flate2",
  "flinttrade-automation",
  "flinttrade-core",
- "flinttrade-feed",
  "getrandom 0.4.4",
  "hmac",
  "pbkdf2",

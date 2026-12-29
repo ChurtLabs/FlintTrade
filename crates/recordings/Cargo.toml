@@ -1,0 +1,24 @@
+[package]
+name = "flinttrade-recordings"
+description = "The live prices FlintTrade records: one folder a day, written as text and packed into Parquet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The same DuckDB release and build as flinttrade-store, to pack a part into
+# Parquet and read it back.
+duckdb = { version = "=1.20001.0", default-features = false, features = ["bundled", "parquet"] }
+flinttrade-core = { workspace = true }
+# The price model, without the Upstox SDK.
+flinttrade-feed = { path = "../feed", default-features = false }
+thiserror = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"

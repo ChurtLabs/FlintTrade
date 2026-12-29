@@ -8,7 +8,7 @@ use std::path::Path;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, Quote};
-use flinttrade_store::recordings::{Event, Recorded, Recordings};
+use flinttrade_recordings::{Event, Recorded, Recordings};
 use tempfile::TempDir;
 use time::Date;
 use time::macros::{date, time};

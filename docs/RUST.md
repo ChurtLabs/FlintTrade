@@ -21,6 +21,7 @@ crates/
   feed/             flinttrade-feed: live prices with no input or output: the broker-neutral price model, Upstox's V3 feed (the official SDK's types) decoded into it in exact decimals and IST, one-minute candles, subscriptions within Upstox's limits, market hours
   host/             flinttrade-host: the process on port 5100, in front of Flask until the app is one process (temporary); runs the broker market data feed and streams live prices
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
+  recordings/       flinttrade-recordings: the live prices the host records: one folder a day, text while it is written and Parquet after
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
@@ -220,7 +221,7 @@ The owner's decision (19 Dec 2026): the broker's access token stays in the engin
 
 The one-time feed address the desk used to open itself (`feed-authorize`) is gone: the SDK authorizes itself inside the host.
 
-**The price recorder** (`crates/host/src/recorder`, files by `flinttrade_store::recordings`) keeps what the host receives, so a day can be replayed and tested on later. It is on by default.
+**The price recorder** (`crates/host/src/recorder`, files by `flinttrade_recordings`) keeps what the host receives, so a day can be replayed and tested on later. It is on by default.
 
 - **What.** Every quote a feed carries, whatever asked for it, and the recorder's own instruments (Nifty 50, Nifty Bank, India VIX and SENSEX at first), which stay subscribed after the last desk closes. Its own take only the room one connection has left. The access token still comes with a desk's first stream, so a run records from then on, until the token expires. Removing a broker account ends its feed at once.
 - **Where.** `recordings/<IST day>/` in the workspace, which may be a link to a larger disk. A part is lines of text while it is written, handed to the operating system every second, and becomes ZSTD Parquet at 64 MB, after an hour or on a new day. A crash can lose only the last second; the next start packs what it left. Prices are `DECIMAL(18,4)`, exactly as sent, and times are epoch milliseconds. The files name the broker and never the account. Snapshots leave the folder out.
