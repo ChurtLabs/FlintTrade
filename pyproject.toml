@@ -2,10 +2,12 @@
 no-build-package = ["growwapi"]
 
 constraint-dependencies = ["plotly==6.9.0"]
-# certifi stays on the newest release growwapi 1.5.0 accepts (certifi<2026).
-# A uv override to the patched 2026 bundle does not apply to
-# `pip install --require-hashes -r requirements.lock`. The resulting advisory
-# is time-limited in supply-chain/pip-audit-allowlist.yml.
+# growwapi 1.5.0 asks for certifi<2026, but every certifi before 2026.10.18
+# trusts emSign roots with compromised keys (GHSA-6q48-6c7w-9gw2). FlintTrade
+# never imports growwapi, so its cap is overridden. requirements.lock is the
+# complete export of uv.lock, so pip installs it with --no-deps and does not
+# apply that cap again. Drop the override when growwapi allows certifi 2026.
+override-dependencies = ["certifi==2026.11.20"]
 
 # Kotak v3 runtime and release baseline both follow the pinned v3.0.13
 # commit in brokers.lock. Freshness compares that release, not default-branch HEAD.

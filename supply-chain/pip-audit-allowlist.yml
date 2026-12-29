@@ -14,19 +14,6 @@
 #       accepted_by: "synthetic-approver"
 #       expires: "2026-08-23"
 allowlist:
-  - vuln_id: "PYSEC-2026-4320"
-    package: "certifi"
-    affected_version: "2025.11.12"
-    reason: >-
-      growwapi 1.5.0 is the newest PyPI release and requires certifi<2026.
-      certifi 2026.10.23 removes the compromised emSign roots in
-      PYSEC-2026-4320 (GHSA-6q48-6c7w-9gw2), but a uv override-dependencies
-      pin is ignored by `pip install --require-hashes -r requirements.lock`,
-      which then fails with ResolutionImpossible. 2025.11.12 is the newest
-      certifi growwapi accepts. Drop this waiver when growwapi allows
-      certifi>=2026.10.18.
-    accepted_by: "maintainers"
-    expires: "2027-02-02"
   - vuln_id: "CVE-2026-137940"
     package: "pillow"
     affected_version: "13.0.0"

@@ -1230,7 +1230,7 @@ def cmd_setup(_args: list[str]) -> int:
         if not lock.is_file():
             fail("requirements.lock is missing; install uv from https://docs.astral.sh/uv/ and re-run.")
             return 1
-        run([python, "-m", "pip", "install", "--require-hashes", "--only-binary=growwapi", "-r", str(lock)])
+        run([python, "-m", "pip", "install", "--require-hashes", "--no-deps", "--only-binary=growwapi", "-r", str(lock)])
         repair_broker_sdk_environment(Path(python))
         info("OK Third-party requirements and pinned broker SDKs installed")
         # requirements.lock is exported with `--no-emit-workspace`, so it carries
