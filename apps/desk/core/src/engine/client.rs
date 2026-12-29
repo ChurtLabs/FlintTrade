@@ -1,7 +1,8 @@
 //! The typed client: what the desk asks the engine, and what each answer
 //! means for the System panel, the Journal, the Brokers and Data sections,
-//! the Automation and Evaluation windows, and the one order the desk sends:
-//! a Practice order ([`Client::place_practice_order`]).
+//! the Automation and Evaluation windows, the engine's Practice agent, and
+//! the one order the desk sends: a Practice order
+//! ([`Client::place_practice_order`]).
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
@@ -9,6 +10,7 @@
 //! engine's English message.
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountPosition, AccountRefusal,
@@ -557,6 +559,19 @@ pub enum KillAnswer {
     Refused(Option<String>),
 }
 
+/// What the engine answered to starting or stopping its Practice agent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentAnswer {
+    /// It does so now; how the agent stands.
+    Taken(Box<AgentState>),
+    /// Refused, with the engine's reason when it gave one; nothing was
+    /// started or stopped.
+    Refused(Option<String>),
+    /// It was asked and no answer the desk can read came back: whether it
+    /// did is not known.
+    Unknown,
+}
+
 /// The client for one engine address.
 #[derive(Debug, Clone, Copy)]
 pub struct Client {
@@ -1102,8 +1117,97 @@ impl Client {
         change_of(&answer, "AI permission")
     }
 
+    /// Where the engine's Practice agent is, in a Practice session.
+    pub fn agent(&self, session: &Session) -> Result<Part<AgentState>, LinkError> {
+        self.part(route::AGENT_STATUS, "agent", session)
+    }
+
+    /// The agent's last runs, newest first.
+    pub fn agent_runs(&self, session: &Session) -> Result<Part<Vec<AgentRun>>, LinkError> {
+        self.part(route::AGENT_RUNS, "agent runs", session)
+    }
+
+    /// The entries of `run`'s record after place `after`, oldest first; at
+    /// most [`route::AGENT_EVENTS_PAGE`].
+    pub fn agent_events(
+        &self,
+        session: &Session,
+        run: &str,
+        after: u64,
+    ) -> Result<Part<Vec<AgentEvent>>, LinkError> {
+        self.part(&route::agent_events(run, after), "agent record", session)
+    }
+
+    /// Starts the engine's Practice agent with what `start` says it may do.
+    /// From then on the engine places Practice orders by itself.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::NotRunning`] when nothing answered, so nothing was
+    /// started, and [`LinkError::SessionEnded`] when the engine no longer
+    /// takes the session.
+    pub fn start_agent(
+        &self,
+        session: &Session,
+        start: &AgentStart,
+    ) -> Result<AgentAnswer, LinkError> {
+        let body = serde_json::to_vec(start)
+            .map_err(|e| LinkError::Unreadable(json_error("agent start", &e)))?;
+        self.agent_press(session, route::AGENT_START, &body)
+    }
+
+    /// Stops the engine's Practice agent; it closes what it holds first.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_agent`].
+    pub fn stop_agent(&self, session: &Session) -> Result<AgentAnswer, LinkError> {
+        self.agent_press(session, route::AGENT_STOP, b"{\"square_off\":true}")
+    }
+
+    /// Asks the agent for `path`, marked Practice, once.
+    fn agent_press(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<AgentAnswer, LinkError> {
+        let sent = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                practice_only: true,
+                once: None,
+            },
+            self.broker_limits(),
+        );
+        let answer = match sent {
+            Ok(answer) => answer,
+            Err(Failure::NotRunning) => return Err(LinkError::NotRunning),
+            // It went out; whether the engine did it is not known.
+            Err(_) => return Ok(AgentAnswer::Unknown),
+        };
+        match answer.status {
+            200 | 202 => Ok(read::<Answer<AgentState>>(&answer, "agent")
+                .map_or(AgentAnswer::Unknown, |a| {
+                    AgentAnswer::Taken(Box::new(a.data))
+                })),
+            401 => Err(LinkError::SessionEnded),
+            400 | 403 | 404 | 405 | 409 | 429 | 503 => Ok(AgentAnswer::Refused(
+                serde_json::from_slice::<Refusal>(&answer.body)
+                    .ok()
+                    .and_then(|r| r.message),
+            )),
+            _ => Ok(AgentAnswer::Unknown),
+        }
+    }
+
     /// Sends one Practice order to the engine's one place route. The only
-    /// order this link sends, and the only request that carries
+    /// order this link sends. Like the agent's start and stop it carries
     /// `X-FlintTrade-Mode: practice`, so the engine refuses it unless the
     /// session's signed claim is Practice. A Live session is refused there
     /// before anything is placed.

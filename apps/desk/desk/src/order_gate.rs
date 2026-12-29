@@ -793,14 +793,15 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_desk_sends_only_practice_orders_to_one_route() {
-        // The client sends one order, to the one place route, and every
-        // such request carries the Practice mode header; no other request
-        // does.
+        // The client sends one order, to the one place route. It carries
+        // the Practice mode header, and so do the Practice agent's start
+        // and stop; no other request does.
         let client = include_str!("../../core/src/engine/client.rs");
         // Besides that order: the engine's sign-in and sign-out, the kill
-        // switch, a broker account signed in, by its page or without, and
-        // the four steps of a first setup, which share one sender.
-        assert_eq!(client.matches("Method::Post").count(), 7);
+        // switch, a broker account signed in, by its page or without, the
+        // four steps of a first setup, which share one sender, and the
+        // Practice agent's start and stop, which share another.
+        assert_eq!(client.matches("Method::Post").count(), 8);
         assert_eq!(client.matches("self.setup_post(route::SETUP").count(), 4);
         assert_eq!(
             client.matches("Method::Post, route::BROKER_PAGE").count(),
@@ -813,7 +814,13 @@ mod tests {
         assert_eq!(client.matches("Method::Put").count(), 3);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
-        assert_eq!(client.matches("practice_only: true").count(), 1);
+        assert_eq!(client.matches("practice_only: true").count(), 2);
+        assert_eq!(
+            client
+                .matches("self.agent_press(session, route::AGENT_")
+                .count(),
+            2
+        );
         assert_eq!(client.matches("practice_order::ROUTE").count(), 1);
         let order = include_str!("../../core/src/practice_order.rs");
         assert!(order.contains("pub const ROUTE: &str = route::ORDER_PLACE;"));

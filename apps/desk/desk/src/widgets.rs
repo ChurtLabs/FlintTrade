@@ -5,8 +5,8 @@
 //! (the chart, the option chain, the scalper, open interest, the straddle,
 //! depth and the order ticket), the Tracking group (positions, the portfolio, orders, watchlists, news and
 //! the heatmap), the Utilities (the assistant's shell, the pomodoro timer,
-//! the calculator and the video list), the Control group (safety and
-//! automation) and the Tools (the basket, the payoff, the strategy builder
+//! the calculator and the video list), the Control group (safety, automation
+//! and the agent) and the Tools (the basket, the payoff, the strategy builder
 //! and the P&L dashboard). A widget that is not built yet would be listed in the
 //! widgets panel but disabled, and a layout that names one shows a
 //! placeholder that keeps its place; today every widget is built.
@@ -56,6 +56,8 @@ pub enum WidgetKind {
     Safety,
     /// The strategies running and the scan alerts.
     Automation,
+    /// The engine's Practice agent: what it does, and why.
+    Agent,
     /// Legs gathered to be placed together.
     Basket,
     /// The basket's payoff, Greeks and chance of profit.
@@ -116,7 +118,14 @@ impl WidgetGroup {
                 WidgetKind::Video,
             ],
         ),
-        (Self::Control, &[WidgetKind::Safety, WidgetKind::Automation]),
+        (
+            Self::Control,
+            &[
+                WidgetKind::Safety,
+                WidgetKind::Automation,
+                WidgetKind::Agent,
+            ],
+        ),
         (
             Self::Tools,
             &[
@@ -169,6 +178,7 @@ impl WidgetKind {
             Self::Video => desk::WIDGET_VIDEO,
             Self::Safety => desk::WIDGET_SAFETY,
             Self::Automation => desk::WIDGET_AUTOMATION,
+            Self::Agent => desk::WIDGET_AGENT,
             Self::Basket => desk::WIDGET_BASKET,
             Self::Payoff => desk::WIDGET_PAYOFF,
             Self::StrategyBuilder => desk::WIDGET_STRATEGY_BUILDER,
@@ -201,6 +211,7 @@ impl WidgetKind {
                 | Self::Video
                 | Self::Safety
                 | Self::Automation
+                | Self::Agent
                 | Self::Basket
                 | Self::Payoff
                 | Self::StrategyBuilder
@@ -221,6 +232,7 @@ impl WidgetKind {
                 | Self::Video
                 | Self::Safety
                 | Self::Automation
+                | Self::Agent
                 | Self::Basket
                 | Self::Payoff
                 | Self::StrategyBuilder
@@ -251,6 +263,7 @@ impl WidgetKind {
             Self::Video => crate::panels::video::NAME,
             Self::Safety => crate::panels::safety::NAME,
             Self::Automation => crate::panels::automation::NAME,
+            Self::Agent => crate::panels::agent::NAME,
             Self::Basket => crate::panels::basket::NAME,
             Self::Payoff => crate::panels::payoff::NAME,
             Self::StrategyBuilder => crate::panels::strategy::NAME,
@@ -273,7 +286,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 23);
+        assert_eq!(listed.len(), 24);
         assert!(
             listed
                 .iter()
@@ -295,7 +308,7 @@ mod tests {
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 6);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
-        assert_eq!(WidgetGroup::ALL[3].1.len(), 2);
+        assert_eq!(WidgetGroup::ALL[3].1.len(), 3);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 4);
     }
 
@@ -327,6 +340,7 @@ mod tests {
                 WidgetKind::Video,
                 WidgetKind::Safety,
                 WidgetKind::Automation,
+                WidgetKind::Agent,
                 WidgetKind::Basket,
                 WidgetKind::Payoff,
                 WidgetKind::StrategyBuilder,

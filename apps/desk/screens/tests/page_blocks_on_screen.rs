@@ -12,6 +12,7 @@ use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     page::{
         BarRow, Block, Choice, Control, Day, Field, Guide, Look, Month, NotedField, Page, Part,
+        StoryEntry,
     },
 };
 use nsh_core::{Size, prelude::px};
@@ -344,4 +345,45 @@ fn a_guide_keeps_its_steps_and_buttons_around_the_page() {
             "{id}: {posted:?}"
         );
     }
+}
+
+#[test]
+fn a_story_wraps_its_reasons_and_keeps_its_times_in_line() {
+    let entry = |time: &str, what: &str, why: &str| StoryEntry {
+        time: time.into(),
+        what: what.into(),
+        why: why.into(),
+        ..StoryEntry::default()
+    };
+    let long = "It needs live prices from your broker, and does not trade without them. ".repeat(8);
+    let (app, _host, _acts) = start(Page {
+        blocks: vec![Block::new(
+            "story",
+            Part::Story {
+                entries: vec![
+                    entry("10:31", "Had no price for TCS", &long),
+                    StoryEntry {
+                        note: Some("40 times".into()),
+                        ..entry("10:30", "Left INFY alone", "No trade was chosen.")
+                    },
+                ],
+            },
+        )],
+        dense: true,
+        ..Page::default()
+    });
+    let at = |words: &str| {
+        app.screen()
+            .layout(&format!("text:{words}"))
+            .expect("a selector")
+            .unwrap_or_else(|| panic!("{words} is not on the screen"))
+            .bounds
+    };
+    let (what, why, next) = (at("Had no price for TCS"), at(&long), at("Left INFY alone"));
+    // The reason stands under what happened, on lines of its own, and
+    // pushes the next entry down rather than being cut.
+    assert!(why.top() >= what.bottom() && next.top() >= why.bottom());
+    assert!(why.size.height > what.size.height * 2.0);
+    assert!((at("10:31").right() - at("10:30").right()).abs() < px(1.0));
+    assert!(at("40 times").right() <= px(900.0));
 }

@@ -54,6 +54,7 @@
 //! Like the core, this crate does no input or output and builds for
 //! WebAssembly, because the web client runs it in the browser.
 
+pub mod agent;
 pub mod assistant;
 pub mod automation;
 pub mod broker_sign_in;

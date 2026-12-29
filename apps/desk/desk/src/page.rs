@@ -7,7 +7,9 @@
 use flinttrade_screens::tracking::{
     Tone,
     board::{Cell, Column, Table},
-    page::{Block, Choice, Control, Field, LogLine, Look, NotedField, Page, Part, Tile},
+    page::{
+        Block, Choice, Control, Field, LogLine, Look, NotedField, Page, Part, StoryEntry, Tile,
+    },
 };
 use flinttrade_view::system::{Line, Tone as StateTone};
 
@@ -193,6 +195,11 @@ impl Builder {
         guide.back = back;
         guide.go = go;
         self
+    }
+
+    /// What happened and why, newest first.
+    pub fn story(&mut self, id: &str, entries: Vec<StoryEntry>) -> &mut Self {
+        self.add(id, Part::Story { entries })
     }
 
     /// Log lines.

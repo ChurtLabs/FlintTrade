@@ -1,0 +1,16 @@
+{
+ "status": 200,
+ "body": {
+  "data": {
+   "actor_id": "autonomous-trader",
+   "agent_status": "idle",
+   "enabled": true,
+   "mode": "practice",
+   "params": {},
+   "running": false,
+   "started_at": "",
+   "status": "idle"
+  },
+  "status": "success"
+ }
+}

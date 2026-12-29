@@ -1174,6 +1174,8 @@ pub mod desk {
     pub const WIDGET_SAFETY: &str = "Safety";
     /// The automation widget.
     pub const WIDGET_AUTOMATION: &str = "Automation";
+    /// The agent widget.
+    pub const WIDGET_AGENT: &str = "Agent";
 
     /// The pomodoro's work period.
     pub const POMODORO_FOCUS: &str = "Focus";
@@ -4339,6 +4341,354 @@ pub mod portfolio {
             assert!(super::not_in_totals(1).starts_with("1 holding "));
             assert!(super::not_in_totals(3).starts_with("3 holdings "));
         }
+    }
+}
+
+/// The Agent widget.
+pub mod agent {
+    use crate::en_in;
+    use flinttrade_core::Decimal;
+
+    // Where the agent is.
+    /// Not at work.
+    pub const OFF: &str = "The agent is not trading";
+    /// Getting ready.
+    pub const STARTING: &str = "The agent is starting";
+    /// Before the market opens.
+    pub const WAITING: &str = "The agent waits for the market to open";
+    /// At work.
+    pub const TRADING: &str = "The agent is trading in Practice";
+    /// Closing what it holds.
+    pub const STOPPING: &str = "The agent is stopping";
+    /// Its last run ended in a fault.
+    pub const FAILED: &str = "The agent stopped after a fault";
+    /// The engine is not sure of its positions.
+    pub const UNSURE: &str = "The agent stopped, and its positions are not confirmed";
+    /// Under it.
+    pub const UNSURE_WHY: &str = "Check Positions and Orders before you start it again.";
+    /// A state from a newer engine.
+    pub const UNKNOWN: &str = "The engine gave a state this desk does not know";
+
+    // Why there is nothing to show.
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "The agent needs the engine";
+    /// Under it.
+    pub const NEEDS_ENGINE_DETAIL: &str = "It runs in the engine, on this computer. Sign in to \
+        the engine in Settings, under System.";
+    /// The session is not Practice.
+    pub const NEEDS_PRACTICE: &str = "The agent trades in Practice only";
+    /// Under it.
+    pub const NEEDS_PRACTICE_DETAIL: &str = "Choose Practice from the mode button in \
+        the top bar. It needs a connected broker.";
+    /// Switched off in the engine.
+    pub const SWITCHED_OFF: &str = "The agent is switched off in the engine";
+    /// Under it.
+    pub const SWITCHED_OFF_DETAIL: &str = "It is off until you turn it on. In the workspace's \
+        workspace.json, set enabled to true under ai, autonomous_agent.";
+    /// While it is read.
+    pub const READING: &str = "Reading the agent";
+    /// The engine did not say.
+    pub const UNREAD: &str = "The engine could not say how the agent is. Trying again.";
+
+    // Its tabs.
+    /// What it does now.
+    pub const TAB_NOW: &str = "Now";
+    /// What it may do.
+    pub const TAB_MAY: &str = "What it may do";
+    /// Its runs before.
+    pub const TAB_RUNS: &str = "Earlier runs";
+
+    // What stands at the top.
+    /// The day's result.
+    pub const DAY: &str = "Closed today";
+    /// Its entries.
+    pub const ENTRIES: &str = "Entries today";
+    /// Its looks at the market.
+    pub const LOOKS: &str = "Market checks";
+    /// Its AI calls.
+    pub const CALLS: &str = "AI calls";
+    /// What it holds.
+    pub const HOLDS: &str = "What it holds";
+    /// Nothing held.
+    pub const HOLDS_NOTHING: &str = "Nothing is open.";
+    /// Heading of the record.
+    pub const STORY: &str = "What it did, and why";
+    /// No record yet.
+    pub const STORY_EMPTY: &str = "Nothing yet. Each order, each skipped trade and each stop \
+        shows here with its reason.";
+
+    // A held position's columns.
+    /// The symbol.
+    pub const SYMBOL: &str = "Symbol";
+    /// Units, below zero when sold.
+    pub const UNITS: &str = "Units";
+    /// The entry price.
+    pub const ENTRY: &str = "Entry";
+    /// The stop-loss.
+    pub const STOP_AT: &str = "Stop-loss";
+    /// The target.
+    pub const TARGET_AT: &str = "Target";
+
+    // What it may do.
+    /// The symbols.
+    pub const MAY_TRADE: &str = "May trade";
+    /// The largest position.
+    pub const LARGEST: &str = "Largest position";
+    /// The stop-loss of an entry.
+    pub const STOP: &str = "Stop-loss on each entry";
+    /// The target of an entry.
+    pub const TARGET: &str = "Target on each entry";
+    /// Entries in one symbol.
+    pub const ENTRIES_EACH: &str = "Entries a day in one symbol";
+    /// The day's loss.
+    pub const DAY_LOSS: &str = "Stops for the day at a loss of";
+    /// The person's plan.
+    pub const PLAN: &str = "Your plan";
+    /// Under them.
+    pub const MAY_DETAIL: &str = "You set these when you start it. It cannot change them, turn \
+        off the kill switch or read your broker keys.";
+    /// Heading of the Live permission.
+    pub const LIVE: &str = "Live";
+    /// This agent and Live.
+    pub const LIVE_DETAIL: &str = "From here the agent sends Practice orders only. An AI's \
+        permission to trade Live is in Settings, under Risk and safety.";
+    /// Opens it.
+    pub const OPEN_SAFETY: &str = "Open Risk and safety";
+
+    // Starting it.
+    /// Opens the form, and starts it from there.
+    pub const START: &str = "Start in Practice";
+    /// While it starts.
+    pub const START_BUSY: &str = "Starting";
+    /// The form's heading.
+    pub const START_TITLE: &str = "Start the agent in Practice";
+    /// Under it.
+    pub const START_DETAIL: &str = "Every minute it reads prices and asks your AI model to buy, \
+        sell or wait. It uses pretend money.";
+    /// The symbols' box.
+    pub const BOX_SYMBOLS: &str = "NSE shares it may trade";
+    /// Under it.
+    pub const NOTE_SYMBOLS: &str = "Up to 20 symbols, with commas between them.";
+    /// The units' box.
+    pub const BOX_UNITS: &str = "Most shares in one position";
+    /// The stop's box.
+    pub const BOX_STOP: &str = "Stop-loss, in %";
+    /// The target's box.
+    pub const BOX_TARGET: &str = "Target, in %";
+    /// The day's loss box.
+    pub const BOX_DAY_LOSS: &str = "Stop for the day at a loss of, in ₹";
+    /// The entries' box.
+    pub const BOX_ENTRIES: &str = "Entries a day in one share";
+    /// The plan's box.
+    pub const BOX_PLAN: &str = "Your plan, if you have one";
+    /// Under it.
+    pub const NOTE_PLAN: &str = "Kept with the run, and read before each entry. Leave out \
+        passwords and keys.";
+    /// A whole number is needed.
+    pub const FAULT_WHOLE: &str = "Type a whole number above 0.";
+    /// A percentage is needed.
+    pub const FAULT_PERCENT: &str = "Type a number above 0, up to 100.";
+    /// An amount is needed.
+    pub const FAULT_AMOUNT: &str = "Type an amount above ₹0.";
+    /// No symbol, too many, or an odd one.
+    pub const FAULT_SYMBOLS: &str = "Type 1 to 20 symbols, such as RELIANCE, TCS.";
+    /// The plan is too long.
+    pub const FAULT_PLAN: &str = "Keep it under 2,000 characters.";
+    /// Leaves the form.
+    pub const CANCEL: &str = "Cancel";
+
+    // Stopping it.
+    /// Stops it.
+    pub const STOP_NOW: &str = "Stop and close its positions";
+    /// While it is asked.
+    pub const STOP_BUSY: &str = "Asking it to stop";
+    /// It runs already, or its last run is not settled.
+    pub const REFUSED_OWNED: &str = "The agent is already at work, or its last run is not \
+        settled yet.";
+    /// Something is open in Practice.
+    pub const REFUSED_NOT_FLAT: &str = "Close your Practice positions and cancel your open \
+        Practice orders first. The agent starts with none.";
+    /// The engine lacks something it needs.
+    pub const REFUSED_NEEDS: &str = "The engine could not start it. Check that an AI model is \
+        set up and running.";
+    /// It was not running.
+    pub const REFUSED_NOT_RUNNING: &str = "The agent is not running.";
+    /// The engine did not take a press.
+    pub const REFUSED: &str = "The engine did not do that.";
+    /// Not known whether it did.
+    pub const NOT_SURE: &str = "The engine did not answer. Look at the state above before you \
+        try again.";
+
+    // Earlier runs.
+    /// None.
+    pub const RUNS_EMPTY: &str = "No runs yet.";
+    /// When a run began.
+    pub const RUN_BEGAN: &str = "Began";
+    /// Its symbols.
+    pub const RUN_SYMBOLS: &str = "Symbols";
+    /// How it ended.
+    pub const RUN_ENDED: &str = "Ended";
+    /// Its result.
+    pub const RUN_RESULT: &str = "Closed P&L";
+    /// Ended as asked or at the close.
+    pub const RUN_DONE: &str = "Stopped";
+    /// Still going.
+    pub const RUN_ON: &str = "At work";
+    /// In a fault.
+    pub const RUN_FAILED: &str = "Fault";
+    /// Not confirmed.
+    pub const RUN_UNSURE: &str = "Not confirmed";
+
+    // What it did.
+    /// A run began.
+    pub const DID_START: &str = "Started";
+    /// A run ends.
+    pub const DID_END: &str = "Began to stop";
+    /// The person stopped it.
+    pub const ENDING_ASKED: &str = "It was told to stop.";
+    /// The day ended.
+    pub const ENDING_DAY: &str = "The market session is ending.";
+    /// All closed.
+    pub const DID_FLAT: &str = "Closed all its positions";
+    /// A fault.
+    pub const DID_FAIL: &str = "Stopped after a fault";
+    /// Under it.
+    pub const DID_FAIL_WHY: &str = "The engine's log has the detail.";
+    /// It ended for want of a price.
+    pub const FAULT_PRICE: &str = "It had no live price for one of its symbols. Check the \
+        symbols and your broker's connection, then start it again.";
+    /// It ended for want of the AI model.
+    pub const FAULT_MODEL: &str = "The AI model did not answer. Check that the model you set up \
+        for FlintTrade is running, then start it again.";
+    /// An exit by rule.
+    pub const BY_RULE: &str = "To close a position: its stop-loss, its target, or the end of \
+        the run.";
+    /// No trade chosen.
+    pub const MODEL_HELD: &str = "No trade was chosen.";
+    /// No prices at all.
+    pub const NO_PRICES: &str = "Had no prices";
+    /// Why that matters.
+    pub const NO_PRICE_WHY: &str = "It needs live prices from your broker, and does not trade \
+        without them.";
+    /// The AI model did not answer.
+    pub const NO_MODEL: &str = "The AI model did not answer";
+    /// Under it.
+    pub const NO_MODEL_WHY: &str = "Check that the AI model you set up for FlintTrade is \
+        running.";
+    /// All calls used.
+    pub const NO_CALLS: &str = "Used all its AI calls";
+    /// Under it.
+    pub const NO_CALLS_WHY: &str = "It opens nothing more in this run.";
+    /// A safety check stopped it.
+    pub const BRAKE: &str = "Stopped by a safety check";
+    /// Under it.
+    pub const BRAKE_WHY: &str = "The kill switch, a limit or its session no longer let it trade.";
+    /// The day's loss reached.
+    pub const DAY_DONE: &str = "Opened nothing";
+    /// Under it.
+    pub const DAY_DONE_WHY: &str = "It reached its loss for the day.";
+    /// Asked to stop.
+    pub const BLOCKED_STOPPING: &str = "It was told to stop.";
+    /// The market is shut.
+    pub const BLOCKED_CLOSED: &str = "The market is closed.";
+    /// Too late in the day.
+    pub const BLOCKED_LATE: &str = "It is too late in the day for a new entry.";
+    /// No entries left.
+    pub const BLOCKED_ENTRIES: &str = "It has used its entries for that symbol today.";
+    /// It holds one.
+    pub const BLOCKED_HOLDS: &str = "It holds that symbol already.";
+
+    /// The most units.
+    #[must_use]
+    pub fn units(count: u64) -> String {
+        if count == 1 {
+            "1 unit".to_owned()
+        } else {
+            format!("{} units", en_in::group(&count.to_string()))
+        }
+    }
+
+    /// An order that filled.
+    #[must_use]
+    pub fn filled(buy: bool, quantity: u64, symbol: &str, price: Option<&str>) -> String {
+        let did = if buy { "Bought" } else { "Sold" };
+        match price {
+            Some(price) => format!("{did} {quantity} {symbol} at {price}"),
+            None => format!("{did} {quantity} {symbol}"),
+        }
+    }
+
+    /// An order that was refused.
+    #[must_use]
+    pub fn not_placed(buy: bool, quantity: u64, symbol: &str) -> String {
+        let act = if buy { "buy" } else { "sell" };
+        format!("Did not {act} {quantity} {symbol}: the order was refused")
+    }
+
+    /// An order whose end is not clear.
+    #[must_use]
+    pub fn unclear(buy: bool, quantity: u64, symbol: &str) -> String {
+        let act = if buy { "buy" } else { "sell" };
+        format!("Sent an order to {act} {quantity} {symbol}, with no clear answer")
+    }
+
+    /// Its AI model chose the trade.
+    #[must_use]
+    pub const fn model_chose(buy: bool) -> &'static str {
+        if buy {
+            "The AI model chose to buy."
+        } else {
+            "The AI model chose to sell."
+        }
+    }
+
+    /// Its own rules held a chosen trade back.
+    #[must_use]
+    pub fn skipped(buy: bool, symbol: &str) -> String {
+        format!(
+            "Did not {} {symbol}, though the AI model chose to",
+            if buy { "buy" } else { "sell" }
+        )
+    }
+
+    /// No price for one symbol.
+    #[must_use]
+    pub fn no_price(symbol: &str) -> String {
+        format!("Had no price for {symbol}")
+    }
+
+    /// The symbols it left alone.
+    #[must_use]
+    pub fn left_alone(symbols: &[&str]) -> String {
+        match symbols {
+            [one] => format!("Left {one} alone"),
+            [one, two] => format!("Left {one} and {two} alone"),
+            many => format!("Left {} symbols alone", many.len()),
+        }
+    }
+
+    /// The result of the day's closed positions.
+    #[must_use]
+    pub fn day_result(pnl: Decimal) -> String {
+        if pnl.is_zero() {
+            "The day's result is ₹0.".to_owned()
+        } else if pnl.is_sign_positive() {
+            format!("The day's profit is {}.", en_in::rupees(pnl, 2))
+        } else {
+            format!("The day's loss is {}.", en_in::rupees(pnl.abs(), 2))
+        }
+    }
+
+    /// The same thing, more than once in a row.
+    #[must_use]
+    pub fn times(count: u32) -> String {
+        format!("{count} times")
+    }
+
+    /// Entries used of those allowed.
+    #[must_use]
+    pub fn of(used: u64, most: u64) -> String {
+        format!("{used} of {}", en_in::group(&most.to_string()))
     }
 }
 
@@ -7587,6 +7937,7 @@ mod tests {
             desk::GROUP_CONTROL,
             desk::WIDGET_SAFETY,
             desk::WIDGET_AUTOMATION,
+            desk::WIDGET_AGENT,
             desk::POMODORO_FOCUS,
             desk::POMODORO_SHORT_BREAK,
             desk::POMODORO_LONG_BREAK,

@@ -31,7 +31,9 @@ admission and the real `SandboxEngine`. It does not place real-money orders.
 
 In the React terminal, select **Practice** mode, open the `/ai` screen
 (**AI in Studio**, in the Automation app), then choose **Agent**. The button is
-there only in Practice. The native desk has no agent control yet.
+there only in Practice. In the native desk, add the **Agent** widget: it starts
+the agent for NSE shares with the limits you type, stops it, and shows what it
+holds, what it did and why, and its earlier runs.
 Enter exact instrument symbols, exchange, position quantity
 in **units**, stop-loss percentage and take-profit percentage. For derivatives,
 use the exact contract and its valid quantity; the harness does not guess a lot

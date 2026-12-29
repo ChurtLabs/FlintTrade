@@ -227,6 +227,30 @@ pub mod route {
     /// Answered by the Rust order routes only.
     pub const AI_PERMISSION: &str = "/api/v1/safety/ai-permission";
 
+    /// The engine's Practice agent: where it is and what it holds. Needs a
+    /// Practice session.
+    pub const AGENT_STATUS: &str = "/api/v1/ai/agent/status";
+    /// Starts it with POST and what it may do ([`crate::agent::AgentStart`]);
+    /// answers 202, 403 while it is switched off in the workspace, and 409
+    /// while it runs or a Practice position or order is open.
+    pub const AGENT_START: &str = "/api/v1/ai/agent/start";
+    /// Stops it with POST; it closes what it holds.
+    pub const AGENT_STOP: &str = "/api/v1/ai/agent/stop";
+    /// Its last runs, newest first.
+    pub const AGENT_RUNS: &str = "/api/v1/ai/agent/practice/runs";
+    /// The entries one page of a run's record holds, the most the engine
+    /// gives.
+    pub const AGENT_EVENTS_PAGE: usize = 1000;
+
+    /// The entries of `run`'s record after place `after`, oldest first.
+    #[must_use]
+    pub fn agent_events(run: &str, after: u64) -> String {
+        format!(
+            "{AGENT_RUNS}/{}/events?after={after}&limit={AGENT_EVENTS_PAGE}",
+            query_text(run)
+        )
+    }
+
     /// The engine's liveness with the decision model's state: Practice and
     /// Live, why it is not ready, and whether a Live qualification record
     /// exists. Public. Starts and changes nothing.
