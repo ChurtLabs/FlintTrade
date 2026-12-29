@@ -18,7 +18,10 @@ use nsh_base::{
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Tone, empty_state, ink, numbers, post, tab_button};
+use super::{Action, Art, Tone, empty_state, empty_with, ink, numbers, post, underline_tab};
+use crate::chrome::token;
+use crate::icons::{Glyph, icon_in};
+use crate::look::LOOK_TOKENS;
 
 /// What the widget draws.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -191,7 +194,7 @@ const FIELDS: [&str; 9] = [
 ];
 
 /// The edit column's index, after the four figures.
-const EDIT: u32 = 4;
+const EDIT: u32 = 2;
 
 /// Which body is shown, without its figures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,7 +250,7 @@ pub(super) fn draw(key: String, watch: Memo<Watchlists>) -> AnyElement {
                     WatchBody::Empty { heading, detail } => (heading, detail),
                     WatchBody::Table(_) => (String::new(), String::new()),
                 };
-                empty_state(move || words().0, move || words().1).into_element()
+                empty_with(Art::Watch, move || words().0, move || words().1).into_element()
             }
         });
         view()
@@ -278,7 +281,7 @@ fn tab_bar(
         {
             return rename_field(key, current);
         }
-        tab_button(name, Some(index) == open, move || {
+        underline_tab(name, Some(index) == open, move || {
             post(&key, Action::OpenList { index });
         })
     });
@@ -289,7 +292,6 @@ fn tab_bar(
         .items_center()
         .gap_1()
         .px_2()
-        .py_1()
         .border_b_1()
         .border_color(move || theme().border)
         .child(
@@ -376,7 +378,7 @@ fn heading(words: String) -> AnyElement {
 }
 
 /// A small button that opens a menu.
-fn trigger(test_id: &str, label: String, quiet: bool) -> AnyElement {
+fn trigger(test_id: &str, label: String) -> AnyElement {
     view()
         .test_id(test_id)
         .label(label.clone())
@@ -385,10 +387,27 @@ fn trigger(test_id: &str, label: String, quiet: bool) -> AnyElement {
         .rounded_md()
         .px_2()
         .py_0p5()
-        .when(!quiet, |v| {
-            v.border_1().border_color(move || theme().border)
-        })
-        .child(text(label).text_xs().text_color(move || theme().foreground))
+        .child(
+            text(label)
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .into_element()
+}
+
+/// The round button that opens the symbols to add.
+fn add_trigger(label: String) -> AnyElement {
+    view()
+        .test_id("watch-add")
+        .label(SharedString::from(label))
+        .size(px(36.0))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .child(icon_in(Glyph::Sliders, 16.0, move || theme().foreground))
         .into_element()
 }
 
@@ -409,7 +428,7 @@ fn list_menu(key: String, m: ListMenu) -> AnyElement {
     children.push(item(&key, m.remove, Action::RemoveList));
     menu()
         .popup_class(POPUP)
-        .trigger(trigger("watch-menu", format!("+ {}", m.label), true))
+        .trigger(trigger("watch-menu", format!("+ {}", m.label)))
         .children(children)
         .into_element()
 }
@@ -428,25 +447,24 @@ fn symbol_bar(
     let (k1, k2, k3) = (key.clone(), key.clone(), key);
     view()
         .flex_none()
-        .border_b_1()
-        .border_color(move || theme().border)
         .child(
             view()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .px_2()
-                .py_1()
-                .child(dynamic(move || {
-                    let (add, scan) = bar.get();
-                    add_or_scan(k1.clone(), add, scan)
-                }))
+                .px_3()
+                .pt_3()
+                .pb_2()
                 .child(dynamic(move || {
                     if finds.get() {
                         find_field(k2.clone(), find, typed)
                     } else {
                         view().into_element()
                     }
+                }))
+                .child(dynamic(move || {
+                    let (add, scan) = bar.get();
+                    add_or_scan(k1.clone(), add, scan)
                 })),
         )
         .child(dynamic(move || {
@@ -461,7 +479,7 @@ fn symbol_bar(
 /// The field that finds a share.
 fn find_field(key: String, find: Memo<Option<Find>>, typed: Signal<String>) -> AnyElement {
     let hint = move || find.with(|f| f.as_ref().map(|f| f.hint.clone()).unwrap_or_default());
-    input()
+    let field = input()
         .test_id("watch-find")
         .label(hint())
         .value(move || typed.get())
@@ -469,12 +487,8 @@ fn find_field(key: String, find: Memo<Option<Find>>, typed: Signal<String>) -> A
         .auto_correct(false)
         .flex_1()
         .min_w_0()
-        .h(px(24.0))
-        .px_2()
-        .rounded_md()
-        .border_1()
-        .border_color(move || theme().input)
-        .text_xs()
+        .h_full()
+        .text_sm()
         .text_color(move || theme().foreground)
         .on_change(move |text: &str| {
             typed.set(text.to_owned());
@@ -484,7 +498,21 @@ fn find_field(key: String, find: Memo<Option<Find>>, typed: Signal<String>) -> A
                     text: text.to_owned(),
                 },
             );
-        })
+        });
+    view()
+        .flex_1()
+        .min_w_0()
+        .h(px(36.0))
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .rounded_full()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .child(icon_in(Glyph::Search, 16.0, move || {
+            theme().muted_foreground
+        }))
+        .child(field)
         .into_element()
 }
 
@@ -568,7 +596,7 @@ fn add_or_scan(key: String, add: Option<AddMenu>, scan: Option<String>) -> AnyEl
             }
             menu()
                 .popup_class(format!("{POPUP} max-h-[420px]"))
-                .trigger(trigger("watch-add", format!("+ {}", a.label), false))
+                .trigger(add_trigger(a.label))
                 .children(children)
                 .into_element()
         } else {
@@ -645,8 +673,8 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
                     let mut c = DataTableColumn::default();
                     c.key = FIELDS[i.min(3)].into();
                     c.title = Some(title.clone().into());
-                    // Wide enough for a share at ₹1,30,000.00.
-                    let width = [96.0, 104.0, 88.0, 72.0][i.min(3)];
+                    // Wide enough for a change of +1,300.00 (+1.00%).
+                    let width = [96.0, 136.0][i.min(1)];
                     c.width = Some(px(width));
                     c.min_width = Some(px(width));
                     c.grow = (i == 0).then_some(1.0);
@@ -689,8 +717,8 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
     });
     let mut classes = DataTableClasses::default();
     classes.header = Some("border-b border-border".into());
-    classes.header_cell = Some("px-2 text-xs text-muted-foreground".into());
-    classes.cell = Some("px-2".into());
+    classes.header_cell = Some("px-3 text-xs text-muted-foreground".into());
+    classes.cell = Some("px-3".into());
     classes.row = Some("hover:bg-muted".into());
     let (press_key, cell_key) = (key.clone(), key);
     data_table()
@@ -700,7 +728,7 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
         .columns(move || columns.get())
         .data(move || data.get())
         .row_classes(move || chosen_classes.get())
-        .row_height(px(40.0))
+        .row_height(px(46.0))
         .header_height(Some(px(26.0)))
         .row_selectable(false)
         .column_selectable(false)
@@ -750,25 +778,35 @@ fn cell(key: &str, table: Memo<WatchTable>, at: &DataTableCell) -> AnyElement {
                     .text_color(move || theme().muted_foreground),
             )
             .into_element(),
-        1..=3 => {
-            let (words, tone) = match column {
-                1 if found.priced => (found.last, Tone::Plain),
-                1 => (found.last, Tone::Muted),
-                2 => (found.change, found.tone),
-                _ => (found.change_pct, found.tone),
+        1 => {
+            let last = if found.priced {
+                Tone::Plain
+            } else {
+                Tone::Muted
             };
+            let (change, tone) = (
+                format!("{} ({})", found.change, found.change_pct),
+                found.tone,
+            );
             view()
                 .size_full()
                 .justify_center()
                 .items_end()
                 .child(
-                    text(words)
+                    text(found.last)
                         .text_sm()
-                        .text_right()
+                        .font_weight(FontWeight::MEDIUM)
                         .font_family(numbers)
                         .tabular_nums()
-                        .text_color(move || ink(tone)),
+                        .text_color(move || ink(last)),
                 )
+                .children(found.priced.then(|| {
+                    text(change)
+                        .text_xs()
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(move || ink(tone))
+                }))
                 .into_element()
         }
         _ => edit_buttons(key, &found.key, row, len, buttons),
@@ -790,11 +828,11 @@ fn edit_buttons(key: &str, symbol: &str, row: usize, len: usize, names: [String;
                 .rounded_sm()
                 .hover(|s| s.bg(move || theme().accent))
                 .on_press(move || post(&key, action.clone()))
-                .child(text(glyph).text_xs().text_color(move || {
+                .child(text(glyph).text_size(px(9.0)).text_color(move || {
                     if enabled {
-                        theme().foreground
-                    } else {
                         theme().muted_foreground
+                    } else {
+                        token(LOOK_TOKENS.faint).opacity(0.5)
                     }
                 }))
                 .into_element()
@@ -843,12 +881,7 @@ mod tests {
 
     fn table(n: usize) -> WatchTable {
         WatchTable {
-            columns: vec![
-                "Name".into(),
-                "LTP".into(),
-                "Change".into(),
-                "Change %".into(),
-            ],
+            columns: vec!["Name".into(), "LTP".into()],
             rows: (0..n)
                 .map(|i| WatchRow {
                     key: format!("k{i}"),

@@ -1,5 +1,5 @@
 //! The widgets drawn by NSH screens ([`flinttrade_screens::tracking`]):
-//! the positions, orders, P&L dashboard, safety, news, calculator,
+//! the positions, portfolio, orders, P&L dashboard, safety, news, calculator,
 //! pomodoro, watchlists and heatmap widgets, the options widgets
 //! (payoff, strategy builder, depth, open interest, basket, straddle), the
 //! chart widget, the Scalper, the option chain, the Assistant, the order
@@ -12,10 +12,10 @@
 //! ([`ScreenPanel::act`]). The screen itself is drawn by NSH, in one of two
 //! places:
 //!
-//! - in the GPUI Kit shell, on an NSH surface of the widget's own, mounted
-//!   in the panel ([`Mount`]);
-//! - in the NSH shell (`--nsh-shell`), by the shell itself, in the widget's
-//!   place in its dock, fed through a [`Feed`] ([`crate::nsh_shell`]).
+//! - in the NSH shell (the default), by the shell itself, in the widget's
+//!   place in its dock, fed through a [`Feed`] ([`crate::nsh_shell`]);
+//! - in the GPUI Kit shell (`--kit-shell`), on an NSH surface of the
+//!   widget's own, mounted in the panel ([`Mount`]).
 //!
 //! The screen keeps nothing: both places send it what the panel works out
 //! whenever the panel changes, and hand its presses back to the panel.
@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use flinttrade_screens::theme::{self, theme_json};
 use flinttrade_screens::tracking::{
-    self, ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
+    self, ACT_POST, Act, Action, Art, SCREEN_EVENT, Screen, Shown, Tone,
     board::{Board, Body, Cell, Column, Heading, Table},
 };
 use flinttrade_view::system::Tone as StateTone;
@@ -178,11 +178,15 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
         assistant, automation, basket, calculator, chain, chart, coming, depth, heatmap, news,
-        open_interest, orders, payoff, pnl, pomodoro, positions, safety, scalper, straddle,
-        strategy, ticket, video, watchlists,
+        open_interest, orders, payoff, pnl, pomodoro, portfolio, positions, safety, scalper,
+        straddle, strategy, ticket, video, watchlists,
     };
     let view = panel.view();
     let view = match view.downcast::<positions::PositionsPanel>() {
+        Ok(e) => return Some(Rc::new(e)),
+        Err(view) => view,
+    };
+    let view = match view.downcast::<portfolio::PortfolioPanel>() {
         Ok(e) => return Some(Rc::new(e)),
         Err(view) => view,
     };
@@ -300,14 +304,14 @@ pub const fn tone(tone: StateTone) -> Tone {
 
 /// A board with only an empty widget's heading and how to fill it.
 #[must_use]
-pub fn empty_board(heading: &str, detail: &str) -> Board {
+pub fn empty_board(art: Art, heading: &str, detail: &str) -> Board {
     Board {
-        heading: None,
         body: Body::Empty {
             heading: heading.to_owned(),
             detail: detail.to_owned(),
+            art,
         },
-        foot: None,
+        ..Board::default()
     }
 }
 
@@ -346,7 +350,7 @@ pub fn practice_board<R>(
             read_at: sheet.read_at,
         }),
         body,
-        foot: None,
+        ..Board::default()
     }
 }
 

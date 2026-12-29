@@ -1706,3 +1706,94 @@ fn with_no_engine_a_practice_order_is_not_sent() {
         Err(LinkError::NotRunning)
     );
 }
+
+#[test]
+fn the_portfolio_reads_the_primary_account_and_says_why_a_part_is_missing() {
+    use super::client::{AccountId, Held, Part};
+
+    let ok = |data: &str| {
+        Reply::Sized(
+            200,
+            format!(r#"{{"status":"success","data":{data},"read_at":"2026-12-29T10:41:00"}}"#),
+        )
+    };
+    let accounts = r#"{"accounts":[
+        {"adapter_id":"zerodha","account_id":"second one","has_session":true},
+        {"adapter_id":"upstox","account_id":"main","has_session":true,"is_primary":true},
+        {"adapter_id":"dhan","account_id":"out","has_session":false}]}"#;
+    let refused = |reason: &str| {
+        Reply::Sized(
+            409,
+            format!(r#"{{"error":"account_read_unavailable","reason":"{reason}"}}"#),
+        )
+    };
+    let brokers = || Reply::Sized(503, String::from("{}"));
+    let fake = Fake::start(vec![
+        brokers(),
+        ok(accounts),
+        refused("maintenance"),
+        ok(
+            r#"{"rows":[{"symbol":"ITC","exchange":"NSE","instrument":"NSE_EQ|INE154A01025",
+            "isin":"INE154A01025","quantity":"10","awaiting_delivery":"0","used":"0",
+            "pledged":"0","haircut":null,"average_price":"400.5","last_price":null,
+            "close_price":null,"pnl":null}],"unread":[{"row":1,"field":"quantity"}]}"#,
+        ),
+        refused("sign_in_needed"),
+        // The one picked, whose broker the engine cannot read.
+        brokers(),
+        ok(accounts),
+        Reply::Sized(404, String::from("{}")),
+        refused("too_fast"),
+        Reply::Sized(403, String::from(r#"{"error":"account_scope_required"}"#)),
+        // One that is signed out is not asked for.
+        brokers(),
+        ok(accounts),
+        // The session ended on the way.
+        brokers(),
+        Reply::Sized(401, String::from("{}")),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let now = flinttrade_core::ist::IstDateTime::new(
+        time::macros::date!(2026 - 12 - 29),
+        time::macros::time!(10:41),
+    );
+    let id = |adapter: &str, account: &str| AccountId {
+        adapter: adapter.into(),
+        account: account.into(),
+    };
+
+    let read = client.portfolio(&session, None, now).expect("read");
+    assert_eq!(read.catalogue, Part::NotOpen);
+    let held = read.held.expect("the primary account");
+    assert_eq!(held.id, id("upstox", "main"));
+    assert_eq!(held.funds, Held::Closed);
+    let holdings = held.holdings.read().expect("holdings");
+    assert_eq!((holdings.rows.len(), holdings.unread.len()), (1, 1));
+    assert_eq!(holdings.rows[0].last_price, None);
+    assert_eq!(held.positions, Held::SignInNeeded);
+
+    let picked = id("zerodha", "second one");
+    let read = client
+        .portfolio(&session, Some(&picked), now)
+        .expect("read");
+    let held = read.held.expect("the picked account");
+    assert_eq!(held.id, picked);
+    assert_eq!(held.funds, Held::Unsupported);
+    assert_eq!(held.holdings, Held::NoAnswer);
+    assert_eq!(held.positions, Held::NotAllowed);
+
+    let read = client
+        .portfolio(&session, Some(&id("dhan", "out")), now)
+        .expect("read");
+    assert_eq!(read.held, None);
+
+    assert_eq!(
+        client.portfolio(&session, None, now),
+        Err(LinkError::SessionEnded)
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 14);
+    assert!(seen[7].starts_with("GET /api/v1/native/accounts/zerodha/second%20one/funds HTTP"));
+    assert!(seen.iter().all(|request| request.starts_with("GET ")));
+}

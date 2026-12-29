@@ -392,6 +392,19 @@ pub mod route {
         format!("{PRICE_SHARES}?find={}", query_text(text))
     }
 
+    /// What one broker account holds: `funds`, `holdings` or `positions`
+    /// after [`BROKER_ACCOUNTS`]. Needs an operator session with
+    /// `admin.accounts.read`. The engine asks the broker; 409 with a
+    /// [`super::ReadingRefused`] when that gives no answer to show.
+    #[must_use]
+    pub fn account_reading(adapter: &str, account: &str, reading: &str) -> String {
+        format!(
+            "{BROKER_ACCOUNTS}/{}/{}/{reading}",
+            query_text(adapter),
+            query_text(account)
+        )
+    }
+
     /// [`FEED_INSTRUMENTS`] for one broker account and one index by its
     /// FlintTrade name (`NIFTY`).
     #[must_use]
@@ -549,6 +562,124 @@ mod iso_day {
         let text = String::deserialize(d)?;
         time::Date::parse(&text, FORMAT).map_err(D::Error::custom)
     }
+}
+
+/// Why a broker account could not be read ([`route::account_reading`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingRefused {
+    /// The engine's code for it: `sign_in_needed`, `too_fast`,
+    /// `maintenance`, `no_answer`, `unsupported`, or another.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// A list a broker gave: the rows the engine could read, and one entry for
+/// each it could not.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountList<T> {
+    /// The rows.
+    pub rows: Vec<T>,
+    /// What could not be read. A client only counts them.
+    pub unread: Vec<serde_json::Value>,
+}
+
+/// An account's money for trading. A figure the broker does not give is
+/// `None`, which a client says and never shows as zero.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountFunds {
+    /// Free to trade with now: cash and pledged margin together.
+    pub available: Decimal,
+    /// The cash part of it.
+    #[serde(default)]
+    pub cash: Option<Decimal>,
+    /// The part of it that comes from pledged holdings.
+    #[serde(default)]
+    pub pledged: Option<Decimal>,
+    /// Margin in use.
+    #[serde(default)]
+    pub used: Option<Decimal>,
+    /// The part of the margin in use that funds MTF positions.
+    #[serde(default)]
+    pub used_for_mtf: Option<Decimal>,
+    /// Cash at the start of the day.
+    #[serde(default)]
+    pub opening: Option<Decimal>,
+    /// Added today.
+    #[serde(default)]
+    pub added: Option<Decimal>,
+    /// Withdrawn today.
+    #[serde(default)]
+    pub withdrawn: Option<Decimal>,
+    /// Margin all pledged holdings give after their haircut, used or not.
+    #[serde(default)]
+    pub margin_from_pledge: Option<Decimal>,
+    /// Profit not settled yet, so not free to trade with.
+    #[serde(default)]
+    pub unsettled: Option<Decimal>,
+    /// The currency these are in, where it is not the rupee.
+    #[serde(default)]
+    pub currency: Option<String>,
+}
+
+/// Shares or units held for delivery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountHolding {
+    /// The broker's trading symbol.
+    pub symbol: String,
+    /// The exchange.
+    pub exchange: String,
+    /// How many are held: pledged ones and those on their way included.
+    pub quantity: Decimal,
+    /// Bought and not delivered yet.
+    pub awaiting_delivery: Decimal,
+    /// Pledged for margin.
+    pub pledged: Decimal,
+    /// What the broker takes off a pledged holding's value.
+    #[serde(default)]
+    pub haircut: Option<Decimal>,
+    /// The average buying price.
+    #[serde(default)]
+    pub average_price: Option<Decimal>,
+    /// The last traded price.
+    #[serde(default)]
+    pub last_price: Option<Decimal>,
+    /// The previous close.
+    #[serde(default)]
+    pub close_price: Option<Decimal>,
+    /// Profit or loss, as the broker works it out.
+    #[serde(default)]
+    pub pnl: Option<Decimal>,
+}
+
+/// A position at the broker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountPosition {
+    /// The broker's trading symbol.
+    pub symbol: String,
+    /// The exchange.
+    pub exchange: String,
+    /// The product: `MIS`, `NRML`, `CNC`, `MTF`.
+    pub product: String,
+    /// Net units: negative when short, zero when closed today.
+    pub quantity: Decimal,
+    /// The average price of the open units.
+    #[serde(default)]
+    pub average_price: Option<Decimal>,
+    /// The last traded price.
+    #[serde(default)]
+    pub last_price: Option<Decimal>,
+    /// Profit or loss booked.
+    #[serde(default)]
+    pub realised: Option<Decimal>,
+    /// Profit or loss still open.
+    #[serde(default)]
+    pub unrealised: Option<Decimal>,
+    /// Profit or loss in all, as the broker works it out.
+    #[serde(default)]
+    pub pnl: Option<Decimal>,
+    /// The currency its figures are in, where it is not the rupee.
+    #[serde(default)]
+    pub currency: Option<String>,
 }
 
 /// [`route::PRICE_INSTRUMENTS`]'s answer, inside an [`Answer`] whose status

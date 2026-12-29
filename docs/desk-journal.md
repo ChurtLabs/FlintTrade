@@ -60,7 +60,7 @@ does until Phase 10 removes the React terminal.
 ## The native screen
 
 The Journal is its own window, like Settings, so the dock and its Orders widget
-stay as they are. It opens from the View menu, the profile menu (**Journal**,
+stay as they are. It opens from the Tools menu, the profile menu (**Journal**,
 under Settings) or Ctrl+Shift+J (Cmd+Shift+J on a Mac); Escape closes it. Over
 the tabs are the **From** and **To** boxes (IST days as YYYY-MM-DD), the
 **Strategy** box, **Show** (or Enter) and **Refresh**, and the quick ranges

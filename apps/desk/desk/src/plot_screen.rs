@@ -6,7 +6,7 @@
 //! (`flinttrade_ui::plot`).
 
 use flinttrade_desk_core::plot_scale::{nice_ticks, span, widen};
-use flinttrade_screens::tracking::plot::{Axis, BarSet, Mark, Plot, Series, Tick};
+use flinttrade_screens::tracking::plot::{Axis, Badge, BarSet, Mark, Plot, Ring, Series, Tick};
 
 /// How many ticks a side axis aims for.
 const TICKS: usize = 5;
@@ -60,7 +60,7 @@ impl<'a> PlotSpec<'a> {
         self
     }
 
-    /// The left axis covers at least `span`.
+    /// Each side axis covers at least `span`.
     #[must_use]
     pub const fn min_span(mut self, span: f64) -> Self {
         self.min_span = span;
@@ -88,6 +88,20 @@ impl<'a> PlotSpec<'a> {
     #[must_use]
     pub fn upright(mut self, marks: Vec<Mark>) -> Self {
         self.plot.upright = marks;
+        self
+    }
+
+    /// Tags over the tops of bars.
+    #[must_use]
+    pub fn badges(mut self, badges: Vec<Badge>) -> Self {
+        self.plot.badges = badges;
+        self
+    }
+
+    /// Rings on a line.
+    #[must_use]
+    pub fn rings(mut self, rings: Vec<Ring>) -> Self {
+        self.plot.rings = rings;
         self
     }
 
@@ -144,7 +158,10 @@ impl<'a> PlotSpec<'a> {
         );
         let has_right = !bars && plot.lines.iter().any(|l| l.right);
         plot.right = match (self.right, has_right) {
-            (Some(format), true) => axis(span(values(true), None), format),
+            (Some(format), true) => axis(
+                span(values(true), None).map(|r| widen(r, self.min_span)),
+                format,
+            ),
             _ => None,
         };
         plot

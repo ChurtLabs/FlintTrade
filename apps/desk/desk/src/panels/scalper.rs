@@ -24,7 +24,9 @@ use flinttrade_core::{
 };
 use flinttrade_desk_core::candles::decimal;
 use flinttrade_screens::tracking::{
-    Action, Screen, order_note,
+    Action, ChartInput, Screen,
+    candles::Toolbar,
+    order_note,
     scalper::{Card, Leg as ScreenLeg, Scalper, ScalperChart, Side as ScreenSide},
 };
 use flinttrade_view::{
@@ -42,7 +44,7 @@ use serde_json::{Value, json};
 use super::SaveRequest;
 use crate::{
     app::Desk,
-    chart_screen::LiveChart,
+    chart_screen::{Changed, LiveChart},
     feed::{LOT, STRIKE_STEP},
     hotkeys::hotkey_for,
     instrument::Instrument,
@@ -183,6 +185,8 @@ pub struct ScalperPanel {
     link: LinkColour,
     spot: LiveChart,
     legs: [Leg; 2],
+    /// The chart last drawn on, which Undo and Redo are for.
+    drew: usize,
     /// Why the user places the orders, as typed; every order carries it
     /// until it is changed. Never saved.
     note: String,
@@ -239,6 +243,7 @@ impl ScalperPanel {
             link: super::saved_link(saved, default_link),
             spot,
             legs,
+            drew: 1,
             note: String::new(),
             mount: None,
             focus: cx.focus_handle(),
@@ -334,6 +339,34 @@ impl ScalperPanel {
         cx.notify();
     }
 
+    /// What the strips around the charts offer. They stand for all three,
+    /// which are set alike; Undo and Redo are the chart's last drawn on,
+    /// and Clear is there while any has a drawing.
+    fn toolbar(&self, overlay: Option<String>) -> Toolbar {
+        let mut bar = self.spot.toolbar(overlay);
+        let charts = [&self.legs[0].live, &self.spot, &self.legs[1].live].map(|c| c.toolbar(None));
+        if let Some(drew) = charts.get(self.drew) {
+            bar.undo = drew.undo.clone();
+            bar.redo = drew.redo.clone();
+        }
+        bar.clear.enabled = charts.iter().any(|c| c.clear.enabled);
+        bar.latest.enabled = charts.iter().any(|c| c.latest.enabled);
+        bar
+    }
+
+    /// A press on the strips around the charts: it goes to all three.
+    fn on_every_chart(&mut self, input: &ChartInput) -> Changed {
+        let mut all = Changed::default();
+        for chart in 0..3 {
+            if let Some(live) = self.chart_mut(chart) {
+                let changed = live.input(input.clone());
+                all.shown |= changed.shown;
+                all.saved |= changed.saved;
+            }
+        }
+        all
+    }
+
     /// The chart `chart` of the widget: 0 the call's, 1 the future's, 2
     /// the put's.
     fn chart_mut(&mut self, chart: usize) -> Option<&mut LiveChart> {
@@ -400,12 +433,19 @@ impl ScreenPanel for ScalperPanel {
             price.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |p| en_in::rupees(p, 2))
         };
         let overlay = super::chart::overlay(self.stats.read(cx));
-        let column =
-            |label: String, live: &LiveChart, id: usize, overlay: Option<String>| ScalperChart {
-                label,
-                chart: live.screen(id, overlay),
-                no_price: prices_words::NO_LIVE_PRICE.to_owned(),
-            };
+        // The charts show the options' best prices; the cards place orders.
+        let market = self.market.read(cx);
+        let corner = |id: usize| match id {
+            0 => super::chart::quotes(market, legs[0], false),
+            2 => super::chart::quotes(market, legs[1], false),
+            _ => None,
+        };
+        let column = |label: String, side: &str, live: &LiveChart, id: usize| ScalperChart {
+            label,
+            side: side.to_owned(),
+            chart: live.screen(id, corner(id)),
+            no_price: prices_words::NO_LIVE_PRICE.to_owned(),
+        };
         let [call, put] = &self.legs;
         Screen::Scalper(Box::new(Scalper {
             banner: in_practice.then(|| practice_words::BANNER.to_owned()),
@@ -417,15 +457,14 @@ impl ScreenPanel for ScalperPanel {
                     .clone()
                     .unwrap_or_else(|| desk::NOT_AVAILABLE.to_owned())
             ),
+            bar: self.toolbar(overlay),
             charts: vec![
                 column(
                     format!("{} · {}", call.instrument().short(), shown(quotes.legs[0])),
+                    desk::CALL_CHART,
                     &call.live,
                     0,
-                    None,
                 ),
-                // The spot chart carries the frame rate, as it did when it
-                // was the one timed.
                 column(
                     format!(
                         "{} · {} · {}",
@@ -433,15 +472,15 @@ impl ScreenPanel for ScalperPanel {
                         Instrument::NIFTY_FUT.symbol(),
                         shown(quotes.spot)
                     ),
+                    desk::SPOT,
                     &self.spot,
                     1,
-                    overlay,
                 ),
                 column(
                     format!("{} · {}", put.instrument().short(), shown(quotes.legs[1])),
+                    desk::PUT_CHART,
                     &put.live,
                     2,
-                    None,
                 ),
             ],
             cards: vec![
@@ -489,10 +528,23 @@ impl ScreenPanel for ScalperPanel {
                 cx.notify();
             }
             Action::Chart { chart, input } => {
-                let Some(live) = self.chart_mut(chart) else {
-                    return;
+                let changed = if matches!(input, ChartInput::Undo | ChartInput::Redo) {
+                    let drew = self.drew;
+                    self.chart_mut(drew)
+                        .map_or_else(Changed::default, |live| live.input(input))
+                } else if input.from_strips() {
+                    self.on_every_chart(&input)
+                } else {
+                    let Some(live) = self.chart_mut(chart) else {
+                        return;
+                    };
+                    let grabbed = matches!(input, ChartInput::Grab { .. });
+                    let changed = live.input(input);
+                    if grabbed && changed.saved {
+                        self.drew = chart;
+                    }
+                    changed
                 };
-                let changed = live.input(input);
                 if changed.saved {
                     self.save.update(cx, |_, cx| cx.notify());
                 }

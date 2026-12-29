@@ -32,15 +32,15 @@
 use std::collections::BTreeSet;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::OptionKind;
+use flinttrade_core::codes::{OptionKind, Side as TradeSide};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_desk_core::candles::decimal;
 use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
 use flinttrade_screens::tracking::{
     Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
     chain::{
-        Cell, Chain, ChainBody, ChainTable, Flag, FlagButton, HeatCell, HeatGrid, HeatRow,
-        OptionSide, Row, Side,
+        Cell, Chain, ChainBody, ChainTable, Flag, FlagButton, HeatCell, HeatGrid, HeatRow, Ladder,
+        LegButtons, Money, OptionSide, Quoted, Row, Rung, Side,
     },
     plot::{Ink, Mark, Series},
 };
@@ -63,7 +63,7 @@ use super::open_interest::{shown_underlying, underlying_choices};
 use crate::analytics::Iv;
 use crate::chain_view::{
     self, ChainLook, ChainRow, ChainSettings, ChainView, Column, HEAT_COLUMNS, MAX_EACH_SIDE,
-    MIN_EACH_SIDE,
+    MIN_EACH_SIDE, OiUnit,
 };
 use crate::feed::OptionCandles;
 use crate::instrument::Instrument;
@@ -71,6 +71,7 @@ use crate::payoff_view::slot_of;
 use crate::plot_screen::PlotSpec;
 use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::underlying::{Strike, Underlying, offered};
+use flinttrade_desk_core::quotes::Quote;
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Chain";
@@ -79,6 +80,9 @@ pub const NAME: &str = "Chain";
 /// the option on the colour's other widgets, so nothing is bought or sold.
 fn only_shows(chain: &mut Chain) {
     chain.flags.retain(|f| f.flag != Flag::ClickSells);
+    if let ChainBody::Prices(ladder) = &mut chain.body {
+        ladder.legs = None;
+    }
     if let Some(note) = chain.notes.last_mut() {
         desk::PRESS_SHOWS_OPTION.clone_into(note);
     }
@@ -162,6 +166,64 @@ pub fn screen_table(view: &ChainView, settings: &ChainSettings) -> ChainTable {
     }
 }
 
+/// The prices of `view` by strike, with the buttons that add a leg.
+#[must_use]
+pub fn ladder(view: &ChainView) -> Ladder {
+    let quoted = |row: &ChainRow, kind: OptionKind| {
+        let side = row.side(kind);
+        Quoted {
+            price: side.ltp_text(),
+            change: side.change_text(),
+            tone: match side.rose(Column::Change) {
+                Some(true) => Tone::Up,
+                Some(false) => Tone::Down,
+                None => Tone::Muted,
+            },
+            itm: side.itm,
+        }
+    };
+    let button = |letter: &str, name: &str| (letter.to_owned(), name.to_owned());
+    Ladder {
+        heads: [desk::CALL_LTP, glossary::STRIKE, desk::PUT_LTP].map(str::to_owned),
+        rungs: view
+            .rows
+            .iter()
+            .zip(chain_view::oi_shares(&view.rows))
+            .map(|(row, (call_oi, put_oi))| Rung {
+                strike: row.strike_text(),
+                atm: row.atm,
+                call: quoted(row, OptionKind::Call),
+                put: quoted(row, OptionKind::Put),
+                call_oi,
+                put_oi,
+            })
+            .collect(),
+        money: None,
+        legs: Some(LegButtons {
+            buy: button(desk::BUY_SHORT, desk::ADD_BUY_LEG),
+            sell: button(desk::SELL_SHORT, desk::ADD_SELL_LEG),
+        }),
+    }
+}
+
+/// Where the underlying stands in `view`: the future's price and its change
+/// on the day, between the strikes either side of the money. `None` before
+/// the future has a price.
+#[must_use]
+pub fn money(view: &ChainView, future: Option<&Quote>) -> Option<Money> {
+    let quote = future?;
+    Some(Money {
+        after: chain_view::under_the_money(&view.rows),
+        words: format!(
+            "{}  {}  {} ({})",
+            desk::FUT,
+            quote.last_text(),
+            quote.change_text(),
+            quote.change_pct_text()
+        ),
+    })
+}
+
 /// An IV in percent, as the smile's axis words it: `13.3%`.
 fn percent(v: f64) -> String {
     en_in::percent(decimal(v), 1)
@@ -180,7 +242,7 @@ pub fn smile(view: &ChainView) -> ChainBody {
             at,
             ink: Ink::Ink,
             label: format!("{} {}", desk::SYNTHETIC_FUTURE, view.forward_text()),
-            right: false,
+            ..Mark::default()
         });
     let line = |values: Vec<Option<f64>>, ink: Ink| Series {
         values,
@@ -243,6 +305,27 @@ pub fn heatmap(view: &ChainView) -> HeatGrid {
     }
 }
 
+/// The table's switches.
+fn table_flags(s: &ChainSettings) -> Vec<FlagButton> {
+    vec![
+        FlagButton {
+            flag: Flag::Greeks,
+            label: desk::GREEKS.to_owned(),
+            on: s.greeks,
+        },
+        FlagButton {
+            flag: Flag::OiUnit,
+            label: OiUnit::Quantity.name().to_owned(),
+            on: s.oi_unit == OiUnit::Quantity,
+        },
+        FlagButton {
+            flag: Flag::ClickSells,
+            label: desk::CLICK_ADDS_SELL.to_owned(),
+            on: s.click_sells,
+        },
+    ]
+}
+
 /// What the chain's screen shows: `view` with `settings`, its expiries
 /// `expiries`, under the Practice banner `banner` when there is one; `live`
 /// when the figures are the live prices'.
@@ -261,6 +344,9 @@ pub fn screen(
         |v| chain_view::iv_text(Iv::Value(v)),
     );
     let mut notes = Vec::new();
+    if s.mode == ChainLook::Prices {
+        notes.push(desk::CHAIN_PRICES_DETAIL.to_owned());
+    }
     if s.mode == ChainLook::Heatmap {
         notes.push(desk::HEATMAP_SHADING.to_owned());
     }
@@ -300,28 +386,12 @@ pub fn screen(
                 })
                 .collect(),
         },
-        flags: vec![
-            FlagButton {
-                flag: Flag::Greeks,
-                label: desk::GREEKS.to_owned(),
-                on: s.greeks,
-            },
-            FlagButton {
-                flag: Flag::OiUnit,
-                label: s.oi_unit.name().to_owned(),
-                on: false,
-            },
-            FlagButton {
-                flag: Flag::ClickSells,
-                label: if s.click_sells {
-                    desk::CLICK_ADDS_SELL
-                } else {
-                    desk::CLICK_ADDS_BUY
-                }
-                .to_owned(),
-                on: false,
-            },
-        ],
+        // The switches say what the table's columns hold.
+        flags: if s.mode == ChainLook::Table {
+            table_flags(s)
+        } else {
+            Vec::new()
+        },
         strikes: Stepper {
             dial: Dial::Strikes,
             label: String::new(),
@@ -342,6 +412,7 @@ pub fn screen(
             Figure::new(desk::ATM_IV, atm_iv),
         ],
         body: match s.mode {
+            ChainLook::Prices => ChainBody::Prices(ladder(view)),
             ChainLook::Table => ChainBody::Table(screen_table(view, s)),
             ChainLook::Smile => smile(view),
             ChainLook::Heatmap => ChainBody::Heatmap(heatmap(view)),
@@ -614,9 +685,10 @@ impl ChainPanel {
         cx.notify();
     }
 
-    /// Adds the `kind` option at `strike` to the basket.
+    /// Adds the `kind` option at `strike` to the basket, bought or sold.
     fn add_leg(
         &mut self,
+        trade: TradeSide,
         kind: OptionKind,
         strike: f64,
         window: &mut Window,
@@ -640,13 +712,7 @@ impl ChainPanel {
             }
             return;
         }
-        let leg = chain_view::leg_for(
-            self.settings.click_side(),
-            kind,
-            strike,
-            self.view.expiry,
-            1,
-        );
+        let leg = chain_view::leg_for(trade, kind, strike, self.view.expiry, 1);
         let added = self.h.basket.update(cx, |b, cx| {
             let mut added = None;
             b.change(cx, |basket| added = basket.add(leg));
@@ -729,6 +795,14 @@ impl ScreenPanel for ChainPanel {
         let live = self.h.market.read(cx).feed.is_none();
         let mut chain = screen(&self.view, &self.settings, &self.expiries, banner, live);
         chain.underlyings = Some(underlying_choices(self.underlying));
+        if let ChainBody::Prices(ladder) = &mut chain.body {
+            let future = self
+                .h
+                .market
+                .read(cx)
+                .quote(Instrument::future(self.underlying));
+            ladder.money = money(&self.view, future.as_ref());
+        }
         if self.underlying.is_nifty() {
             // The model reads NIFTY's future.
             chain.figures.push(model_figure(self.model, &self.calls));
@@ -742,7 +816,20 @@ impl ScreenPanel for ChainPanel {
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Action::Pick { row, side } = action {
+        let picked = match action {
+            Action::Pick { row, side } => Some((row, side, self.settings.click_side())),
+            Action::AddLeg { row, side, sell } => Some((
+                row,
+                side,
+                if sell {
+                    TradeSide::Sell
+                } else {
+                    TradeSide::Buy
+                },
+            )),
+            _ => None,
+        };
+        if let Some((row, side, trade)) = picked {
             // The row as the view holds it now: the screen is sent each
             // view as it changes.
             if let Some(strike) = self.view.rows.get(row).map(|r| r.strike) {
@@ -750,7 +837,7 @@ impl ScreenPanel for ChainPanel {
                     OptionSide::Call => OptionKind::Call,
                     OptionSide::Put => OptionKind::Put,
                 };
-                self.add_leg(kind, strike, window, cx);
+                self.add_leg(trade, kind, strike, window, cx);
             }
             return;
         }
@@ -932,6 +1019,10 @@ mod tests {
                 [desk::CHAIN_DETAIL, desk::PRESS_ADDS_LEG]
             );
             match (mode, &chain.body) {
+                (ChainLook::Prices, ChainBody::Prices(p)) => {
+                    assert_eq!(p.rungs.len(), view.rows.len());
+                    assert_eq!(p.rungs.iter().filter(|r| r.atm).count(), 1);
+                }
                 (ChainLook::Table, ChainBody::Table(t)) => {
                     assert_eq!(t.rows.len(), view.rows.len());
                 }
@@ -972,6 +1063,7 @@ mod tests {
             &later,
             &ChainSettings {
                 expiry: 1,
+                mode: ChainLook::Table,
                 ..ChainSettings::default()
             },
             &expiries,
@@ -1013,7 +1105,7 @@ mod tests {
         let s = ChainSettings::default();
         let choose = |group, index| Action::Choose { group, index };
         assert_eq!(
-            acted(s, &choose(Group::Tab, 2)).map(|s| s.mode),
+            acted(s, &choose(Group::Tab, 3)).map(|s| s.mode),
             Some(ChainLook::Heatmap)
         );
         assert_eq!(acted(s, &choose(Group::Tab, 9)), None);

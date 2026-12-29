@@ -187,6 +187,7 @@ pub const fn interface_face(value: InterfaceFace) -> &'static str {
 #[must_use]
 pub const fn numbers_face(value: NumbersFace) -> &'static str {
     match value {
+        NumbersFace::Barlow => "Barlow",
         NumbersFace::GeistMono => "Geist Mono",
         NumbersFace::SystemMono => "System monospace",
     }
@@ -321,11 +322,66 @@ pub mod desk {
     /// The heading over the text sizes in the View menu.
     pub const TEXT_SIZE: &str = "Text size";
     /// The chart tool that drags the chart.
-    pub const TOOL_PAN: &str = "Pan";
+    pub const TOOL_PAN: &str = "Crosshair";
     /// The chart tool that draws a line between two points.
     pub const TOOL_TREND_LINE: &str = "Trend line";
     /// The chart tool that draws a line across at one price.
     pub const TOOL_HORIZONTAL_LINE: &str = "Horizontal line";
+    /// The chart tool that draws a line on past its second point.
+    pub const TOOL_RAY: &str = "Ray";
+    /// The chart tool that draws a box.
+    pub const TOOL_RECTANGLE: &str = "Rectangle";
+    /// The chart tool that draws the Fibonacci levels between two prices.
+    pub const TOOL_FIB: &str = "Fibonacci levels";
+    /// The chart tool that measures a move.
+    pub const TOOL_MEASURE: &str = "Measure";
+    /// Draws at the candles' own prices.
+    pub const MAGNET: &str = "Snap drawings to candle prices";
+    /// Hides the drawings.
+    pub const HIDE_DRAWINGS: &str = "Hide drawings";
+    /// Takes the last change to the drawings back.
+    pub const UNDO: &str = "Undo";
+    /// Makes it again.
+    pub const REDO: &str = "Redo";
+    /// The candles' length.
+    pub const CANDLE_LENGTH: &str = "Candle length";
+    /// How the chart draws prices.
+    pub const CHART_STYLE: &str = "Chart style";
+    /// The indicators over the prices.
+    pub const INDICATORS: &str = "Indicators";
+    /// Reads the price axis in percentages.
+    pub const PERCENT_AXIS: &str = "Show the move in per cent";
+    /// The chart styles, in the order they are offered.
+    pub const CHART_STYLES: [&str; 4] = ["Candles", "Hollow candles", "Line", "Area"];
+    /// The indicators, in the order they are offered.
+    pub const STUDIES: [&str; 5] = ["VWAP", "EMA 9", "EMA 21", "SMA 50", "Bollinger 20, 2"];
+    /// Every candle there is.
+    pub const EVERY_CANDLE: &str = "All";
+    /// The letters before a candle's open, high, low and close.
+    pub const OHLC: [&str; 4] = ["O", "H", "L", "C"];
+    /// The best price to sell at.
+    pub const BID: &str = "Bid";
+    /// The best price to buy at.
+    pub const ASK: &str = "Ask";
+    /// Selling, on the chart's price button.
+    pub const SELL_WORD: &str = "Sell";
+    /// Buying, on the chart's price button.
+    pub const BUY_WORD: &str = "Buy";
+    /// The Scalper's button for the call's chart.
+    pub const CALL_CHART: &str = "Call";
+    /// The Scalper's button for the put's chart.
+    pub const PUT_CHART: &str = "Put";
+
+    /// A candle length or a stretch of time in short: `5m`, `1h`.
+    #[must_use]
+    pub fn minutes_short(minutes: u32) -> String {
+        if minutes >= 60 && minutes % 60 == 0 {
+            format!("{}h", minutes / 60)
+        } else {
+            format!("{minutes}m")
+        }
+    }
+
     /// Removes every drawing from the chart.
     pub const CLEAR_DRAWINGS: &str = "Clear drawings";
     /// Scrolls the chart back to the newest candle.
@@ -355,7 +411,7 @@ pub mod desk {
     pub const PIN: &str = "PIN";
     /// The button that checks the PIN.
     pub const UNLOCK: &str = "Unlock";
-    /// Locks the desk now, in the top bar and the View menu.
+    /// Locks the desk now, in the Tools menu.
     pub const LOCK: &str = "Lock";
     /// The Lock button's tooltip.
     pub const LOCK_DETAIL: &str =
@@ -375,7 +431,7 @@ pub mod desk {
     /// The top bar, when the workspace has no PIN and the desk opens unlocked.
     pub const NOT_PIN_LOCKED: &str = "No PIN lock";
 
-    /// The Settings window's title, and its item in the View menu and the tray.
+    /// The Settings window's title, and its item in the Tools menu and the tray.
     pub const SETTINGS: &str = "Settings";
     /// Under Settings in the profile menu.
     pub const SETTINGS_DETAIL: &str = "Profile, theme, text size, typefaces, link colour, \
@@ -484,7 +540,7 @@ pub mod desk {
     pub const MORE: &str = "More";
     /// Brings the desk's window back from the tray.
     pub const SHOW_DESK: &str = "Show desk";
-    /// Quits the desk, in the tray, the View menu and the quit question.
+    /// Quits the desk, in the tray, the Tools menu and the quit question.
     pub const QUIT: &str = "Quit";
     /// The tray icon's tooltip.
     pub const TRAY_TOOLTIP: &str = "FlintTrade desk";
@@ -502,6 +558,16 @@ pub mod desk {
 
     // Layouts and the widgets panel.
     /// The layout bar's heading and the template menu's button.
+    /// The menu of the desk's other windows and its settings.
+    pub const TOOLS: &str = "Tools";
+    /// The strip of the first watchlist's prices under the top bar.
+    pub const TICKER: &str = "Price ticker";
+    /// Fills the screen with the window, or gives it back its size.
+    pub const FULL_SCREEN: &str = "Full screen";
+    /// Lets a widget's pane fill the window, or gives it back its place.
+    pub const FILL_WINDOW: &str = "Fill the window";
+    /// The menu of the layout on show.
+    pub const THIS_LAYOUT: &str = "This layout";
     pub const LAYOUTS: &str = "Layouts";
     /// A layout made from nothing, before it is named after a template.
     pub const NEW_LAYOUT: &str = "New layout";
@@ -569,6 +635,8 @@ pub mod desk {
     pub const WIDGET_ORDER_TICKET: &str = "Order ticket";
     /// The positions widget.
     pub const WIDGET_POSITIONS: &str = "Positions";
+    /// The portfolio widget.
+    pub const WIDGET_PORTFOLIO: &str = "Portfolio";
     /// The orders widget.
     pub const WIDGET_ORDERS: &str = "Orders";
     /// The watchlists widget.
@@ -738,6 +806,14 @@ pub mod desk {
     pub const PEAK_GAMMA: &str = "Peak gamma";
     /// The one-sigma move over one day.
     pub const EXPECTED_MOVE: &str = "1-day move";
+    /// The tag over the strike with the most put open interest.
+    pub const SUPPORT_TAG: &str = "SS";
+    /// What that tag means.
+    pub const SUPPORT_NAME: &str = "Strong support: the most put OI";
+    /// The tag over the strike with the most call open interest.
+    pub const RESISTANCE_TAG: &str = "SR";
+    /// What that tag means.
+    pub const RESISTANCE_NAME: &str = "Strong resistance: the most call OI";
     /// The strike with the most call open interest.
     pub const MOST_CALL_OI: &str = "Most call OI";
     /// The strike with the most put open interest.
@@ -834,6 +910,14 @@ pub mod desk {
         each leg on the lots shown. Nothing is placed.";
     /// The change since the session's first minute.
     pub const SINCE_OPEN: &str = "since the open";
+    /// Before the time a change counts from: `since 13:05`.
+    pub const SINCE: &str = "since";
+    /// The premium as a share of the future.
+    pub const STRADDLE_WIDTH: &str = "Width";
+    /// Whole days left to the expiry.
+    pub const DAYS_TO_EXPIRY: &str = "Days to expiry";
+    /// Rings on the premium where the strike at the money moved.
+    pub const STRIKE_MOVES: &str = "Strike moves";
     /// Call implied volatility.
     pub const CALL_IV: &str = "Call IV";
     /// Put implied volatility.
@@ -852,10 +936,6 @@ pub mod desk {
 
     // The depth widget.
 
-    /// The buying side of the book.
-    pub const BID: &str = "Bid";
-    /// The selling side of the book.
-    pub const ASK: &str = "Ask";
     /// Orders at a price level.
     pub const ORDERS: &str = "Orders";
     /// Units traded today, as an option chain column.
@@ -881,8 +961,21 @@ pub mod desk {
     pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
     /// Under [`NO_MARKET_DATA`].
     pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker. \
-        For now live prices reach only the chart, the watchlists, the option chain, the open \
-        interest widget and the depth widget, in Practice with Upstox connected.";
+        For now live prices come from Upstox, in Practice with it connected.";
+    /// The heading over CE, PE or FUT.
+    pub const OPTION_KIND: &str = "CE/PE";
+    /// The payoff's figures, beside its Greeks.
+    pub const STATS: &str = "Stats";
+    /// The most a payoff can make over the most it can lose.
+    pub const REWARD_RISK: &str = "Reward / risk";
+    /// A widget whose legs have no price yet.
+    pub const NO_LEG_PRICES: &str = "Waiting for prices";
+    /// Which prices it waits for.
+    pub const NO_LEG_PRICES_DETAIL: &str = "A leg has no price yet. The figures show once every \
+        leg has one.";
+    /// Why the basket cannot be placed at the live prices.
+    pub const BASKET_NOT_YET: &str = "The basket can't send orders at live prices yet. Place each \
+        leg from the order ticket.";
     /// A mode widget's heading while no mode is in effect.
     pub const NO_MODE: &str = "No mode in effect";
 
@@ -1276,6 +1369,25 @@ pub mod desk {
 
     /// The chain as a table of strikes.
     pub const CHAIN_TABLE: &str = "Table";
+    /// The chain's prices by strike, with the open interest drawn small.
+    pub const CHAIN_PRICES: &str = "Prices";
+    /// The column of the calls' last prices.
+    pub const CALL_LTP: &str = "Call LTP";
+    /// The column of the puts' last prices.
+    pub const PUT_LTP: &str = "Put LTP";
+    /// The short name of adding a bought leg to the basket, on a price.
+    pub const BUY_SHORT: &str = "B";
+    /// The short name of adding a sold leg to the basket, on a price.
+    pub const SELL_SHORT: &str = "S";
+    /// What the short buy button does.
+    pub const ADD_BUY_LEG: &str = "Add a buy leg to the basket";
+    /// What the short sell button does.
+    pub const ADD_SELL_LEG: &str = "Add a sell leg to the basket";
+    /// Under the chain's prices.
+    pub const CHAIN_PRICES_DETAIL: &str = "The line under a strike shows open interest: red for \
+        calls, green for puts, against the largest shown. In-the-money prices stand on gold.";
+    /// The button that says what a widget's figures mean.
+    pub const ABOUT_FIGURES: &str = "About these figures";
     /// The chain's Greeks, shaded by size.
     pub const GREEKS_HEATMAP: &str = "Greeks heatmap";
     /// Delta, gamma, theta and vega together.
@@ -1409,7 +1521,7 @@ pub mod desk {
         the strategy builder.";
     /// What the payoff shows.
     pub const PAYOFF_DETAIL: &str = "At expiry of the first leg to expire, and on the target \
-        day priced with the core's Black-76. Probability of profit is at the market rate, on \
+        day priced with the core's Black-76. Probability of profit is on \
         the nearest expiry's forward and at-the-money IV. Net Greeks are for every leg \
         together: theta per day, vega per IV point.";
     /// A leg had no IV, so the nearest strike's was used.
@@ -1463,6 +1575,12 @@ pub mod desk {
     /// The position that lost the most.
     pub const WORST_POSITION: &str = "Worst position";
     /// The day's highest P&L.
+    pub const NO_BOOK: &str = "No bids or offers yet.";
+    /// The day's lowest price, at the left of its range.
+    pub const DAYS_LOW: &str = "Today's low";
+    /// The day's highest price, at the right of its range.
+    pub const DAYS_HIGH: &str = "Today's high";
+    /// The day's highest P&L.
     pub const DAY_HIGH_PNL: &str = "Day's high";
     /// The day's lowest P&L.
     pub const DAY_LOW_PNL: &str = "Day's low";
@@ -1473,9 +1591,8 @@ pub mod desk {
     /// The value of every fill.
     pub const TURNOVER: &str = "Turnover";
     /// What the P&L dashboard shows.
-    pub const PNL_DASHBOARD_DETAIL: &str = "The day's P&L through the session needs prices \
-        from a connected broker, and this dashboard does not read the live prices yet. In \
-        Practice, the Safety widget shows the Practice account's P&L.";
+    pub const PNL_DASHBOARD_DETAIL: &str = "In Practice, this shows the Practice \
+        account's P&L today, open and booked, by position.";
 
     // Notices: the toasts and the history behind the bell.
 
@@ -3552,6 +3669,215 @@ pub fn minutes(count: u16) -> String {
     format!("{} {unit}", crate::en_in::quantity(i64::from(count)))
 }
 
+/// The Portfolio widget: what a real broker account holds and can trade
+/// with, read only.
+pub mod portfolio {
+    /// The shares held.
+    pub const HOLDINGS: &str = "Holdings";
+    /// The broker's positions.
+    pub const POSITIONS: &str = "Positions";
+    /// The money for trading.
+    pub const MARGIN: &str = "Margin";
+    /// The holdings pledged for margin.
+    pub const PLEDGED: &str = "Pledged";
+    /// `Holdings (12)`.
+    #[must_use]
+    pub fn counted(name: &str, count: usize) -> String {
+        format!("{name} ({count})")
+    }
+
+    /// In place of a figure the broker leaves out.
+    pub const NOT_GIVEN: &str = "Not given";
+
+    /// What the holdings are worth now.
+    pub const CURRENT_VALUE: &str = "Current value";
+    /// What they cost.
+    pub const INVESTED: &str = "Invested";
+    /// Profit or loss since they were bought.
+    pub const OVERALL_PNL: &str = "Overall P&L";
+    /// The change since the last close.
+    pub const TODAY: &str = "Today";
+    /// A share's column.
+    pub const SHARE: &str = "Share";
+    /// Its quantity.
+    pub const QUANTITY: &str = "Qty";
+    /// Its average price.
+    pub const AVERAGE: &str = "Avg";
+    /// Its last price.
+    pub const LAST: &str = "LTP";
+    /// What it is worth now.
+    pub const VALUE: &str = "Value";
+    /// A profit or a loss.
+    pub const PNL: &str = "P&L";
+    /// How much of a holding is pledged.
+    #[must_use]
+    pub fn pledged(count: &str) -> String {
+        format!("{count} pledged")
+    }
+    /// How much of a holding is bought and not delivered yet.
+    #[must_use]
+    pub fn on_the_way(count: &str) -> String {
+        format!("{count} on the way")
+    }
+    /// The share of the whole a holding is.
+    #[must_use]
+    pub fn of_total(percent: &str) -> String {
+        format!("{percent} of total")
+    }
+
+    /// The positions' profit or loss.
+    #[must_use]
+    pub fn positions_pnl(open: usize) -> String {
+        format!("P&L ({open} open)")
+    }
+    /// The part booked.
+    pub const BOOKED: &str = "Booked";
+    /// The part still open.
+    pub const OPEN: &str = "Open";
+    /// A position's instrument.
+    pub const INSTRUMENT: &str = "Instrument";
+
+    /// What can be traded with now.
+    pub const FREE: &str = "Free to trade";
+    /// The cash part.
+    pub const FREE_CASH: &str = "Cash";
+    /// The part from pledged holdings.
+    pub const FREE_PLEDGE: &str = "From pledged holdings";
+    /// Margin in use.
+    pub const USED: &str = "In use";
+    /// The part of it that funds MTF.
+    pub const USED_MTF: &str = "In use for MTF";
+    /// Profit not settled yet.
+    pub const UNSETTLED: &str = "Not settled yet";
+    /// Added today.
+    pub const ADDED: &str = "Added today";
+    /// Withdrawn today.
+    pub const WITHDRAWN: &str = "Withdrawn today";
+    /// The column of falls.
+    pub const IF_PLEDGED_FALL: &str = "If pledged holdings fall";
+    /// The margin such a fall takes away.
+    pub const MARGIN_LOST: &str = "Margin lost";
+    /// What is left free after it.
+    pub const FREE_AFTER: &str = "Free after";
+    /// Under the table of falls: how it is worked out.
+    pub const FALL_NOTE: &str = "An estimate: every pledged holding falls by the same part \
+        and the haircuts stay as they are. Open positions are not moved.";
+    /// In place of the table of falls when nothing is pledged.
+    pub const NOTHING_PLEDGED_MARGIN: &str = "None of this margin comes from pledged holdings.";
+    /// In place of the table of falls when the broker does not say.
+    pub const PLEDGE_MARGIN_NOT_GIVEN: &str = "This broker does not say how much margin your \
+        pledged holdings give.";
+
+    /// What the pledged holdings are worth now.
+    pub const PLEDGED_VALUE: &str = "Pledged value";
+    /// Margin all pledged holdings give.
+    pub const PLEDGE_MARGIN: &str = "Margin it gives";
+    /// The haircut.
+    pub const HAIRCUT: &str = "Haircut";
+    /// The value left after it.
+    pub const AFTER_HAIRCUT: &str = "After haircut";
+    /// Under the pledged holdings.
+    pub const PLEDGED_NOTE: &str = "Pledge and unpledge with your broker. The broker's \
+        haircuts can change any day.";
+
+    /// No holdings.
+    pub const NO_HOLDINGS: &str = "No holdings";
+    /// Under [`NO_HOLDINGS`].
+    pub const NO_HOLDINGS_DETAIL: &str = "Shares show here once your broker has them.";
+    /// No positions.
+    pub const NO_POSITIONS: &str = "No positions today";
+    /// Under [`NO_POSITIONS`].
+    pub const NO_POSITIONS_DETAIL: &str = "This lists the positions at your broker. Practice \
+        positions are in the Positions widget.";
+    /// Nothing pledged.
+    pub const NO_PLEDGED: &str = "Nothing pledged";
+    /// Under [`NO_PLEDGED`].
+    pub const NO_PLEDGED_DETAIL: &str = "Holdings you pledge with your broker for margin show \
+        here.";
+
+    /// The desk has no session with the engine.
+    pub const NEEDS_ENGINE: &str = "Sign in to see your portfolio";
+    /// Under [`NEEDS_ENGINE`].
+    pub const NEEDS_ENGINE_DETAIL: &str = "Open Settings, then System, and sign in to FlintTrade.";
+    /// No broker account.
+    pub const NO_ACCOUNT: &str = "No broker account yet";
+    /// Under [`NO_ACCOUNT`].
+    pub const NO_ACCOUNT_DETAIL: &str = "Connect one, and its holdings, margin and positions \
+        show here.";
+    /// The vault is closed.
+    pub const VAULT_CLOSED: &str = "Your broker accounts are locked";
+    /// Under [`VAULT_CLOSED`].
+    pub const VAULT_CLOSED_DETAIL: &str = "FlintTrade could not open the store that keeps your \
+        broker sign-ins. Restart FlintTrade and look again.";
+    /// This session may not read accounts.
+    pub const NOT_ALLOWED: &str = "This sign-in can't read accounts";
+    /// Under [`NOT_ALLOWED`].
+    pub const NOT_ALLOWED_DETAIL: &str = "Sign in to FlintTrade as its owner to see them.";
+    /// The broker session ended.
+    #[must_use]
+    pub fn sign_in(broker: &str) -> String {
+        format!("Sign in to {broker} again")
+    }
+    /// Under [`sign_in`].
+    pub const SIGN_IN_DETAIL: &str = "The broker's sign-in has ended. Your holdings show once \
+        you are signed in.";
+    /// No answer came that could be shown.
+    #[must_use]
+    pub fn no_answer(broker: &str) -> String {
+        format!("{broker} didn't answer")
+    }
+    /// Under [`no_answer`].
+    pub const NO_ANSWER_DETAIL: &str = "The desk asks again every 30 seconds.";
+    /// The broker has switched the read off for a while.
+    #[must_use]
+    pub fn closed(broker: &str) -> String {
+        format!("{broker} has this switched off right now")
+    }
+    /// Under [`closed`].
+    pub const CLOSED_DETAIL: &str = "Brokers often do so at night. The desk asks again every \
+        30 seconds.";
+    /// FlintTrade cannot read this from the broker.
+    #[must_use]
+    pub fn unsupported(broker: &str) -> String {
+        format!("FlintTrade can't read this from {broker} yet")
+    }
+    /// Under [`unsupported`].
+    pub const UNSUPPORTED_DETAIL: &str = "See it in the broker's own app.";
+    /// While the first read is on its way.
+    pub const READING: &str = "Reading your account";
+
+    /// Rows the engine could not read.
+    #[must_use]
+    pub fn unread(count: usize) -> String {
+        if count == 1 {
+            "1 row from the broker could not be read and is missing here.".to_owned()
+        } else {
+            format!("{count} rows from the broker could not be read and are missing here.")
+        }
+    }
+    /// Holdings left out of the totals.
+    #[must_use]
+    pub fn not_in_totals(count: usize) -> String {
+        if count == 1 {
+            "1 holding has no price, so it is not in the totals.".to_owned()
+        } else {
+            format!("{count} holdings have no price, so they are not in the totals.")
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn counts_read_right() {
+            assert_eq!(super::counted(super::HOLDINGS, 12), "Holdings (12)");
+            assert!(super::unread(1).starts_with("1 row "));
+            assert!(super::unread(2).starts_with("2 rows "));
+            assert!(super::not_in_totals(1).starts_with("1 holding "));
+            assert!(super::not_in_totals(3).starts_with("3 holdings "));
+        }
+    }
+}
+
 /// Words for Practice on the desk: the Mode chip's menu, why Practice
 /// cannot be chosen, and the Practice book.
 pub mod practice {
@@ -3662,6 +3988,19 @@ pub mod practice {
     pub const NO_POSITIONS: &str = "No open Practice positions.";
     /// No Practice order today.
     pub const NO_ORDERS: &str = "No Practice orders today.";
+    /// No order that may still fill.
+    pub const NO_OPEN_ORDERS: &str = "No open Practice orders.";
+    /// The orders that may still fill, as a tab.
+    pub const OPEN_ORDERS: &str = "Open orders";
+    /// Every order of the day, as a tab.
+    pub const TODAYS_ORDERS: &str = "Today's orders";
+
+    /// Over the Practice account's P&L, with the open positions counted:
+    /// `Practice P&L (2)`.
+    #[must_use]
+    pub fn pnl_of(positions: usize) -> String {
+        format!("Practice P&L ({positions})")
+    }
     /// The Practice book has not been read yet.
     pub const NOT_READ: &str = "Reading the Practice account…";
     /// The engine runs no Practice sandbox.
@@ -5826,6 +6165,9 @@ pub mod signals {
     /// The switch's note on an option's chart: the model scores the
     /// future's bars only.
     pub const FUTURE_ONLY: &str = "Future only";
+    /// The switch's note on candles longer than a minute: the model scores
+    /// one-minute bars only.
+    pub const MINUTE_ONLY: &str = "1-minute candles only";
     /// The option chain's figure for the underlying's latest call.
     pub const CHAIN_FIGURE: &str = "Model signal";
     /// The chain figure while there are too few closed bars to score.
@@ -5943,6 +6285,7 @@ mod tests {
             signals::NO_MODEL,
             signals::REFUSED,
             signals::FUTURE_ONLY,
+            signals::MINUTE_ONLY,
             signals::CHAIN_FIGURE,
             signals::WARMING_UP,
             signals::LONG,
@@ -6058,7 +6401,11 @@ mod tests {
         let tools = [
             desk::TOOL_PAN,
             desk::TOOL_TREND_LINE,
+            desk::TOOL_RAY,
             desk::TOOL_HORIZONTAL_LINE,
+            desk::TOOL_RECTANGLE,
+            desk::TOOL_FIB,
+            desk::TOOL_MEASURE,
         ];
         assert!(
             tools
@@ -6366,6 +6713,7 @@ mod tests {
             desk::WIDGET_STRADDLE,
             desk::WIDGET_DEPTH,
             desk::WIDGET_POSITIONS,
+            desk::WIDGET_PORTFOLIO,
             desk::WIDGET_ORDERS,
             desk::WIDGET_WATCHLISTS,
             desk::WIDGET_NEWS,
@@ -6609,10 +6957,10 @@ mod tests {
         }
         // With no prices, a market widget says so and makes nothing up.
         assert!(desk::NO_MARKET_DATA.contains("Connect a broker"));
-        assert!(desk::NO_MARKET_DATA_DETAIL.contains(
-            "only the chart, the watchlists, the option chain, the open interest widget and \
-                 the depth widget"
-        ));
+        assert!(
+            desk::NO_MARKET_DATA_DETAIL.contains("only from Upstox")
+                || desk::NO_MARKET_DATA_DETAIL.contains("come from Upstox")
+        );
         // The live chain says whose IV it shows and why a column is empty.
         assert!(desk::CHAIN_LIVE_DETAIL.contains("Upstox"));
         assert!(desk::CHAIN_LIVE_DETAIL.contains("OI change"));
@@ -7061,7 +7409,7 @@ mod tests {
         assert!(desk::CHAIN_DETAIL.contains("per unit"));
         assert!(desk::PAYOFF_DETAIL.contains("every leg together"));
         assert!(desk::STRATEGY_DETAIL.contains("Nothing is placed here"));
-        assert!(desk::PNL_DASHBOARD_DETAIL.contains("does not read the live prices yet"));
+        assert!(desk::PNL_DASHBOARD_DETAIL.starts_with("In Practice"));
         for word in [desk::BUY, desk::SELL, desk::PLACE_BASKET] {
             for &value in Mode::ALL {
                 assert_ne!(word, mode(value));

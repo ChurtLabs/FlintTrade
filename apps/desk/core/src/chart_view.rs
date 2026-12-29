@@ -19,7 +19,9 @@ use flinttrade_core::Decimal;
 use flinttrade_core::chart::drawing::{
     Drawing, DrawingSet, Figure, Point as Anchor, Segment, normalise,
 };
+use flinttrade_core::indicators;
 use flinttrade_view::en_in;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::candles::{Candle, PRICE_PLACES, Series, decimal};
@@ -28,17 +30,22 @@ use crate::plot_scale::nice_step;
 /// The price axis's width at the standard text size.
 pub const AXIS_W: f32 = 70.0;
 /// The time axis's height at the standard text size.
-pub const TIME_H: f32 = 20.0;
+pub const TIME_H: f32 = 26.0;
 /// The axis labels' size at the standard text size.
-pub const LABEL_PX: f32 = 11.0;
+pub const LABEL_PX: f32 = 12.0;
 /// The narrowest a candle is drawn.
 pub const MIN_BAR: f32 = 1.5;
 /// The widest a candle is drawn.
 pub const MAX_BAR: f32 = 40.0;
 /// A candle's width before the chart is zoomed.
-pub const DEFAULT_BAR: f32 = 8.0;
+pub const DEFAULT_BAR: f32 = 7.0;
 /// How far one line of a mouse wheel turns, in points.
 pub const WHEEL_LINE: f32 = 20.0;
+/// How many changes to the drawings can be undone.
+const UNDO_STEPS: usize = 50;
+/// How near a candle's price a drawing's point is before a magnet takes it
+/// there.
+const MAGNET: f32 = 14.0;
 /// The area a chart is worked out for before its screen gives its size.
 const FIRST_AREA: (f32, f32) = (800.0, 400.0);
 
@@ -50,8 +57,136 @@ pub enum Tool {
     Pan,
     /// Two presses draw a trend line.
     Trend,
+    /// Two presses draw a line that runs on to the right.
+    Ray,
     /// A press draws a horizontal line.
     HLine,
+    /// Two presses draw a box.
+    Rect,
+    /// Two presses draw the Fibonacci levels between two prices.
+    Fib,
+    /// Two presses measure the move between two points.
+    Measure,
+}
+
+/// How a chart draws its prices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    /// Filled candles.
+    #[default]
+    Candles,
+    /// Candles whose rises are outlines.
+    Hollow,
+    /// A line through the closes.
+    Line,
+    /// A line through the closes with a wash under it.
+    Area,
+}
+
+impl Style {
+    /// Every style, in the order the chart offers them.
+    pub const ALL: [Self; 4] = [Self::Candles, Self::Hollow, Self::Line, Self::Area];
+}
+
+/// An indicator drawn over the prices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Study {
+    /// The volume-weighted average price, from each day's first candle.
+    Vwap,
+    /// The exponential average of 9 closes.
+    Ema9,
+    /// The exponential average of 21 closes.
+    Ema21,
+    /// The simple average of 50 closes.
+    Sma50,
+    /// The 20-candle average with a band two deviations either side.
+    Bollinger,
+}
+
+impl Study {
+    /// Every indicator, in the order the chart offers them.
+    pub const ALL: [Self; 5] = [
+        Self::Vwap,
+        Self::Ema9,
+        Self::Ema21,
+        Self::Sma50,
+        Self::Bollinger,
+    ];
+
+    /// Its place in [`Self::ALL`], which is also its colour's.
+    #[must_use]
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    /// Its lines over `candles`, a value a candle, not a number where there
+    /// are too few candles behind it. The first is the one a legend reads.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn lines(self, candles: &[Candle]) -> Vec<Vec<f64>> {
+        let close: Vec<f64> = candles.iter().map(|c| c.close).collect();
+        let one = |line: Result<Vec<f64>, _>| line.map(|l| vec![l]).unwrap_or_default();
+        match self {
+            Self::Ema9 => one(indicators::ema(&close, 9)),
+            Self::Ema21 => one(indicators::ema(&close, 21)),
+            Self::Sma50 => one(indicators::sma(&close, 50)),
+            Self::Bollinger => indicators::bollinger_bands(&close, 20, 2.0)
+                .map(|(over, middle, under)| vec![middle, over, under])
+                .unwrap_or_default(),
+            Self::Vwap => {
+                let high: Vec<f64> = candles.iter().map(|c| c.high).collect();
+                let low: Vec<f64> = candles.iter().map(|c| c.low).collect();
+                let volume: Vec<f64> = candles.iter().map(|c| c.volume as f64).collect();
+                let days: Vec<bool> = candles
+                    .iter()
+                    .enumerate()
+                    .map(|(k, c)| k == 0 || candles[k - 1].time.date() != c.time.date())
+                    .collect();
+                one(indicators::vwap_anchored(
+                    &high, &low, &close, &volume, &days,
+                ))
+            }
+        }
+    }
+}
+
+/// The candle lengths a chart offers, in minutes.
+pub const INTERVALS: [u32; 6] = [1, 3, 5, 15, 30, 60];
+
+/// The stretches of time a chart jumps to, in minutes; none is every candle.
+pub const SPANS: [Option<u32>; 5] = [Some(15), Some(30), Some(60), Some(180), None];
+
+/// What a chart shows, apart from its zoom and drawings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    /// A candle's length in minutes, one of [`INTERVALS`].
+    pub minutes: u32,
+    /// How the prices are drawn.
+    pub style: Style,
+    /// The indicators over them.
+    pub studies: Vec<Study>,
+    /// Whether the price axis reads the move from the first candle in view.
+    pub percent: bool,
+    /// Whether a drawing's points jump to the nearest price of a candle.
+    pub magnet: bool,
+    /// Whether the drawings are hidden.
+    pub hidden: bool,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            minutes: 1,
+            style: Style::Candles,
+            studies: Vec::new(),
+            percent: false,
+            magnet: false,
+            hidden: false,
+        }
+    }
 }
 
 /// How candles and prices map to the chart's area: the plot is its top
@@ -150,6 +285,10 @@ pub enum Shape {
     HLine(f64, String),
     /// A line from one (index, price) to another.
     Segment((f64, f64), (f64, f64)),
+    /// A box between two corners.
+    Box((f64, f64), (f64, f64)),
+    /// Words at an (index, price).
+    Note((f64, f64), String),
 }
 
 /// What the crosshair reads where the pointer is.
@@ -171,7 +310,11 @@ pub struct ChartState {
     /// the latest.
     right_offset: f32,
     tool: Tool,
+    setup: Setup,
     drawings: Vec<Drawing>,
+    /// The drawings as they were before each change, and after each undo.
+    undo: Vec<Vec<Drawing>>,
+    redo: Vec<Vec<Drawing>>,
     next_id: u64,
     /// The first end of a trend line being drawn, as (index, price).
     pending: Option<(f64, f64)>,
@@ -211,6 +354,13 @@ impl ChartState {
             bar_w,
             right_offset: 0.0,
             tool: Tool::Pan,
+            setup: saved
+                .and_then(|v| v.get("setup"))
+                .and_then(|v| serde_json::from_value::<Setup>(v.clone()).ok())
+                .filter(|setup| INTERVALS.contains(&setup.minutes))
+                .unwrap_or_default(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             drawings,
             next_id,
             pending: None,
@@ -227,6 +377,7 @@ impl ChartState {
         json!({
             "bar_w": self.bar_w,
             "drawings": DrawingSet::new(self.drawings.clone()),
+            "setup": self.setup,
         })
     }
 
@@ -305,11 +456,94 @@ impl ChartState {
         self.pending = None;
     }
 
+    /// What it shows, apart from its zoom and drawings.
+    #[must_use]
+    pub const fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
+    /// The same, to change.
+    pub fn setup_mut(&mut self) -> &mut Setup {
+        &mut self.setup
+    }
+
+    /// Turns `study` on or off, kept in the order they are offered.
+    pub fn toggle_study(&mut self, study: Study) {
+        let studies = &mut self.setup.studies;
+        match studies.iter().position(|s| *s == study) {
+            Some(at) => {
+                studies.remove(at);
+            }
+            None => {
+                studies.push(study);
+                studies.sort_by_key(|s| s.index());
+            }
+        }
+    }
+
+    /// Changes the candles' length, keeping the drawings and the zoom.
+    pub fn set_minutes(&mut self, minutes: u32) {
+        if INTERVALS.contains(&minutes) {
+            self.setup.minutes = minutes;
+            self.right_offset = 0.0;
+            self.pending = None;
+        }
+    }
+
+    /// Zooms so that the newest `minutes` of `series`, or every candle, fill
+    /// the plot.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn show_span(&mut self, series: &Series, minutes: Option<u32>) {
+        let seconds = series.bar_seconds.max(1) as f32;
+        let candles = minutes.map_or(series.candles.len() as f32, |m| m as f32 * 60.0 / seconds);
+        self.bar_w = (self.plot().0 / candles.max(1.0)).clamp(MIN_BAR, MAX_BAR);
+        self.right_offset = 0.0;
+    }
+
+    /// Whether there is a change to the drawings to undo, or to redo.
+    #[must_use]
+    pub fn can(&self) -> (bool, bool) {
+        (!self.undo.is_empty(), !self.redo.is_empty())
+    }
+
+    /// Takes back the last change to the drawings; whether there was one.
+    pub fn undo(&mut self) -> bool {
+        self.pending = None;
+        let Some(before) = self.undo.pop() else {
+            return false;
+        };
+        self.redo
+            .push(std::mem::replace(&mut self.drawings, before));
+        true
+    }
+
+    /// Makes the last undone change again; whether there was one.
+    pub fn redo(&mut self) -> bool {
+        self.pending = None;
+        let Some(after) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(std::mem::replace(&mut self.drawings, after));
+        true
+    }
+
+    /// Keeps the drawings as they are, before a change to them.
+    fn remember(&mut self) {
+        self.redo.clear();
+        self.undo.push(self.drawings.clone());
+        if self.undo.len() > UNDO_STEPS {
+            self.undo.remove(0);
+        }
+    }
+
     /// Takes every drawing away; whether there were any.
     pub fn clear(&mut self) -> bool {
         self.pending = None;
         let had = !self.drawings.is_empty();
-        self.drawings.clear();
+        if had {
+            self.remember();
+            self.drawings.clear();
+        }
         had
     }
 
@@ -392,7 +626,7 @@ impl ChartState {
         if !view.contains(at) {
             return false;
         }
-        let point = (view.index(at.0), view.price(at.1));
+        let point = self.point(series, &view, at);
         match self.tool {
             Tool::Pan => {
                 self.drag = Some(self.right_offset);
@@ -402,20 +636,45 @@ impl ChartState {
                 self.add(Figure::HLine(decimal(point.1)));
                 true
             }
-            Tool::Trend => match self.pending.take() {
+            tool => match self.pending.take() {
                 None => {
                     self.pending = Some(point);
                     false
                 }
                 Some(a) => match (anchor(series, a), anchor(series, point)) {
                     (Some(p1), Some(p2)) => {
-                        self.add(Figure::Trendline(Segment { p1, p2 }));
+                        let ends = Segment { p1, p2 };
+                        self.add(match tool {
+                            Tool::Ray => Figure::Ray(ends),
+                            Tool::Rect => Figure::Rect(ends),
+                            Tool::Fib => Figure::Fib(ends),
+                            Tool::Measure => Figure::Measure(ends),
+                            _ => Figure::Trendline(ends),
+                        });
                         true
                     }
                     _ => false,
                 },
             },
         }
+    }
+
+    /// Where a press at `at` puts a drawing's point: there, or at the
+    /// nearest price of the candle under it while the magnet is on.
+    fn point(&self, series: &Series, view: &View, at: (f32, f32)) -> (f64, f64) {
+        let (index, price) = (view.index(at.0), view.price(at.1));
+        if !self.setup.magnet || self.tool == Tool::Pan {
+            return (index, price);
+        }
+        let nearest = index.round();
+        let candle = place_of(series, index).map(|k| &series.candles[k]);
+        candle
+            .into_iter()
+            .flat_map(|c| [c.open, c.high, c.low, c.close])
+            .map(|p| ((view.y(p) - at.1).abs(), p))
+            .filter(|(away, _)| *away <= MAGNET)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or((index, price), |(_, p)| (nearest, p))
     }
 
     /// The pointer, held down since [`Self::grab`], moved `dx` points
@@ -443,6 +702,16 @@ impl ChartState {
         self.pending = None;
     }
 
+    /// The candle under the pointer, by its place in `series`.
+    #[must_use]
+    pub fn hovered(&self, series: &Series) -> Option<usize> {
+        let at = self.hover?;
+        let view = self.frame(series).view;
+        view.contains(at)
+            .then(|| place_of(series, view.index(at.0)))
+            .flatten()
+    }
+
     /// What the crosshair reads, while the pointer is on the plot.
     #[must_use]
     pub fn readout(&self, series: &Series) -> Option<Readout> {
@@ -451,12 +720,7 @@ impl ChartState {
         if !view.contains(at) {
             return None;
         }
-        let index = view.index(at.0).round();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let candle = (index >= 0.0)
-            .then(|| (index as u64).checked_sub(series.first_index))
-            .flatten()
-            .and_then(|k| series.candles.get(usize::try_from(k).ok()?));
+        let candle = self.hovered(series).map(|k| &series.candles[k]);
         Some(Readout {
             at,
             price: price_label(view.price(at.1)),
@@ -465,6 +729,7 @@ impl ChartState {
     }
 
     fn add(&mut self, figure: Figure) {
+        self.remember();
         self.drawings.push(Drawing {
             id: format!("d{}", self.next_id),
             figure,
@@ -484,6 +749,17 @@ impl ChartState {
     }
 }
 
+/// The place in `series` of the candle nearest `index`, if there is one.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn place_of(series: &Series, index: f64) -> Option<usize> {
+    let index = index.round();
+    let place = (index >= 0.0)
+        .then(|| (index as u64).checked_sub(series.first_index))
+        .flatten()
+        .and_then(|k| usize::try_from(k).ok())?;
+    (place < series.candles.len()).then_some(place)
+}
+
 /// The saved anchor of a point at (index, price).
 fn anchor(series: &Series, at: (f64, f64)) -> Option<Anchor> {
     Some(Anchor {
@@ -492,7 +768,7 @@ fn anchor(series: &Series, at: (f64, f64)) -> Option<Anchor> {
     })
 }
 
-fn float(value: Decimal) -> f64 {
+pub(crate) fn float(value: Decimal) -> f64 {
     f64::try_from(value).unwrap_or_default()
 }
 
@@ -502,23 +778,82 @@ pub fn price_label(value: f64) -> String {
     en_in::number(decimal(value), PRICE_PLACES)
 }
 
+/// The parts of a move the Fibonacci levels are drawn at, in thousandths.
+const FIB: [u16; 7] = [0, 236, 382, 500, 618, 786, 1000];
+
+/// A signed move with its share of `from`: `+52.30 (+0.21%)`.
+#[must_use]
+pub fn move_label(from: f64, to: f64) -> String {
+    let change = to - from;
+    let share = if from.abs() < f64::EPSILON {
+        0.0
+    } else {
+        change / from * 100.0
+    };
+    format!(
+        "{} ({})",
+        en_in::signed(decimal(change), PRICE_PLACES),
+        format_args!("{}%", en_in::signed(decimal(share), PRICE_PLACES))
+    )
+}
+
 /// The drawings shown on `series`, as shapes: hidden ones and the kinds
 /// this chart does not draw are left out.
 #[must_use]
 pub fn shapes(series: &Series, drawings: &[Drawing]) -> Vec<Shape> {
     let point = |p: &Anchor| Some((series.index_of(p.time)?, float(p.price)));
-    drawings
+    let ends = |s: &Segment| Some((point(&s.p1)?, point(&s.p2)?));
+    let mut out = Vec::new();
+    for figure in drawings
         .iter()
         .filter(|d| d.hidden != Some(true))
-        .filter_map(|d| match &d.figure {
-            Figure::HLine(price) => Some(Shape::HLine(
+        .map(|d| &d.figure)
+    {
+        match figure {
+            Figure::HLine(price) => out.push(Shape::HLine(
                 float(*price),
                 en_in::number(*price, PRICE_PLACES),
             )),
-            Figure::Trendline(s) => Some(Shape::Segment(point(&s.p1)?, point(&s.p2)?)),
-            _ => None,
-        })
-        .collect()
+            Figure::Trendline(s) => {
+                out.extend(ends(s).map(|(a, b)| Shape::Segment(a, b)));
+            }
+            Figure::Ray(s) => out.extend(ends(s).map(|(a, b)| {
+                let across = b.0 - a.0;
+                if across.abs() < f64::EPSILON {
+                    return Shape::Segment(a, b);
+                }
+                // On past every candle, a day further.
+                let far = (series.end() - a.0).abs().max(across.abs()) + 400.0;
+                let slope = (b.1 - a.1) / across;
+                let run = far * across.signum();
+                Shape::Segment(a, (a.0 + run, a.1 + slope * run))
+            })),
+            Figure::Rect(s) => out.extend(ends(s).map(|(a, b)| Shape::Box(a, b))),
+            Figure::Fib(s) => {
+                let Some((a, b)) = ends(s) else { continue };
+                for part in FIB {
+                    let share = f64::from(part) / 1000.0;
+                    let level = b.1 + (a.1 - b.1) * share;
+                    out.push(Shape::Segment((a.0, level), (b.0, level)));
+                    out.push(Shape::Note(
+                        (a.0.max(b.0), level),
+                        format!(
+                            "{} {}",
+                            en_in::percent(decimal(share * 100.0), 1),
+                            price_label(level)
+                        ),
+                    ));
+                }
+            }
+            Figure::Measure(s) => {
+                let Some((a, b)) = ends(s) else { continue };
+                out.push(Shape::Box(a, b));
+                out.push(Shape::Note((a.0.max(b.0), b.1), move_label(a.1, b.1)));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The price grid of `view`: round levels about a sixth of the plot
@@ -535,6 +870,28 @@ pub fn grid(view: &View) -> Vec<(f64, String)> {
     out
 }
 
+/// The price grid of `view` in percentages of `from`: round moves about a
+/// sixth of the plot apart, each at its price.
+#[must_use]
+pub fn percent_grid(view: &View, from: f64) -> Vec<(f64, String)> {
+    if from.abs() < f64::EPSILON {
+        return grid(view);
+    }
+    let share = |price: f64| (price - from) / from * 100.0;
+    let (lo, hi) = (share(view.lo), share(view.hi));
+    let step = nice_step((hi - lo) / 6.0);
+    let mut out = Vec::new();
+    let mut level = (lo / step).ceil() * step;
+    while level < hi && out.len() < 64 {
+        out.push((
+            from * (1.0 + level / 100.0),
+            format!("{}%", en_in::signed(decimal(level), PRICE_PLACES)),
+        ));
+        level += step;
+    }
+    out
+}
+
 /// The time labels under `frame`: every few candles, at least 90 points
 /// apart at text size `scale`. A label shows the date where the day
 /// changes and the time otherwise.
@@ -545,29 +902,51 @@ pub fn grid(view: &View) -> Vec<(f64, String)> {
     clippy::cast_sign_loss
 )]
 pub fn time_labels(series: &Series, view: &View, scale: f32) -> Vec<(f64, String)> {
+    /// The steps between labels, in minutes of the day.
+    const STEPS: [u32; 9] = [1, 2, 5, 10, 15, 30, 60, 120, 180];
     let candles = series.candles.as_slice();
     let base = series.first_index;
+    let room = f64::from(84.0 * scale / view.bar_w);
+    let minutes = room * series.bar_seconds.max(60) as f64 / 60.0;
+    let step = STEPS
+        .into_iter()
+        .find(|&s| f64::from(s) >= minutes)
+        .unwrap_or(STEPS[STEPS.len() - 1]);
+    let stretch = |c: &Candle| {
+        let time = c.time.time();
+        (u32::from(time.hour()) * 60 + u32::from(time.minute())) / step
+    };
     let right = view.first + f64::from(view.w / view.bar_w);
-    let every = ((90.0 * scale / view.bar_w).ceil() as u64).max(1);
-    let mut idx = (view.first.max(base as f64) as u64).div_ceil(every) * every;
-    let mut last_date = None;
-    let mut out = Vec::new();
-    while (idx as f64) < right {
-        let Some(candle) = idx
-            .checked_sub(base)
-            .and_then(|k| candles.get(usize::try_from(k).ok()?))
-        else {
+    let start = view.first.max(base as f64).ceil();
+    let from = usize::try_from(start as u64 - base).unwrap_or(usize::MAX);
+    let mut out: Vec<(f64, String)> = Vec::new();
+    for (k, candle) in candles.iter().enumerate().skip(from) {
+        let at = base as f64 + k as f64;
+        if at >= right {
             break;
-        };
+        }
+        let before = k.checked_sub(1).and_then(|k| candles.get(k));
         let date = candle.time.date();
-        let label = if last_date.is_some_and(|d| d == date) {
-            en_in::time_hm(candle.time.time())
-        } else {
-            en_in::date(date)
-        };
-        last_date = Some(date);
-        out.push((idx as f64, label));
-        idx += every;
+        let new_day = before.is_none_or(|b| b.time.date() != date);
+        // The first candle at or after each round time, and of each day; a
+        // day's own label wins over a time too near it.
+        if !new_day && before.is_some_and(|b| stretch(b) == stretch(candle)) {
+            continue;
+        }
+        if out.last().is_some_and(|(last, _)| at - last < room * 0.7) {
+            if !new_day {
+                continue;
+            }
+            out.pop();
+        }
+        out.push((
+            at,
+            if new_day {
+                en_in::date(date)
+            } else {
+                en_in::time_hm(candle.time.time())
+            },
+        ));
     }
     out
 }
@@ -722,13 +1101,13 @@ mod tests {
         assert!(!chart.set_area(800.0 + AXIS_W, 400.0 + TIME_H));
         let f = chart.frame(&s);
         assert_eq!((f.view.w, f.view.h), (800.0, 400.0));
-        // 800 points of 8-point candles: the last 100, the newest at the
-        // right edge.
+        // 800 points of 7-point candles: the last 114 and part of another,
+        // the newest at the right edge.
         assert_eq!(f.to, 300);
-        assert_eq!(f.from, 200);
+        assert_eq!(f.from, 185);
         assert!(f.newest_shown(&s));
-        assert_eq!(f.view.first, 200.0);
-        assert_eq!(f.shown(&s).next().map(|(i, _)| i), Some(200.0));
+        assert!((f.view.first - f64::from(300.0 - 800.0 / DEFAULT_BAR)).abs() < 1e-3);
+        assert_eq!(f.shown(&s).next().map(|(i, _)| i), Some(185.0));
         // The prices span the candles shown, padded.
         assert!(f.view.lo < 24_198.0 && f.view.hi > 24_301.0);
     }
@@ -754,7 +1133,7 @@ mod tests {
         assert_eq!(chart.bar_w(), MIN_BAR);
         // Sideways pans and leaves the zoom.
         let mut chart = ChartState::new(None);
-        assert!(!chart.wheel(&s, -80.0, 0.0));
+        assert!(!chart.wheel(&s, -10.0 * DEFAULT_BAR, 0.0));
         assert_eq!(chart.right_offset(), 10.0);
         assert!(!chart.frame(&s).newest_shown(&s));
         assert_eq!(chart.frame(&s).to, 290);
@@ -768,17 +1147,19 @@ mod tests {
         let mut chart = ChartState::new(None);
         chart.set_area(800.0 + AXIS_W, 400.0 + TIME_H);
         assert!(!chart.grab(&s, (400.0, 200.0)));
-        chart.drag_by(&s, 80.0);
+        chart.drag_by(&s, 10.0 * DEFAULT_BAR);
         assert_eq!(chart.right_offset(), 10.0);
-        chart.drag_by(&s, 40.0);
+        chart.drag_by(&s, 5.0 * DEFAULT_BAR);
         assert_eq!(chart.right_offset(), 5.0, "from the drag's start");
         // Far to the right: held so a fifth of the plot still shows.
         chart.drag_by(&s, 1e6);
-        assert_eq!(chart.right_offset(), 300.0 - 100.0 * 0.2);
+        let plot = 800.0 / DEFAULT_BAR;
+        let held = chart.right_offset();
+        assert!((held - (300.0 - plot * 0.2)).abs() < 1e-3, "{held}");
         // Far to the left: no more than three tenths of the plot empty.
         chart.drag_by(&s, -1e6);
         let held = chart.right_offset();
-        assert!((held + 30.0).abs() < 1e-3, "{held}");
+        assert!((held + plot * 0.3).abs() < 1e-3, "{held}");
         chart.release();
         chart.drag_by(&s, 80.0);
         assert_eq!(chart.right_offset(), held, "no drag after the release");

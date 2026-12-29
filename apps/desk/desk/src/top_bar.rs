@@ -1,25 +1,33 @@
-//! The top bar: the app's name, the Mode chip (Practice, or No mode until
-//! Practice is in effect; its menu opens Practice and shows Live locked,
-//! see [`crate::practice`]),
-//! the Live lock, whether the market is open, the feed and the IST clock, with the
-//! the Kill switch button (red while it is on), the
-//! View menu (a quick theme pick, Settings, Lock and Quit) and, at the right
-//! end, the profile menu: the round button with the display name's first
-//! letter, which opens the name with the mode and Live lock, Theme and Size
-//! tiles, the sound switch, and Profile, Settings, Lock and Quit. With a PIN it has a Lock button; without one it says the desk is
-//! not locked by a PIN. When the window is drawn without a graphics card it
-//! says the chart may be slow. The Notices button (the bell) shows how
-//! many notices are unread and opens the notice history.
+//! The top bar, in three parts.
+//!
+//! - At the start: the app's mark, the Mode chip (Practice, or No mode until
+//!   Practice is in effect; its menu opens Practice and shows Live locked,
+//!   see [`crate::practice`]), and the IST clock with a lamp that is green
+//!   while prices are live and says in words when they are not. A press on
+//!   the clock lists the Live lock, the market, the feed and the PIN lock.
+//!   When the window is drawn without a graphics card a small warning says
+//!   the chart may be slow.
+//! - In the middle: the layouts, a tab each
+//!   ([`crate::workspace::Workspace::layout_tabs`]).
+//! - At the end: the Notices button (the bell) with how many are unread, the
+//!   basket with how many legs it holds, the day's profit or loss, the Kill
+//!   switch (red and in words while it is on), the Tools menu (the desk's
+//!   other windows, Settings, the price ticker, Lock and Quit), the Widgets
+//!   menu, the profile menu (the name with the mode and Live lock, Theme and
+//!   Size tiles, the sound switch, Profile, Settings, Lock and Quit) and
+//!   full screen.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{Calendar, Instrument, Venue, is_market_open};
+use flinttrade_screens::{icons::Glyph, look::size};
 use flinttrade_ui::{colour, widgets::numbers_family};
 use flinttrade_view::{
+    en_in,
     model::{Feed, TopBar},
-    theme::{DayResult, TextSize, ThemeId, palette},
+    theme::{DayResult, Palette, Rgba, TextSize, ThemeId, palette},
     words::{
         self, automation, desk, evaluation, journal, practice as practice_words, settings as w,
         studio,
@@ -27,7 +35,7 @@ use flinttrade_view::{
 };
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::{Popover, PopoverState},
@@ -40,6 +48,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use crate::{
     app::Desk,
     live::prices::LivePrices,
+    look::Appearance,
     notices::{self, Event, Tone},
     order_gate,
     practice::{PracticeDesk, ScreenPick},
@@ -51,6 +60,8 @@ use crate::{
         LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStudio, QuitDesk,
         StopNewOrders, ToggleNotices,
     },
+    widgets::WidgetKind,
+    workspace::Workspace,
 };
 
 /// The list the profile menu shows under its tiles.
@@ -76,6 +87,11 @@ pub fn toggle_list(open: Option<ProfileList>, clicked: ProfileList) -> Option<Pr
 // The Live lock and the clock hold no GPUI; they live in the desk's core.
 pub use flinttrade_desk_core::{LIVE_OPEN, clock::now};
 
+/// Whether NSE futures and options trade at `at`.
+fn market_open(at: IstDateTime) -> bool {
+    is_market_open(&Calendar::default(), Venue::Nfo, at, &Instrument::SEGMENT)
+}
+
 /// The top bar's words at `at` with the desk in `mode` (Practice, or `None`
 /// while no mode is in effect): Live locked, no prices, and whether NSE
 /// futures and options are open then. In Practice the chip's tooltip says what the desk does there.
@@ -89,7 +105,7 @@ pub fn model(mode: Option<Mode>, at: IstDateTime) -> TopBar {
 /// the last ones kept after the close, or not there at all.
 #[must_use]
 pub fn model_with(mode: Option<Mode>, at: IstDateTime, live: &LivePrices) -> TopBar {
-    let open = is_market_open(&Calendar::default(), Venue::Nfo, at, &Instrument::SEGMENT);
+    let open = market_open(at);
     let feed: Feed = live.feed_word(at, open);
     let mut bar = TopBar::new(mode, LIVE_OPEN, open, feed, at);
     if mode == Some(Mode::Practice) {
@@ -185,9 +201,100 @@ fn kill_menu(
     menu
 }
 
+/// One of the desk's own icons, for a GPUI Kit button or menu.
+pub fn glyph(glyph: Glyph) -> Icon {
+    Icon::empty().data(glyph.markup().as_bytes())
+}
+
+/// The look of a pill on the bar: `ground` at rest and `over` under the
+/// pointer.
+fn pill_look(ground: Rgba, over: Rgba, ink: Rgba, cx: &App) -> ButtonCustomVariant {
+    ButtonCustomVariant::new(cx)
+        .color(colour::hsla(ground))
+        .foreground(colour::hsla(ink))
+        .hover(colour::hsla(over))
+        .active(colour::hsla(over))
+        .shadow(false)
+}
+
+/// The look of a button that stays quiet until the pointer is over it.
+pub fn quiet_button(palette: &Palette, cx: &App) -> ButtonCustomVariant {
+    pill_look(palette.tab_idle, palette.tab_hover, palette.ink_2, cx)
+}
+
+/// A pill on the bar, to be given its words.
+pub fn bar_pill(id: &'static str, look: &Appearance, cx: &App) -> Button {
+    let palette = look.palette();
+    let height = size::BAR_PILL * look.text_scale();
+    Button::new(id)
+        .custom(pill_look(palette.pill, palette.pill_hover, palette.ink, cx))
+        .small()
+        .rounded(px(height / 2.))
+        .flex_none()
+        .h(px(height))
+        .px_3()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// A round button on the bar with an icon alone.
+fn bar_round(id: &'static str, icon: Glyph, look: &Appearance, cx: &App) -> Button {
+    let side = px(size::BAR_PILL * look.text_scale());
+    bar_pill(id, look, cx).icon(glyph(icon)).px_0().w(side)
+}
+
+/// A small count on the corner of a round button.
+fn count_mark(count: SharedString, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .top(px(-3.))
+        .right(px(-3.))
+        .min_w(px(15.))
+        .px(px(3.))
+        .rounded_full()
+        .bg(theme.primary)
+        .text_color(theme.primary_foreground)
+        .text_center()
+        .text_size(rems(0.625))
+        .font_weight(FontWeight::BOLD)
+        .child(count)
+}
+
+/// The app's mark, in the bar's ink with its green flint.
+fn mark(ink: Rgba) -> Arc<Image> {
+    let ink = ink.hex();
+    let ink = ink.get(..7).unwrap_or("#ffffff");
+    let svg = format!(
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">"##,
+            r##"<g fill="{ink}"><rect x="3" y="3" width="5" height="26" rx="1"/>"##,
+            r##"<rect x="3" y="3" width="20" height="5" rx="1"/>"##,
+            r##"<rect x="3" y="13" width="14" height="5" rx="1"/></g>"##,
+            r##"<polygon points="24,1 29,6 24,11 21,7 24,5 21,3" fill="#22c55e"/>"##,
+            r##"<polygon points="25,0 28,3 26,3 24,1" fill="#4ade80" opacity=".75"/></svg>"##
+        ),
+        ink = ink
+    );
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+}
+
+/// Figures in digits of one width, so the clock and the P&L hold still.
+fn figures(cx: &App) -> Div {
+    div()
+        .font_family(numbers_family(cx))
+        .font_features(FontFeatures::new(
+            FontFeatureTag::new(*b"tnum").map(|tag| (tag, 1)),
+        ))
+}
+
 /// The top bar.
 pub struct TopBarView {
     desk: Entity<Desk>,
+    /// The window it stands in, for the layouts and the widgets.
+    workspace: WeakEntity<Workspace>,
+    /// The app's mark, and the ink it was drawn in.
+    mark: (Rgba, Arc<Image>),
     /// The list the profile menu shows, if any.
     profile_list: Option<ProfileList>,
     _clock: Task<()>,
@@ -196,7 +303,11 @@ pub struct TopBarView {
 
 impl TopBarView {
     /// A top bar that repaints every second for the clock.
-    pub fn new(desk: Entity<Desk>, cx: &mut Context<'_, Self>) -> Self {
+    pub fn new(
+        desk: Entity<Desk>,
+        workspace: &Entity<Workspace>,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -216,226 +327,349 @@ impl TopBarView {
         let on_practice = cx.observe(&practice, |_, _, cx| cx.notify());
         let account = desk.read(cx).account.clone();
         let on_account = cx.observe(&account, |_, _, cx| cx.notify());
+        let basket = desk.read(cx).basket.clone();
+        let on_basket = cx.observe(&basket, |_, _, cx| cx.notify());
+        let on_layouts = cx.observe(workspace, |_, _, cx| cx.notify());
+        let ink = desk.read(cx).appearance.read(cx).palette().ink;
         Self {
             desk,
+            workspace: workspace.downgrade(),
+            mark: (ink, mark(ink)),
             profile_list: None,
             _clock: clock,
-            _subs: vec![on_lock, on_desk, on_notices, on_practice, on_account],
+            _subs: vec![
+                on_lock,
+                on_desk,
+                on_notices,
+                on_practice,
+                on_account,
+                on_basket,
+                on_layouts,
+            ],
         }
     }
 }
 
 impl Render for TopBarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let tabs = self
+            .workspace
+            .update(cx, |w, cx| (w.layout_tabs(cx), w.widgets_menu(cx)))
+            .ok();
+        let (tabs, widgets) = tabs.map_or((None, None), |(t, w)| (Some(t), Some(w)));
         let d = self.desk.read(cx);
-        let practice = d.practice.clone();
-        let bar = model_with(practice.read(cx).mode(), now(), &d.market.read(cx).live);
         let appearance = *d.appearance.read(cx);
-        let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
-        let page = colour::background(appearance.palette().page);
+        let palette = appearance.palette();
+        if self.mark.0 != palette.ink {
+            self.mark = (palette.ink, mark(palette.ink));
+        }
         let practice_look = crate::practice_frame::current(appearance.look.theme, cx);
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let app = self.desk.clone();
-        let has_pin = d.desk_lock.read(cx).has_pin();
-        let log = d.notices.clone();
-        let (unread, notices_open) = {
-            let l = log.read(cx);
-            (l.history.unread(None), l.board.open)
-        };
-        let killed = d.account.read(cx).halt() == Some(order_gate::Halt::KillSwitch);
-        let quiet = |text: String| div().text_xs().text_color(muted).child(text);
 
         h_flex()
             .id("top-bar")
             .flex_none()
             .w_full()
-            .h(px(
-                flinttrade_screens::look::size::TOP_BAR * appearance.text_scale()
-            ))
-            .px_3()
-            .gap_3()
+            .h(px(size::TOP_BAR * appearance.text_scale()))
+            .px_4()
+            .gap_2()
             .items_center()
             // In Practice the bar takes a wash of the Practice colour over
-            // the page behind it; otherwise it is the page itself.
-            .map(|this| match practice_look {
-                Some(look) => this.bg(colour::hsla(look.bar_tint)),
-                None => this.bg(page),
+            // the page behind it, which otherwise shows through.
+            .when_some(practice_look, |this, look| {
+                this.bg(colour::hsla(look.bar_tint))
             })
-            .border_b_1()
-            .border_color(theme.border)
+            .child(self.start(&appearance, cx))
+            .child(div().min_w_0().children(tabs))
+            .child(self.end(&appearance, widgets, cx))
+    }
+}
+
+impl TopBarView {
+    /// The start of the bar: the mark, the mode, and the clock with whether
+    /// prices are live.
+    fn start(&self, look: &Appearance, cx: &App) -> impl IntoElement {
+        let d = self.desk.read(cx);
+        let palette = look.palette();
+        let scale = look.text_scale();
+        let practice = d.practice.clone();
+        let live = &d.market.read(cx).live;
+        let at = now();
+        let bar = model_with(practice.read(cx).mode(), at, live);
+        let feed = live.feed_word(at, market_open(at));
+        let slow_gpu = d.gpu.as_ref().is_some_and(crate::gpu::GpuCheck::is_slow);
+        let has_pin = d.desk_lock.read(cx).has_pin();
+        let warn = palette.ink_warn;
+        let lamp = match feed {
+            Feed::Live => palette.up,
+            Feed::Stale | Feed::NotConnected => warn,
+            Feed::Closed => palette.ink_3,
+        };
+        let height = px(24. * scale);
+        let status = [
+            bar.live_lock,
+            bar.market,
+            bar.feed.clone(),
+            if has_pin {
+                desk::LOCK_DETAIL.to_owned()
+            } else {
+                desk::NOT_PIN_LOCKED.to_owned()
+            },
+        ];
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .gap_2()
+            .items_center()
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child(desk::APP_NAME),
+                img(self.mark.1.clone())
+                    .id("app-mark")
+                    .role(Role::Image)
+                    .aria_label(desk::APP_NAME)
+                    .flex_none()
+                    .mr_1()
+                    .size(px(24. * scale)),
             )
             .child(
                 Button::new("mode-chip")
+                    .custom(pill_look(
+                        Rgba { a: 0x24, ..warn },
+                        Rgba { a: 0x3d, ..warn },
+                        warn,
+                        cx,
+                    ))
                     .label(bar.mode)
                     .xsmall()
-                    .warning()
+                    .rounded(height / 2.)
+                    .h(height)
+                    .px_2p5()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .tooltip(bar.mode_detail)
                     .dropdown_menu(move |menu, _, cx| mode_menu(menu, &practice, cx)),
             )
-            .child(quiet(bar.live_lock))
-            .child(quiet(bar.market))
-            .child(quiet(bar.feed))
-            .when(!has_pin, |this| {
-                this.child(quiet(desk::NOT_PIN_LOCKED.into()))
-            })
+            .child(
+                Button::new("desk-status")
+                    .custom(pill_look(
+                        palette.tab_idle,
+                        palette.tab_hover,
+                        palette.ink_2,
+                        cx,
+                    ))
+                    .xsmall()
+                    .rounded(height / 2.)
+                    .h(height)
+                    .px_2p5()
+                    .accessibility_label(format!("{} {}", bar.clock, status.join(". ")))
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(colour::hsla(lamp)),
+                            )
+                            .child(figures(cx).child(bar.clock))
+                            .when(feed != Feed::Live, |this| this.child(bar.feed)),
+                    )
+                    .dropdown_menu(move |menu, _, _| {
+                        status
+                            .iter()
+                            .fold(menu, |menu, line| menu.label(line.clone()))
+                    }),
+            )
             .when(slow_gpu, |this| {
                 this.child(
                     div()
                         .id("no-gpu")
-                        .text_xs()
-                        .text_color(theme.warning)
-                        .child(desk::NO_GPU_NOTICE)
+                        .flex_none()
+                        .role(Role::Image)
+                        .aria_label(desk::NO_GPU_NOTICE)
+                        .text_color(colour::hsla(warn))
+                        .child(glyph(Glyph::Warning).small())
                         .tooltip(|window, cx| Tooltip::new(desk::NO_GPU_DETAIL).build(window, cx)),
                 )
             })
-            .child(div().flex_1())
+    }
+
+    /// The end of the bar: the notices, the basket, the day's P&L, the Kill
+    /// switch, the tools, the widgets and the profile.
+    fn end(
+        &self,
+        look: &Appearance,
+        widgets: Option<AnyElement>,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let d = self.desk.read(cx);
+        let log = d.notices.clone();
+        let (unread, notices_open) = {
+            let l = log.read(cx);
+            (l.history.unread(None), l.board.open)
+        };
+        let legs = d.basket.read(cx).basket.legs().len();
+        let killed = d.account.read(cx).halt() == Some(order_gate::Halt::KillSwitch);
+        let app = self.desk.clone();
+        let kill = if killed {
+            bar_pill("kill-switch", look, cx)
+                .danger()
+                .icon(glyph(Glyph::Power))
+                .label(desk::KILL_SWITCH_ON)
+        } else {
+            bar_round("kill-switch", Glyph::Power, look, cx)
+                .accessibility_label(desk::KILL_SWITCH)
+                .tooltip(desk::KILL_SWITCH)
+        };
+        h_flex()
+            .flex_1()
+            .justify_end()
+            .gap_1p5()
+            .items_center()
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme.foreground)
-                    .font_family(numbers_family(cx))
-                    .child(bar.clock),
+                    .relative()
+                    .flex_none()
+                    .child(
+                        bar_round("notices-bell", Glyph::Bell, look, cx)
+                            .accessibility_label(notices::bell_label(unread))
+                            .selected(notices_open)
+                            .tooltip_with_action(desk::SHORTCUT_NOTICES, &ToggleNotices, None)
+                            .on_click(move |_, _, cx| {
+                                log.update(cx, |l, cx| {
+                                    l.board.open = !l.board.open;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .children(notices::badge(unread).map(|n| count_mark(n.into(), cx))),
             )
-            .child({
-                let app = app.clone();
-                let button = Button::new("kill-switch")
-                    .label(if killed {
-                        desk::KILL_SWITCH_ON
-                    } else {
-                        desk::KILL_SWITCH
-                    })
-                    .xsmall();
-                let button = if killed {
-                    button.danger()
-                } else {
-                    button.outline()
-                };
-                button.dropdown_menu(move |menu, _, cx| kill_menu(menu, killed, &app, cx))
-            })
-            .child({
-                let label = match notices::badge(unread) {
-                    Some(count) => format!("{} {count}", desk::NOTICES),
-                    None => desk::NOTICES.to_owned(),
-                };
-                let button = Button::new("notices-bell")
-                    .label(label)
-                    .xsmall()
-                    .accessibility_label(notices::bell_label(unread))
-                    .selected(notices_open)
-                    .tooltip_with_action(desk::SHORTCUT_NOTICES, &ToggleNotices, None)
-                    .on_click(move |_, _, cx| {
-                        log.update(cx, |l, cx| {
-                            l.board.open = !l.board.open;
-                            cx.notify();
-                        });
-                    });
-                if unread > 0 {
-                    button.primary()
-                } else {
-                    button.ghost()
-                }
-            })
-            .when(has_pin, |this| {
-                let app = app.clone();
-                this.child(
-                    Button::new("lock")
-                        .label(desk::LOCK)
-                        .xsmall()
-                        .ghost()
-                        .tooltip(desk::LOCK_DETAIL)
-                        .on_click(move |_, _, cx| app.update(cx, |d, cx| d.lock(cx))),
-                )
-            })
             .child(
-                Button::new("view-menu")
-                    .label(desk::VIEW_MENU)
-                    .xsmall()
-                    .ghost()
-                    .dropdown_menu(move |menu, _, cx| {
-                        let current = app.read(cx).appearance.read(cx).look;
-                        // A quick theme pick; the text size and the link
-                        // colour are in Settings.
-                        let mut menu = menu.label(desk::THEME);
-                        for &theme in ThemeId::ALL {
-                            let app = app.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(words::theme(theme))
-                                    .checked(current.theme == theme)
-                                    .on_click(move |_, _, cx| {
-                                        app.update(cx, |d, cx| {
-                                            d.set_look(
-                                                crate::settings::Look { theme, ..current },
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            );
-                        }
-                        // Each action shows its shortcut beside the item.
-                        menu = menu.separator().item({
-                            let app = app.clone();
-                            PopupMenuItem::new(desk::SETTINGS)
-                                .action(Box::new(OpenSettings))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |d, cx| d.open_settings(cx));
-                                })
-                        });
-                        menu = menu.item({
-                            let app = app.clone();
-                            PopupMenuItem::new(journal::TITLE)
-                                .action(Box::new(OpenJournal))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |d, cx| d.open_journal(cx));
-                                })
-                        });
-                        menu = menu.item({
-                            let app = app.clone();
-                            PopupMenuItem::new(automation::TITLE)
-                                .action(Box::new(OpenAutomation))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |d, cx| d.open_automation(cx));
-                                })
-                        });
-                        menu = menu.item({
-                            let app = app.clone();
-                            PopupMenuItem::new(evaluation::TITLE)
-                                .action(Box::new(OpenEvaluation))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |d, cx| d.open_evaluation(cx));
-                                })
-                        });
-                        menu = menu.item({
-                            let app = app.clone();
-                            PopupMenuItem::new(studio::TITLE)
-                                .action(Box::new(OpenStudio))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |d, cx| d.open_studio(cx));
-                                })
-                        });
-                        if has_pin {
-                            let app = app.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(desk::LOCK)
-                                    .action(Box::new(LockDesk))
-                                    .on_click(move |_, _, cx| app.update(cx, |d, cx| d.lock(cx))),
-                            );
-                        }
-                        let app = app.clone();
-                        menu.separator().item(
-                            PopupMenuItem::new(desk::QUIT)
-                                .action(Box::new(QuitDesk))
-                                .on_click(move |_, _, cx| app.update(cx, |d, cx| d.ask_quit(cx))),
-                        )
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        bar_round("open-basket", Glyph::Basket, look, cx)
+                            .accessibility_label(desk::WIDGET_BASKET)
+                            .tooltip(desk::WIDGET_BASKET)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show(WidgetKind::Basket, window, cx);
+                            })),
+                    )
+                    .when(legs > 0, |this| {
+                        this.child(count_mark(legs.to_string().into(), cx))
                     }),
             )
+            .child(self.day_pnl(look, cx))
+            .child(kill.dropdown_menu(move |menu, _, cx| kill_menu(menu, killed, &app, cx)))
+            .child(self.tools(look, cx))
+            .children(widgets)
             .child(self.profile_menu(cx))
+            .child(
+                Button::new("full-screen")
+                    .ghost()
+                    .small()
+                    .icon(glyph(Glyph::Expand))
+                    .accessibility_label(desk::FULL_SCREEN)
+                    .tooltip(desk::FULL_SCREEN)
+                    .on_click(|_, window, _| window.toggle_fullscreen()),
+            )
+    }
+
+    /// Shows a widget in the window's dock.
+    fn show(&self, kind: WidgetKind, window: &mut Window, cx: &mut App) {
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.show_widget(kind, window, cx));
+    }
+
+    /// The day's profit or loss, or a dash while it is not known. A press
+    /// shows the positions.
+    fn day_pnl(&self, look: &Appearance, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = look.palette();
+        let day = order_gate::current_mtm(self.desk.read(cx), cx);
+        let (words, ink) = match day {
+            Some(day) if day.is_zero() => (en_in::rupees(day, 2), palette.ink),
+            Some(day) if day.is_sign_negative() => (en_in::rupees(day, 2), palette.down),
+            Some(day) => (format!("+{}", en_in::rupees(day, 2)), palette.up),
+            None => (desk::NO_VALUE.to_owned(), palette.ink_2),
+        };
+        bar_pill("day-pnl", look, cx)
+            .accessibility_label(format!("{} {words}", desk::TOTAL_PNL))
+            .tooltip(WidgetKind::Positions.name())
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .child(desk::TOTAL_PNL.to_uppercase())
+                    .child(figures(cx).text_color(colour::hsla(ink)).child(words)),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.show(WidgetKind::Positions, window, cx);
+            }))
+    }
+
+    /// The Tools menu: the desk's other windows, its settings, the ticker,
+    /// Lock and Quit.
+    fn tools(&self, look: &Appearance, cx: &App) -> impl IntoElement {
+        let app = self.desk.clone();
+        let has_pin = app.read(cx).desk_lock.read(cx).has_pin();
+        bar_pill("tools-menu", look, cx)
+            .icon(glyph(Glyph::Tools))
+            .child(div().text_xs().child(desk::TOOLS.to_uppercase()))
+            .accessibility_label(desk::TOOLS)
+            .dropdown_menu(move |menu, _, cx| {
+                /// What a row of the menu does to the desk.
+                type Run = fn(&mut Desk, &mut Context<'_, Desk>);
+                let row = |name: &'static str, action: Box<dyn Action>, run: Run| {
+                    let app = app.clone();
+                    // Each action shows its shortcut beside the item.
+                    PopupMenuItem::new(name)
+                        .action(action)
+                        .on_click(move |_, _, cx| app.update(cx, run))
+                };
+                let ticker = {
+                    let app = app.clone();
+                    PopupMenuItem::new(desk::TICKER)
+                        .checked(app.read(cx).prefs.ticker)
+                        .on_click(move |_, _, cx| {
+                            app.update(cx, |d, cx| {
+                                let mut prefs = d.prefs.clone();
+                                prefs.ticker = !prefs.ticker;
+                                d.set_prefs(prefs, cx);
+                            });
+                        })
+                };
+                menu.item(row(
+                    journal::TITLE,
+                    Box::new(OpenJournal),
+                    Desk::open_journal,
+                ))
+                .item(row(
+                    automation::TITLE,
+                    Box::new(OpenAutomation),
+                    Desk::open_automation,
+                ))
+                .item(row(
+                    evaluation::TITLE,
+                    Box::new(OpenEvaluation),
+                    Desk::open_evaluation,
+                ))
+                .item(row(studio::TITLE, Box::new(OpenStudio), Desk::open_studio))
+                .separator()
+                .item(ticker)
+                .item(row(
+                    desk::SETTINGS,
+                    Box::new(OpenSettings),
+                    Desk::open_settings,
+                ))
+                .when(has_pin, |menu| {
+                    menu.item(row(desk::LOCK, Box::new(LockDesk), Desk::lock))
+                })
+                .separator()
+                .item(row(desk::QUIT, Box::new(QuitDesk), Desk::ask_quit))
+            })
     }
 }
 
@@ -450,7 +684,11 @@ impl TopBarView {
             .ghost()
             .accessibility_label(w::PROFILE_MENU)
             .tooltip(w::PROFILE_MENU)
-            .child(avatar(&initial, px(22.), cx).text_xs());
+            .rounded(px(16.))
+            .p_0()
+            .size(px(28.))
+            .flex_none()
+            .child(avatar(&initial, px(28.), cx).text_xs());
         Popover::new("profile-menu")
             .anchor(Anchor::TopRight)
             .trigger(button)

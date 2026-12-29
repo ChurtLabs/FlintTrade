@@ -23,9 +23,11 @@ use serde::{Deserialize, Serialize};
 
 use super::options::{self, Chart, Choices, Figure, Key, Stepper};
 use super::{Action, Tone, ink, numbers, post};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
 
 /// A number column's width in the table and the heatmap.
-const COL_W: f32 = 78.0;
+const COL_W: f32 = 68.0;
 /// The strike column's width.
 const STRIKE_W: f32 = 76.0;
 
@@ -94,6 +96,8 @@ pub struct FlagButton {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case")]
 pub enum ChainBody {
+    /// Each strike's prices, one row high enough to read at a glance.
+    Prices(Ladder),
     /// Calls, strikes and puts in a table.
     Table(ChainTable),
     /// Call and put IV by strike.
@@ -111,6 +115,71 @@ impl Default for ChainBody {
     fn default() -> Self {
         Self::Table(ChainTable::default())
     }
+}
+
+/// The prices by strike: the call on the left, the strike in the middle
+/// with its open interest drawn under it, the put on the right.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ladder {
+    /// The headings: the calls', the strikes' and the puts'.
+    pub heads: [String; 3],
+    /// One row per strike, lowest first.
+    pub rungs: Vec<Rung>,
+    /// Where the underlying stands among the strikes.
+    #[serde(default)]
+    pub money: Option<Money>,
+    /// The buttons on a price that add a leg to the basket; none where the
+    /// basket does not take these options.
+    #[serde(default)]
+    pub legs: Option<LegButtons>,
+}
+
+/// One strike of a [`Ladder`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rung {
+    /// The strike, formatted.
+    pub strike: String,
+    /// The strike nearest the forward price.
+    pub atm: bool,
+    /// The call's price.
+    pub call: Quoted,
+    /// The put's price.
+    pub put: Quoted,
+    /// The call's open interest against the largest shown, 0 to 1.
+    pub call_oi: f32,
+    /// The put's open interest against the largest shown, 0 to 1.
+    pub put_oi: f32,
+}
+
+/// A price and its change on the day.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quoted {
+    /// The last price, formatted.
+    pub price: String,
+    /// The change on the day, formatted.
+    pub change: String,
+    /// The change's colour.
+    pub tone: Tone,
+    /// In the money: drawn on a gold ground.
+    pub itm: bool,
+}
+
+/// The underlying's price, between the strikes either side of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Money {
+    /// How many rows stand above it.
+    pub after: usize,
+    /// Its price and change, in words.
+    pub words: String,
+}
+
+/// The two buttons on a price: their letters, and what each does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegButtons {
+    /// The buy button's letter and what it does.
+    pub buy: (String, String),
+    /// The sell button's letter and what it does.
+    pub sell: (String, String),
 }
 
 /// The table.
@@ -207,6 +276,7 @@ pub struct HeatCell {
 /// Which view is shown, without its figures.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
+    Prices,
     Table,
     Smile,
     Heatmap,
@@ -229,6 +299,7 @@ pub(super) fn draw(key: String, chain: Memo<Chain>) -> AnyElement {
     let figures = computed(move || chain.with(|c| c.figures.clone()));
     let shape = computed(move || {
         chain.with(|c| match c.body {
+            ChainBody::Prices(_) => Shape::Prices,
             ChainBody::Table(_) => Shape::Table,
             ChainBody::Smile { .. } => Shape::Smile,
             ChainBody::Heatmap(_) => Shape::Heatmap,
@@ -242,18 +313,28 @@ pub(super) fn draw(key: String, chain: Memo<Chain>) -> AnyElement {
         .child(dynamic(move || banner.get().map(options::banner)))
         .child(dynamic(move || {
             let (underlyings, views, expiries, flags, strikes) = controls.get();
-            options::controls()
-                .children(underlyings.map(|row| options::choices(&k, row)))
+            // The views first, then what the figures are of, in one row that
+            // wraps.
+            let views = (!views.choices.is_empty()).then(|| {
+                view()
+                    .flex_none()
+                    .px_1()
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .child(options::choices(&k, views))
+            });
+            let mut strikes = Some(strikes);
+            view()
+                .flex_none()
+                .children(views)
                 .child(
-                    options::row()
-                        .child(options::choices(&k, views))
-                        .child(options::choices(&k, expiries)),
-                )
-                .child(
-                    options::row()
-                        .children(flags.into_iter().map(|f| flag_button(&k, f)))
-                        .child(view().flex_1())
-                        .child(options::stepper(&k, strikes)),
+                    options::controls().child(
+                        options::row()
+                            .children(underlyings.map(|row| options::choices(&k, row)))
+                            .child(options::choices(&k, expiries))
+                            .children(flags.into_iter().map(|f| flag_button(&k, f)))
+                            .children(strikes.take().map(|s| options::stepper(&k, s))),
+                    ),
                 )
                 .into_element()
         }))
@@ -269,6 +350,13 @@ pub(super) fn draw(key: String, chain: Memo<Chain>) -> AnyElement {
                 .flex_1()
                 .min_h_0()
                 .child(dynamic(move || match shape.get() {
+                    Shape::Prices => ladder(
+                        key.clone(),
+                        computed(move || match body.get() {
+                            ChainBody::Prices(l) => l,
+                            _ => Ladder::default(),
+                        }),
+                    ),
                     Shape::Table => table(
                         key.clone(),
                         computed(move || match body.get() {
@@ -292,25 +380,289 @@ pub(super) fn draw(key: String, chain: Memo<Chain>) -> AnyElement {
         .into_element()
 }
 
-/// A switch's button: outlined, filled while on.
+/// A switch's pill.
 fn flag_button(key: &str, f: FlagButton) -> AnyElement {
-    let (key, flag, on) = (key.to_owned(), f.flag, f.on);
-    button()
-        .test_id(&format!("chain-{}", flag.name()))
-        .selected(on)
-        .rounded_md()
-        .px_2()
-        .py_0p5()
-        .border_1()
-        .border_color(move || theme().border)
-        .when(on, |b| b.bg(move || theme().accent))
-        .active(|s| s.bg(move || theme().accent))
-        .on_press(move || post(&key, Action::Flip { flag }))
+    let (key, flag) = (key.to_owned(), f.flag);
+    options::toggle_pill(
+        &format!("chain-{}", flag.name()),
+        f.label,
+        f.on,
+        move || post(&key, Action::Flip { flag }),
+    )
+}
+
+/// The height of a strike's row in the prices view.
+const RUNG_H: f32 = 44.0;
+/// The height of the row that says where the underlying stands.
+const MONEY_H: f32 = 24.0;
+/// The most an open interest line is drawn, either way from the strike.
+const OI_LINE: f32 = 40.0;
+
+/// The prices by strike, opened with the money in the middle.
+fn ladder(key: String, l: Memo<Ladder>) -> AnyElement {
+    let heads = computed(move || l.with(|l| l.heads.clone()));
+    let count = computed(move || l.with(|l| l.rungs.len()));
+    let after = computed(move || l.with(|l| l.money.as_ref().map(|m| m.after)));
+    let list = element_ref();
+    let centred = signal(false);
+    let rows = each(
+        move || {
+            // The strikes, and among them the line where the money stands.
+            let mut rows: Vec<Option<usize>> = (0..count.get()).map(Some).collect();
+            if let Some(at) = after.get() {
+                rows.insert(at.min(rows.len()), None);
+            }
+            rows
+        },
+        |row: &Option<usize>| *row,
+        move |row, _| match row.get_untracked() {
+            Some(i) => rung(&key, l, i),
+            None => money_line(l),
+        },
+    );
+    view()
+        .size_full()
+        .flex_col()
+        .child(dynamic(move || {
+            let [calls, strike, puts] = heads.get();
+            let head = |words: String| {
+                view().flex_1().items_center().child(
+                    text(words)
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().muted_foreground),
+                )
+            };
+            view()
+                .flex_none()
+                .flex_row()
+                .py_1p5()
+                .border_b_1()
+                .border_color(move || theme().border)
+                .child(head(calls))
+                .child(head(strike))
+                .child(head(puts))
+                .into_element()
+        }))
         .child(
-            text(f.label)
-                .text_xs()
+            scroll()
+                .test_id("chain-prices")
+                .element_ref(&list)
+                .flex_1()
+                .min_h_0()
+                .on_layout(move |frame: &Bounds<Points>| {
+                    let rows = count.get_untracked();
+                    if centred.get_untracked() || rows == 0 {
+                        return;
+                    }
+                    centred.set(true);
+                    #[allow(clippy::cast_precision_loss)]
+                    let all = rows as f32 * RUNG_H + MONEY_H;
+                    let spare = px(all) - frame.size.height;
+                    if spare > px(0.0) {
+                        list.scroll_to(point(px(0.0), spare / 2.0), false);
+                    }
+                })
+                .child(rows),
+        )
+        .into_element()
+}
+
+/// The line across the ladder where the underlying stands, with its price.
+fn money_line(l: Memo<Ladder>) -> AnyElement {
+    let line = || {
+        view()
+            .flex_1()
+            .h(px(1.0))
+            .bg(move || theme().foreground.opacity(0.5))
+    };
+    view()
+        .test_id("chain-money")
+        .h(px(MONEY_H))
+        .flex_row()
+        .items_center()
+        .child(line())
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .h(px(20.0))
+                .px_4()
+                .rounded_full()
+                .bg(move || theme().foreground)
+                .child(
+                    text(move || {
+                        l.with(|l| {
+                            l.money
+                                .as_ref()
+                                .map(|m| m.words.clone())
+                                .unwrap_or_default()
+                        })
+                    })
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_family(numbers)
+                    .tabular_nums()
+                    .text_color(move || theme().background),
+                ),
+        )
+        .child(line())
+        .into_element()
+}
+
+/// Strike `i` of the ladder, each part following its own figures.
+fn rung(key: &str, l: Memo<Ladder>, i: usize) -> AnyElement {
+    let rung = computed(move || l.with(|l| l.rungs.get(i).cloned().unwrap_or_default()));
+    let legs = computed(move || l.with(|l| l.legs.clone()));
+    let quoted = |which: OptionSide| {
+        computed(move || {
+            rung.with(|r| match which {
+                OptionSide::Call => r.call.clone(),
+                OptionSide::Put => r.put.clone(),
+            })
+        })
+    };
+    let atm = computed(move || rung.with(|r| r.atm));
+    let half = |start: bool, share: fn(&Rung) -> f32, tone: Tone| {
+        let line = view()
+            .h(px(2.0))
+            .rounded_full()
+            .w(move || px((rung.with(share).clamp(0.0, 1.0) * OI_LINE).max(1.0)))
+            .bg(move || ink(tone));
+        let half = view().w(px(OI_LINE)).flex_row();
+        if start { half } else { half.justify_end() }.child(line)
+    };
+    view()
+        .test_id(&format!("chain-row-{i}"))
+        .h(px(RUNG_H))
+        .flex_row()
+        .child(price_cell(
+            key,
+            quoted(OptionSide::Call),
+            legs,
+            i,
+            OptionSide::Call,
+        ))
+        .child(
+            view()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(
+                    text(move || rung.with(|r| r.strike.clone()))
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(move || {
+                            if atm.get() {
+                                theme().primary
+                            } else {
+                                theme().foreground
+                            }
+                        }),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .child(half(false, |r| r.call_oi, Tone::Down))
+                        .child(half(true, |r| r.put_oi, Tone::Up)),
+                ),
+        )
+        .child(price_cell(
+            key,
+            quoted(OptionSide::Put),
+            legs,
+            i,
+            OptionSide::Put,
+        ))
+        .into_element()
+}
+
+/// One option's price over its change. A press picks it; under the pointer,
+/// two small buttons add it to the basket as a bought or a sold leg.
+fn price_cell(
+    key: &str,
+    quoted: Memo<Quoted>,
+    legs: Memo<Option<LegButtons>>,
+    row: usize,
+    side: OptionSide,
+) -> AnyElement {
+    let (press, leg_key) = (key.to_owned(), key.to_owned());
+    let price = button()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill)))
+        .on_press(move || post(&press, Action::Pick { row, side }))
+        .child(
+            text(move || quoted.with(|q| q.price.clone()))
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .font_family(numbers)
+                .tabular_nums()
                 .text_color(move || theme().foreground),
         )
+        .child(
+            text(move || quoted.with(|q| q.change.clone()))
+                .text_xs()
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(quoted.with(|q| q.tone))),
+        );
+    let buttons = dynamic(move || {
+        let key = leg_key.clone();
+        legs.get().map(|legs| {
+            let one = |(letter, name): (String, String), sell: bool| {
+                let key = key.clone();
+                let ground = move || ink(if sell { Tone::Down } else { Tone::Up });
+                button()
+                    .accessibility_label(name.clone())
+                    .tooltip(text(name))
+                    .w(px(32.0))
+                    .h(px(18.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(ground)
+                    .on_press(move || post(&key, Action::AddLeg { row, side, sell }))
+                    .child(
+                        text(letter)
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().background),
+                    )
+            };
+            let holder = view()
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .justify_center()
+                .gap_0p5()
+                .app_class("opacity-0 group-hover:opacity-100 focus-within:opacity-100");
+            match side {
+                OptionSide::Call => holder.right(px(4.0)),
+                OptionSide::Put => holder.left(px(4.0)),
+            }
+            .child(one(legs.buy, false))
+            .child(one(legs.sell, true))
+        })
+    });
+    view()
+        .app_class("group")
+        .relative()
+        .flex_1()
+        .bg(move || {
+            if quoted.with(|q| q.itm) {
+                token(LOOK_TOKENS.in_money)
+            } else {
+                AdaptiveColor::TRANSPARENT
+            }
+        })
+        .child(price)
+        .child(buttons)
         .into_element()
 }
 
@@ -379,7 +731,7 @@ fn table(key: String, t: Memo<ChainTable>) -> AnyElement {
                                             .text_center()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || ink(Tone::Down)),
+                                            .text_color(move || theme().foreground),
                                     )
                                     .child(view().w(px(STRIKE_W)).flex_none())
                                     .child(
@@ -388,7 +740,7 @@ fn table(key: String, t: Memo<ChainTable>) -> AnyElement {
                                             .text_center()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || ink(Tone::Up)),
+                                            .text_color(move || theme().foreground),
                                     ),
                             )
                             .child(
@@ -541,9 +893,9 @@ fn side_cells(
                     .items_end()
                     .bg(move || {
                         if itm.get() {
-                            theme().muted.opacity(0.5)
+                            token(LOOK_TOKENS.in_money)
                         } else {
-                            theme().background.opacity(0.0)
+                            AdaptiveColor::TRANSPARENT
                         }
                     });
                 if c != price.get_untracked() {

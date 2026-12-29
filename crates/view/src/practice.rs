@@ -293,6 +293,8 @@ pub struct OrderRow {
     pub status: &'static str,
     /// How the status looks.
     pub tone: Tone,
+    /// It may still fill: it is resting, or its status is not known.
+    pub open: bool,
     /// The average fill price, once filled.
     pub filled_at: Option<String>,
 }
@@ -305,6 +307,13 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
         OrderStatus::Cancelled | OrderStatus::Expired | OrderStatus::Unknown => Tone::Warn,
         _ => Tone::Plain,
     };
+    let open = !matches!(
+        status,
+        OrderStatus::Complete
+            | OrderStatus::Rejected
+            | OrderStatus::Cancelled
+            | OrderStatus::Expired
+    );
     let order_type = o.order_type.trim().to_uppercase();
     let limit = o.price;
     let price = if order_type == w::MARKET || limit.is_zero() {
@@ -327,6 +336,7 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
         price,
         status: words::order_status(status),
         tone,
+        open,
         filled_at,
     }
 }

@@ -92,7 +92,7 @@ mod tests {
         // The top bar takes the tint.
         let bar = std::fs::read_to_string(src.join("top_bar.rs")).expect("source");
         assert!(bar.contains("bar_tint"));
-        // With --nsh-shell the shell draws the frame and the band itself,
+        // NSH's shell draws the frame and the band itself,
         // in the same words and colours, and the lock screen keeps this one.
         let workspace = std::fs::read_to_string(src.join("workspace.rs")).expect("source");
         assert!(workspace.contains("band: practice.map(|_| practice_words::FRAME_BAND"));

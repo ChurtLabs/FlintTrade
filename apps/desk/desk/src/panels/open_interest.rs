@@ -30,7 +30,7 @@ use flinttrade_core::Decimal;
 use flinttrade_screens::tracking::{
     Action, Chart, Choice, Choices, Dial, Figure, Group, Key, Screen, Stepper, Swatch, Tone,
     open_interest::{OiBody, OpenInterest, Tracker as TrackerScreen, TrackerRow, TrackerSection},
-    plot::{BarSet, Ink, Mark, Series},
+    plot::{Badge, BarSet, Ink, Mark, Series},
 };
 use flinttrade_view::{en_in, theme::LinkColour, words::desk};
 use gpui_kit::component::{
@@ -447,6 +447,39 @@ fn rupees_axis(value: f64) -> String {
     }
 }
 
+/// Tags over the most put and the most call open interest shown: where
+/// writers are heaviest below and above, read as support and resistance.
+fn heaviest(v: &OiView) -> Vec<Badge> {
+    let most = |of: &dyn Fn(&oi_view::Bars) -> f64| {
+        v.bars
+            .iter()
+            .enumerate()
+            .map(|(slot, b)| (slot, of(b)))
+            .filter(|(_, oi)| *oi > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(slot, _)| slot)
+    };
+    let badge = |slot, set, ink, text: &str, name: &str| Badge {
+        slot,
+        set,
+        ink,
+        text: text.to_owned(),
+        name: name.to_owned(),
+    };
+    let put =
+        most(&|b| b.put).map(|slot| badge(slot, 0, Ink::Up, desk::SUPPORT_TAG, desk::SUPPORT_NAME));
+    let call = most(&|b| b.call).map(|slot| {
+        badge(
+            slot,
+            1,
+            Ink::Down,
+            desk::RESISTANCE_TAG,
+            desk::RESISTANCE_NAME,
+        )
+    });
+    put.into_iter().chain(call).collect()
+}
+
 /// The plot of `v` on `tab` (not the tracker), or why there is none.
 #[must_use]
 pub fn chart(v: &OiView, tab: Tab) -> Chart {
@@ -456,7 +489,8 @@ pub fn chart(v: &OiView, tab: Tab) -> Chart {
         at,
         ink: Ink::Ink,
         label: format!("{} {}", desk::SPOT, en_in::number(decimal(v.forward), 2)),
-        right: false,
+        tag: true,
+        ..Mark::default()
     });
     let pain = v
         .max_pain
@@ -464,8 +498,9 @@ pub fn chart(v: &OiView, tab: Tab) -> Chart {
         .map(|at| Mark {
             at,
             ink: Ink::Accent,
-            label: format!("{} {}", desk::MAX_PAIN, v.max_pain_text),
-            right: false,
+            // Named among the figures over the plot.
+            label: String::new(),
+            ..Mark::default()
         });
     let unavailable = |detail: Option<&str>| Chart::Unavailable {
         heading: desk::NOT_AVAILABLE.to_owned(),
@@ -489,6 +524,7 @@ pub fn chart(v: &OiView, tab: Tab) -> Chart {
             };
             PlotSpec::bars(n, vec![set(false, Ink::Up), set(true, Ink::Down)], &left)
                 .upright(pain.into_iter().collect())
+                .badges(if change { Vec::new() } else { heaviest(v) })
         }
         Tab::Gex => {
             let Some(gex) = &v.gex else {
@@ -498,7 +534,7 @@ pub fn chart(v: &OiView, tab: Tab) -> Chart {
                 at,
                 ink: Ink::Warn,
                 label: format!("{} {}", desk::GAMMA_FLIP, gex.flip_text),
-                right: false,
+                ..Mark::default()
             });
             let set = BarSet {
                 values: gex.net.iter().map(|(_, net)| Some(*net)).collect(),
@@ -631,32 +667,39 @@ pub fn screen(v: &OiView, settings: Settings) -> OpenInterest {
         }
     };
     let gex = v.gex.as_ref();
-    let mut figures = vec![
-        Figure::new(desk::PCR, v.pcr.clone()),
-        Figure::new(desk::PCR_VOLUME, v.pcr_volume.clone()),
-        Figure::new(desk::MAX_PAIN, not_known(&v.max_pain_text)),
-        Figure::new(desk::CALL_OI, v.call_oi.clone()).toned(Tone::Down),
-        Figure::new(desk::PUT_OI, v.put_oi.clone()).toned(Tone::Up),
-        Figure::new(desk::CALL_OI_CHANGE, v.call_change.clone()),
-        Figure::new(desk::PUT_OI_CHANGE, v.put_change.clone()),
-        Figure::new(
-            desk::NET_GEX,
-            gex.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |g| g.total.clone()),
-        ),
-        Figure::new(
-            desk::GAMMA_FLIP,
-            gex.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |g| g.flip_text.clone()),
-        )
-        .toned(if gex.and_then(|g| g.flip).is_some() {
-            Tone::Warn
-        } else {
-            Tone::Plain
+    let known =
+        |text: Option<&String>| text.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), Clone::clone);
+    // Each view has the figures it is read with.
+    let figures = match settings.tab {
+        Tab::Oi => vec![
+            Figure::new(desk::PUT_OI, v.put_oi.clone()).toned(Tone::Up),
+            Figure::new(desk::CALL_OI, v.call_oi.clone()).toned(Tone::Down),
+            Figure::new(desk::PCR, v.pcr.clone()),
+            Figure::new(desk::PCR_VOLUME, v.pcr_volume.clone()),
+            Figure::new(desk::MAX_PAIN, not_known(&v.max_pain_text)),
+        ],
+        Tab::Change | Tab::Tracker => vec![
+            Figure::new(desk::PUT_OI_CHANGE, v.put_change.clone()),
+            Figure::new(desk::CALL_OI_CHANGE, v.call_change.clone()),
+            Figure::new(desk::PCR, v.pcr.clone()),
+        ],
+        Tab::Gex => vec![
+            Figure::new(desk::NET_GEX, known(gex.map(|g| &g.total))),
+            Figure::new(desk::GAMMA_FLIP, known(gex.map(|g| &g.flip_text))).toned(
+                if gex.and_then(|g| g.flip).is_some() {
+                    Tone::Warn
+                } else {
+                    Tone::Plain
+                },
+            ),
+        ],
+        Tab::Density => v.density.as_ref().map_or_else(Vec::new, |density| {
+            vec![
+                Figure::new(desk::PEAK_GAMMA, density.peak.clone()),
+                Figure::new(desk::EXPECTED_MOVE, density.band.clone()),
+            ]
         }),
-    ];
-    if let Some(density) = &v.density {
-        figures.push(Figure::new(desk::PEAK_GAMMA, density.peak.clone()));
-        figures.push(Figure::new(desk::EXPECTED_MOVE, density.band.clone()));
-    }
+    };
     let key = match settings.tab {
         Tab::Oi | Tab::Change => vec![
             Key {

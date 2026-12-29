@@ -8,10 +8,13 @@
 //! its preview with the same parts ([`body`]). The forward's mark moves
 //! with every tick and is drawn apart from the curves ([`Plot::live`]).
 
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
 use flinttrade_screens::tracking::{
     Action, Dial, Figure, Key, Notice, Screen, Stepper, Swatch, Tone,
     payoff::{Payoff, PayoffBody},
-    plot::{Ink, Mark, Plot, Series},
+    plot::{Ink, Mark, Plot, Ring, Series},
 };
 use flinttrade_view::{
     en_in,
@@ -24,11 +27,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::WidgetHandles;
-use crate::chain_view::Greek;
-use crate::payoff_view::{self, MAX_IV_CHANGE, PayoffView};
+use super::open_interest::{LIVE_EVERY, live_due};
+use crate::basket::BasketLeg;
+use crate::chain_view::{Greek, streamed_strikes, wanted};
+use crate::market::Market;
+use crate::payoff_view::{self, MAX_IV_CHANGE, PayoffView, Prices};
 use crate::plot_screen::{PlotSpec, finite};
 use crate::pnl_words;
 use crate::screen_host::{self, Mount, ScreenPanel};
+use crate::underlying::{Strike, Underlying};
 use flinttrade_desk_core::candles::decimal;
 
 /// The name the layout knows this panel by.
@@ -57,8 +64,44 @@ impl Settings {
     }
 }
 
-/// The payoff plot: the curve at expiry, the curve on the target day
-/// dashed, zero, the breakevens, and the forward's mark, which moves with
+/// Four to eight round prices across `prices`, for the labels under them.
+fn round_prices(prices: &[f64]) -> Vec<f64> {
+    let (Some(first), Some(last)) = (prices.first(), prices.last()) else {
+        return Vec::new();
+    };
+    let span = last - first;
+    if !span.is_finite() || span <= 0.0 {
+        return Vec::new();
+    }
+    let ten = 10_f64.powf((span / 4.0).log10().floor());
+    let step = [5.0, 2.0, 1.0]
+        .into_iter()
+        .map(|n| n * ten)
+        .find(|step| span / step >= 4.0)
+        .unwrap_or(ten);
+    let from = (first / step).ceil();
+    (0..9)
+        .map(|i| (from + f64::from(i)) * step)
+        .take_while(|p| p <= last)
+        .collect()
+}
+
+/// `values` where `keep` holds and one either side, so that the profit's
+/// and the loss's lines meet at zero.
+fn one_side(values: &[f64], keep: impl Fn(f64) -> bool) -> Vec<Option<f64>> {
+    let kept = |i: usize| values.get(i).is_some_and(|v| v.is_finite() && keep(*v));
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let near = kept(i) || kept(i + 1) || (i > 0 && kept(i - 1));
+            (near && v.is_finite()).then_some(*v)
+        })
+        .collect()
+}
+
+/// The payoff plot: the curve at expiry, its profit and its loss each in
+/// their colour, the curve on the target day dashed, zero, the breakevens, and the forward's mark, which moves with
 /// every tick.
 #[must_use]
 pub fn plot(view: &PayoffView) -> Plot {
@@ -70,7 +113,8 @@ pub fn plot(view: &PayoffView) -> Plot {
             glossary::LTP,
             en_in::number(decimal(view.forward), 2)
         ),
-        right: false,
+        tag: true,
+        ..Mark::default()
     });
     let breakevens = view
         .breakeven_slots()
@@ -81,27 +125,40 @@ pub fn plot(view: &PayoffView) -> Plot {
             ..Mark::default()
         })
         .collect();
-    let every = (view.prices.len() / 6).max(1);
-    #[allow(clippy::cast_precision_loss)]
-    let labels = view
-        .prices
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| i % every == 0)
-        .map(|(i, p)| (i as f64, en_in::number(decimal(*p), 0)))
+    let rings = view
+        .breakeven_slots()
+        .into_iter()
+        .map(|at| Ring {
+            at,
+            value: 0.0,
+            ink: Ink::Ink,
+            right: false,
+        })
+        .collect();
+    let labels = round_prices(&view.prices)
+        .into_iter()
+        .filter_map(|p| {
+            let at = payoff_view::slot_of(&view.prices, p)?;
+            Some((at, en_in::number(decimal(p), 0)))
+        })
         .collect();
     let axis = |v: f64| pnl_words::pnl_axis(decimal(v));
     PlotSpec::lines(
         view.prices.len().max(2),
         vec![
             Series {
-                values: finite(&view.at_expiry),
-                ink: Ink::Ink,
+                values: one_side(&view.at_expiry, |v| v >= 0.0),
+                ink: Ink::Up,
+                ..Series::default()
+            },
+            Series {
+                values: one_side(&view.at_expiry, |v| v <= 0.0),
+                ink: Ink::Down,
                 ..Series::default()
             },
             Series {
                 values: finite(&view.on_target),
-                ink: Ink::Accent,
+                ink: Ink::Ink,
                 dashed: true,
                 ..Series::default()
             },
@@ -110,6 +167,7 @@ pub fn plot(view: &PayoffView) -> Plot {
     )
     .x_labels(labels)
     .upright(breakevens)
+    .rings(rings)
     .live(live.into_iter().collect())
     .levels(vec![Mark {
         at: 0.0,
@@ -135,16 +193,19 @@ pub fn body(view: &PayoffView, target: &str) -> PayoffBody {
     let key = |label: String, ink: Ink| Key {
         label,
         ink,
-        swatch: Swatch::None,
+        swatch: Swatch::Square,
     };
+    let mut breakevens = Figure::new(desk::BREAKEVENS, view.breakevens_text());
+    breakevens.under = view.breakevens_away_text().map(|away| (away, Tone::Muted));
     PayoffBody {
         figures: vec![
             Figure::new(desk::MAX_PROFIT, view.max_profit_text()).toned(Tone::Up),
             Figure::new(desk::MAX_LOSS, view.max_loss_text()).toned(Tone::Down),
-            Figure::new(desk::BREAKEVENS, view.breakevens_text()),
             Figure::new(desk::POP, view.pop_text()),
-            Figure::new(desk::NET_PREMIUM, view.net_premium_text()),
+            Figure::new(desk::REWARD_RISK, view.reward_risk_text()),
+            breakevens,
         ],
+        premium: Figure::new(desk::NET_PREMIUM, view.net_premium_text()),
         greeks_heading: format!("{}, {}", desk::NET_GREEKS, desk::PER_POSITION),
         greeks: Greek::ALL.map(greek).to_vec(),
         key: vec![
@@ -154,10 +215,9 @@ pub fn body(view: &PayoffView, target: &str) -> PayoffBody {
                     desk::AT_EXPIRY,
                     en_in::date(view.reference.date())
                 ),
-                Ink::Ink,
+                Ink::Up,
             ),
-            key(format!("{} ({target})", desk::TARGET_DAY), Ink::Accent),
-            key(desk::FUTURE_AT_EXPIRY.to_owned(), Ink::Dim),
+            key(format!("{} ({target})", desk::TARGET_DAY), Ink::Ink),
         ],
         plot: plot(view),
     }
@@ -173,6 +233,117 @@ pub fn no_market_data() -> Screen {
     })
 }
 
+/// `market`'s prices as the widgets that price legs read them: the live
+/// ones, or the test market's.
+#[must_use]
+pub fn prices(market: &Market) -> Option<Prices<'_>> {
+    match market.feed.as_ref() {
+        Some(feed) => Some(feed.into()),
+        None => Prices::live(&market.live, crate::top_bar::now()),
+    }
+}
+
+/// How a widget that prices legs keeps up with the live prices: it works
+/// its figures out at most every [`LIVE_EVERY`], and has the strikes near
+/// the money and its legs' streamed.
+#[derive(Default)]
+pub struct Following {
+    at: Option<Instant>,
+    held: Option<Task<()>>,
+    streamed: BTreeSet<Strike>,
+}
+
+/// Strikes either side of the money a widget that prices legs asks for, so
+/// that it has the forward and the at-the-money IV.
+const NEAR: usize = 5;
+
+impl Following {
+    /// The market moved: `rebuild` now when it is due, else once it is.
+    pub fn moved<P: 'static>(
+        this: &mut P,
+        follows: fn(&mut P) -> &mut Self,
+        rebuild: fn(&mut P, &mut Context<'_, P>),
+        cx: &mut Context<'_, P>,
+    ) {
+        let now = Instant::now();
+        let f = follows(this);
+        if live_due(f.at, now) {
+            f.at = Some(now);
+            rebuild(this, cx);
+        } else if f.held.is_none() {
+            let wait =
+                f.at.map_or(Duration::ZERO, |at| LIVE_EVERY.saturating_sub(now - at));
+            f.held = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    let f = follows(this);
+                    f.held = None;
+                    f.at = Some(Instant::now());
+                    rebuild(this, cx);
+                });
+            }));
+        }
+    }
+
+    /// Asks the stream for the strikes near the money and for `legs`', for
+    /// widget `id`.
+    pub fn ask(
+        &mut self,
+        h: &WidgetHandles,
+        id: EntityId,
+        legs: impl IntoIterator<Item = u32>,
+        cx: &mut App,
+    ) {
+        let market = h.market.read(cx);
+        if market.feed.is_some() {
+            return;
+        }
+        let underlying = Underlying::NIFTY;
+        let live = &market.live;
+        let chain = live.book().and_then(|book| book.chain(underlying));
+        self.streamed = match (chain, live.atm_strike(underlying)) {
+            (Some(chain), Some(centre)) => {
+                streamed_strikes(&chain.strikes(), centre, NEAR, &self.streamed)
+            }
+            _ => BTreeSet::new(),
+        };
+        let mut asked = self.streamed.clone();
+        asked.extend(legs.into_iter().map(Strike::rupees));
+        let wanted = wanted(underlying, &asked);
+        h.links
+            .update(cx, |l, cx| l.chain_shows(id.as_u64(), Some(wanted), cx));
+    }
+
+    /// Stops the stream for a widget once it closes.
+    pub fn until_closed<P: 'static>(h: &WidgetHandles, cx: &mut Context<'_, P>) {
+        let id = cx.entity_id().as_u64();
+        let bus = h.links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.chain_shows(id, None, cx));
+        })
+        .detach();
+    }
+}
+
+/// The strikes of the options among `legs`.
+#[must_use]
+pub fn option_strikes(legs: &[BasketLeg]) -> Vec<u32> {
+    legs.iter()
+        .filter(|l| l.kind.option_kind().is_some())
+        .map(|l| l.strike)
+        .collect()
+}
+
+/// The notice while a leg has no price.
+#[must_use]
+pub fn waiting() -> Screen {
+    Screen::Notice(Notice {
+        heading: desk::NO_LEG_PRICES.to_owned(),
+        detail: desk::NO_LEG_PRICES_DETAIL.to_owned(),
+        ..Notice::default()
+    })
+}
+
 /// The payoff panel.
 pub struct PayoffPanel {
     h: WidgetHandles,
@@ -180,6 +351,7 @@ pub struct PayoffPanel {
     view: Option<PayoffView>,
     /// The target days on offer, now first.
     days: Vec<flinttrade_core::ist::IstDateTime>,
+    follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -188,7 +360,10 @@ pub struct PayoffPanel {
 impl PayoffPanel {
     /// A payoff widget on the shared basket, restored from `saved`.
     pub fn new(h: &WidgetHandles, saved: Option<&Value>, cx: &mut Context<'_, Self>) -> Self {
-        let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| this.rebuild(cx));
+        let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| {
+            Following::moved(this, |p| &mut p.follows, Self::rebuild, cx);
+        });
+        Following::until_closed(h, cx);
         let on_basket = cx.observe(&h.basket, |this: &mut Self, _, cx| this.rebuild(cx));
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
         let mut panel = Self {
@@ -196,6 +371,7 @@ impl PayoffPanel {
             settings: Settings::saved(saved),
             view: None,
             days: Vec::new(),
+            follows: Following::default(),
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![on_tick, on_basket, on_look],
@@ -205,21 +381,24 @@ impl PayoffPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
-            self.days.clear();
-            self.view = None;
-            cx.notify();
-            return;
-        };
+        let strikes: Vec<u32> = option_strikes(self.h.basket.read(cx).basket.legs());
+        self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
         let basket = &self.h.basket.read(cx).basket;
-        self.days = payoff_view::reference_expiry(feed, basket.legs())
-            .map_or_else(Vec::new, |r| payoff_view::target_days(feed, r));
-        let target = self
-            .days
-            .get(self.settings.target.min(self.days.len().saturating_sub(1)))
-            .copied()
-            .unwrap_or_else(|| feed.now());
-        self.view = payoff_view::build(feed, basket, self.settings.iv_change, target);
+        let (days, view) = prices(self.h.market.read(cx)).map_or_else(
+            || (Vec::new(), None),
+            |prices| {
+                let days = payoff_view::reference_expiry(&prices, basket.legs())
+                    .map_or_else(Vec::new, |r| payoff_view::target_days(prices.now(), r));
+                let target = days
+                    .get(self.settings.target.min(days.len().saturating_sub(1)))
+                    .copied()
+                    .unwrap_or_else(|| prices.now());
+                let view = payoff_view::build(&prices, basket, self.settings.iv_change, target);
+                (days, view)
+            },
+        );
+        self.days = days;
+        self.view = view;
         cx.notify();
     }
 
@@ -234,10 +413,13 @@ impl PayoffPanel {
 
 impl ScreenPanel for PayoffPanel {
     fn screen(&self, cx: &App) -> Screen {
-        let Some(feed) = self.h.market.read(cx).feed.as_ref() else {
+        if !self.h.market.read(cx).has_prices() {
             return no_market_data();
-        };
+        }
         let Some(view) = self.view.as_ref() else {
+            if !self.h.basket.read(cx).basket.is_empty() {
+                return waiting();
+            }
             return Screen::Notice(Notice {
                 heading: desk::EMPTY_PAYOFF.to_owned(),
                 detail: desk::EMPTY_PAYOFF_DETAIL.to_owned(),
@@ -250,7 +432,7 @@ impl ScreenPanel for PayoffPanel {
         let target = s.target.min(last);
         let target_text = self.days.get(target).map_or_else(
             || desk::NOW.to_owned(),
-            |d| payoff_view::target_text(feed, *d),
+            |d| payoff_view::target_text(self.days[0], *d),
         );
         let notes = view
             .nearest_iv
@@ -392,11 +574,15 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_forward_is_drawn_apart_from_the_curves_and_breakevens() {
         let feed = market();
-        let view = payoff_view::build(&feed, &straddle(&feed), 0, feed.now()).expect("a payoff");
+        let view =
+            payoff_view::build(&(&feed).into(), &straddle(&feed), 0, feed.now()).expect("a payoff");
         let shown = body(&view, desk::NOW);
         let p = &shown.plot;
-        assert_eq!(p.lines.len(), 2);
-        assert!(p.lines[1].dashed);
+        // At expiry, its profits and its losses, then the target day.
+        assert_eq!(
+            p.lines.iter().map(|l| l.dashed).collect::<Vec<_>>(),
+            [false, false, true]
+        );
         assert_eq!(p.live.len(), 1, "the forward's mark");
         assert!(p.live[0].label.starts_with(glossary::LTP));
         assert_eq!(p.upright.len(), view.breakeven_slots().len());

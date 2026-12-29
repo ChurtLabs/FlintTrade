@@ -20,8 +20,8 @@ FlintTrade's native desk. Practice and Live both need a connected broker.
   --log <file>        log file (default: desk.log in your log folder)
   --no-tray           no tray icon: closing the window asks to quit
   --gpu-info          print the graphics adapter the desk would draw with, exit
-  --nsh-shell         draw the main window's frame, layout bar and dock with
-                      NSH (a trial; the widgets stay as they are)
+  --kit-shell         draw the main window's frame and dock with GPUI Kit
+                      instead of NSH (the widgets stay as they are)
   --help              show this text
 ";
 
@@ -45,7 +45,8 @@ pub struct Options {
     pub no_tray: bool,
     /// Print the graphics adapter and exit.
     pub gpu_info: bool,
-    /// Draw the main window's shell with NSH (`crate::nsh_shell`).
+    /// Draw the main window's shell with NSH (`crate::nsh_shell`), as the
+    /// desk does unless `--kit-shell` asks for GPUI Kit's.
     pub nsh_shell: bool,
 }
 
@@ -91,7 +92,7 @@ pub fn parse(
         log: default_log,
         no_tray: false,
         gpu_info: false,
-        nsh_shell: false,
+        nsh_shell: true,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -116,7 +117,9 @@ pub fn parse(
             "--log" => o.log = PathBuf::from(value("--log")?),
             "--no-tray" => o.no_tray = true,
             "--gpu-info" => o.gpu_info = true,
+            // What asked for NSH's shell while it was a trial still does.
             "--nsh-shell" => o.nsh_shell = true,
+            "--kit-shell" => o.nsh_shell = false,
             "--help" | "-h" => return Err(OptionsError::Help),
             other => return Err(OptionsError::Invalid(format!("unknown option {other}"))),
         }
@@ -157,8 +160,8 @@ mod tests {
         assert!(o.workspace.is_none());
         assert_eq!(o.log, PathBuf::from("desk.log"));
         assert!(!o.no_tray && !o.gpu_info);
-        // GPUI Kit's shell unless NSH's is asked for.
-        assert!(!o.nsh_shell);
+        // NSH's shell unless GPUI Kit's is asked for.
+        assert!(o.nsh_shell);
     }
 
     #[::core::prelude::v1::test]
@@ -176,7 +179,7 @@ mod tests {
             "/tmp/desk.log",
             "--no-tray",
             "--gpu-info",
-            "--nsh-shell",
+            "--kit-shell",
         ])
         .expect("options");
         assert_eq!(o.bench, Some(20.0));
@@ -184,7 +187,8 @@ mod tests {
         assert!(o.continuous && o.reset_layout);
         assert_eq!(o.workspace, Some(PathBuf::from("/tmp/ws")));
         assert_eq!(o.log, PathBuf::from("/tmp/desk.log"));
-        assert!(o.no_tray && o.gpu_info && o.nsh_shell);
+        assert!(o.no_tray && o.gpu_info && !o.nsh_shell);
+        assert!(read(&["--nsh-shell"]).expect("options").nsh_shell);
     }
 
     #[::core::prelude::v1::test]

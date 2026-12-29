@@ -203,10 +203,13 @@ pub fn screen(v: &DepthView, shown: Instrument, offered: &[(Instrument, String)]
         change_tone: tone,
         day: vec![
             Figure::new(desk::OPEN, v.open.clone()),
-            Figure::new(desk::HIGH, v.high.clone()),
-            Figure::new(desk::LOW, v.low.clone()),
             Figure::new(desk::PREV_CLOSE, v.prev_close.clone()),
+            Figure::new(desk::DAYS_LOW, v.low.clone()),
+            Figure::new(desk::DAYS_HIGH, v.high.clone()),
         ],
+        in_day: v.in_day,
+        note: (!v.has_book()).then(|| desk::NO_BOOK.to_owned()),
+        orders: v.counts_orders(),
         columns: [
             desk::ORDERS,
             glossary::QUANTITY,
@@ -235,7 +238,11 @@ pub fn screen(v: &DepthView, shown: Instrument, offered: &[(Instrument, String)]
             Figure::new(desk::TOTAL_BID, v.total_bid.clone()).toned(Tone::Up),
             Figure::new(desk::SPREAD, v.spread.clone()),
             Figure::new(desk::TOTAL_ASK, v.total_ask.clone()).toned(Tone::Down),
-        ],
+        ]
+        .into_iter()
+        // The live stream sends no totals for the whole book.
+        .filter(|f| f.value != desk::NOT_AVAILABLE)
+        .collect(),
         bid_share: v.bid_share,
         shares: v.shares.clone(),
     }
@@ -357,7 +364,7 @@ mod tests {
                 .iter()
                 .map(|f| f.value.as_str())
                 .collect::<Vec<_>>(),
-            [&v.open, &v.high, &v.low, &v.prev_close].map(String::as_str)
+            [&v.open, &v.prev_close, &v.low, &v.high].map(String::as_str)
         );
         let picker = shown.picker.expect("the choices");
         assert_eq!(picker.choices.len(), 3);

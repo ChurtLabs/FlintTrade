@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, Choice, Choices, Group, SCREEN_EVENT, Screen, Shown,
     candles::{
-        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Readout, SignalMark, SignalSwitch,
-        Tag, Tool, Tools,
+        Bar, Call, CandleChart, CandleWidget, ChartInput, Frame, Legend, Menu, Press, Quotes,
+        Readout, SignalMark, SignalSwitch, Switch, Tag, Tool, Toolbar,
     },
     scalper::{Card, Leg, Scalper, ScalperChart, Side},
 };
@@ -117,16 +117,16 @@ fn bar(at: f64, close: f64) -> Bar {
 fn chart(id: usize, close: f64) -> CandleChart {
     CandleChart {
         chart: id,
-        tools: Tools {
-            tool: Tool::Pan,
-            pan: "Pan".into(),
-            trend: "Trend line".into(),
-            level: "Horizontal line".into(),
-            clear: "Clear drawings".into(),
-            latest: "Latest".into(),
-            signals: None,
+        legend: Legend {
+            title: "NIFTY FUT \u{b7} 1m".into(),
+            figures: vec![
+                ("O".into(), "24,000.00".into()),
+                ("H".into(), "24,012.00".into()),
+            ],
+            change: "+6.00 (+0.03%)".into(),
+            up: true,
+            studies: vec![(0, "VWAP".into(), "24,003.10".into())],
         },
-        overlay: None,
         frame: Frame {
             w: 860.0,
             h: 480.0,
@@ -156,35 +156,81 @@ fn chart(id: usize, close: f64) -> CandleChart {
             },
         ],
         times: vec![Tag {
-            at: 1.0,
-            text: "10:01".into(),
+            at: 3.0,
+            text: "10:03".into(),
         }],
         levels: vec![Tag {
             at: 23_995.0,
             text: "23,995.00".into(),
         }],
         lines: vec![[(1.0, 24_000.0), (3.0, 24_008.0)]],
-        pending: None,
-        readout: None,
-        signals: Vec::new(),
+        ..CandleChart::default()
+    }
+}
+
+/// The strips around the charts, with `signals` among them.
+fn bar_of(signals: Option<SignalSwitch>) -> Toolbar {
+    let menu = |label: &str, rows: &[&str]| Menu {
+        label: label.into(),
+        rows: rows
+            .iter()
+            .enumerate()
+            .map(|(i, l)| Choice {
+                label: (*l).into(),
+                chosen: i == 0,
+            })
+            .collect(),
+    };
+    let switch = |label: &str| Switch {
+        label: label.into(),
+        on: false,
+    };
+    let press = |label: &str| Press {
+        label: label.into(),
+        enabled: true,
+    };
+    Toolbar {
+        picker: None,
+        interval: menu("Candle length", &["1m", "5m"]),
+        style: menu("Chart style", &["Candles", "Line"]),
+        studies: menu("Indicators", &["VWAP", "EMA 9"]),
+        tool: Tool::Pan,
+        tools: vec![
+            (Tool::Pan, "Crosshair".into()),
+            (Tool::Trend, "Trend line".into()),
+        ],
+        magnet: switch("Magnet"),
+        hidden: switch("Hide drawings"),
+        percent: switch("Percentages"),
+        undo: press("Undo"),
+        redo: press("Redo"),
+        clear: press("Clear drawings"),
+        latest: press("Latest"),
+        spans: vec!["15m".into(), "All".into()],
+        signals,
+        overlay: None,
     }
 }
 
 fn widget(chart: Option<CandleChart>) -> Screen {
+    widget_with(chart, None)
+}
+
+fn widget_with(chart: Option<CandleChart>, signals: Option<SignalSwitch>) -> Screen {
+    let mut bar = bar_of(signals);
+    bar.picker = Some(Choices {
+        group: Group::Instrument,
+        choices: ["Future", "ATM CE", "ATM PE"]
+            .iter()
+            .enumerate()
+            .map(|(i, l)| Choice {
+                label: (*l).into(),
+                chosen: i == 0,
+            })
+            .collect(),
+    });
     Screen::Candles(Box::new(CandleWidget {
-        picker_label: "Instrument".into(),
-        picker: Some(Choices {
-            group: Group::Instrument,
-            choices: ["Future", "ATM CE", "ATM PE"]
-                .iter()
-                .enumerate()
-                .map(|(i, l)| Choice {
-                    label: (*l).into(),
-                    chosen: i == 0,
-                })
-                .collect(),
-        }),
-        price: "FUT ₹24,006.00".into(),
+        bar,
         chart,
         no_price: "No live price".into(),
     }))
@@ -194,13 +240,13 @@ fn widget(chart: Option<CandleChart>) -> Screen {
 fn the_chart_widget_shows_its_labels_tools_and_picker() {
     let (mut app, _, acts, _) = start(widget(Some(chart(0, 24_006.0))));
     for words in [
-        "Instrument",
-        "FUT ₹24,006.00",
+        "NIFTY FUT \u{b7} 1m",
+        "+6.00 (+0.03%)",
+        "24,003.10",
         "24,000.00",
-        "10:01",
+        "10:03",
         "23,995.00",
         "24,006.00",
-        "Trend line",
     ] {
         app.wait_for(&format!("text:{words}"))
             .unwrap_or_else(|e| panic!("{words}: {e}"));
@@ -211,11 +257,21 @@ fn the_chart_widget_shows_its_labels_tools_and_picker() {
         matches!(inputs(&seen, 0)[0], ChartInput::Area { w, h } if w > 100.0 && h > 100.0),
         "{seen:?}"
     );
-    app.press("text:ATM CE").expect("the call");
-    app.press("text:Trend line").expect("the trend tool");
-    app.press("text:Clear drawings").expect("clear");
-    app.press("text:Latest").expect("latest");
-    let seen = acts_until(&mut app, &acts, |a| a.len() >= 5);
+    app.press("id:pick-instrument").expect("the instruments");
+    app.wait_for("id:choice-instrument-1").expect("the call");
+    app.press("id:choice-instrument-1").expect("the call");
+    app.press("label:Trend line").expect("the trend tool");
+    app.press("label:Clear drawings").expect("clear");
+    app.press("label:Magnet").expect("the magnet");
+    app.press("id:chart-latest").expect("latest");
+    app.press("id:chart-span-1").expect("every candle");
+    app.press("id:chart-percent").expect("percentages");
+    // The candles' length is a list that opens and closes again.
+    app.press("id:chart-interval").expect("the length");
+    app.press("id:chart-interval-1").expect("five minutes");
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Interval { index: 1 })
+    });
     assert!(seen.contains(&Action::Choose {
         group: Group::Instrument,
         index: 1
@@ -224,10 +280,52 @@ fn the_chart_widget_shows_its_labels_tools_and_picker() {
     for wanted in [
         ChartInput::Tool { tool: Tool::Trend },
         ChartInput::Clear,
+        ChartInput::Magnet,
         ChartInput::Latest,
+        ChartInput::Span { index: 1 },
+        ChartInput::Percent,
+        ChartInput::Interval { index: 1 },
     ] {
         assert!(chart_inputs.contains(&wanted), "{wanted:?} in {seen:?}");
     }
+}
+
+#[test]
+fn the_corner_prices_ask_the_host_only_where_they_can_be_pressed() {
+    let quotes = |press: bool| Quotes {
+        sell: ("112.30".into(), "Sell".into()),
+        buy: ("112.45".into(), "Buy".into()),
+        gap: "0.15".into(),
+        press: press.then(|| ("Add a sell leg".into(), "Add a buy leg".into())),
+    };
+    let quoted = |press: bool| {
+        let mut c = chart(0, 24_006.0);
+        c.quotes = Some(quotes(press));
+        widget(Some(c))
+    };
+    // Prices only: a press on one is the chart's.
+    let (mut app, host, acts, _) = start(quoted(false));
+    app.wait_for("text:112.30").expect("the bid");
+    app.wait_for("text:0.15").expect("the spread");
+    assert!(app.press("id:chart-sell").is_err(), "not a button");
+    app.idle(Duration::from_millis(100)).expect("settle");
+    let seen = acts_until(&mut app, &acts, |_| true);
+    assert!(
+        !inputs(&seen, 0)
+            .iter()
+            .any(|i| matches!(i, ChartInput::Quote { .. })),
+        "{seen:?}"
+    );
+    show(&host, quoted(true));
+    app.wait_for("label:Add a buy leg").expect("a button");
+    app.press("id:chart-buy").expect("the ask");
+    let seen = acts_until(&mut app, &acts, |a| {
+        inputs(a, 0).contains(&ChartInput::Quote { sell: false })
+    });
+    assert!(
+        inputs(&seen, 0).contains(&ChartInput::Quote { sell: false }),
+        "{seen:?}"
+    );
 }
 
 #[test]
@@ -240,23 +338,24 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
     };
     // No adopted model: the switch is there but quiet, with its note, and
     // a press asks nothing.
-    let mut off = chart(0, 24_006.0);
-    off.tools.signals = Some(switch(false, false, Some("No adopted model")));
-    let (mut app, host, acts, drawn) = start(widget(Some(off)));
-    app.wait_for("text:No adopted model").expect("the note");
-    app.press("id:chart-signals").expect("the switch");
-    app.press("text:Latest").expect("latest");
+    let off = switch(false, false, Some("No adopted model"));
+    let (mut app, host, acts, drawn) = start(widget_with(Some(chart(0, 24_006.0)), Some(off)));
+    app.wait_for("label:Model signals. No adopted model")
+        .expect("the note");
+    let _ = app.press("id:chart-signals");
+    app.press("id:chart-latest").expect("latest");
     let seen = acts_until(&mut app, &acts, |a| {
         inputs(a, 0).contains(&ChartInput::Latest)
     });
     assert!(!inputs(&seen, 0).contains(&ChartInput::Signals), "{seen:?}");
 
     // A model: a press asks the host to turn the calls on.
-    let mut ready = chart(0, 24_006.0);
-    ready.tools.signals = Some(switch(false, true, None));
-    show(&host, widget(Some(ready.clone())));
-    app.wait_for_gone("text:No adopted model", Duration::from_secs(5))
-        .expect("the note goes");
+    let ready = chart(0, 24_006.0);
+    show(
+        &host,
+        widget_with(Some(ready.clone()), Some(switch(false, true, None))),
+    );
+    app.wait_for("label:Model signals").expect("the note goes");
     app.press("id:chart-signals").expect("the switch");
     let seen = acts_until(&mut app, &acts, |a| {
         inputs(a, 0).contains(&ChartInput::Signals)
@@ -268,7 +367,6 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
     let still = app.screen().id("id:chart-still").expect("the still canvas");
     drawn.lock().expect("drawn").clear();
     let mut on = ready;
-    on.tools.signals = Some(switch(true, true, None));
     on.signals = vec![
         SignalMark {
             at: 1.0,
@@ -286,7 +384,7 @@ fn the_model_signals_switch_asks_the_host_and_its_calls_redraw_the_still_canvas(
             anchor: 23_996.0,
         },
     ];
-    show(&host, widget(Some(on)));
+    show(&host, widget_with(Some(on), Some(switch(true, true, None))));
     app.idle(Duration::from_millis(200)).expect("settle");
     assert!(drawn.lock().expect("drawn").contains(&still));
     assert_eq!(app.screen().id("id:chart-still").unwrap(), still);
@@ -415,7 +513,7 @@ fn the_crosshair_follows_the_pointer_and_shows_what_the_host_reads() {
     app.wait_for("text:14 Dec 2026, 10:02 IST")
         .expect("the crosshair's time");
     // Away from the chart: the host hears it left.
-    app.hover("text:Instrument").expect("the mouse elsewhere");
+    app.hover("id:chart-percent").expect("the mouse elsewhere");
     let seen = acts_until(&mut app, &acts, |a| {
         inputs(a, 0).contains(&ChartInput::Leave)
     });
@@ -452,19 +550,23 @@ fn scalper(hotkeys: bool) -> Screen {
     Screen::Scalper(Box::new(Scalper {
         banner: Some("Practice: orders go to the engine's Practice account.".into()),
         expiry: "Expiry 30 Dec 2026".into(),
+        bar: bar_of(None),
         charts: vec![
             ScalperChart {
                 label: "24000 CE · ₹112.35".into(),
+                side: "Call".into(),
                 chart: Some(chart(0, 24_006.0)),
                 no_price: "No live price".into(),
             },
             ScalperChart {
                 label: "Spot · NIFTY FUT · ₹24,006.00".into(),
+                side: "Spot".into(),
                 chart: Some(chart(1, 24_006.0)),
                 no_price: "No live price".into(),
             },
             ScalperChart {
                 label: "24000 PE · Not available".into(),
+                side: "Put".into(),
                 chart: None,
                 no_price: "No live price".into(),
             },
@@ -493,7 +595,8 @@ fn the_scalper_shows_its_charts_cards_and_mode() {
     for words in [
         "Practice: orders go to the engine's Practice account.",
         "Expiry 30 Dec 2026",
-        "24000 CE · ₹112.35",
+        "24000 CE",
+        "24000 PE · Not available",
         "No live price",
         "Value ₹16,852.50",
         "Lots (Lot size 75)",
@@ -505,6 +608,16 @@ fn the_scalper_shows_its_charts_cards_and_mode() {
     }
     // Two charts, one note in place of the put's.
     assert_eq!(app.screen().count("id:chart-still").unwrap(), 2);
+    // One strip of tools for all three, and each chart can be put away,
+    // down to the last one.
+    assert_eq!(app.screen().count("id:chart-interval").unwrap(), 1);
+    app.press("id:scalper-chart-2").expect("the put's chart");
+    app.wait_for_gone("text:No live price", Duration::from_secs(5))
+        .expect("it goes");
+    app.press("id:scalper-chart-0").expect("the call's chart");
+    app.press("id:scalper-chart-1").expect("the last one stays");
+    app.idle(Duration::from_millis(100)).expect("settle");
+    assert_eq!(app.screen().count("id:chart-still").unwrap(), 1);
 }
 
 #[test]

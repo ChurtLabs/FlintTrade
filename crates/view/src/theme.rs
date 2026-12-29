@@ -123,9 +123,12 @@ view_codes! {
     /// The typeface for numbers: prices, quantities, the option chain,
     /// the order ticket and the chart's axes.
     NumbersFace, "numbers_face" {
-        /// Geist Mono, which the desk ships. Every digit has the same width,
-        /// so columns of prices line up. The default.
+        /// Barlow with digits of one width, the same face as the interface
+        /// text. The default.
         #[default]
+        Barlow => "barlow",
+        /// Geist Mono, which the desk ships. Every digit has the same width,
+        /// so columns of prices line up.
         GeistMono => "geist_mono",
         /// The operating system's own monospace font.
         SystemMono => "system_mono",
@@ -148,6 +151,7 @@ impl NumbersFace {
     #[must_use]
     pub const fn family(self) -> Option<&'static str> {
         match self {
+            Self::Barlow => Some(type_faces::BARLOW),
             Self::GeistMono => Some(type_faces::GEIST_MONO),
             Self::SystemMono => None,
         }
@@ -718,8 +722,9 @@ const LIGHT: Palette = Palette {
     ink_2: rgb(0x7f8283),
     ink_3: rgb(0x898c8e),
     ink_inverse: rgb(0xffffff),
-    up: rgb(0x29af63),
-    down: rgb(0xfe5659),
+    ink_warn: rgb(0x9a6700),
+    up: rgb(0x15803d),
+    down: rgb(0xd32f34),
     line: rgb(0xe7e8e9),
     line_soft: rgb(0xe4e4e4),
     border_accent: rgb(0x79b0c5),
@@ -836,7 +841,8 @@ mod tests {
     #[test]
     fn the_shipped_faces_are_the_defaults() {
         assert_eq!(InterfaceFace::default(), InterfaceFace::Barlow);
-        assert_eq!(NumbersFace::default(), NumbersFace::GeistMono);
+        assert_eq!(NumbersFace::default(), NumbersFace::Barlow);
+        assert_eq!(NumbersFace::Barlow.family(), Some("Barlow"));
         assert_eq!(InterfaceFace::Barlow.family(), Some("Barlow"));
         assert_eq!(InterfaceFace::System.family(), None);
         assert_eq!(NumbersFace::GeistMono.family(), Some("Geist Mono"));
@@ -917,16 +923,21 @@ mod tests {
         }
     }
 
-    // WCAG asks 3:1 for coloured shapes. Every dark theme clears it. Light keeps
-    // the design's colours, which fall short: rise #29af63 is 2.4:1 on the page
-    // and 2.8:1 on a white pane, fall #fe5659 2.7:1 and 3.1:1. The floor here is
-    // the design as it stands; docs/RUST.md lists the gap.
+    // WCAG asks 3:1 for coloured shapes. Every theme's rise and fall clear it.
+    // Light's price chart keeps a brighter pair for its candles, which falls
+    // short: rise #29af63 is 2.4:1 on the page and 2.8:1 on the chart's white,
+    // fall #fe5659 2.7:1 and 3.1:1. docs/RUST.md says so.
     #[test]
     fn rises_and_falls_stand_apart_from_the_ground() {
         for &theme in ThemeId::ALL {
             let p = palette(theme, DayResult::None);
-            let floor = if theme.is_dark() { 3.0 } else { 2.4 };
-            for colour in [p.up, p.down, p.chart.up, p.chart.down] {
+            let candles = if theme.is_dark() { 3.0 } else { 2.4 };
+            for (colour, floor) in [
+                (p.up, 3.0),
+                (p.down, 3.0),
+                (p.chart.up, candles),
+                (p.chart.down, candles),
+            ] {
                 assert!(
                     colour.contrast(p.base) >= floor,
                     "{theme:?}: {}",

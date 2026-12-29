@@ -12,12 +12,15 @@ use nsh_core::canvas::LineCap;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, labelled_switch, numbers, post, tab_button};
+use super::{Action, labelled_switch, numbers, post, underline_tab};
 use crate::chrome::token;
+use crate::icons::{Glyph, icon_in};
 use crate::look::LOOK_TOKENS;
 
 /// The ring's box, in points.
-const RING: f32 = 200.0;
+const RING: f32 = 220.0;
+/// The buttons' height under the ring.
+const CONTROL: f32 = 36.0;
 /// The ring's line.
 const RING_LINE: f32 = 8.0;
 
@@ -46,6 +49,9 @@ pub struct Pomodoro {
     pub reset_label: String,
     /// What the main button says: Start, Pause.
     pub start_label: String,
+    /// The period is running: the main button pauses it.
+    #[serde(default)]
+    pub running: bool,
     /// What the skip button says to screen readers.
     pub skip_label: String,
     /// `Focus sessions done: 3`.
@@ -113,7 +119,7 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
                     .enumerate()
                     .map(|(index, name)| {
                         let key = k1.clone();
-                        tab_button(name, index == chosen, move || {
+                        underline_tab(name, index == chosen, move || {
                             post(&key, Action::Phase { index });
                         })
                     })
@@ -127,12 +133,10 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .gap_2()
         .px_2()
         .py_1()
-        .border_b_1()
-        .border_color(move || token(LOOK_TOKENS.pane_line))
         .child(phases)
         .child(icon_button(
             "timer-settings",
-            "\u{2699}",
+            Glyph::Sliders,
             move || pomo.with(|p| p.settings_label.clone()),
             move || open.get(),
             move || post(&k2, Action::Settings),
@@ -172,7 +176,8 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .child(
             text(move || pomo.with(|p| p.clock.clone()))
                 .test_id("pomodoro-clock")
-                .text_3xl()
+                .text_4xl()
+                .font_weight(FontWeight::SEMIBOLD)
                 .font_family(numbers)
                 .tabular_nums()
                 .text_color(move || theme().foreground),
@@ -200,7 +205,7 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .gap_2()
         .child(icon_button(
             "timer-reset",
-            "\u{25A0}",
+            Glyph::Stop,
             move || pomo.with(|p| p.reset_label.clone()),
             || false,
             move || post(&k3, Action::Reset),
@@ -208,27 +213,37 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .child(
             button()
                 .test_id("timer-start")
+                .accessibility_label(move || {
+                    Some(SharedString::from(pomo.with(|p| p.start_label.clone())))
+                })
+                .items_center()
+                .justify_center()
+                .w(px(104.0))
+                .h(px(CONTROL))
                 .rounded_full()
-                .px_4()
-                .py_1()
-                .bg(move || theme().primary)
-                .active(|s| s.bg(move || theme().accent))
+                .bg(tint)
+                .hover(|s| s.opacity(0.9))
+                .active(|s| s.opacity(0.8))
                 .on_press(move || post(&k4, Action::StartPause))
-                .child(
-                    text(move || pomo.with(|p| p.start_label.clone()))
-                        .text_sm()
-                        .text_color(move || theme().primary_foreground),
-                ),
+                .child(dynamic(move || {
+                    let glyph = if pomo.with(|p| p.running) {
+                        Glyph::Pause
+                    } else {
+                        Glyph::Play
+                    };
+                    icon_in(glyph, 18.0, move || theme().background)
+                })),
         )
         .child(icon_button(
             "timer-skip",
-            "\u{203A}",
+            Glyph::Skip,
             move || pomo.with(|p| p.skip_label.clone()),
             || false,
             move || post(&k5, Action::Skip),
         ));
     let body = scroll().test_id("pomodoro-body").flex_1().min_h_0().child(
         view()
+            .min_h(relative(1.0))
             .items_center()
             .justify_center()
             .gap_4()
@@ -261,10 +276,10 @@ pub(super) fn draw(key: String, pomo: Memo<Pomodoro>) -> AnyElement {
         .into_element()
 }
 
-/// A small round button showing `glyph`, which screen readers call `label`.
+/// A pill showing `glyph`, which screen readers call `label`.
 fn icon_button(
     id: &str,
-    glyph: &'static str,
+    glyph: Glyph,
     label: impl Fn() -> String + 'static,
     chosen: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
@@ -273,12 +288,19 @@ fn icon_button(
         .test_id(id)
         .accessibility_label(move || Some(SharedString::from(label())))
         .selected(chosen)
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(if id == "timer-settings" { 32.0 } else { 52.0 }))
+        .h(px(if id == "timer-settings" {
+            32.0
+        } else {
+            CONTROL
+        }))
         .rounded_full()
-        .px_2()
-        .py_0p5()
         .bg(move || {
             if chosen() {
-                token(LOOK_TOKENS.tab_active)
+                token(LOOK_TOKENS.pill_hover)
             } else {
                 token(LOOK_TOKENS.pill)
             }
@@ -286,7 +308,7 @@ fn icon_button(
         .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
         .active(|s| s.bg(move || theme().accent))
         .on_press(on_press)
-        .child(text(glyph).text_sm().text_color(move || theme().foreground))
+        .child(icon_in(glyph, 16.0, move || theme().foreground))
         .into_element()
 }
 

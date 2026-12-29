@@ -1,18 +1,20 @@
-//! The straddle widget: the straddle at the money or on custom strikes,
-//! its views (the premium beside the future and the synthetic future, the
-//! IV at the money over the session, the basis, the IV smile now), short
-//! or long on a number of lots for the day P&L, its figures, the key, the
-//! plot and a note.
+//! The straddle widget: a strip of pills (the straddle at the money or on
+//! custom strikes, the view, the expiry, short or long on a number of lots
+//! for the day P&L), the plot over the pane with its name and change on it
+//! and its lines' chips along its foot, then the view's figures.
 //!
 //! Each part follows its own figures, so a tick changes the figures and
 //! redraws the plot's canvases in place. Nothing here places an order.
 
-use nsh_base::theme;
+use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::foot_note;
-use super::options::{self, Chart, Choices, Figure, Key, Stepper};
+use super::options::{self, Chart, Choices, Figure, Group, Stepper};
+use super::plot::{self, Ink};
+use super::{Action, Tone, ink, numbers, post};
+use crate::chrome::token;
+use crate::look::LOOK_TOKENS;
 
 /// What the widget draws.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,20 +23,42 @@ pub struct Straddle {
     pub strategies: Choices,
     /// The views.
     pub tabs: Choices,
+    /// The options' expiry.
+    #[serde(default)]
+    pub expiry: Option<Choices>,
     /// The custom legs' strikes; none at the money.
     pub legs: Vec<Stepper>,
     /// Short or long.
     pub sides: Choices,
     /// The lots.
     pub lots: Stepper,
+    /// What is followed, over the plot.
+    pub title: String,
+    /// Its change, beside the title.
+    pub change: Option<(String, Tone)>,
     /// The figures of the view shown.
     pub figures: Vec<Figure>,
-    /// The plot's key.
-    pub key: Vec<Key>,
+    /// The plot's lines.
+    pub lines: Vec<Line>,
     /// The plot, or why there is none.
     pub chart: Chart,
-    /// The note at the foot.
-    pub note: String,
+    /// What the figures mean.
+    pub notes: Vec<String>,
+}
+
+/// A line of the plot, as a chip on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    /// Its words.
+    pub label: String,
+    /// Its colour.
+    pub ink: Ink,
+    /// It is drawn.
+    pub on: bool,
+    /// Its place among [`Group::Line`]'s choices, when a press shows or
+    /// hides it; none for a line that always stays.
+    #[serde(default)]
+    pub press: Option<usize>,
 }
 
 /// The straddle `straddle` holds, for the widget `key`.
@@ -44,6 +68,7 @@ pub(super) fn draw(key: String, straddle: Memo<Straddle>) -> AnyElement {
             (
                 s.strategies.clone(),
                 s.tabs.clone(),
+                s.expiry.clone(),
                 s.legs.clone(),
                 s.sides.clone(),
                 s.lots.clone(),
@@ -51,22 +76,21 @@ pub(super) fn draw(key: String, straddle: Memo<Straddle>) -> AnyElement {
         })
     });
     let figures = computed(move || straddle.with(|s| s.figures.clone()));
-    let keys = computed(move || straddle.with(|s| s.key.clone()));
+    let title = computed(move || straddle.with(|s| (s.title.clone(), s.change.clone())));
+    let lines = computed(move || straddle.with(|s| s.lines.clone()));
     let chart = computed(move || straddle.with(|s| s.chart.clone()));
+    let line_key = key.clone();
     view()
         .size_full()
         .flex_col()
         .child(dynamic(move || {
-            let (strategies, tabs, legs, sides, lots) = controls.get();
+            let (strategies, tabs, expiry, legs, sides, lots) = controls.get();
             options::controls()
                 .child(
                     options::row()
                         .child(options::choices(&key, strategies))
-                        .child(view().flex_1())
-                        .child(options::choices(&key, tabs)),
-                )
-                .child(
-                    options::row()
+                        .child(options::pick(&key, tabs))
+                        .children(expiry.map(|e| options::choices(&key, e)))
                         .children(legs.into_iter().map(|s| options::stepper(&key, s)))
                         .child(view().flex_1())
                         .child(options::choices(&key, sides))
@@ -76,27 +100,138 @@ pub(super) fn draw(key: String, straddle: Memo<Straddle>) -> AnyElement {
         }))
         .child(
             view()
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .child(options::chart("straddle-plot", chart))
+                .child(dynamic(move || {
+                    let (title, change) = title.get();
+                    heading(title, change)
+                }))
+                .child(dynamic(move || chips(&line_key, lines.get()))),
+        )
+        .child(
+            view()
                 .flex_none()
-                .border_b_1()
+                .border_t_1()
                 .border_color(move || theme().border)
                 .child(options::figures(figures)),
         )
-        .child(dynamic(move || options::key_row(keys.get())))
+        .child(options::notes(computed(move || {
+            straddle.with(|s| s.notes.clone())
+        })))
+        .into_element()
+}
+
+/// What is followed and its change, over the plot's top left.
+fn heading(title: String, change: Option<(String, Tone)>) -> AnyElement {
+    view()
+        .test_id("straddle-title")
+        .absolute()
+        .left(px(12.0))
+        .top(px(8.0))
+        .flex_row()
+        .items_baseline()
+        .gap_2()
+        .pointer_events(PointerEvents::None)
+        .child(
+            text(title)
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+        .children(change.map(|(words, tone)| {
+            text(words)
+                .text_sm()
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(tone))
+        }))
+        .into_element()
+}
+
+/// The lines' chips, centred over the plot's foot.
+fn chips(key: &str, lines: Vec<Line>) -> AnyElement {
+    if lines.is_empty() {
+        return view().into_element();
+    }
+    view()
+        .absolute()
+        .left(px(0.0))
+        .bottom(px(26.0))
+        .w_full()
+        .flex_row()
+        .flex_wrap()
+        .justify_center()
+        .gap_1p5()
+        .pointer_events(PointerEvents::BoxNone)
+        .children(lines.into_iter().map(|line| chip(key, line)))
+        .into_element()
+}
+
+/// One line's chip: ringed in its colour while drawn, quiet while not.
+fn chip(key: &str, line: Line) -> AnyElement {
+    let Line {
+        label,
+        ink: colour,
+        on,
+        press,
+    } = line;
+    let face = view()
+        .flex_row()
+        .items_center()
+        .h(px(22.0))
+        .px_2()
+        .gap_1p5()
+        .rounded_md()
+        .border_1()
+        .border_color(move || {
+            if on {
+                plot::paint(colour)
+            } else {
+                theme().border
+            }
+        })
+        .bg(move || token(LOOK_TOKENS.menu))
         .child(
             view()
-                .flex_1()
-                .min_h_0()
-                .px_2()
-                .child(options::chart("straddle-plot", chart)),
+                .w(px(12.0))
+                .h(px(2.0))
+                .rounded_full()
+                .bg(move || plot::paint(colour)),
         )
-        .child(foot_note(move || straddle.with(|s| s.note.clone())))
+        .child(text(label.clone()).text_xs().text_color(move || {
+            if on {
+                theme().foreground
+            } else {
+                theme().muted_foreground
+            }
+        }));
+    let Some(index) = press else {
+        return face.into_element();
+    };
+    let key = key.to_owned();
+    button()
+        .test_id(&format!("line-{index}"))
+        .selected(on)
+        .accessibility_label(label)
+        .on_press(move || {
+            post(
+                &key,
+                Action::Choose {
+                    group: Group::Line,
+                    index,
+                },
+            );
+        })
+        .child(face)
         .into_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tracking::options::{Choice, Dial, Group};
+    use crate::tracking::options::{Choice, Dial};
 
     #[test]
     fn the_widget_round_trips_through_json() {
@@ -121,12 +256,19 @@ mod tests {
                 names: None,
             },
             figures: Vec::new(),
-            key: Vec::new(),
+            title: "ATM straddle 24,000".into(),
+            change: Some(("-4.00 (2.35%)".into(), Tone::Down)),
+            expiry: None,
+            lines: vec![Line {
+                label: "Future".into(),
+                press: Some(0),
+                ..Line::default()
+            }],
             chart: Chart::Unavailable {
                 heading: "Not available".into(),
                 detail: Some("No IV yet.".into()),
             },
-            note: String::new(),
+            notes: Vec::new(),
         };
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(serde_json::from_value::<Straddle>(json).unwrap(), s);
