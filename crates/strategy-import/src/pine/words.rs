@@ -1,0 +1,769 @@
+//! Values: words, operators and the shapes a value can take.
+
+use flinttrade_strategy::file::{CompareOp, Expr, MathOp, SettingKind, Side};
+use flinttrade_strategy::words::Kind;
+use pinewasm_syntax::ast::{BinaryOp, Expr as Pine, IfExpr, Stmt, SwitchStmt, UnaryOp};
+
+use super::calls::NO_LISTS;
+use super::value::{self, Moment, Unit, Val, name, num};
+use super::{Bound, MOST_PARTS, Read, Reader, names, steps};
+
+impl Reader<'_> {
+    /// Converts a value.
+    pub fn value(&mut self, expr: &Pine) -> Read<Val> {
+        // Only the whole value of an assignment gives a setting its name.
+        let naming = self.naming.take();
+        if let Pine::Call { callee, args, .. } = expr {
+            let callee = names::modern(&callee.name, self.version);
+            if callee == "input" || callee.starts_with("input.") {
+                self.naming = naming;
+                return self.input(&callee, args);
+            }
+        }
+        match expr {
+            Pine::Group { inner, .. } => {
+                self.naming = naming;
+                self.value(inner)
+            }
+            #[allow(clippy::cast_precision_loss)] // Pine's own numbers are doubles
+            Pine::Int { value, .. } => Ok(num(*value as f64).into()),
+            Pine::Float { value, .. } => Ok(num(*value).into()),
+            Pine::Bool { value, .. } => Ok(Expr::Truth(*value).into()),
+            Pine::Na { .. } => Ok(Expr::Missing.into()),
+            Pine::Str { value, .. } => Ok(Expr::Text(value.clone()).into()),
+            Pine::Color { .. } => Ok(Val::Style),
+            Pine::Ident(word) => self.word(&word.name),
+            Pine::Unary { op, operand, .. } => match op {
+                UnaryOp::Not => {
+                    let value = self.value(operand)?;
+                    Ok(value::not(self.truth(value)?).into())
+                }
+                UnaryOp::Pos => self.value(operand),
+                UnaryOp::Neg => Ok(match self.number(operand)? {
+                    Expr::Number(number) => value::negative(-number),
+                    Expr::Minus(inner) => *inner,
+                    inner => Expr::Minus(Box::new(inner)),
+                }
+                .into()),
+            },
+            Pine::Binary { op, lhs, rhs, .. } => self.binary(*op, lhs, rhs),
+            Pine::Ternary {
+                cond,
+                then_e,
+                else_e,
+                ..
+            } => {
+                let when = self.question(cond)?;
+                let then = self.way(&when, |reader| reader.value(then_e));
+                let otherwise = self.way(&when, |reader| reader.value(else_e));
+                match (then, otherwise) {
+                    (Ok(then), Ok(otherwise)) => self.choose(&when, then, otherwise),
+                    (Ok(then), Err(reason)) => self.keep(&when, true, then, reason),
+                    (Err(reason), Ok(otherwise)) => self.keep(&when, false, otherwise, reason),
+                    (Err(reason), Err(_)) => Err(reason),
+                }
+            }
+            Pine::Call { callee, args, .. } => self.call(&callee.name, args),
+            Pine::History { target, offset, .. } => self.history(target, offset),
+            Pine::Tuple { elements, .. } => Ok(Val::Tuple(
+                elements
+                    .iter()
+                    .map(|element| self.value(element))
+                    .collect::<Read<_>>()?,
+            )),
+            Pine::If(choice) => self.if_value(choice),
+            Pine::Switch(choice) => self.switch_value(choice),
+            Pine::MethodCall { .. } | Pine::FieldAccess { .. } => Err(NO_LISTS.to_owned()),
+            Pine::Loop(_) => Err("it takes its value from a loop".to_owned()),
+        }
+    }
+
+    /// Reads something Pine does not always reach.
+    pub fn maybe<T>(&mut self, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
+        self.conditions += 1;
+        let done = read(self);
+        self.conditions -= 1;
+        done
+    }
+
+    /// Reads one of the two ways a question can go. Settings give the same
+    /// answer on every candle.
+    fn way(&mut self, when: &Expr, read: impl FnOnce(&mut Self) -> Read<Val>) -> Read<Val> {
+        let notes = self.notes.len();
+        let done = if self.is_fixed(when) {
+            read(self)
+        } else {
+            self.maybe(read)
+        };
+        if done.is_err() {
+            self.notes.truncate(notes);
+        }
+        done
+    }
+
+    /// The value as an expression the file can hold.
+    pub fn expr(&mut self, value: Val) -> Read<Expr> {
+        let expr = match value {
+            Val::Expr(expr) => expr,
+            Val::Weekday => pine_weekday(),
+            Val::Flag(_) | Val::Start(..) => {
+                return Err("it uses the start of a day, week or month as a number".to_owned());
+            }
+            Val::Moment(_) | Val::Session(_) | Val::Hours(..) => {
+                return Err("it uses a date or a session as a number".to_owned());
+            }
+            Val::Side(_) | Val::SideIf(..) => {
+                return Err("it uses a direction as a number".to_owned());
+            }
+            Val::Tuple(_) => return Err("it uses several values as one".to_owned()),
+            Val::ChartCandle | Val::ChartInstrument => {
+                return Err("it uses the chart's own candle or name as a value".to_owned());
+            }
+            Val::Style => return Err("it uses a drawing or a style as a value".to_owned()),
+        };
+        self.parts += value::size(&expr);
+        if self.parts > MOST_PARTS {
+            return Err("the script's values are too long once written out".to_owned());
+        }
+        Ok(expr)
+    }
+
+    pub fn number(&mut self, expr: &Pine) -> Read<Expr> {
+        let value = self.value(expr)?;
+        self.expr(value)
+    }
+
+    /// A value used as a yes or no.
+    pub fn truth(&mut self, value: Val) -> Read<Expr> {
+        match value {
+            Val::Session(on) | Val::Flag(on) => Ok(on),
+            value => {
+                let expr = self.expr(value)?;
+                // Before version 6 any number but 0 was a yes.
+                if self.version < 6 && self.kind(&expr) == Kind::Number {
+                    return Ok(value::compare(CompareOp::NotEqual, expr, num(0.0)));
+                }
+                Ok(expr)
+            }
+        }
+    }
+
+    pub fn question(&mut self, expr: &Pine) -> Read<Expr> {
+        let value = self.value(expr)?;
+        self.truth(value)
+    }
+
+    fn word(&mut self, word: &str) -> Read<Val> {
+        match self.look_up(word) {
+            Some(Bound::Value(value)) => return Ok(value.clone()),
+            Some(Bound::Changing(name)) => return Ok(value::name(name).into()),
+            Some(Bound::Lost) => return Err(steps::lost(word)),
+            None => {}
+        }
+        if let Some((head, member)) = word.split_once('.') {
+            if self
+                .enums
+                .get(head)
+                .is_some_and(|kinds| kinds.variants.iter().any(|v| v.name.name == member))
+            {
+                return Ok(Expr::Text(member.to_owned()).into());
+            }
+            if self.look_up(head).is_some() {
+                return Err(NO_LISTS.to_owned());
+            }
+        }
+        self.built_in(&names::modern(word, self.version))
+    }
+
+    fn built_in(&mut self, word: &str) -> Read<Val> {
+        let average = |words: &[&str]| {
+            let sum = words.iter().map(|word| name(word)).reduce(value::add);
+            #[allow(clippy::cast_precision_loss)] // at most four words
+            sum.map_or(Expr::Missing, |sum| {
+                value::div(sum, num(words.len() as f64))
+            })
+        };
+        let expr = match word {
+            "open" | "high" | "low" | "close" | "volume" | "year" | "month" | "hour" | "minute" => {
+                name(word)
+            }
+            "hl2" => average(&["high", "low"]),
+            "hlc3" => average(&["high", "low", "close"]),
+            "ohlc4" => average(&["open", "high", "low", "close"]),
+            "hlcc4" => average(&["high", "low", "close", "close"]),
+            "dayofmonth" => name("day_of_month"),
+            "bar_index" => name("candle_number"),
+            "ta.tr" => self.true_range(false),
+            "ta.obv" => value::call("obv", []),
+            "ta.vwap" => value::call("vwap", []),
+            "math.pi" => num(std::f64::consts::PI),
+            "math.e" => num(std::f64::consts::E),
+            "dayofweek" => return Ok(Val::Weekday),
+            "dayofweek.sunday" => num(1.0),
+            "dayofweek.monday" => num(2.0),
+            "dayofweek.tuesday" => num(3.0),
+            "dayofweek.wednesday" => num(4.0),
+            "dayofweek.thursday" => num(5.0),
+            "dayofweek.friday" => num(6.0),
+            "dayofweek.saturday" => num(7.0),
+            "time" => return Ok(Val::Moment(Moment::Open)),
+            "timeframe.period" => return Ok(Val::ChartCandle),
+            "syminfo.tickerid" | "syminfo.ticker" => return Ok(Val::ChartInstrument),
+            "syminfo.timezone" => Expr::Text("Asia/Kolkata".to_owned()),
+            "timeframe.isintraday" | "timeframe.isminutes" => Expr::Truth(matches!(
+                self.options.candle,
+                flinttrade_strategy::file::CandleSize::Minutes(_)
+            )),
+            "timeframe.isdaily" => {
+                Expr::Truth(self.options.candle == flinttrade_strategy::file::CandleSize::Day)
+            }
+            "timeframe.isweekly" => {
+                Expr::Truth(self.options.candle == flinttrade_strategy::file::CandleSize::Week)
+            }
+            // The rules only run on finished candles.
+            "barstate.isconfirmed" | "barstate.isnew" | "session.ismarket" => Expr::Truth(true),
+            "barstate.isfirst" => value::equal(name("candle_number"), num(0.0)),
+            "session.isfirstbar" | "session.isfirstbar_regular" => name("new_day"),
+            "syminfo.mintick" => self.tick()?,
+            "strategy.long" => return Ok(Val::Side(Side::Buy)),
+            "strategy.short" => return Ok(Val::Side(Side::Sell)),
+            "strategy.position_size" => name("position"),
+            "strategy.position_avg_price" => name("entry_price"),
+            "strategy.openprofit" => value::call("or_else", [name("open_profit"), num(0.0)]),
+            "strategy.opentrades" => {
+                if self.file.exits.open_entries > 1 {
+                    return Err(
+                        "it counts open entries, and this strategy may hold several".to_owned()
+                    );
+                }
+                let holds = value::compare(CompareOp::NotEqual, name("position"), num(0.0));
+                value::choose(holds, num(1.0), num(0.0))
+            }
+            _ => return Err(self.unknown(word)),
+        };
+        Ok(expr.into())
+    }
+
+    /// Why a word can't be used.
+    pub fn unknown(&self, word: &str) -> String {
+        let style = [
+            "color", "shape", "location", "size", "plot", "extend", "label", "line", "box",
+            "table", "position", "text", "display", "format", "hline", "xloc", "yloc", "font",
+        ];
+        let family = word.split('.').next().unwrap_or(word);
+        if style.contains(&family) && word.contains('.') {
+            "it uses a drawing or a style as a value".to_owned()
+        } else if matches!(family, "array" | "map" | "matrix") {
+            NO_LISTS.to_owned()
+        } else if word.contains('.') {
+            format!("FlintTrade's strategies have no {word} yet")
+        } else {
+            format!("nothing called {word} is known")
+        }
+    }
+
+    fn binary(&mut self, op: BinaryOp, left: &Pine, right: &Pine) -> Read<Val> {
+        if let BinaryOp::And | BinaryOp::Or = op {
+            let left = self.question(left)?;
+            // Version 6 stops at the first answer that settles it.
+            let right = if self.version >= 6 {
+                self.maybe(|reader| reader.question(right))?
+            } else {
+                self.question(right)?
+            };
+            return Ok(match (op, left, right) {
+                (BinaryOp::And, Expr::Truth(true), other)
+                | (BinaryOp::And, other, Expr::Truth(true))
+                | (BinaryOp::Or, Expr::Truth(false), other)
+                | (BinaryOp::Or, other, Expr::Truth(false)) => other,
+                (BinaryOp::And, left, right) => value::both(left, right),
+                (_, left, right) => value::either(left, right),
+            }
+            .into());
+        }
+        let whole = |expr: &Pine| matches!(expr, Pine::Int { .. });
+        let whole_division = op == BinaryOp::Div && self.version < 6 && whole(left) && whole(right);
+        let (left, right) = (self.value(left)?, self.value(right)?);
+        let math = match op {
+            BinaryOp::Add => MathOp::Add,
+            BinaryOp::Sub => MathOp::Subtract,
+            BinaryOp::Mul => MathOp::Multiply,
+            BinaryOp::Div => MathOp::Divide,
+            BinaryOp::Rem => MathOp::Remainder,
+            _ => {
+                let op = match op {
+                    BinaryOp::Lt => CompareOp::Below,
+                    BinaryOp::Le => CompareOp::AtMost,
+                    BinaryOp::Gt => CompareOp::Above,
+                    BinaryOp::Ge => CompareOp::AtLeast,
+                    BinaryOp::Eq => CompareOp::Equal,
+                    _ => CompareOp::NotEqual,
+                };
+                return self.compared(op, left, right);
+            }
+        };
+        let (left, right) = (self.expr(left)?, self.expr(right)?);
+        if let (BinaryOp::Add, Expr::Text(a), Expr::Text(b)) = (op, &left, &right) {
+            return Ok(Expr::Text(format!("{a}{b}")).into());
+        }
+        if math == MathOp::Remainder && !never_negative(&left) {
+            self.note("the remainder of a number below zero has the other sign here");
+        }
+        let answer = value::math(math, left, right);
+        Ok(match answer {
+            // Two whole numbers gave a whole number before version 6.
+            Expr::Number(answer) if whole_division => num(answer.trunc()),
+            answer => answer,
+        }
+        .into())
+    }
+
+    /// A comparison, dates and days included.
+    pub fn compared(&mut self, op: CompareOp, left: Val, right: Val) -> Read<Val> {
+        let flipped = match op {
+            CompareOp::Above => CompareOp::Below,
+            CompareOp::Below => CompareOp::Above,
+            CompareOp::AtLeast => CompareOp::AtMost,
+            CompareOp::AtMost => CompareOp::AtLeast,
+            same => same,
+        };
+        let differs = op == CompareOp::NotEqual;
+        let expr = match (left, right) {
+            (Val::Moment(Moment::Open), Val::Moment(Moment::At(date, time))) => {
+                self.compared_with_date(op, *date, *time)
+            }
+            (Val::Moment(Moment::At(date, time)), Val::Moment(Moment::Open)) => {
+                self.compared_with_date(flipped, *date, *time)
+            }
+            (Val::Weekday, Val::Expr(Expr::Number(day)))
+            | (Val::Expr(Expr::Number(day)), Val::Weekday)
+                if matches!(op, CompareOp::Equal | CompareOp::NotEqual) =>
+            {
+                // Pine counts from Sunday, FlintTrade from Monday.
+                let day = if day == 1.0 { 7.0 } else { day - 1.0 };
+                value::compare(op, name("weekday"), num(day))
+            }
+            (Val::Start(unit, a), Val::Start(other, b))
+                if unit == other
+                    && a != b
+                    && matches!(op, CompareOp::Equal | CompareOp::NotEqual) =>
+            {
+                let starts = started(unit);
+                if differs { starts } else { value::not(starts) }
+            }
+            (Val::Flag(on), Val::Expr(Expr::Number(0.0)))
+                if matches!(op, CompareOp::NotEqual | CompareOp::Above) =>
+            {
+                on
+            }
+            (Val::Flag(on), Val::Expr(Expr::Number(0.0))) if op == CompareOp::Equal => {
+                value::not(on)
+            }
+            (Val::ChartCandle, Val::Expr(Expr::Text(code)))
+            | (Val::Expr(Expr::Text(code)), Val::ChartCandle)
+                if matches!(op, CompareOp::Equal | CompareOp::NotEqual) =>
+            {
+                Expr::Truth(self.is_chart_candle(&code) != differs)
+            }
+            (Val::Side(a), Val::Side(b)) => Expr::Truth((a == b) != differs),
+            (left, right) => {
+                let (left, right) = (self.expr(left)?, self.expr(right)?);
+                if let (Expr::Text(a), Expr::Text(b)) = (&left, &right) {
+                    Expr::Truth((a == b) != differs)
+                } else {
+                    value::compare(op, left, right)
+                }
+            }
+        };
+        Ok(expr.into())
+    }
+
+    /// One value or the other.
+    pub fn choose(&mut self, when: &Expr, then: Val, otherwise: Val) -> Read<Val> {
+        if then == otherwise {
+            return Ok(then);
+        }
+        match when {
+            Expr::Truth(true) => return Ok(then),
+            Expr::Truth(false) => return Ok(otherwise),
+            _ => {}
+        }
+        Ok(match (then, otherwise) {
+            (Val::Tuple(then), Val::Tuple(otherwise)) if then.len() == otherwise.len() => {
+                Val::Tuple(
+                    then.into_iter()
+                        .zip(otherwise)
+                        .map(|(then, otherwise)| self.choose(when, then, otherwise))
+                        .collect::<Read<_>>()?,
+                )
+            }
+            (Val::Side(then), Val::Side(otherwise)) => {
+                Val::SideIf(Box::new(when.clone()), then, otherwise)
+            }
+            (then, otherwise) => {
+                let (then, otherwise) = (self.expr(then)?, self.expr(otherwise)?);
+                value::choose(when.clone(), then, otherwise).into()
+            }
+        })
+    }
+
+    /// Keeps the one of two ways that could be converted, where the settings
+    /// as they stand take it, and takes away the choice of the other.
+    fn keep(&mut self, when: &Expr, goes: bool, kept: Val, reason: String) -> Read<Val> {
+        if self.as_it_stands(when) != Some(goes) {
+            return Err(reason);
+        }
+        if let Expr::Compare {
+            op: CompareOp::Equal,
+            left,
+            right,
+        } = when
+            && let (Expr::Name(setting), Expr::Text(word)) | (Expr::Text(word), Expr::Name(setting)) =
+                (&**left, &**right)
+            && !goes
+            && let Some(options) = self.options_of(setting)
+        {
+            options.retain(|option| option != word);
+            self.note(format!(
+                "the choice {word:?} of {setting} was left out: {reason}"
+            ));
+            return Ok(kept);
+        }
+        let mut names = Vec::new();
+        value::each(when, &mut |part| {
+            if let Expr::Name(name) = part
+                && !names.contains(name)
+            {
+                names.push(name.clone());
+            }
+        });
+        let stay = if names.len() == 1 { "stays" } else { "stay" };
+        let it = if names.len() == 1 {
+            "it is"
+        } else {
+            "they are"
+        };
+        self.note(format!(
+            "only the way it goes while {} {stay} as {it} was converted: {reason}",
+            names.join(" and ")
+        ));
+        self.spent.extend(names);
+        Ok(kept)
+    }
+
+    fn options_of(&mut self, setting: &str) -> Option<&mut Vec<String>> {
+        let found = self.file.settings.iter_mut().find(|s| s.name == setting)?;
+        match &mut found.kind {
+            SettingKind::Choice { options, .. } => Some(options),
+            _ => None,
+        }
+    }
+
+    /// The answer to a question about settings only, at their own values.
+    fn as_it_stands(&self, when: &Expr) -> Option<bool> {
+        let kind = |name: &str| {
+            let setting = self.file.settings.iter().find(|s| s.name == name)?;
+            Some(&setting.kind)
+        };
+        match when {
+            Expr::Truth(answer) => Some(*answer),
+            Expr::Name(name) => match kind(name)? {
+                SettingKind::YesNo { value } => Some(*value),
+                _ => None,
+            },
+            Expr::Not(inner) => self.as_it_stands(inner).map(|answer| !answer),
+            Expr::Compare { op, left, right } => {
+                let ((Expr::Name(name), Expr::Text(word)) | (Expr::Text(word), Expr::Name(name))) =
+                    (&**left, &**right)
+                else {
+                    return None;
+                };
+                let SettingKind::Choice { value, .. } = kind(name)? else {
+                    return None;
+                };
+                match op {
+                    CompareOp::Equal => Some(value == word),
+                    CompareOp::NotEqual => Some(value != word),
+                    _ => None,
+                }
+            }
+            Expr::All(parts) => parts
+                .iter()
+                .map(|part| self.as_it_stands(part))
+                .try_fold(true, |all, part| Some(all && part?)),
+            Expr::Any(parts) => parts
+                .iter()
+                .map(|part| self.as_it_stands(part))
+                .try_fold(false, |any, part| Some(any || part?)),
+            _ => None,
+        }
+    }
+
+    fn history(&mut self, target: &Pine, offset: &Pine) -> Read<Val> {
+        let target = self.value(target)?;
+        let back = self.number(offset)?;
+        if back == num(0.0) {
+            return Ok(target);
+        }
+        match target {
+            Val::Start(unit, false) if back == num(1.0) => Ok(Val::Start(unit, true)),
+            Val::Session(on) | Val::Flag(on) => Ok(Val::Flag(value::past(on, back))),
+            target => {
+                let target = self.expr(target)?;
+                Ok(value::past(target, back).into())
+            }
+        }
+    }
+
+    fn if_value(&mut self, choice: &IfExpr) -> Read<Val> {
+        let when = self.question(&choice.cond)?;
+        self.branches(
+            &when,
+            |reader| reader.body(&choice.then_branch),
+            |reader| match &choice.else_branch {
+                Some(statements) => reader.body(statements),
+                None => Ok(Expr::Missing.into()),
+            },
+        )
+    }
+
+    fn switch_value(&mut self, choice: &SwitchStmt) -> Read<Val> {
+        let subject = choice.subject.as_ref();
+        let subject = subject.map(|subject| self.value(subject)).transpose()?;
+        self.arms(subject.as_ref(), &choice.arms)
+    }
+
+    fn arms(
+        &mut self,
+        subject: Option<&Val>,
+        arms: &[pinewasm_syntax::ast::SwitchArm],
+    ) -> Read<Val> {
+        let Some((arm, rest)) = arms.split_first() else {
+            return Ok(Expr::Missing.into());
+        };
+        match self.arm_question(subject, arm.label.as_ref())? {
+            None => self.body(&arm.body),
+            Some(when) => self.branches(
+                &when,
+                |reader| reader.body(&arm.body),
+                |reader| reader.arms(subject, rest),
+            ),
+        }
+    }
+
+    /// Reads two ways a script can go, and joins what they give and what
+    /// they change.
+    fn branches(
+        &mut self,
+        when: &Expr,
+        then: impl FnOnce(&mut Self) -> Read<Val>,
+        otherwise: impl FnOnce(&mut Self) -> Read<Val>,
+    ) -> Read<Val> {
+        let before = self.scopes.clone();
+        let first = self.way(when, then);
+        let after = std::mem::replace(&mut self.scopes, before.clone());
+        let second = self.way(when, otherwise);
+        let (first, second) = match (first, second) {
+            (Ok(first), Ok(second)) => (first, second),
+            (Ok(first), Err(reason)) => {
+                self.scopes = after;
+                return self.keep(when, true, first, reason);
+            }
+            (Err(reason), Ok(second)) => return self.keep(when, false, second, reason),
+            (Err(reason), Err(_)) => {
+                self.scopes = before;
+                return Err(reason);
+            }
+        };
+        for (index, scope) in after.into_iter().enumerate() {
+            for (name, bound) in scope {
+                let now = self.scopes[index].get(&name);
+                let (Bound::Value(then), Some(Bound::Value(now))) = (bound, now) else {
+                    continue;
+                };
+                if then != *now {
+                    let now = now.clone();
+                    let joined = self.choose(when, then, now)?;
+                    self.scopes[index].insert(name, Bound::Value(joined));
+                }
+            }
+        }
+        // A block that ends by drawing has no value anyone reads.
+        Ok(self.choose(when, first, second).unwrap_or(Val::Style))
+    }
+
+    /// What a block of statements gives: its last value. It may only change
+    /// names of its own function.
+    pub fn body(&mut self, statements: &[Stmt]) -> Read<Val> {
+        self.scopes.push(std::collections::HashMap::new());
+        let mut last = Ok(Expr::Missing.into());
+        for statement in statements {
+            last = self.body_statement(statement);
+            if last.is_err() {
+                break;
+            }
+        }
+        self.scopes.pop();
+        last
+    }
+
+    fn body_statement(&mut self, statement: &Stmt) -> Read<Val> {
+        match statement {
+            Stmt::Assign {
+                name,
+                value,
+                is_var: false,
+                is_varip: false,
+                ..
+            } => {
+                let value = self.value(value)?;
+                let value = self.tidy(&name.name, value);
+                self.put(&name.name, Bound::Value(value.clone()));
+                Ok(value)
+            }
+            Stmt::Reassign { name, value, .. } => {
+                let value = self.value(value)?;
+                let value = self.tidy(&name.name, value);
+                let own = self.base.max(1)..self.scopes.len();
+                let scope = own
+                    .rev()
+                    .find(|&index| {
+                        matches!(self.scopes[index].get(&name.name), Some(Bound::Value(_)))
+                    })
+                    .ok_or("a value is changed inside another value")?;
+                self.scopes[scope].insert(name.name.clone(), Bound::Value(value.clone()));
+                Ok(value)
+            }
+            Stmt::Destructure { targets, value, .. } => {
+                let value = self.value(value)?;
+                match &value {
+                    Val::Tuple(values) if values.len() == targets.len() => {
+                        for (target, value) in targets.iter().zip(values) {
+                            let value = self.tidy(&target.name, value.clone());
+                            self.put(&target.name, Bound::Value(value));
+                        }
+                        Ok(value)
+                    }
+                    _ => Err("it takes several values from one".to_owned()),
+                }
+            }
+            Stmt::Expr { expr, .. } => match expr {
+                Pine::Call { callee, .. } if names::is_drawing(&callee.name) => Ok(Val::Style),
+                expr => self.value(expr),
+            },
+            Stmt::If(choice) => {
+                let when = self.question(&choice.cond)?;
+                self.branches(
+                    &when,
+                    |reader| reader.body(&choice.then_branch),
+                    |reader| match &choice.else_branch {
+                        Some(statements) => reader.body(statements),
+                        None => Ok(Expr::Missing.into()),
+                    },
+                )
+            }
+            Stmt::Switch(choice) => self.switch_value(choice),
+            Stmt::Assign { .. } | Stmt::Once(_) => {
+                Err("a function keeps a value from candle to candle".to_owned())
+            }
+            Stmt::For(_) | Stmt::While(_) | Stmt::Break { .. } | Stmt::Continue { .. } => {
+                Err("a function works out its value in a loop".to_owned())
+            }
+            Stmt::ForIn(_) => Err(NO_LISTS.to_owned()),
+        }
+    }
+
+    /// Names a long value inside a function, so it is written once.
+    fn tidy(&mut self, name: &str, value: Val) -> Val {
+        match value {
+            Val::Expr(expr) if value::size(&expr) > 6 && !self.is_fixed(&expr) => {
+                self.helper(name, expr).into()
+            }
+            value => value,
+        }
+    }
+
+    /// The largest move of the candle, from the close before if that is
+    /// further. Missing on the first candle unless `first` is set.
+    pub fn true_range(&mut self, first: bool) -> Expr {
+        let gap = |word| {
+            value::call(
+                "abs",
+                [value::sub(name(word), value::before(name("close")))],
+            )
+        };
+        let height = value::sub(name("high"), name("low"));
+        let further = value::call("max", [gap("high"), gap("low")]);
+        let range = value::call("max", [height.clone(), further]);
+        if first {
+            self.helper("true_range", value::call("or_else", [range, height]))
+        } else {
+            self.helper("true_range", range)
+        }
+    }
+
+    /// The instrument's price step.
+    pub fn tick(&self) -> Read<Expr> {
+        let tick = self.options.tick.and_then(|t| t.to_string().parse().ok());
+        tick.map(num)
+            .ok_or_else(|| "it counts in ticks, so it needs the instrument's price step".to_owned())
+    }
+
+    /// Whether `code` is the chart's own candle, as Pine writes it.
+    pub fn is_chart_candle(&self, code: &str) -> bool {
+        use flinttrade_strategy::file::CandleSize;
+        match self.options.candle {
+            CandleSize::Minutes(minutes) => code == minutes.to_string(),
+            CandleSize::Day => matches!(code, "D" | "1D"),
+            CandleSize::Week => matches!(code, "W" | "1W"),
+        }
+    }
+}
+
+/// Whether the day, week or month began with this candle, as Pine finds it:
+/// by comparing with the candle before, so never on the first.
+pub fn started(unit: Unit) -> Expr {
+    match unit {
+        Unit::Day => value::both(
+            name("new_day"),
+            value::above(name("candle_number"), num(0.0)),
+        ),
+        Unit::Week => value::below(name("weekday"), value::before(name("weekday"))),
+        Unit::Month => value::compare(
+            CompareOp::NotEqual,
+            name("month"),
+            value::before(name("month")),
+        ),
+    }
+}
+
+/// The day of the week counted from 1 for Sunday.
+fn pine_weekday() -> Expr {
+    let after = value::math(MathOp::Remainder, name("weekday"), num(7.0));
+    value::add(after, num(1.0))
+}
+
+fn never_negative(expr: &Expr) -> bool {
+    match expr {
+        Expr::Number(number) => *number >= 0.0,
+        Expr::Name(name) => matches!(
+            name.as_str(),
+            "candle_number"
+                | "hour"
+                | "minute"
+                | "day_of_month"
+                | "month"
+                | "year"
+                | "weekday"
+                | "open"
+                | "high"
+                | "low"
+                | "close"
+                | "volume"
+        ),
+        Expr::Math { op, left, right } => {
+            !matches!(op, MathOp::Subtract) && never_negative(left) && never_negative(right)
+        }
+        _ => false,
+    }
+}

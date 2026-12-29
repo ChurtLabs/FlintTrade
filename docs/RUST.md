@@ -23,6 +23,7 @@ crates/
   py/               flinttrade-py: PyO3 bindings, built by packages/core/native as flinttrade_native
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
+  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script first) into the strategy file, with a line-by-line report, with no input or output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -55,7 +56,22 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 
 `crates/strategy/tests/vectors/pine.json` holds 3,250 made-up candles and the trades PineWASM made from six Pine strategies. The same six written as FlintTrade strategies give the same trades, candle and price, except that TradingView's Supertrend starts by pointing down and so takes one more trade at the start. They have not been compared with TradingView's own trade lists.
 
+Two numbers less than 1e-10 apart are equal, as in Pine, so rounding never decides a comparison.
+
 Not in version 1: candles of a second size, several instruments, option legs chosen by strike, lists, and functions of the user's own.
+
+### Imported strategies
+
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, pinned by commit in the root `Cargo.toml`); the script is only read, never run.
+
+- **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
+- **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.
+- **Choices.** When a setting picks between two ways and only the one it is set to can be converted, the other choice is taken away and the report says so. If it is the chosen way that can't be converted, the line is not converted.
+- **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's compiler is used in these tests only. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
+
+Known gaps, each refused by name: `request.security` for another candle size or instrument, exits from a part of a position, linked entries (`oca_name`), `strategy.order` and `strategy.risk.*`, arrays, maps and own types, `while`, and functions that keep a value between candles.
+
+An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
 
 ### Storage
 

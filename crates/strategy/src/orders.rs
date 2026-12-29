@@ -33,7 +33,8 @@ pub struct Account {
     pub position: Option<Position>,
     /// Entries still waiting to fill.
     pub waiting: Vec<WaitingEntry>,
-    /// The strategy's money, for sizes given as a percentage of it.
+    /// The strategy's money, for sizes given as a percentage of it: with
+    /// closed trades settled and an open position valued at the candle's close.
     pub equity: Option<Decimal>,
     /// Units in one lot today; 1 for shares.
     pub lot_size: Decimal,

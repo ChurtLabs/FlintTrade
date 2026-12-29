@@ -1,0 +1,79 @@
+//! Whole Pine scripts, converted and run on 3,250 made-up 15-minute candles,
+//! against the trades PineWASM makes from the same script. Neither is
+//! TradingView itself.
+
+mod common;
+
+use common::{candles, options, our_trades, their_trades};
+use flinttrade_strategy_import::pine;
+
+/// Checks every trade but the first `skip`. PineWASM does not run versions
+/// before 5, so those come with the same rules written in version 6.
+fn same(source: &str, theirs: &str, skip: usize) {
+    let import = pine::convert(source, &options());
+    let report = &import.report;
+    assert!(report.can_start(), "{report:#?}");
+    let candles = candles();
+    let expected = their_trades(theirs, &candles);
+    let found = our_trades(&import, &candles);
+    let code = flinttrade_strategy::code::write(import.strategy.as_ref().unwrap());
+    assert!(expected.len() > skip + 5, "only {} trades", expected.len());
+    for (index, (found, expected)) in found.iter().zip(&expected[skip..]).enumerate() {
+        assert_eq!(found, expected, "trade {index}\n{code}");
+    }
+    assert_eq!(
+        found.len(),
+        expected.len() - skip,
+        "number of trades\n{code}"
+    );
+}
+
+macro_rules! same_trades {
+    ($($name:ident),+ $(,)?) => {
+        $(#[test]
+        fn $name() {
+            let source = include_str!(concat!("pine/", stringify!($name), ".pine"));
+            same(source, source, 0);
+        })+
+    };
+}
+
+same_trades!(
+    averages,
+    bracket,
+    breakout_stops,
+    ema_cross,
+    equity_size,
+    extremes,
+    limit_adds,
+    loops,
+    opening_range,
+    oscillators,
+    percent_exits,
+    pivots,
+    same_close,
+    sessions,
+    trail,
+    trail_ticks,
+    trend_state,
+);
+
+/// TradingView's Supertrend starts pointing down and FlintTrade's points up,
+/// so Pine takes one trade more when it first turns.
+#[test]
+fn supertrend_after_its_first_trade() {
+    let source = include_str!("pine/supertrend.pine");
+    same(source, source, 1);
+}
+
+#[test]
+fn version_two() {
+    let source = include_str!("pine/version_two.pine");
+    same(source, include_str!("pine/version_two.v6"), 0);
+}
+
+#[test]
+fn version_four() {
+    let source = include_str!("pine/version_four.pine");
+    same(source, include_str!("pine/version_four.v6"), 0);
+}

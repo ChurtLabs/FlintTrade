@@ -100,6 +100,8 @@ pub struct PlainFiller {
     closing: Vec<(u64, Option<String>)>,
     opened_at: Option<IstDateTime>,
     profit: Decimal,
+    /// The last candle's close.
+    close: Decimal,
     updates: Vec<OrderUpdate>,
 }
 
@@ -114,6 +116,7 @@ impl PlainFiller {
             closing: Vec::new(),
             opened_at: None,
             profit: Decimal::ZERO,
+            close: Decimal::ZERO,
             updates: Vec::new(),
         }
     }
@@ -414,6 +417,7 @@ impl Filler for PlainFiller {
             self.travel(from, to, time);
             from = to;
         }
+        self.close = candle.close;
         std::mem::take(&mut self.updates)
     }
 
@@ -446,10 +450,16 @@ impl Filler for PlainFiller {
                     side: waiting.side,
                 })
                 .collect(),
-            equity: self
-                .rules
-                .equity
-                .and_then(|equity| equity.checked_add(self.profit)),
+            equity: self.rules.equity.and_then(|equity| {
+                let settled = equity.checked_add(self.profit)?;
+                self.open.iter().try_fold(settled, |equity, open| {
+                    let gain = match open.side {
+                        Side::Buy => self.close - open.price,
+                        Side::Sell => open.price - self.close,
+                    };
+                    equity.checked_add(gain.checked_mul(open.units)?)
+                })
+            }),
             lot_size: self.rules.lot_size,
         }
     }

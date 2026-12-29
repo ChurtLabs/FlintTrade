@@ -848,6 +848,14 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
     },
+    /// A line of an imported strategy that could not be converted. The file
+    /// can be saved and edited, but it never runs while one is left.
+    NotConverted {
+        /// The line as it was.
+        source: String,
+        /// Why, in plain words.
+        reason: String,
+    },
     /// A comment at the end of a block, with no step to belong to.
     Note(String),
 }

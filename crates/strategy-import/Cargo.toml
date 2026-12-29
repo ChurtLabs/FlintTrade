@@ -1,0 +1,26 @@
+[package]
+name = "flinttrade-strategy-import"
+description = "Turns strategies from other platforms into FlintTrade's strategy file, with a line-by-line report of what was converted"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+flinttrade-strategy = { workspace = true }
+pinewasm_parse = { workspace = true }
+pinewasm_span = { workspace = true }
+pinewasm_syntax = { workspace = true }
+serde = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+pinewasm_compiler = { workspace = true }
+pinewasm_migrate = { workspace = true }
+proptest = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

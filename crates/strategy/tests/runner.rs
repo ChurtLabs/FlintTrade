@@ -4,6 +4,7 @@ mod common;
 
 use common::{OPEN, Ran, candle, candles, dec, flat, instrument, run, run_with, strategy};
 use flinttrade_core::Decimal;
+use flinttrade_strategy::code;
 use flinttrade_strategy::file::{Side, StrategyFile};
 use flinttrade_strategy::orders::{
     Account, Ask, ExitLevel, Fill, FillReason, Filler, OrderState, Quantity,
@@ -89,6 +90,17 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
         &["", "", "4", "3"],
     );
     check("", "total(close, 2)", &["", "21", "24", "25"]);
+    check(
+        "",
+        "candles_since_highest(close, 3) + 1",
+        &["", "", "1", "2"],
+    );
+    check(
+        "",
+        "candles_since_lowest(close, 2) + 1",
+        &["", "2", "2", "1"],
+    );
+    check("", "total_today(close)", &["10", "21", "34", "46"]);
     check("", "10 + change(close)", &["", "11", "12", "9"]);
     check("", "candles_since(close > 12) + 1", &["", "", "1", "2"]);
     check("", "value_when(close > 10, close)", &["", "11", "13", "12"]);
@@ -101,6 +113,21 @@ fn values_read_earlier_candles_and_miss_before_the_first() {
         "2 if crosses_above(close, 12) else 3 if crosses_below(close, 12.5) else 1",
         &["1", "1", "2", "3"],
     );
+}
+
+#[test]
+fn numbers_that_differ_only_by_rounding_are_equal() {
+    let prices = flat(&["10"]);
+    for (expr, expected) in [
+        ("0.1 + 0.2 == 0.3", "2"),
+        ("0.1 + 0.2 > 0.3", "1"),
+        ("0.3 >= 0.1 + 0.2", "2"),
+        ("0.3 != 0.1 + 0.2", "1"),
+        ("0.3 < 0.300001", "2"),
+    ] {
+        let expr = format!("2 if {expr} else 1");
+        assert_eq!(values("", &expr, &prices), some(&[expected]), "{expr}");
+    }
 }
 
 #[test]
@@ -355,6 +382,25 @@ fn money_buys_whole_lots() {
 }
 
 #[test]
+fn equity_counts_what_an_open_position_has_made() {
+    let file = strategy(
+        "exits(open_entries=2)",
+        "    if candle_number == 0:
+        buy(units=100, id=\"first\")
+    if candle_number == 2:
+        buy(equity_percent=100, id=\"second\")",
+    );
+    let rules = PlainRules::of(&file, Decimal::ONE, Some(dec("10000")));
+    let ran = run_with(&file, rules, &flat(&["100", "100", "200", "200"]));
+    // 100 units bought at 100 are worth 20,000 at 200: enough for 100 more.
+    let units = ran.updates.iter().filter_map(|update| match &update.state {
+        OrderState::Filled(fill) => Some(fill.units.normalize().to_string()),
+        _ => None,
+    });
+    assert_eq!(units.collect::<Vec<_>>(), ["100", "100"]);
+}
+
+#[test]
 fn prices_are_clean_decimals() {
     let file = strategy("", "    buy(units=1, limit=101.1 + 0.2, stop=0.1 + 0.2)");
     let ran = run(&file, &flat(&["100"]));
@@ -476,4 +522,41 @@ fn a_saved_run_carries_on_as_if_never_stopped() {
         }
         assert_eq!(decisions, whole.decisions, "saved after {split} candles");
     }
+}
+
+#[test]
+fn the_hour_and_minute_are_numbers() {
+    let prices = flat(&["10", "11", "13", "12"]);
+    let expected = some(&["555", "570", "585", "600"]);
+    assert_eq!(values("", "hour * 60 + minute", &prices), expected);
+}
+
+#[test]
+fn closing_an_entry_that_was_not_converted_is_not_a_second_problem() {
+    let rules =
+        |line: &str| format!("    {line}\n    if close > 1:\n        close_position(\"a\")");
+    let line = "not_converted(\"strategy.entry('a', way)\", reason=\"no side\")";
+    let file = strategy("", &rules(line));
+    assert_eq!(file.check(), Ok(()));
+    let text = code::write(&file).replace(line, "buy(units=1, id=\"b\")");
+    let problems = code::read(&text).unwrap_err();
+    assert_eq!(problems[0].message, "no entry is called \"a\"");
+}
+
+#[test]
+fn a_strategy_with_a_line_not_converted_can_be_saved_but_not_run() {
+    let file = strategy(
+        "",
+        "    if close > 1:\n        buy(units=1)\n        not_converted(\"strategy.exit(qty=1)\", reason=\"part of an entry\")",
+    );
+    let json = file.to_json().unwrap();
+    assert_eq!(StrategyFile::from_json(&json).as_ref(), Ok(&file));
+    assert_eq!(code::read(&code::write(&file)), Ok(file.clone()));
+    let problems = Runner::new(&file, instrument()).unwrap_err();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].place, "/rules/0/action/if/do/1/action");
+    assert_eq!(
+        problems[0].message,
+        "this line was not converted: strategy.exit(qty=1) (part of an entry)"
+    );
 }

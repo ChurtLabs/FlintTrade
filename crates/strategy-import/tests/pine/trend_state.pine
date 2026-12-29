@@ -1,0 +1,14 @@
+//@version=5
+strategy("Trend state", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+mult = input(2.0, "Multiplier")
+atr = ta.atr(10)
+upper = hl2 + mult * atr
+lower = hl2 - mult * atr
+stopLine = 0.0
+stopLine := close > nz(stopLine[1], 0) and close[1] > nz(stopLine[1], 0) ? math.max(nz(stopLine[1]), lower) : close < nz(stopLine[1], 0) and close[1] < nz(stopLine[1], 0) ? math.min(nz(stopLine[1]), upper) : close > nz(stopLine[1], 0) ? lower : upper
+trend = 0
+trend := close > stopLine ? 1 : close < stopLine ? -1 : nz(trend[1], 0)
+if trend == 1 and trend[1] == -1
+    strategy.entry("L", strategy.long)
+if trend == -1 and trend[1] == 1
+    strategy.entry("S", strategy.short)

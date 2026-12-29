@@ -65,4 +65,6 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# PineWASM reads Pine Script for flinttrade-strategy-import. It is not on
+# crates.io; Cargo.toml holds it to one commit.
+allow-git = ["https://github.com/artificial-intelligence-edge/PineWASM"]

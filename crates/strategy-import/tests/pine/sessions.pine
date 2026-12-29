@@ -1,0 +1,17 @@
+//@version=5
+strategy("Sessions", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+sess = input.session("0930-1430", "Trade between")
+from = input.time(timestamp("10 Jan 2026 00:00 +0530"), "From")
+inSession = not na(time(timeframe.period, sess, "Asia/Kolkata"))
+inDates = time >= from and time < timestamp("Asia/Kolkata", 2026, 6, 1, 0, 0)
+monday = dayofweek == dayofweek.monday
+newDay = ta.change(time("D")) != 0
+var int count = 0
+if newDay
+    count := 0
+go = inSession and inDates and not monday and close > open and close > close[1]
+if go and count < 2 and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+    count += 1
+if hour == 15 and minute >= 0
+    strategy.close_all(comment="day end")

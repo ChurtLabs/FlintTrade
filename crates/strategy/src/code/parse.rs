@@ -676,6 +676,15 @@ impl Reader {
             "cancel" => Action::Cancel {
                 id: self.only_id()?,
             },
+            "not_converted" => {
+                let mut inputs = self.call()?;
+                let source = inputs.unnamed(1)?.pop().map(into_text).transpose()?;
+                let (Some(source), Some(reason)) = (source, inputs.text("reason")?) else {
+                    return Err(problem(line, "not_converted takes the line and a reason"));
+                };
+                inputs.done()?;
+                Action::NotConverted { source, reason }
+            }
             "elif" | "else" => return self.error(format!("there is no if for this {word}")),
             "while" => return self.error("repeat with for i in range(from, to)"),
             _ => {

@@ -1,0 +1,14 @@
+//@version=6
+strategy("Pivots", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+var float resistance = na
+var float support = na
+ph = ta.pivothigh(high, 4, 3)
+pl = ta.pivotlow(4, 3)
+if not na(ph)
+    resistance := ph
+if not na(pl)
+    support := pl
+if ta.crossover(close, resistance)
+    strategy.entry("L", strategy.long)
+if ta.crossunder(close, support)
+    strategy.entry("S", strategy.short)

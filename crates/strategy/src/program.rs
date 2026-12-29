@@ -366,9 +366,14 @@ impl Code {
     }
 }
 
+/// Numbers this close are equal: they differ only by rounding. Pine uses the
+/// same width.
+const SAME: f64 = 1e-10;
+
 fn compare(op: CompareOp, left: Value, right: Value) -> bool {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let order = match (left, right) {
+        (Value::Number(a), Value::Number(b)) if (a - b).abs() <= SAME => Some(Equal),
         (Value::Number(a), Value::Number(b)) => a.partial_cmp(&b),
         (Value::Clock(a), Value::Clock(b)) => Some(a.cmp(&b)),
         (Value::Truth(a), Value::Truth(b)) => Some(a.cmp(&b)),
@@ -479,6 +484,8 @@ pub struct Program {
     pub kept: Vec<usize>,
     pub rules: Vec<Do>,
     pub exits: Exits,
+    /// Lines of an import that must be dealt with before it can run.
+    pub not_converted: Vec<Problem>,
 }
 
 /// The first of the account's columns.
@@ -511,6 +518,7 @@ impl Program {
             kept,
             rules: c.rules,
             exits: file.exits.clone(),
+            not_converted: c.not_converted,
         })
     }
 }
@@ -537,6 +545,7 @@ enum Named {
 
 struct Compiler {
     problems: Vec<Problem>,
+    not_converted: Vec<Problem>,
     path: Vec<String>,
     levels: usize,
     names: HashMap<String, (Named, Kind)>,
@@ -549,6 +558,7 @@ struct Compiler {
     reach: usize,
     steps: usize,
     entry_ids: Vec<String>,
+    all_converted: bool,
     default_exits: Protect,
     ema_start: EmaStart,
 }
@@ -563,6 +573,7 @@ impl Compiler {
         columns.resize(CANDLE_WORDS.len() + ACCOUNT_WORDS.len(), Column::Rules);
         Self {
             problems: Vec::new(),
+            not_converted: Vec::new(),
             path: Vec::new(),
             levels: 0,
             names: HashMap::new(),
@@ -575,6 +586,7 @@ impl Compiler {
             reach: 0,
             steps: 0,
             entry_ids: Vec::new(),
+            all_converted: true,
             default_exits: Protect::default(),
             ema_start,
         }
@@ -583,11 +595,14 @@ impl Compiler {
     fn problem(&mut self, message: impl Into<String>) {
         // Enough to work through; one mistake can cause many more.
         if self.problems.len() < 50 {
-            self.problems.push(Problem {
-                place: format!("/{}", self.path.join("/")),
-                message: message.into(),
-            });
+            let place = self.place();
+            let message = message.into();
+            self.problems.push(Problem { place, message });
         }
+    }
+
+    fn place(&self) -> String {
+        format!("/{}", self.path.join("/"))
     }
 
     /// Runs `work` one part further into the file, `levels` of JSON deeper.
@@ -755,7 +770,7 @@ impl Compiler {
                 c.problem("the price step must be above zero");
             }
         });
-        collect_entry_ids(&file.rules, &mut self.entry_ids);
+        self.all_converted = collect_entry_ids(&file.rules, &mut self.entry_ids);
         self.rules = self.within(&"rules", 2, |c| c.block(&file.rules, 0));
     }
 
@@ -1170,6 +1185,15 @@ impl Compiler {
                 }
                 return None;
             }
+            Action::NotConverted { source, reason } => {
+                self.text(source, "the line");
+                self.text(reason, "the reason");
+                self.not_converted.push(Problem {
+                    place: self.place(),
+                    message: format!("this line was not converted: {source} ({reason})"),
+                });
+                return None;
+            }
             Action::Set { name, value } => self.set(name, value),
             Action::If {
                 when,
@@ -1286,6 +1310,7 @@ impl Compiler {
 
     fn known_id(&mut self, id: Option<&String>) {
         if let Some(id) = id
+            && self.all_converted
             && !self.entry_ids.contains(id)
         {
             self.problem(format!("no entry is called {id:?}"));
@@ -1371,13 +1396,16 @@ fn entry_id(entry: &Entry) -> String {
         .unwrap_or_else(|| entry.side.code().to_owned())
 }
 
-fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) {
+/// Adds the entries' names, and answers whether every line was converted. One
+/// that was not may have placed an entry.
+fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) -> bool {
     // Blocks nested past the limit are refused when they are checked; this
     // stops short of them so a hostile file can't use up the stack.
-    fn walk(steps: &[Step], ids: &mut Vec<String>, depth: usize) {
+    fn walk(steps: &[Step], ids: &mut Vec<String>, depth: usize) -> bool {
         if depth > MAX_LEVELS {
-            return;
+            return true;
         }
+        let mut whole = true;
         for step in steps {
             match &step.action {
                 Action::Enter(entry) => {
@@ -1392,16 +1420,18 @@ fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) {
                     otherwise,
                     ..
                 } => {
-                    walk(then, ids, depth + 1);
+                    whole &= walk(then, ids, depth + 1);
                     for branch in otherwise_if {
-                        walk(&branch.then, ids, depth + 1);
+                        whole &= walk(&branch.then, ids, depth + 1);
                     }
-                    walk(otherwise, ids, depth + 1);
+                    whole &= walk(otherwise, ids, depth + 1);
                 }
-                Action::Repeat { body, .. } => walk(body, ids, depth + 1),
+                Action::Repeat { body, .. } => whole &= walk(body, ids, depth + 1),
+                Action::NotConverted { .. } => whole = false,
                 _ => {}
             }
         }
+        whole
     }
-    walk(steps, ids, 0);
+    walk(steps, ids, 0)
 }

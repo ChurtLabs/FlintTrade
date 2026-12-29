@@ -259,6 +259,14 @@ fn action(out: &mut String, indent: usize, action: &Action) {
             let id = id.as_ref().map(|id| text(id)).unwrap_or_default();
             line(out, indent, &format!("cancel({id})"));
         }
+        Action::NotConverted { source, reason } => {
+            let (source, reason) = (text(source), text(reason));
+            line(
+                out,
+                indent,
+                &format!("not_converted({source}, reason={reason})"),
+            );
+        }
         Action::Note(text) => comment(out, indent, Some(text)),
     }
 }

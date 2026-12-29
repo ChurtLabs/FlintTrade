@@ -34,6 +34,9 @@ pub enum Engine {
     Highest(Window),
     Lowest(Window),
     Total(Window),
+    SinceHighest(Window),
+    SinceLowest(Window),
+    TotalToday(Option<f64>),
     Macd(Macd),
     Bollinger(BollingerBands),
     Atr(Atr),
@@ -64,13 +67,33 @@ impl Window {
 
     /// Adds a value and folds the window once it is full.
     fn fold(&mut self, value: f64, with: fn(f64, f64) -> f64) -> Option<f64> {
+        self.push(value)
+            .then(|| self.values.iter().copied().reduce(with))
+            .flatten()
+    }
+
+    /// Adds a value, and answers whether the window is full.
+    fn push(&mut self, value: f64) -> bool {
         if self.values.len() == self.size {
             self.values.pop_front();
         }
         self.values.push_back(value);
-        (self.values.len() == self.size)
-            .then(|| self.values.iter().copied().reduce(with))
-            .flatten()
+        self.values.len() == self.size
+    }
+
+    /// Adds a value and, once the window is full, counts the candles since
+    /// the one no other is `better` than. The latest of equals wins.
+    fn since(&mut self, value: f64, better: fn(&f64, &f64) -> bool) -> Option<f64> {
+        if !self.push(value) {
+            return None;
+        }
+        let mut best = (0_u32, value);
+        for (back, value) in (0_u32..).zip(self.values.iter().rev()) {
+            if better(value, &best.1) {
+                best = (back, *value);
+            }
+        }
+        Some(f64::from(best.0))
     }
 }
 
@@ -109,6 +132,15 @@ pub fn engine(
         "highest" => ("highest", 0, Ok(Engine::Highest(Window::new(period(0))))),
         "lowest" => ("lowest", 0, Ok(Engine::Lowest(Window::new(period(0))))),
         "total" => ("total", 0, Ok(Engine::Total(Window::new(period(0))))),
+        "candles_since_highest" => {
+            let window = Window::new(period(0));
+            ("since_highest", 0, Ok(Engine::SinceHighest(window)))
+        }
+        "candles_since_lowest" => {
+            let window = Window::new(period(0));
+            ("since_lowest", 0, Ok(Engine::SinceLowest(window)))
+        }
+        "total_today" => ("total_today", 0, Ok(Engine::TotalToday(None))),
         "macd" => ("macd", 0, macd()),
         "macd_signal" => ("macd", 1, macd()),
         "macd_histogram" => ("macd", 2, macd()),
@@ -151,6 +183,17 @@ impl Engine {
             Self::Highest(w) => out[0] = some(source.and_then(|v| w.fold(v, f64::max))),
             Self::Lowest(w) => out[0] = some(source.and_then(|v| w.fold(v, f64::min))),
             Self::Total(w) => out[0] = some(source.and_then(|v| w.fold(v, |a, b| a + b))),
+            Self::SinceHighest(w) => out[0] = some(source.and_then(|v| w.since(v, f64::gt))),
+            Self::SinceLowest(w) => out[0] = some(source.and_then(|v| w.since(v, f64::lt))),
+            Self::TotalToday(total) => {
+                if bar.new_day {
+                    *total = None;
+                }
+                if let Some(value) = source {
+                    *total = Some(total.unwrap_or(0.0) + value);
+                }
+                out[0] = some(*total);
+            }
             Self::Macd(e) => {
                 if let Some(bar) = source.and_then(|v| e.update(v)) {
                     out = [some(Some(bar.macd)), some(bar.signal), some(bar.histogram)];

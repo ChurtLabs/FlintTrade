@@ -177,9 +177,13 @@ impl Runner {
     ///
     /// # Errors
     ///
-    /// Every [`Problem`] in the strategy.
+    /// Every [`Problem`] in the strategy, or every line an import left as
+    /// [`Action::NotConverted`](crate::file::Action::NotConverted).
     pub fn new(file: &StrategyFile, instrument: InstrumentId) -> Result<Self, Vec<Problem>> {
         let program = Program::compile(file)?;
+        if !program.not_converted.is_empty() {
+            return Err(program.not_converted);
+        }
         Ok(Self {
             file: file.clone(),
             engines: program.series.iter().map(|s| s.engine.clone()).collect(),
@@ -331,6 +335,8 @@ impl Runner {
             Value::Number(bar.volume),
             Value::Clock(minute_of(candle.open_time)),
             Value::Clock(minute_of(candle.close_time)),
+            Value::Number(f64::from(candle.open_time.time().hour())),
+            Value::Number(f64::from(candle.open_time.time().minute())),
             Value::Number(f64::from(date.day())),
             Value::Number(f64::from(u8::from(date.month()))),
             Value::Number(f64::from(date.year())),
@@ -338,7 +344,7 @@ impl Runner {
             Value::Truth(new_day),
             Value::Number(progress.candles as f64),
         ];
-        const { assert!(ACCOUNT_COLUMN == 13) };
+        const { assert!(ACCOUNT_COLUMN == 15) };
         self.table.start_row(WORK_PER_CANDLE);
         for (column, value) in words.into_iter().enumerate() {
             self.table.set(column, value);
