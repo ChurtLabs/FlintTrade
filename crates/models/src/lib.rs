@@ -27,8 +27,11 @@
 //! [`features`] holds the signal model's feature rows, labels and
 //! walk-forward split, ported from the Python trainer, so the rows the app
 //! scores or trains on are the trainer's own.
+//!
+//! [`jobs`] holds which AI, cloud or local, does each of the three AI jobs.
 
 pub mod features;
+pub mod jobs;
 
 #[cfg(feature = "onnx")]
 mod onnx;

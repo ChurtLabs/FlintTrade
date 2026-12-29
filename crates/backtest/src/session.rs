@@ -20,13 +20,16 @@
 //! assert!(state.is_market_hours);
 //! ```
 
-use flinttrade_core::session::{CashPhase, Venue};
+use flinttrade_core::session::{CashPhase, Venue, standard_hours};
 use time::{Date, Month, Time};
 
 // ---------------------------------------------------------------------------
 // IST offset: UTC+5:30 = 19800 seconds
 // ---------------------------------------------------------------------------
 const IST_OFFSET_SECS: i64 = flinttrade_core::ist::IST.whole_seconds() as i64;
+
+/// 1 January 1970 as a Julian day.
+const UNIX_EPOCH_JULIAN: i32 = 2_440_588;
 
 /// Minutes past midnight of a clock time.
 fn minutes_of(time: Time) -> u32 {
@@ -64,6 +67,9 @@ pub struct SessionConfig {
     pub post_market_end_minutes: u32,
     /// Minutes before close at which squareoff is triggered. Default = 5.
     pub squareoff_buffer_minutes: u32,
+    /// The venue whose close depends on the date, for a preset that follows
+    /// it.
+    dated: Option<Venue>,
 }
 
 impl Default for SessionConfig {
@@ -86,6 +92,7 @@ impl SessionConfig {
             pre_market_start_minutes,
             post_market_end_minutes,
             squareoff_buffer_minutes,
+            dated: None,
         }
     }
 
@@ -102,11 +109,14 @@ impl SessionConfig {
             pre_market_start_minutes: 9 * 60,
             post_market_end_minutes: 16 * 60,
             squareoff_buffer_minutes: 5,
+            dated: None,
         }
     }
 
     /// MCX commodity: MCX's order-entry hours in `flinttrade_core`
-    /// (09:00–23:30), squareoff at 23:25.
+    /// (09:00–23:30), squareoff at 23:25. On the winter dates when MCX closes
+    /// at 23:55, [`SessionTracker`] moves the close, the squareoff and the
+    /// post-market end with it.
     pub fn mcx_commodity() -> Self {
         let (open, close) = gate_minutes(Venue::Mcx);
         Self {
@@ -115,6 +125,7 @@ impl SessionConfig {
             pre_market_start_minutes: 8 * 60 + 45,
             post_market_end_minutes: 23 * 60 + 45,
             squareoff_buffer_minutes: 5,
+            dated: Some(Venue::Mcx),
         }
     }
 
@@ -128,7 +139,23 @@ impl SessionConfig {
             pre_market_start_minutes: 8 * 60 + 45,
             post_market_end_minutes: 17 * 60 + 15,
             squareoff_buffer_minutes: 5,
+            dated: None,
         }
+    }
+
+    /// These hours as they stand on an IST day, counted from 1 January 1970.
+    fn on_day(&self, day: i64) -> Self {
+        let mut hours = self.clone();
+        let close = self.dated.and_then(|venue| {
+            let day = i32::try_from(day).ok()?.checked_add(UNIX_EPOCH_JULIAN)?;
+            standard_hours(venue, Date::from_julian_day(day).ok()?)
+        });
+        if let Some((_, close)) = close {
+            let later = minutes_of(close).saturating_sub(hours.market_close_minutes);
+            hours.market_close_minutes += later;
+            hours.post_market_end_minutes += later;
+        }
+        hours
     }
 
     /// Squareoff time in minutes from midnight.
@@ -246,16 +273,17 @@ impl SessionTracker {
         let _ = (idx, close); // idx and close accepted for API compatibility
 
         let (day, minutes_from_midnight) = Self::to_ist_components(timestamp_ns);
+        let hours = self.config.on_day(day);
 
-        let is_market = minutes_from_midnight >= self.config.market_open_minutes
-            && minutes_from_midnight < self.config.market_close_minutes;
+        let is_market = minutes_from_midnight >= hours.market_open_minutes
+            && minutes_from_midnight < hours.market_close_minutes;
 
-        let is_pre = minutes_from_midnight >= self.config.pre_market_start_minutes
-            && minutes_from_midnight < self.config.market_open_minutes;
+        let is_pre = minutes_from_midnight >= hours.pre_market_start_minutes
+            && minutes_from_midnight < hours.market_open_minutes;
 
         // Post-market: from market close until post_market_end
-        let is_post = minutes_from_midnight >= self.config.market_close_minutes
-            && minutes_from_midnight < self.config.post_market_end_minutes;
+        let is_post = minutes_from_midnight >= hours.market_close_minutes
+            && minutes_from_midnight < hours.post_market_end_minutes;
 
         // Detect new session: different calendar day OR same day but crossed open threshold
         let session_open = if day != self.current_day {
@@ -272,7 +300,7 @@ impl SessionTracker {
             }
         } else if let Some(prev_ts) = prev_timestamp_ns {
             let (_, prev_min) = Self::to_ist_components(prev_ts);
-            let was_pre_or_before = prev_min < self.config.market_open_minutes;
+            let was_pre_or_before = prev_min < hours.market_open_minutes;
             if was_pre_or_before && is_market && !self.in_session {
                 self.reset_session(day, open);
                 true
@@ -298,17 +326,17 @@ impl SessionTracker {
         }
 
         // Squareoff check
-        let squareoff_triggered =
-            if is_market && minutes_from_midnight >= self.config.squareoff_minutes() {
-                if !self.squareoff_triggered_today {
-                    self.squareoff_triggered_today = true;
-                    true
-                } else {
-                    false
-                }
+        let squareoff_triggered = if is_market && minutes_from_midnight >= hours.squareoff_minutes()
+        {
+            if !self.squareoff_triggered_today {
+                self.squareoff_triggered_today = true;
+                true
             } else {
                 false
-            };
+            }
+        } else {
+            false
+        };
 
         // Detect session close:
         // - Current bar is past market close, OR
@@ -328,8 +356,8 @@ impl SessionTracker {
                 Some(nts) => {
                     let (nday, nmin) = Self::to_ist_components(nts);
                     let next_in_session = nday == day
-                        && nmin >= self.config.market_open_minutes
-                        && nmin < self.config.market_close_minutes;
+                        && nmin >= hours.market_open_minutes
+                        && nmin < hours.market_close_minutes;
                     !next_in_session
                 }
             };
@@ -659,6 +687,30 @@ mod tests {
             session_date(2026, 0, 9),
             time::macros::date!(2026 - 01 - 01)
         );
+    }
+
+    /// One tracker over both sides of the winter change: MCX closes at 23:55
+    /// from 2 November 2026.
+    #[test]
+    fn mcx_closes_later_in_winter() {
+        let mut tracker = SessionTracker::new(SessionConfig::mcx_commodity());
+        let mut at = |date: Date, hour: u8, minute: u8| {
+            let time = Time::from_hms(hour, minute, 0).expect("time");
+            let stamp = date
+                .with_time(time)
+                .assume_offset(flinttrade_core::ist::IST);
+            let ns = i64::try_from(stamp.unix_timestamp_nanos()).expect("in range");
+            tracker.update(0, ns, 100.0, 100.0, 100.0, 100.0, None, None)
+        };
+        let day = |month, day| Date::from_calendar_date(2026, month, day).expect("date");
+        let october = day(Month::October, 30);
+        assert!(at(october, 23, 25).squareoff_triggered);
+        assert!(at(october, 23, 35).is_post_market);
+        let november = day(Month::November, 2);
+        let evening = at(november, 23, 35);
+        assert!(evening.is_market_hours && !evening.squareoff_triggered);
+        assert!(at(november, 23, 50).squareoff_triggered);
+        assert!(at(november, 23, 55).is_post_market);
     }
 
     #[test]

@@ -47,5 +47,6 @@ pub mod safety;
 pub mod scan;
 pub mod schedule;
 pub mod session;
+pub mod tries;
 
 pub use rust_decimal::Decimal;

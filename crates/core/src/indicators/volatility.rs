@@ -105,6 +105,42 @@ pub fn atr(high: &[f64], low: &[f64], close: &[f64], period: usize) -> Indicator
 }
 
 // ---------------------------------------------------------------------------
+// Standard deviation
+// ---------------------------------------------------------------------------
+
+/// Population standard deviation of the last `period` values, one bar at a
+/// time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StdDev {
+    window: Window,
+}
+
+impl StdDev {
+    /// A new deviation over `period` bars (at least 1).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 1)?;
+        Ok(Self {
+            window: Window::new(period),
+        })
+    }
+
+    /// Adds a bar and returns the deviation once `period` bars are in.
+    pub fn update(&mut self, value: f64) -> Option<f64> {
+        self.window.push(value);
+        self.window
+            .is_full()
+            .then(|| numeric::pop_std(&self.window.ordered()))
+    }
+}
+
+/// Population standard deviation. The first `period - 1` values are NaN.
+pub fn std_dev(values: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
+    check_len(values.len(), period)?;
+    let mut state = StdDev::new(period)?;
+    Ok(values.iter().map(|&v| or_nan(state.update(v))).collect())
+}
+
+// ---------------------------------------------------------------------------
 // Bollinger Bands
 // ---------------------------------------------------------------------------
 
