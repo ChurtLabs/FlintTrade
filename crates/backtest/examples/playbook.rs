@@ -4,7 +4,7 @@
 //! cargo run --release -p flinttrade-backtest --example playbook -- PLAYBOOK FOLDER SYMBOL...
 //! ```
 //!
-//! PLAYBOOK is `opening_range` or `daily_trend`. FOLDER holds `SYMBOL.json` for each NSE share or fund: a list of
+//! PLAYBOOK is `opening_range` or `daily_trend`. FOLDER holds `SYMBOL.json` for each exchange-traded fund of Indian shares on NSE: a list of
 //! five-minute candles as `[time, open, high, low, close, volume, ...]`, the
 //! oldest first. The record of tries is kept there too, in
 //! `backtest_tries.db`. The year 2026 is sealed, and opened once, only if
@@ -28,6 +28,7 @@ use flinttrade_core::instrument::{
     Instrument, InstrumentId, InstrumentKind, LotSchedule, LotTerms, SettlementKind,
 };
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::charges::FundKind;
 use flinttrade_store::tries::TriesDb;
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
@@ -111,6 +112,7 @@ fn setup(symbol: &str, product: Product) -> Result<Setup, Failure> {
             broker_quantities: Vec::new(),
         },
         product,
+        fund: Some(FundKind::Equity),
         capital: Decimal::from(100_000),
         margin: Margin::Full,
         brokerage: Brokerage::Published {
