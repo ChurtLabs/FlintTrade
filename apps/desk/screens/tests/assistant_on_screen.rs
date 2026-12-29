@@ -144,7 +144,8 @@ fn an_empty_chat_says_what_the_assistant_is_and_sends_what_is_typed() {
             1,
         ),
     );
-    wait_all(&mut app, &["What is a straddle?", "Writing…", "Stop"]);
+    wait_all(&mut app, &["What is a straddle?", "Writing…"]);
+    app.wait_for("label:Stop").expect("the stop button");
     assert_eq!(
         app.screen().input_text("id:assistant-box").unwrap(),
         Some("")

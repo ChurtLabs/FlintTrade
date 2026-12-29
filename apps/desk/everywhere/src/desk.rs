@@ -11,7 +11,7 @@ use flinttrade_screens::{
     chrome::{Brokers, Card, Chrome, Menu, PANEL_MENU_NAME, Pick, Picked, Row, TEMPLATE_MENU},
     look,
     shell::{Action, LayoutChanged, PanelAction, ShellState, ShownLayout},
-    tracking::{Board, Screen, Tone, board::Body},
+    tracking::{Art, Board, Screen, Tone, board::Body},
 };
 use flinttrade_view::{
     theme::{self, DayResult, Palette, ThemeId},
@@ -160,6 +160,7 @@ impl Desk {
             can_add: self.layouts.len() < MOST_LAYOUTS,
             add_label: words::ADD_LAYOUT.to_owned(),
             close_label: words::CLOSE.to_owned(),
+            expand_label: words::FILL_WINDOW.to_owned(),
             empty: self.on_show().widgets.is_empty(),
             font: theme::type_faces::BARLOW.to_owned(),
             grounds: look::grounds(&self.palette()),
@@ -184,8 +185,9 @@ impl Desk {
             body: Body::Empty {
                 heading: heading.to_owned(),
                 detail: detail.to_owned(),
+                art: Art::Box,
             },
-            foot: None,
+            ..Board::default()
         })
     }
 

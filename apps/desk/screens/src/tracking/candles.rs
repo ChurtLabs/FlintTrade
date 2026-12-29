@@ -1,6 +1,9 @@
 //! The candle chart on NSH: candles and volume, the price grid, the time
 //! labels, trend and horizontal lines, the last price and a crosshair; and
-//! the chart widget around one, with its instrument picker; and, while
+//! the strips around one or more ([`Toolbar`], [`strips`]): the instrument,
+//! the candles' length and style and the indicators over the top, the
+//! drawing tools down the left, the stretches of time and the axis's
+//! switches along the bottom; and, while
 //! the host has an adopted signal model and the switch is on, the model's
 //! call on each closed candle: a rising mark under a long, a falling one
 //! over a short, a quiet dot under a flat.
@@ -28,33 +31,165 @@
 //! Every label (the axes, the tags) is a text view over them, as canvas
 //! text is approximate on some platforms.
 
-use nsh_base::{button, theme};
+use nsh_base::{PopoverEvent, button, popover, theme};
 use nsh_core::canvas::CanvasGradient;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::options::{self, Choices};
-use super::{Action, numbers, post, tab_button};
+use super::options::{self, Choice, Choices};
+use super::{Action, numbers, post};
+use crate::chrome::MENU_CLASS;
+use crate::icons::{Glyph, icon_in};
+use crate::look::{LOOK_TOKENS, size as sizes, study_token};
 use crate::theme::{CHART_TOKENS, DOWN_TOKEN, UP_TOKEN};
 
 /// How far one line of a mouse wheel turns, in points: the host's zoom
 /// reads points.
 const WHEEL_LINE: f32 = 20.0;
 
-/// The chart widget: an instrument picker, the price, and the chart or
-/// why there is none.
+/// The chart widget: its strips, and the chart or why there is none.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CandleWidget {
-    /// The words before the picker.
-    pub picker_label: String,
-    /// The instruments on offer.
-    pub picker: Option<Choices>,
-    /// What it shows and its price, or that there is none.
-    pub price: String,
+    /// What the strips around the chart offer.
+    pub bar: Toolbar,
     /// The chart; none while the market has no price for it.
     pub chart: Option<CandleChart>,
     /// What shows in place of the chart.
     pub no_price: String,
+}
+
+/// The strips around a widget's charts. A press on one goes to the widget's
+/// first chart; a widget of several changes them all.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Toolbar {
+    /// The instruments on offer, on a widget that offers a choice.
+    pub picker: Option<Choices>,
+    /// The candles' length.
+    pub interval: Menu,
+    /// How the prices are drawn, a [`Style`] a row.
+    pub style: Menu,
+    /// The indicators, any number of them on.
+    pub studies: Menu,
+    /// The tool in use.
+    pub tool: Tool,
+    /// The drawing tools, top to bottom, each with its name.
+    pub tools: Vec<(Tool, String)>,
+    /// Drawing at the candles' own prices.
+    pub magnet: Switch,
+    /// Hiding the drawings.
+    pub hidden: Switch,
+    /// The price axis in percentages.
+    pub percent: Switch,
+    /// Takes the last drawing back.
+    pub undo: Press,
+    /// Makes it again.
+    pub redo: Press,
+    /// Clears the drawings.
+    pub clear: Press,
+    /// Goes back to the latest candle.
+    pub latest: Press,
+    /// The stretches of time to jump to.
+    pub spans: Vec<String>,
+    /// The model signals' switch, on a chart that offers one.
+    pub signals: Option<SignalSwitch>,
+    /// A short note, such as the frame rate.
+    pub overlay: Option<String>,
+}
+
+/// A list that opens from a strip.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Menu {
+    /// What it changes.
+    pub label: String,
+    /// Its rows.
+    pub rows: Vec<Choice>,
+}
+
+/// Something on a strip that is on or off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Switch {
+    /// What it does.
+    pub label: String,
+    /// Whether it is on.
+    pub on: bool,
+}
+
+/// Something on a strip to press.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Press {
+    /// What it does.
+    pub label: String,
+    /// Whether it would do anything now.
+    pub enabled: bool,
+}
+
+/// How the prices are drawn, in the order the style menu lists them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    /// Filled candles.
+    #[default]
+    Candles,
+    /// Candles whose rises are outlines.
+    Hollow,
+    /// A line through the closes.
+    Line,
+    /// The line with a wash under it.
+    Area,
+}
+
+/// The icon of each [`Style`], in order.
+const STYLE_GLYPHS: [Glyph; 4] = [
+    Glyph::Candles,
+    Glyph::Hollow,
+    Glyph::LineChart,
+    Glyph::AreaChart,
+];
+
+/// The words in a chart's top corner: what it is, the candle under the
+/// pointer or the newest one, and the indicators' values.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Legend {
+    /// The instrument and the candles' length.
+    pub title: String,
+    /// The candle's four prices, each with its letter.
+    pub figures: Vec<(String, String)>,
+    /// The move from the candle before it.
+    pub change: String,
+    /// Whether that candle rose.
+    pub up: bool,
+    /// The indicators: each one's colour, name and value.
+    pub studies: Vec<(usize, String, String)>,
+}
+
+/// The best prices to sell and to buy at, on a chart that shows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quotes {
+    /// The price to sell at, and the word under it.
+    pub sell: (String, String),
+    /// The price to buy at, and the word under it.
+    pub buy: (String, String),
+    /// How far apart they are.
+    pub gap: String,
+    /// What a press on each does; none when they only show the prices.
+    #[serde(default)]
+    pub press: Option<(String, String)>,
+}
+
+/// One indicator's line.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StudyLine {
+    /// Its colour's step.
+    pub colour: usize,
+    /// Whether it is an outer band, drawn fainter.
+    #[serde(default)]
+    pub faint: bool,
+    /// Its value at each closed candle in view, as (index, price).
+    pub points: Vec<(f64, f64)>,
+    /// Its value at the newest candle, while that is in view.
+    #[serde(default)]
+    pub live: Option<(f64, f64)>,
 }
 
 /// One chart, scaled and worded by the host.
@@ -62,11 +197,18 @@ pub struct CandleWidget {
 pub struct CandleChart {
     /// Which of the widget's charts a press names.
     pub chart: usize,
-    /// The tool buttons.
-    pub tools: Tools,
-    /// A short note beside the tools, such as the frame rate.
+    /// The tool in use, which a press on the chart is for.
     #[serde(default)]
-    pub overlay: Option<String>,
+    pub tool: Tool,
+    /// How the prices are drawn.
+    #[serde(default)]
+    pub style: Style,
+    /// The words in its corner.
+    #[serde(default)]
+    pub legend: Legend,
+    /// The best prices, under them.
+    #[serde(default)]
+    pub quotes: Option<Quotes>,
     /// How candles and prices map to the chart's area.
     pub frame: Frame,
     /// The closed candles in view.
@@ -89,7 +231,16 @@ pub struct CandleChart {
     /// Trend lines, each from one (index, price) to another.
     #[serde(default)]
     pub lines: Vec<[(f64, f64); 2]>,
-    /// The first end of a trend line being drawn.
+    /// Boxes, each between two corners.
+    #[serde(default)]
+    pub boxes: Vec<[(f64, f64); 2]>,
+    /// Words beside a drawing: where, and what.
+    #[serde(default)]
+    pub notes: Vec<((f64, f64), String)>,
+    /// The indicators' lines.
+    #[serde(default)]
+    pub studies: Vec<StudyLine>,
+    /// The first end of a drawing being made.
     #[serde(default)]
     pub pending: Option<(f64, f64)>,
     /// What the crosshair reads, where the host last heard the pointer.
@@ -141,26 +292,6 @@ pub struct SignalSwitch {
     pub note: Option<String>,
 }
 
-/// The tool buttons: which tool is in use and each button's words.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tools {
-    /// The tool in use.
-    pub tool: Tool,
-    /// The pan tool's words.
-    pub pan: String,
-    /// The trend line tool's words.
-    pub trend: String,
-    /// The horizontal line tool's words.
-    pub level: String,
-    /// The words on the button that clears the drawings.
-    pub clear: String,
-    /// The words on the button that goes back to the latest candle.
-    pub latest: String,
-    /// The model signals' switch, on a chart that offers one.
-    #[serde(default)]
-    pub signals: Option<SignalSwitch>,
-}
-
 /// What a press on the chart does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,8 +301,44 @@ pub enum Tool {
     Pan,
     /// Two presses draw a trend line.
     Trend,
+    /// Two presses draw a line that runs on.
+    Ray,
     /// A press draws a horizontal line.
     Level,
+    /// Two presses draw a box.
+    Rect,
+    /// Two presses draw the Fibonacci levels between two prices.
+    Fib,
+    /// Two presses measure a move.
+    Measure,
+}
+
+impl Tool {
+    /// Its icon.
+    const fn glyph(self) -> Glyph {
+        match self {
+            Self::Pan => Glyph::Crosshair,
+            Self::Trend => Glyph::TrendLine,
+            Self::Ray => Glyph::Ray,
+            Self::Level => Glyph::LevelLine,
+            Self::Rect => Glyph::Rect,
+            Self::Fib => Glyph::Levels,
+            Self::Measure => Glyph::Ruler,
+        }
+    }
+
+    /// Its test id's ending.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Pan => "pan",
+            Self::Trend => "trend",
+            Self::Ray => "ray",
+            Self::Level => "level",
+            Self::Rect => "rect",
+            Self::Fib => "fib",
+            Self::Measure => "measure",
+        }
+    }
 }
 
 /// How candles and prices map to the chart's area: the plot is its top
@@ -315,50 +482,107 @@ pub enum ChartInput {
     Latest,
     /// Turn the model's calls on or off.
     Signals,
+    /// Candles of another length: the row of the menu.
+    Interval {
+        /// Which row.
+        index: usize,
+    },
+    /// Draw the prices another way: the row of the menu.
+    Style {
+        /// Which row.
+        index: usize,
+    },
+    /// Turn an indicator on or off: the row of the menu.
+    Study {
+        /// Which row.
+        index: usize,
+    },
+    /// Show a stretch of time up to now.
+    Span {
+        /// Which one.
+        index: usize,
+    },
+    /// Turn the magnet on or off.
+    Magnet,
+    /// Hide or show the drawings.
+    Hide,
+    /// Read the price axis in percentages, or in prices.
+    Percent,
+    /// Take the last change to the drawings back.
+    Undo,
+    /// Make it again.
+    Redo,
+    /// The Sell or the Buy price was pressed.
+    Quote {
+        /// Whether it was Sell.
+        sell: bool,
+    },
+}
+
+impl ChartInput {
+    /// Whether it came from the strips around the charts, and so is for
+    /// every chart of a widget of several.
+    #[must_use]
+    pub const fn from_strips(&self) -> bool {
+        matches!(
+            self,
+            Self::Tool { .. }
+                | Self::Clear
+                | Self::Latest
+                | Self::Interval { .. }
+                | Self::Style { .. }
+                | Self::Study { .. }
+                | Self::Span { .. }
+                | Self::Magnet
+                | Self::Hide
+                | Self::Percent
+                | Self::Undo
+                | Self::Redo
+        )
+    }
+}
+
+/// White, for words on the Sell button and a falling price's tag.
+fn white() -> AdaptiveColor {
+    color(rgb(0xff_ffff)).into()
+}
+
+/// The ground of a chart, for a place with no chart in it.
+pub(super) fn ground() -> AdaptiveColor {
+    token(CHART_TOKENS.plot_top, theme().background)
+}
+
+/// A press on the strips, for the widget `key`.
+fn ask(key: &str, input: ChartInput) -> impl Fn() + Clone + 'static {
+    let key = key.to_owned();
+    move || {
+        post(
+            &key,
+            Action::Chart {
+                chart: 0,
+                input: input.clone(),
+            },
+        );
+    }
 }
 
 /// The chart widget `widget` holds, for the widget `key`.
 pub(super) fn draw_widget(key: String, widget: Memo<CandleWidget>) -> AnyElement {
-    let head = computed(move || {
-        widget.with(|w| (w.picker_label.clone(), w.picker.clone(), w.price.clone()))
-    });
+    let bar = computed(move || widget.with(|w| w.bar.clone()));
     let shown = computed(move || widget.with(|w| w.chart.is_some()));
     let k1 = key.clone();
-    view()
-        .size_full()
+    let body = view()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
         .flex_col()
-        .child(dynamic(move || {
-            let (label, picker, price) = head.get();
-            options::row()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(
-                    text(label)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .children(picker.map(|r| options::choices(&k1, r)))
-                .child(view().flex_1())
-                .child(
-                    text(price)
-                        .test_id("chart-price")
-                        .text_sm()
-                        .font_family(numbers)
-                        .tabular_nums()
-                        .text_color(move || theme().foreground),
-                )
-                .into_element()
-        }))
         .child(dynamic(move || {
             if shown.get() {
                 let first = widget
                     .with_untracked(|w| w.chart.clone())
                     .unwrap_or_default();
                 return draw_chart(
-                    key.clone(),
+                    k1.clone(),
                     computed(move || widget.with(|w| w.chart.clone()).unwrap_or(first.clone())),
                     None,
                 );
@@ -367,6 +591,7 @@ pub(super) fn draw_widget(key: String, widget: Memo<CandleWidget>) -> AnyElement
                 .flex_1()
                 .items_center()
                 .justify_center()
+                .bg(ground)
                 .child(
                     text(move || widget.with(|w| w.no_price.clone()))
                         .test_id("chart-no-price")
@@ -375,77 +600,321 @@ pub(super) fn draw_widget(key: String, widget: Memo<CandleWidget>) -> AnyElement
                 )
                 .into_element()
         }))
-        .into_element()
+        .into_element();
+    strips(key, bar, None, body)
 }
 
-/// The chart `chart` holds, with its tools over it, for the widget `key`.
-/// A grab on it gives `focus` the keyboard, when there is one.
+/// The chart `chart` holds, for the widget `key`. A grab on it gives `focus`
+/// the keyboard, when there is one.
 pub(super) fn draw_chart(
     key: String,
     chart: Memo<CandleChart>,
     focus: Option<ElementRef>,
 ) -> AnyElement {
-    let tools = computed(move || chart.with(|c| (c.chart, c.tools.clone(), c.overlay.clone())));
-    let k1 = key.clone();
     view()
         .flex_1()
         .min_h_0()
         .flex_col()
-        .child(dynamic(move || {
-            let (id, tools, overlay) = tools.get();
-            tool_row(&k1, id, tools, overlay)
-        }))
         .child(plot_area(key, chart, focus))
         .into_element()
 }
 
-/// The tool buttons, and the note beside them.
-fn tool_row(key: &str, id: usize, t: Tools, overlay: Option<String>) -> AnyElement {
-    let tool = |label: String, which: Tool| {
-        let key = key.to_owned();
-        tab_button(label, t.tool == which, move || {
-            post(
-                &key,
-                Action::Chart {
-                    chart: id,
-                    input: ChartInput::Tool { tool: which },
-                },
-            );
-        })
-    };
-    let plain = |label: String, input: ChartInput| {
-        let key = key.to_owned();
-        button()
-            .rounded_md()
-            .px_2()
-            .py_0p5()
-            .active(|s| s.bg(move || theme().accent))
-            .on_press(move || {
-                post(
-                    &key,
-                    Action::Chart {
-                        chart: id,
-                        input: input.clone(),
-                    },
-                );
-            })
-            .child(text(label).text_xs().text_color(move || theme().foreground))
-            .into_element()
-    };
+/// `body`, one chart or several, with the strips `bar` holds around it, for
+/// the widget `key`: `lead` first in the top one.
+pub(super) fn strips(
+    key: String,
+    bar: Memo<Toolbar>,
+    lead: Option<AnyElement>,
+    body: AnyElement,
+) -> AnyElement {
+    let band = || token(LOOK_TOKENS.chart_band, theme().border);
+    let ground = || token(CHART_TOKENS.paper, theme().background);
+    let (k1, k2, k3) = (key.clone(), key.clone(), key);
     view()
+        .size_full()
+        .flex_col()
+        .gap(px(3.0))
+        .bg(band)
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .bg(ground)
+                .children(lead)
+                .child(dynamic(move || top_strip(&k1, bar.get()))),
+        )
+        .child(
+            view()
+                .flex_1()
+                .min_h_0()
+                .flex_row()
+                .gap(px(3.0))
+                .child(
+                    view()
+                        .flex_none()
+                        .w(px(STRIP_W))
+                        .h_full()
+                        .bg(ground)
+                        .child(dynamic(move || tool_strip(&k2, bar.get()))),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_col()
+                        .child(body)
+                        .child(dynamic(move || bottom_strip(&k3, bar.get()))),
+                ),
+        )
+        .into_element()
+}
+
+/// How wide the strip of drawing tools is, and how high the other two are.
+const STRIP_W: f32 = 44.0;
+const STRIP_H: f32 = 38.0;
+
+/// A thin line between two groups on a strip.
+fn rule(upright: bool) -> AnyElement {
+    let line = view()
+        .flex_none()
+        .bg(|| token(CHART_TOKENS.dim, theme().border).opacity(0.45));
+    if upright {
+        line.w(px(1.0)).h(px(20.0)).mx_1()
+    } else {
+        line.h(px(1.0)).w(px(26.0)).my_1()
+    }
+    .into_element()
+}
+
+/// The ink of a control on a strip.
+fn strip_ink(on: bool, enabled: bool) -> AdaptiveColor {
+    let t = theme();
+    if on {
+        token(LOOK_TOKENS.chart_on_ink, t.foreground)
+    } else if enabled {
+        token(CHART_TOKENS.ink, t.foreground)
+    } else {
+        token(CHART_TOKENS.dim, t.muted_foreground)
+    }
+}
+
+/// The colour under a control on a strip while the pointer is on it.
+fn strip_hover() -> AdaptiveColor {
+    token(LOOK_TOKENS.chart_hover, theme().accent)
+}
+
+/// An icon on a strip that does something when pressed: filled while `on`,
+/// quiet while not `enabled`.
+fn strip_glyph(
+    test_id: &str,
+    glyph: Glyph,
+    name: String,
+    on: bool,
+    enabled: bool,
+    press: impl Fn() + 'static,
+) -> AnyElement {
+    button()
+        .test_id(test_id)
+        .selected(on)
+        .disabled(!enabled)
+        .accessibility_label(name.clone())
+        .tooltip(text(name))
+        .flex_none()
+        .size(px(30.0))
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .when(on, |b| b.bg(|| token(LOOK_TOKENS.chart_on, theme().accent)))
+        .when(!on && enabled, |b| b.hover(|s| s.bg(strip_hover)))
+        .on_press(press)
+        .child(icon_in(glyph, 20.0, move || strip_ink(on, enabled)))
+        .into_element()
+}
+
+/// Words on a strip that do something when pressed.
+fn strip_words(test_id: &str, words: String, on: bool, press: impl Fn() + 'static) -> AnyElement {
+    button()
+        .test_id(test_id)
+        .selected(on)
+        .flex_none()
+        .h(px(28.0))
+        .px_2()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .when(on, |b| b.bg(|| token(LOOK_TOKENS.chart_on, theme().accent)))
+        .when(!on, |b| b.hover(|s| s.bg(strip_hover)))
+        .on_press(press)
+        .child(
+            text(words)
+                .text_sm()
+                .number_of_lines(1)
+                .text_color(move || strip_ink(on, true)),
+        )
+        .into_element()
+}
+
+/// A list that opens from `face`, a row for each of `menu`'s. The chosen
+/// rows are ticked.
+fn strip_menu(
+    key: &str,
+    test_id: &str,
+    menu: Menu,
+    face: impl IntoElement,
+    glyphs: &'static [Glyph],
+    input: fn(usize) -> ChartInput,
+) -> AnyElement {
+    let open = signal(false);
+    let trigger = view()
+        .test_id(test_id)
+        .focusable(true)
+        .role(AccessibilityRole::Button)
+        .label(SharedString::from(menu.label))
         .flex_none()
         .flex_row()
         .items_center()
-        .gap_1()
-        .p_1()
-        .child(tool(t.pan, Tool::Pan))
-        .child(tool(t.trend, Tool::Trend))
-        .child(tool(t.level, Tool::Level))
-        .child(plain(t.clear, ChartInput::Clear))
-        .child(plain(t.latest, ChartInput::Latest))
-        .children(t.signals.map(|s| signal_switch(key, id, s)))
-        .child(view().flex_1())
-        .children(overlay.map(|words| {
+        .h(px(30.0))
+        .px_2()
+        .gap_1p5()
+        .rounded_md()
+        .hover(|s| s.bg(strip_hover))
+        .child(face)
+        .into_element();
+    let rows = menu.rows.into_iter().enumerate().map(|(index, row)| {
+        let press = ask(key, input(index));
+        let chosen = row.chosen;
+        button()
+            .test_id(&format!("{test_id}-{index}"))
+            .selected(chosen)
+            .flex_row()
+            .items_center()
+            .min_h(px(sizes::MENU_ROW))
+            .min_w(px(150.0))
+            .px_3()
+            .gap_3()
+            .rounded_md()
+            .hover(|s| s.bg(|| token(LOOK_TOKENS.menu_hover, theme().accent)))
+            .on_press(move || {
+                open.set(false);
+                press();
+            })
+            .children(
+                glyphs
+                    .get(index)
+                    .map(|&g| icon_in(g, 16.0, || theme().foreground).into_element()),
+            )
+            .child(
+                text(row.label)
+                    .flex_1()
+                    .text_xs()
+                    .text_color(|| theme().foreground),
+            )
+            .children(
+                chosen.then(|| icon_in(Glyph::Check, 14.0, || theme().foreground).into_element()),
+            )
+    });
+    popover()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &PopoverEvent| {
+            if let PopoverEvent::OpenChange(next, _) = event {
+                open.set(*next);
+            }
+        })
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(px(4.0))
+        .margin(px(8.0))
+        .popup_class(MENU_CLASS)
+        .trigger(trigger)
+        .child(view().flex_col().children(rows))
+        .into_element()
+}
+
+/// The strip over the charts: the instrument, the candles' length and
+/// style, the indicators, the model's calls and the drawings' undo.
+fn top_strip(key: &str, t: Toolbar) -> AnyElement {
+    let chosen = |menu: &Menu| menu.rows.iter().position(|r| r.chosen).unwrap_or(0);
+    let length = t
+        .interval
+        .rows
+        .get(chosen(&t.interval))
+        .map(|r| r.label.clone())
+        .unwrap_or_default();
+    let style = STYLE_GLYPHS[chosen(&t.style).min(STYLE_GLYPHS.len() - 1)];
+    let studies = t.studies.rows.iter().filter(|r| r.chosen).count();
+    let words = |words: String| {
+        text(words)
+            .text_sm()
+            .number_of_lines(1)
+            .text_color(|| strip_ink(false, true))
+    };
+    view()
+        .flex_1()
+        .min_w_0()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .min_h(px(STRIP_H))
+        .px_1p5()
+        .gap_0p5()
+        .children(t.picker.map(|r| {
+            view()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(options::choices(key, r))
+                .child(rule(true))
+        }))
+        .child(strip_menu(
+            key,
+            "chart-interval",
+            t.interval,
+            words(length),
+            &[],
+            |index| ChartInput::Interval { index },
+        ))
+        .child(rule(true))
+        .child(strip_menu(
+            key,
+            "chart-style",
+            t.style,
+            icon_in(style, 20.0, || strip_ink(false, true)),
+            &STYLE_GLYPHS,
+            |index| ChartInput::Style { index },
+        ))
+        .child(rule(true))
+        .child(strip_menu(
+            key,
+            "chart-studies",
+            t.studies,
+            view()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(icon_in(Glyph::Formula, 20.0, || strip_ink(false, true)))
+                .children((studies > 0).then(|| words(studies.to_string()))),
+            &[],
+            |index| ChartInput::Study { index },
+        ))
+        .children(t.signals.map(|s| signal_switch(key, s)))
+        .child(rule(true))
+        .child(strip_glyph(
+            "chart-undo",
+            Glyph::Undo,
+            t.undo.label,
+            false,
+            t.undo.enabled,
+            ask(key, ChartInput::Undo),
+        ))
+        .child(strip_glyph(
+            "chart-redo",
+            Glyph::Redo,
+            t.redo.label,
+            false,
+            t.redo.enabled,
+            ask(key, ChartInput::Redo),
+        ))
+        .children(t.overlay.map(|words| {
             text(words)
                 .text_xs()
                 .font_family(numbers)
@@ -454,49 +923,298 @@ fn tool_row(key: &str, id: usize, t: Tools, overlay: Option<String>) -> AnyEleme
         .into_element()
 }
 
-/// The model signals' switch: outlined, filled while on, quiet and
-/// inert while there is no model; its note after it.
-fn signal_switch(key: &str, id: usize, s: SignalSwitch) -> AnyElement {
-    let (key, on, available) = (key.to_owned(), s.on && s.available, s.available);
+/// The strip of drawing tools down the left, with what changes how they
+/// draw and what clears them under it.
+fn tool_strip(key: &str, t: Toolbar) -> AnyElement {
+    let current = t.tool;
+    let tools = t.tools.into_iter().map(|(tool, name)| {
+        strip_glyph(
+            &format!("chart-tool-{}", tool.name()),
+            tool.glyph(),
+            name,
+            tool == current,
+            true,
+            ask(key, ChartInput::Tool { tool }),
+        )
+    });
+    scroll()
+        .size_full()
+        .child(
+            view()
+                .flex_col()
+                .items_center()
+                .py_1p5()
+                .gap_1()
+                .children(tools)
+                .child(rule(false))
+                .child(strip_glyph(
+                    "chart-magnet",
+                    Glyph::Magnet,
+                    t.magnet.label,
+                    t.magnet.on,
+                    true,
+                    ask(key, ChartInput::Magnet),
+                ))
+                .child(strip_glyph(
+                    "chart-hide",
+                    if t.hidden.on {
+                        Glyph::EyeOff
+                    } else {
+                        Glyph::Eye
+                    },
+                    t.hidden.label,
+                    t.hidden.on,
+                    true,
+                    ask(key, ChartInput::Hide),
+                ))
+                .child(rule(false))
+                .child(strip_glyph(
+                    "chart-clear",
+                    Glyph::Bin,
+                    t.clear.label,
+                    false,
+                    t.clear.enabled,
+                    ask(key, ChartInput::Clear),
+                )),
+        )
+        .into_element()
+}
+
+/// The strip under the charts: how much time they show, and how the price
+/// axis reads.
+fn bottom_strip(key: &str, t: Toolbar) -> AnyElement {
+    let latest = ask(key, ChartInput::Latest);
     view()
+        .flex_none()
         .flex_row()
         .items_center()
-        .gap_1()
+        .h(px(STRIP_H))
+        .px_1p5()
+        .gap_0p5()
+        .border_t_1()
+        .border_color(|| token(LOOK_TOKENS.chart_band, theme().border))
+        .bg(|| token(CHART_TOKENS.paper, theme().background))
+        .children(t.spans.into_iter().enumerate().map(|(index, span)| {
+            strip_words(
+                &format!("chart-span-{index}"),
+                span,
+                false,
+                ask(key, ChartInput::Span { index }),
+            )
+        }))
+        .child(view().flex_1())
         .child(
             button()
-                .test_id("chart-signals")
-                .selected(on)
+                .test_id("chart-percent")
+                .selected(t.percent.on)
+                .accessibility_label(t.percent.label.clone())
+                .tooltip(text(t.percent.label))
+                .flex_none()
+                .size(px(28.0))
+                .items_center()
+                .justify_center()
                 .rounded_md()
-                .px_2()
-                .py_0p5()
-                .border_1()
-                .border_color(move || theme().border)
-                .when(on, |b| b.bg(move || theme().accent))
-                .when(available, |b| b.active(|s| s.bg(move || theme().accent)))
-                .on_press(move || {
-                    if available {
-                        post(
-                            &key,
-                            Action::Chart {
-                                chart: id,
-                                input: ChartInput::Signals,
-                            },
-                        );
-                    }
+                .when(t.percent.on, |b| {
+                    b.bg(|| token(LOOK_TOKENS.chart_on, theme().accent))
                 })
-                .child(text(s.label).text_xs().text_color(move || {
-                    if available {
-                        theme().foreground
-                    } else {
-                        theme().muted_foreground
-                    }
-                })),
+                .hover(|s| s.bg(strip_hover))
+                .on_press(ask(key, ChartInput::Percent))
+                .child(
+                    text("%")
+                        .text_sm()
+                        .text_color(move || strip_ink(t.percent.on, true)),
+                ),
         )
-        .children(s.note.map(|note| {
-            text(note)
-                .test_id("chart-signals-note")
-                .text_xs()
-                .text_color(move || theme().muted_foreground)
+        .child(strip_words(
+            "chart-latest",
+            t.latest.label,
+            !t.latest.enabled,
+            latest,
+        ))
+        .into_element()
+}
+
+/// The model signals' switch: filled while on, quiet and inert while there
+/// is no model, its note in its tooltip.
+fn signal_switch(key: &str, s: SignalSwitch) -> AnyElement {
+    let on = s.on && s.available;
+    let name = match s.note {
+        Some(note) => format!("{}. {note}", s.label),
+        None => s.label,
+    };
+    strip_glyph(
+        "chart-signals",
+        Glyph::Model,
+        name,
+        on,
+        s.available,
+        ask(key, ChartInput::Signals),
+    )
+}
+
+/// The words in a chart's top corner, and the Sell and Buy prices under
+/// them. The words let the pointer through to the chart.
+fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement {
+    let legend = computed(move || chart.with(|c| c.legend.clone()));
+    let quotes = computed(move || chart.with(|c| c.quotes.clone()));
+    let wide = computed(move || chart.with(|c| (c.frame.w - 16.0).max(40.0)));
+    view()
+        .absolute()
+        .left(px(8.0))
+        .top(px(8.0))
+        .flex_col()
+        .items_start()
+        .gap_1p5()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(dynamic(move || {
+            let l = legend.get();
+            let (up, width) = (l.up, wide.get());
+            let tone = move || {
+                let t = theme();
+                if up {
+                    token(UP_TOKEN, t.primary)
+                } else {
+                    token(DOWN_TOKEN, t.destructive)
+                }
+            };
+            let ink = || token(CHART_TOKENS.ink, theme().foreground);
+            let figure = |words: String| {
+                text(words)
+                    .text_size(px(13.0))
+                    .number_of_lines(1)
+                    .font_family(numbers)
+                    .tabular_nums()
+            };
+            view()
+                .max_w(px(width))
+                .flex_col()
+                .gap_0p5()
+                .pointer_events(PointerEvents::None)
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(8.0))
+                        .child(
+                            text(l.title)
+                                .test_id("chart-title")
+                                .text_size(px(15.0))
+                                .number_of_lines(1)
+                                .text_color(ink),
+                        )
+                        .children(l.figures.into_iter().map(|(letter, value)| {
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .child(figure(letter).text_color(ink))
+                                .child(figure(value).text_color(tone))
+                        }))
+                        .child(figure(l.change).text_color(tone)),
+                )
+                .children(l.studies.into_iter().map(|(colour, name, value)| {
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .child(figure(name).text_xs().text_color(ink))
+                        .child(
+                            figure(value).text_xs().text_color(move || {
+                                token(&study_token(colour), theme().foreground)
+                            }),
+                        )
+                }))
+                .into_element()
+        }))
+        .child(dynamic(move || {
+            let Some(q) = quotes.get() else {
+                return view().into_element();
+            };
+            let names = q.press.clone();
+            let side = |sell: bool, (price, word): (String, String)| {
+                let ink = move || {
+                    if sell {
+                        white()
+                    } else {
+                        token(LOOK_TOKENS.chart_buy_ink, theme().background)
+                    }
+                };
+                let ground = move || {
+                    let t = theme();
+                    if sell {
+                        token(DOWN_TOKEN, t.destructive)
+                    } else {
+                        token(LOOK_TOKENS.chart_buy, t.primary)
+                    }
+                };
+                let face = view()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .h(px(34.0))
+                    .min_w(px(72.0))
+                    .px_2()
+                    .rounded_md()
+                    .bg(ground)
+                    .child(
+                        text(price)
+                            .text_size(px(13.0))
+                            .line_height(px(15.0))
+                            .number_of_lines(1)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(numbers)
+                            .tabular_nums()
+                            .text_color(ink),
+                    )
+                    .child(
+                        text(word)
+                            .text_size(px(11.0))
+                            .line_height(px(13.0))
+                            .text_color(ink),
+                    );
+                let test_id = if sell { "chart-sell" } else { "chart-buy" };
+                match &names {
+                    None => face
+                        .test_id(test_id)
+                        .pointer_events(PointerEvents::None)
+                        .into_element(),
+                    Some((for_sell, for_buy)) => {
+                        let name = if sell { for_sell } else { for_buy }.clone();
+                        let key = key.clone();
+                        button()
+                            .test_id(test_id)
+                            .accessibility_label(name.clone())
+                            .tooltip(text(name))
+                            .rounded_md()
+                            .hover(|s| s.opacity(0.88))
+                            .on_press(move || {
+                                post(
+                                    &key,
+                                    Action::Chart {
+                                        chart: id.get_untracked(),
+                                        input: ChartInput::Quote { sell },
+                                    },
+                                );
+                            })
+                            .child(face)
+                            .into_element()
+                    }
+                }
+            };
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(side(true, q.sell))
+                .child(
+                    text(q.gap)
+                        .text_size(px(11.0))
+                        .font_family(numbers)
+                        .tabular_nums()
+                        .text_color(|| token(CHART_TOKENS.ink, theme().foreground)),
+                )
+                .child(side(false, q.buy))
+                .into_element()
         }))
         .into_element()
 }
@@ -507,9 +1225,13 @@ struct Still {
     frame: Frame,
     bars: Vec<Bar>,
     volume_top: f64,
+    style: Style,
     grid: Vec<f64>,
+    times: Vec<f64>,
     levels: Vec<f64>,
     lines: Vec<[(f64, f64); 2]>,
+    boxes: Vec<[(f64, f64); 2]>,
+    studies: Vec<StudyLine>,
     signals: Vec<SignalMark>,
 }
 
@@ -519,7 +1241,19 @@ impl Still {
             frame: c.frame,
             bars: c.bars.clone(),
             volume_top: c.volume_top,
+            style: c.style,
             grid: c.grid.iter().map(|t| t.at).collect(),
+            times: c.times.iter().map(|t| t.at).collect(),
+            boxes: c.boxes.clone(),
+            // Without the newest candle's values, which every tick moves.
+            studies: c
+                .studies
+                .iter()
+                .map(|line| StudyLine {
+                    live: None,
+                    ..line.clone()
+                })
+                .collect(),
             levels: c.levels.iter().map(|t| t.at).collect(),
             lines: c.lines.clone(),
             signals: c.signals.clone(),
@@ -528,12 +1262,27 @@ impl Still {
 }
 
 /// What the live canvas draws.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Live {
     frame: Frame,
+    style: Style,
     bar: Option<Bar>,
+    /// The close before the newest candle, which a line goes on from.
+    before: Option<(f64, f64)>,
+    /// The indicators' last steps: colour, whether faint, from and to.
+    #[allow(clippy::type_complexity)]
+    steps: Vec<(usize, bool, (f64, f64), (f64, f64))>,
     volume_top: f64,
     last: f64,
+    up: bool,
+}
+
+/// Whether the newest candle is one that rose.
+fn rising(c: &CandleChart) -> bool {
+    c.live
+        .as_ref()
+        .or(c.bars.last())
+        .is_none_or(|b| b.close >= b.open)
 }
 
 /// The plot, its axes and their labels, taking the pointer.
@@ -546,13 +1295,22 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
     let live = computed(move || {
         chart.with(|c| Live {
             frame: c.frame,
+            style: c.style,
             bar: c.live,
+            before: c.bars.last().map(|b| (b.at, b.close)),
+            steps: c
+                .studies
+                .iter()
+                .filter_map(|l| Some((l.colour, l.faint, *l.points.last()?, l.live?)))
+                .collect(),
             volume_top: c.volume_top,
             last: c.last.at,
+            up: rising(c),
         })
     });
     let pending = computed(move || chart.with(|c| c.pending));
-    let tool = computed(move || chart.with(|c| c.tools.tool));
+    let corner = corner(key.clone(), chart, id);
+    let tool = computed(move || chart.with(|c| c.tool));
     let send = move |input: ChartInput| {
         post(
             &key,
@@ -578,8 +1336,8 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
         .min_h(px(120.0))
         .relative()
         .cursor(move || match tool.get() {
-            Tool::Pan => Cursor::Grab,
-            Tool::Trend | Tool::Level => Cursor::Crosshair,
+            Tool::Pan => Cursor::Default,
+            _ => Cursor::Crosshair,
         })
         .on_layout(move |b: &Bounds<Points>| {
             let size = (b.size.width.0, b.size.height.0);
@@ -657,6 +1415,7 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
                 .h_full(),
         )
         .child(labels(chart, frame, hover))
+        .child(corner)
         .into_element()
 }
 
@@ -704,18 +1463,59 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
             .fill_color(grid)
             .fill_rect(0.0, f.y(level).round(), f.w, 1.0);
     }
+    for x in s.times.iter().map(|&at| f.x(at).round()) {
+        if (0.0..f.w).contains(&x) {
+            d = d.fill_color(grid).fill_rect(x, 0.0, 1.0, f.h);
+        }
+    }
     d = d
         .save()
         .begin_path()
         .rect(bounds(point(px(0.0), px(0.0)), size(px(f.w), px(f.h))))
         .clip();
     for bar in &s.bars {
-        d = candle(d, &f, bar, s.volume_top);
+        d = volume(d, &f, bar, s.volume_top);
+    }
+    match s.style {
+        Style::Candles | Style::Hollow => {
+            for bar in &s.bars {
+                d = candle(d, &f, bar, s.style);
+            }
+        }
+        Style::Line | Style::Area => {
+            let closes: Vec<_> = s.bars.iter().map(|b| (b.at, b.close)).collect();
+            if s.style == Style::Area {
+                d = wash(d, &f, &closes);
+            }
+            d = line(d, &f, &closes, line_ink(), 2.0);
+        }
+    }
+    for study in &s.studies {
+        d = line(
+            d,
+            &f,
+            &study.points,
+            study_ink(study.colour, study.faint),
+            1.5,
+        );
     }
     for mark in &s.signals {
         d = call_mark(d, &f, mark);
     }
     let ink = chart_ink(CHART_TOKENS.ink, t.foreground);
+    let drawn = hsla(t.primary);
+    for [a, b] in &s.boxes {
+        let (x0, x1) = (f.x(a.0).min(f.x(b.0)), f.x(a.0).max(f.x(b.0)));
+        let (y0, y1) = (f.y(a.1).min(f.y(b.1)), f.y(a.1).max(f.y(b.1)));
+        d = d
+            .fill_color(drawn.opacity(0.14))
+            .fill_rect(x0, y0, x1 - x0, y1 - y0)
+            .fill_color(drawn)
+            .fill_rect(x0, y0, x1 - x0, 1.0)
+            .fill_rect(x0, y1, x1 - x0, 1.0)
+            .fill_rect(x0, y0, 1.0, y1 - y0)
+            .fill_rect(x1, y0, 1.0, y1 - y0);
+    }
     for &level in &s.levels {
         d = d.fill_color(ink).fill_rect(0.0, f.y(level), f.w, 1.0);
     }
@@ -731,31 +1531,96 @@ fn still_drawing(s: &Still, (width, height): (f32, f32)) -> Painter {
     d.restore()
 }
 
-/// One candle and its volume, the volume against `top` and never past a
-/// sixth and a bit of the plot.
-#[allow(clippy::cast_possible_truncation)]
-fn candle(d: Painter, f: &Frame, bar: &Bar, top: f64) -> Painter {
-    let ink = candle_ink(bar);
-    let x = f.x(bar.at);
-    let body_w = (f.bar_w * 0.7).max(1.0);
-    let vol_h = f.h * 0.15;
-    let vh = if top > 0.0 {
-        (vol_h * (bar.volume / top) as f32).min(vol_h)
-    } else {
-        0.0
+/// The colour of the line through the closes.
+fn line_ink() -> Hsla {
+    chart_ink(&study_token(0), theme().primary)
+}
+
+/// An indicator's colour, fainter for an outer band.
+fn study_ink(colour: usize, faint: bool) -> Hsla {
+    let ink = chart_ink(&study_token(colour), theme().foreground);
+    if faint { ink.opacity(0.55) } else { ink }
+}
+
+/// A line through `points`, each an (index, price).
+fn line(d: Painter, f: &Frame, points: &[(f64, f64)], ink: Hsla, width: f32) -> Painter {
+    let Some((first, rest)) = points.split_first() else {
+        return d;
     };
-    let top_y = f.y(bar.open.max(bar.close));
-    let body_h = (f.y(bar.open.min(bar.close)) - top_y).max(1.0);
-    d.fill_color(ink.opacity(0.25))
-        .fill_rect(x - body_w / 2.0, f.h - vh, body_w, vh)
-        .fill_color(ink)
-        .fill_rect(
-            x - 0.5,
-            f.y(bar.high),
-            1.0,
-            (f.y(bar.low) - f.y(bar.high)).max(1.0),
-        )
-        .fill_rect(x - body_w / 2.0, top_y, body_w, body_h)
+    let mut d = d
+        .stroke_color(ink)
+        .line_width(width)
+        .begin_path()
+        .move_to(f.x(first.0), f.y(first.1));
+    for &(at, price) in rest {
+        d = d.line_to(f.x(at), f.y(price));
+    }
+    d.stroke()
+}
+
+/// The wash under the line through `points`.
+fn wash(d: Painter, f: &Frame, points: &[(f64, f64)]) -> Painter {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return d;
+    };
+    let mut d = d
+        .fill_color(line_ink().opacity(0.14))
+        .begin_path()
+        .move_to(f.x(first.0), f.h);
+    for &(at, price) in points {
+        d = d.line_to(f.x(at), f.y(price));
+    }
+    d.line_to(f.x(last.0), f.h).close_path().fill()
+}
+
+/// One candle's volume, against `top` and never past a sixth and a bit of
+/// the plot.
+#[allow(clippy::cast_possible_truncation)]
+fn volume(d: Painter, f: &Frame, bar: &Bar, top: f64) -> Painter {
+    if top <= 0.0 {
+        return d;
+    }
+    let most = f.h * 0.11;
+    let high = (most * (bar.volume / top) as f32).min(most);
+    let (left, width) = body(f, bar);
+    d.fill_color(candle_ink(bar).opacity(0.18))
+        .fill_rect(left, f.h - high, width, high)
+}
+
+/// A candle's body: its left edge and its width, on whole points so every
+/// candle is as wide as the next.
+fn body(f: &Frame, bar: &Bar) -> (f32, f32) {
+    let width = (f.bar_w * 0.78).floor().max(1.0);
+    // An odd width has a middle point for the wick.
+    let width = if width > 2.0 && width % 2.0 == 0.0 {
+        width - 1.0
+    } else {
+        width
+    };
+    ((f.x(bar.at) - width / 2.0).round(), width)
+}
+
+/// One candle: its wick, and its body filled, or in outline when it rose
+/// and `style` is hollow.
+fn candle(d: Painter, f: &Frame, bar: &Bar, style: Style) -> Painter {
+    let ink = candle_ink(bar);
+    let (left, width) = body(f, bar);
+    let middle = left + (width / 2.0).floor();
+    let top = f.y(bar.open.max(bar.close)).round();
+    let bottom = f.y(bar.open.min(bar.close)).round().max(top + 1.0);
+    let (high, low) = (f.y(bar.high).round(), f.y(bar.low).round());
+    let d = d.fill_color(ink);
+    if style == Style::Hollow && bar.close >= bar.open && width >= 3.0 {
+        return d
+            .fill_rect(middle, high, 1.0, (top - high).max(0.0))
+            .fill_rect(middle, bottom, 1.0, (low - bottom).max(0.0))
+            .fill_rect(left, top, width, 1.0)
+            .fill_rect(left, bottom - 1.0, width, 1.0)
+            .fill_rect(left, top, 1.0, bottom - top)
+            .fill_rect(left + width - 1.0, top, 1.0, bottom - top);
+    }
+    d.fill_rect(middle, high, 1.0, (low - high).max(1.0))
+        .fill_rect(left, top, width, bottom - top)
 }
 
 /// A call's mark: a rising triangle under a long's candle, a falling one
@@ -796,7 +1661,17 @@ fn call_mark(d: Painter, f: &Frame, mark: &SignalMark) -> Painter {
     }
 }
 
-/// The newest candle and the last price's line.
+/// Dashes across from `x` to `to` at `y`, `on` points drawn and `off` left.
+fn dashes(mut d: Painter, y: f32, to: f32, on: f32, off: f32) -> Painter {
+    let mut x = 0.0;
+    while x < to {
+        d = d.fill_rect(x, y, on.min(to - x), 1.0);
+        x += on + off;
+    }
+    d
+}
+
+/// The newest candle, the indicators' last steps and the last price's line.
 fn live_drawing(l: &Live) -> Painter {
     let f = l.frame;
     let mut d = Painter::new()
@@ -805,12 +1680,28 @@ fn live_drawing(l: &Live) -> Painter {
         .rect(bounds(point(px(0.0), px(0.0)), size(px(f.w), px(f.h))))
         .clip();
     if let Some(bar) = &l.bar {
-        d = candle(d, &f, bar, l.volume_top.max(bar.volume));
+        d = volume(d, &f, bar, l.volume_top.max(bar.volume));
+        d = match l.style {
+            Style::Candles | Style::Hollow => candle(d, &f, bar, l.style),
+            Style::Line | Style::Area => {
+                let step: Vec<_> = l.before.into_iter().chain([(bar.at, bar.close)]).collect();
+                if l.style == Style::Area {
+                    d = wash(d, &f, &step);
+                }
+                line(d, &f, &step, line_ink(), 2.0)
+            }
+        };
     }
-    let ink = chart_ink(CHART_TOKENS.ink, theme().foreground);
-    d.fill_color(ink.opacity(0.35))
-        .fill_rect(0.0, f.y(l.last), f.w, 1.0)
-        .restore()
+    for &(colour, faint, from, to) in &l.steps {
+        d = line(d, &f, &[from, to], study_ink(colour, faint), 1.5);
+    }
+    let t = theme();
+    let ink = if l.up {
+        chart_ink(UP_TOKEN, t.primary)
+    } else {
+        chart_ink(DOWN_TOKEN, t.destructive)
+    };
+    dashes(d.fill_color(ink), f.y(l.last).round(), f.w, 1.0, 2.0).restore()
 }
 
 /// The crosshair, and a trend line being drawn to the pointer.
@@ -831,9 +1722,13 @@ fn pointer_drawing(f: Frame, hover: Option<(f32, f32)>, pending: Option<(f64, f6
             .stroke();
     }
     let cross = chart_ink(CHART_TOKENS.cross, t.muted_foreground);
-    d.fill_color(cross)
-        .fill_rect(0.0, y, f.w, 1.0)
-        .fill_rect(x, 0.0, 1.0, f.h)
+    d = dashes(d.fill_color(cross), y.round(), f.w, 5.0, 4.0);
+    let (x, mut top) = (x.round(), 0.0);
+    while top < f.h {
+        d = d.fill_rect(x, top, 1.0, 5.0_f32.min(f.h - top));
+        top += 9.0;
+    }
+    d
 }
 
 /// How wide `text` is drawn at `size`.
@@ -849,7 +1744,7 @@ fn measure(size: f32, words: &str) -> f32 {
 
 /// A label in the numbers typeface, its left edge at `x`.
 fn label(words: String, x: f32, size: f32, ink: AdaptiveColor) -> Text {
-    let w = measure(size, &words) + 4.0;
+    let w = measure(size, &words) + 10.0;
     text(words)
         .absolute()
         .left(px(x))
@@ -863,15 +1758,16 @@ fn label(words: String, x: f32, size: f32, ink: AdaptiveColor) -> Text {
 
 /// A tag on the price axis at `y`: its words on a ground.
 fn tag(words: String, f: &Frame, y: f32, ground: AdaptiveColor, ink: AdaptiveColor) -> View {
-    let half = f.label_px * 0.75;
+    let half = (f.label_px * 0.78).round();
     view()
         .absolute()
-        .left(px(f.w + 2.0))
-        .top(px(y - half))
-        .w(px((f.axis_w - 4.0).max(10.0)))
+        .left(px(f.w))
+        .top(px((y - half).round()))
+        .w(px((f.axis_w - 2.0).max(10.0)))
         .h(px(half * 2.0))
         .justify_center()
-        .px(px(4.0))
+        .items_center()
+        .rounded(px(2.0))
         .bg(move || ground)
         .child(
             text(words)
@@ -900,6 +1796,8 @@ fn labels(
     let levels = computed(move || chart.with(|c| c.levels.clone()));
     let last = computed(move || chart.with(|c| c.last.clone()));
     let readout = computed(move || chart.with(|c| c.readout.clone()));
+    let up = computed(move || chart.with(rising));
+    let notes = computed(move || chart.with(|c| c.notes.clone()));
     let last_y = computed(move || frame.with(|f| f.y(last.with(|l| l.at))));
     let layer = || {
         view()
@@ -920,7 +1818,7 @@ fn labels(
                 .children(grid.get().into_iter().map(|t| {
                     let y = f.y(t.at);
                     let near = f.label_px * 1.4;
-                    label(t.text, f.w + 6.0, f.label_px, axis)
+                    label(t.text, f.w + 8.0, f.label_px, axis)
                         .top(px(y - f.label_px * 0.6))
                         .opacity(move || {
                             if (y - last_y.get()).abs() < near {
@@ -936,8 +1834,13 @@ fn labels(
             let f = frame.get();
             let axis = token(CHART_TOKENS.axis, theme().muted_foreground);
             layer()
-                .children(times.get().into_iter().map(|t| {
-                    label(t.text, f.x(t.at) - f.label_px * 2.5, f.label_px, axis).top(px(f.h + 3.0))
+                .children(times.get().into_iter().filter_map(|t| {
+                    let half = measure(f.label_px, &t.text) / 2.0;
+                    let x = f.x(t.at) - half;
+                    (x >= 0.0).then(|| {
+                        label(t.text, x, f.label_px, axis)
+                            .top(px(f.h + (f.time_h - f.label_px * 1.3) / 2.0))
+                    })
                 }))
                 .into_element()
         }))
@@ -958,18 +1861,37 @@ fn labels(
                 .into_element()
         }))
         .child(dynamic(move || {
+            // The words beside the drawings, on the plot's right.
+            let f = frame.get();
+            let ink = token(CHART_TOKENS.ink, theme().foreground);
+            layer()
+                .children(
+                    notes
+                        .get()
+                        .into_iter()
+                        .map(|(at, words)| ((f.x(at.0), f.y(at.1)), words))
+                        .filter(|((x, y), _)| *x > 0.0 && *x < f.w && *y > 0.0 && *y < f.h)
+                        .map(|((x, y), words)| {
+                            label(words, x + 6.0, f.label_px, ink).top(px(y - f.label_px * 0.6))
+                        }),
+                )
+                .into_element()
+        }))
+        .child(dynamic(move || {
             let f = frame.get();
             let t = theme();
             let l = last.get();
-            tag(
-                l.text,
-                &f,
-                f.y(l.at),
-                token(CHART_TOKENS.chip, t.muted),
-                token(CHART_TOKENS.ink, t.foreground),
-            )
-            .test_id("chart-last")
-            .into_element()
+            let (ground, ink) = if up.get() {
+                (
+                    token(LOOK_TOKENS.chart_buy, t.primary),
+                    token(LOOK_TOKENS.chart_buy_ink, t.background),
+                )
+            } else {
+                (token(DOWN_TOKEN, t.destructive), white())
+            };
+            tag(l.text, &f, f.y(l.at), ground, ink)
+                .test_id("chart-last")
+                .into_element()
         }))
         .child(dynamic(move || {
             let f = frame.get();
@@ -980,17 +1902,20 @@ fn labels(
             };
             let t = theme();
             let (ground, ink) = (
-                token(CHART_TOKENS.cross, t.muted_foreground),
-                token(CHART_TOKENS.paper, t.background),
+                token(LOOK_TOKENS.chart_on, t.muted),
+                token(LOOK_TOKENS.chart_on_ink, t.foreground),
             );
             let time = read.time.map(|words| {
-                let w = measure(f.label_px, &words) + 8.0;
+                let w = measure(f.label_px, &words) + 16.0;
                 let left = (x - w / 2.0).clamp(0.0, (f.w - w).max(0.0));
                 view()
                     .absolute()
                     .left(px(left))
-                    .top(px(f.h + 1.0))
-                    .px(px(4.0))
+                    .top(px(f.h + 2.0))
+                    .h(px(f.time_h - 4.0))
+                    .justify_center()
+                    .px(px(8.0))
+                    .rounded(px(2.0))
                     .bg(move || ground)
                     .child(
                         text(words)
@@ -1116,12 +2041,29 @@ mod tests {
             serde_json::to_value(&act).unwrap(),
             json!({ "action": "chart", "chart": 0, "input": { "input": "signals" } })
         );
-        // A chart sent before the switch existed still reads.
-        let old: Tools = serde_json::from_value(json!({
-            "tool": "pan", "pan": "Pan", "trend": "Trend line", "level": "Horizontal line",
-            "clear": "Clear drawings", "latest": "Latest"
-        }))
-        .unwrap();
-        assert!(old.signals.is_none());
+        // Strips and a chart that leave things out still read.
+        let old: Toolbar = serde_json::from_value(json!({ "tool": "trend" })).unwrap();
+        assert_eq!(old.tool, Tool::Trend);
+        assert!(old.signals.is_none() && old.picker.is_none());
+    }
+
+    #[test]
+    fn a_strips_press_is_for_every_chart_and_the_pointers_for_its_own() {
+        for all in [
+            ChartInput::Tool { tool: Tool::Fib },
+            ChartInput::Interval { index: 1 },
+            ChartInput::Span { index: 0 },
+            ChartInput::Magnet,
+            ChartInput::Clear,
+        ] {
+            assert!(all.from_strips(), "{all:?}");
+        }
+        for own in [
+            ChartInput::Grab { x: 1.0, y: 1.0 },
+            ChartInput::Leave,
+            ChartInput::Quote { sell: true },
+        ] {
+            assert!(!own.from_strips(), "{own:?}");
+        }
     }
 }

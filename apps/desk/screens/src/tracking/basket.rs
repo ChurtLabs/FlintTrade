@@ -14,14 +14,21 @@ use serde::{Deserialize, Serialize};
 
 use super::options::{self, Figure, LegEdit, Stepper};
 use super::order_note::{self, OrderNote};
-use super::{Action, Tone, foot_note, ink, numbers, post};
+use super::{Action, Tone, ink, numbers, post};
+use crate::chrome::token;
+use crate::icons::{Glyph, icon_in};
+use crate::look::{LOOK_TOKENS, size};
+use flinttrade_view::words::glossary;
 
 /// What the widget draws.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Basket {
     /// The Practice banner.
     pub banner: Option<String>,
-    /// The column headings: side, instrument, strike, expiry, lots, price.
+    /// What the legs are written on.
+    #[serde(default)]
+    pub name: String,
+    /// The column headings: side, expiry, strike, instrument, lots, price.
     pub columns: Vec<String>,
     /// The legs.
     pub legs: Vec<LegRow>,
@@ -32,6 +39,9 @@ pub struct Basket {
     /// Why the user places it, for the decision model.
     #[serde(default)]
     pub note: OrderNote,
+    /// Why it cannot be placed now: the button is off and says so.
+    #[serde(default)]
+    pub blocked: Option<String>,
     /// The words on the clear button.
     pub clear: String,
     /// The words on the place button.
@@ -81,274 +91,398 @@ pub struct LegNames {
     pub remove: String,
 }
 
-/// The widths of the columns, as the GPUI Kit widget had them.
-const SIDE_W: f32 = 44.0;
+/// The widths of the columns.
+const SIDE_W: f32 = 48.0;
+const EXPIRY_W: f32 = 92.0;
 const STRIKE_W: f32 = 124.0;
-const EXPIRY_W: f32 = 96.0;
-const LOTS_W: f32 = 96.0;
+const KIND_W: f32 = 56.0;
+const LOTS_W: f32 = 92.0;
+const PRICE_W: f32 = 72.0;
+const REMOVE_W: f32 = 32.0;
+
+/// The least width with room for a leg's columns; under it a leg takes two
+/// lines.
+const COLUMNS_W: f32 = SIDE_W + EXPIRY_W + STRIKE_W + KIND_W + LOTS_W + PRICE_W + REMOVE_W;
 
 /// The basket `basket` holds, for the widget `key`.
 pub(super) fn draw(key: String, basket: Memo<Basket>) -> AnyElement {
-    let (k1, k2, k_note) = (key.clone(), key.clone(), key);
+    let (k_head, k_legs, k_note, k_place) = (key.clone(), key.clone(), key.clone(), key);
     let note = computed(move || basket.with(|b| b.note.clone()));
     let banner = computed(move || basket.with(|b| b.banner.clone()));
     let columns = computed(move || basket.with(|b| b.columns.clone()));
     let legs = computed(move || basket.with(|b| b.legs.clone()));
-    let foot = computed(move || {
-        basket.with(|b| {
-            (
-                b.multiplier.clone(),
-                b.premium.clone(),
-                b.clear.clone(),
-                b.place.clone(),
-            )
-        })
-    });
+    let head =
+        computed(move || basket.with(|b| (b.name.clone(), b.multiplier.clone(), b.clear.clone())));
+    let foot =
+        computed(move || basket.with(|b| (b.premium.clone(), b.blocked.clone(), b.place.clone())));
+    let room = signal(0.0_f32);
+    let wide = computed(move || room.get() == 0.0 || room.get() >= COLUMNS_W);
     view()
         .size_full()
         .flex_col()
+        .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
         .child(dynamic(move || banner.get().map(options::banner)))
-        .child(
-            scroll().test_id("basket-legs").flex_1().min_h_0().child(
-                scroll().horizontal().child(
-                    view()
-                        .min_w(px(560.0))
-                        .child(dynamic(move || header(&columns.get())))
-                        .child(each(
-                            move || legs.get(),
-                            |l: &LegRow| l.id,
-                            move |leg, _| leg_row(k1.clone(), leg),
-                        )),
-                ),
-            ),
-        )
-        .child(order_note::draw(k_note, note).flex_none().px_2().py_1())
         .child(dynamic(move || {
-            let (multiplier, premium, clear, place) = foot.get();
-            let (kc, kp) = (k2.clone(), k2.clone());
-            options::row()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .border_t_1()
-                .border_color(move || theme().border)
-                .child(options::stepper(&k2, multiplier))
-                .child(options::figure(premium))
-                .child(view().flex_1())
-                .child(
-                    button()
-                        .test_id("basket-clear")
-                        .rounded_md()
-                        .px_3()
-                        .py_1()
-                        .hover(|s| s.bg(move || theme().accent))
-                        .on_press(move || post(&kc, Action::ClearBasket))
-                        .child(text(clear).text_sm().text_color(move || theme().foreground)),
-                )
-                .child(
-                    button()
-                        .test_id("basket-place")
-                        .rounded_md()
-                        .px_3()
-                        .py_1()
-                        .bg(move || theme().primary)
-                        .active(|s| s.opacity(0.8))
-                        .on_press(move || post(&kp, Action::PlaceBasket))
-                        .child(
-                            text(place)
-                                .text_sm()
-                                .text_color(move || theme().primary_foreground),
-                        ),
-                )
-                .into_element()
+            let (name, multiplier, clear) = head.get();
+            name_row(&k_head, name, multiplier, clear)
         }))
-        .child(foot_note(move || basket.with(|b| b.foot.clone())))
+        .child(dynamic(move || wide.get().then(|| header(&columns.get()))))
+        .child(
+            scroll()
+                .test_id("basket-legs")
+                .flex_1()
+                .min_h_0()
+                .child(each(
+                    move || legs.get(),
+                    |l: &LegRow| l.id,
+                    move |leg, _| {
+                        let key = k_legs.clone();
+                        dynamic(move || {
+                            if wide.get() {
+                                leg_row(&key, leg)
+                            } else {
+                                leg_lines(&key, leg)
+                            }
+                        })
+                    },
+                )),
+        )
+        .child(order_note::draw(k_note, note).flex_none().px_3().py_1())
+        .child(dynamic(move || {
+            let (premium, blocked, place) = foot.get();
+            place_row(&k_place, premium, blocked, place)
+        }))
+        .child(options::notes(computed(move || {
+            basket.with(|b| vec![b.foot.clone()])
+        })))
         .into_element()
 }
 
-/// A cell `width` wide, or taking the room left when `None`.
-fn column(width: Option<f32>) -> View {
+/// What the legs are on, how many times over, and the press that empties
+/// the basket.
+fn name_row(key: &str, name: String, multiplier: Stepper, clear: String) -> AnyElement {
+    let k = key.to_owned();
+    options::row()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .child(
+            text(name)
+                .flex_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+        .child(options::stepper(key, multiplier))
+        .child(
+            button()
+                .test_id("basket-clear")
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .h(px(size::PILL))
+                .px_3()
+                .gap_1p5()
+                .rounded_full()
+                .bg(move || token(LOOK_TOKENS.pill))
+                .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+                .on_press(move || post(&k, Action::ClearBasket))
+                .child(icon_in(Glyph::Bin, 14.0, move || theme().foreground))
+                .child(options::pill_words(clear, move || theme().foreground)),
+        )
+        .into_element()
+}
+
+/// The premium and the press that places the basket, under why it cannot
+/// be placed when it cannot.
+fn place_row(key: &str, premium: Figure, blocked: Option<String>, place: String) -> AnyElement {
+    let k = key.to_owned();
+    let enabled = blocked.is_none();
+    view()
+        .flex_none()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .children(blocked.map(|why| {
+            text(why)
+                .test_id("basket-blocked")
+                .text_xs()
+                .text_center()
+                .text_color(move || ink(Tone::Warn))
+        }))
+        .child(options::figure(premium))
+        .child(
+            options::main_pill("basket-place", place, enabled, move || {
+                post(&k, Action::PlaceBasket);
+            })
+            .w_full(),
+        )
+        .into_element()
+}
+
+/// A cell `width` wide, or taking the room left when `None`, a hairline
+/// before every one but the first.
+fn cell(width: Option<f32>, first: bool) -> View {
     match width {
         Some(w) => view().w(px(w)).flex_none(),
-        None => view().flex_1().min_w(px(72.0)),
+        None => view().flex_1().min_w(px(PRICE_W)),
     }
+    .h_full()
+    .flex_row()
+    .items_center()
+    .justify_center()
+    .when(!first, |v| {
+        v.border_l_1().border_color(move || theme().border)
+    })
 }
 
 /// The column headings.
 fn header(columns: &[String]) -> AnyElement {
-    let at = |i: usize| columns.get(i).cloned().unwrap_or_default();
-    let head = |words: String| {
-        text(words)
-            .text_xs()
-            .text_color(move || theme().muted_foreground)
-    };
+    let widths = [
+        Some(SIDE_W),
+        Some(EXPIRY_W),
+        Some(STRIKE_W),
+        Some(KIND_W),
+        Some(LOTS_W),
+        None,
+        Some(REMOVE_W),
+    ];
     view()
+        .flex_none()
         .flex_row()
-        .gap_1()
-        .px_2()
-        .py_1()
+        .h(px(32.0))
+        .border_t_1()
         .border_b_1()
         .border_color(move || theme().border)
-        .child(column(Some(SIDE_W)).child(head(at(0))))
-        .child(column(Some(SIDE_W)).child(head(at(1))))
-        .child(column(Some(STRIKE_W)).items_center().child(head(at(2))))
-        .child(column(Some(EXPIRY_W)).child(head(at(3))))
-        .child(column(Some(LOTS_W)).items_center().child(head(at(4))))
-        .child(column(None).items_end().child(head(at(5))))
-        .child(column(Some(28.0)))
+        .children(widths.into_iter().enumerate().map(|(i, w)| {
+            let words = columns.get(i).cloned().unwrap_or_default();
+            // The bin has no heading, so no line before it either.
+            cell(w, i == 0 || i == 6).child(
+                text(words)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            )
+        }))
         .into_element()
 }
 
-/// One leg's row, following its own figures.
-fn leg_row(key: String, leg: ReadSignal<LegRow>) -> AnyElement {
+/// One leg in the columns.
+fn leg_row(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
     let id = leg.with_untracked(|l| l.id);
-    let edit = move |e: LegEdit| Action::EditLeg { id, edit: e };
-    let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
     view()
         .test_id(&format!("basket-leg-{id}"))
         .flex_row()
         .items_center()
-        .gap_1()
-        .px_2()
-        .py_0p5()
-        .child(
-            button()
-                .test_id(&format!("basket-side-{id}"))
-                .w(px(SIDE_W))
-                .rounded_sm()
-                .py_0p5()
-                .items_center()
-                .bg(move || {
-                    ink(if leg.with(|l| l.buy) {
-                        Tone::Up
-                    } else {
-                        Tone::Down
-                    })
-                })
-                .on_press(move || post(&k1, edit(LegEdit::FlipSide)))
-                .child(
-                    text(move || leg.with(|l| l.side.clone()))
-                        .text_xs()
-                        .text_color(move || theme().primary_foreground),
-                ),
-        )
-        .child(
-            button()
-                .test_id(&format!("basket-kind-{id}"))
-                .w(px(SIDE_W))
-                .rounded_sm()
-                .py_0p5()
-                .items_center()
-                .border_1()
-                .border_color(move || theme().border)
-                .on_press(move || post(&k2, edit(LegEdit::NextKind)))
-                .child(
-                    text(move || leg.with(|l| l.kind.clone()))
-                        .text_xs()
-                        .text_color(move || theme().foreground),
-                ),
-        )
-        .child(dynamic(move || {
-            let l = leg.get();
-            let key = key.clone();
-            view()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .child(column(Some(STRIKE_W)).flex_row().items_center().children(
-                    l.strike.clone().map(|strike| {
-                        view()
-                            .flex_1()
-                            .flex_row()
-                            .items_center()
-                            .child(options::glyph_button(
-                                &key,
-                                "\u{2212}",
-                                l.names.strike.0.clone(),
-                                true,
-                                edit(LegEdit::Strike { by: -1 }),
-                            ))
-                            .child(
-                                text(strike)
-                                    .flex_1()
-                                    .text_center()
-                                    .text_sm()
-                                    .font_family(numbers)
-                                    .text_color(move || theme().foreground),
-                            )
-                            .child(options::glyph_button(
-                                &key,
-                                "+",
-                                l.names.strike.1.clone(),
-                                true,
-                                edit(LegEdit::Strike { by: 1 }),
-                            ))
-                    }),
-                ))
-                .child(
-                    column(Some(EXPIRY_W)).children(l.expiry.clone().map(|expiry| {
-                        let k = key.clone();
-                        let later = l.later.clone();
-                        let muted = later.is_some();
-                        button()
-                            .rounded_sm()
-                            .px_1()
-                            .hover(|s| s.bg(move || theme().accent))
-                            .when_some(later, |b, why| b.tooltip(text(why)))
-                            .on_press(move || post(&k, edit(LegEdit::NextExpiry)))
-                            .child(text(expiry).text_xs().text_color(move || {
-                                if muted {
-                                    theme().muted_foreground
-                                } else {
-                                    theme().foreground
-                                }
-                            }))
-                    })),
-                )
-                .child(
-                    column(Some(LOTS_W))
-                        .flex_row()
-                        .items_center()
-                        .child(options::glyph_button(
-                            &key,
-                            "\u{2212}",
-                            l.names.lots.0.clone(),
-                            l.fewer,
-                            edit(LegEdit::Lots { by: -1 }),
-                        ))
-                        .child(
-                            text(l.lots.clone())
-                                .flex_1()
-                                .text_center()
-                                .text_sm()
-                                .font_family(numbers)
-                                .text_color(move || theme().foreground),
-                        )
-                        .child(options::glyph_button(
-                            &key,
-                            "+",
-                            l.names.lots.1.clone(),
-                            true,
-                            edit(LegEdit::Lots { by: 1 }),
-                        )),
-                )
-                .into_element()
-        }))
-        .child(
-            column(None).items_end().child(
-                text(move || leg.with(|l| l.price.clone()))
-                    .test_id(&format!("basket-price-{id}"))
-                    .text_sm()
-                    .font_family(numbers)
-                    .tabular_nums()
-                    .text_color(move || ink(leg.with(|l| l.tone))),
-            ),
-        )
-        .child(dynamic(move || {
-            let name = leg.with(|l| l.names.remove.clone());
-            options::glyph_button(&k3, "\u{d7}", name, true, edit(LegEdit::Remove))
-        }))
+        .h(px(40.0))
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(cell(Some(SIDE_W), true).child(side_badge(key, leg)))
+        .child(cell(Some(EXPIRY_W), false).child(expiry_part(key, leg)))
+        .child(cell(Some(STRIKE_W), false).child(strike_part(key, leg)))
+        .child(cell(Some(KIND_W), false).child(kind_badge(key, leg)))
+        .child(cell(Some(LOTS_W), false).child(lots_part(key, leg)))
+        .child(cell(None, false).child(price_part(leg)))
+        .child(cell(Some(REMOVE_W), true).child(remove_part(key, leg)))
         .into_element()
+}
+
+/// One leg on two lines, where the columns do not fit.
+fn leg_lines(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let id = leg.with_untracked(|l| l.id);
+    let line = || view().flex_row().items_center().gap_2();
+    view()
+        .test_id(&format!("basket-leg-{id}"))
+        .flex_col()
+        .gap_1()
+        .px_3()
+        .py_1p5()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(
+            line()
+                .child(side_badge(key, leg))
+                .child(kind_badge(key, leg))
+                .child(expiry_part(key, leg))
+                .child(view().flex_1())
+                .child(price_part(leg))
+                .child(remove_part(key, leg)),
+        )
+        .child(
+            line()
+                .child(strike_part(key, leg))
+                .child(view().flex_1())
+                .child(
+                    text(glossary::LOTS)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(lots_part(key, leg)),
+        )
+        .into_element()
+}
+
+/// What a press on the leg `leg` changes.
+fn edit(leg: ReadSignal<LegRow>, edit: LegEdit) -> Action {
+    Action::EditLeg {
+        id: leg.with_untracked(|l| l.id),
+        edit,
+    }
+}
+
+/// Buy or Sell, in its colour on a tint of it; a press turns it over.
+fn side_badge(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let key = key.to_owned();
+    let id = leg.with_untracked(|l| l.id);
+    let colour = move || {
+        ink(if leg.with(|l| l.buy) {
+            Tone::Up
+        } else {
+            Tone::Down
+        })
+    };
+    button()
+        .test_id(&format!("basket-side-{id}"))
+        .rounded_md()
+        .px_1p5()
+        .py_0p5()
+        .bg(move || colour().opacity(0.16))
+        .hover(move |s| s.bg(move || colour().opacity(0.28)))
+        .on_press(move || post(&key, edit(leg, LegEdit::FlipSide)))
+        .child(options::live_words(
+            move || leg.with(|l| l.side.clone()),
+            colour,
+        ))
+        .into_element()
+}
+
+/// CE, PE or FUT on a quiet badge; a press goes to the next.
+fn kind_badge(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let key = key.to_owned();
+    let id = leg.with_untracked(|l| l.id);
+    button()
+        .test_id(&format!("basket-kind-{id}"))
+        .rounded_md()
+        .px_1p5()
+        .py_0p5()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .on_press(move || post(&key, edit(leg, LegEdit::NextKind)))
+        .child(options::live_words(
+            move || leg.with(|l| l.kind.clone()),
+            move || theme().foreground,
+        ))
+        .into_element()
+}
+
+/// The expiry; a press goes to the next. Nothing for the future.
+fn expiry_part(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let key = key.to_owned();
+    let expiry = computed(move || leg.with(|l| (l.expiry.clone(), l.later.clone())));
+    dynamic(move || {
+        let (Some(words), later) = expiry.get() else {
+            return view().into_element();
+        };
+        let key = key.clone();
+        let muted = later.is_some();
+        button()
+            .rounded_md()
+            .px_1p5()
+            .py_0p5()
+            .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+            .when_some(later, |b, why| b.tooltip(text(why)))
+            .on_press(move || post(&key, edit(leg, LegEdit::NextExpiry)))
+            .child(options::pill_words(words, move || {
+                if muted {
+                    theme().muted_foreground
+                } else {
+                    theme().foreground
+                }
+            }))
+            .into_element()
+    })
+}
+
+/// A figure between a minus and a plus.
+fn between(
+    key: &str,
+    words: String,
+    names: (String, String),
+    fewer: bool,
+    actions: (Action, Action),
+) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(options::glyph_button(
+            key,
+            Glyph::Minus,
+            names.0,
+            fewer,
+            actions.0,
+        ))
+        .child(options::pill_words(words, move || theme().foreground))
+        .child(options::glyph_button(
+            key,
+            Glyph::Plus,
+            names.1,
+            true,
+            actions.1,
+        ))
+        .into_element()
+}
+
+/// The strike and its steps. Nothing for the future.
+fn strike_part(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let key = key.to_owned();
+    let strike = computed(move || leg.with(|l| (l.strike.clone(), l.names.strike.clone())));
+    dynamic(move || {
+        let (Some(words), names) = strike.get() else {
+            return view().into_element();
+        };
+        let step = |by| edit(leg, LegEdit::Strike { by });
+        between(&key, words, names, true, (step(-1), step(1)))
+    })
+}
+
+/// The lots and their steps.
+fn lots_part(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let key = key.to_owned();
+    let lots = computed(move || leg.with(|l| (l.lots.clone(), l.names.lots.clone(), l.fewer)));
+    dynamic(move || {
+        let (words, names, fewer) = lots.get();
+        let step = |by| edit(leg, LegEdit::Lots { by });
+        between(&key, words, names, fewer, (step(-1), step(1)))
+    })
+}
+
+/// The price at market, which a tick changes in place.
+fn price_part(leg: ReadSignal<LegRow>) -> AnyElement {
+    let id = leg.with_untracked(|l| l.id);
+    text(move || leg.with(|l| l.price.clone()))
+        .test_id(&format!("basket-price-{id}"))
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_family(numbers)
+        .tabular_nums()
+        .text_color(move || ink(leg.with(|l| l.tone)))
+        .into_element()
+}
+
+/// Takes the leg out.
+fn remove_part(key: &str, leg: ReadSignal<LegRow>) -> AnyElement {
+    let key = key.to_owned();
+    let name = computed(move || leg.with(|l| l.names.remove.clone()));
+    dynamic(move || {
+        options::glyph_button(
+            &key,
+            Glyph::Bin,
+            name.get(),
+            true,
+            edit(leg, LegEdit::Remove),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -360,6 +494,7 @@ mod tests {
     fn a_basket_round_trips_through_json() {
         let basket = Basket {
             banner: Some("Practice".into()),
+            name: "NIFTY".into(),
             columns: vec!["Side".into()],
             legs: vec![LegRow {
                 id: 3,
@@ -380,6 +515,7 @@ mod tests {
             },
             premium: Figure::new("Net premium", "Credit ₹6,018.75"),
             note: OrderNote::default(),
+            blocked: None,
             clear: "Clear".into(),
             place: "Place basket (1)".into(),
             foot: String::new(),

@@ -16,6 +16,7 @@ use nsh_base::{PopoverEvent, button, popover, theme};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::icons::{Glyph, icon};
 use crate::look::{LOOK_TOKENS, size};
 use crate::parts;
 use crate::tracking::{Tone, ink};
@@ -32,7 +33,7 @@ pub const PANEL_MENU_NAME: &str = "panel";
 
 /// The look of a menu's sheet: 8 points of padding and corner, a hairline and
 /// the look's own ground.
-const MENU_CLASS: &str =
+pub(crate) const MENU_CLASS: &str =
     "min-w-40 max-w-80 flex-col p-2 rounded-lg border border-look-menu-line bg-look-menu shadow-lg";
 
 /// Everything the shell's own bars and menus say.
@@ -352,11 +353,7 @@ pub fn panel_menu(said: Memo<Chrome>, key: String) -> AnyElement {
                 .min_w(px(28.0))
                 .rounded_sm()
                 .hover(|s| s.bg(move || token(LOOK_TOKENS.add_hover)))
-                .child(
-                    text("⋯")
-                        .text_sm()
-                        .text_color(move || theme().muted_foreground),
-                )
+                .child(icon(Glyph::More, 16.0))
                 .into_element();
             drop_down(menu, Some(key), face)
         })

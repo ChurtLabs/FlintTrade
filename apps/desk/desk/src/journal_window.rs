@@ -659,7 +659,7 @@ fn performance(b: &mut Builder, p: &Performance) {
         at: 0.0,
         ink: Ink::Dim,
         label: String::new(),
-        right: false,
+        ..Mark::default()
     }])
     .finish();
     b.add(

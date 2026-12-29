@@ -1,14 +1,13 @@
 //! The main window's shell: the Practice frame, the top bar's place, the
-//! layout bar and the dock that holds the widgets.
+//! price ticker and the dock that holds the widgets.
 //!
-//! The shell draws the frame and the layout bar's tabs itself and runs the
+//! The shell draws the frame and the ticker itself and runs the
 //! dock (NSH's `DockArea`: splits and tab groups the user drags, resizes and
 //! closes). What it does not draw, the host does, as native components
 //! placed where the shell lays them out:
 //!
-//! - [`TOP_BAR`]: the top bar, across the window;
-//! - [`LAYOUT_MENUS`]: the Layouts and Widgets menus at the end of the
-//!   layout bar;
+//! - [`TOP_BAR`]: the top bar, across the window, with the layouts' tabs and
+//!   the Widgets menu in it;
 //! - [`PANEL`]: a widget, by its key (prop `key`), unless the host sends
 //!   the widget as an NSH screen ([`crate::tracking`]: event
 //!   [`crate::tracking::SCREEN_EVENT`] with the key), which the shell then
@@ -22,6 +21,8 @@
 //!
 //! - [`STATE_EVENT`] ([`ShellState`]): the layouts' names, the shown one,
 //!   the Practice band and whether the layout is empty;
+//! - [`TICKER_EVENT`] ([`Ticker`]): the prices in the strip under the top
+//!   bar;
 //! - [`LAYOUT_EVENT`] ([`ShownLayout`]): a layout to show, its widgets
 //!   named by key (switching layouts, a template, the first start);
 //! - [`PANEL_EVENT`] ([`PanelAction`]): add, close or zoom one widget;
@@ -36,7 +37,8 @@
 //! The desk fills the slots with its own native parts. A host that has none
 //! (a phone, the web, a terminal) sets [`ShellState::drawn_here`] and the
 //! screen draws the same bars and menus itself from [`ShellState::chrome`],
-//! so all eight NSH platforms get one look.
+//! with the layouts in a bar of their own, so all eight NSH platforms get one
+//! look.
 //!
 //! Such a host usually runs in the same process as the shell. It then needs
 //! no channel: [`show`], [`show_layout`], [`show_screen`] and
@@ -62,14 +64,17 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
 use crate::chrome::{self, CHOICE_POST, Chrome, token as look_token};
+use crate::icons::{Glyph, icon};
 use crate::link::tell;
 use crate::look::{Grounds, LOOK_TOKENS, size};
-use crate::tracking::{self, ACT_POST, SCREEN_EVENT, Screen, Shown as ScreenShown};
+use crate::tracking::{self, ACT_POST, SCREEN_EVENT, Screen, Shown as ScreenShown, Tone};
 
 /// The event that carries a [`ShellState`] from the host.
 pub const STATE_EVENT: &str = "flinttrade.shell";
 /// The event that carries a [`ShownLayout`] from the host.
 pub const LAYOUT_EVENT: &str = "flinttrade.shell.layout";
+/// The event that carries the [`Ticker`] from the host.
+pub const TICKER_EVENT: &str = "flinttrade.shell.ticker";
 /// The event that carries a [`PanelAction`] from the host.
 pub const PANEL_EVENT: &str = "flinttrade.shell.panel";
 
@@ -84,8 +89,6 @@ pub const REMOVED_POST: &str = "flinttrade.shell.removed";
 
 /// The top bar (native component).
 pub const TOP_BAR: &str = "flinttrade.top-bar";
-/// The Layouts and Widgets menus (native component).
-pub const LAYOUT_MENUS: &str = "flinttrade.layout-menus";
 /// A widget, by its key (native component, prop `key`).
 pub const PANEL: &str = "flinttrade.panel";
 /// A widget's title in its tab (native component, prop `key`).
@@ -143,6 +146,10 @@ pub struct ShellState {
     pub add_label: String,
     /// What screen readers say for a tab's close button.
     pub close_label: String,
+    /// What screen readers say for the button that lets a pane fill the
+    /// window, and gives it back its place.
+    #[serde(default)]
+    pub expand_label: String,
     /// The shown layout has no widget: the picker shows instead of the
     /// dock.
     pub empty: bool,
@@ -160,6 +167,30 @@ pub struct ShellState {
     /// What the parts drawn here say.
     #[serde(default)]
     pub chrome: Chrome,
+}
+
+/// The strip of prices under the top bar; not drawn while it has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ticker {
+    /// What a screen reader calls it.
+    pub label: String,
+    /// The prices, in order.
+    pub items: Vec<TickerItem>,
+}
+
+/// One price in the [`Ticker`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TickerItem {
+    /// The symbol.
+    pub name: String,
+    /// Its last price, formatted.
+    pub price: String,
+    /// Its change on the day, formatted.
+    pub change: String,
+    /// The change's colour.
+    pub tone: Tone,
 }
 
 /// A layout to show, its widgets named by key ([`PanelKeys`]: each leaf is
@@ -222,6 +253,10 @@ pub struct Removed {
 #[derive(Clone, Default, PartialEq)]
 struct Shown(ShellState);
 
+/// The ticker the host sent last; one per surface.
+#[derive(Clone, Default, PartialEq)]
+struct Prices(Ticker);
+
 /// The widgets the host sends as NSH screens, by key; one per surface.
 #[derive(Clone, Default, PartialEq)]
 struct Screens(HashMap<String, Screen>);
@@ -249,6 +284,11 @@ struct Asked {
 /// Shows the shell in this state, as [`STATE_EVENT`] does.
 pub fn show(state: ShellState) {
     global::<Shown>().set(Shown(state));
+}
+
+/// Shows these prices in the ticker, as [`TICKER_EVENT`] does.
+pub fn show_ticker(ticker: Ticker) {
+    global::<Prices>().set(Prices(ticker));
 }
 
 /// Shows this layout in the dock, as [`LAYOUT_EVENT`] does.
@@ -328,6 +368,13 @@ pub fn DeskShell() -> impl IntoElement {
         },
     );
     on_host_event(
+        TICKER_EVENT,
+        move |data: &JsonValue| match serde_json::from_value::<Ticker>(data.clone()) {
+            Ok(ticker) => show_ticker(ticker),
+            Err(e) => log::warn!("{TICKER_EVENT}: {e}"),
+        },
+    );
+    on_host_event(
         LAYOUT_EVENT,
         move |data: &JsonValue| match serde_json::from_value::<ShownLayout>(data.clone()) {
             Ok(next) => show_layout(&next),
@@ -385,7 +432,10 @@ pub fn DeskShell() -> impl IntoElement {
                     .into_element()
             }
         }))
-        .child(layout_bar(shown, drawn, said))
+        .child(dynamic(move || {
+            drawn.get().then(|| layout_bar(shown, said))
+        }))
+        .child(ticker())
         .child(view().flex_1().min_h_0().child(dynamic(move || {
             if !empty.get() {
                 dock(docked, area, shown, screens, drawn, said).into_element()
@@ -415,7 +465,7 @@ fn band(words: String) -> AnyElement {
 /// The layout bar: a tab per saved layout, the **+**, and the Layouts and
 /// Widgets menus at its end. Where the window is too narrow for every tab,
 /// the tabs scroll sideways and the menus keep their place.
-fn layout_bar(shown: Signal<Shown>, drawn: Memo<bool>, said: Memo<Chrome>) -> impl IntoElement {
+fn layout_bar(shown: Signal<Shown>, said: Memo<Chrome>) -> AnyElement {
     let tabs = dynamic(move || {
         let (names, active) = shown.with(|Shown(s)| (s.layouts.clone(), s.active));
         names
@@ -426,16 +476,6 @@ fn layout_bar(shown: Signal<Shown>, drawn: Memo<bool>, said: Memo<Chrome>) -> im
     });
     let can_add = move || shown.with(|Shown(s)| s.can_add);
     let add_label = move || SharedString::from(shown.with(|Shown(s)| s.add_label.clone()));
-    let menus = dynamic(move || {
-        if drawn.get() {
-            chrome::layout_menus(said).into_element()
-        } else {
-            native(LAYOUT_MENUS)
-                .test_id("layout-menus")
-                .flex_none()
-                .into_element()
-        }
-    });
     view()
         .test_id("layout-bar")
         .flex_none()
@@ -468,7 +508,73 @@ fn layout_bar(shown: Signal<Shown>, drawn: Memo<bool>, said: Memo<Chrome>) -> im
                 .child(text("+").text_xs().text_color(move || theme().foreground)),
         )
         .child(view().flex_1())
-        .child(menus)
+        .child(chrome::layout_menus(said))
+        .into_element()
+}
+
+/// The ticker: the prices in one line, which scrolls sideways where they do
+/// not fit. Each follows its own figures, so a tick redraws one.
+fn ticker() -> impl IntoElement {
+    let prices = global::<Prices>();
+    let count = computed(move || prices.with(|Prices(t)| t.items.len()));
+    dynamic(move || {
+        if count.get() == 0 {
+            return None;
+        }
+        let one = |i: usize| {
+            let item = computed(move || {
+                prices.with(|Prices(t)| t.items.get(i).cloned().unwrap_or_default())
+            });
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .px_4()
+                .child(
+                    text(move || item.with(|p| p.name.clone()))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    text(move || item.with(|p| p.price.clone()))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(tracking::numbers)
+                        .tabular_nums()
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(move || item.with(|p| p.change.clone()))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .font_family(tracking::numbers)
+                        .tabular_nums()
+                        .text_color(move || tracking::ink(item.with(|p| p.tone))),
+                )
+        };
+        Some(
+            scroll()
+                .test_id("ticker")
+                .label(move || SharedString::from(prices.with(|Prices(t)| t.label.clone())))
+                .horizontal()
+                .scrollbar(false)
+                .flex_none()
+                .w_full()
+                .h(px(size::TICKER))
+                .bg(move || look_token(LOOK_TOKENS.add))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .h_full()
+                        .px_2()
+                        .children((0..count.get()).map(one)),
+                )
+                .into_element(),
+        )
+    })
 }
 
 /// One layout's tab in the layout bar: a quiet ground, and on the layout in
@@ -624,7 +730,6 @@ fn dock(
                             .test_id(&format!("close-{key}"))
                             .accessibility_label(move || Some(close_label()))
                             .rounded_sm()
-                            .px_1()
                             .hover(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
                             .active(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
                             .on_press(move || {
@@ -632,21 +737,30 @@ fn dock(
                                     api.close_panel(close.clone());
                                 }
                             })
-                            .child(
-                                text("×")
-                                    .text_xs()
-                                    .text_color(move || theme().muted_foreground),
-                            ),
+                            .h(px(18.0))
+                            .w(px(18.0))
+                            .items_center()
+                            .justify_center()
+                            .child(icon(Glyph::Close, 12.0)),
                     )
                 })
         })
         .render_toolbar(move |tab: &DockTab| {
             let key = tab.panel.to_string();
+            let panel = tab.panel.clone();
+            let expand = move || {
+                if let Some(api) = area.api::<DockAreaApi>()
+                    && let Some(group) = api.group_of(panel.clone())
+                {
+                    api.toggle_zoom(Some(group));
+                }
+            };
             view()
                 .flex_1()
                 .flex_row()
                 .items_center()
                 .justify_end()
+                .gap_0p5()
                 .child(dynamic(move || {
                     if drawn.get() {
                         chrome::panel_menu(said, key.clone())
@@ -657,6 +771,23 @@ fn dock(
                             .into_element()
                     }
                 }))
+                .child(
+                    button()
+                        .test_id(&format!("expand-{}", tab.panel))
+                        .accessibility_label(move || {
+                            Some(SharedString::from(
+                                shown.with(|Shown(s)| s.expand_label.clone()),
+                            ))
+                        })
+                        .h(px(22.0))
+                        .w(px(22.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .hover(|s| s.bg(move || look_token(LOOK_TOKENS.add_hover)))
+                        .on_press(expand)
+                        .child(icon(Glyph::Expand, 13.0)),
+                )
         })
         .render_panel(move |panel: &DockPanel| {
             let key = panel.id.to_string();

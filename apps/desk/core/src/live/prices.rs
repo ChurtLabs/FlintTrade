@@ -482,12 +482,22 @@ impl LivePrices {
     /// for drawing. `None` while it has no price.
     #[must_use]
     pub fn series(&self, instrument: Instrument) -> Option<Series> {
-        let quote = self.live_quote(instrument)?;
-        let target = Target::Instrument(instrument);
+        self.series_of(Target::Instrument(instrument))
+    }
+
+    /// The candles of the index `underlying` names, as [`Self::series`]
+    /// gives an instrument's.
+    #[must_use]
+    pub fn index_series(&self, underlying: Underlying) -> Option<Series> {
+        self.series_of(Target::Index(underlying))
+    }
+
+    fn series_of(&self, target: Target) -> Option<Series> {
+        let quote = self.quotes.get(&target)?;
         let building = self
             .book
             .as_ref()
-            .and_then(|book| book.id(instrument))
+            .and_then(|book| book.id_of(target))
             .and_then(|id| self.builder.building(id));
         let kept = self.candles.get(&target);
         let mut candles: Vec<Candle> = kept

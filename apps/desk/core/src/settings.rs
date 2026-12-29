@@ -50,7 +50,7 @@ pub struct Look {
     #[serde(default)]
     pub interface_face: InterfaceFace,
     /// The typeface for numbers and tables. Looks saved before it was added
-    /// read as the default, Geist Mono.
+    /// read as the default, Barlow.
     #[serde(default)]
     pub numbers_face: NumbersFace,
 }
@@ -89,6 +89,10 @@ pub struct Prefs {
     /// saved before it read as on.
     #[serde(default = "default_sounds")]
     pub sounds: bool,
+    /// Whether the price ticker shows under the top bar. On unless turned
+    /// off; settings saved before it read as on.
+    #[serde(default = "default_ticker")]
+    pub ticker: bool,
     /// The name the profile menu shows; empty for the default. Kept on this
     /// computer only. Settings saved before it read as empty.
     #[serde(default)]
@@ -122,6 +126,10 @@ const fn default_sounds() -> bool {
     true
 }
 
+const fn default_ticker() -> bool {
+    true
+}
+
 const fn default_close_to_tray() -> bool {
     true
 }
@@ -137,6 +145,7 @@ impl Default for Prefs {
             idle_lock_minutes: IDLE_LOCK_DEFAULT,
             scalper_hotkeys: false,
             sounds: true,
+            ticker: true,
             display_name: String::new(),
             close_to_tray: true,
             engine_url: default_engine_url(),
@@ -346,7 +355,7 @@ mod tests {
         assert_eq!(look.text_size, TextSize::Dense);
         assert_eq!(look.link_colour, LinkColour::Unlinked);
         assert_eq!(look.interface_face, InterfaceFace::Barlow);
-        assert_eq!(look.numbers_face, NumbersFace::GeistMono);
+        assert_eq!(look.numbers_face, NumbersFace::Barlow);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -368,7 +377,7 @@ mod tests {
                 text_size: TextSize::Comfortable,
                 link_colour: LinkColour::Green,
                 interface_face: InterfaceFace::Barlow,
-                numbers_face: NumbersFace::GeistMono,
+                numbers_face: NumbersFace::Barlow,
             }
         );
         // One face set and the other missing: the missing one is the default.
@@ -492,6 +501,7 @@ mod tests {
                     close_to_tray: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),
                     studio_url: String::new(),
+                    ticker: true,
                 },
                 "{text}"
             );

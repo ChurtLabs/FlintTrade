@@ -94,6 +94,51 @@ impl Series {
     }
 }
 
+/// The minutes from midnight a session's candles are counted from: longer
+/// candles start on the cash market's opening bell, and MCX's fall on the
+/// same quarter hours.
+const OPENING_MINUTE: i64 = 9 * 60 + 15;
+
+impl Series {
+    /// The same prices in candles of `minutes`, each starting a whole number
+    /// of `minutes` from the opening bell of its day. One minute, or a
+    /// series that is not one-minute candles, comes back as it is.
+    #[must_use]
+    #[allow(clippy::cast_sign_loss)]
+    pub fn grouped(&self, minutes: u32) -> Self {
+        if minutes <= 1 || self.bar_seconds != 60 {
+            return self.clone();
+        }
+        let step = i64::from(minutes);
+        let slot = |c: &Candle| {
+            let at = i64::from(c.time.time().hour()) * 60 + i64::from(c.time.time().minute());
+            (c.time.date(), (at - OPENING_MINUTE).div_euclid(step))
+        };
+        let mut out: Vec<Candle> = Vec::with_capacity(self.candles.len() / minutes as usize + 2);
+        let mut last = None;
+        for c in self.candles.iter() {
+            let now = slot(c);
+            if last == Some(now)
+                && let Some(open) = out.last_mut()
+            {
+                open.high = open.high.max(c.high);
+                open.low = open.low.min(c.low);
+                open.close = c.close;
+                open.volume += c.volume;
+            } else {
+                out.push(*c);
+                last = Some(now);
+            }
+        }
+        Self {
+            candles: Rc::new(out),
+            first_index: self.first_index / u64::from(minutes),
+            last: self.last,
+            bar_seconds: step * 60,
+        }
+    }
+}
+
 /// A float price as a decimal at two places, for drawings and labels.
 #[must_use]
 pub fn decimal(value: f64) -> Decimal {
@@ -137,6 +182,47 @@ mod tests {
             last: 100.5,
             bar_seconds: 60,
         }
+    }
+
+    #[test]
+    fn longer_candles_start_from_the_opening_bell_and_never_cross_a_night() {
+        let candle = |time, open: f64, close: f64| Candle {
+            time,
+            open,
+            high: open.max(close) + 1.0,
+            low: open.min(close) - 1.0,
+            close,
+            volume: 10,
+        };
+        let one = Series {
+            candles: Rc::new(vec![
+                candle(at(14, 15, 28), 1.0, 2.0),
+                candle(at(14, 15, 29), 2.0, 3.0),
+                candle(at(15, 9, 15), 9.0, 8.0),
+                candle(at(15, 9, 19), 8.0, 12.0),
+                candle(at(15, 9, 20), 12.0, 11.0),
+            ]),
+            first_index: 10,
+            last: 11.0,
+            bar_seconds: 60,
+        };
+        let five = one.grouped(5);
+        assert_eq!(five.bar_seconds, 300);
+        assert_eq!(five.last, 11.0);
+        let shown: Vec<_> = five
+            .candles
+            .iter()
+            .map(|c| (c.time, c.open, c.high, c.low, c.close, c.volume))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                (at(14, 15, 28), 1.0, 4.0, 0.0, 3.0, 20),
+                (at(15, 9, 15), 9.0, 13.0, 7.0, 12.0, 20),
+                (at(15, 9, 20), 12.0, 13.0, 10.0, 11.0, 10),
+            ]
+        );
+        assert_eq!(one.grouped(1).candles.len(), 5);
     }
 
     #[test]

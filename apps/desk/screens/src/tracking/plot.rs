@@ -18,7 +18,6 @@
 //! canvas again; the still one keeps its drawing until the lines move.
 
 use nsh_base::theme;
-use nsh_core::canvas::CanvasGradient;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +31,11 @@ const AXIS_W: f32 = 32.0;
 const BOTTOM_H: f32 = 18.0;
 /// The room over the plot for the upright marks' labels.
 const TOP_H: f32 = 16.0;
+/// The height of a tag, and the room a row of them takes over the plot.
+const TAG_H: f32 = 20.0;
+const TAGS_H: f32 = 26.0;
+/// The widest a bar is drawn, and the widest gap between a slot's bars.
+const BAR_MOST: f32 = 14.0;
 /// A dash's length.
 const DASH: f32 = 5.0;
 /// A dash and the gap after it.
@@ -67,6 +71,41 @@ pub struct Plot {
     /// of their own.
     #[serde(default)]
     pub live: Vec<Mark>,
+    /// Short tags over the tops of bars.
+    #[serde(default)]
+    pub badges: Vec<Badge>,
+    /// Small rings on a line.
+    #[serde(default)]
+    pub rings: Vec<Ring>,
+}
+
+/// A small ring on a line, where something changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ring {
+    /// The slot position.
+    pub at: f64,
+    /// The value.
+    pub value: f64,
+    /// Its colour.
+    pub ink: Ink,
+    /// Read against the right axis.
+    #[serde(default)]
+    pub right: bool,
+}
+
+/// A short tag over the top of one bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Badge {
+    /// The bar's slot.
+    pub slot: usize,
+    /// Which of the slot's bars.
+    pub set: usize,
+    /// Its colour.
+    pub ink: Ink,
+    /// The tag.
+    pub text: String,
+    /// What it means, in words.
+    pub name: String,
 }
 
 impl Plot {
@@ -150,6 +189,9 @@ pub struct Mark {
     /// A level read against the right axis.
     #[serde(default)]
     pub right: bool,
+    /// Where the price is now: a solid line, and its label on a filled tag.
+    #[serde(default)]
+    pub tag: bool,
 }
 
 /// The colour of a line, a bar or a mark.
@@ -210,17 +252,27 @@ impl Frame {
                 a.ticks.iter().map(|t| measure(&t.text)).fold(0.0, f32::max)
             })
         };
-        let left_w = (widest(plot.left.as_ref()) + 10.0).max(AXIS_W);
+        let left_w = if plot.left.is_some() {
+            (widest(plot.left.as_ref()) + 10.0).max(AXIS_W)
+        } else {
+            0.0
+        };
         let right_w = if plot.right.is_some() {
             (widest(plot.right.as_ref()) + 10.0).max(AXIS_W)
         } else {
             8.0
         };
-        let top = if plot.upright.is_empty() && plot.live.is_empty() {
-            6.0
-        } else {
-            TOP_H
+        let worded = |tag: bool| {
+            let mut marks = plot.upright.iter().chain(&plot.live);
+            marks.any(|m| m.tag == tag && !m.label.is_empty())
         };
+        let mut top = 6.0;
+        if worded(false) {
+            top = TOP_H;
+        }
+        if worded(true) {
+            top += TAGS_H;
+        }
         Self {
             x: left_w,
             y: top,
@@ -233,6 +285,25 @@ impl Frame {
     #[must_use]
     pub fn x(self, plot: &Plot, at: f64) -> f32 {
         self.x + slot_x(at, plot.slots, self.w, !plot.is_bars())
+    }
+
+    /// The left edge and the width of bar `set` in slot `slot`: a slot's
+    /// bars stand together in its middle, no wider than [`BAR_MOST`].
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn bar(self, plot: &Plot, slot: usize, set: usize) -> (f32, f32) {
+        let sets = plot.bars.len().max(1) as f32;
+        let slot_w = self.w / plot.slots.max(1) as f32;
+        let gap = 1.0;
+        let bar_w = ((slot_w * 0.62 - gap * (sets - 1.0)) / sets)
+            .floor()
+            .clamp(1.0, BAR_MOST);
+        let all = bar_w * sets + gap * (sets - 1.0);
+        let middle = self.x(plot, slot as f64);
+        (
+            (middle - all / 2.0).round() + (bar_w + gap) * set as f32,
+            bar_w,
+        )
     }
 
     /// The y of `value` on `axis`.
@@ -297,7 +368,7 @@ pub(super) fn draw(test_id: &'static str, plot: Memo<Plot>) -> AnyElement {
         .relative()
         .on_layout(move |b: &Bounds<Points>| area.set((b.size.width.0, b.size.height.0)))
         .child(
-            canvas(move || still.with(|p| still_drawing(p, frame.get(), area.get())))
+            canvas(move || still.with(|p| still_drawing(p, frame.get())))
                 .test_id(&format!("{test_id}-still"))
                 .absolute()
                 .left(px(0.0))
@@ -326,6 +397,7 @@ pub(super) fn draw(test_id: &'static str, plot: Memo<Plot>) -> AnyElement {
         .child(dynamic(move || {
             live.with(|marks| still.with(|p| upright_labels(p, frame.get(), marks)))
         }))
+        .child(dynamic(move || still.with(|p| badges(p, frame.get()))))
         .into_element()
 }
 
@@ -339,22 +411,14 @@ fn chart(token: &str, fallback: AdaptiveColor) -> Hsla {
     hsla(theme().color(token).unwrap_or(fallback))
 }
 
-/// The still drawing: ground, grid, lines or bars, levels and uprights.
-fn still_drawing(p: &Plot, f: Frame, (width, height): (f32, f32)) -> Painter {
+/// The still drawing: grid, lines or bars, levels and uprights.
+fn still_drawing(p: &Plot, f: Frame) -> Painter {
     let t = theme();
-    let ground = CanvasGradient::linear(point(px(0.0), px(f.y)), point(px(0.0), px(f.y + f.h)))
-        .add_color_stop(percentage(0.0), chart(CHART_TOKENS.plot_top, t.background))
-        .add_color_stop(
-            percentage(1.0),
-            chart(CHART_TOKENS.plot_bottom, t.background),
-        );
     let grid = chart(CHART_TOKENS.grid, t.border);
-    let mut d = Painter::new()
-        .fill_color(hsla(t.background))
-        .fill_rect(0.0, 0.0, width, height)
-        .fill_style(ground)
-        .fill_rect(f.x, f.y, f.w, f.h);
-    if let Some(axis) = &p.left {
+    // No ground of its own: the pane's shows through.
+    let mut d = Painter::new();
+    // The right axis rules a plot that has one: it is the widget's own.
+    if let Some(axis) = p.right.as_ref().or(p.left.as_ref()) {
         for tick in &axis.ticks {
             let y = f.y(axis, tick.at).round();
             d = d.fill_color(grid).fill_rect(f.x, y, f.w, 1.0);
@@ -373,11 +437,17 @@ fn still_drawing(p: &Plot, f: Frame, (width, height): (f32, f32)) -> Painter {
         .clip();
     d = lines(d, p, f);
     d = bars(d, p, f);
+    d = rings(d, p, f);
     for m in &p.levels {
         let axis = if m.right { &p.right } else { &p.left };
         if let Some(axis) = axis {
             let y = f.y(axis, m.at);
-            d = dashed(d, (f.x, y), (f.x + f.w, y), paint(m.ink));
+            let (from, to) = ((f.x, y), (f.x + f.w, y));
+            d = if m.tag {
+                dotted(d, from, to, paint(m.ink))
+            } else {
+                dashed(d, from, to, paint(m.ink))
+            };
         }
     }
     uprights(d, p, f, &p.upright).restore()
@@ -433,16 +503,11 @@ fn bars(mut d: Painter, p: &Plot, f: Frame) -> Painter {
     if !p.is_bars() {
         return d;
     }
-    #[allow(clippy::cast_precision_loss)]
-    let slot_w = f.w / p.slots.max(1) as f32;
-    #[allow(clippy::cast_precision_loss)]
-    let bar_w = (slot_w * 0.8 / p.bars.len().max(1) as f32).max(1.0);
     let zero = f.y(axis, 0.0);
     for (k, set) in p.bars.iter().enumerate() {
         for (i, v) in set.values.iter().enumerate() {
             let Some(v) = v else { continue };
-            #[allow(clippy::cast_precision_loss)]
-            let x = f.x + slot_w * (i as f32 + 0.1) + bar_w * k as f32;
+            let (x, bar_w) = f.bar(p, i, k);
             let y = f.y(axis, *v);
             let (top, bottom) = if y < zero { (y, zero) } else { (zero, y) };
             let ink = if *v < 0.0 {
@@ -455,12 +520,9 @@ fn bars(mut d: Painter, p: &Plot, f: Frame) -> Painter {
             } else {
                 hsla(paint(set.ink))
             };
-            d = d.fill_color(ink).fill_rect(
-                x,
-                top,
-                (bar_w - 1.0).max(1.0),
-                (bottom - top).max(1.0),
-            );
+            d = d
+                .fill_color(ink)
+                .fill_rect(x, top, bar_w, (bottom - top).max(1.0));
         }
     }
     d
@@ -470,9 +532,56 @@ fn bars(mut d: Painter, p: &Plot, f: Frame) -> Painter {
 fn uprights(mut d: Painter, p: &Plot, f: Frame, marks: &[Mark]) -> Painter {
     for m in marks {
         let x = f.x(p, m.at);
-        d = dashed(d, (x, f.y), (x, f.y + f.h), paint(m.ink));
+        // A tag sits on the end of its line.
+        let top = if m.tag { TAG_H.min(f.y) } else { f.y };
+        d = rule(d, (x, top), (x, f.y + f.h), m);
     }
     d
+}
+
+/// The line of mark `m` from `a` to `b`: solid under a tag, else dashed.
+fn rule(d: Painter, a: (f32, f32), b: (f32, f32), m: &Mark) -> Painter {
+    if m.tag {
+        return d
+            .stroke_color(hsla(paint(m.ink)))
+            .line_width(1.0)
+            .begin_path()
+            .move_to(a.0, a.1)
+            .line_to(b.0, b.1)
+            .stroke();
+    }
+    dashed(d, a, b, paint(m.ink))
+}
+
+/// The rings, hollow, on the pane.
+fn rings(mut d: Painter, p: &Plot, f: Frame) -> Painter {
+    let t = theme();
+    for r in &p.rings {
+        let axis = if r.right { &p.right } else { &p.left };
+        let Some(axis) = axis else { continue };
+        let (x, y) = (f.x(p, r.at), f.y(axis, r.value));
+        d = d
+            .begin_path()
+            .arc(x, y, 3.0, 0.0, std::f32::consts::TAU)
+            .fill_color(hsla(t.background))
+            .fill()
+            .stroke_color(hsla(paint(r.ink)))
+            .line_width(1.5)
+            .stroke();
+    }
+    d
+}
+
+/// A dotted line from `a` to `b`.
+fn dotted(d: Painter, a: (f32, f32), b: (f32, f32), ink: AdaptiveColor) -> Painter {
+    d.stroke_color(hsla(ink))
+        .line_width(1.0)
+        .line_dash(&[Points(1.0), Points(3.0)])
+        .begin_path()
+        .move_to(a.0, a.1)
+        .line_to(b.0, b.1)
+        .stroke()
+        .line_dash(&[])
 }
 
 /// A dashed line from `a` to `b`.
@@ -528,8 +637,9 @@ fn axis_labels(p: &Plot, f: Frame, (width, _): (f32, f32)) -> AnyElement {
     let mut last_end = f32::NEG_INFINITY;
     for t in &p.x_labels {
         let w = measure(&t.text);
-        let start = (f.x(p, t.at) - w / 2.0).min(width - w - 2.0).max(2.0);
-        if start < last_end + 6.0 {
+        let start = f.x(p, t.at) - w / 2.0;
+        // Nor one that would hang over an edge.
+        if start < last_end + 6.0 || start < 0.0 || start + w > width {
             continue;
         }
         last_end = start + w;
@@ -542,7 +652,12 @@ fn axis_labels(p: &Plot, f: Frame, (width, _): (f32, f32)) -> AnyElement {
     }
     for m in &p.levels {
         let axis = if m.right { &p.right } else { &p.left };
-        if let (Some(axis), false) = (axis, m.label.is_empty()) {
+        if let (Some(axis), true, false) = (axis, m.tag, m.label.is_empty()) {
+            let x = if m.right { f.x + f.w } else { 0.0 };
+            let room = if m.right { width - x } else { f.x };
+            let y = f.y(axis, m.at) - TAG_H / 2.0;
+            out.push(tag(m.label.clone(), (x, y), room, m.ink));
+        } else if let (Some(axis), false) = (axis, m.label.is_empty()) {
             let y = f.y(axis, m.at) - LABEL_PX * 1.4;
             out.push(label(
                 m.label.clone(),
@@ -563,9 +678,80 @@ fn axis_labels(p: &Plot, f: Frame, (width, _): (f32, f32)) -> AnyElement {
         .into_element()
 }
 
-/// The labels of upright marks, over the plot, kept apart.
+/// A label on a filled tag, its left edge at `x`, `wide`.
+fn tag(words: String, (x, y): (f32, f32), wide: f32, ink: Ink) -> AnyElement {
+    view()
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .w(px(wide))
+        .h(px(TAG_H))
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .bg(move || paint(ink))
+        .child(
+            text(words)
+                .number_of_lines(1)
+                .text_size(px(LABEL_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .font_family(|| theme().font_mono.clone().unwrap_or_default())
+                .tabular_nums()
+                .text_color(|| theme().background),
+        )
+        .into_element()
+}
+
+/// The tags over bars, each named for what it means.
+fn badges(p: &Plot, f: Frame) -> AnyElement {
+    let Some(axis) = p.left.as_ref().filter(|_| p.is_bars()) else {
+        return view().into_element();
+    };
+    let out = p.badges.iter().filter_map(|b| {
+        let value = (*p.bars.get(b.set)?.values.get(b.slot)?)?;
+        let (x, bar_w) = f.bar(p, b.slot, b.set);
+        let (wide, high, ink) = (measure(&b.text) + 10.0, 16.0, b.ink);
+        let left = (x + bar_w / 2.0 - wide / 2.0).clamp(f.x, (f.x + f.w - wide).max(f.x));
+        Some(
+            view()
+                .absolute()
+                .left(px(left))
+                .top(px((f.y(axis, value.max(0.0)) - high - 4.0).max(0.0)))
+                .w(px(wide))
+                .h(px(high))
+                .items_center()
+                .justify_center()
+                .rounded_sm()
+                .bg(move || paint(ink).opacity(0.2))
+                .label(SharedString::from(b.name.clone()))
+                .tooltip(text(b.name.clone()))
+                .child(
+                    text(b.text.clone())
+                        .text_size(px(LABEL_PX))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || paint(ink)),
+                )
+                .into_element(),
+        )
+    });
+    view()
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w_full()
+        .h_full()
+        .pointer_events(PointerEvents::BoxNone)
+        .children(out)
+        .into_element()
+}
+
+/// The labels of upright marks, over the plot, kept apart; the tags in a
+/// row of their own over them.
 fn upright_labels(p: &Plot, f: Frame, marks: &[Mark]) -> AnyElement {
-    let mut sorted: Vec<&Mark> = marks.iter().filter(|m| !m.label.is_empty()).collect();
+    let mut sorted: Vec<&Mark> = marks
+        .iter()
+        .filter(|m| !m.tag && !m.label.is_empty())
+        .collect();
     sorted.sort_by(|a, b| a.at.total_cmp(&b.at));
     let mut last_end = f32::NEG_INFINITY;
     let mut out = Vec::new();
@@ -582,6 +768,11 @@ fn upright_labels(p: &Plot, f: Frame, marks: &[Mark]) -> AnyElement {
             paint(m.ink),
             false,
         ));
+    }
+    for m in marks.iter().filter(|m| m.tag && !m.label.is_empty()) {
+        let wide = measure(&m.label) + 14.0;
+        let left = (f.x(p, m.at) - wide / 2.0).clamp(f.x, (f.x + f.w - wide).max(f.x));
+        out.push(tag(m.label.clone(), (left, 0.0), wide, m.ink));
     }
     view()
         .absolute()
@@ -663,6 +854,45 @@ mod tests {
         };
         assert!(bars.is_bars());
         assert_eq!(bars.x_of_first(), f.x + f.w / 10.0);
+    }
+
+    #[test]
+    fn a_slots_bars_stand_together_in_its_middle() {
+        let p = Plot {
+            slots: 2,
+            bars: vec![BarSet::default(), BarSet::default()],
+            ..Plot::default()
+        };
+        let f = Frame {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 100.0,
+        };
+        // Wide slots: bars no wider than the most, a point apart, either
+        // side of the slot's middle.
+        let (a, w) = f.bar(&p, 0, 0);
+        let (b, _) = f.bar(&p, 0, 1);
+        assert_eq!(w, BAR_MOST);
+        assert_eq!(b - a, BAR_MOST + 1.0);
+        assert!((a + (2.0 * w + 1.0) / 2.0 - 100.0).abs() <= 1.0);
+        // Narrow ones: never thinner than a point, never into the next.
+        let many = Plot { slots: 100, ..p };
+        let (last, w) = f.bar(&many, 0, 1);
+        assert!(w >= 1.0 && last + w <= f.bar(&many, 1, 0).0);
+    }
+
+    #[test]
+    fn a_tag_has_a_row_of_its_own_over_the_plot() {
+        let mut p = plot();
+        p.live[0].tag = true;
+        let area = (400.0, 200.0);
+        assert_eq!(Frame::of(&p, area, |_| 6.0).y, 6.0 + TAGS_H);
+        p.upright.push(Mark {
+            label: "Max pain 24,000".into(),
+            ..Mark::default()
+        });
+        assert_eq!(Frame::of(&p, area, |_| 6.0).y, TOP_H + TAGS_H);
     }
 
     impl Plot {

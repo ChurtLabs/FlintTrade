@@ -19,11 +19,14 @@
 //! switch says so and shows none; with no adopted model it shows why and
 //! cannot be turned on.
 
-use flinttrade_desk_core::chart_view::{self, ChartState, Shape, Tool};
+use flinttrade_desk_core::chart_view::{
+    self, ChartState, INTERVALS, SPANS, Shape, Study, Style, Tool,
+};
 use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
+use flinttrade_screens::tracking::Choice;
 use flinttrade_screens::tracking::candles::{
-    Bar, Call, CandleChart, ChartInput, Frame, Readout, SignalMark, SignalSwitch, Tag,
-    Tool as ScreenTool, Tools,
+    Bar, Call, CandleChart, ChartInput, Frame, Legend, Menu, Press, Quotes, Readout, SignalMark,
+    SignalSwitch, StudyLine, Style as ScreenStyle, Switch, Tag, Tool as ScreenTool, Toolbar,
 };
 use flinttrade_view::words::{desk as words, signals as signal_words};
 use serde_json::Value;
@@ -37,6 +40,11 @@ use flinttrade_desk_core::candles::{Candle, Series};
 /// drawings, and the candles it shows.
 pub struct LiveChart {
     state: ChartState,
+    /// What it shows, in words.
+    name: String,
+    /// The market's one-minute candles.
+    minutes: Series,
+    /// The same in candles of the length the chart is set to.
     series: Series,
     cache: OptionCandles,
     /// Whether the market had prices for what it shows.
@@ -60,6 +68,8 @@ pub enum Offer {
     Refused,
     /// The chart shows an option; the model reads the future's candles.
     FutureOnly,
+    /// The chart's candles are longer than the minute the model reads.
+    MinuteOnly,
 }
 
 /// What a press on a chart changed.
@@ -71,6 +81,38 @@ pub struct Changed {
     pub saved: bool,
 }
 
+impl Changed {
+    /// Both.
+    const BOTH: Self = Self {
+        shown: true,
+        saved: true,
+    };
+}
+
+/// The chart's tool for the strip's.
+const fn tool_of(tool: ScreenTool) -> Tool {
+    match tool {
+        ScreenTool::Pan => Tool::Pan,
+        ScreenTool::Trend => Tool::Trend,
+        ScreenTool::Ray => Tool::Ray,
+        ScreenTool::Level => Tool::HLine,
+        ScreenTool::Rect => Tool::Rect,
+        ScreenTool::Fib => Tool::Fib,
+        ScreenTool::Measure => Tool::Measure,
+    }
+}
+
+/// The drawing tools, top to bottom, each with its name.
+const TOOLS: [(ScreenTool, &str); 7] = [
+    (ScreenTool::Pan, words::TOOL_PAN),
+    (ScreenTool::Trend, words::TOOL_TREND_LINE),
+    (ScreenTool::Ray, words::TOOL_RAY),
+    (ScreenTool::Level, words::TOOL_HORIZONTAL_LINE),
+    (ScreenTool::Rect, words::TOOL_RECTANGLE),
+    (ScreenTool::Fib, words::TOOL_FIB),
+    (ScreenTool::Measure, words::TOOL_MEASURE),
+];
+
 impl LiveChart {
     /// A chart restored from `saved`, its axes at text size `scale`.
     #[must_use]
@@ -79,6 +121,11 @@ impl LiveChart {
         state.set_scale(scale);
         Self {
             state,
+            name: String::new(),
+            minutes: Series {
+                bar_seconds: 60,
+                ..Series::default()
+            },
             series: Series {
                 bar_seconds: 60,
                 ..Series::default()
@@ -123,6 +170,7 @@ impl LiveChart {
             (Adopted::Missing, _) => Offer::NoModel,
             (Adopted::Refused(_), _) => Offer::Refused,
             (Adopted::Ready(_), false) => Offer::FutureOnly,
+            (Adopted::Ready(_), true) if self.state.setup().minutes != 1 => Offer::MinuteOnly,
             (Adopted::Ready(_), true) => Offer::Ready,
         };
         self.offer = Some(offer);
@@ -147,8 +195,10 @@ impl LiveChart {
     /// ([`series_for`]).
     pub fn show(&mut self, market: &Market, instrument: Instrument) {
         let (series, priced) = series_for(market, instrument, &mut self.cache);
-        self.series = series;
+        self.series = series.grouped(self.state.setup().minutes);
+        self.minutes = series;
         self.priced = priced;
+        self.name = instrument.symbol();
     }
 
     /// Whether the market had prices for what it shows.
@@ -225,16 +275,66 @@ impl LiveChart {
                 }
             }
             ChartInput::Tool { tool } => {
-                state.set_tool(match tool {
-                    ScreenTool::Pan => Tool::Pan,
-                    ScreenTool::Trend => Tool::Trend,
-                    ScreenTool::Level => Tool::HLine,
-                });
+                state.set_tool(tool_of(tool));
                 Changed {
                     shown: true,
                     saved: false,
                 }
             }
+            ChartInput::Interval { index } => {
+                let Some(&minutes) = INTERVALS.get(index) else {
+                    return Changed::default();
+                };
+                state.set_minutes(minutes);
+                self.series = self.minutes.grouped(minutes);
+                Changed::BOTH
+            }
+            ChartInput::Style { index } => {
+                let Some(&style) = Style::ALL.get(index) else {
+                    return Changed::default();
+                };
+                state.setup_mut().style = style;
+                Changed::BOTH
+            }
+            ChartInput::Study { index } => {
+                let Some(&study) = Study::ALL.get(index) else {
+                    return Changed::default();
+                };
+                state.toggle_study(study);
+                Changed::BOTH
+            }
+            ChartInput::Span { index } => {
+                let Some(&span) = SPANS.get(index) else {
+                    return Changed::default();
+                };
+                state.show_span(series, span);
+                Changed::BOTH
+            }
+            ChartInput::Magnet => {
+                let setup = state.setup_mut();
+                setup.magnet = !setup.magnet;
+                Changed::BOTH
+            }
+            ChartInput::Hide => {
+                let setup = state.setup_mut();
+                setup.hidden = !setup.hidden;
+                Changed::BOTH
+            }
+            ChartInput::Percent => {
+                let setup = state.setup_mut();
+                setup.percent = !setup.percent;
+                Changed::BOTH
+            }
+            ChartInput::Undo => Changed {
+                shown: true,
+                saved: state.undo(),
+            },
+            ChartInput::Redo => Changed {
+                shown: true,
+                saved: state.redo(),
+            },
+            // The widget's own: the chart only shows the prices.
+            ChartInput::Quote { .. } => Changed::default(),
             ChartInput::Clear => Changed {
                 shown: true,
                 saved: state.clear(),
@@ -261,21 +361,97 @@ impl LiveChart {
     }
 
     /// What the chart's screen shows, as chart `id` of its widget, with
-    /// `overlay` beside its tools; none while the market has no prices
-    /// for it.
+    /// `quotes` in its corner; none while the market has no prices for it.
     #[must_use]
-    pub fn screen(&self, id: usize, overlay: Option<String>) -> Option<CandleChart> {
+    pub fn screen(&self, id: usize, quotes: Option<Quotes>) -> Option<CandleChart> {
         self.priced.then(|| {
-            let mut shown = screen(&self.state, &self.series, id, overlay);
-            if let Some(offer) = self.offer {
-                let on = self.signals_on && offer == Offer::Ready;
-                shown.tools.signals = Some(switch(offer, on));
-                if on {
-                    shown.signals = marks(&shown.bars, &self.calls);
-                }
+            let mut shown = screen(&self.state, &self.series, id);
+            shown.legend.title = format!(
+                "{} \u{b7} {}",
+                self.name,
+                words::minutes_short(self.state.setup().minutes)
+            );
+            shown.quotes = quotes;
+            if self.signals_on && self.offer == Some(Offer::Ready) {
+                shown.signals = marks(&shown.bars, &self.calls);
             }
             shown
         })
+    }
+
+    /// What the strips around the chart offer, with `overlay` among them.
+    #[must_use]
+    pub fn toolbar(&self, overlay: Option<String>) -> Toolbar {
+        let setup = self.state.setup();
+        let rows = |names: &[&str], chosen: &dyn Fn(usize) -> bool| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| Choice {
+                    label: (*name).to_owned(),
+                    chosen: chosen(index),
+                })
+                .collect()
+        };
+        let switch = |label: &str, on: bool| Switch {
+            label: label.to_owned(),
+            on,
+        };
+        let press = |label: &str, enabled: bool| Press {
+            label: label.to_owned(),
+            enabled,
+        };
+        let (undo, redo) = self.state.can();
+        Toolbar {
+            picker: None,
+            interval: Menu {
+                label: words::CANDLE_LENGTH.to_owned(),
+                rows: INTERVALS
+                    .into_iter()
+                    .map(|minutes| Choice {
+                        label: words::minutes_short(minutes),
+                        chosen: minutes == setup.minutes,
+                    })
+                    .collect(),
+            },
+            style: Menu {
+                label: words::CHART_STYLE.to_owned(),
+                rows: rows(&words::CHART_STYLES, &|k| Style::ALL[k] == setup.style),
+            },
+            studies: Menu {
+                label: words::INDICATORS.to_owned(),
+                rows: rows(&words::STUDIES, &|k| setup.studies.contains(&Study::ALL[k])),
+            },
+            tool: TOOLS
+                .into_iter()
+                .map(|(tool, _)| tool)
+                .find(|tool| tool_of(*tool) == self.state.tool())
+                .unwrap_or_default(),
+            tools: TOOLS
+                .into_iter()
+                .map(|(tool, name)| (tool, name.to_owned()))
+                .collect(),
+            magnet: switch(words::MAGNET, setup.magnet),
+            hidden: switch(words::HIDE_DRAWINGS, setup.hidden),
+            percent: switch(words::PERCENT_AXIS, setup.percent),
+            undo: press(words::UNDO, undo),
+            redo: press(words::REDO, redo),
+            clear: press(words::CLEAR_DRAWINGS, !self.state.drawings().is_empty()),
+            latest: press(
+                words::LATEST,
+                self.state.right_offset().abs() > f32::EPSILON,
+            ),
+            spans: SPANS
+                .into_iter()
+                .map(|span| {
+                    span.map_or_else(|| words::EVERY_CANDLE.to_owned(), words::minutes_short)
+                })
+                .collect(),
+            signals: self
+                .offer
+                .map(|offer| self::switch(offer, self.signals_on && offer == Offer::Ready)),
+            overlay,
+        }
     }
 }
 
@@ -291,6 +467,7 @@ pub fn switch(offer: Offer, on: bool) -> SignalSwitch {
             Offer::NoModel => Some(signal_words::NO_MODEL.to_owned()),
             Offer::Refused => Some(signal_words::REFUSED.to_owned()),
             Offer::FutureOnly => Some(signal_words::FUTURE_ONLY.to_owned()),
+            Offer::MinuteOnly => Some(signal_words::MINUTE_ONLY.to_owned()),
         },
     }
 }
@@ -340,17 +517,13 @@ fn bar(index: f64, c: &Candle) -> Bar {
 
 /// What a chart's screen shows of `series`: the candles in view and their
 /// frame, the newest apart while it is in view, the grid, the time labels,
-/// the drawings, the last price and the crosshair's readout, every label
-/// worded.
+/// the indicators, the drawings, the last price, the corner's words and the
+/// crosshair's readout, every label worded.
 #[must_use]
-pub fn screen(
-    state: &ChartState,
-    series: &Series,
-    id: usize,
-    overlay: Option<String>,
-) -> CandleChart {
+pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
     let frame = state.frame(series);
     let view = frame.view;
+    let setup = state.setup();
     let mut bars: Vec<Bar> = frame.shown(series).map(|(i, c)| bar(i, c)).collect();
     let live = if frame.newest_shown(series) {
         bars.pop()
@@ -358,31 +531,19 @@ pub fn screen(
         None
     };
     let volume_top = bars.iter().map(|b| b.volume).fold(0.0, f64::max);
-    let mut levels = Vec::new();
-    let mut lines = Vec::new();
-    for shape in chart_view::shapes(series, state.drawings()) {
-        match shape {
-            Shape::HLine(at, text) => levels.push(Tag { at, text }),
-            Shape::Segment(a, b) => lines.push([a, b]),
-        }
-    }
-    let tag = |(at, text): (f64, String)| Tag { at, text };
-    CandleChart {
+    let mut shown = CandleChart {
         chart: id,
-        tools: Tools {
-            tool: match state.tool() {
-                Tool::Pan => ScreenTool::Pan,
-                Tool::Trend => ScreenTool::Trend,
-                Tool::HLine => ScreenTool::Level,
-            },
-            pan: words::TOOL_PAN.to_owned(),
-            trend: words::TOOL_TREND_LINE.to_owned(),
-            level: words::TOOL_HORIZONTAL_LINE.to_owned(),
-            clear: words::CLEAR_DRAWINGS.to_owned(),
-            latest: words::LATEST.to_owned(),
-            signals: None,
+        tool: TOOLS
+            .into_iter()
+            .map(|(tool, _)| tool)
+            .find(|tool| tool_of(*tool) == state.tool())
+            .unwrap_or_default(),
+        style: match setup.style {
+            Style::Candles => ScreenStyle::Candles,
+            Style::Hollow => ScreenStyle::Hollow,
+            Style::Line => ScreenStyle::Line,
+            Style::Area => ScreenStyle::Area,
         },
-        overlay,
         frame: Frame {
             w: view.w,
             h: view.h,
@@ -394,26 +555,95 @@ pub fn screen(
             time_h: state.time_h(),
             label_px: state.label_px(),
         },
-        bars,
         volume_top,
         live,
         last: Tag {
             at: series.last,
             text: chart_view::price_label(series.last),
         },
-        grid: chart_view::grid(&view).into_iter().map(tag).collect(),
         times: chart_view::time_labels(series, &view, state.label_px() / chart_view::LABEL_PX)
             .into_iter()
-            .map(tag)
+            .map(|(at, text)| Tag { at, text })
             .collect(),
-        levels,
-        lines,
         pending: state.pending(),
         readout: state.readout(series).map(|r| Readout {
             price: r.price,
             time: r.time,
         }),
-        signals: Vec::new(),
+        ..CandleChart::default()
+    };
+    shown.grid = match bars.first().filter(|_| setup.percent) {
+        Some(first) => chart_view::percent_grid(&view, first.open),
+        None => chart_view::grid(&view),
+    }
+    .into_iter()
+    .map(|(at, text)| Tag { at, text })
+    .collect();
+    if !setup.hidden {
+        for shape in chart_view::shapes(series, state.drawings()) {
+            match shape {
+                Shape::HLine(at, text) => shown.levels.push(Tag { at, text }),
+                Shape::Segment(a, b) => shown.lines.push([a, b]),
+                Shape::Box(a, b) => shown.boxes.push([a, b]),
+                Shape::Note(at, text) => shown.notes.push((at, text)),
+            }
+        }
+    }
+    legend(state, series, &mut shown, (frame.from, frame.to));
+    shown.bars = bars;
+    shown
+}
+
+/// Fills in `shown`'s indicators and corner words, its candles being
+/// `series.candles[from..to]`: the figures are the candle's under the
+/// pointer, or else the newest one's.
+fn legend(
+    state: &ChartState,
+    series: &Series,
+    shown: &mut CandleChart,
+    (from, to): (usize, usize),
+) {
+    let candles = series.candles.as_slice();
+    let Some(newest) = candles.len().checked_sub(1) else {
+        return;
+    };
+    let at = state.hovered(series).unwrap_or(newest);
+    let candle = &candles[at];
+    let before = at.checked_sub(1).map_or(candle.open, |k| candles[k].close);
+    shown.legend = Legend {
+        title: String::new(),
+        figures: words::OHLC
+            .into_iter()
+            .zip([candle.open, candle.high, candle.low, candle.close])
+            .map(|(letter, price)| (letter.to_owned(), chart_view::price_label(price)))
+            .collect(),
+        change: chart_view::move_label(before, candle.close),
+        up: candle.close >= candle.open,
+        studies: Vec::new(),
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let index = |k: usize| series.first_index as f64 + k as f64;
+    let live = shown.live.is_some();
+    for &study in &state.setup().studies {
+        let colour = study.index();
+        let lines = study.lines(candles);
+        if let Some(value) = lines.first().map(|l| l[at]).filter(|v| v.is_finite()) {
+            shown.legend.studies.push((
+                colour,
+                words::STUDIES[colour].to_owned(),
+                chart_view::price_label(value),
+            ));
+        }
+        for (place, line) in lines.iter().enumerate() {
+            let value = |k: usize| Some((index(k), line[k])).filter(|(_, v)| v.is_finite());
+            let closed = if live { to - 1 } else { to };
+            shown.studies.push(StudyLine {
+                colour,
+                faint: place > 0,
+                points: (from..closed).filter_map(value).collect(),
+                live: live.then(|| value(closed)).flatten(),
+            });
+        }
     }
 }
 
@@ -453,7 +683,7 @@ mod tests {
         assert_eq!(shown.frame.w, 800.0);
         assert!(shown.bars.iter().all(|b| b.at >= shown.frame.first.floor()));
         assert!(shown.volume_top >= last_closed.volume);
-        assert_eq!(shown.tools.tool, ScreenTool::Pan);
+        assert_eq!(shown.tool, ScreenTool::Pan);
         // Every label is worded in en-IN.
         assert!(shown.grid.iter().all(|t| t.text.contains('.')));
         assert!(!shown.times.is_empty());
@@ -471,14 +701,7 @@ mod tests {
         // A chart with no switch (the Scalper's) never offers one.
         let mut plain = chart();
         assert!(!plain.follow_model(&testing::adopted(), true));
-        assert!(
-            plain
-                .screen(0, None)
-                .expect("a chart")
-                .tools
-                .signals
-                .is_none()
-        );
+        assert!(plain.toolbar(None).signals.is_none());
 
         // The chart widget's, off as saved, with no adopted model: the
         // switch is there, cannot be turned on, and says why.
@@ -486,8 +709,7 @@ mod tests {
         chart.offer_signals(false);
         chart.follow_model(&signals::Adopted::Missing, true);
         assert_eq!(chart.offer(), Some(Offer::NoModel));
-        let shown = chart.screen(0, None).expect("a chart");
-        let switch = shown.tools.signals.expect("the switch");
+        let switch = chart.toolbar(None).signals.expect("the switch");
         assert!(!switch.available && !switch.on);
         assert_eq!(switch.note.as_deref(), Some(signal_words::NO_MODEL));
         assert_eq!(chart.input(ChartInput::Signals), Changed::default());
@@ -505,8 +727,8 @@ mod tests {
         assert!(!chart.follow_model(&adopted, true), "not again on a tick");
         let shown = chart.screen(0, None).expect("a chart");
         assert!(
-            shown
-                .tools
+            chart
+                .toolbar(None)
                 .signals
                 .as_ref()
                 .is_some_and(|s| s.on && s.available)
@@ -552,7 +774,7 @@ mod tests {
         let shown = option.screen(0, None).expect("a chart");
         assert!(shown.signals.is_empty());
         assert_eq!(
-            shown.tools.signals.and_then(|s| s.note).as_deref(),
+            option.toolbar(None).signals.and_then(|s| s.note).as_deref(),
             Some(signal_words::FUTURE_ONLY)
         );
 
@@ -617,10 +839,83 @@ mod tests {
         assert!(drew.saved);
         let shown = chart.screen(0, None).expect("a chart");
         assert_eq!(shown.levels.len(), 1);
-        assert_eq!(shown.tools.tool, ScreenTool::Level);
+        assert_eq!(shown.tool, ScreenTool::Level);
         let saved = chart.saved_state();
         let back = LiveChart::new(Some(&saved), 1.0);
         assert_eq!(back.state().drawings(), chart.state().drawings());
         assert!(chart.input(ChartInput::Clear).saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_strips_set_the_candles_length_style_indicators_and_axis() {
+        let mut chart = chart();
+        let minutes = chart.series.candles.len();
+        assert_eq!(
+            chart.screen(0, None).expect("a chart").legend.figures.len(),
+            4
+        );
+        // Five-minute candles: a fifth as many, and the length is saved.
+        let five = INTERVALS.iter().position(|&m| m == 5).expect("5m");
+        assert_eq!(
+            chart.input(ChartInput::Interval { index: five }),
+            Changed::BOTH
+        );
+        assert!(chart.series.candles.len() <= minutes / 5 + 2);
+        assert!(chart.toolbar(None).interval.rows[five].chosen);
+        let title = chart.screen(0, None).expect("a chart").legend.title;
+        assert!(title.ends_with("5m"), "{title}");
+        // An indicator adds its line and its figure, and goes again.
+        chart.input(ChartInput::Study { index: 0 });
+        let shown = chart.screen(0, None).expect("a chart");
+        assert_eq!((shown.studies.len(), shown.legend.studies.len()), (1, 1));
+        chart.input(ChartInput::Study { index: 0 });
+        assert!(chart.screen(0, None).expect("a chart").studies.is_empty());
+        chart.input(ChartInput::Style { index: 2 });
+        assert_eq!(
+            chart.screen(0, None).expect("a chart").style,
+            ScreenStyle::Line
+        );
+        chart.input(ChartInput::Percent);
+        let grid = chart.screen(0, None).expect("a chart").grid;
+        assert!(grid.iter().all(|t| t.text.ends_with('%')), "{grid:?}");
+        // All of it is kept with the layout; what is not offered changes
+        // nothing.
+        let back = LiveChart::new(Some(&chart.saved_state()), 1.0);
+        assert_eq!(back.state().setup(), chart.state().setup());
+        assert_eq!(
+            chart.input(ChartInput::Interval { index: 99 }),
+            Changed::default()
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_drawing_can_be_hidden_undone_and_made_again() {
+        let mut chart = chart();
+        chart.input(ChartInput::Tool {
+            tool: ScreenTool::Level,
+        });
+        let levels = |chart: &LiveChart| chart.screen(0, None).expect("a chart").levels.len();
+        chart.input(ChartInput::Grab { x: 100.0, y: 100.0 });
+        assert_eq!(levels(&chart), 1);
+        chart.input(ChartInput::Hide);
+        assert_eq!(levels(&chart), 0);
+        chart.input(ChartInput::Hide);
+        assert!(chart.toolbar(None).undo.enabled);
+        assert!(chart.input(ChartInput::Undo).saved);
+        assert_eq!(levels(&chart), 0);
+        assert!(chart.input(ChartInput::Redo).saved);
+        assert_eq!(levels(&chart), 1);
+        assert!(!chart.toolbar(None).redo.enabled);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_model_reads_one_minute_candles_only() {
+        use flinttrade_desk_core::signals::testing;
+        let mut chart = chart();
+        chart.offer_signals(true);
+        chart.input(ChartInput::Interval { index: 2 });
+        chart.follow_model(&testing::adopted(), true);
+        assert_eq!(chart.offer(), Some(Offer::MinuteOnly));
+        assert!(chart.screen(0, None).expect("a chart").signals.is_empty());
     }
 }

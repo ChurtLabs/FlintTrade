@@ -14,6 +14,8 @@
 //! its legs were opened at the session's first minute. Every option price
 //! is the market's, on the 0.05 step. Nothing here draws.
 
+use std::collections::BTreeMap;
+
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OptionKind, Side};
 use flinttrade_core::ist::IstDateTime;
@@ -26,15 +28,23 @@ use flinttrade_view::{
     en_in,
     words::{self, desk, no_iv},
 };
+use rust_decimal::prelude::ToPrimitive as _;
 use time::Date;
 
 use crate::analytics::{self, Iv};
-use crate::candles::{Candle, decimal};
+use crate::candles::{Candle, Series, decimal};
+use crate::chain_view::{LIVE_PARITY_RATE, expiry_cutoff};
 use crate::feed::{CANDLE_SECONDS, Feed, LOT, STRIKE_STEP};
 use crate::instrument::Instrument;
+use crate::live::prices::LivePrices;
+use crate::oi_book::StrikeOi;
+use crate::underlying::{Strike, Underlying};
 
 /// Strikes either side of the money whose prices give the synthetic future.
 const PARITY_EACH_SIDE: i32 = 3;
+
+/// The session's first minute, the hour and the minute.
+const OPEN: (u8, u8) = (9, 15);
 
 /// The custom straddle's two strikes. Equal strikes make a straddle,
 /// different ones a strangle.
@@ -88,13 +98,13 @@ pub struct Point {
     /// The strike nearest the future.
     pub atm_strike: u32,
     /// The at-the-money call's price.
-    pub atm_call: f64,
+    pub atm_call: Option<f64>,
     /// The at-the-money put's price.
-    pub atm_put: f64,
+    pub atm_put: Option<f64>,
     /// The custom call's price.
-    pub call: f64,
+    pub call: Option<f64>,
     /// The custom put's price.
-    pub put: f64,
+    pub put: Option<f64>,
     /// The at-the-money IV on the synthetic future.
     pub atm_iv: Iv,
 }
@@ -112,13 +122,121 @@ impl Point {
         self.synthetic.zip(self.spot).map(|(f, s)| f - s)
     }
 
-    /// The premium of `strategy`.
+    /// The call's and the put's price of `strategy`, once both have one.
     #[must_use]
-    pub fn premium(&self, strategy: Strategy) -> f64 {
+    pub fn legs(&self, strategy: Strategy) -> Option<(f64, f64)> {
         match strategy {
-            Strategy::Atm => self.atm_call + self.atm_put,
-            Strategy::Custom => self.call + self.put,
+            Strategy::Atm => self.atm_call.zip(self.atm_put),
+            Strategy::Custom => self.call.zip(self.put),
         }
+    }
+
+    /// The premium of `strategy`, once both its legs have a price.
+    #[must_use]
+    pub fn premium(&self, strategy: Strategy) -> Option<f64> {
+        self.legs(strategy).map(|(call, put)| call + put)
+    }
+}
+
+/// The market now, as the widget reads it: the live prices, or the test
+/// market's.
+#[derive(Clone, Debug)]
+pub struct Now {
+    /// The moment.
+    pub at: IstDateTime,
+    /// The options' last moment.
+    pub cutoff: IstDateTime,
+    /// The rate the forward is worked out at.
+    pub rate: RiskFreeRate,
+    /// The future's price.
+    pub future: f64,
+    /// Units in a lot.
+    pub lot: u32,
+    /// Every strike with a price on both sides, lowest first.
+    pub quotes: Vec<analytics::Quote>,
+    /// Open interest by strike, where the smile's rows take it.
+    pub oi: Vec<StrikeOi>,
+}
+
+impl Now {
+    /// The test market now.
+    #[must_use]
+    pub fn from_feed(feed: &Feed) -> Self {
+        Self {
+            at: feed.now(),
+            cutoff: feed.expiry,
+            rate: feed.rate(),
+            future: feed.ltp,
+            lot: LOT,
+            quotes: feed
+                .chain
+                .iter()
+                .map(|r| (r.strike, r.call.ltp, r.put.ltp))
+                .collect(),
+            oi: feed.oi.now(),
+        }
+    }
+
+    /// `underlying`'s live prices at `at`: the nearest expiry's strikes
+    /// that have a price on both sides. `None` until the engine has named
+    /// the contracts and the future has a price.
+    #[must_use]
+    pub fn from_live(live: &LivePrices, underlying: Underlying, at: IstDateTime) -> Option<Self> {
+        let chain = live.book()?.chain(underlying)?;
+        let price = |instrument| live.live_quote(instrument)?.last.to_f64();
+        Some(Self {
+            at,
+            cutoff: expiry_cutoff(chain.option_expiry?),
+            rate: RiskFreeRate::new(LIVE_PARITY_RATE, at.date()).ok()?,
+            future: price(Instrument::future(underlying))?,
+            lot: chain.option_lot.filter(|&lot| lot > 0)?,
+            quotes: chain
+                .strikes()
+                .into_iter()
+                .filter_map(|strike| {
+                    Some((
+                        f64::from(strike),
+                        price(Instrument::Call { underlying, strike })?,
+                        price(Instrument::Put { underlying, strike })?,
+                    ))
+                })
+                .collect(),
+            oi: Vec::new(),
+        })
+    }
+
+    /// The price of the option at `strike`, when it has one.
+    fn price(&self, kind: OptionKind, strike: u32) -> Option<f64> {
+        let (_, call, put) = self
+            .quotes
+            .iter()
+            .find(|q| (q.0 - f64::from(strike)).abs() < 1e-6)?;
+        Some(match kind {
+            OptionKind::Call => *call,
+            OptionKind::Put => *put,
+        })
+    }
+}
+
+/// The closes of one instrument's candles through a day, oldest first, for
+/// the price at a minute: the last one at or before it.
+struct Closes(Vec<(IstDateTime, f64)>);
+
+impl Closes {
+    fn of(series: Option<Series>, day: Date) -> Self {
+        Self(
+            series
+                .iter()
+                .flat_map(|s| s.candles.iter())
+                .filter(|c| c.time.date() == day)
+                .map(|c| (c.time, c.close))
+                .collect(),
+        )
+    }
+
+    fn at(&self, minute: IstDateTime) -> Option<f64> {
+        let next = self.0.partition_point(|(time, _)| *time <= minute);
+        Some(self.0.get(next.checked_sub(1)?)?.1)
     }
 }
 
@@ -155,44 +273,58 @@ fn mid(call: Iv, put: Iv) -> Iv {
     }
 }
 
-fn point(feed: &Feed, candle: &Candle, legs: Legs) -> Point {
+/// What a minute's point is worked out from.
+#[derive(Clone, Copy)]
+struct Minute {
+    /// The minute's last moment, or now.
+    at: IstDateTime,
+    /// The options' last moment.
+    cutoff: IstDateTime,
+    rate: RiskFreeRate,
+    future: f64,
+    /// The index's price, when it was seen.
+    spot: Option<f64>,
+}
+
+/// The last moment of the minute that starts at `start`, or `now` while it
+/// is under way.
+fn minute_end(start: IstDateTime, now: IstDateTime) -> IstDateTime {
     let end = IstDateTime::from_offset(
-        candle.time.as_offset() + time::Duration::seconds(CANDLE_SECONDS as i64 - 1),
+        start.as_offset() + time::Duration::seconds(CANDLE_SECONDS as i64 - 1),
     );
-    let now = feed.now();
-    let at = if end.unix_millis() > now.unix_millis() {
+    if end.unix_millis() > now.unix_millis() {
         now
     } else {
         end
-    };
-    let forward = candle.close;
-    let atm = atm_of(forward);
-    let price = |kind, strike: u32| feed.option_at(kind, f64::from(strike), forward, at);
+    }
+}
+
+fn point(m: Minute, legs: Legs, price: impl Fn(OptionKind, u32) -> Option<f64>) -> Point {
+    let atm = atm_of(m.future);
     let quotes: Vec<analytics::Quote> = (-PARITY_EACH_SIDE..=PARITY_EACH_SIDE)
         .filter_map(|i| {
             let k = i64::from(atm) + i64::from(i) * STRIKE_STEP as i64;
             let k = u32::try_from(k).ok().filter(|&k| k > 0)?;
             Some((
                 f64::from(k),
-                price(OptionKind::Call, k),
-                price(OptionKind::Put, k),
+                price(OptionKind::Call, k)?,
+                price(OptionKind::Put, k)?,
             ))
         })
         .collect();
-    let years = years_to_expiry(at, feed.expiry);
-    let priced = analytics::price(&quotes, years, feed.rate());
+    let priced = analytics::price(&quotes, years_to_expiry(m.at, m.cutoff), m.rate);
     let centre = priced
         .strikes
         .iter()
         .find(|s| (s.strike - f64::from(atm)).abs() < 1e-6);
     Point {
-        time: at,
-        future: forward,
+        time: m.at,
+        future: m.future,
         synthetic: priced.forward.map(|f| f.price),
-        spot: spot_of(forward, feed.rate(), years),
+        spot: m.spot,
         atm_strike: atm,
-        atm_call: centre.map_or(0.0, |s| s.call.ltp),
-        atm_put: centre.map_or(0.0, |s| s.put.ltp),
+        atm_call: centre.map(|s| s.call.ltp),
+        atm_put: centre.map(|s| s.put.ltp),
         call: price(OptionKind::Call, legs.call),
         put: price(OptionKind::Put, legs.put),
         atm_iv: centre.map_or(Iv::NoForward, |s| mid(s.call.iv, s.put.iv)),
@@ -222,8 +354,97 @@ impl Session {
         // The newest point may be of a minute still open.
         let keep = self.points.len().saturating_sub(1);
         self.points.truncate(keep);
-        self.points
-            .extend(candles.iter().skip(keep).map(|c| point(feed, c, legs)));
+        self.points.extend(candles.iter().skip(keep).map(|c| {
+            let at = minute_end(c.time, feed.now());
+            let years = years_to_expiry(at, feed.expiry);
+            let minute = Minute {
+                at,
+                cutoff: feed.expiry,
+                rate: feed.rate(),
+                future: c.close,
+                spot: spot_of(c.close, feed.rate(), years),
+            };
+            point(minute, legs, |kind, strike| {
+                Some(feed.option_at(kind, f64::from(strike), c.close, at))
+            })
+        }));
+    }
+
+    /// Brings the points up to `now` on `underlying`'s live prices, for
+    /// `legs`: a point for every minute of the day the future has a candle
+    /// of, from the first in which the legs at the money both have a
+    /// price. An option that did not trade in a minute keeps the price it
+    /// had.
+    pub fn follow(&mut self, live: &LivePrices, underlying: Underlying, legs: Legs, now: &Now) {
+        let day = now.at.date();
+        let of = |instrument| Closes::of(live.series(instrument), day);
+        let future = live
+            .series(Instrument::future(underlying))
+            .map(|s| s.candles)
+            .unwrap_or_default();
+        let candles: Vec<&Candle> = future.iter().filter(|c| c.time.date() == day).collect();
+        let Some(first) = candles.first().map(|c| c.time) else {
+            self.points.clear();
+            self.key = None;
+            return;
+        };
+        let spot = Closes::of(live.index_series(underlying), day);
+        let key = (legs, now.cutoff, day, first);
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.points.clear();
+        }
+        // The newest two may still change: the minute under way, and the
+        // one before it, whose last trades may only now have arrived.
+        let keep = self.points.len().saturating_sub(2);
+        self.points.truncate(keep);
+        let from = self.points.last().map(|p| p.time);
+        let mut options: BTreeMap<(bool, u32), Closes> = BTreeMap::new();
+        for candle in candles {
+            let at = minute_end(candle.time, now.at);
+            if from.is_some_and(|from| at.unix_millis() <= from.unix_millis()) {
+                continue;
+            }
+            let mut price = |kind: OptionKind, strike: u32| {
+                let call = kind == OptionKind::Call;
+                options
+                    .entry((call, strike))
+                    .or_insert_with(|| {
+                        let strike = Strike::rupees(strike);
+                        of(if call {
+                            Instrument::Call { underlying, strike }
+                        } else {
+                            Instrument::Put { underlying, strike }
+                        })
+                    })
+                    .at(candle.time)
+            };
+            // Read first, as the point asks for them.
+            let atm = i64::from(atm_of(candle.close));
+            let near = (-PARITY_EACH_SIDE..=PARITY_EACH_SIDE)
+                .filter_map(|i| u32::try_from(atm + i64::from(i) * STRIKE_STEP as i64).ok())
+                .chain([legs.call, legs.put]);
+            let mut seen = BTreeMap::new();
+            for strike in near {
+                for kind in [OptionKind::Call, OptionKind::Put] {
+                    seen.insert((kind == OptionKind::Call, strike), price(kind, strike));
+                }
+            }
+            let minute = Minute {
+                at,
+                cutoff: now.cutoff,
+                rate: now.rate,
+                future: candle.close,
+                spot: spot.at(candle.time),
+            };
+            let point = point(minute, legs, |kind, strike| {
+                *seen.get(&(kind == OptionKind::Call, strike))?
+            });
+            if self.points.is_empty() && point.legs(Strategy::Atm).is_none() {
+                continue;
+            }
+            self.points.push(point);
+        }
     }
 }
 
@@ -260,10 +481,20 @@ pub struct StraddleView {
     /// The synthetic future less spot through the session, where there is
     /// a synthetic future.
     pub synthetic_basis: Vec<(f64, f64)>,
-    /// Labels on the hour: `(minute, "11:00")`.
+    /// The minutes there are figures for.
+    pub minutes: usize,
+    /// Where the strike at the money moved: the minute, the premium there
+    /// and whether it moved up.
+    pub moves: Vec<(f64, f64, bool)>,
+    /// Labels on round times: `(minute, "11:00")`.
     pub hours: Vec<(f64, String)>,
     /// The premium now.
     pub premium_now: String,
+    /// The premium now, as its axis words it.
+    pub last: Option<(f64, String)>,
+    /// When the figures start: since the open, or since the first minute
+    /// this desk has prices for.
+    pub since: String,
     /// Its change since the session's first minute, and in percent.
     pub change: String,
     /// Whether the premium is up (`Some(true)`), down or flat since then.
@@ -282,8 +513,12 @@ pub struct StraddleView {
     pub parity_gap_now: String,
     /// The strike the straddle sits at now (the call's, for a strangle).
     pub strike_now: String,
-    /// Each leg and its price now.
-    pub legs_now: String,
+    /// The call and its price now, then the put and its.
+    pub legs_now: [(String, String); 2],
+    /// The premium as a share of the future.
+    pub width_now: String,
+    /// Whole days to expiry.
+    pub days_now: String,
     /// The at-the-money IV now, or why there is none.
     pub atm_iv_now: String,
     /// Minutes in the session with no at-the-money IV.
@@ -340,92 +575,87 @@ pub fn name(strategy: Strategy, legs: Legs, atm: u32) -> String {
 }
 
 /// The day P&L of `lots` of each leg of `strategy`, sold (`side` Sell) or
-/// bought at the session's first minute and marked at the market now. For
+/// bought at the session's first minute and marked at the market `now`. For
 /// the at-the-money straddle the legs are at the first minute's strike.
 #[must_use]
 pub fn day_pnl(
     session: &Session,
-    feed: &Feed,
+    now: &Now,
     strategy: Strategy,
     legs: Legs,
     side: Side,
     lots: u32,
 ) -> Option<Decimal> {
-    let first = session.points.first()?;
-    let units = i64::from(lots.max(1)) * i64::from(LOT);
-    let (call_strike, put_strike, call_entry, put_entry) = match strategy {
-        Strategy::Atm => (
-            first.atm_strike,
-            first.atm_strike,
-            first.atm_call,
-            first.atm_put,
-        ),
-        Strategy::Custom => (legs.call, legs.put, first.call, first.put),
+    let first = session.points.iter().find(|p| p.legs(strategy).is_some())?;
+    let (call_entry, put_entry) = first.legs(strategy)?;
+    let units = i64::from(lots.max(1)) * i64::from(now.lot);
+    let held = match strategy {
+        Strategy::Atm => Legs::straddle(first.atm_strike),
+        Strategy::Custom => legs,
     };
-    let held = Decimal::from(side.sign() * units);
-    let leg = |instrument: Instrument, entry: f64| {
-        held * (decimal(feed.price(instrument)) - decimal(entry))
+    let signed = Decimal::from(side.sign() * units);
+    let leg = |kind, strike, entry: f64| {
+        Some(signed * (decimal(now.price(kind, strike)?) - decimal(entry)))
     };
-    Some(
-        leg(Instrument::nifty_call(call_strike), call_entry)
-            + leg(Instrument::nifty_put(put_strike), put_entry),
-    )
+    Some(leg(OptionKind::Call, held.call, call_entry)? + leg(OptionKind::Put, held.put, put_entry)?)
+}
+
+/// The minutes between the labels under a plot of `minutes`: about six of
+/// them, on round times.
+fn label_every(minutes: usize) -> u8 {
+    match minutes {
+        0..=30 => 5,
+        31..=60 => 10,
+        61..=90 => 15,
+        91..=200 => 30,
+        _ => 60,
+    }
 }
 
 /// Works out the widget's figures from `session`, brought up to date for
-/// `legs`.
+/// `legs`, and the market `now`.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn build(
     session: &Session,
-    feed: &Feed,
+    now: &Now,
     strategy: Strategy,
     legs: Legs,
     side: Side,
     lots: u32,
 ) -> StraddleView {
     let points = &session.points;
+    let through = |f: &dyn Fn(&Point) -> Option<f64>| -> Vec<(f64, f64)> {
+        #[allow(clippy::cast_precision_loss)]
+        points
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| f(p).map(|v| (i as f64, v)))
+            .collect()
+    };
+    let premium = through(&|p| p.premium(strategy));
+    let every = label_every(points.len());
     #[allow(clippy::cast_precision_loss)]
-    let at = |i: usize| i as f64;
-    let premium: Vec<(f64, f64)> = points
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (at(i), p.premium(strategy)))
-        .collect();
-    let future = points
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (at(i), p.future))
-        .collect();
-    let synthetic = points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.synthetic.map(|s| (at(i), s)))
-        .collect();
-    let iv = points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.atm_iv.value().map(|v| (at(i), v * 100.0)))
-        .collect();
-    let basis = points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.basis().map(|b| (at(i), b)))
-        .collect();
-    let synthetic_basis = points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.synthetic_basis().map(|b| (at(i), b)))
-        .collect();
     let hours = points
         .iter()
         .enumerate()
-        .filter(|(_, p)| p.time.time().minute() == 0)
-        .map(|(i, p)| (at(i), en_in::time_hm(p.time.time())))
+        .filter(|(_, p)| p.time.time().minute() % every == 0)
+        .map(|(i, p)| (i as f64, en_in::time_hm(p.time.time())))
+        .collect();
+    #[allow(clippy::cast_precision_loss)]
+    let moves = points
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| strategy == Strategy::Atm && w[0].atm_strike != w[1].atm_strike)
+        .filter_map(|(i, w)| {
+            let up = w[1].atm_strike > w[0].atm_strike;
+            w[1].premium(strategy).map(|v| ((i + 1) as f64, v, up))
+        })
         .collect();
     let last = points.last();
-    let open = points.first().map(|p| p.premium(strategy));
-    let now = last.map(|p| p.premium(strategy));
-    let (change, up) = match (open, now) {
+    let open = premium.first().map(|&(_, v)| v);
+    let latest = premium.last().map(|&(_, v)| v);
+    let (change, up) = match (open, latest) {
         (Some(o), Some(n)) => {
             let moved = decimal(n) - decimal(o);
             let pct = if o > 0.0 {
@@ -433,101 +663,107 @@ pub fn build(
             } else {
                 desk::NOT_AVAILABLE.to_owned()
             };
-            let up = if moved.is_zero() {
-                None
-            } else {
-                Some(moved.is_sign_positive())
-            };
+            let up = (!moved.is_zero()).then(|| moved.is_sign_positive());
             (format!("{} ({pct})", en_in::signed(moved, 2)), up)
         }
         _ => (desk::NOT_AVAILABLE.to_owned(), None),
     };
-    let atm = last.map_or_else(|| atm_of(feed.ltp), |p| p.atm_strike);
-    let (call_strike, put_strike, call_price, put_price) = match (strategy, last) {
-        (Strategy::Atm, Some(p)) => (p.atm_strike, p.atm_strike, p.atm_call, p.atm_put),
-        (Strategy::Custom, Some(p)) => (legs.call, legs.put, p.call, p.put),
-        (_, None) => (atm, atm, 0.0, 0.0),
+    let since = points
+        .iter()
+        .find(|p| p.premium(strategy).is_some())
+        .map(|p| p.time.time())
+        .filter(|t| (t.hour(), t.minute()) != OPEN)
+        .map_or_else(
+            || desk::SINCE_OPEN.to_owned(),
+            |t| format!("{} {}", desk::SINCE, en_in::time_hm(t)),
+        );
+    let atm = last.map_or_else(|| atm_of(now.future), |p| p.atm_strike);
+    let held = match strategy {
+        Strategy::Atm => Legs::straddle(atm),
+        Strategy::Custom => legs,
     };
-    let legs_now = format!(
-        "{} {} {} · {} {} {}",
-        strike_word(call_strike),
-        words::option_kind(OptionKind::Call),
-        rupees(call_price),
-        strike_word(put_strike),
-        words::option_kind(OptionKind::Put),
-        rupees(put_price)
-    );
-    let pnl = day_pnl(session, feed, strategy, legs, side, lots);
+    let prices = last.and_then(|p| p.legs(strategy));
+    let not_known = || desk::NOT_AVAILABLE.to_owned();
+    let leg = |kind, strike, price: Option<f64>| {
+        (
+            format!("{} {}", strike_word(strike), words::option_kind(kind)),
+            price.map_or_else(not_known, rupees),
+        )
+    };
+    let pnl = day_pnl(session, now, strategy, legs, side, lots);
+    let days = (now.cutoff.date() - now.at.date()).whole_days().max(0);
     StraddleView {
         name: name(strategy, legs, atm),
+        last: latest.map(|v| (v, number(v, 2))),
         premium,
-        future,
-        synthetic,
-        iv,
-        basis,
-        synthetic_basis,
+        future: through(&|p| Some(p.future)),
+        synthetic: through(&|p| p.synthetic),
+        iv: through(&|p| p.atm_iv.value().map(|v| v * 100.0)),
+        basis: through(&Point::basis),
+        synthetic_basis: through(&Point::synthetic_basis),
+        minutes: points.len(),
+        moves,
         hours,
-        premium_now: now.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), rupees),
+        premium_now: latest.map_or_else(not_known, rupees),
+        since,
         change,
         up,
-        future_now: last.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |p| number(p.future, 2)),
+        future_now: last.map_or_else(not_known, |p| number(p.future, 2)),
         synthetic_now: last
             .and_then(|p| p.synthetic)
-            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |s| number(s, 2)),
+            .map_or_else(not_known, |s| number(s, 2)),
         spot_now: last
             .and_then(|p| p.spot)
-            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |s| number(s, 2)),
-        basis_now: last
-            .and_then(Point::basis)
-            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), signed),
+            .map_or_else(not_known, |s| number(s, 2)),
+        basis_now: last.and_then(Point::basis).map_or_else(not_known, signed),
         basis_percent_now: last
             .and_then(|p| p.basis().zip(p.spot))
             .filter(|(_, s)| *s > 0.0)
-            .map_or_else(
-                || desk::NOT_AVAILABLE.to_owned(),
-                |(b, s)| en_in::percent(decimal(b / s * 100.0), 3),
-            ),
+            .map_or_else(not_known, |(b, s)| {
+                en_in::percent(decimal(b / s * 100.0), 3)
+            }),
         parity_gap_now: last
             .and_then(|p| p.synthetic.map(|f| f - p.future))
-            .map_or_else(|| desk::NOT_AVAILABLE.to_owned(), signed),
-        strike_now: strike_word(call_strike),
-        legs_now,
+            .map_or_else(not_known, signed),
+        strike_now: strike_word(held.call),
+        legs_now: [
+            leg(OptionKind::Call, held.call, prices.map(|p| p.0)),
+            leg(OptionKind::Put, held.put, prices.map(|p| p.1)),
+        ],
+        width_now: latest
+            .filter(|_| now.future > 0.0)
+            .map_or_else(not_known, |v| {
+                en_in::percent(decimal(v / now.future * 100.0), 2)
+            }),
+        days_now: en_in::number(Decimal::from(days), 0),
         atm_iv_now: last.map_or_else(|| iv_text(Iv::NoForward), |p| iv_text(p.atm_iv)),
         minutes_without_iv: points.iter().filter(|p| p.atm_iv.value().is_none()).count(),
-        pnl: pnl.map_or_else(
-            || desk::NOT_AVAILABLE.to_owned(),
-            |p| {
-                let text = en_in::rupees(p.abs(), 2);
-                if p.round_dp(2).is_zero() {
-                    text
-                } else if p.is_sign_negative() {
-                    format!("-{text}")
-                } else {
-                    format!("+{text}")
-                }
-            },
-        ),
+        pnl: pnl.map_or_else(not_known, |p| {
+            let text = en_in::rupees(p.abs(), 2);
+            if p.round_dp(2).is_zero() {
+                text
+            } else if p.is_sign_negative() {
+                format!("-{text}")
+            } else {
+                format!("+{text}")
+            }
+        }),
         pnl_up: pnl
             .map(|p| p.round_dp(2))
             .filter(|p| !p.is_zero())
             .map(|p| p.is_sign_positive()),
-        smile: smile(feed),
+        smile: smile(now),
     }
 }
 
 /// The smile now: the core's IVs of the chain's prices on the synthetic
 /// future, through the core's smile.
 #[must_use]
-pub fn smile(feed: &Feed) -> SmileView {
-    let quotes: Vec<analytics::Quote> = feed
-        .chain
-        .iter()
-        .map(|r| (r.strike, r.call.ltp, r.put.ltp))
-        .collect();
-    let years = years_to_expiry(feed.now(), feed.expiry);
-    let priced = analytics::price(&quotes, years, feed.rate());
-    let rows = analytics::chain_rows(&priced, &feed.oi.now(), u64::from(LOT));
-    let forward = priced.forward.map_or(feed.ltp, |f| f.price);
+pub fn smile(now: &Now) -> SmileView {
+    let years = years_to_expiry(now.at, now.cutoff);
+    let priced = analytics::price(&now.quotes, years, now.rate);
+    let rows = analytics::chain_rows(&priced, &now.oi, u64::from(now.lot));
+    let forward = priced.forward.map_or(now.future, |f| f.price);
     let smile = iv_smile(&rows, forward);
     let mut missing: Vec<NoIv> = Vec::new();
     let mut without = 0;
@@ -612,10 +848,13 @@ mod tests {
         assert_eq!(first.time.unix_millis(), open.time.unix_millis() + 59_000);
         let p = session.points[40];
         // The premium is the legs' Black-76 prices, at the minute's end.
-        assert_eq!(p.premium(Strategy::Custom), p.call + p.put);
+        assert_eq!(
+            p.premium(Strategy::Custom),
+            p.call.zip(p.put).map(|(c, p)| c + p)
+        );
         assert_eq!(
             p.call,
-            feed.option_at(OptionKind::Call, 24_100.0, p.future, p.time)
+            Some(feed.option_at(OptionKind::Call, 24_100.0, p.future, p.time))
         );
         assert_eq!(p.atm_strike, atm_of(p.future));
         // The synthetic future is the core's parity on those prices.
@@ -636,11 +875,11 @@ mod tests {
         let k = f64::from(p.atm_strike);
         let call_iv = Black76::new(OptionKind::Call, parity.price, k, years, feed.rate())
             .expect("option")
-            .implied_volatility(p.atm_call)
+            .implied_volatility(p.atm_call.expect("call"))
             .expect("iv");
         let put_iv = Black76::new(OptionKind::Put, parity.price, k, years, feed.rate())
             .expect("option")
-            .implied_volatility(p.atm_put)
+            .implied_volatility(p.atm_put.expect("put"))
             .expect("iv");
         assert_eq!(p.atm_iv, Iv::Value((call_iv + put_iv) / 2.0));
         // And near the test market's smile that priced it.
@@ -678,19 +917,45 @@ mod tests {
         };
         let mut session = Session::default();
         session.update(&feed, legs);
-        let view = build(&session, &feed, Strategy::Custom, legs, Side::Sell, 1);
+        let view = build(
+            &session,
+            &Now::from_feed(&feed),
+            Strategy::Custom,
+            legs,
+            Side::Sell,
+            1,
+        );
         assert_eq!(view.name, "24,100 CE + 23,900 PE Strangle");
         assert_eq!(view.premium.len(), 90);
         assert_eq!(view.future.len(), 90);
         assert!(view.premium_now.starts_with('₹'));
-        assert!(view.legs_now.starts_with("24,100 CE ₹"));
-        assert!(view.legs_now.contains(" · 23,900 PE ₹"));
-        // Hours: 10:00 only, an hour and a half in.
-        assert_eq!(view.hours, vec![(45.0, "10:00".to_owned())]);
+        let legs_now: Vec<&str> = view.legs_now.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(legs_now, vec!["24,100 CE", "23,900 PE"]);
+        assert!(view.legs_now.iter().all(|(_, v)| v.starts_with('₹')));
+        assert_eq!(
+            view.last.as_ref().map(|l| l.0),
+            view.premium.last().map(|p| p.1)
+        );
+        assert_eq!(view.since, desk::SINCE_OPEN);
+        assert!(view.width_now.ends_with('%'));
+        // A label every quarter of an hour, an hour and a half in.
+        let times: Vec<&str> = view.hours.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(
+            times,
+            vec!["09:15", "09:30", "09:45", "10:00", "10:15", "10:30"]
+        );
+        assert_eq!(view.hours[3].0, 45.0);
         assert!(view.atm_iv_now.ends_with('%'));
         assert_eq!(view.minutes_without_iv, 0);
         assert_eq!(view.iv.len(), 90);
-        let atm = build(&session, &feed, Strategy::Atm, legs, Side::Sell, 1);
+        let atm = build(
+            &session,
+            &Now::from_feed(&feed),
+            Strategy::Atm,
+            legs,
+            Side::Sell,
+            1,
+        );
         assert!(atm.name.starts_with(desk::ATM_STRADDLE));
         assert_eq!(
             name(Strategy::Custom, Legs::straddle(24_000), 0),
@@ -722,7 +987,14 @@ mod tests {
         assert_eq!(p.synthetic_basis(), Some(synthetic - spot));
         assert!((synthetic - p.future).abs() < 1.0);
         // The view: one point a minute, signed points and a share of spot.
-        let view = build(&session, &feed, Strategy::Atm, legs, Side::Sell, 1);
+        let view = build(
+            &session,
+            &Now::from_feed(&feed),
+            Strategy::Atm,
+            legs,
+            Side::Sell,
+            1,
+        );
         assert_eq!(view.basis.len(), 90);
         assert_eq!(view.synthetic_basis.len(), 90);
         assert!(view.basis.iter().all(|&(_, b)| b > 0.0));
@@ -741,7 +1013,7 @@ mod tests {
         // With no session there is nothing to say.
         let empty = build(
             &Session::default(),
-            &feed,
+            &Now::from_feed(&feed),
             Strategy::Atm,
             legs,
             Side::Sell,
@@ -765,27 +1037,51 @@ mod tests {
         let mut session = Session::default();
         session.update(&feed, legs);
         let first = session.points[0];
-        let short = day_pnl(&session, &feed, Strategy::Custom, legs, Side::Sell, 2).expect("pnl");
-        let long = day_pnl(&session, &feed, Strategy::Custom, legs, Side::Buy, 2).expect("pnl");
+        let short = day_pnl(
+            &session,
+            &Now::from_feed(&feed),
+            Strategy::Custom,
+            legs,
+            Side::Sell,
+            2,
+        )
+        .expect("pnl");
+        let long = day_pnl(
+            &session,
+            &Now::from_feed(&feed),
+            Strategy::Custom,
+            legs,
+            Side::Buy,
+            2,
+        )
+        .expect("pnl");
         assert_eq!(short, -long);
         let now =
             feed.price(Instrument::nifty_call(24_000)) + feed.price(Instrument::nifty_put(24_000));
-        let expected =
-            (decimal(first.call) + decimal(first.put) - decimal(now)) * Decimal::from(2 * LOT);
+        let expected = (decimal(first.premium(Strategy::Custom).expect("premium")) - decimal(now))
+            * Decimal::from(2 * LOT);
         assert_eq!(short, expected);
         // The ATM straddle is marked at the first minute's strike.
-        let atm = day_pnl(&session, &feed, Strategy::Atm, legs, Side::Sell, 1).expect("pnl");
+        let atm = day_pnl(
+            &session,
+            &Now::from_feed(&feed),
+            Strategy::Atm,
+            legs,
+            Side::Sell,
+            1,
+        )
+        .expect("pnl");
         let k = first.atm_strike;
         let now = decimal(feed.price(Instrument::nifty_call(k)))
             + decimal(feed.price(Instrument::nifty_put(k)));
         assert_eq!(
             atm,
-            (decimal(first.atm_call) + decimal(first.atm_put) - now) * Decimal::from(LOT)
+            (decimal(first.premium(Strategy::Atm).expect("premium")) - now) * Decimal::from(LOT)
         );
         assert_eq!(
             day_pnl(
                 &Session::default(),
-                &feed,
+                &Now::from_feed(&feed),
                 Strategy::Atm,
                 legs,
                 Side::Sell,
@@ -798,7 +1094,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_smile_is_the_cores_and_names_what_has_no_iv() {
         let feed = feed();
-        let smile = smile(&feed);
+        let smile = smile(&Now::from_feed(&feed));
         assert_eq!(smile.points.len(), feed.chain.len());
         assert!(smile.points.windows(2).all(|w| w[0].0 < w[1].0));
         assert!(smile.atm_iv.ends_with('%'));
@@ -824,5 +1120,79 @@ mod tests {
         );
         assert_eq!(iv_text(Iv::None(NoIv::Expired)), "No IV: expired");
         assert_eq!(iv_text(Iv::Value(0.1234)), "12.34%");
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_live_straddle_starts_at_its_first_price_and_marks_the_strikes_moves() {
+        use crate::live::book::{IdBook, testing::answer_for};
+        use flinttrade_view::engine::PriceQuote;
+        let day = Date::from_calendar_date(2026, Month::December, 14).expect("date");
+        let time = |h: u8, m: u8, s: u8| {
+            IstDateTime::new(day, time::Time::from_hms(h, m, s).expect("time"))
+        };
+        let mut answer = answer_for(
+            "NIFTY",
+            "NSE_INDEX:Nifty 50",
+            100,
+            &["23950", "24000", "24050"],
+            65,
+        );
+        answer.options.expiry = Date::from_calendar_date(2026, Month::December, 17).expect("date");
+        let mut book = IdBook::default();
+        book.take_contracts(&answer);
+        let mut live = LivePrices::default();
+        live.set_book(book);
+        let mut trade = |id: u32, price: i64, at: IstDateTime| {
+            live.apply(
+                &PriceQuote {
+                    instrument: format!("NFO:{id}"),
+                    detail: Some("last".into()),
+                    snapshot: false,
+                    last_price: Some(Decimal::from(price)),
+                    last_quantity: Some(65),
+                    last_traded_at: Some(at),
+                    previous_close: None,
+                    volume: None,
+                    open_interest: None,
+                    greeks: None,
+                    depth: Vec::new(),
+                },
+                at,
+            );
+        };
+        // 103 and 104 are the 24,000 call and put, 105 and 106 the 24,050's.
+        trade(100, 24_000, time(10, 0, 5));
+        trade(103, 90, time(10, 0, 6));
+        trade(100, 24_005, time(10, 1, 5));
+        trade(104, 80, time(10, 1, 6));
+        trade(100, 24_010, time(10, 2, 5));
+        trade(105, 60, time(10, 3, 1));
+        trade(106, 100, time(10, 3, 2));
+        trade(100, 24_045, time(10, 3, 5));
+        let at = time(10, 3, 30);
+        let now = Now::from_live(&live, Underlying::NIFTY, at).expect("the market now");
+        assert_eq!((now.lot, now.quotes.len()), (65, 2));
+        let legs = Legs::straddle(24_000);
+        let mut session = Session::default();
+        session.follow(&live, Underlying::NIFTY, legs, &now);
+        // From 10:01, when both legs had a price; 10:02 keeps them.
+        let premium: Vec<Option<f64>> = session
+            .points
+            .iter()
+            .map(|p| p.premium(Strategy::Atm))
+            .collect();
+        assert_eq!(premium, vec![Some(170.0), Some(170.0), Some(160.0)]);
+        assert_eq!(session.points[2].time, at);
+        let view = build(&session, &now, Strategy::Atm, legs, Side::Sell, 1);
+        assert_eq!(view.since, "since 10:01");
+        assert_eq!(view.moves, vec![(2.0, 160.0, true)]);
+        assert_eq!(view.days_now, "3");
+        // Sold at 170 on the 24,000 strike, still 170 there.
+        assert_eq!(view.pnl_up, None);
+        // The next price adds to the same points.
+        session.follow(&live, Underlying::NIFTY, legs, &now);
+        assert_eq!(session.points.len(), 3);
+        // Without the engine's contracts there is nothing.
+        assert!(Now::from_live(&LivePrices::default(), Underlying::NIFTY, at).is_none());
     }
 }

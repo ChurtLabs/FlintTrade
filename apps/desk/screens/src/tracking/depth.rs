@@ -1,7 +1,7 @@
 //! The depth widget: the five-level book of one instrument, bids beside
 //! asks with their quantities and orders, each side's quantity as a bar
 //! growing out from the middle, the totals, the spread, the bid side's
-//! share, and the day's open, high, low and previous close.
+//! share, and the day's open and previous close over a bar of its range.
 //!
 //! The five levels are kept by their place in the book: a tick changes a
 //! level's figures and bars in place. A press on an instrument asks the
@@ -29,8 +29,17 @@ pub struct Depth {
     pub change: String,
     /// The change's colour.
     pub change_tone: Tone,
-    /// The day's open, high, low and previous close.
+    /// The day's open and previous close, then its low and high.
     pub day: Vec<Figure>,
+    /// Where the price stands between the day's low (0) and high (1).
+    #[serde(default)]
+    pub in_day: Option<f32>,
+    /// What is said in place of the book, while there is none.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The book counts orders, so its columns show.
+    #[serde(default)]
+    pub orders: bool,
     /// The book's six column headings, bid side first.
     pub columns: Vec<String>,
     /// The levels, best first.
@@ -78,7 +87,7 @@ fn cell(words: impl Fn() -> String + 'static, end: bool, tone: Tone) -> Text {
 
 /// The depth `depth` holds, for the widget `key`.
 pub(super) fn draw(key: String, depth: Memo<Depth>) -> AnyElement {
-    let picker = computed(move || depth.with(|d| (d.picker_label.clone(), d.picker.clone())));
+    let picker = computed(move || depth.with(|d| d.picker.clone()));
     let head = computed(move || {
         depth.with(|d| {
             (
@@ -89,153 +98,238 @@ pub(super) fn draw(key: String, depth: Memo<Depth>) -> AnyElement {
             )
         })
     });
-    let day = computed(move || depth.with(|d| d.day.clone()));
-    let columns = computed(move || depth.with(|d| d.columns.clone()));
-    let rows = computed(move || depth.with(|d| d.rows.clone()));
-    let totals = computed(move || depth.with(|d| d.totals.clone()));
-    let share = computed(move || depth.with(|d| (d.bid_share, d.shares.clone())));
+    let day = computed(move || depth.with(|d| (d.day.clone(), d.in_day)));
+    let note = computed(move || depth.with(|d| d.note.clone()));
     view()
         .size_full()
         .flex_col()
-        .child(dynamic(move || {
-            let (label, row) = picker.get();
-            options::row()
+        .child(
+            view()
                 .flex_none()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(move || theme().border)
+                .px_3()
+                .pt_3()
+                .gap_2()
+                .child(dynamic(move || {
+                    view()
+                        .flex_row()
+                        .children(picker.get().map(|r| options::choices(&key, r)))
+                        .into_element()
+                }))
                 .child(
-                    text(label)
-                        .text_xs()
+                    text(move || head.get().0)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().muted_foreground),
                 )
-                .children(row.map(|r| options::choices(&key, r)))
-                .into_element()
-        }))
-        .child(
-            options::row()
-                .flex_none()
-                .items_end()
-                .px_2()
-                .py_1()
                 .child(
                     view()
-                        .child(
-                            text(move || head.get().0)
-                                .text_xs()
-                                .text_color(move || theme().foreground),
-                        )
+                        .flex_row()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap_x_2()
                         .child(
                             text(move || head.get().1)
                                 .test_id("depth-ltp")
-                                .text_lg()
+                                .text_xl()
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .font_family(numbers)
                                 .tabular_nums()
                                 .text_color(move || theme().foreground),
-                        ),
-                )
-                .child(
-                    text(move || head.get().2)
-                        .pb_0p5()
-                        .text_sm()
-                        .font_family(numbers)
-                        .text_color(move || ink(head.get().3)),
-                )
-                .child(view().flex_1())
-                .child(view().flex_none().child(options::figures(day))),
-        )
-        .child(
-            scroll()
-                .test_id("depth-book")
-                .flex_1()
-                .min_h_0()
-                .child(dynamic(move || {
-                    let c = columns.get();
-                    let at = |i: usize| c.get(i).cloned().unwrap_or_default();
-                    let head = |i: usize, end: bool| {
-                        let words = at(i);
-                        cell(move || words.clone(), end, Tone::Muted).text_xs()
-                    };
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(move || theme().border)
-                        .child(head(0, false))
-                        .child(head(1, true))
-                        .child(head(2, true))
-                        .child(head(3, false))
-                        .child(head(4, false))
-                        .child(head(5, true))
-                        .into_element()
-                }))
-                .child(each(
-                    move || (0..rows.with(Vec::len)).collect::<Vec<_>>(),
-                    |i: &usize| *i,
-                    move |i, _| level(rows, i.get_untracked()),
-                ))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .border_t_1()
-                        .border_color(move || theme().border)
-                        .child(options::figures(totals)),
-                )
-                .child(
-                    view()
-                        .px_2()
-                        .gap_0p5()
-                        .child(
-                            view()
-                                .flex_row()
-                                .h(px(6.0))
-                                .w_full()
-                                .rounded_sm()
-                                .overflow_hidden()
-                                .child(
-                                    view()
-                                        .h_full()
-                                        .w(move || relative(share.get().0))
-                                        .bg(move || ink(Tone::Up)),
-                                )
-                                .child(view().h_full().flex_1().bg(move || ink(Tone::Down))),
                         )
                         .child(
-                            view()
-                                .flex_row()
-                                .child(
-                                    text(move || share.get().1.0)
-                                        .flex_1()
-                                        .text_xs()
-                                        .font_family(numbers)
-                                        .text_color(move || theme().muted_foreground),
-                                )
-                                .child(
-                                    text(move || share.get().1.1)
-                                        .text_xs()
-                                        .font_family(numbers)
-                                        .text_color(move || theme().muted_foreground),
-                                ),
+                            text(move || head.get().2)
+                                .text_sm()
+                                .font_family(numbers)
+                                .tabular_nums()
+                                .text_color(move || ink(head.get().3)),
                         ),
                 ),
         )
+        .child(dynamic(move || {
+            let (figures, at) = day.get();
+            day_range(figures, at)
+        }))
+        .child(dynamic(move || match note.get() {
+            Some(words) => text(words)
+                .test_id("depth-none")
+                .px_3()
+                .py_4()
+                .text_center()
+                .text_xs()
+                .text_color(move || theme().muted_foreground)
+                .into_element(),
+            None => book(depth),
+        }))
         .into_element()
 }
 
-/// Level `i` of the book, following its own figures.
-fn level(rows: Memo<Vec<Level>>, i: usize) -> AnyElement {
+/// The day: its open and the close before side by side, then a bar from its
+/// low to its high with a mark at the price.
+fn day_range(figures: Vec<Figure>, at: Option<f32>) -> AnyElement {
+    let figure = |f: Option<&Figure>, end: bool| {
+        let f = f.cloned().unwrap_or_default();
+        view()
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
+            .when(end, |v| v.items_end())
+            .child(
+                text(f.label)
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            )
+            .child(
+                text(f.value)
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .font_family(numbers)
+                    .tabular_nums()
+                    .text_color(move || theme().foreground),
+            )
+    };
+    let pair = |i: usize| {
+        view()
+            .flex_row()
+            .gap_3()
+            .child(figure(figures.get(i), false))
+            .child(figure(figures.get(i + 1), true))
+    };
+    view()
+        .test_id("depth-day")
+        .flex_none()
+        .px_3()
+        .py_3()
+        .gap_3()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(pair(0))
+        .child(pair(2))
+        .children(at.map(|at| {
+            view()
+                .relative()
+                .h(px(8.0))
+                .justify_center()
+                .child(
+                    view()
+                        .h(px(3.0))
+                        .w_full()
+                        .rounded_full()
+                        .bg(move || theme().accent),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(relative(at))
+                        .ml(px(-4.0))
+                        .size(px(8.0))
+                        .rounded_full()
+                        .bg(move || theme().foreground),
+                )
+        }))
+        .into_element()
+}
+
+/// The five levels, the totals and the bar of the two sides.
+fn book(depth: Memo<Depth>) -> AnyElement {
+    let columns = computed(move || depth.with(|d| (d.columns.clone(), d.orders)));
+    let rows = computed(move || depth.with(|d| d.rows.clone()));
+    let totals = computed(move || depth.with(|d| d.totals.clone()));
+    let share = computed(move || depth.with(|d| (d.bid_share, d.shares.clone())));
+    let orders = computed(move || depth.with(|d| d.orders));
+    scroll()
+        .test_id("depth-book")
+        .flex_1()
+        .min_h_0()
+        .child(dynamic(move || {
+            let (c, orders) = columns.get();
+            let head = |i: usize, end: bool| {
+                let words = c.get(i).cloned().unwrap_or_default();
+                cell(move || words.clone(), end, Tone::Muted).text_xs()
+            };
+            view()
+                .flex_row()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .children(orders.then(|| head(0, false)))
+                .child(head(1, orders))
+                .child(head(2, true))
+                .child(head(3, false))
+                .child(head(4, !orders))
+                .children(orders.then(|| head(5, true)))
+                .into_element()
+        }))
+        .child(each(
+            move || {
+                let orders = orders.get();
+                (0..rows.with(Vec::len))
+                    .map(|i| (i, orders))
+                    .collect::<Vec<_>>()
+            },
+            |at: &(usize, bool)| *at,
+            move |at, _| {
+                let (i, orders) = at.get_untracked();
+                level(rows, i, orders)
+            },
+        ))
+        .child(
+            view()
+                .px_3()
+                .pt_3()
+                .gap_1()
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_0p5()
+                        .h(px(4.0))
+                        .w_full()
+                        .child(
+                            view()
+                                .h_full()
+                                .rounded_full()
+                                .w(move || relative(share.get().0))
+                                .bg(move || ink(Tone::Up)),
+                        )
+                        .child(
+                            view()
+                                .h_full()
+                                .flex_1()
+                                .rounded_full()
+                                .bg(move || ink(Tone::Down)),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .child(
+                            text(move || share.get().1.0)
+                                .flex_1()
+                                .text_xs()
+                                .font_family(numbers)
+                                .text_color(move || ink(Tone::Up)),
+                        )
+                        .child(
+                            text(move || share.get().1.1)
+                                .text_xs()
+                                .font_family(numbers)
+                                .text_color(move || ink(Tone::Down)),
+                        ),
+                ),
+        )
+        .child(options::figures(totals))
+        .into_element()
+}
+
+/// Level `i` of the book, following its own figures; `orders` shows the
+/// count of orders at each price.
+fn level(rows: Memo<Vec<Level>>, i: usize, orders: bool) -> AnyElement {
     let l = computed(move || rows.with(|r| r.get(i).cloned().unwrap_or_default()));
     let half = move |fill: Memo<f32>, tone: Tone, from_right: bool| {
         view()
             .absolute()
-            .top(px(0.0))
-            .bottom(px(0.0))
+            .top(px(1.0))
+            .bottom(px(1.0))
             .when(from_right, |v| v.right(relative(0.5)))
             .when(!from_right, |v| v.left(relative(0.5)))
             .w(move || relative(fill.get() * 0.5))
@@ -247,8 +341,8 @@ fn level(rows: Memo<Vec<Level>>, i: usize) -> AnyElement {
         .relative()
         .flex_row()
         .gap_2()
-        .px_2()
-        .py_0p5()
+        .px_3()
+        .py_1()
         .child(half(
             computed(move || l.with(|l| l.bid_fill)),
             Tone::Up,
@@ -259,12 +353,16 @@ fn level(rows: Memo<Vec<Level>>, i: usize) -> AnyElement {
             Tone::Down,
             false,
         ))
-        .child(cell(field(|l| l.bid_orders.clone()), false, Tone::Muted))
-        .child(cell(field(|l| l.bid_quantity.clone()), true, Tone::Plain))
+        .children(orders.then(|| cell(field(|l| l.bid_orders.clone()), false, Tone::Muted)))
+        .child(cell(field(|l| l.bid_quantity.clone()), orders, Tone::Plain))
         .child(cell(field(|l| l.bid.clone()), true, Tone::Up))
         .child(cell(field(|l| l.ask.clone()), false, Tone::Down))
-        .child(cell(field(|l| l.ask_quantity.clone()), false, Tone::Plain))
-        .child(cell(field(|l| l.ask_orders.clone()), true, Tone::Muted))
+        .child(cell(
+            field(|l| l.ask_quantity.clone()),
+            !orders,
+            Tone::Plain,
+        ))
+        .children(orders.then(|| cell(field(|l| l.ask_orders.clone()), true, Tone::Muted)))
         .into_element()
 }
 

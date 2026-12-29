@@ -76,6 +76,36 @@ pub struct DepthView {
     pub low: String,
     /// The previous session's close.
     pub prev_close: String,
+    /// Where the last price stands between the day's low (0) and its high
+    /// (1), once there are both.
+    pub in_day: Option<f32>,
+}
+
+impl DepthView {
+    /// The book has at least one price on either side.
+    #[must_use]
+    pub fn has_book(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|r| !r.bid.is_empty() || !r.ask.is_empty())
+    }
+
+    /// The book counts the orders at each price.
+    #[must_use]
+    pub fn counts_orders(&self) -> bool {
+        self.rows.iter().any(|r| {
+            [&r.bid_orders, &r.ask_orders]
+                .into_iter()
+                .any(|o| !o.is_empty() && o != desk::NO_VALUE)
+        })
+    }
+}
+
+/// Where `last` stands between `low` (0) and `high` (1).
+fn in_day(last: Option<f64>, low: Option<f64>, high: Option<f64>) -> Option<f32> {
+    let (last, low, high) = (last?, low?, high?);
+    #[allow(clippy::cast_possible_truncation)]
+    (high > low).then(|| ((last - low) / (high - low)).clamp(0.0, 1.0) as f32)
 }
 
 fn price(value: Decimal) -> String {
@@ -213,6 +243,7 @@ fn from_book(
         high: figure(high),
         low: figure(low),
         prev_close: figure(prev),
+        in_day: in_day(Some(last), low, high),
     }
 }
 
@@ -267,6 +298,8 @@ pub fn build_live(
                 .collect()
         })
         .unwrap_or_default();
+    let high = today.iter().map(|c| c.high).reduce(f64::max);
+    let low = today.iter().map(|c| c.low).reduce(f64::min);
     let figure =
         |v: Option<f64>| v.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |v| price(decimal(v)));
     let exact = |v: Option<Decimal>| v.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), price);
@@ -300,9 +333,10 @@ pub fn build_live(
         shares,
         spread,
         open: figure(today.first().map(|c| c.open)),
-        high: figure(today.iter().map(|c| c.high).reduce(f64::max)),
-        low: figure(today.iter().map(|c| c.low).reduce(f64::min)),
+        high: figure(high),
+        low: figure(low),
         prev_close: exact(quote.and_then(|q| q.prev_close)),
+        in_day: in_day(quote.map(|q| crate::chart_view::float(q.last)), low, high),
     })
 }
 

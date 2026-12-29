@@ -16,6 +16,7 @@ pub mod orders;
 pub mod payoff;
 pub mod pnl;
 pub mod pomodoro;
+pub mod portfolio;
 pub mod positions;
 pub mod safety;
 pub mod scalper;
@@ -27,13 +28,14 @@ pub mod watchlists;
 
 use std::sync::Arc;
 
-use flinttrade_screens::tracking::order_note::OrderNote;
+use flinttrade_screens::{icons::Glyph, tracking::order_note::OrderNote};
 use flinttrade_ui::colour::hsla;
 use flinttrade_view::{
     theme::LinkColour,
     words::{self, desk},
 };
 use gpui_kit::component::{
+    Sizable as _,
     dock::{BasePanelView, panel_handle},
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
@@ -76,7 +78,7 @@ pub struct WidgetHandles {
 }
 
 /// The option chain, open interest, straddle, depth, order ticket,
-/// positions, orders,
+/// positions, portfolio, orders,
 /// watchlists, news, heatmap, assistant, pomodoro, calculator, video,
 /// safety, automation, basket, payoff, strategy builder or P&L dashboard
 /// widget, restored from `saved` or new on `link`; `None` for any other
@@ -105,7 +107,7 @@ pub fn built_widget(
             )
         })),
         WidgetKind::Straddle => panel_handle(cx.new(|cx| {
-            straddle::StraddlePanel::new(h.market, h.appearance, h.save, saved, link, cx)
+            straddle::StraddlePanel::new(h.market, h.appearance, h.save, h.links, saved, link, cx)
         })),
         WidgetKind::Depth => panel_handle(cx.new(|cx| {
             depth::DepthPanel::new(h.market, h.appearance, h.links, h.save, saved, link, cx)
@@ -116,6 +118,7 @@ pub fn built_widget(
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Portfolio => panel_handle(cx.new(|cx| portfolio::PortfolioPanel::new(&h, cx))),
         WidgetKind::Orders => {
             panel_handle(cx.new(|cx| orders::OrdersPanel::new(&h, saved, link, cx)))
         }
@@ -154,8 +157,8 @@ pub fn built_widget(
 /// the layout file.
 pub struct SaveRequest;
 
-/// A widget's title with its link colour's dot before it, when it is
-/// linked.
+/// A widget's title with the link mark before it in its link colour, when it
+/// is linked.
 pub fn title(
     text: impl Into<SharedString>,
     link: LinkColour,
@@ -170,9 +173,8 @@ pub fn title(
             this.child(
                 div()
                     .flex_none()
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(hsla(a.palette().link(link))),
+                    .text_color(hsla(a.palette().link(link)))
+                    .child(crate::top_bar::glyph(Glyph::Linked).xsmall()),
             )
         })
         .child(text.into())
@@ -256,6 +258,7 @@ mod tests {
             ("payoff", include_str!("payoff.rs")),
             ("strategy", include_str!("strategy.rs")),
             ("pnl", include_str!("pnl.rs")),
+            ("portfolio", include_str!("portfolio.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode

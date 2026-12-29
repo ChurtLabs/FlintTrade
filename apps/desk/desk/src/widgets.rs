@@ -3,7 +3,7 @@
 //!
 //! Every widget is a dock panel with a panel of its own: the Trading group
 //! (the chart, the option chain, the scalper, open interest, the straddle,
-//! depth and the order ticket), the Tracking group (positions, orders, watchlists, news and
+//! depth and the order ticket), the Tracking group (positions, the portfolio, orders, watchlists, news and
 //! the heatmap), the Utilities (the assistant's shell, the pomodoro timer,
 //! the calculator and the video list), the Control group (safety and
 //! automation) and the Tools (the basket, the payoff, the strategy builder
@@ -34,6 +34,8 @@ pub enum WidgetKind {
     OrderTicket,
     /// Open positions.
     Positions,
+    /// What a broker account holds and can trade with.
+    Portfolio,
     /// The day's orders.
     Orders,
     /// Watchlists.
@@ -98,6 +100,7 @@ impl WidgetGroup {
             Self::Tracking,
             &[
                 WidgetKind::Positions,
+                WidgetKind::Portfolio,
                 WidgetKind::Orders,
                 WidgetKind::Watchlists,
                 WidgetKind::News,
@@ -155,6 +158,7 @@ impl WidgetKind {
             Self::Depth => desk::WIDGET_DEPTH,
             Self::OrderTicket => desk::WIDGET_ORDER_TICKET,
             Self::Positions => desk::WIDGET_POSITIONS,
+            Self::Portfolio => desk::WIDGET_PORTFOLIO,
             Self::Orders => desk::WIDGET_ORDERS,
             Self::Watchlists => desk::WIDGET_WATCHLISTS,
             Self::News => desk::WIDGET_NEWS,
@@ -186,6 +190,7 @@ impl WidgetKind {
                 | Self::Depth
                 | Self::OrderTicket
                 | Self::Positions
+                | Self::Portfolio
                 | Self::Orders
                 | Self::Watchlists
                 | Self::News
@@ -210,7 +215,8 @@ impl WidgetKind {
     pub const fn linked(self) -> bool {
         !matches!(
             self,
-            Self::Pomodoro
+            Self::Portfolio
+                | Self::Pomodoro
                 | Self::Calculator
                 | Self::Video
                 | Self::Safety
@@ -234,6 +240,7 @@ impl WidgetKind {
             Self::Depth => crate::panels::depth::NAME,
             Self::OrderTicket => crate::panels::ticket::NAME,
             Self::Positions => crate::panels::positions::NAME,
+            Self::Portfolio => crate::panels::portfolio::NAME,
             Self::Orders => crate::panels::orders::NAME,
             Self::Watchlists => crate::panels::watchlists::NAME,
             Self::News => crate::panels::news::NAME,
@@ -266,7 +273,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 22);
+        assert_eq!(listed.len(), 23);
         assert!(
             listed
                 .iter()
@@ -286,7 +293,7 @@ mod tests {
             vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
-        assert_eq!(WidgetGroup::ALL[1].1.len(), 5);
+        assert_eq!(WidgetGroup::ALL[1].1.len(), 6);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 2);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 4);
@@ -314,6 +321,7 @@ mod tests {
         assert_eq!(
             unlinked,
             vec![
+                WidgetKind::Portfolio,
                 WidgetKind::Pomodoro,
                 WidgetKind::Calculator,
                 WidgetKind::Video,
