@@ -1,0 +1,14 @@
+//@version=5
+strategy("More oscillators", overlay=true, initial_capital=1000000)
+c = ta.cci(hlc3, 20)
+t = ta.tsi(close, 13, 25)
+g = ta.cog(close, 10)
+gs = ta.sma(g, 3)
+[up, down, strength] = ta.dmi(14, 14)
+score = (c > 0 ? 1 : -1) + (t > 0 ? 1 : -1) + (g > gs ? 1 : -1)
+if score == 3 and strength > 20 and up > down
+    strategy.entry("L", strategy.long)
+if score == -3 and strength > 20
+    strategy.entry("S", strategy.short)
+if ta.cross(c, 0)
+    strategy.close_all()

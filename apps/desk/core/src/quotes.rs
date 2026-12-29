@@ -125,7 +125,7 @@ mod tests {
         }
         feed.reprice();
         // The future: Friday's last close.
-        let q = quote(&feed, Instrument::Future);
+        let q = quote(&feed, Instrument::NIFTY_FUT);
         let friday_last = feed
             .candles
             .iter()
@@ -148,8 +148,8 @@ mod tests {
         // An option: priced from the future's close, so a call and a put
         // keep put-call parity to the tick.
         let k = feed.atm_strike as u32;
-        let call = quote(&feed, Instrument::Call { strike: k });
-        let put = quote(&feed, Instrument::Put { strike: k });
+        let call = quote(&feed, Instrument::nifty_call(k));
+        let put = quote(&feed, Instrument::nifty_put(k));
         let parity = call.prev_close.expect("call")
             - put.prev_close.expect("put")
             - (decimal(friday_last.close) - Decimal::from(k));

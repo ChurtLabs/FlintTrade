@@ -53,7 +53,7 @@ mod tests {
         let alerts = scan_alerts(&scans, |s| {
             asked.push(s.id);
             match s.id {
-                1 => vec![Instrument::Future, stock],
+                1 => vec![Instrument::NIFTY_FUT, stock],
                 4 => vec![stock],
                 _ => Vec::new(),
             }
@@ -63,7 +63,7 @@ mod tests {
         let ids: Vec<u32> = alerts.iter().map(|a| a.id).collect();
         assert_eq!(ids, vec![1, 4]);
         assert_eq!(alerts[0].name, desk::SCAN_RSI_STRONG);
-        assert_eq!(alerts[0].matches, vec![Instrument::Future, stock]);
+        assert_eq!(alerts[0].matches, vec![Instrument::NIFTY_FUT, stock]);
         assert!(scan_alerts(&scans, |_| Vec::new()).is_empty());
     }
 }

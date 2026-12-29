@@ -1,0 +1,445 @@
+//! What the report says about each line, and what stops a strategy.
+
+mod common;
+
+use common::{dec, options};
+use flinttrade_strategy::code;
+use flinttrade_strategy_import::{Import, Mark, pine};
+use proptest::prelude::*;
+
+fn convert(rules: &str) -> Import {
+    pine::convert(
+        &format!("//@version=6\nstrategy(\"Test\")\n{rules}"),
+        &options(),
+    )
+}
+
+fn written(import: &Import) -> String {
+    code::write(import.strategy.as_ref().unwrap())
+}
+
+/// The marks of the lines after the first two.
+fn marks(import: &Import) -> Vec<Mark> {
+    import.report.lines[2..]
+        .iter()
+        .map(|line| line.mark)
+        .collect()
+}
+
+fn reason(import: &Import, line: usize) -> &str {
+    &import.report.lines[line - 1].reasons[0]
+}
+
+#[test]
+fn a_script_becomes_readable_code() {
+    let source = "//@version=5
+// Trades the trend.
+strategy('EMA cross', overlay=true, pyramiding=2)
+fast_length = input.int(9, 'Fast', minval=2, maxval=50, step=1)
+slow_length = 21
+
+// The two averages.
+fast = ta.ema(close, fast_length)
+slow = ta.ema(close, slow_length)
+buy = ta.crossover(fast, slow) and hour < 15 // not late
+var entries = 0
+plot(fast)
+if buy and entries < 9
+    // Up.
+    strategy.entry('Long', strategy.long, qty=2)
+    entries := entries + 1
+else if ta.crossunder(fast, slow)
+    strategy.close('Long')
+strategy.exit('Out', 'Long', profit=100, loss=50)
+";
+    let import = pine::convert(source, &options());
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    assert_eq!(
+        written(&import),
+        "# Trades the trend.
+strategy(\"EMA cross\", candle=\"15m\", holding=\"overnight\")
+
+fast_length = setting(9, min=2, max=50, step=1, label=\"Fast\")
+slow_length = setting(21)
+
+# The two averages.
+fast = ema(close, fast_length)
+slow = ema(close, slow_length)
+# not late
+buy_ = crosses_above(fast, slow) and hour < 15
+
+entries = remember(0)
+
+exits(open_entries=2)
+
+test(fill=\"next_open\", path=\"nearest_first\", ema_start=\"average\", tick=0.05)
+
+def on_candle():
+    if buy_ and entries < 9:
+        # Up.
+        buy(units=2, id=\"Long\")
+        entries = entries + 1
+    elif crosses_below(fast, slow):
+        close_position(\"Long\")
+    protect(stop=2.5, target=5, id=\"Long\")
+"
+    );
+    assert_eq!(import.report.lines[11].mark, Mark::LeftOut);
+    assert_eq!(import.report.lines[1].mark, Mark::Blank);
+}
+
+#[test]
+fn every_line_has_a_mark_and_drawing_is_left_out() {
+    let import = convert(
+        "x = ta.sma(close, 5)\ncolour = x > 1 ? color.red : color.blue\nplot(x,\n  color=colour)\nbgcolor(colour)\n\n// done\nif close > x\n    label.new(bar_index, high, 'hi')\n    strategy.entry('L', strategy.long)\nelse\n    alert('no')",
+    );
+    use Mark::{Blank, Converted, LeftOut};
+    assert_eq!(
+        marks(&import),
+        [
+            Converted, LeftOut, LeftOut, LeftOut, LeftOut, Blank, Blank, Converted, LeftOut,
+            Converted, Converted, LeftOut
+        ]
+    );
+    assert!(import.report.can_start());
+}
+
+#[test]
+fn a_line_that_affects_orders_and_was_not_converted_stops_the_start() {
+    let import = convert(
+        "h = request.security('NSE:INFY', 'D', high)\nif close > h\n    strategy.entry('L', strategy.long)\nif close < open\n    strategy.close('L')",
+    );
+    use Mark::{Converted, NotConverted};
+    assert_eq!(
+        marks(&import),
+        [
+            NotConverted,
+            NotConverted,
+            NotConverted,
+            Converted,
+            Converted
+        ]
+    );
+    assert!(!import.report.can_start());
+    assert_eq!(
+        reason(&import, 3),
+        "it reads another instrument, which FlintTrade's strategies can't do yet"
+    );
+    assert_eq!(reason(&import, 4), "it uses h, which was not converted");
+    let text = written(&import);
+    assert!(
+        text.contains("not_converted(\"h = request.security('NSE:INFY', 'D', high)\""),
+        "{text}"
+    );
+    let file = import.strategy.unwrap();
+    assert_eq!(file.check(), Ok(()));
+    let instrument = flinttrade_strategy::file::InstrumentRef::from_code("NSE:2885").unwrap();
+    assert!(flinttrade_strategy::Runner::new(&file, instrument.0).is_err());
+}
+
+#[test]
+fn what_was_not_converted_but_only_draws_stops_nothing() {
+    let import = convert(
+        "h = request.security('NSE:INFY', 'D', high)\nplot(h)\nif close > open\n    strategy.entry('L', strategy.long)",
+    );
+    assert_eq!(marks(&import)[0], Mark::LeftOut);
+    assert!(import.report.can_start());
+}
+
+#[test]
+fn larger_candles_keep_their_names_and_comments() {
+    let import = convert(
+        "size = input.timeframe('60', 'Trend candle')\nsource = (high + low) / 2\n// The trend.\ntrend = request.security(syminfo.tickerid, size, ta.ema(source, 8))\n[top, bottom] = request.security(syminfo.tickerid, 'D', [high[1], low[1]], lookahead=barmerge.lookahead_on)\nif close > trend and close > top\n    strategy.entry('L', strategy.long)\nif close < bottom\n    strategy.close('L')",
+    );
+    let text = written(&import);
+    for line in [
+        "# The trend.\ntrend = larger(\"60m\", ema((high + low) / 2, 8))\n",
+        "top = larger(\"1d\", high, previous=True)\nbottom = larger(\"1d\", low, previous=True)\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    assert!(!text.contains("size = "), "{text}");
+    assert!(import.report.can_start());
+    assert_eq!(marks(&import)[3], Mark::Changed);
+    assert!(
+        reason(&import, 6).contains("stays 60"),
+        "{}",
+        reason(&import, 6)
+    );
+}
+
+#[test]
+fn risky_lines_are_never_guessed() {
+    for (line, why) in [
+        (
+            "h = request.security(syminfo.tickerid, 'D', high, lookahead=barmerge.lookahead_on)\nif close > h\n    strategy.close('L')",
+            "before they finish",
+        ),
+        (
+            "h = request.security(syminfo.tickerid, 'D', high, gaps=barmerge.gaps_on)\nif close > h\n    strategy.close('L')",
+            "gaps",
+        ),
+        (
+            "h = request.security(syminfo.tickerid, '5', high)\nif close > h\n    strategy.close('L')",
+            "smaller",
+        ),
+        (
+            "h = request.security(syminfo.tickerid, 'D', strategy.position_size)\nif close > h\n    strategy.close('L')",
+            "the rules change",
+        ),
+        (
+            "strategy.entry('S', strategy.short, stop=low, oca_name='a', oca_type=strategy.oca.reduce)",
+            "order group",
+        ),
+        ("strategy.exit('X', 'L', profit=5, limit=high)", "two ways"),
+        ("strategy.order('L', strategy.long)", "strategy.order"),
+        (
+            "strategy.risk.max_intraday_loss(5, strategy.percent_of_equity)",
+            "strategy.risk",
+        ),
+        ("while close > 1\n    strategy.close('L')", "while"),
+        (
+            "strategy.entry('L', strategy.long, qty=array.get(a, 0))",
+            "arrays",
+        ),
+        (
+            "strategy.entry('L', strategy.long, qty=strategy.netprofit / close)",
+            "strategy.netprofit",
+        ),
+        (
+            "strategy.entry('L', strategy.long, qty=undefined)",
+            "undefined",
+        ),
+        (
+            "strategy.entry('L', strategy.long, qty=ta.sma(close, bar_index))",
+            "length",
+        ),
+        ("strategy.close('Q')", "no entry is called"),
+        (
+            "strategy.risk.allow_entry_in(strategy.direction.long)",
+            "after others",
+        ),
+    ] {
+        let import = convert(&format!("strategy.entry('L', strategy.long)\n{line}\n"));
+        assert_eq!(marks(&import)[0], Mark::Converted, "{line}");
+        assert_eq!(marks(&import)[1], Mark::NotConverted, "{line}");
+        assert!(
+            reason(&import, 4).contains(why),
+            "{line}: {}",
+            reason(&import, 4)
+        );
+        assert!(!import.report.can_start(), "{line}");
+        assert_eq!(import.strategy.unwrap().check(), Ok(()), "{line}");
+    }
+}
+
+#[test]
+fn functions_that_change_what_they_keep_are_not_guessed() {
+    for (body, order, why) in [
+        (
+            "var n = 0\n    n += 1\n    n",
+            "strategy.entry('L', strategy.long, qty=close > open ? f() : 1)",
+            "only on some candles",
+        ),
+        (
+            "var n = 0\n    n += 1\n    n",
+            "strategy.entry('L', strategy.long, qty=ta.sma(f(), 3))",
+            "the rules change",
+        ),
+        (
+            "x = 0.0\n    x := nz(x[1]) + 1\n    x",
+            "if close > open\n    strategy.entry('L', strategy.long, qty=f())",
+            "only on some candles",
+        ),
+        (
+            "x = 0.0\n    for i = 0 to int(close)\n        x += 1\n    x",
+            "strategy.entry('L', strategy.long, qty=f())",
+            "how often its loop goes round",
+        ),
+        (
+            "x = 0.0\n    for i = 0 to 9\n        if close[i] > open\n            break\n        x += 1\n    x",
+            "strategy.entry('L', strategy.long, qty=f())",
+            "stop early",
+        ),
+    ] {
+        let import = convert(&format!("f() =>\n    {body}\n{order}\n"));
+        let last = import.report.lines.last().unwrap();
+        assert_eq!(last.mark, Mark::NotConverted, "{body}");
+        assert!(last.reasons.join(" ").contains(why), "{:?}", last.reasons);
+        assert!(!import.report.can_start(), "{body}");
+    }
+}
+
+#[test]
+fn an_entry_whose_price_may_be_missing_says_what_differs() {
+    let import = convert(
+        "top = ta.highest(high, 12)\nstrategy.entry('L', strategy.long, stop=top)\nstrategy.entry('S', strategy.short, stop=low - 1)",
+    );
+    use Mark::{Changed, Converted};
+    assert_eq!(marks(&import), [Converted, Changed, Converted]);
+    assert!(reason(&import, 4).contains("Pine sends a market order"));
+}
+
+#[test]
+fn leaving_a_loop_early_is_never_lost() {
+    let import = convert(
+        "n = 0\nfor i = 0 to 5\n    if close[i] < open[i]\n        continue\n    n += 1\nif n > 3\n    strategy.entry('L', strategy.long)",
+    );
+    assert!(!import.report.can_start(), "{}", written(&import));
+    // One that only draws stops nothing.
+    let import = convert(
+        "x = 0\nfor i = 0 to 5\n    if close[i] < open[i]\n        continue\n    x += 1\nplot(x)\nif close > open\n    strategy.entry('L', strategy.long)",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+}
+
+/// A loop is written out turn by turn, so what it counts with can't stay a
+/// setting an optimiser may change.
+#[test]
+fn a_loop_in_a_function_fixes_its_length() {
+    let import = convert(
+        "len = input.int(3, 'Length')\nf(n) =>\n    x = 0.0\n    for i = 0 to n - 1\n        x += close[i] * (n - i)\n    x\nif f(len) > close\n    strategy.entry('L', strategy.long)",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    assert!(reason(&import, 3).contains("stays 3"));
+    let text = written(&import);
+    assert!(!text.contains("setting("), "{text}");
+    assert!(
+        text.contains("x = close * 3 + close[1] * 2 + close[2]\n"),
+        "{text}"
+    );
+}
+
+/// A function that keeps a value has one of its own wherever it is called.
+#[test]
+fn functions_that_keep_values_keep_them_apart() {
+    let import = convert(
+        "f(up) =>\n    var n = 0\n    n := up ? n + 1 : 0\n    n\na = f(close > open)\nb = f(close > close[1])\nif a > 2 and b > 1\n    strategy.entry('L', strategy.long)",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let file = import.strategy.unwrap();
+    assert_eq!(file.remembered.len(), 2);
+    assert_eq!(file.rules.len(), 3);
+}
+
+#[test]
+fn a_choice_that_cannot_be_converted_is_taken_away() {
+    let script = |default: &str| {
+        convert(&format!(
+            "h = input(false, 'Heikin Ashi')
+kind = input.string('{default}', 'Type', options=['EMA', 'SMA', 'RCI'])
+src = h ? request.security(ticker.heikinashi(syminfo.tickerid), timeframe.period, close) : close
+line = switch kind
+    'EMA' => ta.ema(src, 9)
+    'RCI' => ta.rci(src, 9)
+    => ta.sma(src, 9)
+if close > line
+    strategy.entry('L', strategy.long)"
+        ))
+    };
+    let import = script("EMA");
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let text = written(&import);
+    assert!(
+        text.contains("kind = setting(\"EMA\", options=[\"EMA\", \"SMA\"], label=\"Type\")"),
+        "{text}"
+    );
+    assert!(!text.contains("Heikin"), "{text}");
+    assert_eq!(import.report.lines[4].mark, Mark::Changed);
+    assert!(reason(&import, 5).starts_with("only the way it goes while h stays as it is"));
+    assert!(
+        reason(&import, 6).starts_with("the choice \"RCI\" of kind was left out"),
+        "{:#?}",
+        import.report.lines[5]
+    );
+    // The way the script goes as it stands is never swapped for another.
+    assert!(!script("RCI").report.can_start());
+}
+
+#[test]
+fn two_exits_of_one_entry_are_not_merged() {
+    let import = convert(
+        "strategy.entry('L', strategy.long)\nstrategy.exit('T', 'L', limit=high)\nstrategy.exit('S', 'L', stop=low)",
+    );
+    assert_eq!(marks(&import)[1..], [Mark::Converted, Mark::NotConverted]);
+}
+
+#[test]
+fn differences_are_named() {
+    let import = pine::convert(
+        "//@version=6\nstrategy('T', calc_on_every_tick=true, commission_value=0.1)\nif close > open\n    if ta.crossover(close, ta.sma(close, 3))\n        strategy.entry('L', strategy.long)",
+        &options(),
+    );
+    assert_eq!(import.report.lines[1].mark, Mark::Changed);
+    assert_eq!(import.report.lines[1].reasons.len(), 2);
+    assert_eq!(import.report.lines[3].mark, Mark::Changed);
+    assert!(import.report.can_start());
+}
+
+#[test]
+fn ticks_need_the_price_step() {
+    let source = "//@version=6\nstrategy('T')\nstrategy.entry('L', strategy.long)\nstrategy.exit('X', 'L', profit=10)";
+    let mut options = options();
+    options.tick = None;
+    let import = pine::convert(source, &options);
+    assert!(reason(&import, 4).contains("price step"));
+    options.tick = Some(dec("0.5"));
+    assert!(written(&pine::convert(source, &options)).contains("target=5"));
+}
+
+#[test]
+fn text_that_is_not_a_strategy_says_so() {
+    for (source, why) in [
+        ("//@version=6\nindicator('x')\nplot(close)", "indicator"),
+        ("//@version=6\nstrategy('x')\nplot(close)", "no orders"),
+        ("", "not a Pine strategy"),
+        ("//@version=6\nstrategy('x'\nif if", "could not be read"),
+    ] {
+        let import = pine::convert(source, &options());
+        assert!(import.strategy.is_none(), "{source}");
+        assert!(!import.report.can_start());
+        let notes = import.report.notes.join(" ");
+        assert!(notes.contains(why), "{source}: {notes}");
+    }
+}
+
+const SCRIPTS: &[&str] = &[
+    include_str!("pine/averages.pine"),
+    include_str!("pine/breakout_stops.pine"),
+    include_str!("pine/loops.pine"),
+    include_str!("pine/oscillators.pine"),
+    include_str!("pine/own_functions.pine"),
+    include_str!("pine/sessions.pine"),
+    include_str!("pine/statistics.pine"),
+    include_str!("pine/trail_ticks.pine"),
+    include_str!("pine/version_four.pine"),
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 1500, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// A changed script may convert or not, but never crashes the importer
+    /// or gives a file that can't be saved and read back.
+    #[test]
+    fn any_change_gives_a_sound_file(
+        script in 0..SCRIPTS.len(),
+        at in any::<prop::sample::Index>(),
+        cut in 0_usize..12,
+        with in prop::sample::select(vec![
+            "", "\n", "    ", "(", ")", "[1]", " := ", " ? close : ", "na", "close", "true", "'x'",
+            "time", "if ", "for i = 0 to 3\n", "ta.ema(close, 3)", "-", "1e300", "strategy.long",
+        ]),
+    ) {
+        let source = SCRIPTS[script];
+        let at = at.index(source.len());
+        let end = (at + cut).min(source.len());
+        let source = format!("{}{with}{}", &source[..at], &source[end..]);
+        let import = pine::convert(&source, &options());
+        prop_assert_eq!(import.report.lines.len(), source.lines().count());
+        if let Some(file) = &import.strategy {
+            let text = code::write(file);
+            let read = code::read(&text);
+            prop_assert_eq!(read.as_ref(), Ok(file), "{}", text);
+        }
+    }
+}

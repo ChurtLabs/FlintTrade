@@ -26,7 +26,7 @@ pub const LOOKBACK: usize = 500;
 /// What a scan view scans: the future and the stocks.
 #[must_use]
 pub fn universe(feed: &Feed) -> Vec<Instrument> {
-    std::iter::once(Instrument::Future)
+    std::iter::once(Instrument::NIFTY_FUT)
         .chain(feed.stocks.iter().map(|s| Instrument::Share(s.share)))
         .collect()
 }

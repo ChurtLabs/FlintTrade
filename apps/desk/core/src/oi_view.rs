@@ -43,6 +43,7 @@ use crate::instrument::Instrument;
 use crate::live::baseline::OiBaseline;
 use crate::live::prices::LivePrices;
 use crate::oi_book::{Snapshot, StrikeOi};
+use crate::underlying::{Strike, Underlying};
 
 /// Strikes each side of the money shown by default.
 pub const DEFAULT_EACH_SIDE: usize = 8;
@@ -115,7 +116,7 @@ impl Inputs {
         }
     }
 
-    /// The live prices' figures at `now`: the nearest expiry's strikes,
+    /// `underlying`'s live figures at `now`: the nearest expiry's strikes,
     /// `each_side` either side of the one nearest the future (or the index
     /// before the future has traded), as the option chain shows them. A
     /// strike is in when both its call and its put have open interest.
@@ -126,10 +127,15 @@ impl Inputs {
     /// `None` until the engine has named the contracts and their lot, the
     /// future or the index has a price, and some strike has open interest.
     #[must_use]
-    pub fn from_live(live: &LivePrices, each_side: usize, now: IstDateTime) -> Option<Self> {
-        let book = live.book()?;
+    pub fn from_live(
+        live: &LivePrices,
+        underlying: Underlying,
+        each_side: usize,
+        now: IstDateTime,
+    ) -> Option<Self> {
+        let book = live.book()?.chain(underlying)?;
         let expiry = expiry_cutoff(book.option_expiry?);
-        let centre = live.atm_strike()?;
+        let centre = live.atm_strike(underlying)?;
         let lot = book.option_lot.filter(|&lot| lot > 0)?;
         let rate = RiskFreeRate::new(LIVE_PARITY_RATE, now.date()).ok()?;
         let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
@@ -152,7 +158,8 @@ impl Inputs {
         let mut quotes = Vec::new();
         let mut taken = Vec::new();
         for strike in strikes {
-            let (call, put) = (Instrument::Call { strike }, Instrument::Put { strike });
+            let call = Instrument::Call { underlying, strike };
+            let put = Instrument::Put { underlying, strike };
             let (Some(call_oi), Some(put_oi)) = (oi_of(call), oi_of(put)) else {
                 continue;
             };
@@ -208,7 +215,7 @@ impl Inputs {
         })
     }
 
-    fn with_unit(&self, strikes: &[StrikeOi]) -> Vec<(u32, OpenInterest, OpenInterest)> {
+    fn with_unit(&self, strikes: &[StrikeOi]) -> Vec<(Strike, OpenInterest, OpenInterest)> {
         strikes
             .iter()
             .map(|s| {
@@ -381,10 +388,10 @@ pub fn change_text(units: i64) -> String {
     if units > 0 { format!("+{text}") } else { text }
 }
 
-/// A strike in whole rupees: `24,000`.
+/// A strike: `24,000`, `262.50`.
 #[must_use]
 pub fn strike_text(strike: f64) -> String {
-    en_in::number(Decimal::try_from(strike).unwrap_or_default(), 0)
+    crate::underlying::strike_label(strike)
 }
 
 /// Rupees in lakh or crore with the sign: `₹12.34 Cr`, `-₹5.00 L`.
@@ -782,7 +789,7 @@ mod tests {
         assert_eq!(t.rows[5].time, "09:30");
         // Each cell is the core's change since the open.
         let snap = &inputs.snapshots[1];
-        let k = t.strikes[0] as u32;
+        let k = Strike::rupees(t.strikes[0] as u32);
         let then = snap.strikes.iter().find(|s| s.strike == k).expect("strike");
         let open = inputs.snapshots[0]
             .strikes
@@ -939,7 +946,7 @@ mod tests {
         fn pcr_and_max_pain_are_the_cores_on_the_live_rows() {
             let now = at(18, 10, 0);
             let live = market_at(50_000, OPEN_LOTS, now);
-            let inputs = Inputs::from_live(&live, 2, now).expect("inputs");
+            let inputs = Inputs::from_live(&live, Underlying::NIFTY, 2, now).expect("inputs");
             assert!(inputs.live);
             assert_eq!(inputs.lot, LOT_UNITS);
             // Open interest and volume in lots, as the chain shows them.
@@ -1018,12 +1025,12 @@ mod tests {
             quote_all(&mut live, 50_000, later, at(18, 11, 30));
             // The first figure is kept, not the later one.
             let baseline = live
-                .oi_baseline(Instrument::Call { strike: 26_000 })
+                .oi_baseline(Instrument::nifty_call(26_000))
                 .expect("baseline");
             assert_eq!(baseline.open_interest, units(5_000));
             assert_eq!(baseline.taken_at, at(18, 9, 0));
             let view = build(
-                &Inputs::from_live(&live, 2, at(18, 11, 30)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 11, 30)).expect("inputs"),
                 2,
             );
             let bar = view
@@ -1068,7 +1075,7 @@ mod tests {
         fn a_baseline_after_the_open_says_from_when_it_counts() {
             let mut live = market_at(50_000, OPEN_LOTS, at(18, 11, 0));
             let view = build(
-                &Inputs::from_live(&live, 2, at(18, 11, 0)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 11, 0)).expect("inputs"),
                 2,
             );
             assert_eq!(
@@ -1084,7 +1091,7 @@ mod tests {
                 at(18, 11, 20),
             );
             let view = build(
-                &Inputs::from_live(&live, 2, at(18, 11, 20)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 11, 20)).expect("inputs"),
                 2,
             );
             assert_eq!(
@@ -1117,7 +1124,7 @@ mod tests {
                 );
             }
             let view = build(
-                &Inputs::from_live(&live, 2, at(18, 11, 30)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 11, 30)).expect("inputs"),
                 2,
             );
             assert_eq!(
@@ -1139,7 +1146,7 @@ mod tests {
             close[1] = (2_000, 7_700);
             quote_all(&mut live, 50_000, close, at(18, 15, 0));
             let view = build(
-                &Inputs::from_live(&live, 2, at(18, 15, 0)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 15, 0)).expect("inputs"),
                 2,
             );
             assert_eq!(view.bars[0].call_change, Some(units(300) as f64));
@@ -1153,7 +1160,7 @@ mod tests {
                 at(19, 9, 5),
             );
             let baseline = live
-                .oi_baseline(Instrument::Call { strike: 25_900 })
+                .oi_baseline(Instrument::nifty_call(25_900))
                 .expect("baseline");
             assert_eq!(
                 (baseline.open_interest, baseline.taken_at),
@@ -1162,10 +1169,10 @@ mod tests {
             // Every other contract's count waits for its own first figure
             // of the new day.
             for strike in STRIKES {
-                assert_eq!(live.oi_baseline(Instrument::Put { strike }), None);
+                assert_eq!(live.oi_baseline(Instrument::nifty_put(strike)), None);
             }
             let view = build(
-                &Inputs::from_live(&live, 2, at(19, 9, 5)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(19, 9, 5)).expect("inputs"),
                 2,
             );
             for bar in &view.bars {
@@ -1179,7 +1186,7 @@ mod tests {
                 at(19, 9, 6),
             );
             let view = build(
-                &Inputs::from_live(&live, 2, at(19, 9, 6)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(19, 9, 6)).expect("inputs"),
                 2,
             );
             assert_eq!(view.bars[0].call_change, Some(0.0));
@@ -1190,26 +1197,23 @@ mod tests {
         #[::core::prelude::v1::test]
         fn a_rolled_expiry_drops_the_old_contracts_figures() {
             let mut live = market_at(50_000, OPEN_LOTS, at(22, 9, 0));
-            assert!(
-                live.oi_baseline(Instrument::Call { strike: 26_000 })
-                    .is_some()
-            );
+            assert!(live.oi_baseline(Instrument::nifty_call(26_000)).is_some());
             // After the expiry: the same strikes are new contracts.
             live.set_book(book(60_000, day(29)));
             for strike in STRIKES {
-                assert_eq!(live.oi_baseline(Instrument::Call { strike }), None);
-                assert_eq!(live.oi_baseline(Instrument::Put { strike }), None);
+                assert_eq!(live.oi_baseline(Instrument::nifty_call(strike)), None);
+                assert_eq!(live.oi_baseline(Instrument::nifty_put(strike)), None);
             }
             // No figures for the new contracts yet: the empty state.
-            assert!(Inputs::from_live(&live, 2, at(23, 9, 0)).is_none());
+            assert!(Inputs::from_live(&live, Underlying::NIFTY, 2, at(23, 9, 0)).is_none());
             // Their first figures start their count, after the open here.
             quote_all(&mut live, 60_000, OPEN_LOTS, at(23, 10, 30));
             let baseline = live
-                .oi_baseline(Instrument::Put { strike: 25_950 })
+                .oi_baseline(Instrument::nifty_put(25_950))
                 .expect("baseline");
             assert_eq!(baseline.taken_at, at(23, 10, 30));
             let view = build(
-                &Inputs::from_live(&live, 2, at(23, 10, 30)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(23, 10, 30)).expect("inputs"),
                 2,
             );
             assert_eq!(view.call_change, "0");
@@ -1222,31 +1226,34 @@ mod tests {
         #[::core::prelude::v1::test]
         fn empty_until_there_is_open_interest_and_kept_once_closed() {
             let now = at(18, 10, 0);
-            assert!(Inputs::from_live(&LivePrices::default(), 2, now).is_none());
+            assert!(Inputs::from_live(&LivePrices::default(), Underlying::NIFTY, 2, now).is_none());
             let mut live = LivePrices::default();
             live.set_book(book(50_000, day(22)));
             // The contracts, but no price for the future or the index.
-            assert!(Inputs::from_live(&live, 2, now).is_none());
+            assert!(Inputs::from_live(&live, Underlying::NIFTY, 2, now).is_none());
             live.apply(&quote("NFO:49229".to_owned(), Some("26010.00"), None), now);
             // A price, but no open interest yet.
-            assert!(Inputs::from_live(&live, 2, now).is_none());
+            assert!(Inputs::from_live(&live, Underlying::NIFTY, 2, now).is_none());
             live.apply(
                 &quote(id(50_000, 26_000, false), Some("95.00"), Some(units(5_000))),
                 now,
             );
             // One side of a strike is not enough.
-            assert!(Inputs::from_live(&live, 2, now).is_none());
+            assert!(Inputs::from_live(&live, Underlying::NIFTY, 2, now).is_none());
 
             // Once the market closes, the last figures stay.
             let mut live = market_at(50_000, OPEN_LOTS, now);
-            let open = build(&Inputs::from_live(&live, 2, now).expect("inputs"), 2);
+            let open = build(
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, now).expect("inputs"),
+                2,
+            );
             live.set_market(&MarketState {
                 exchange: "NFO".to_owned(),
                 phase: "closed".to_owned(),
             });
             live.close_through(at(18, 16, 0));
             let closed = build(
-                &Inputs::from_live(&live, 2, at(18, 16, 0)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 16, 0)).expect("inputs"),
                 2,
             );
             assert_eq!(closed.bars, open.bars);
@@ -1268,7 +1275,7 @@ mod tests {
             later[4] = (9_900, 800);
             quote_all(&mut live, 50_000, later, at(18, 13, 0));
             let view = build(
-                &Inputs::from_live(&live, 2, at(18, 13, 0)).expect("inputs"),
+                &Inputs::from_live(&live, Underlying::NIFTY, 2, at(18, 13, 0)).expect("inputs"),
                 2,
             );
             assert_eq!(view.bars[4].call_change, Some(units(400) as f64));

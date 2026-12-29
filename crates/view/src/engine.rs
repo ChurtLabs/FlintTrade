@@ -517,7 +517,7 @@ pub struct FeedOptions {
 /// One option contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedContract {
-    /// The strike in whole rupees, as text: `25950`.
+    /// The strike in rupees, as text: `25950`, `262.5`.
     pub strike: String,
     /// `CE` or `PE`.
     pub kind: String,
@@ -603,7 +603,7 @@ pub struct PriceOptions {
 /// One option contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceContract {
-    /// The strike in whole rupees, as text: `25950`.
+    /// The strike in rupees, as text: `25950`, `262.5`.
     pub strike: String,
     /// `CE` or `PE`.
     pub kind: String,

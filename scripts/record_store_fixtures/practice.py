@@ -102,7 +102,7 @@ def account(path: Path) -> None:
         done(engine.place_order("SBIN", "NSE", "BUY", 5, 803.1, price_source="ltp"), "COMPLETE")
         done(engine.place_order("SBIN", "NSE", "SELL", 4, 810.25, strategy="Flint ₹", price_source="ltp"), "COMPLETE")
         done(engine.place_order("NIFTY26DECFUT", "NFO", "BUY", 75, 24120.5, "NRML", price_source="ltp"), "COMPLETE")
-        done(engine.place_order("USDINR26DECFUT", "CDS", "BUY", 1000, 85.1234, "NRML", price_source="ltp"), "COMPLETE")
+        done(engine.place_order("EURUSD26DECFUT", "CDS", "BUY", 1000, 1.0812, "NRML", price_source="ltp"), "COMPLETE")
         call = ("NIFTY22DEC2624000CE", "NFO")
         done(engine.place_order(*call, "BUY", 75, 150.0, "NRML", order_type="LIMIT"), "PENDING")
         assert len(engine.process_tick(call[1], call[0], 149.35)) == 1
@@ -149,7 +149,7 @@ def steps(engine: SandboxEngine) -> None:
     done(engine.modify_order(order, price=118.05), "PENDING")
     assert len(engine.process_tick(call[1], call[0], 117.4)) == 1
     later(60)
-    done(engine.place_order("USDINR26DECFUT", "CDS", "BUY", 1000, 85.2, "NRML"), "COMPLETE")
+    done(engine.place_order("EURUSD26DECFUT", "CDS", "BUY", 1000, 1.0823, "NRML"), "COMPLETE")
     done(engine.place_order("ITC", "NSE", "BUY", 5, 400.0, "CNC", order_type="LIMIT"), "PENDING")
     resting = engine._conn.execute("SELECT order_id FROM orders WHERE symbol = 'ITC'").fetchone()[0]  # noqa: SLF001
     done(engine.cancel_order(resting), "CANCELLED")

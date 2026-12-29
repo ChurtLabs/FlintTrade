@@ -3,18 +3,17 @@
 //! choices, and what a widget saved. Nothing here draws, and no price is
 //! made up: a symbol without a quote shows dashes.
 
-use flinttrade_core::codes::OptionKind;
 use flinttrade_view::words::desk;
 use serde_json::Value;
 
-use crate::feed::STRIKE_STEP;
 use crate::instrument::Instrument;
 use crate::quotes::Quote;
 use crate::share_find::Found;
+use crate::underlying::{Strike, Underlying, offered};
 use crate::watchlist::{MAX_ITEMS, Watchlist};
 
 /// How many strikes either side of the money the Add symbol menu offers.
-pub const STRIKES_EACH_SIDE: i64 = 2;
+pub const STRIKES_EACH_SIDE: usize = 2;
 
 /// The list a widget saved, if any.
 #[must_use]
@@ -25,21 +24,16 @@ pub fn saved_list(saved: Option<&Value>) -> Option<u32> {
         .and_then(|v| u32::try_from(v).ok())
 }
 
-/// The options the Add symbol menu offers: calls and puts at the money and
-/// [`STRIKES_EACH_SIDE`] strikes either side of it.
+/// The options the Add symbol menu offers: `underlying`'s calls and puts
+/// at `strikes`.
 #[must_use]
-pub fn option_choices(atm: f64) -> Vec<Instrument> {
-    #[allow(clippy::cast_possible_truncation)]
-    let step_size = STRIKE_STEP as i64;
-    #[allow(clippy::cast_possible_truncation)]
-    let atm = (atm / STRIKE_STEP).round() as i64 * step_size;
-    (-STRIKES_EACH_SIDE..=STRIKES_EACH_SIDE)
-        .filter_map(|step| u32::try_from(atm + step * step_size).ok())
-        .filter(|&strike| strike > 0)
-        .flat_map(|strike| {
+pub fn option_choices(underlying: Underlying, strikes: &[Strike]) -> Vec<Instrument> {
+    strikes
+        .iter()
+        .flat_map(|&strike| {
             [
-                Instrument::option(OptionKind::Call, strike),
-                Instrument::option(OptionKind::Put, strike),
+                Instrument::Call { underlying, strike },
+                Instrument::Put { underlying, strike },
             ]
         })
         .collect()
@@ -81,11 +75,15 @@ pub struct ChoiceGroup {
     pub choices: Vec<Choice>,
 }
 
-/// The Add symbol menu for `list`: the future and the options around the
-/// money at `atm`, those on the list already greyed. Shares are found by
-/// typing ([`found_choices`]).
+/// The Add symbol menu for `list`: `underlying`'s and the indices' futures,
+/// and `underlying`'s options at `strikes`, those on the list already
+/// greyed. Shares are found by typing ([`found_choices`]).
 #[must_use]
-pub fn add_choices(list: &Watchlist, atm: f64) -> Vec<ChoiceGroup> {
+pub fn add_choices(
+    list: &Watchlist,
+    underlying: Underlying,
+    strikes: &[Strike],
+) -> Vec<ChoiceGroup> {
     let choice = |instrument: Instrument, label: String| Choice {
         instrument,
         label,
@@ -94,11 +92,15 @@ pub fn add_choices(list: &Watchlist, atm: f64) -> Vec<ChoiceGroup> {
     vec![
         ChoiceGroup {
             heading: desk::FUTURE,
-            choices: vec![choice(Instrument::Future, Instrument::Future.symbol())],
+            choices: offered(underlying)
+                .into_iter()
+                .map(Instrument::future)
+                .map(|f| choice(f, f.symbol()))
+                .collect(),
         },
         ChoiceGroup {
             heading: desk::OPTIONS,
-            choices: option_choices(atm)
+            choices: option_choices(underlying, strikes)
                 .into_iter()
                 .map(|o| choice(o, o.symbol()))
                 .collect(),
@@ -190,6 +192,7 @@ pub fn tab_label(list: &Watchlist) -> String {
 mod tests {
     use super::*;
     use flinttrade_core::Decimal;
+    use flinttrade_core::codes::OptionKind;
     use serde_json::json;
 
     #[test]
@@ -205,15 +208,31 @@ mod tests {
     }
 
     #[test]
-    fn the_add_menu_offers_options_around_the_money() {
-        let choices = option_choices(24_012.4);
-        assert_eq!(choices.len(), 10);
-        assert_eq!(choices[0], Instrument::option(OptionKind::Call, 23_900));
-        assert_eq!(choices[1], Instrument::option(OptionKind::Put, 23_900));
-        assert_eq!(choices[9], Instrument::option(OptionKind::Put, 24_100));
-        assert!(choices.iter().all(|c| c.known()));
-        // Far down, no strike at or below zero is offered.
-        assert!(option_choices(40.0).iter().all(|c| c.known()));
+    fn the_add_menu_offers_a_call_and_a_put_at_each_strike() {
+        let itc = Underlying::new("ITC").expect("share");
+        let strikes = ["262.50", "265"].map(|at| Strike::new(at.parse().expect("price")));
+        let strikes = strikes.map(|at| at.expect("strike"));
+        assert_eq!(
+            option_choices(itc, &strikes),
+            strikes
+                .iter()
+                .flat_map(|&at| [OptionKind::Call, OptionKind::Put]
+                    .map(|kind| Instrument::option(itc, kind, at)))
+                .collect::<Vec<_>>()
+        );
+        // The futures: the share's own first, then the indices'.
+        let list = Watchlist {
+            id: 1,
+            name: "Main".into(),
+            items: Vec::new(),
+            scan: None,
+        };
+        let groups = add_choices(&list, itc, &strikes);
+        assert_eq!(groups[0].choices[0].instrument, Instrument::future(itc));
+        assert_eq!(groups[0].choices[1].instrument, Instrument::NIFTY_FUT);
+        assert_eq!(groups[0].choices.len(), 8);
+        // No strike is known: no options.
+        assert!(add_choices(&list, itc, &[])[1].choices.is_empty());
     }
 
     #[test]
@@ -221,36 +240,45 @@ mod tests {
         let list = Watchlist {
             id: 1,
             name: "Main".into(),
-            items: vec![Instrument::Future],
+            items: vec![Instrument::NIFTY_FUT],
             scan: None,
         };
-        let groups = add_choices(&list, 24_000.0);
+        let groups = add_choices(
+            &list,
+            Underlying::NIFTY,
+            &[24_000, 24_050].map(Strike::rupees),
+        );
         assert_eq!(
             groups.iter().map(|g| g.heading).collect::<Vec<_>>(),
             [desk::FUTURE, desk::OPTIONS]
         );
         assert!(!groups[0].choices[0].enabled);
         assert!(groups[1].choices.iter().all(|c| c.enabled));
-        assert_eq!(groups[1].choices.len(), 10);
+        assert_eq!(groups[1].choices.len(), 4);
     }
 
     #[test]
     fn a_key_names_its_instrument_and_nothing_else() {
         for instrument in [
-            Instrument::Future,
-            Instrument::option(OptionKind::Put, 24_050),
+            Instrument::NIFTY_FUT,
+            Instrument::nifty_put(24_050),
+            Instrument::option(
+                Underlying::new("ITC").expect("share"),
+                OptionKind::Call,
+                Strike::new("262.5".parse().expect("price")).expect("strike"),
+            ),
             Instrument::test_share(0),
         ] {
             assert_eq!(from_key(&key(instrument)), Some(instrument));
         }
         assert_eq!(from_key("nonsense"), None);
         // A strike off the chain's step is not one the market has.
-        assert_eq!(from_key(&key(Instrument::Call { strike: 24_001 })), None);
+        assert_eq!(from_key(&key(Instrument::nifty_call(24_001))), None);
     }
 
     #[test]
     fn a_symbol_without_a_quote_shows_dashes_not_a_price() {
-        let row = row(Instrument::Future, None, None);
+        let row = row(Instrument::NIFTY_FUT, None, None);
         assert_eq!(row.last, desk::NO_VALUE);
         assert_eq!(row.change, desk::NO_VALUE);
         assert_eq!(row.change_pct, desk::NO_VALUE);
@@ -264,7 +292,7 @@ mod tests {
             last: Decimal::new(2_401_235, 2),
             prev_close: Some(Decimal::new(2_400_000, 2)),
         };
-        let row = row(Instrument::Future, None, Some(quote));
+        let row = row(Instrument::NIFTY_FUT, None, Some(quote));
         assert_eq!(row.last, "24,012.35");
         assert_eq!(row.change, "+12.35");
         assert_eq!(row.change_pct, "+0.05%");

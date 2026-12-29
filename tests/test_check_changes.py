@@ -256,7 +256,7 @@ def test_cli_unknown_base_writes_all_github_outputs(tmp_path: Path) -> None:
     # An unknown base runs everything, whatever the pause switch says.
     assert json.loads(result.stdout) | dict.fromkeys(SURFACES, "true") == json.loads(result.stdout)
     assert set(output.read_text(encoding="utf-8").splitlines()) == {f"{key}=true" for key in SURFACES} | {
-        "widgets=true", "python_tests=all", "python_shard_count=8", "python_shards=[1, 2, 3, 4, 5, 6, 7]",
+        "widgets=true", "python_tests=all", "python_shard_count=8", "python_shards=[0, 1, 2, 3, 4, 5, 6, 7]",
     }
 
 

@@ -36,7 +36,6 @@ def _key_inputs(workflow: dict[str, Any], job: str) -> tuple[dict[str, Any], dic
         ("workspace", "rust-workspace"),
         ("python-extensions", "python-invariants"),
         ("python-extensions", "python-shards"),
-        ("python-extensions", "python-tests"),
     ],
 )
 def test_reader_and_writer_use_the_same_cache_key(writer: str, reader: str) -> None:

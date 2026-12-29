@@ -267,13 +267,19 @@ impl LiveFeed {
 pub fn desk_shows(watched: impl IntoIterator<Item = Instrument>, links: &LinkBus) -> Shown {
     let charts: BTreeSet<Instrument> = links.charted.all().collect();
     let depth = links.depths.all();
-    let greeks = links.chains.all();
-    let mut all = BTreeSet::from([Instrument::Future]);
+    let chains = links.chains.all();
+    let mut all = BTreeSet::from([Instrument::NIFTY_FUT]);
     all.extend(watched);
     all.extend(links.links.all());
     all.extend(charts.iter().copied());
     all.extend(depth.iter().copied());
-    all.extend(greeks.iter().copied());
+    all.extend(chains.iter().copied());
+    // A chain names its future too, so that its contracts are read before
+    // any strike is known.
+    let greeks = chains
+        .into_iter()
+        .filter(|instrument| instrument.as_option().is_some())
+        .collect();
     Shown {
         charts,
         depth,

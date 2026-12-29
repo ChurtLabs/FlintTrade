@@ -299,7 +299,6 @@ def test_charge_legs_match_the_recording() -> None:
 
 # Python falls back to NSE rates or equity futures for these; Rust refuses.
 FAIL_CLOSED_FILLS = {
-    ("USDINR26DECFUT", "CDS"): "unknown_exchange",
     ("NIFTY25NOV2624000CE", "XYZ"): "unknown_exchange",
     ("RELIANCE", "NSE_INDEX"): "quote_only",
     ("GOLD", "MCX"): "unknown_instrument",

@@ -434,7 +434,7 @@ mod tests {
 
     fn chart() -> LiveChart {
         let mut chart = LiveChart::new(None, 1.0);
-        chart.show(&market(), Instrument::Future);
+        chart.show(&market(), Instrument::NIFTY_FUT);
         chart.input(ChartInput::Area {
             w: 800.0 + AXIS_W,
             h: 400.0 + TIME_H,
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(shown.last.text, chart_view::price_label(chart.series.last));
         // A chart with no prices shows none.
         let mut empty = LiveChart::new(None, 1.0);
-        empty.show(&Market::empty(), Instrument::Future);
+        empty.show(&Market::empty(), Instrument::NIFTY_FUT);
         assert!(empty.screen(0, None).is_none());
     }
 
@@ -546,7 +546,7 @@ mod tests {
         // On an option's chart the model is not run, and the switch says so.
         let mut option = LiveChart::new(None, 1.0);
         option.offer_signals(true);
-        option.show(&market(), Instrument::Call { strike: 24_000 });
+        option.show(&market(), Instrument::nifty_call(24_000));
         option.follow_model(&adopted, false);
         assert_eq!(option.offer(), Some(Offer::FutureOnly));
         let shown = option.screen(0, None).expect("a chart");

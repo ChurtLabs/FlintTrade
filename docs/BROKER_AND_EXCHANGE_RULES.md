@@ -137,4 +137,26 @@ intraday position itself, and Delta Exchange's fees.
   too, because brokers do not publish their old prices.
 
 The state's and the exchanges' charges are in `indian_charges.json`, each with
-the dates it applies from and to.
+the dates it applies from and to. Checked on 29 December 2026:
+
+- Futures and options on USDINR, EURINR, GBPINR and JPYINR pay no transaction
+  tax. The [exchange charge](https://zerodha.com/charges/) is ₹0.35 a lakh on
+  NSE futures and ₹31.10 a lakh of premium on NSE options, plus NSE's investor
+  protection contribution of ₹0.05 and ₹2; BSE charges ₹0.45 and ₹1. Pairs
+  quoted in dollars and interest rate contracts have no rates here, so no
+  estimate is shown for them.
+- The buyer of a commodity option that is exercised pays
+  [0.0001% of the strike price](https://www.nccl.co.in/clearing-settlement/commodity-transaction-tax/)
+  as transaction tax.
+
+## Expiry days and settlement by date
+
+`crates/core/data/orders/expiry_history.json` holds the weekday each index and
+stock contract expired on and how its final price was set, with the dates each
+applied and the notice it was read from, for backtests of past dates. Weekly
+Bank Nifty, Midcap Select, Financial Services, Bankex and Sensex 50 contracts
+end there in November 2024. Most rows start in 2023, where the notices read
+begin. An earlier date is unknown, and is never given today's weekday.
+
+Contracts settle on the 15:00 to 15:30 average of the cash market, except from
+3 August to 6 December 2026, when they settled on the closing auction price.

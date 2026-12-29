@@ -1051,6 +1051,7 @@ name = "flinttrade-backtest"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "proptest",
  "rayon",
  "serde_json",
  "thiserror",
@@ -1298,6 +1299,21 @@ name = "flinttrade-strategy"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "flinttrade-strategy-import"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "flinttrade-strategy",
+ "pinewasm_parse",
+ "pinewasm_span",
+ "pinewasm_syntax",
  "proptest",
  "serde",
  "serde_json",
@@ -2517,6 +2533,30 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pinewasm_parse"
+version = "0.1.0"
+dependencies = [
+ "pinewasm_span",
+ "pinewasm_syntax",
+ "proptest",
+]
+
+[[package]]
+name = "pinewasm_span"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "pinewasm_syntax"
+version = "0.1.0"
+dependencies = [
+ "pinewasm_span",
+ "serde",
+]
 
 [[package]]
 name = "pkg-config"

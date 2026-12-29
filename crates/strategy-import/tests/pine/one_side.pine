@@ -1,0 +1,9 @@
+//@version=5
+strategy("One side", overlay=true, initial_capital=1000000)
+strategy.risk.allow_entry_in(strategy.direction.long)
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+if ta.crossover(fast, slow)
+    strategy.entry("L", strategy.long)
+if ta.crossunder(fast, slow)
+    strategy.entry("S", strategy.short)

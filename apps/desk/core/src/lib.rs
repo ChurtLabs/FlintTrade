@@ -73,6 +73,7 @@ pub mod strategy_view;
 pub mod studio;
 pub mod ticket_view;
 pub mod tray;
+pub mod underlying;
 pub mod watch_view;
 pub mod watchlist;
 

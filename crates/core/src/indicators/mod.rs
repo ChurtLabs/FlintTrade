@@ -41,22 +41,25 @@ pub mod volatility;
 pub mod volume;
 
 pub use average::{
-    Ema, EmaSeed, Rma, Sma, Wma, alma, dema, ema, ema_seeded, hull, kama, mcginley_dynamic,
-    moving_average_envelopes, rma, sma, t3, tema, trima, vwma, wma,
+    Ema, EmaSeed, Hull, Rma, Sma, Vwma, Wma, alma, dema, ema, ema_seeded, hull, kama,
+    mcginley_dynamic, moving_average_envelopes, rma, sma, t3, tema, trima, vwma, wma,
 };
 pub use momentum::{
-    LaguerreRsi, Macd, Rsi, Stochastic, awesome_oscillator, cci, chop, coppock_curve,
-    fisher_transform, kst, laguerre_rsi, linreg, macd, mom, roc, rsi, squeeze_momentum, stoch_rsi,
-    stochastic, trix, vortex, williams_r,
+    Cci, LaguerreRsi, Linreg, Macd, Roc, Rsi, Stochastic, awesome_oscillator, cci, chop,
+    coppock_curve, fisher_transform, kst, laguerre_rsi, linreg, macd, mom, roc, rsi,
+    squeeze_momentum, stoch_rsi, stochastic, trix, vortex, williams_r,
 };
 pub use pivots::{PivotLevels, PivotMethod, pivot_levels};
-pub use trend::{Dmi, ParabolicSar, Supertrend, adx, dmi, ichimoku, parabolic_sar, supertrend};
+pub use trend::{
+    Dmi, ParabolicSar, Supertrend, SupertrendStart, adx, dmi, ichimoku, parabolic_sar, supertrend,
+};
 pub use volatility::{
-    Atr, BollingerBands, atr, bollinger_bands, chandelier_exit, donchian_channels,
-    historical_volatility, keltner_channels, starc_bands, true_range,
+    Atr, BollingerBands, StdDev, atr, bollinger_bands, chandelier_exit, donchian_channels,
+    historical_volatility, keltner_channels, starc_bands, std_dev, true_range,
 };
 pub use volume::{
-    Obv, Vwap, VwapBands, ad, cmf, mfi, obv, pvt, session_anchors, vwap, vwap_anchored, vwap_bands,
+    Mfi, Obv, Vwap, VwapBands, ad, cmf, mfi, obv, pvt, session_anchors, vwap, vwap_anchored,
+    vwap_bands,
 };
 
 /// Why an indicator refused its input. [`IndicatorError::code`] is the stable

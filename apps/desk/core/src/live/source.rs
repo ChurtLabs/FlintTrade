@@ -22,7 +22,7 @@
 //!    nearest expiry's options, by FlintTrade's ids.
 //!    The shares the desk shows are read apart ([`EngineSide::shares`]), as
 //!    it comes to show them. When that read fails, the shares have no price
-//!    and it is tried again after [`SHARES_RETRY`]; the rest carry on.
+//!    and it is tried again after [`NAMES_RETRY`]; the rest carry on.
 //! 3. It opens one stream for the index, the future and what the
 //!    watchlists, the link colours, the charts, the option chains and the
 //!    depth widgets show, each at its detail ([`IdBook::wanted`]): the
@@ -62,6 +62,7 @@ use flinttrade_view::engine::{
 
 use super::book::{IdBook, Shown};
 use crate::share::Share;
+use crate::underlying::Underlying;
 
 /// The longest wait between two attempts.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -82,7 +83,7 @@ pub const STEADY: Duration = Duration::from_secs(30);
 pub const REFUSED_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long to wait before the shares are asked for again after the engine
 /// could not name them.
-pub const SHARES_RETRY: Duration = Duration::from_secs(60);
+pub const NAMES_RETRY: Duration = Duration::from_secs(60);
 /// How long one read of the stream waits before the thread looks at the
 /// desk's orders.
 pub const READ_STEP: Duration = Duration::from_secs(1);
@@ -183,12 +184,16 @@ pub trait EngineSide: Send {
     /// [`EngineFailure`].
     fn accounts(&mut self) -> Result<Accounts, EngineFailure>;
 
-    /// NIFTY's index, nearest future and nearest expiry's options.
+    /// `underlying`'s spot, nearest future and nearest expiry's options.
     ///
     /// # Errors
     ///
     /// [`EngineFailure`].
-    fn instruments(&mut self, account: &Account) -> Result<PriceInstruments, EngineFailure>;
+    fn instruments(
+        &mut self,
+        account: &Account,
+        underlying: Underlying,
+    ) -> Result<PriceInstruments, EngineFailure>;
 
     /// The listed `shares`, at most [`PRICE_SHARES_MOST`]: each one's id and
     /// company. One no exchange lists is left out.
@@ -326,8 +331,13 @@ struct Feed<E> {
     book: Option<(IdBook, time::Date)>,
     /// The shares asked about today, whether or not one was listed.
     asked: BTreeSet<Share>,
+    /// The other underlyings the engine has named the contracts of today.
+    chained: BTreeSet<Underlying>,
     /// When shares may be asked for again, after a read that failed.
     shares_after: Option<IstDateTime>,
+    /// When an underlying may be asked for again, after a read that failed:
+    /// one with no futures or options, say.
+    chain_after: BTreeMap<Underlying, IstDateTime>,
     backoff: Option<Duration>,
     halt: Option<Halt>,
     /// Until when the market is closed, as the engine last said.
@@ -357,7 +367,9 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
         watch,
         book: None,
         asked: BTreeSet::new(),
+        chained: BTreeSet::new(),
         shares_after: None,
+        chain_after: BTreeMap::new(),
         backoff: None,
         halt: None,
         closed_until: None,
@@ -519,9 +531,51 @@ impl<E: EngineSide> Feed<E> {
             .unwrap_or_default()
     }
 
+    /// Names what the desk shows that the engine has not named today.
+    fn name_new<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> Option<Ended> {
+        self.name_chains(account, pilot)
+            .or_else(|| self.name_shares(pilot))
+    }
+
+    /// Asks the engine for the contracts of each underlying the desk shows
+    /// besides NIFTY, once a day, and tells the desk. One whose read failed
+    /// (a share with no futures or options, say) goes without prices until
+    /// [`NAMES_RETRY`]; only an engine that is gone ends the thread.
+    fn name_chains<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> Option<Ended> {
+        let now = pilot.now();
+        let (book, _) = self.book.as_mut()?;
+        let mut named = false;
+        for underlying in self.watch.underlyings() {
+            if underlying == Underlying::NIFTY
+                || self.chained.contains(&underlying)
+                || self
+                    .chain_after
+                    .get(&underlying)
+                    .is_some_and(|after| now < *after)
+            {
+                continue;
+            }
+            match self.engine.instruments(account, underlying) {
+                Ok(read) => {
+                    book.take_contracts(&read);
+                    self.chained.insert(underlying);
+                    named = true;
+                }
+                Err(EngineFailure::Gone) => return Some(Ended::EngineGone),
+                Err(_) => {
+                    self.chain_after.insert(underlying, later(now, NAMES_RETRY));
+                }
+            }
+        }
+        if named {
+            pilot.emit(Event::Book(book.clone()));
+        }
+        None
+    }
+
     /// Asks the engine for the shares the desk shows that it has not asked
     /// about today, and tells the desk. A failed read leaves them without a
-    /// price until [`SHARES_RETRY`]; only an engine that is gone ends the
+    /// price until [`NAMES_RETRY`]; only an engine that is gone ends the
     /// thread.
     fn name_shares<P: Pilot>(&mut self, pilot: &mut P) -> Option<Ended> {
         let now = pilot.now();
@@ -550,7 +604,7 @@ impl<E: EngineSide> Feed<E> {
                 }
                 Err(EngineFailure::Gone) => return Some(Ended::EngineGone),
                 Err(_) => {
-                    self.shares_after = Some(later(now, SHARES_RETRY));
+                    self.shares_after = Some(later(now, NAMES_RETRY));
                     break;
                 }
             }
@@ -565,17 +619,19 @@ impl<E: EngineSide> Feed<E> {
     fn stream<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> After {
         let today = pilot.now().date();
         if self.book.as_ref().is_none_or(|(_, day)| *day != today) {
-            match self.engine.instruments(account) {
+            match self.engine.instruments(account, Underlying::NIFTY) {
                 Ok(read) => {
                     let book = IdBook::from_engine(&read);
                     pilot.emit(Event::Book(book.clone()));
                     self.book = Some((book, today));
                     self.asked.clear();
+                    self.chained.clear();
+                    self.chain_after.clear();
                 }
                 Err(failure) => return self.failed(failure, pilot).unwrap_or(After::Again),
             }
         }
-        if let Some(ended) = self.name_shares(pilot) {
+        if let Some(ended) = self.name_new(account, pilot) {
             return After::Ended(ended);
         }
         let wanted = self.wanted();
@@ -597,7 +653,7 @@ impl<E: EngineSide> Feed<E> {
             if self.take_orders(pilot) == Some(true) {
                 return After::Stop;
             }
-            if let Some(ended) = self.name_shares(pilot) {
+            if let Some(ended) = self.name_new(account, pilot) {
                 return After::Ended(ended);
             }
             if self.wanted() != wanted {

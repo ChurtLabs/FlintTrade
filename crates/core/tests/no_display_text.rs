@@ -16,6 +16,7 @@ const DIAGNOSTICS: &[&str] = &[
     "OrderError",
     "CronError",
     "PayloadError",
+    "RecordError",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
