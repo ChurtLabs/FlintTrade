@@ -1069,9 +1069,11 @@ dependencies = [
 name = "flinttrade-brokers"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "flinttrade-core",
  "reqwest",
  "rust_decimal",
+ "serde",
  "serde_json",
  "time",
  "tokio",
@@ -1178,6 +1180,7 @@ dependencies = [
  "bytes",
  "clap",
  "flate2",
+ "flinttrade-brokers",
  "flinttrade-core",
  "flinttrade-engine",
  "flinttrade-feed",

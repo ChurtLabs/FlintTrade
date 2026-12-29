@@ -9,6 +9,8 @@
 //!
 //! - this module: the account record and which accounts are enabled, in a
 //!   group or the master, and finding one by its broker and account id;
+//! - [`book`]: what a broker says one account holds, the same for every
+//!   broker: funds, holdings, positions, orders and trades;
 //! - [`mirror`]: how a source order is sized for each target account
 //!   (equal, weighted, by free margin, in whole lots, or by a multiplier),
 //!   which accounts are skipped and why, which trading mode may mirror, and
@@ -43,6 +45,7 @@
 //! listed as `accounts-exact` in the known-failures register in
 //! `docs/RUST.md`.
 
+pub mod book;
 pub mod mirror;
 pub mod positions;
 pub mod risk;
