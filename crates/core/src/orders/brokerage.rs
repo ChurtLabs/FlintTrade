@@ -67,6 +67,8 @@ impl BrokerSegment {
             | Segment::SensexOptions
             | Segment::BankexOptions
             | Segment::Sensex50Options => Self::EquityOptions,
+            Segment::CurrencyFutures => Self::CurrencyFutures,
+            Segment::CurrencyOptions => Self::CurrencyOptions,
             Segment::CommodityFutures => Self::CommodityFutures,
             Segment::CommodityOptions => Self::CommodityOptions,
         })

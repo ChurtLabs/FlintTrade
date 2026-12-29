@@ -3,11 +3,11 @@
  "reads": {
   "capital": {
    "capital": {
-    "available": 840938.5199999998,
+    "available": 857746.9599999998,
     "current": 1250006.0999999999,
     "estimated_charges": 112.49,
     "initial": 1000000.0,
-    "used_margin": 409067.58
+    "used_margin": 392259.14
    }
   },
   "config": {
@@ -24,7 +24,7 @@
   },
   "funds": {
    "funds": {
-    "available_balance": 840938.5199999998,
+    "available_balance": 857746.9599999998,
     "current_balance": 1250006.0999999999,
     "estimated_charges": 112.49,
     "futures_mtm_in_ledger": false,
@@ -32,7 +32,7 @@
     "realized_pnl": 5.550000000000637,
     "starting_capital": 1000000.0,
     "total_equity": 1255029.5999999999,
-    "used_margin": 409067.58
+    "used_margin": 392259.14
    }
   },
   "orders": {
@@ -45,7 +45,7 @@
      "fill_price": 240.0,
      "fill_time": "2026-12-24T04:04:01.500000+00:00",
      "filled_qty": 8,
-     "order_id": "e2126fce-77de-4769-942d-c0a9ac5451f7",
+     "order_id": "158c7ddc-b372-4ab9-bf4b-3c6f5955cc58",
      "order_type": "MARKET",
      "price": 240.0,
      "pricetype": "MARKET",
@@ -65,7 +65,7 @@
      "fill_price": null,
      "fill_time": null,
      "filled_qty": 0,
-     "order_id": "0879cf40-ca4e-49fa-a2f0-8381f9269c47",
+     "order_id": "ec5006db-3da8-46a0-a7ff-bec4a7172005",
      "order_type": "SL",
      "price": 790.0,
      "pricetype": "SL",
@@ -85,7 +85,7 @@
      "fill_price": null,
      "fill_time": null,
      "filled_qty": 0,
-     "order_id": "0caf715f-7e65-48f1-a131-aab2c757b15e",
+     "order_id": "7e34ec57-ffc9-402e-bcdf-cc0415737234",
      "order_type": "LIMIT",
      "price": 1650.0,
      "pricetype": "LIMIT",
@@ -105,7 +105,7 @@
      "fill_price": 3890.05,
      "fill_time": "2026-12-24T04:01:00+00:00",
      "filled_qty": 3,
-     "order_id": "fb6089b1-a89e-4014-b1f2-028066131d06",
+     "order_id": "bba17f80-1eb7-402f-84ef-0616b418beec",
      "order_type": "MARKET",
      "price": 3890.05,
      "pricetype": "MARKET",
@@ -125,7 +125,7 @@
      "fill_price": 3900.0,
      "fill_time": "2026-12-24T04:00:00+00:00",
      "filled_qty": 3,
-     "order_id": "5d0836c8-fe9a-49ef-bf61-0ec2a1bd022a",
+     "order_id": "4e3341a5-30ba-4980-85d4-93a80b1b48da",
      "order_type": "MARKET",
      "price": 3900.0,
      "pricetype": "MARKET",
@@ -258,9 +258,9 @@
      "updated_at": "2026-12-21T04:36:00.250000+00:00"
     },
     {
-     "avg_price": 85.1234,
+     "avg_price": 1.0812,
      "buy_qty": 1000,
-     "buy_value": 85123.40000000001,
+     "buy_value": 1081.2,
      "exchange": "CDS",
      "net_qty": 1000,
      "price_source": "ltp",
@@ -270,7 +270,7 @@
      "restored": false,
      "sell_qty": 0,
      "sell_value": 0.0,
-     "symbol": "USDINR26DECFUT",
+     "symbol": "EURUSD26DECFUT",
      "unrealised_pnl": 0.0,
      "unrealized_pnl": 0.0,
      "updated_at": "2026-12-21T04:34:00.250000+00:00"
@@ -301,13 +301,13 @@
       "total": 2.28
      },
      "exchange": "NSE",
-     "order_id": "e2126fce-77de-4769-942d-c0a9ac5451f7",
+     "order_id": "158c7ddc-b372-4ab9-bf4b-3c6f5955cc58",
      "price": 240.0,
      "product": "CNC",
      "quantity": 8,
      "strategy": "Restored from backup",
      "symbol": "WIPRO",
-     "trade_id": "b9568220-e8d4-4109-be49-3088124f4fd6",
+     "trade_id": "91c1a31f-a334-493c-b374-1c2315e14b1f",
      "traded_at": "2026-12-24T04:04:01.500000+00:00"
     },
     {
@@ -324,13 +324,13 @@
       "total": 12.11
      },
      "exchange": "NSE",
-     "order_id": "fb6089b1-a89e-4014-b1f2-028066131d06",
+     "order_id": "bba17f80-1eb7-402f-84ef-0616b418beec",
      "price": 3890.05,
      "product": "CNC",
      "quantity": 3,
      "strategy": "",
      "symbol": "TCS",
-     "trade_id": "eb09f0b0-47a6-4c1e-8dee-f700d4dcf9ff",
+     "trade_id": "6ed7676e-6a5f-41b8-9ebb-d563c6581a29",
      "traded_at": "2026-12-24T04:01:00+00:00"
     },
     {
@@ -347,13 +347,13 @@
       "total": 13.9
      },
      "exchange": "NSE",
-     "order_id": "5d0836c8-fe9a-49ef-bf61-0ec2a1bd022a",
+     "order_id": "4e3341a5-30ba-4980-85d4-93a80b1b48da",
      "price": 3900.0,
      "product": "CNC",
      "quantity": 3,
      "strategy": "",
      "symbol": "TCS",
-     "trade_id": "dbd89ddd-865b-4f0d-92a1-044411b406e4",
+     "trade_id": "137c3c89-01d2-43e1-996a-c45dfb826c56",
      "traded_at": "2026-12-24T04:00:00+00:00"
     },
     {
@@ -370,13 +370,13 @@
       "total": 5.07
      },
      "exchange": "NFO",
-     "order_id": "a959c0b9-d23b-4d1a-811c-df3ca5db3eb8",
+     "order_id": "47d13c2d-b8e1-4909-baf2-af3109ae09af",
      "price": 150.0,
      "product": "NRML",
      "quantity": 75,
      "strategy": "",
      "symbol": "NIFTY22DEC2624000CE",
-     "trade_id": "c53663d0-7107-4733-92cc-628395ccff07",
+     "trade_id": "ca542f1f-f240-4c50-b56b-e61959b396b5",
      "traded_at": "2026-12-21T04:36:00.250000+00:00"
     },
     {
@@ -384,13 +384,13 @@
      "charges": 0.0,
      "charges_breakdown": null,
      "exchange": "CDS",
-     "order_id": "beea5e51-c9c2-40e9-aa0e-a2d1daf72dca",
-     "price": 85.1234,
+     "order_id": "3767b2a5-4852-4392-8ba7-9f99418d51c8",
+     "price": 1.0812,
      "product": "NRML",
      "quantity": 1000,
      "strategy": "",
-     "symbol": "USDINR26DECFUT",
-     "trade_id": "bf1360a4-5f1e-4e90-a5a9-fbc1abece263",
+     "symbol": "EURUSD26DECFUT",
+     "trade_id": "67676ce7-fadc-4c6f-8c49-9b8bc51892e4",
      "traded_at": "2026-12-21T04:34:00.250000+00:00"
     },
     {
@@ -407,13 +407,13 @@
       "total": 77.39
      },
      "exchange": "NFO",
-     "order_id": "937cc310-63d1-49ba-94ec-812ab3a79b5f",
+     "order_id": "5c97fa4a-e86b-4a27-bd1f-9b4b8f2cf649",
      "price": 24120.5,
      "product": "NRML",
      "quantity": 75,
      "strategy": "",
      "symbol": "NIFTY26DECFUT",
-     "trade_id": "ff916ed1-e581-4de2-9b80-309d4c473a18",
+     "trade_id": "96be620f-4617-4a44-859e-1f71411fa54b",
      "traded_at": "2026-12-21T04:33:00.250000+00:00"
     },
     {
@@ -430,13 +430,13 @@
       "total": 0.93
      },
      "exchange": "NSE",
-     "order_id": "fca0de2d-7471-4881-be68-5f686ca83262",
+     "order_id": "4a9be583-ddcf-4ddf-87ef-eef099c07435",
      "price": 810.25,
      "product": "MIS",
      "quantity": 4,
      "strategy": "Flint ₹",
      "symbol": "SBIN",
-     "trade_id": "605b01a3-273f-4aca-8ec8-ddb6b42da505",
+     "trade_id": "dd333253-37d6-42fa-b0db-a8bd43ab4f70",
      "traded_at": "2026-12-21T04:32:00.250000+00:00"
     },
     {
@@ -453,13 +453,13 @@
       "total": 0.26
      },
      "exchange": "NSE",
-     "order_id": "b53fcd73-6b1f-4b6e-9558-45fef3af4a72",
+     "order_id": "b53996fb-d29a-4ff1-991c-ddbfd5d07eff",
      "price": 803.1,
      "product": "MIS",
      "quantity": 5,
      "strategy": "",
      "symbol": "SBIN",
-     "trade_id": "08353866-cf54-44d1-bb81-50318a4c7deb",
+     "trade_id": "e6ef05c4-47ba-4722-b2e1-c025d5c2ec21",
      "traded_at": "2026-12-21T04:31:00.250000+00:00"
     },
     {
@@ -476,13 +476,13 @@
       "total": 0.55
      },
      "exchange": "NSE",
-     "order_id": "0a5184fc-e05e-4d31-b926-c781a3c376cc",
+     "order_id": "d4130d44-7608-4a21-a0d7-10b0610e9069",
      "price": 800.55,
      "product": "MIS",
      "quantity": 10,
      "strategy": "",
      "symbol": "SBIN",
-     "trade_id": "b7ee717e-a450-419c-afdd-a609b5846b7c",
+     "trade_id": "17c74f7a-162f-4752-8357-625c1c07cb05",
      "traded_at": "2026-12-21T04:30:00.250000+00:00"
     }
    ]

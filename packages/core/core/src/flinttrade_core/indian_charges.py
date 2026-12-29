@@ -13,9 +13,9 @@ rounded per fill.
 
 An input the table cannot price raises :class:`ChargesRefused` with a stable
 code instead of falling back to another exchange's rates: an exchange with no
-rates (CDS and other currency segments), an index segment, a derivatives
-symbol that spells neither an option nor a future, a product other than MIS,
-CNC, NRML or MTF, or a component with no rate in force.
+rates, an index segment, a derivatives symbol that spells neither an option nor
+a future, a currency contract that is not on a rupee pair, a product other than
+MIS, CNC, NRML or MTF, or a component with no rate in force.
 
 Brokerage is not a statutory rate and is not in the table. Lot sizes are not
 in the table either; callers read them from the instrument master.

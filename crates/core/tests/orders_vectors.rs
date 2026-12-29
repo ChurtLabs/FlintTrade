@@ -348,7 +348,6 @@ fn charge_legs_match() {
 /// Exchanges and spellings where the Python falls back to NSE's rates or
 /// equity futures, and the Rust refuses.
 const FAIL_CLOSED_CHARGES: &[(&str, &str, &str)] = &[
-    ("USDINR26DECFUT", "CDS", "unknown_exchange"),
     ("NIFTY25NOV2624000CE", "XYZ", "unknown_exchange"),
     ("RELIANCE", "NSE_INDEX", "quote_only"),
     ("GOLD", "MCX", "unknown_instrument"),
