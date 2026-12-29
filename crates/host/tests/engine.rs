@@ -10,8 +10,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
 use flinttrade_engine::market::Exchange;
 use flinttrade_feed::subscribe::Mode;
@@ -27,43 +25,18 @@ use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::{AuditChain, EmergencyJournal};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use http::{Request, Response};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use sha2::Sha256;
-use support::{Seen, flask, random_secret, send};
+use support::session::{mint, session, signed_in_workspace};
+use support::{Seen, flask, send};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-/// The engine's session secret for this test run, fresh each run so no key
-/// is written into the tests.
-fn secret() -> &'static str {
-    static SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SECRET.get_or_init(random_secret)
-}
-
 fn workspace() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("dir");
-    std::fs::write(dir.path().join("jwt_secret"), secret()).expect("secret");
-    rusqlite::Connection::open(dir.path().join("auth_state.sqlite"))
-        .expect("state")
-        .execute_batch(
-            "CREATE TABLE revoked_jtis (jti TEXT PRIMARY KEY, exp REAL NOT NULL);
-             INSERT INTO revoked_jtis VALUES ('revoked', 1.0);",
-        )
-        .expect("state schema");
-    rusqlite::Connection::open(dir.path().join("auth.db"))
-        .expect("account")
-        .execute_batch(
-            "CREATE TABLE account (id INTEGER PRIMARY KEY, password_changed_at REAL);
-             INSERT INTO account VALUES (1, 0);
-             CREATE TABLE account_session (id INTEGER PRIMARY KEY, operator_id TEXT NOT NULL, epoch INTEGER NOT NULL);
-             INSERT INTO account_session VALUES (1, 'op-1', 1);",
-        )
-        .expect("account schema");
+    let dir = signed_in_workspace();
     // The Practice account as Flask leaves it.
     let folder = dir.path().join("sandbox");
     std::fs::create_dir_all(&folder).expect("folder");
@@ -71,27 +44,6 @@ fn workspace() -> tempfile::TempDir {
         .join("../store/tests/fixtures/practice/state.sqlite");
     std::fs::copy(recorded, folder.join("state.sqlite")).expect("copy");
     dir
-}
-
-fn mint(claims: &Value, secret: &str) -> String {
-    let header = URL_SAFE_NO_PAD.encode(json!({"alg": "HS256", "typ": "JWT"}).to_string());
-    let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("key");
-    mac.update(format!("{header}.{payload}").as_bytes());
-    let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-    format!("{header}.{payload}.{signature}")
-}
-
-fn session(mode: &str, unlocked: bool, jti: &str) -> String {
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    mint(
-        &json!({
-            "sub": "owner", "iat": now - 10, "exp": now + 3600, "type": "session",
-            "jti": jti, "mode": mode, "live_mode_unlocked": unlocked,
-            "oid": "op-1", "epoch": 1,
-        }),
-        secret(),
-    )
 }
 
 struct Running {
@@ -277,7 +229,7 @@ async fn with_the_switch_on_the_rust_routes_answer_and_flask_never_sees_an_order
         mint(
             &json!({"sub": "owner", "iat": now, "exp": now + 60, "jti": "x", "mode": "practice",
                     "oid": "op-1", "epoch": 1}),
-            &random_secret(),
+            &support::random_secret(),
         )
     };
     for bearer in [

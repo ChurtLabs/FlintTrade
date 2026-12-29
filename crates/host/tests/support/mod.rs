@@ -1,4 +1,7 @@
 //! What the host's route tests share: a stand-in Flask and a plain client.
+#![allow(dead_code, reason = "each test file uses a part")]
+
+pub mod session;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;

@@ -32,7 +32,7 @@ pub mod source;
 pub mod wire;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -52,6 +52,7 @@ use self::hub::{AttachError, Clock, Hub, HubConfig};
 use self::source::SharedConnector;
 use crate::link::{AccountRef, DeskSession, EngineLink, LinkRefusal, decode};
 use crate::proxy::{self, Body};
+use crate::recorder::Recorder;
 
 /// The stream's path.
 pub const STREAM_PATH: &str = "/api/v1/prices/stream";
@@ -89,6 +90,7 @@ pub struct PriceService {
     clock: Arc<dyn Clock>,
     config: ServiceConfig,
     hubs: Mutex<BTreeMap<AccountRef, Arc<Hub>>>,
+    recorder: OnceLock<Arc<Recorder>>,
 }
 
 impl std::fmt::Debug for PriceService {
@@ -243,7 +245,33 @@ impl PriceService {
             clock,
             config,
             hubs: Mutex::new(BTreeMap::new()),
+            recorder: OnceLock::new(),
         })
+    }
+
+    /// Records every account's feed with `recorder`, from the first stream
+    /// on. Set once, before the first stream.
+    pub fn record_with(&self, recorder: Arc<Recorder>) {
+        let _ = self.recorder.set(recorder);
+    }
+
+    /// Has every feed look again at what is wanted of it.
+    pub fn reconcile(&self) {
+        for (_, hub) in self.hubs() {
+            hub.reconcile();
+        }
+    }
+
+    /// Ends the feed of `account`, which the user removed.
+    pub fn forget(&self, account: &AccountRef) {
+        let hub = self
+            .hubs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(account);
+        if let Some(hub) = hub {
+            hub.end();
+        }
     }
 
     /// Whether `path` is one of the price routes.
@@ -300,11 +328,15 @@ impl PriceService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::clone(hubs.entry(account.clone()).or_insert_with(|| {
-            Hub::new(
+            let hub = Hub::new(
                 Arc::clone(&self.connector),
                 Arc::clone(&self.clock),
                 self.config.hub.clone(),
-            )
+            );
+            if let Some(recorder) = self.recorder.get() {
+                hub.record(recorder.feed(&account.adapter));
+            }
+            hub
         }))
     }
 

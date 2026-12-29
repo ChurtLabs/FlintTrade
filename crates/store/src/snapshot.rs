@@ -39,8 +39,9 @@ use crate::workspace::SNAPSHOTS_DIR;
 const MANIFEST: &str = "manifest.json";
 /// The manifest format this code writes and reads.
 const FORMAT: u32 = 1;
-/// Top-level workspace entries a snapshot leaves out.
-const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, "logs"];
+/// Top-level workspace entries a snapshot leaves out. The recorded prices
+/// (`recordings`) can be many gigabytes, and no migration changes them.
+const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, "logs", "recordings"];
 /// File-name endings a snapshot leaves out: locks and SQLite sidecars.
 const SKIPPED_SUFFIXES: &[&str] = &[".lock", "-wal", "-shm", "-journal"];
 

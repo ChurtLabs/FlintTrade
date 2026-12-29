@@ -32,6 +32,8 @@ fn build(root: &Path) -> Connection {
         .expect("duckdb stand-in");
     fs::write(root.join(".migration.lock"), b"").expect("lock");
     fs::write(root.join("logs/app.log"), b"started").expect("log");
+    fs::create_dir_all(root.join("recordings/2026-12-29")).expect("recordings");
+    fs::write(root.join("recordings/2026-12-29/000001.csv"), b"tick").expect("part");
     let nested = sqlite::open(
         &root.join("data/historify_queue.db"),
         OpenOptions::default(),
@@ -107,7 +109,11 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
     );
     assert!(!root.join("new-store.sqlite").exists());
     assert!(!root.join("order-lifecycle.sqlite3-wal").exists());
-    // Left alone: the lock file and the logs.
+    // Left alone: the lock file, the logs and the recorded prices.
+    assert_eq!(
+        fs::read(root.join("recordings/2026-12-29/000001.csv")).expect("part"),
+        b"tick"
+    );
     assert!(root.join(".migration.lock").exists());
     assert_eq!(
         fs::read(root.join("logs/app.log")).expect("log"),

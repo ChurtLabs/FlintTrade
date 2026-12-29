@@ -51,6 +51,23 @@ jobs:
           cargo clippy --workspace --all-targets --all-features --locked
           cargo nextest run --workspace --all-features --locked --no-run
 
+  golden-contracts:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: golden-contracts
+      - name: Compile the recorder and the Rust host
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cargo build --locked --package flinttrade-golden
+          cargo build --locked --release --package flinttrade-host
+
   python-extensions:
     runs-on: ubuntu-26.04
     timeout-minutes: 30

@@ -21,6 +21,7 @@ use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
+use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::{Host, bind_loopback};
@@ -164,6 +165,23 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         ServiceConfig::default(),
     );
     let mut host = Host::new(terminal, backend.addr()).with_prices(Arc::clone(&prices));
+    // Prices and orders go on without it.
+    let recorder = Recorder::start(
+        workspace.root(),
+        Arc::new(SystemClock),
+        RecorderConfig::default(),
+    )
+    .inspect_err(|error| eprintln!("flinttrade-host: price recorder not started: {error}"))
+    .ok();
+    if let Some(recorder) = &recorder {
+        prices.record_with(Arc::clone(recorder));
+        host = host.with_recorder(RecorderRoutes::new(
+            Arc::clone(recorder),
+            Arc::clone(&prices),
+            workspace.root(),
+        ));
+        println!("FLINTTRADE_HOST_RECORDER on");
+    }
     if let Some(accounts) = accounts {
         host = host.with_brokers(accounts);
     }
@@ -221,6 +239,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let _ = server.await;
     for gateway in gateways {
         let _ = gateway.await;
+    }
+    if let Some(recorder) = recorder {
+        tokio::task::spawn_blocking(move || recorder.stop()).await?;
     }
     Ok(exit_code(status))
 }
