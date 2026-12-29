@@ -162,7 +162,7 @@ impl TicketPanel {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             form: Form::saved(saved),
-            followed: Instrument::Future,
+            followed: Instrument::NIFTY_FUT,
             last: None,
             mount: None,
             focus: cx.focus_handle(),
@@ -479,7 +479,7 @@ mod tests {
                 .starts_with("Live unlocks after the Rust order path passes its checks.")
         );
         let call = Form {
-            instrument: Instrument::Call { strike: 26_000 },
+            instrument: Instrument::nifty_call(26_000),
             ..Form::default()
         };
         let call = form_for(&call, Some(Mode::Practice));
@@ -493,7 +493,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_screen_is_sent_live_locked_with_no_market() {
-        for instrument in [Instrument::Future, Instrument::Call { strike: 26_000 }] {
+        for instrument in [Instrument::NIFTY_FUT, Instrument::nifty_call(26_000)] {
             let form = Form {
                 instrument,
                 ..Form::default()

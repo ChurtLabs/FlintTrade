@@ -2,10 +2,10 @@
 //! instruments.
 //!
 //! The engine resolves the ids (`GET /api/v1/prices/instruments`, see
-//! [`flinttrade_view::engine::PriceInstruments`]): the NIFTY index, the
-//! nearest NIFTY future, and every strike's call and put on the nearest
-//! option expiry, each as FlintTrade names it (`NFO:49229`). The desk's
-//! [`Instrument::Future`] is that future, and [`Instrument::Call`] and
+//! [`flinttrade_view::engine::PriceInstruments`]) for one underlying at a
+//! time: the index or the share itself, its nearest future, and every
+//! strike's call and put on the nearest option expiry, each as FlintTrade
+//! names it (`NFO:49229`). The desk's [`Instrument::Future`] is that future, and [`Instrument::Call`] and
 //! [`Instrument::Put`] at a strike are that expiry's contracts. A share's id
 //! and company come from `GET /api/v1/prices/shares`
 //! ([`IdBook::take_shares`]). No broker's own key reaches the desk.
@@ -19,7 +19,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
 use flinttrade_core::instrument::expiry::format_day_month_year;
 use flinttrade_core::instrument::symbol::{format_future_symbol, format_option_symbol};
@@ -30,12 +29,13 @@ use time::Date;
 
 use crate::instrument::Instrument;
 use crate::share::{Listed, Share};
+use crate::underlying::{Strike, Underlying};
 
 /// What an id stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Target {
-    /// The index itself (NIFTY 50), which the desk has no instrument for.
-    Index,
+    /// An index itself (NIFTY 50), which the desk has no instrument for.
+    Index(Underlying),
     /// One of the desk's instruments.
     Instrument(Instrument),
 }
@@ -76,6 +76,21 @@ pub struct Shown {
     pub all: BTreeSet<Instrument>,
 }
 
+impl Shown {
+    /// What the futures and options shown are written on, NIFTY first
+    /// whether or not one of its is shown.
+    #[must_use]
+    pub fn underlyings(&self) -> Vec<Underlying> {
+        let others: BTreeSet<Underlying> = self
+            .all
+            .iter()
+            .filter_map(|instrument| instrument.written_on())
+            .filter(|&on| on != Underlying::NIFTY)
+            .collect();
+        std::iter::once(Underlying::NIFTY).chain(others).collect()
+    }
+}
+
 impl FromIterator<Instrument> for Shown {
     /// Instruments the desk shows at the last price, none of them on a
     /// chart.
@@ -87,10 +102,11 @@ impl FromIterator<Instrument> for Shown {
     }
 }
 
-/// The ids for one day.
+/// One underlying's contracts for one day: its spot, its nearest future
+/// and its nearest option expiry.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct IdBook {
-    index: Option<InstrumentId>,
+pub struct Chain {
+    spot: Option<InstrumentId>,
     future: Option<InstrumentId>,
     /// The future's expiry.
     pub future_expiry: Option<Date>,
@@ -100,34 +116,72 @@ pub struct IdBook {
     pub future_lot: Option<u32>,
     /// Units in one lot of the options; `None` when the engine gave none.
     pub option_lot: Option<u32>,
-    options: BTreeMap<(OptionKind, u32), InstrumentId>,
+    options: BTreeMap<(OptionKind, Strike), InstrumentId>,
+}
+
+impl Chain {
+    /// The strikes listed on the options' expiry, lowest first, each with
+    /// a call, a put or both.
+    #[must_use]
+    pub fn strikes(&self) -> Vec<Strike> {
+        let strikes: BTreeSet<Strike> = self.options.keys().map(|&(_, strike)| strike).collect();
+        strikes.into_iter().collect()
+    }
+}
+
+/// The ids for one day.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IdBook {
+    chains: BTreeMap<Underlying, Chain>,
     /// Each share's id and company, as the engine named them.
     shares: BTreeMap<Share, (InstrumentId, String)>,
     targets: BTreeMap<InstrumentId, Target>,
 }
 
 impl IdBook {
-    /// The book from the engine's answer. An id that does not read as
-    /// `EXCHANGE:TOKEN`, a strike that is not whole rupees and a contract
-    /// of another kind are left out.
+    /// The book with the contracts of the engine's answer.
     #[must_use]
     pub fn from_engine(read: &PriceInstruments) -> Self {
+        let mut book = Self::default();
+        book.take_contracts(read);
+        book
+    }
+
+    /// Takes one underlying's contracts from the engine's answer. An id
+    /// that does not read as `EXCHANGE:TOKEN`, a strike that is not in
+    /// whole paise and a contract of another kind are left out, and so is
+    /// an answer whose underlying does not read.
+    pub fn take_contracts(&mut self, read: &PriceInstruments) {
         let id = |text: &str| text.parse::<InstrumentId>().ok();
-        let mut book = Self {
-            index: id(&read.index.instrument),
+        let Some(underlying) = Underlying::new(&read.underlying) else {
+            return;
+        };
+        let mut chain = Chain {
+            spot: id(&read.index.instrument),
             future: id(&read.future.instrument),
             future_expiry: Some(read.future.expiry),
             option_expiry: Some(read.options.expiry),
             future_lot: Some(read.future.lot_size).filter(|&lot| lot > 0),
             option_lot: Some(read.options.lot_size).filter(|&lot| lot > 0),
-            ..Self::default()
+            options: BTreeMap::new(),
         };
-        if let Some(index) = &book.index {
-            book.targets.insert(index.clone(), Target::Index);
+        if let Some(spot) = &chain.spot {
+            let target = match underlying.share() {
+                Some(share) => {
+                    self.shares
+                        .entry(share)
+                        .or_insert_with(|| (spot.clone(), String::new()));
+                    Target::Instrument(Instrument::Share(share))
+                }
+                None => Target::Index(underlying),
+            };
+            self.targets.insert(spot.clone(), target);
         }
-        if let Some(future) = &book.future {
-            book.targets
-                .insert(future.clone(), Target::Instrument(Instrument::Future));
+        if let Some(future) = &chain.future {
+            self.targets.insert(
+                future.clone(),
+                Target::Instrument(Instrument::future(underlying)),
+            );
         }
         for contract in &read.options.contracts {
             let kind = match contract.kind.as_str() {
@@ -135,19 +189,25 @@ impl IdBook {
                 "PE" => OptionKind::Put,
                 _ => continue,
             };
-            let Some(strike) = contract.strike.parse::<u32>().ok().filter(|&s| s > 0) else {
+            let Some(strike) = contract.strike.parse().ok().and_then(Strike::new) else {
                 continue;
             };
             let Some(instrument) = id(&contract.instrument) else {
                 continue;
             };
-            book.options.insert((kind, strike), instrument.clone());
-            book.targets.insert(
+            chain.options.insert((kind, strike), instrument.clone());
+            self.targets.insert(
                 instrument,
-                Target::Instrument(Instrument::option(kind, strike)),
+                Target::Instrument(Instrument::option(underlying, kind, strike)),
             );
         }
-        book
+        self.chains.insert(underlying, chain);
+    }
+
+    /// `underlying`'s contracts, once the engine has named them.
+    #[must_use]
+    pub fn chain(&self, underlying: Underlying) -> Option<&Chain> {
+        self.chains.get(&underlying)
     }
 
     /// Takes the shares the engine named. One whose exchange, code or id
@@ -177,36 +237,41 @@ impl IdBook {
     #[must_use]
     pub fn id(&self, instrument: Instrument) -> Option<&InstrumentId> {
         match instrument {
-            Instrument::Future => self.future.as_ref(),
-            Instrument::Call { strike } | Instrument::Put { strike } => {
-                let (kind, _) = instrument.as_option()?;
-                self.options.get(&(kind, strike))
-            }
+            Instrument::Future { underlying } => self.chain(underlying)?.future.as_ref(),
+            Instrument::Call { underlying, .. } | Instrument::Put { underlying, .. } => self
+                .chain(underlying)?
+                .options
+                .get(&instrument.as_option()?),
             Instrument::Share(share) => self.shares.get(&share).map(|(id, _)| id),
         }
     }
 
-    /// The contract `instrument` stands for: the future, or an option
-    /// listed on the options' expiry. `None` for a share, an
-    /// instrument with no id, or a lot or expiry the engine did not give.
+    /// The contract `instrument` stands for: NIFTY's future, or an option
+    /// listed on its options' expiry. `None` for a share and any other
+    /// underlying, which the desk does not order yet, an instrument with no
+    /// id, or a lot or expiry the engine did not give.
     #[must_use]
-    pub fn contract(&self, instrument: Instrument, underlying: &str) -> Option<Contract> {
+    pub fn contract(&self, instrument: Instrument) -> Option<Contract> {
+        let underlying = instrument
+            .written_on()
+            .filter(|&on| on == Underlying::NIFTY)?;
+        let chain = self.chain(underlying)?;
         let id = self.id(instrument)?.clone();
+        let underlying = underlying.as_str();
         let (symbol, lot_size, option) = match instrument.as_option() {
-            None if instrument == Instrument::Future => {
-                let expiry = format_day_month_year(self.future_expiry?);
+            None => {
+                let expiry = format_day_month_year(chain.future_expiry?);
                 (
                     format_future_symbol(underlying, &expiry),
-                    self.future_lot?,
+                    chain.future_lot?,
                     false,
                 )
             }
-            None => return None,
             Some((kind, strike)) => {
-                let expiry = format_day_month_year(self.option_expiry?);
+                let expiry = format_day_month_year(chain.option_expiry?);
                 (
-                    format_option_symbol(underlying, &expiry, Decimal::from(strike), kind),
-                    self.option_lot?,
+                    format_option_symbol(underlying, &expiry, strike.price(), kind),
+                    chain.option_lot?,
                     true,
                 )
             }
@@ -224,7 +289,7 @@ impl IdBook {
     #[must_use]
     pub fn id_of(&self, target: Target) -> Option<&InstrumentId> {
         match target {
-            Target::Index => self.index.as_ref(),
+            Target::Index(underlying) => self.chain(underlying)?.spot.as_ref(),
             Target::Instrument(instrument) => self.id(instrument),
         }
     }
@@ -235,18 +300,13 @@ impl IdBook {
         self.targets.get(id).copied()
     }
 
-    /// The strikes listed on the options' expiry, lowest first, each with
-    /// a call, a put or both.
-    #[must_use]
-    pub fn strikes(&self) -> Vec<u32> {
-        let strikes: BTreeSet<u32> = self.options.keys().map(|&(_, strike)| strike).collect();
-        strikes.into_iter().collect()
-    }
-
-    /// The ids to stream, each at its detail: the index, the future and
-    /// those of `shown` that have an id, at most [`PRICE_STREAM_MOST`].
+    /// The ids to stream, each at its detail: the spot and the future of
+    /// NIFTY and of every other underlying shown, and those of `shown` that
+    /// have an id, at most [`PRICE_STREAM_MOST`].
     ///
-    /// The index and the future come first, then what every chart shows,
+    /// NIFTY's spot and future come first, then the other underlyings',
+    /// which the strikes nearest the money follow, then what every chart
+    /// shows,
     /// then what the depth widgets show, then the option chains' strikes,
     /// then the rest in the desk's order, so a long option watchlist never
     /// crowds out a chart or a widget that needs more than the last price.
@@ -264,11 +324,17 @@ impl IdBook {
             }
         };
         let mut wanted = BTreeMap::new();
-        let fixed = self.index.iter().map(|id| (id, Detail::Last)).chain(
-            self.future
-                .iter()
-                .map(|id| (id, detail(&Instrument::Future))),
-        );
+        let fixed = shown.underlyings().into_iter().flat_map(|underlying| {
+            let chain = self.chain(underlying);
+            let spot = chain.and_then(|c| c.spot.as_ref());
+            let at = underlying
+                .share()
+                .map_or(Detail::Last, |share| detail(&Instrument::Share(share)));
+            let future = chain.and_then(|c| c.future.as_ref());
+            spot.map(|id| (id, at))
+                .into_iter()
+                .chain(future.map(|id| (id, detail(&Instrument::future(underlying)))))
+        });
         let shown_ids = shown
             .charts
             .iter()
@@ -298,9 +364,38 @@ pub mod testing {
     };
     use time::{Date, Month};
 
+    /// An answer for `underlying`: its spot `spot`, its future `NFO:<from>`
+    /// and, from there on, a call and a put at each of `strikes`, in lots
+    /// of `lot`.
+    pub fn answer_for(
+        underlying: &str,
+        spot: &str,
+        from: u32,
+        strikes: &[&str],
+        lot: u32,
+    ) -> PriceInstruments {
+        let mut answer = engine_answer();
+        underlying.clone_into(&mut answer.underlying);
+        spot.clone_into(&mut answer.index.instrument);
+        answer.future.instrument = format!("NFO:{from}");
+        answer.future.lot_size = lot;
+        answer.options.lot_size = lot;
+        answer.options.contracts = strikes
+            .iter()
+            .flat_map(|strike| ["CE", "PE"].map(|kind| (strike, kind)))
+            .zip(from + 1..)
+            .map(|((strike, kind), id)| PriceContract {
+                strike: (*strike).to_owned(),
+                kind: kind.to_owned(),
+                instrument: format!("NFO:{id}"),
+            })
+            .collect();
+        answer
+    }
+
     /// The engine's answer in
     /// `crates/view/tests/vectors/engine/price_instruments.json`, with a
-    /// half-rupee strike, a contract of another kind and an id that does
+    /// strike finer than a paisa, a contract of another kind and an id that does
     /// not read, which are left out.
     pub fn engine_answer() -> PriceInstruments {
         let contract = |strike: &str, kind: &str, id: &str| PriceContract {
@@ -326,7 +421,7 @@ pub mod testing {
                     contract("25950", "PE", "NFO:50111"),
                     contract("26000", "CE", "NFO:50112"),
                     contract("26000", "PE", "NFO:50113"),
-                    contract("26000.5", "CE", "NFO:99"),
+                    contract("26000.505", "CE", "NFO:99"),
                     contract("26050", "FUT", "NFO:98"),
                     contract("26100", "CE", "not an id"),
                 ],
@@ -337,7 +432,7 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::engine_answer;
+    use super::testing::{answer_for, engine_answer};
     use super::*;
     use flinttrade_view::engine::PriceContract;
 
@@ -361,25 +456,28 @@ mod tests {
     #[test]
     fn each_instrument_has_its_id_and_back() {
         let book = IdBook::from_engine(&engine_answer());
-        assert_eq!(book.id(Instrument::Future), Some(&id("NFO:49229")));
+        assert_eq!(book.id(Instrument::NIFTY_FUT), Some(&id("NFO:49229")));
         assert_eq!(
-            book.id(Instrument::Call { strike: 25_950 }),
+            book.id(Instrument::nifty_call(25_950)),
             Some(&id("NFO:50110"))
         );
         assert_eq!(
-            book.id(Instrument::Put { strike: 26_000 }),
+            book.id(Instrument::nifty_put(26_000)),
             Some(&id("NFO:50113"))
         );
         // Not listed, an id that does not read, and a test stock: no id.
-        assert_eq!(book.id(Instrument::Call { strike: 26_050 }), None);
-        assert_eq!(book.id(Instrument::Call { strike: 26_100 }), None);
+        assert_eq!(book.id(Instrument::nifty_call(26_050)), None);
+        assert_eq!(book.id(Instrument::nifty_call(26_100)), None);
         assert_eq!(book.id(Instrument::test_share(0)), None);
-        assert_eq!(book.target(&id("NSE_INDEX:Nifty 50")), Some(Target::Index));
+        assert_eq!(
+            book.target(&id("NSE_INDEX:Nifty 50")),
+            Some(Target::Index(Underlying::NIFTY))
+        );
         assert_eq!(
             book.target(&id("NFO:50111")),
-            Some(Target::Instrument(Instrument::Put { strike: 25_950 }))
+            Some(Target::Instrument(Instrument::nifty_put(25_950)))
         );
-        // Half a rupee and another kind are left out.
+        // Half a paisa and another kind are left out.
         assert_eq!(book.target(&id("NFO:99")), None);
         assert_eq!(book.target(&id("NFO:98")), None);
     }
@@ -388,7 +486,7 @@ mod tests {
     fn each_listed_instrument_names_its_contract() {
         let book = IdBook::from_engine(&engine_answer());
         assert_eq!(
-            book.contract(Instrument::Future, "NIFTY"),
+            book.contract(Instrument::NIFTY_FUT),
             Some(Contract {
                 symbol: "NIFTY29DEC26FUT".to_owned(),
                 exchange: "NFO",
@@ -398,7 +496,7 @@ mod tests {
             })
         );
         assert_eq!(
-            book.contract(Instrument::Call { strike: 25_950 }, "NIFTY"),
+            book.contract(Instrument::nifty_call(25_950)),
             Some(Contract {
                 symbol: "NIFTY22DEC2625950CE".to_owned(),
                 exchange: "NFO",
@@ -408,39 +506,99 @@ mod tests {
             })
         );
         assert_eq!(
-            book.contract(Instrument::Put { strike: 26_000 }, "NIFTY")
+            book.contract(Instrument::nifty_put(26_000))
                 .map(|c| c.symbol),
             Some("NIFTY22DEC2626000PE".to_owned())
         );
         // Not listed, a test stock, an empty book: no contract.
-        assert_eq!(
-            book.contract(Instrument::Call { strike: 26_050 }, "NIFTY"),
-            None
-        );
-        assert_eq!(book.contract(Instrument::test_share(0), "NIFTY"), None);
-        assert_eq!(
-            IdBook::default().contract(Instrument::Future, "NIFTY"),
-            None
-        );
+        assert_eq!(book.contract(Instrument::nifty_call(26_050)), None);
+        assert_eq!(book.contract(Instrument::test_share(0)), None);
+        assert_eq!(IdBook::default().contract(Instrument::NIFTY_FUT), None);
         // A lot the engine did not give is no contract, never a guess.
         let mut no_lot = engine_answer();
         no_lot.future.lot_size = 0;
         no_lot.options.lot_size = 0;
         let book = IdBook::from_engine(&no_lot);
-        assert_eq!(book.contract(Instrument::Future, "NIFTY"), None);
-        assert_eq!(
-            book.contract(Instrument::Call { strike: 25_950 }, "NIFTY"),
-            None
+        assert_eq!(book.contract(Instrument::NIFTY_FUT), None);
+        assert_eq!(book.contract(Instrument::nifty_call(25_950)), None);
+    }
+
+    #[test]
+    fn a_book_holds_the_contracts_of_several_underlyings() {
+        let share = Share::new(Listed::Nse, "ITC").expect("share");
+        let (itc, bank) = (
+            Underlying::of_share(share).expect("NSE share"),
+            Underlying::new("BANKNIFTY").expect("index"),
         );
+        let mut book = IdBook::from_engine(&engine_answer());
+        book.take_contracts(&answer_for(
+            "BANKNIFTY",
+            "NSE_INDEX:Nifty Bank",
+            60_000,
+            &["55900", "56000"],
+            30,
+        ));
+        book.take_contracts(&answer_for(
+            "ITC",
+            "NSE:INE154A01025",
+            70_000,
+            &["262.5", "265.00"],
+            1_600,
+        ));
+        // Each underlying keeps its own strikes and lot.
+        let strikes = |on| book.chain(on).expect("chain").strikes();
+        assert_eq!(strikes(bank), [55_900, 56_000].map(Strike::rupees));
+        assert_eq!(
+            strikes(itc).iter().map(|s| s.label()).collect::<Vec<_>>(),
+            ["262.50", "265"]
+        );
+        assert_eq!(book.chain(itc).expect("chain").option_lot, Some(1_600));
+        assert_eq!(
+            book.chain(Underlying::NIFTY).expect("chain").option_lot,
+            Some(65)
+        );
+        // Ids go both ways, a strike with paise included.
+        let call = Instrument::option(itc, OptionKind::Call, strikes(itc)[0]);
+        assert_eq!(book.id(call), Some(&id("NFO:70001")));
+        assert_eq!(
+            book.target(&id("NFO:70001")),
+            Some(Target::Instrument(call))
+        );
+        assert_eq!(book.id(Instrument::future(bank)), Some(&id("NFO:60000")));
+        // An index's spot is its own; a share's is the share.
+        assert_eq!(
+            book.target(&id("NSE_INDEX:Nifty Bank")),
+            Some(Target::Index(bank))
+        );
+        assert_eq!(
+            book.target(&id("NSE:INE154A01025")),
+            Some(Target::Instrument(Instrument::Share(share)))
+        );
+        // Only NIFTY's can be ordered.
+        for instrument in [call, Instrument::future(bank), Instrument::Share(share)] {
+            assert_eq!(book.contract(instrument), None);
+        }
+        assert!(book.contract(Instrument::NIFTY_FUT).is_some());
+        // Showing one option streams its underlying's spot and future too.
+        let shown: Shown = [call].into_iter().collect();
+        let wanted: Vec<String> = book
+            .wanted(&shown)
+            .keys()
+            .map(ToString::to_string)
+            .collect();
+        for needed in ["NSE:INE154A01025", "NFO:70000", "NFO:70001"] {
+            assert!(wanted.contains(&needed.to_owned()), "{needed}: {wanted:?}");
+        }
+        assert!(!wanted.contains(&"NFO:60000".to_owned()));
     }
 
     #[test]
     fn it_wants_the_index_the_future_and_what_the_desk_shows() {
         let book = IdBook::from_engine(&engine_answer());
         let watch: Shown = [
-            Instrument::Future,
-            Instrument::Call { strike: 26_000 },
-            Instrument::Call { strike: 30_000 },
+            Instrument::NIFTY_FUT,
+            Instrument::nifty_call(26_000),
+            Instrument::nifty_call(30_000),
             Instrument::test_share(2),
         ]
         .into_iter()
@@ -465,40 +623,41 @@ mod tests {
     fn the_chain_gets_greeks_and_a_depth_widget_five_levels() {
         let book = IdBook::from_engine(&engine_answer());
         let (call, put) = (
-            Instrument::Call { strike: 26_000 },
-            Instrument::Put { strike: 26_000 },
+            Instrument::nifty_call(26_000),
+            Instrument::nifty_put(26_000),
         );
-        let lower = Instrument::Put { strike: 25_950 };
+        let lower = Instrument::nifty_put(25_950);
         let shown = Shown {
-            charts: BTreeSet::from([Instrument::Future]),
+            charts: BTreeSet::from([Instrument::NIFTY_FUT]),
             // The depth widget shows the call the chain shows too: the most
             // detail wins.
             depth: BTreeSet::from([call]),
             greeks: BTreeSet::from([call, put]),
-            all: BTreeSet::from([Instrument::Future, call, put, lower]),
+            all: BTreeSet::from([Instrument::NIFTY_FUT, call, put, lower]),
         };
         let wanted = book.wanted(&shown);
         let at = |instrument| wanted.get(book.id(instrument).expect("id")).copied();
         assert_eq!(at(call), Some(Detail::Depth));
         assert_eq!(at(put), Some(Detail::Greeks));
         assert_eq!(at(lower), Some(Detail::Last));
-        assert_eq!(at(Instrument::Future), Some(Detail::Last));
+        assert_eq!(at(Instrument::NIFTY_FUT), Some(Detail::Last));
         assert_eq!(wanted.get(&id("NSE_INDEX:Nifty 50")), Some(&Detail::Last));
         assert_eq!(wanted.len(), 5);
         // A depth widget on the future streams it in full.
         let on_future = Shown {
-            depth: BTreeSet::from([Instrument::Future]),
-            all: BTreeSet::from([Instrument::Future]),
+            depth: BTreeSet::from([Instrument::NIFTY_FUT]),
+            all: BTreeSet::from([Instrument::NIFTY_FUT]),
             ..Shown::default()
         };
         assert_eq!(
             book.wanted(&on_future)
-                .get(book.id(Instrument::Future).expect("id")),
+                .get(book.id(Instrument::NIFTY_FUT).expect("id")),
             Some(&Detail::Depth)
         );
         // The strikes the book lists, each once, lowest first.
-        assert_eq!(book.strikes(), [25_950, 26_000]);
-        assert!(IdBook::default().strikes().is_empty());
+        let chain = book.chain(Underlying::NIFTY).expect("chain");
+        assert_eq!(chain.strikes(), [25_950, 26_000].map(Strike::rupees));
+        assert_eq!(IdBook::default().chain(Underlying::NIFTY), None);
     }
 
     #[test]
@@ -530,38 +689,35 @@ mod tests {
         let book = IdBook::from_engine(&answer);
         let mut shown: Shown = strikes
             .iter()
-            .flat_map(|&strike| [Instrument::Call { strike }, Instrument::Put { strike }])
-            .chain([Instrument::Future])
+            .flat_map(|&strike| {
+                [
+                    Instrument::nifty_call(strike),
+                    Instrument::nifty_put(strike),
+                ]
+            })
+            .chain([Instrument::NIFTY_FUT])
             .collect();
         assert!(shown.all.len() > PRICE_STREAM_MOST);
         // The chart shows the put at the top strike, which sorts last.
-        let charted = Instrument::Put {
-            strike: strikes[strikes.len() - 1],
-        };
+        let charted = Instrument::nifty_put(strikes[strikes.len() - 1]);
         assert_eq!(shown.all.last(), Some(&charted));
         shown.charts.insert(charted);
         // A depth widget and a chain near the top as well.
-        let deep = Instrument::Call {
-            strike: strikes[strikes.len() - 1],
-        };
-        let chained = Instrument::Call {
-            strike: strikes[strikes.len() - 2],
-        };
+        let deep = Instrument::nifty_call(strikes[strikes.len() - 1]);
+        let chained = Instrument::nifty_call(strikes[strikes.len() - 2]);
         shown.depth.insert(deep);
         shown.greeks.insert(chained);
         let wanted = book.wanted(&shown);
         assert_eq!(wanted.len(), PRICE_STREAM_MOST);
         let id_of = |instrument| book.id(instrument).expect("id");
         assert!(wanted.contains_key(id_of(charted)), "the chart's pick");
-        assert!(wanted.contains_key(id_of(Instrument::Future)));
+        assert!(wanted.contains_key(id_of(Instrument::NIFTY_FUT)));
         assert!(wanted.contains_key(&id("NSE_INDEX:Nifty 50")));
         assert_eq!(wanted.get(id_of(deep)), Some(&Detail::Depth));
         assert_eq!(wanted.get(id_of(chained)), Some(&Detail::Greeks));
         // The rest fill up in the desk's order: the lowest call is in, the
         // put just below the chart's is not.
-        assert!(wanted.contains_key(id_of(Instrument::Call { strike: 20_000 })));
-        assert!(!wanted.contains_key(id_of(Instrument::Put {
-            strike: strikes[strikes.len() - 2],
-        })));
+        assert!(wanted.contains_key(id_of(Instrument::nifty_call(20_000))));
+        assert!(!wanted.contains_key(id_of(Instrument::nifty_put(strikes[strikes.len() - 2]))));
     }
 }

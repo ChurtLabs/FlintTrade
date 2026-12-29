@@ -25,7 +25,7 @@ use super::options::{self, Chart, Choices, Figure, Key, Stepper};
 use super::{Action, Tone, ink, numbers, post};
 
 /// A number column's width in the table and the heatmap.
-const COL_W: f32 = 66.0;
+const COL_W: f32 = 78.0;
 /// The strike column's width.
 const STRIKE_W: f32 = 76.0;
 
@@ -35,6 +35,9 @@ pub struct Chain {
     /// The Practice banner.
     #[serde(default)]
     pub banner: Option<String>,
+    /// What the options are written on.
+    #[serde(default)]
+    pub underlyings: Option<Choices>,
     /// The views.
     pub views: Choices,
     /// The expiries.
@@ -215,6 +218,7 @@ pub(super) fn draw(key: String, chain: Memo<Chain>) -> AnyElement {
     let controls = computed(move || {
         chain.with(|c| {
             (
+                c.underlyings.clone(),
                 c.views.clone(),
                 c.expiries.clone(),
                 c.flags.clone(),
@@ -237,8 +241,9 @@ pub(super) fn draw(key: String, chain: Memo<Chain>) -> AnyElement {
         .flex_col()
         .child(dynamic(move || banner.get().map(options::banner)))
         .child(dynamic(move || {
-            let (views, expiries, flags, strikes) = controls.get();
+            let (underlyings, views, expiries, flags, strikes) = controls.get();
             options::controls()
+                .children(underlyings.map(|row| options::choices(&k, row)))
                 .child(
                     options::row()
                         .child(options::choices(&k, views))
@@ -649,11 +654,19 @@ fn heat_row(rows: Memo<Vec<HeatRow>>, count: Memo<usize>, i: usize) -> AnyElemen
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tracking::options::{Choice, Group};
     use serde_json::json;
 
     #[test]
     fn a_table_round_trips_through_json() {
         let chain = Chain {
+            underlyings: Some(Choices {
+                group: Group::Underlying,
+                choices: vec![Choice {
+                    label: "BANKNIFTY".into(),
+                    chosen: true,
+                }],
+            }),
             body: ChainBody::Table(ChainTable {
                 calls: "Calls (CE)".into(),
                 puts: "Puts (PE)".into(),
@@ -690,6 +703,7 @@ mod tests {
         assert_eq!(value["body"]["view"], "table");
         assert_eq!(value["body"]["rows"][0]["call"]["cells"][1]["tone"], "up");
         assert_eq!(value["flags"][0]["flag"], "oi_unit");
+        assert_eq!(value["underlyings"]["group"], "underlying");
         assert_eq!(serde_json::from_value::<Chain>(value).unwrap(), chain);
     }
 

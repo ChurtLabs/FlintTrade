@@ -145,7 +145,7 @@ mod tests {
     }
 
     fn account() -> Account {
-        let call = Instrument::Call { strike: 24_000 };
+        let call = Instrument::nifty_call(24_000);
         let practice = Some(Mode::Practice);
         let mut a = Account::default();
         // Yesterday's order is not today's.
@@ -174,7 +174,7 @@ mod tests {
             &mut a,
         );
         let _ = order_gate(
-            &trade(Instrument::Future, Side::Buy, 1, Source::Button),
+            &trade(Instrument::NIFTY_FUT, Side::Buy, 1, Source::Button),
             practice,
             Err(Blocked::NoBroker),
             Err(PriceRefusal::NoPrice),
@@ -199,7 +199,7 @@ mod tests {
         };
         for (lots, minute) in [(1, 40), (2, 41)] {
             let _ = order_gate(
-                &trade(Instrument::Future, Side::Buy, lots, Source::Button),
+                &trade(Instrument::NIFTY_FUT, Side::Buy, lots, Source::Button),
                 practice,
                 Ok(()),
                 sent(lots),

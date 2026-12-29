@@ -265,7 +265,7 @@ pub fn saved_source(saved: Option<&serde_json::Value>) -> Source {
 /// any of the watchlists, once.
 #[must_use]
 pub fn market(lists: &Watchlists) -> Vec<Instrument> {
-    let mut symbols = vec![Instrument::Future];
+    let mut symbols = vec![Instrument::NIFTY_FUT];
     for instrument in lists.lists.iter().flat_map(|list| &list.items) {
         if instrument.as_share().is_some() && !symbols.contains(instrument) {
             symbols.push(*instrument);
@@ -309,7 +309,7 @@ mod tests {
             prev_close: Some(Decimal::new(10_000, 2)),
         };
         let tiles = tiles_of(&[
-            (Instrument::Future, Some(up)),
+            (Instrument::NIFTY_FUT, Some(up)),
             (Instrument::test_share(0), None),
         ]);
         assert_eq!(tiles[0].ltp, "102.50");
@@ -452,7 +452,7 @@ mod tests {
         let mut lists = Watchlists::seeded();
         let id = lists.add_list().expect("a list");
         let (amber, dune) = (Instrument::test_share(0), Instrument::test_share(3));
-        for instrument in [dune, amber, Instrument::Call { strike: 24_000 }] {
+        for instrument in [dune, amber, Instrument::nifty_call(24_000)] {
             lists.add_item(id, instrument).expect("added");
         }
         lists.add_item(1, amber).expect("added");

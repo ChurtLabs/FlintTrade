@@ -2,7 +2,6 @@ use super::*;
 use crate::live::book::{IdBook, testing::engine_answer};
 use crate::live::source::Stage;
 use crate::order_gate::{Account, Decision, Outcome, order_gate, set_kill_switch, ticket_for};
-use flinttrade_core::codes::OptionKind;
 use flinttrade_view::engine::{PriceLevel, PriceQuote};
 use flinttrade_view::practice as practice_view;
 
@@ -10,8 +9,8 @@ fn d(text: &str) -> Decimal {
     Decimal::from_str(text).expect("decimal")
 }
 
-const CALL: Instrument = Instrument::Call { strike: 26_000 };
-const PUT: Instrument = Instrument::Put { strike: 25_950 };
+const CALL: Instrument = Instrument::nifty_call(26_000);
+const PUT: Instrument = Instrument::nifty_put(25_950);
 
 fn now() -> IstDateTime {
     let date = time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date");
@@ -147,7 +146,7 @@ fn an_option_at_the_market_goes_just_past_the_best_price() {
     f.sent();
     assert!(!f.at_market);
     f.at_market = true;
-    f.pick(Instrument::Future);
+    f.pick(Instrument::NIFTY_FUT);
     assert!(!f.at_market && !f.set_order_type(Layout::Practice, 0));
 }
 
@@ -155,7 +154,7 @@ fn an_option_at_the_market_goes_just_past_the_best_price() {
 fn practice_defaults_follow_the_instrument_type() {
     // A new ticket: the future, a buy of one lot.
     let fresh = Form::default();
-    assert_eq!(fresh, form(Instrument::Future, Side::Buy, "1"));
+    assert_eq!(fresh, form(Instrument::NIFTY_FUT, Side::Buy, "1"));
     assert_eq!(fresh.limit, "");
 
     // The future: intraday, MARKET at the live price.
@@ -198,7 +197,7 @@ fn practice_defaults_follow_the_instrument_type() {
     assert_eq!(put.send, "SELL in Practice");
 
     // What the ticket shows is what the gate builds and sends.
-    for (instrument, shown) in [(Instrument::Future, &future), (CALL, &call)] {
+    for (instrument, shown) in [(Instrument::NIFTY_FUT, &future), (CALL, &call)] {
         let lots = if instrument == CALL { 2 } else { 1 };
         let ticket = ticket_for(
             &live(),
@@ -234,7 +233,7 @@ fn practice_defaults_follow_the_instrument_type() {
 fn live_is_shown_locked_and_sends_nothing() {
     const { assert!(!crate::LIVE_OPEN) };
     let live_prices = live();
-    for instrument in [Instrument::Future, CALL, PUT] {
+    for instrument in [Instrument::NIFTY_FUT, CALL, PUT] {
         for side in [Side::Buy, Side::Sell] {
             for lots in ["1", "2", "5", "900", "x"] {
                 let f = form(instrument, side, lots);
@@ -278,7 +277,7 @@ fn live_is_shown_locked_and_sends_nothing() {
 
 #[test]
 fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
-    for instrument in [Instrument::Future, CALL, PUT] {
+    for instrument in [Instrument::NIFTY_FUT, CALL, PUT] {
         let v = view(&form(instrument, Side::Buy, "1"), Some(Mode::Live));
         assert_eq!(v.order_types, vec![OrderType::Limit], "{instrument:?}");
         assert_eq!(v.order_type, OrderType::Limit);
@@ -330,7 +329,7 @@ fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
     assert_eq!(future.band.as_deref(), Some("₹25,580.30 to ₹26,624.40"));
     assert!(future.problems.is_empty(), "{:?}", future.problems);
     assert_eq!(
-        band(Instrument::Future, d("26102.35"), now()),
+        band(Instrument::NIFTY_FUT, d("26102.35"), now()),
         Some((d("25580.30"), d("26624.40")))
     );
     // Practice never offers a typed price; only Live does.
@@ -340,7 +339,7 @@ fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
             [OrderType::Limit, OrderType::Market]
         );
         assert_eq!(
-            order_types(layout, Instrument::Future),
+            order_types(layout, Instrument::NIFTY_FUT),
             vec![OrderType::Market]
         );
     }
@@ -592,11 +591,7 @@ fn the_ticket_shows_the_gates_own_decision() {
     for mode in [None, Some(Mode::Practice), Some(Mode::Live)] {
         for check in [confirmed(), engine_says(Mode::Live, 1)] {
             for halt in [None, Some(Halt::KillSwitch)] {
-                for instrument in [
-                    Instrument::Future,
-                    CALL,
-                    Instrument::Call { strike: 30_000 },
-                ] {
+                for instrument in [Instrument::NIFTY_FUT, CALL, Instrument::nifty_call(30_000)] {
                     let f = form(instrument, Side::Buy, "3");
                     let Ok(o) = order(&f, mode) else {
                         assert_eq!(mode, Some(Mode::Live));
@@ -636,10 +631,7 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     let v = view(&Form::default(), Some(Mode::Practice));
     let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, ["FUT", "ATM CE", "ATM PE"]);
-    assert_eq!(
-        v.choices[1].instrument,
-        Instrument::option(OptionKind::Call, 26_100)
-    );
+    assert_eq!(v.choices[1].instrument, Instrument::nifty_call(26_100));
     assert!(v.choices[0].chosen && !v.choices[1].chosen);
     // An instrument it follows from a link comes first.
     let v = view(&form(CALL, Side::Buy, "1"), Some(Mode::Practice));
@@ -648,7 +640,7 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     assert_eq!(v.instrument, "NIFTY 26,000 CE");
     // A contract the engine has not named.
     let v = view(
-        &form(Instrument::Call { strike: 30_000 }, Side::Buy, "1"),
+        &form(Instrument::nifty_call(30_000), Side::Buy, "1"),
         Some(Mode::Practice),
     );
     assert_eq!(v.contract, w::CONTRACT_NOT_NAMED);
@@ -666,6 +658,6 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     let junk = serde_json::json!({ "instrument": 3, "side": "up", "lots": 9_999 });
     assert_eq!(
         Form::saved(Some(&junk)),
-        form(Instrument::Future, Side::Buy, "5")
+        form(Instrument::NIFTY_FUT, Side::Buy, "5")
     );
 }

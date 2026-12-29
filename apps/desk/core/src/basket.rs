@@ -51,8 +51,8 @@ impl BasketLeg {
     #[must_use]
     pub const fn instrument(&self) -> Instrument {
         match self.kind.option_kind() {
-            Some(kind) => Instrument::option(kind, self.strike),
-            None => Instrument::Future,
+            Some(kind) => Instrument::nifty(kind, self.strike),
+            None => Instrument::NIFTY_FUT,
         }
     }
 
@@ -386,7 +386,7 @@ mod tests {
             })
             .expect("future");
         let future = b.legs().iter().find(|l| l.id == f).expect("leg");
-        assert_eq!(future.instrument(), Instrument::Future);
+        assert_eq!(future.instrument(), Instrument::NIFTY_FUT);
         let twin = b.add(NewLeg {
             kind: LegKind::Future,
             expiry: expiry(18),
@@ -416,7 +416,7 @@ mod tests {
             (leg.side, leg.kind, leg.strike, leg.lots, leg.expiry),
             (Side::Sell, LegKind::Put, 24_100, 1, expiry(18))
         );
-        assert_eq!(leg.instrument(), Instrument::Put { strike: 24_100 });
+        assert_eq!(leg.instrument(), Instrument::nifty_put(24_100));
         // Lots never drop below 1; strikes never below one step.
         b.add_lots(id, -5);
         b.step_strike(id, -10_000);
@@ -434,7 +434,7 @@ mod tests {
         let future = b.legs()[1];
         assert_eq!(
             (future.kind, future.instrument()),
-            (LegKind::Future, Instrument::Future)
+            (LegKind::Future, Instrument::NIFTY_FUT)
         );
         b.next_kind(f);
         assert_eq!(
@@ -499,17 +499,17 @@ mod tests {
             intents,
             vec![
                 Intent::Trade {
-                    instrument: Instrument::Call { strike: 24_000 },
+                    instrument: Instrument::nifty_call(24_000),
                     side: Side::Sell,
                     lots: 4
                 },
                 Intent::Trade {
-                    instrument: Instrument::Put { strike: 24_000 },
+                    instrument: Instrument::nifty_put(24_000),
                     side: Side::Sell,
                     lots: 2
                 },
                 Intent::Trade {
-                    instrument: Instrument::Future,
+                    instrument: Instrument::NIFTY_FUT,
                     side: Side::Buy,
                     lots: 2
                 },

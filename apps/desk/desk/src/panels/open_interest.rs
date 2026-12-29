@@ -44,13 +44,14 @@ use serde_json::{Value, json};
 use super::SaveRequest;
 use crate::{
     chain_view,
-    instrument::LinkBus,
+    instrument::{Instrument, LinkBus},
     look::Appearance,
     market::Market,
     oi_book::STEP_SECONDS,
     oi_view::{self, DEFAULT_EACH_SIDE, Inputs, MAX_EACH_SIDE, MIN_EACH_SIDE, OiView},
     plot_screen::PlotSpec,
     screen_host::{self, Mount, ScreenPanel},
+    underlying::{Strike, Underlying, offered},
 };
 
 /// The shortest time between two workings-out on the live prices: quotes
@@ -111,6 +112,9 @@ impl Tab {
 /// What the widget saves besides its link colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    /// What the options are written on, while the widget is not linked.
+    #[serde(default, skip_serializing_if = "Underlying::is_nifty")]
+    pub underlying: Underlying,
     /// The view shown.
     #[serde(default)]
     pub tab: Tab,
@@ -126,6 +130,7 @@ const fn default_each_side() -> usize {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            underlying: Underlying::NIFTY,
             tab: Tab::default(),
             each_side: DEFAULT_EACH_SIDE,
         }
@@ -142,6 +147,33 @@ impl Settings {
             .unwrap_or_default();
         s.each_side = s.each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
         s
+    }
+}
+
+/// What an option widget on `link` shows the options of: what its colour
+/// follows, or `own` while it is not linked or the colour follows a share
+/// with none.
+#[must_use]
+pub fn shown_underlying(links: &LinkBus, link: LinkColour, own: Underlying) -> Underlying {
+    links
+        .links
+        .follow(link, Instrument::future(own))
+        .underlying()
+        .unwrap_or(own)
+}
+
+/// The choices of underlying for a widget showing `shown`.
+#[must_use]
+pub fn underlying_choices(shown: Underlying) -> Choices {
+    Choices {
+        group: Group::Underlying,
+        choices: offered(shown)
+            .into_iter()
+            .map(|on| Choice {
+                label: on.as_str().to_owned(),
+                chosen: on == shown,
+            })
+            .collect(),
     }
 }
 
@@ -163,7 +195,9 @@ pub struct OpenInterestPanel {
     /// last change before a quiet spell (or the prices clearing) is shown.
     held: Option<Task<()>>,
     /// The strikes whose open interest the live prices are asked for.
-    streamed: BTreeSet<u32>,
+    streamed: BTreeSet<Strike>,
+    /// What the options shown are written on.
+    underlying: Underlying,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -213,6 +247,12 @@ impl OpenInterestPanel {
             }
         });
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
+        let on_links = cx.observe(&links, |this: &mut Self, _, cx| {
+            if this.follow(cx) {
+                this.rebuild(cx);
+                cx.notify();
+            }
+        });
         // The live prices stop streaming this widget's strikes once it
         // closes.
         let id = cx.entity_id().as_u64();
@@ -233,17 +273,28 @@ impl OpenInterestPanel {
             live_at: None,
             held: None,
             streamed: BTreeSet::new(),
+            underlying: settings.underlying,
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_look],
+            _subs: vec![on_tick, on_look, on_links],
         };
+        this.follow(cx);
         this.rebuild(cx);
         this
     }
 
+    /// Follows the link colour's underlying; `true` when it changed.
+    fn follow(&mut self, cx: &App) -> bool {
+        let shown = shown_underlying(self.links.read(cx), self.link, self.settings.underlying);
+        let changed = shown != self.underlying;
+        self.underlying = shown;
+        changed
+    }
+
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
+        let underlying = self.underlying;
         let market = self.market.read(cx);
-        if let Some(feed) = market.feed.as_ref() {
+        if let Some(feed) = market.feed.as_ref().filter(|_| underlying.is_nifty()) {
             self.view = Some(oi_view::build(
                 &Inputs::from_feed(feed),
                 self.settings.each_side,
@@ -252,13 +303,19 @@ impl OpenInterestPanel {
             return;
         }
         let live = &market.live;
-        let view = Inputs::from_live(live, self.settings.each_side, crate::top_bar::now())
-            .map(|inputs| oi_view::build(&inputs, self.settings.each_side));
+        let view = Inputs::from_live(
+            live,
+            underlying,
+            self.settings.each_side,
+            crate::top_bar::now(),
+        )
+        .map(|inputs| oi_view::build(&inputs, self.settings.each_side));
         // The strikes to stream with their open interest, as a chain
         // showing as many would ask for.
-        let streamed = match (live.book(), live.atm_strike()) {
-            (Some(book), Some(centre)) => chain_view::streamed_strikes(
-                &book.strikes(),
+        let chain = live.book().and_then(|book| book.chain(underlying));
+        let streamed = match (chain, live.atm_strike(underlying)) {
+            (Some(chain), Some(centre)) => chain_view::streamed_strikes(
+                &chain.strikes(),
                 centre,
                 self.settings.each_side,
                 &self.streamed,
@@ -266,14 +323,11 @@ impl OpenInterestPanel {
             _ => BTreeSet::new(),
         };
         self.live_at = Some(Instant::now());
-        if streamed != self.streamed {
-            self.streamed = streamed;
-            let options =
-                (!self.streamed.is_empty()).then(|| chain_view::options_at(&self.streamed));
-            let id = cx.entity_id().as_u64();
-            self.links
-                .update(cx, |l, cx| l.chain_shows(id, options, cx));
-        }
+        self.streamed = streamed;
+        let wanted = chain_view::wanted(underlying, &self.streamed);
+        let id = cx.entity_id().as_u64();
+        self.links
+            .update(cx, |l, cx| l.chain_shows(id, Some(wanted), cx));
         if view != self.view {
             self.view = view;
             cx.notify();
@@ -328,7 +382,11 @@ impl Panel for OpenInterestPanel {
         let this = cx.entity().downgrade();
         super::link_menu(menu, self.link, move |link, cx| {
             let _ = this.update(cx, |p, cx| {
+                p.settings.underlying = p.underlying;
                 p.link = link;
+                if p.follow(cx) {
+                    p.rebuild(cx);
+                }
                 p.save.update(cx, |_, cx| cx.notify());
                 cx.notify();
             });
@@ -511,6 +569,57 @@ pub fn tracker(v: &OiView) -> TrackerScreen {
     }
 }
 
+/// The views' buttons.
+fn tabs(settings: Settings) -> Choices {
+    Choices {
+        group: Group::Tab,
+        choices: Tab::ALL
+            .iter()
+            .map(|&t| Choice {
+                label: t.name().to_owned(),
+                chosen: t == settings.tab,
+            })
+            .collect(),
+    }
+}
+
+/// How many strikes are shown either side of the money.
+fn strikes(settings: Settings) -> Stepper {
+    Stepper {
+        dial: Dial::Strikes,
+        label: String::new(),
+        value: format!(
+            "{} {}",
+            en_in::number(Decimal::from(settings.each_side), 0),
+            desk::STRIKES_EACH_SIDE
+        ),
+        down: settings.each_side > MIN_EACH_SIDE,
+        up: settings.each_side < MAX_EACH_SIDE,
+        names: Some((
+            desk::FEWER_STRIKES.to_owned(),
+            desk::MORE_STRIKES.to_owned(),
+        )),
+    }
+}
+
+/// The screen while the prices have no options of `underlying`, so another
+/// can be chosen.
+#[must_use]
+pub fn no_contracts(underlying: Underlying, settings: Settings) -> OpenInterest {
+    OpenInterest {
+        underlyings: Some(underlying_choices(underlying)),
+        tabs: tabs(settings),
+        strikes: strikes(settings),
+        figures: Vec::new(),
+        key: Vec::new(),
+        body: OiBody::Chart(Chart::Unavailable {
+            heading: desk::NO_CONTRACTS.to_owned(),
+            detail: Some(desk::NO_CONTRACTS_DETAIL.to_owned()),
+        }),
+        notes: Vec::new(),
+    }
+}
+
 /// The open interest widget's screen: `v` with `settings`.
 #[must_use]
 pub fn screen(v: &OiView, settings: Settings) -> OpenInterest {
@@ -564,31 +673,9 @@ pub fn screen(v: &OiView, settings: Settings) -> OpenInterest {
         _ => Vec::new(),
     };
     OpenInterest {
-        tabs: Choices {
-            group: Group::Tab,
-            choices: Tab::ALL
-                .iter()
-                .map(|&t| Choice {
-                    label: t.name().to_owned(),
-                    chosen: t == settings.tab,
-                })
-                .collect(),
-        },
-        strikes: Stepper {
-            dial: Dial::Strikes,
-            label: String::new(),
-            value: format!(
-                "{} {}",
-                en_in::number(Decimal::from(settings.each_side), 0),
-                desk::STRIKES_EACH_SIDE
-            ),
-            down: settings.each_side > MIN_EACH_SIDE,
-            up: settings.each_side < MAX_EACH_SIDE,
-            names: Some((
-                desk::FEWER_STRIKES.to_owned(),
-                desk::MORE_STRIKES.to_owned(),
-            )),
-        },
+        underlyings: None,
+        tabs: tabs(settings),
+        strikes: strikes(settings),
         figures,
         key,
         body: if settings.tab == Tab::Tracker {
@@ -622,10 +709,17 @@ fn decimal(value: f64) -> Decimal {
 }
 
 impl ScreenPanel for OpenInterestPanel {
-    fn screen(&self, _: &App) -> Screen {
+    fn screen(&self, cx: &App) -> Screen {
         match self.view.as_ref() {
-            Some(v) => Screen::OpenInterest(Box::new(screen(v, self.settings))),
-            None => super::payoff::no_market_data(),
+            Some(v) => {
+                let mut shown = screen(v, self.settings);
+                shown.underlyings = Some(underlying_choices(self.underlying));
+                Screen::OpenInterest(Box::new(shown))
+            }
+            None if self.underlying.is_nifty() || !self.market.read(cx).has_prices() => {
+                super::payoff::no_market_data()
+            }
+            None => Screen::OpenInterest(Box::new(no_contracts(self.underlying, self.settings))),
         }
     }
 
@@ -638,6 +732,22 @@ impl ScreenPanel for OpenInterestPanel {
             } => {
                 if let Some(&tab) = Tab::ALL.get(index) {
                     self.change(Settings { tab, ..s }, cx);
+                }
+            }
+            Action::Choose {
+                group: Group::Underlying,
+                index,
+            } => {
+                let Some(&underlying) = offered(self.underlying).get(index) else {
+                    return;
+                };
+                let link = self.link;
+                self.links
+                    .update(cx, |l, cx| l.set(link, Instrument::future(underlying), cx));
+                self.change(Settings { underlying, ..s }, cx);
+                if self.follow(cx) {
+                    self.rebuild(cx);
+                    cx.notify();
                 }
             }
             Action::Nudge {
@@ -685,10 +795,14 @@ mod tests {
         assert_eq!(
             Settings::saved(Some(&saved)),
             Settings {
+                underlying: Underlying::NIFTY,
                 tab: Tab::Gex,
                 each_side: 12
             }
         );
+        let bank = Underlying::new("BANKNIFTY").expect("index");
+        let saved = json!({ "tab": "oi", "each_side": 10, "underlying": "BANKNIFTY" });
+        assert_eq!(Settings::saved(Some(&saved)).underlying, bank);
         // Out of range is brought in; an unknown view starts on the first.
         assert_eq!(
             Settings::saved(Some(&json!({ "each_side": 500 }))).each_side,
@@ -707,6 +821,31 @@ mod tests {
             super::super::with_link(json!(Settings::default()), LinkColour::Green),
             json!({ "tab": "oi", "each_side": DEFAULT_EACH_SIDE, "link": "green" })
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_underlying_follows_the_link_colour_or_is_the_widgets_own() {
+        let bank = Underlying::new("BANKNIFTY").expect("index");
+        let mut links = LinkBus::default();
+        let shown = |links: &LinkBus, link| shown_underlying(links, link, bank);
+        assert_eq!(shown(&links, LinkColour::Unlinked), bank);
+        // A share on the colour: its own options.
+        let amber = Instrument::test_share(0);
+        links.links.set(LinkColour::Blue, amber);
+        assert_eq!(Some(shown(&links, LinkColour::Blue)), amber.underlying());
+        assert_eq!(shown(&links, LinkColour::Unlinked), bank);
+        // The choices: a share's own first, then the indices.
+        let offered = underlying_choices(amber.underlying().expect("NSE share"));
+        assert_eq!(offered.choices.len(), 8);
+        assert!(offered.choices[0].chosen);
+        assert_eq!(offered.choices[1].label, "NIFTY");
+        // Without contracts the choices stay, so another can be picked.
+        let empty = no_contracts(bank, Settings::default());
+        assert!(empty.underlyings.is_some());
+        assert!(matches!(
+            empty.body,
+            OiBody::Chart(Chart::Unavailable { .. })
+        ));
     }
 
     #[::core::prelude::v1::test]
