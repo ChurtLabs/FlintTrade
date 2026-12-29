@@ -75,6 +75,32 @@ use crate::underlying::{Strike, Underlying, offered};
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Chain";
 
+/// Words `chain` for an underlying the basket does not take: a press shows
+/// the option on the colour's other widgets, so nothing is bought or sold.
+fn only_shows(chain: &mut Chain) {
+    chain.flags.retain(|f| f.flag != Flag::ClickSells);
+    if let Some(note) = chain.notes.last_mut() {
+        desk::PRESS_SHOWS_OPTION.clone_into(note);
+    }
+}
+
+/// Empties `chain` of all but its choices of underlying and says there are
+/// no options to show.
+fn no_contracts(chain: &mut Chain) {
+    chain.views.choices.clear();
+    chain.expiries.choices.clear();
+    chain.flags.clear();
+    chain.figures.clear();
+    chain.notes.clear();
+    chain.body = ChainBody::Smile {
+        key: Vec::new(),
+        chart: Chart::Unavailable {
+            heading: desk::NO_CONTRACTS.to_owned(),
+            detail: Some(desk::NO_CONTRACTS_DETAIL.to_owned()),
+        },
+    };
+}
+
 /// The panel's title: `Option chain · NIFTY · Expiry 15 Dec 2026, 15:30 IST`.
 #[must_use]
 pub fn title(underlying: Underlying, expiry: IstDateTime) -> String {
@@ -249,6 +275,7 @@ pub fn screen(
         }
         .to_owned(),
     );
+    notes.push(desk::PRESS_ADDS_LEG.to_owned());
     Chain {
         underlyings: None,
         banner: banner.map(str::to_owned),
@@ -706,11 +733,10 @@ impl ScreenPanel for ChainPanel {
             // The model reads NIFTY's future.
             chain.figures.push(model_figure(self.model, &self.calls));
         } else {
-            // A press shows the option on a chart; nothing joins the basket.
-            chain.flags.retain(|f| f.flag != Flag::ClickSells);
+            only_shows(&mut chain);
         }
         if !self.shown {
-            chain.notes = vec![desk::NO_CONTRACTS_DETAIL.to_owned()];
+            no_contracts(&mut chain);
         }
         Screen::Chain(Box::new(chain))
     }
@@ -902,8 +928,8 @@ mod tests {
             assert_eq!(chain.expiries.group, Group::Expiry);
             assert_eq!(chain.banner, None);
             assert_eq!(
-                chain.notes.last().map(String::as_str),
-                Some(desk::CHAIN_DETAIL)
+                chain.notes[chain.notes.len() - 2..],
+                [desk::CHAIN_DETAIL, desk::PRESS_ADDS_LEG]
             );
             match (mode, &chain.body) {
                 (ChainLook::Table, ChainBody::Table(t)) => {
@@ -953,11 +979,29 @@ mod tests {
             true,
         );
         assert!(chain.notes.contains(&desk::LATER_EXPIRY_NOTE.to_owned()));
-        assert_eq!(
-            chain.notes.last().map(String::as_str),
-            Some(desk::CHAIN_LIVE_DETAIL)
-        );
+        assert_eq!(chain.notes[chain.notes.len() - 2], desk::CHAIN_LIVE_DETAIL);
         assert_eq!(chain.banner.as_deref(), Some(practice::BANNER));
+        // Another underlying's chain offers no buy or sell.
+        let mut other = chain.clone();
+        only_shows(&mut other);
+        assert!(other.flags.iter().all(|f| f.flag != Flag::ClickSells));
+        assert_eq!(other.flags.len() + 1, chain.flags.len());
+        assert_eq!(
+            other.notes.last().map(String::as_str),
+            Some(desk::PRESS_SHOWS_OPTION)
+        );
+        // One with no contracts keeps only its choices of underlying.
+        other.underlyings = Some(underlying_choices(Underlying::NIFTY));
+        no_contracts(&mut other);
+        assert!(other.underlyings.is_some());
+        assert!(other.figures.is_empty() && other.flags.is_empty() && other.notes.is_empty());
+        assert!(matches!(
+            other.body,
+            ChainBody::Smile {
+                chart: Chart::Unavailable { .. },
+                ..
+            }
+        ));
         assert_eq!(
             chain.expiries.choices.iter().position(|c| c.chosen),
             Some(1)

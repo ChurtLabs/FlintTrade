@@ -99,16 +99,15 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
         .flex_col()
         .child(dynamic(move || {
             let (underlyings, tabs, strikes) = controls.get();
-            options::row()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(move || theme().border)
-                .children(underlyings.map(|row| options::choices(&key, row)))
-                .child(options::choices(&key, tabs))
-                .child(view().flex_1())
-                .child(options::stepper(&key, strikes))
+            let first = underlyings.map(|row| options::choices(&key, row));
+            options::controls()
+                .children(first)
+                .child(
+                    options::row()
+                        .child(options::choices(&key, tabs))
+                        .child(view().flex_1())
+                        .child(options::stepper(&key, strikes)),
+                )
                 .into_element()
         }))
         .child(
@@ -123,9 +122,11 @@ pub(super) fn draw(key: String, oi: Memo<OpenInterest>) -> AnyElement {
             (!keys.is_empty()).then(|| options::key_row(keys))
         }))
         .child(
+            // In a short widget the notes give way, not the plot: at its
+            // least height they would be drawn over it.
             view()
                 .flex_1()
-                .min_h_0()
+                .min_h(px(136.0))
                 .child(dynamic(move || match shape.get() {
                     Shape::Chart => options::chart(
                         "oi-plot",

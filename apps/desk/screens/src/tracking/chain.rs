@@ -25,7 +25,7 @@ use super::options::{self, Chart, Choices, Figure, Key, Stepper};
 use super::{Action, Tone, ink, numbers, post};
 
 /// A number column's width in the table and the heatmap.
-const COL_W: f32 = 66.0;
+const COL_W: f32 = 78.0;
 /// The strike column's width.
 const STRIKE_W: f32 = 76.0;
 
