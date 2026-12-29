@@ -800,8 +800,9 @@ mod tests {
         assert_eq!(client.matches("Method::Post").count(), 4);
         // The kill switch, pressed and turned off.
         assert_eq!(client.matches("path: route::KILL_SWITCH").count(), 1);
-        // The day's note and the order limits.
-        assert_eq!(client.matches("Method::Put").count(), 2);
+        // The day's note, the order limits and AI's Live permission.
+        assert_eq!(client.matches("Method::Put").count(), 3);
+        assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
         assert_eq!(client.matches("practice_only: true").count(), 1);
         assert_eq!(client.matches("practice_order::ROUTE").count(), 1);

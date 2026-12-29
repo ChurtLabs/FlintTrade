@@ -318,6 +318,21 @@ impl State {
         self.kill.follow(journal);
         // Not saved now, it is tried again on the next check.
         let _ = self.remembered.keep_press(self.kill.press.as_ref());
+        if self.kill.switch.is_active() || self.pressed_since_given(journal) == Some(true) {
+            let _ = self.remembered.end_ai();
+        } else {
+            let _ = self.remembered.end_ai_again();
+        }
+    }
+
+    /// Whether the kill switch was pressed after the AI permission was given,
+    /// here or by the Python engine, even if it is off again. `None` when the
+    /// journal can't be read.
+    pub(crate) fn pressed_since_given(&self, journal: Option<&EmergencyJournal>) -> Option<bool> {
+        let Some(given) = self.remembered.ai_permission() else {
+            return Some(false);
+        };
+        Some(newest_press(journal)? != given.presses)
     }
 
     /// The Practice account's open positions and resting orders.
@@ -364,6 +379,12 @@ fn text(body: &Map<String, Value>, key: &str) -> String {
         Some(Value::String(text)) => text.trim().to_owned(),
         Some(other) => other.to_string(),
     }
+}
+
+/// The newest press the journal holds, ended or not; `None` when it can't be
+/// read.
+pub(crate) fn newest_press(journal: Option<&EmergencyJournal>) -> Option<i64> {
+    journal.map_or(Some(0), |journal| journal.newest(EmergencySource::L5).ok())
 }
 
 fn latch_durably(journal: &EmergencyJournal, reason: &str) -> bool {
@@ -528,6 +549,7 @@ pub fn activate(state: &mut Held<'_>, services: &Services, request: &Request) ->
         live: (closing && live) || unknown || earlier(|press| press.live),
         journalled: false,
     };
+    let _ = state.remembered.end_ai();
     // Kept before the journal is asked, so neither failing alone loses it.
     let _ = state.remembered.keep_press(Some(&press));
     press.journalled = services

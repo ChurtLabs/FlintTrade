@@ -11,11 +11,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
-use flinttrade_view::engine::Condition;
+use flinttrade_view::engine::{Ai, Condition};
 use serde_json::Value;
 
 use super::client::{
-    Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, Part, Session, SignInError,
+    Change, Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, Part, Session, SignInError,
 };
 use super::http::{Address, Limits};
 use super::{LinkState, now_ist, state_without_session};
@@ -644,6 +644,55 @@ fn the_kill_switch_is_read_pressed_and_turned_off() {
     assert!(seen[2].contains(r#""action":"close""#));
     assert!(seen[3].starts_with("DELETE /api/v1/safety/kill-switch HTTP/1.1"));
     assert!(seen[3].ends_with(r#"{"pin":"4821"}"#));
+}
+
+#[test]
+fn ais_live_permission_is_read_given_and_ended() {
+    let given = r#"{"status":"success","data":{"permission":{"ai":"codex","broker":"upstox",
+        "account_id":"A1","until":"2026-12-31","given_ms":1,"in_force":true},
+        "today":"2026-12-28","latest":"2027-01-27"}}"#;
+    let none = r#"{"status":"success","data":{"permission":null,"today":"2026-12-28",
+        "latest":"2027-01-27"}}"#;
+    let wrong = r#"{"status":"error","code":"pin_wrong","message":"Not changed. Wrong PIN."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(404, "{}".to_owned()),
+        Reply::Sized(200, none.to_owned()),
+        Reply::Sized(401, wrong.to_owned()),
+        Reply::Sized(200, given.to_owned()),
+        Reply::Sized(200, none.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    // An engine on the old order routes has none.
+    assert_eq!(client.ai_permission(&session), Ok(None));
+    let Ok(Some(Part::Read(page))) = client.ai_permission(&session) else {
+        panic!("permission");
+    };
+    assert_eq!(page.permission, None);
+    let until = time::macros::date!(2026 - 12 - 31);
+    let give = || client.give_ai_permission(&session, b"4821", Ai::Codex, ("upstox", "A1"), until);
+    assert_eq!(
+        give(),
+        Ok(Change::Refused(Some("Not changed. Wrong PIN.".to_owned())))
+    );
+    let Ok(Change::Saved(page)) = give() else {
+        panic!("given");
+    };
+    let permission = page.permission.expect("given");
+    assert_eq!((permission.ai, permission.until), (Ai::Codex, until));
+    let Ok(Change::Saved(page)) = client.end_ai_permission(&session) else {
+        panic!("ended");
+    };
+    assert_eq!(page.permission, None);
+    let (seen, _) = fake.finish();
+    assert!(seen[3].starts_with("PUT /api/v1/safety/ai-permission HTTP/1.1"));
+    let body = seen[3].split("\r\n\r\n").nth(1).expect("body");
+    assert_eq!(
+        serde_json::from_str::<Value>(body).expect("json body"),
+        serde_json::json!({"pin": "4821", "ai": "codex", "broker": "upstox",
+            "account_id": "A1", "until": "2026-12-31"})
+    );
+    assert!(seen[4].starts_with("DELETE /api/v1/safety/ai-permission HTTP/1.1"));
 }
 
 #[test]

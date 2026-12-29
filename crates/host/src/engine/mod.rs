@@ -29,6 +29,10 @@
 //!   Practice account's day of loss is checked on every tick it holds and
 //!   with the square-off.
 //!
+//! - AI's Live permission (`GET`, `PUT` and `DELETE
+//!   /api/v1/safety/ai-permission`), kept in the same file, given only with
+//!   the PIN and ended by the kill switch.
+//!
 //! Every other route (GTT, forever and super orders, triggers, baskets, the
 //! Live order and position reads, Practice's server-side exits, policy,
 //! reset and restore) stays with Flask.

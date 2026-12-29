@@ -50,12 +50,14 @@ use flinttrade_view::{
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
+mod ai;
 mod brokers;
 mod data;
 mod kill;
 mod risk;
 mod system;
 
+use ai::AiForm;
 use brokers::BrokersRead;
 use data::DataRead;
 use kill::KillForm;
@@ -97,6 +99,10 @@ mod press {
     pub const LIMIT: &str = "limit:";
     pub const LIMITS_PIN: &str = "limits-pin";
     pub const SAVE_LIMITS: &str = "save-limits";
+    pub const AI: &str = "ai-live:";
+    pub const AI_PIN: &str = "ai-live-pin";
+    pub const AI_GIVE: &str = "ai-live-give";
+    pub const AI_STOP: &str = "ai-live-stop";
     pub const KILL_PIN: &str = "kill-pin";
     pub const KILL_OFF: &str = "kill-off";
     pub const ENGINE_PASSWORD: &str = "engine-password";
@@ -246,6 +252,8 @@ pub struct SettingsView {
     data: DataRead,
     /// What was typed over the order limits in Risk and safety.
     risk: RiskForm,
+    /// What was read and chosen for AI's Live permission.
+    ai: AiForm,
     /// What was typed to turn the kill switch off.
     kill: KillForm,
     /// Its NSH surface, made on the first draw.
@@ -271,12 +279,14 @@ impl SettingsView {
                 this.sync_system_poll(cx);
                 this.sync_brokers_poll(cx);
                 this.sync_data_poll(cx);
+                this.sync_ai(cx);
                 this.sync_risk(cx);
                 cx.notify();
             }),
             cx.observe(&account, |_, _, cx| cx.notify()),
             cx.observe(&engine, |this, _, cx| {
                 this.follow_brokers(cx);
+                this.follow_ai(cx);
                 this.follow_data(cx);
                 cx.notify();
             }),
@@ -297,6 +307,7 @@ impl SettingsView {
             brokers: BrokersRead::default(),
             data: DataRead::default(),
             risk: RiskForm::new(),
+            ai: AiForm::new(),
             kill: KillForm::new(),
             mount: None,
             _subs: subs
@@ -307,6 +318,7 @@ impl SettingsView {
         this.sync_system_poll(cx);
         this.sync_brokers_poll(cx);
         this.sync_data_poll(cx);
+        this.sync_ai(cx);
         this.sync_risk(cx);
         this
     }
@@ -325,6 +337,7 @@ impl SettingsView {
         self.sync_system_poll(cx);
         self.sync_brokers_poll(cx);
         self.sync_data_poll(cx);
+        self.sync_ai(cx);
         self.sync_risk(cx);
         cx.notify();
     }
@@ -864,6 +877,8 @@ impl SettingsView {
             {
                 self.set_idle(m, cx);
             }
+        } else if let Some(choice) = id.strip_prefix(press::AI) {
+            self.choose_ai(choice, cx);
         } else if let Some(i) = id.strip_prefix(press::SOUND) {
             if let Some(&cue) = parse(i).and_then(|i| Cue::ALL.get(i))
                 && self.desk.read(cx).sounds_available()
@@ -887,6 +902,8 @@ impl SettingsView {
                 press::BROKERS_REFRESH => self.refresh_brokers(cx),
                 press::DATA_REFRESH => self.refresh_data(cx),
                 press::SAVE_LIMITS => self.save_limits(cx),
+                press::AI_GIVE => self.give_ai(cx),
+                press::AI_STOP => self.stop_ai(cx),
                 press::KILL_OFF => self.turn_kill_off(cx),
                 press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
                 press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
@@ -919,6 +936,7 @@ impl ScreenPanel for SettingsView {
                 press::ENGINE_PASSWORD => self.secret_typed(Kind::Password, text, cx),
                 press::ENGINE_CODE => self.secret_typed(Kind::Code, text, cx),
                 press::LIMITS_PIN => self.limits_pin_typed(text, cx),
+                press::AI_PIN => self.ai_pin_typed(text, cx),
                 press::KILL_PIN => self.kill_pin_typed(text, cx),
                 id => {
                     if let Some(name) = id.strip_prefix(press::LIMIT) {

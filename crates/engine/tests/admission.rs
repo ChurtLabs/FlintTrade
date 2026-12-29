@@ -54,7 +54,7 @@ fn every_submit_route_goes_through_admission_and_live_stays_locked() {
         });
     });
     for (path, body) in &submits[..3] {
-        let answer = engine.handle(&in_process(post(path, Some(&live), body)));
+        let answer = engine.handle(&independent_run(post(path, Some(&live), body)));
         assert_eq!(answer.code(), "decision_model_denied", "{path}");
     }
     world.with(|w| w.decision = None);
@@ -251,7 +251,7 @@ fn a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest() {
 
     // One leg: both legs are admitted, the model asked about the entry only,
     // then the lock.
-    let one = engine.handle(&in_process(post(
+    let one = engine.handle(&independent_run(post(
         BRACKET,
         Some(&live),
         &bracket_body(&json!({"stoploss": "2450"})),

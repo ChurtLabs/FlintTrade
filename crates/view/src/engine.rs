@@ -199,6 +199,12 @@ pub mod route {
     /// an engine without them answers 405 to it.
     pub const KILL_SWITCH: &str = "/api/v1/safety/kill-switch";
 
+    /// AI's Live permission: the one given last (GET), given with PUT
+    /// (`{"pin": ..., "ai": ..., "broker": ..., "account_id": ...,
+    /// "until": "2026-12-31"}`) and ended with DELETE. Needs a session.
+    /// Answered by the Rust order routes only.
+    pub const AI_PERMISSION: &str = "/api/v1/safety/ai-permission";
+
     /// The engine's liveness with the decision model's state: Practice and
     /// Live, why it is not ready, and whether a Live qualification record
     /// exists. Public. Starts and changes nothing.
@@ -2657,6 +2663,61 @@ pub struct KillSwitchPage {
     /// closed with it.
     #[serde(default)]
     pub reset_needs: Option<String>,
+}
+
+/// [`route::AI_PERMISSION`]'s data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPermissionPage {
+    /// The permission given last, until it is ended.
+    #[serde(default)]
+    pub permission: Option<AiPermission>,
+    /// The engine's day (IST).
+    #[serde(with = "iso_day")]
+    pub today: time::Date,
+    /// The last day one may be given for now.
+    #[serde(with = "iso_day")]
+    pub latest: time::Date,
+}
+
+/// Which AI may trade Live, on which account and until when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPermission {
+    /// The AI.
+    pub ai: Ai,
+    /// The broker: `upstox`.
+    pub broker: String,
+    /// The account's id at the broker. A client shows it masked.
+    pub account_id: String,
+    /// The last day it may open anything (IST).
+    #[serde(with = "iso_day")]
+    pub until: time::Date,
+    /// It still may today; after its last day the AI only closes and
+    /// cancels.
+    pub in_force: bool,
+}
+
+/// One of FlintTrade's AIs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ai {
+    /// The cloud model, through the owner's ChatGPT sign-in with Codex.
+    Codex,
+    /// The local model in Unsloth Studio.
+    Studio,
+}
+
+impl Ai {
+    /// Both.
+    pub const ALL: [Self; 2] = [Self::Codex, Self::Studio];
+
+    /// Its name on [`route::AI_PERMISSION`].
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Studio => "studio",
+        }
+    }
 }
 
 /// What an account still holds.
