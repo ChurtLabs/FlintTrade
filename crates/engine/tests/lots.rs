@@ -220,6 +220,39 @@ fn only_an_order_that_reduces_goes_on_in_a_banned_stock() {
 }
 
 #[test]
+fn a_share_upstox_does_not_take_intraday_is_refused_as_intraday_only() {
+    const NOT_INTRADAY: &str = "Not placed. Upstox doesn't allow intraday orders in SAIL today. \
+                                Use delivery (CNC) instead.";
+    let mut order = limit_buy(10);
+    order["symbol"] = json!("SAIL");
+    for (path, bearer) in places() {
+        let (engine, world) = engine();
+        world.with(|w| w.no_intraday = vec!["SAIL".to_owned()]);
+        order["product"] = json!("MIS");
+        refused(
+            &send(&engine, &world, path, &bearer, &order),
+            "intraday_blocked",
+            NOT_INTRADAY,
+        );
+        order["product"] = json!("CNC");
+        let delivery = send(&engine, &world, path, &bearer, &order);
+        assert_ne!(delivery.code(), "intraday_blocked", "{:?}", delivery.body);
+    }
+    // An open intraday position can still be closed.
+    let (engine, world) = engine();
+    world.with(|w| w.no_intraday = vec!["SAIL".to_owned()]);
+    hold(&world, "10");
+    world.with(|w| {
+        w.positions[0].symbol = "SAIL".to_owned();
+        w.positions[0].exchange = "NSE".to_owned();
+    });
+    order["product"] = json!("MIS");
+    order["action"] = json!("SELL");
+    let exit = send(&engine, &world, PLACE, &live_token(), &order);
+    assert_eq!(exit.code(), "live_path_locked", "{:?}", exit.body);
+}
+
+#[test]
 fn an_exit_over_the_freeze_goes_on_for_upstox_to_split() {
     let (engine, world) = engine();
     world.with(|w| {

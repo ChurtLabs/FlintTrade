@@ -69,11 +69,15 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
     seen.lock()
         .expect("seen")
         .push((method.clone(), path.clone(), auth));
-    if path == "/files/NSE.json.gz" {
+    if path == "/files/NSE.json.gz" || path == "/files/NSE_MIS.json.gz" {
         // Upstox changed it on the day whose file is current: before 6:30 in
         // the morning in India, the day before.
         let changed = std::time::SystemTime::now() - Duration::from_secs(390 * 60);
-        let mut answer = Response::new(full(Bytes::from(contract_file())));
+        let mut answer = Response::new(full(Bytes::from(if path.contains("MIS") {
+            packed(&json!([{"segment": "NSE_EQ", "trading_symbol": "RELIANCE"}]))
+        } else {
+            contract_file()
+        })));
         answer.headers_mut().insert(
             "last-modified",
             httpdate::fmt_http_date(changed).parse().expect("header"),
@@ -115,12 +119,15 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
 
 /// Upstox's NSE file with one option in it.
 fn contract_file() -> Vec<u8> {
-    use std::io::Write as _;
     let expiry = time::macros::datetime!(2036-12-30 23:59:59 +5:30).unix_timestamp() * 1_000;
-    let rows = json!([{
+    packed(&json!([{
         "segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
         "expiry": expiry, "strike_price": 24500.0, "lot_size": 65, "freeze_quantity": 1800.0
-    }]);
+    }]))
+}
+
+fn packed(rows: &Value) -> Vec<u8> {
+    use std::io::Write as _;
     let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     packed
         .write_all(rows.to_string().as_bytes())

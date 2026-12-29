@@ -70,6 +70,13 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
   (`engine::contracts::BanList`). Any other order on that stock's futures and
   options is refused with 400 `fno_ban`, in Practice too. With no list for the
   day nothing is refused here; the exchange still refuses the order.
+- **Intraday orders only in the shares Upstox takes intraday.** Upstox
+  publishes them each day for NSE and BSE (`NSE_MIS.json.gz`,
+  `BSE_MIS.json.gz`), and the engine uses a list on its own day only
+  (`engine::contracts::IntradayShares`). An MIS entry in a share the list
+  leaves out is refused with 400 `intraday_blocked`, on an Upstox account and
+  in Practice; delivery and exits go on. With no list for the day nothing is
+  refused here; Upstox still refuses the order.
 - **Commodity orders are refused at every broker.** Whether each broker counts
   an MCX, NCDEX or NCO quantity in lots or in units is not proven, so the
   router refuses to place or resize one (`quantity_unit_unproven`). Emergency
@@ -214,7 +221,7 @@ engine's order routes use run only with `FLINTTRADE_RUST_ORDER_ROUTES` on:
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
 | 61 | An MTM latch also stops ordinary writes at the broker router. | `WriteRouter` write latches (added) | `an_mtm_latch_refuses_every_write_for_its_account_only` | matches |
 | 62 | The MTM breaker flattens through the gated emergency path. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. On Upstox the steps come from `brokers::upstox::flatten`. | `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`), `the_kill_switch_waits_for_an_exit_the_loss_limit_sent` (`brokers/tests/upstox_close_all.rs`) | deliberate difference (`emergency-intents-in-memory`) |
-| 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
+| 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python; the engine's routes use Upstox's daily list instead) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
 
 ## Overtrading guard
 

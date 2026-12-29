@@ -389,6 +389,12 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             Arc::clone(&listings),
             Arc::clone(&clock),
         ));
+        tokio::spawn(contracts::keep_intraday_loaded(
+            files.clone(),
+            exchange,
+            Arc::clone(&listings),
+            Arc::clone(&clock),
+        ));
     }
     tokio::spawn(contracts::keep_ban_loaded(
         files,
