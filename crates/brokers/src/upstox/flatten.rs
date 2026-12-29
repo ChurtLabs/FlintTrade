@@ -157,7 +157,7 @@ pub(super) fn snapshot(
         .iter()
         .map(|row| match row.get("gtt_order_id") {
             Some(Value::String(id)) if is_gtt_order_id(id) && is_canonical_order_id(id) => {
-                Ok(id.clone())
+                Ok((id.clone(), None))
             }
             _ => Err(WriteError::ReadInvalid),
         })
@@ -173,7 +173,6 @@ pub(super) fn snapshot(
         style: &STYLE,
         orders,
         gtt,
-        gtt_variety: None,
         positions: held,
         mtf_read: mtf.is_some(),
     })

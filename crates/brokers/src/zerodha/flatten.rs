@@ -3,10 +3,7 @@
 //! ([`flatten`](crate::flatten)).
 //!
 //! Margin-funded shares carried from an earlier day are with the holdings;
-//! today's trades in them are with the positions. Kite's documentation does
-//! not say how the two move when carried shares are sold, so what is open is
-//! what was carried and bought, less the larger of what the holdings call
-//! used and what the positions show sold: never more than there is.
+//! today's trades in them are with the positions ([`add_carried`]).
 
 use flinttrade_core::brokers::OrderStatus;
 use flinttrade_core::brokers::zerodha::from_zerodha_order_status;
@@ -19,7 +16,8 @@ use super::orders::{GTT, MOST_SLICES};
 use crate::broker::InstrumentResolver;
 use crate::error::WriteError;
 use crate::flatten::{
-    BookOrder, Contract, Position, Snapshot, Style, add_position, ids_are_distinct, waiting,
+    BookOrder, Contract, Position, Snapshot, Style, add_carried, add_position, ids_are_distinct,
+    waiting,
 };
 use crate::gated::is_canonical_order_id;
 use crate::row::{Row, Stopped};
@@ -166,37 +164,19 @@ fn add_funded(held: &mut Vec<Position>, holdings: &Value) -> Result<(), WriteErr
             let Some(part) = row.part("mtf")? else {
                 return Ok(None);
             };
-            let carried = units(part, "quantity")?.unwrap_or(0);
-            if carried == 0 {
-                return Ok(None);
-            }
-            let used = units(part, "used_quantity")?.unwrap_or(0);
-            Ok(Some((contract(row, MTF)?, carried, used, row)))
+            let carried = Position {
+                contract: contract(row, MTF)?,
+                symbol: row.maybe("tradingsymbol").unwrap_or_default(),
+                exchange: row.maybe("exchange").unwrap_or_default(),
+                net: units(part, "quantity")?.unwrap_or(0),
+                day: None,
+                most: None,
+            };
+            Ok(Some((carried, units(part, "used_quantity")?.unwrap_or(0))))
         };
-        let Some((contract, carried, used, row)) =
-            read().map_err(|_: Stopped| WriteError::ReadInvalid)?
-        else {
-            continue;
-        };
-        if let Some(today) = held.iter_mut().find(|held| held.contract == contract) {
-            let (bought, sold) = today.day.ok_or(WriteError::ReadInvalid)?;
-            // One the positions carry too is the same one.
-            if today.net == bought.saturating_sub(sold) {
-                today.net = carried
-                    .saturating_add(bought)
-                    .saturating_sub(used.max(sold))
-                    .max(0);
-            }
-            continue;
+        if let Some((carried, used)) = read().map_err(|_: Stopped| WriteError::ReadInvalid)? {
+            add_carried(held, carried, used)?;
         }
-        held.push(Position {
-            symbol: row.maybe("tradingsymbol").unwrap_or_default(),
-            exchange: row.maybe("exchange").unwrap_or_default(),
-            net: carried.saturating_sub(used).max(0),
-            day: Some((0, 0)),
-            most: None,
-            contract,
-        });
     }
     Ok(())
 }
@@ -256,7 +236,7 @@ pub(super) fn snapshot<R: InstrumentResolver>(
             .is_none_or(may_trigger)
         {
             let id = row.get("id").and_then(Value::as_u64);
-            gtt.push(id.ok_or(WriteError::ReadInvalid)?.to_string());
+            gtt.push((id.ok_or(WriteError::ReadInvalid)?.to_string(), Some(GTT)));
         }
     }
     let mut held = positions_of(positions, names)?;
@@ -269,7 +249,6 @@ pub(super) fn snapshot<R: InstrumentResolver>(
         style: &STYLE,
         orders,
         gtt,
-        gtt_variety: Some(GTT),
         positions: held,
         mtf_read,
     })

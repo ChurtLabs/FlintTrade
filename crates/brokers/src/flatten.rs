@@ -161,10 +161,9 @@ impl Position {
 pub(crate) struct Snapshot {
     pub style: &'static Style,
     pub orders: Vec<BookOrder>,
-    /// The resting triggers (GTT orders), by id.
-    pub gtt: Vec<String>,
-    /// The variety their cancel has to name.
-    pub gtt_variety: Option<&'static str>,
+    /// The resting triggers (GTT orders), each by its id and the variety its
+    /// cancel has to name.
+    pub gtt: Vec<(String, Option<&'static str>)>,
     pub positions: Vec<Position>,
     /// Whether the margin-trading positions were read.
     pub mtf_read: bool,
@@ -400,7 +399,7 @@ impl Snapshot {
                 .iter()
                 .filter(|order| order.live && !self.ours(order, protected))
                 .map(|order| (&order.id, order.variety.as_deref()))
-                .chain(self.gtt.iter().map(|id| (id, self.gtt_variety)))
+                .chain(self.gtt.iter().map(|(id, variety)| (id, *variety)))
                 .collect();
             if !resting.is_empty() {
                 pending.insert(CANCEL);
@@ -533,6 +532,44 @@ pub(crate) fn add_position(held: &mut Vec<Position>, row: Position) -> Result<()
         .day
         .zip(row.day)
         .map(|(a, b)| (a.0.saturating_add(b.0), a.1.saturating_add(b.1)));
+    Ok(())
+}
+
+/// Adds `carried`, margin-funded shares held from an earlier day (`net`) of
+/// which the broker calls `used` sold.
+///
+/// No broker's documentation says how these and today's trades in them move
+/// when carried shares are sold, so what is open is what was carried and
+/// bought, less the larger of what is used and what the positions show sold:
+/// never more than there is.
+pub(crate) fn add_carried(
+    held: &mut Vec<Position>,
+    carried: Position,
+    used: i64,
+) -> Result<(), WriteError> {
+    if carried.net == 0 {
+        return Ok(());
+    }
+    let Some(today) = held
+        .iter_mut()
+        .find(|held| held.contract == carried.contract)
+    else {
+        held.push(Position {
+            net: carried.net.saturating_sub(used).max(0),
+            day: Some((0, 0)),
+            ..carried
+        });
+        return Ok(());
+    };
+    let (bought, sold) = today.day.ok_or(WriteError::ReadInvalid)?;
+    // One the positions carry too is the same one.
+    if today.net == bought.saturating_sub(sold) {
+        today.net = carried
+            .net
+            .saturating_add(bought)
+            .saturating_sub(used.max(sold))
+            .max(0);
+    }
     Ok(())
 }
 
