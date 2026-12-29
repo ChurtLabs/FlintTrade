@@ -55,6 +55,7 @@ PACKAGES: dict[str, dict[str, object]] = {
             "Cargo.lock",
             "Cargo.toml",
             "crates/backtest/Cargo.toml",
+            "crates/backtest/playbooks",
             "crates/backtest/src",
             "crates/backtest-py",
             "crates/core/Cargo.toml",

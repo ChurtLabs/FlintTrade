@@ -55,6 +55,7 @@ const NATIVE_INPUT_FILES = [
   "packages/core/native/python/flinttrade_native/__init__.py",
   "rust-toolchain.toml",
   "crates/backtest/Cargo.toml",
+  "crates/backtest/playbooks/opening_range.txt",
   "crates/backtest/src/lib.rs",
   "crates/backtest-py/Cargo.toml",
   "crates/backtest-py/src/lib.rs",
