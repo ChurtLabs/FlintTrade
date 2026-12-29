@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use flinttrade_brokers::signin::{Given, Secret, SignInError, Step};
+use flinttrade_brokers::signin::{Given, Secret, SignInError, Step, Way};
 use flinttrade_brokers::{AccessToken, BrokerAccount, BrokerSession};
 use flinttrade_store::WorkspaceLease;
 use flinttrade_store::account::vault_password;
@@ -33,6 +33,10 @@ use crate::prices::hub::Clock;
 
 /// How long a person has to finish on the broker's page.
 const PAGE_OPEN: Duration = Duration::from_secs(600);
+/// The way in by a page of the broker's.
+pub const PAGE: &str = "browser";
+/// Stands for whichever of the broker's other ways was filled in.
+pub const AT_ONCE: &str = "";
 /// The most sign-ins waiting on a broker's page at once.
 const MOST_WAITING: usize = 16;
 
@@ -138,7 +142,7 @@ pub struct Ask {
     pub label: String,
     /// Who asked, and in which session.
     pub actor: Actor,
-    /// The way in.
+    /// The way in: a [`Way::code`], or [`AT_ONCE`].
     pub way: String,
     /// What they gave for it. Empty means what the vault holds.
     pub given: Given,
@@ -255,6 +259,36 @@ fn held_text(held: &pyjson::Value, name: &str) -> Option<String> {
         .and_then(pyjson::Value::as_str)
         .filter(|text| !text.is_empty())
         .map(ToOwned::to_owned)
+}
+
+/// Whether `way` asks for `name`, and it was filled in.
+fn asks_for(way: &Way, name: &str, value: &Secret) -> bool {
+    way.fields.iter().any(|field| field.name == name) && !value.expose().trim().is_empty()
+}
+
+/// Which of the ways without a page of the broker's a sign-in goes by: the
+/// one everything was given for. With nothing given it is the one the
+/// account last went by, or else a pasted token.
+fn way_at_once<'a>(
+    ways: &'a [Way],
+    given: &Given,
+    held: Option<&pyjson::Value>,
+) -> Option<&'a Way> {
+    let ways = || ways.iter().filter(|way| way.code != PAGE);
+    let filled = |way: &&Way| {
+        given
+            .iter()
+            .filter(|(name, value)| asks_for(way, name, value))
+            .count()
+    };
+    if ways().any(|way| filled(&way) > 0) {
+        // Half a set of keys is a mistake, not a wish for the old ones.
+        return ways().find(|way| filled(way) == way.fields.len());
+    }
+    let last = held.and_then(|held| held_text(held, "way"));
+    ways()
+        .find(|way| Some(way.code) == last.as_deref())
+        .or_else(|| ways().find(|way| way.code == "token"))
 }
 
 /// The session the vault's credentials hold, when they hold a whole one.
@@ -383,18 +417,19 @@ impl Accounts {
     /// blocks.
     fn fill(&self, ask: &mut Ask) -> Result<(), Refused> {
         let broker = self.broker(&ask.account.adapter).ok_or(Refused::Invalid)?;
-        let way = broker
-            .ways()
-            .iter()
-            .find(|way| way.code == ask.way)
-            .ok_or(Refused::Invalid)?;
         let vault = self.open_vault()?;
         // Said before the person goes to the broker, not after.
         name_is_free(&vault, &selector(&ask.account)?)?;
+        let held = held(&vault, &selector(&ask.account)?);
+        let way = if ask.way == AT_ONCE {
+            way_at_once(broker.ways(), &ask.given, held.as_ref())
+        } else {
+            broker.ways().iter().find(|way| way.code == ask.way)
+        }
+        .ok_or(Refused::Invalid)?;
+        way.code.clone_into(&mut ask.way);
         // Only what the way asks for is kept or sent.
-        ask.given.retain(|name, value| {
-            way.fields.iter().any(|field| field.name == name) && !value.expose().trim().is_empty()
-        });
+        ask.given.retain(|name, value| asks_for(way, name, value));
         if ask.given.len() == way.fields.len() {
             return Ok(());
         }
@@ -402,7 +437,7 @@ impl Accounts {
             // Half a set of keys is a mistake, not a wish for the old ones.
             return Err(Refused::Invalid);
         }
-        let held = held(&vault, &selector(&ask.account)?).ok_or(Refused::NotFound)?;
+        let held = held.ok_or(Refused::NotFound)?;
         // One kept as read-only stays so.
         ask.read_only |= restored(&held).is_none_or(|session| session.read_only);
         for field in way.fields {

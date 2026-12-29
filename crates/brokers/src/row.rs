@@ -5,6 +5,7 @@
 //! stops the row.
 
 use flinttrade_core::accounts::book::{Book, Unread};
+use flinttrade_core::brokers::OrderStatus;
 use rust_decimal::Decimal;
 use serde_json::{Map, Value};
 
@@ -44,14 +45,19 @@ impl<'a> Row<'a> {
     }
 
     pub(crate) fn number(self, name: Stopped) -> Result<Option<Decimal>, Stopped> {
+        self.figure(name).map_err(|()| name)
+    }
+
+    /// [`Self::number`] for a name that comes from the request.
+    pub(crate) fn figure(self, name: &str) -> Result<Option<Decimal>, ()> {
         let text = match self.0.get(name) {
             None | Some(Value::Null) => return Ok(None),
             Some(Value::Number(number)) => number.to_string(),
             Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
             Some(Value::String(text)) => text.clone(),
-            Some(_) => return Err(name),
+            Some(_) => return Err(()),
         };
-        parse_decimal(&text).map(Some).ok_or(name)
+        parse_decimal(&text).map(Some).ok_or(())
     }
 
     pub(crate) fn needed(self, name: Stopped) -> Result<Decimal, Stopped> {
@@ -91,6 +97,21 @@ impl<'a> Row<'a> {
     pub(crate) fn text(self, name: Stopped) -> Result<String, Stopped> {
         self.maybe(name).ok_or(name)
     }
+}
+
+/// Whether an order in this status is over: what was left of it works no
+/// more. One whose status is not known may still work.
+pub(crate) const fn is_over(status: Option<OrderStatus>) -> bool {
+    matches!(
+        status,
+        Some(
+            OrderStatus::Complete
+                | OrderStatus::Cancelled
+                | OrderStatus::Rejected
+                | OrderStatus::Expired
+                | OrderStatus::Closed
+        )
+    )
 }
 
 /// The book `rows` make, each read by `read`.

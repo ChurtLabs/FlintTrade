@@ -14,6 +14,7 @@ use clap::Parser;
 use std::sync::Arc;
 
 use flinttrade_brokers::delta::DeltaAccount;
+use flinttrade_brokers::groww::GrowwAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -154,6 +155,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
                 Arc::new(ZerodhaAccount::default()),
                 Arc::new(TradeSmartAccount::default()),
                 Arc::new(DeltaAccount::live()?),
+                Arc::new(GrowwAccount::live()?),
             ],
             redirect: brokers::redirect(
                 std::env::var("FLINTTRADE_OAUTH_REDIRECT_URI").ok(),

@@ -16,6 +16,7 @@ use base64::Engine as _;
 use bytes::Bytes;
 use flinttrade_brokers::delta::DeltaAccount;
 use flinttrade_brokers::dhan::DhanAccount;
+use flinttrade_brokers::groww::GrowwAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -243,6 +244,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
                     .expect("client"),
             ),
             Arc::new(DhanAccount::new(&upstox.base).expect("client")),
+            Arc::new(GrowwAccount::new(&upstox.base).expect("client")),
         ],
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
@@ -783,6 +785,56 @@ async fn dhan_is_asked_for_the_client_id_the_account_is_named_by() {
     let queries = stand_in.queries(CONSENT);
     let (first, second) = ("client_id=1000000001", "client_id=1000000002");
     assert_eq!(queries, [first, second, second]);
+}
+
+// ----------------------------------------------------------------- Groww
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_given_says_the_way_in_and_the_same_way_is_used_again() {
+    const MINT: &str = "/v1/token/api/access";
+    const AGAIN: &str = "/api/v1/native/accounts/groww/mine/login";
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &stand_in, &clock).await;
+    stand_in.will(MINT, 200, r#"{"token":"groww-day"}"#);
+    let user = json!({"status": "SUCCESS", "payload": {"ucc": "924189"}});
+    stand_in.will("/v1/user/detail", 200, &user.to_string());
+    let funds = json!({"status": "SUCCESS",
+        "payload": {"clear_cash": 5000, "collateral_available": 0}});
+    stand_in.will("/v1/margins/detail/user", 200, &funds.to_string());
+
+    let mut asked = json!({
+        "adapter_id": "groww", "account_id": "mine", "label": "Mine",
+        "credentials": {"api_key": "key"},
+    });
+    let (status, said) = desk.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 400, "half a set of keys: {said}");
+    assert!(stand_in.sent(MINT).is_empty());
+
+    asked["credentials"]["api_secret"] = json!("groww-secret");
+    let (status, said) = desk.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, read) = desk.get("/api/v1/native/accounts/groww/mine/funds").await;
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["data"]["available"], "5000");
+
+    // The next day the kept key asks for a new token, not for the old one.
+    *clock.0.lock().expect("clock") += Duration::days(1);
+    let (status, said) = desk.change("POST", AGAIN, &json!({"label": "Mine"})).await;
+    assert_eq!(status, 200, "{said}");
+    let sent = stand_in.sent(MINT);
+    assert_eq!(sent.len(), 2);
+    for (bearer, proof) in &sent {
+        assert_eq!(bearer, "Bearer key");
+        assert!(proof.contains(r#""key_type":"approval""#), "{proof}");
+    }
+
+    // A one-time code is not kept, so that way needs a new one.
+    let code = json!({"label": "Mine", "credentials": {"api_key": "key", "totp": "123456"}});
+    let (status, said) = desk.change("POST", AGAIN, &code).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, said) = desk.change("POST", AGAIN, &json!({"label": "Mine"})).await;
+    assert_eq!(status, 409, "{said}");
+    assert_eq!(stand_in.sent(MINT).len(), 3);
 }
 
 // ------------------------------------------------------------- TradeSmart

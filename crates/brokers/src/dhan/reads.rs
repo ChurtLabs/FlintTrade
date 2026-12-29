@@ -2,7 +2,6 @@
 
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
 use flinttrade_core::accounts::today::Price;
-use flinttrade_core::brokers::OrderStatus;
 use flinttrade_core::brokers::dhan::{
     from_dhan_exchange, from_dhan_order_status, from_dhan_order_type, from_dhan_product,
     from_dhan_side, from_dhan_validity,
@@ -11,7 +10,7 @@ use flinttrade_core::codes::{Exchange, Product, Side};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
-use crate::row::{self, Row, Stopped};
+use crate::row::{self, Row, Stopped, is_over};
 
 struct Named {
     instrument: String,
@@ -196,16 +195,6 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
     let filled = row.or_zero("filledQty")?;
     let broker_status = row.text("orderStatus")?;
     let status = from_dhan_order_status(&broker_status, quantity, filled).ok();
-    let over = matches!(
-        status,
-        Some(
-            OrderStatus::Complete
-                | OrderStatus::Cancelled
-                | OrderStatus::Rejected
-                | OrderStatus::Expired
-                | OrderStatus::Closed
-        )
-    );
     Ok(OrderRow {
         order_id: row.id("orderId")?,
         exchange_order_id: row.maybe("exchangeOrderId"),
@@ -220,8 +209,7 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
             .and_then(|validity| from_dhan_validity(&validity).ok()),
         quantity,
         filled,
-        // What was left of an order that is over works no more.
-        pending: if over {
+        pending: if is_over(status) {
             Decimal::ZERO
         } else {
             quantity.checked_sub(filled).ok_or("filledQty")?
