@@ -1,0 +1,23 @@
+strategy("Opening range", candle="15m", holding="overnight")
+
+day_changed = change(day_of_month) != 0
+
+hi = remember(None)
+lo = remember(None)
+done = remember(False)
+
+test(path="nearest_first", tick=0.05)
+
+def on_candle():
+    if day_changed:
+        hi = high
+        lo = low
+        done = False
+    if not day_changed and not done and time < "14:00" and close > hi:
+        buy(units=1, id="L")
+        done = True
+    if not day_changed and not done and time < "14:00" and close < lo:
+        sell(units=1, id="S")
+        done = True
+    if time >= "15:00":
+        close_position()

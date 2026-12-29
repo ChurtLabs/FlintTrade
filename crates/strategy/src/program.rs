@@ -1,0 +1,1407 @@
+//! A checked strategy, ready to run.
+//!
+//! Every value that changes from candle to candle (a price, a calculation, a
+//! built-in calculation's result, a remembered value, the position) is a
+//! column of one [`Table`] with a row for each recent candle. A value some
+//! candles ago is the same expression read from an earlier row, so `x[1]`
+//! works for anything.
+//!
+//! Built-in calculations over several candles, such as `ema`, may only read
+//! prices, settings and calculations. They run once on every candle, before
+//! the rules, wherever they are written, so one inside an `if` never misses a
+//! candle.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+
+use crate::file::{
+    Action, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding, Level, MathOp,
+    Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail, VERSION,
+};
+use crate::series::{self, Engine, OUTPUTS};
+use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
+
+/// The furthest back a fixed `x[n]` may look, and the longest period.
+pub const MAX_BACK: usize = 5000;
+/// How far back `x[n]` can look when `n` changes from candle to candle.
+pub const CHANGING_BACK: usize = 500;
+/// The most built-in calculations in one strategy.
+const MAX_SERIES: usize = 1000;
+/// The most steps in one strategy.
+const MAX_STEPS: usize = 5000;
+/// The most cells the table may have: 16 bytes each.
+const MAX_CELLS: usize = 2_000_000;
+/// How deeply blocks and values may nest, counted in levels of JSON. Below
+/// the 128 a JSON reader accepts, so a strategy that passes can be read back.
+const MAX_LEVELS: usize = 120;
+
+/// A value while running.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Value {
+    #[default]
+    Missing,
+    Number(f64),
+    Truth(bool),
+    /// An index into [`Program::texts`].
+    Text(u32),
+    /// Minutes since midnight.
+    Clock(u16),
+}
+
+impl Value {
+    /// A number, or missing when there is none or it is not finite.
+    pub fn from_number(number: Option<f64>) -> Self {
+        match number {
+            Some(number) if number.is_finite() => Self::Number(number),
+            _ => Self::Missing,
+        }
+    }
+
+    pub const fn number(self) -> Option<f64> {
+        match self {
+            Self::Number(number) => Some(number),
+            _ => None,
+        }
+    }
+
+    /// Whether it is yes. Missing is not.
+    pub const fn is_yes(self) -> bool {
+        matches!(self, Self::Truth(true))
+    }
+}
+
+/// An expression with every name resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Code {
+    Fixed(Value),
+    Column(usize),
+    /// A value so many candles ago.
+    Past(Box<Code>, Box<Code>),
+    Not(Box<Code>),
+    Minus(Box<Code>),
+    Math(MathOp, Box<Code>, Box<Code>),
+    Compare(CompareOp, Box<Code>, Box<Code>),
+    All(Vec<Code>),
+    Any(Vec<Code>),
+    Choose(Box<[Code; 3]>),
+    Function(Function, Vec<Code>),
+    /// A value less its value so many candles ago.
+    Change(Box<Code>, usize),
+    /// Whether the first value crosses the second.
+    Cross(Cross, Box<[Code; 2]>),
+}
+
+/// Which way one value crosses another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cross {
+    Above,
+    Below,
+    Either,
+}
+
+/// Built-in calculations on one candle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Function {
+    Abs,
+    Sign,
+    Min,
+    Max,
+    Sqrt,
+    Log,
+    Exp,
+    Power,
+    Floor,
+    Ceil,
+    Round,
+    IsMissing,
+    OrElse,
+}
+
+impl Function {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "abs" => Self::Abs,
+            "sign" => Self::Sign,
+            "min" => Self::Min,
+            "max" => Self::Max,
+            "sqrt" => Self::Sqrt,
+            "log" => Self::Log,
+            "exp" => Self::Exp,
+            "power" => Self::Power,
+            "floor" => Self::Floor,
+            "ceil" => Self::Ceil,
+            "round" => Self::Round,
+            "is_missing" => Self::IsMissing,
+            "or_else" => Self::OrElse,
+            _ => return None,
+        })
+    }
+
+    fn apply(self, a: Value, b: Value) -> Value {
+        match self {
+            Self::IsMissing => return Value::Truth(a == Value::Missing),
+            Self::OrElse => return if a == Value::Missing { b } else { a },
+            _ => {}
+        }
+        let Some(x) = a.number() else {
+            return Value::Missing;
+        };
+        let two = |with: fn(f64, f64) -> f64| b.number().map(|y| with(x, y));
+        Value::from_number(match self {
+            Self::Abs => Some(x.abs()),
+            Self::Sign => Some(if x == 0.0 { 0.0 } else { x.signum() }),
+            Self::Min => two(f64::min),
+            Self::Max => two(f64::max),
+            Self::Sqrt => Some(x.sqrt()),
+            Self::Log => Some(x.ln()),
+            Self::Exp => Some(x.exp()),
+            Self::Power => two(f64::powf),
+            Self::Floor => Some(x.floor()),
+            Self::Ceil => Some(x.ceil()),
+            Self::Round => Some(x.round()),
+            Self::IsMissing | Self::OrElse => None,
+        })
+    }
+}
+
+/// The recent values of every column.
+#[derive(Debug, Clone)]
+pub struct Table {
+    width: usize,
+    depth: usize,
+    cells: Vec<Value>,
+    /// The row of the current candle.
+    current: usize,
+    /// Rows written so far, up to `depth`.
+    rows: usize,
+    /// What is left of the candle's allowance of work.
+    work: Cell<u32>,
+}
+
+impl Table {
+    pub fn new(width: usize, depth: usize) -> Self {
+        Self {
+            width,
+            depth,
+            cells: vec![Value::Missing; width * depth],
+            current: depth - 1,
+            rows: 0,
+            work: Cell::new(0),
+        }
+    }
+
+    pub const fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// Starts a new candle with every value missing and `work` to spend.
+    pub fn start_row(&mut self, work: u32) {
+        self.current = (self.current + 1) % self.depth;
+        self.rows = (self.rows + 1).min(self.depth);
+        let start = self.current * self.width;
+        self.cells[start..start + self.width].fill(Value::Missing);
+        self.work.set(work);
+    }
+
+    pub fn set(&mut self, column: usize, value: Value) {
+        self.cells[self.current * self.width + column] = value;
+    }
+
+    /// The value of `column` some candles ago; missing before the first.
+    pub fn get(&self, column: usize, back: usize) -> Value {
+        if back >= self.rows {
+            return Value::Missing;
+        }
+        let row = (self.current + self.depth - back) % self.depth;
+        self.cells[row * self.width + column]
+    }
+
+    /// Overwrites a value some candles ago, when restoring a run.
+    pub fn put_back(&mut self, column: usize, back: usize, value: Value) {
+        if back < self.rows {
+            let row = (self.current + self.depth - back) % self.depth;
+            self.cells[row * self.width + column] = value;
+        }
+    }
+
+    /// Spends one unit of work; false when the allowance is gone.
+    pub fn spend(&self) -> bool {
+        let left = self.work.get();
+        self.work.set(left.saturating_sub(1));
+        left > 0
+    }
+
+    pub fn is_spent(&self) -> bool {
+        self.work.get() == 0
+    }
+}
+
+impl Code {
+    /// Its value on the current candle.
+    pub fn value(&self, table: &Table) -> Value {
+        self.value_at(table, 0)
+    }
+
+    fn value_at(&self, table: &Table, back: usize) -> Value {
+        if !table.spend() {
+            return Value::Missing;
+        }
+        let at = |code: &Self| code.value_at(table, back);
+        match self {
+            Self::Fixed(value) => *value,
+            Self::Column(column) => table.get(*column, back),
+            Self::Past(of, by) => match at(by).number() {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Some(by) if (0.0..=MAX_BACK as f64).contains(&by) => {
+                    of.value_at(table, back + by as usize)
+                }
+                _ => Value::Missing,
+            },
+            Self::Not(code) => Value::Truth(!at(code).is_yes()),
+            Self::Minus(code) => Value::from_number(at(code).number().map(|x| -x)),
+            Self::Math(op, left, right) => {
+                let (left, right) = (at(left).number(), at(right).number());
+                Value::from_number(left.zip(right).map(|(x, y)| match op {
+                    MathOp::Add => x + y,
+                    MathOp::Subtract => x - y,
+                    MathOp::Multiply => x * y,
+                    MathOp::Divide => x / y,
+                    MathOp::Remainder => x - y * (x / y).floor(),
+                }))
+            }
+            Self::Compare(op, left, right) => Value::Truth(compare(*op, at(left), at(right))),
+            Self::All(codes) => Value::Truth(codes.iter().all(|code| at(code).is_yes())),
+            Self::Any(codes) => Value::Truth(codes.iter().any(|code| at(code).is_yes())),
+            Self::Choose(codes) => {
+                let [when, then, otherwise] = codes.as_ref();
+                if at(when).is_yes() {
+                    at(then)
+                } else {
+                    at(otherwise)
+                }
+            }
+            Self::Function(function, inputs) => {
+                let input = |index: usize| inputs.get(index).map_or(Value::Missing, at);
+                function.apply(input(0), input(1))
+            }
+            Self::Change(of, by) => {
+                let before = of.value_at(table, back + by).number();
+                Value::from_number(
+                    at(of)
+                        .number()
+                        .zip(before)
+                        .map(|(now, before)| now - before),
+                )
+            }
+            Self::Cross(way, pair) => {
+                let [a, b] = pair.as_ref();
+                let now = (at(a), at(b));
+                let before = (a.value_at(table, back + 1), b.value_at(table, back + 1));
+                let above = compare(CompareOp::Above, now.0, now.1)
+                    && compare(CompareOp::AtMost, before.0, before.1);
+                let below = compare(CompareOp::Below, now.0, now.1)
+                    && compare(CompareOp::AtLeast, before.0, before.1);
+                Value::Truth(match way {
+                    Cross::Above => above,
+                    Cross::Below => below,
+                    Cross::Either => above || below,
+                })
+            }
+        }
+    }
+
+    /// Whether any column it reads passes `test`.
+    fn reads(&self, test: &dyn Fn(usize) -> bool) -> bool {
+        match self {
+            Self::Fixed(_) => false,
+            Self::Column(column) => test(*column),
+            Self::Not(a) | Self::Minus(a) | Self::Change(a, _) => a.reads(test),
+            Self::Cross(_, pair) => pair.iter().any(|code| code.reads(test)),
+            Self::Past(a, b) | Self::Math(_, a, b) | Self::Compare(_, a, b) => {
+                a.reads(test) || b.reads(test)
+            }
+            Self::All(codes) | Self::Any(codes) | Self::Function(_, codes) => {
+                codes.iter().any(|code| code.reads(test))
+            }
+            Self::Choose(codes) => codes.iter().any(|code| code.reads(test)),
+        }
+    }
+
+    /// Its value when it reads no column at all.
+    fn fixed(&self) -> Option<Value> {
+        if let Self::Fixed(value) = self {
+            return Some(*value);
+        }
+        if self.reads(&|_| true) {
+            return None;
+        }
+        let table = Table::new(0, 1);
+        // Plenty for a number anyone would write.
+        table.work.set(100_000);
+        let value = self.value(&table);
+        (!table.is_spent()).then_some(value)
+    }
+
+    /// How many candles back it can look.
+    fn reach(&self) -> usize {
+        match self {
+            Self::Fixed(_) | Self::Column(_) => 0,
+            Self::Not(a) | Self::Minus(a) => a.reach(),
+            Self::Change(of, by) => by + of.reach(),
+            Self::Cross(_, pair) => 1 + pair[0].reach().max(pair[1].reach()),
+            Self::Math(_, a, b) | Self::Compare(_, a, b) => a.reach().max(b.reach()),
+            Self::All(codes) | Self::Any(codes) | Self::Function(_, codes) => {
+                codes.iter().map(Self::reach).max().unwrap_or(0)
+            }
+            Self::Choose(codes) => codes.iter().map(Self::reach).max().unwrap_or(0),
+            Self::Past(of, by) => {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let back = match by.fixed() {
+                    Some(Value::Number(by)) => by as usize,
+                    _ => CHANGING_BACK,
+                };
+                (back + of.reach()).max(by.reach())
+            }
+        }
+    }
+}
+
+fn compare(op: CompareOp, left: Value, right: Value) -> bool {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let order = match (left, right) {
+        (Value::Number(a), Value::Number(b)) => a.partial_cmp(&b),
+        (Value::Clock(a), Value::Clock(b)) => Some(a.cmp(&b)),
+        (Value::Truth(a), Value::Truth(b)) => Some(a.cmp(&b)),
+        (Value::Text(a), Value::Text(b)) => Some(a.cmp(&b)),
+        _ => None,
+    };
+    order.is_some_and(|order| match op {
+        CompareOp::Above => order == Greater,
+        CompareOp::AtLeast => order != Less,
+        CompareOp::Below => order == Less,
+        CompareOp::AtMost => order != Greater,
+        CompareOp::Equal => order == Equal,
+        CompareOp::NotEqual => order != Equal,
+    })
+}
+
+/// Work done on every candle before the rules.
+#[derive(Debug, Clone)]
+pub enum Prepare {
+    /// Works out a calculation into its column.
+    Column(usize, Code),
+    /// Moves a built-in calculation on by one candle.
+    Series(usize),
+}
+
+/// A built-in calculation over several candles.
+#[derive(Debug, Clone)]
+pub struct Series {
+    /// It as it starts.
+    pub engine: Engine,
+    /// Its changing inputs.
+    pub inputs: Vec<Code>,
+    /// The first of its [`OUTPUTS`] columns.
+    pub column: usize,
+    key: &'static str,
+    fixed: Vec<f64>,
+}
+
+/// A step with every name resolved.
+#[derive(Debug, Clone)]
+pub enum Do {
+    Set(usize, Code),
+    If(Vec<(Code, Vec<Do>)>, Vec<Do>),
+    Repeat {
+        counter: usize,
+        from: Code,
+        to: Code,
+        body: Vec<Do>,
+    },
+    Leave,
+    Enter(Box<Enter>),
+    Protect(Option<String>, Protect),
+    Close(Option<String>),
+    Cancel(Option<String>),
+}
+
+/// An [`Entry`] with every name resolved.
+#[derive(Debug, Clone)]
+pub struct Enter {
+    pub id: String,
+    pub side: Side,
+    pub unit: Unit,
+    pub size: Code,
+    pub limit: Option<Code>,
+    pub trigger: Option<Code>,
+    pub exits: Protect,
+}
+
+/// What an entry's size counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Lots,
+    Units,
+    Money,
+    EquityPercent,
+}
+
+/// How a level is measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    Points,
+    Percent,
+    Price,
+}
+
+/// A [`Level`] with every name resolved.
+pub type Placed = (Measure, Code);
+
+/// A [`Protection`] with every name resolved.
+#[derive(Debug, Clone, Default)]
+pub struct Protect {
+    pub stop: Option<Placed>,
+    pub target: Option<Placed>,
+    /// How far behind, and where it starts.
+    pub trail: Option<(Placed, Option<Placed>)>,
+}
+
+/// A checked strategy, ready to run.
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub width: usize,
+    pub depth: usize,
+    pub prepare: Vec<Prepare>,
+    pub series: Vec<Series>,
+    /// Remembered values: column and start.
+    pub remembered: Vec<(usize, Value)>,
+    /// The columns a saved run keeps: everything not worked out from prices.
+    pub kept: Vec<usize>,
+    pub rules: Vec<Do>,
+    pub exits: Exits,
+}
+
+/// The first of the account's columns.
+pub const ACCOUNT_COLUMN: usize = CANDLE_WORDS.len();
+
+impl Program {
+    /// Checks a strategy and resolves every name in it.
+    pub fn compile(file: &StrategyFile) -> Result<Self, Vec<Problem>> {
+        let mut c = Compiler::new(file.test.ema_start);
+        c.file(file);
+        if !c.problems.is_empty() {
+            return Err(c.problems);
+        }
+        let depth = c.reach + 1;
+        if depth.saturating_mul(c.columns.len()) > MAX_CELLS {
+            return Err(vec![Problem {
+                place: "/".to_owned(),
+                message: "it looks too far back over too many values at once".to_owned(),
+            }]);
+        }
+        let kept = (0..c.columns.len())
+            .filter(|&column| c.columns[column] != Column::Prices)
+            .collect();
+        Ok(Self {
+            width: c.columns.len(),
+            depth,
+            prepare: c.prepare,
+            series: c.series,
+            remembered: c.remembered,
+            kept,
+            rules: c.rules,
+            exits: file.exits.clone(),
+        })
+    }
+}
+
+/// What a column depends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    /// Prices alone.
+    Prices,
+    /// The account or the rules.
+    Rules,
+    /// A repeat's counter.
+    Counter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Named {
+    Setting(Value),
+    Calculation(usize),
+    /// Remembered, or named for one candle.
+    Changing(usize),
+    Counter(usize),
+}
+
+struct Compiler {
+    problems: Vec<Problem>,
+    path: Vec<String>,
+    levels: usize,
+    names: HashMap<String, (Named, Kind)>,
+    texts: Vec<String>,
+    columns: Vec<Column>,
+    prepare: Vec<Prepare>,
+    series: Vec<Series>,
+    remembered: Vec<(usize, Value)>,
+    rules: Vec<Do>,
+    reach: usize,
+    steps: usize,
+    entry_ids: Vec<String>,
+    default_exits: Protect,
+    ema_start: EmaStart,
+}
+
+type Compiled = (Code, Kind);
+
+const NOTHING: Compiled = (Code::Fixed(Value::Missing), Kind::Unknown);
+
+impl Compiler {
+    fn new(ema_start: EmaStart) -> Self {
+        let mut columns = vec![Column::Prices; CANDLE_WORDS.len()];
+        columns.resize(CANDLE_WORDS.len() + ACCOUNT_WORDS.len(), Column::Rules);
+        Self {
+            problems: Vec::new(),
+            path: Vec::new(),
+            levels: 0,
+            names: HashMap::new(),
+            texts: Vec::new(),
+            columns,
+            prepare: Vec::new(),
+            series: Vec::new(),
+            remembered: Vec::new(),
+            rules: Vec::new(),
+            reach: 0,
+            steps: 0,
+            entry_ids: Vec::new(),
+            default_exits: Protect::default(),
+            ema_start,
+        }
+    }
+
+    fn problem(&mut self, message: impl Into<String>) {
+        // Enough to work through; one mistake can cause many more.
+        if self.problems.len() < 50 {
+            self.problems.push(Problem {
+                place: format!("/{}", self.path.join("/")),
+                message: message.into(),
+            });
+        }
+    }
+
+    /// Runs `work` one part further into the file, `levels` of JSON deeper.
+    fn within<T: Default>(
+        &mut self,
+        part: &dyn ToString,
+        levels: usize,
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.path.push(part.to_string());
+        self.levels += levels;
+        let done = if self.levels > MAX_LEVELS {
+            self.problem("this is nested too deeply; give a part of it a name of its own");
+            T::default()
+        } else {
+            work(self)
+        };
+        self.levels -= levels;
+        self.path.pop();
+        done
+    }
+
+    fn column(&mut self, kind: Column) -> usize {
+        self.columns.push(kind);
+        self.columns.len() - 1
+    }
+
+    fn comment(&mut self, comment: Option<&String>) {
+        if comment.is_some_and(|text| {
+            text.chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+        }) {
+            self.problem("the comment has a character that can't be shown");
+        }
+    }
+
+    fn text(&mut self, text: &str, what: &str) {
+        if text.chars().any(char::is_control) {
+            self.problem(format!("{what} has a character that can't be shown"));
+        }
+    }
+
+    /// Checks a new name and gives it to `named`.
+    fn name(&mut self, name: &str, named: Named, kind: Kind) {
+        let mut chars = name.chars();
+        let starts = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+        if !starts || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') || name.len() > 64 {
+            self.problem(format!(
+                "{name:?} can't be a name: use up to 64 letters, digits and _, not starting with a digit"
+            ));
+        } else if words::is_taken(name) {
+            self.problem(format!(
+                "{name} already means something; choose another name"
+            ));
+        } else if self.names.contains_key(name) {
+            self.problem(format!("there are two values called {name}"));
+        } else {
+            self.names.insert(name.to_owned(), (named, kind));
+        }
+    }
+
+    fn intern(&mut self, text: &str) -> Value {
+        let index = self
+            .texts
+            .iter()
+            .position(|known| known == text)
+            .unwrap_or_else(|| {
+                self.texts.push(text.to_owned());
+                self.texts.len() - 1
+            });
+        u32::try_from(index).map_or(Value::Missing, Value::Text)
+    }
+
+    fn file(&mut self, file: &StrategyFile) {
+        if file.format != FORMAT || file.version != VERSION {
+            self.problem(format!(
+                "this is not a version {VERSION} FlintTrade strategy"
+            ));
+            return;
+        }
+        if file.name.trim().is_empty() || file.name.chars().count() > 200 {
+            self.problem("give the strategy a name of up to 200 characters");
+        }
+        self.text(&file.name, "the name");
+        self.comment(file.comment.as_ref());
+        self.comment(file.rules_comment.as_ref());
+        self.prices(file);
+        self.within(&"settings", 2, |c| {
+            for (index, setting) in file.settings.iter().enumerate() {
+                c.within(&index, 1, |c| {
+                    c.comment(setting.comment.as_ref());
+                    if let Some(label) = &setting.label {
+                        c.text(label, "the label");
+                    }
+                    if let Err(message) = setting.kind.check() {
+                        c.problem(message);
+                    }
+                    #[allow(clippy::cast_precision_loss)] // bounded to 2^53 by its check
+                    let (value, kind) = match &setting.kind {
+                        SettingKind::Whole { value, .. } => {
+                            (Value::Number(*value as f64), Kind::Number)
+                        }
+                        SettingKind::Number { value, .. } => {
+                            (Value::from_number(Some(*value)), Kind::Number)
+                        }
+                        SettingKind::YesNo { value } => (Value::Truth(*value), Kind::Truth),
+                        SettingKind::Choice { value, options } => {
+                            for option in options {
+                                c.text(option, "a choice");
+                            }
+                            (c.intern(value), Kind::Text)
+                        }
+                        SettingKind::Clock { value } => {
+                            (Value::Clock(value.minutes()), Kind::Clock)
+                        }
+                    };
+                    c.name(&setting.name, Named::Setting(value), kind);
+                });
+            }
+        });
+        self.within(&"calculations", 2, |c| {
+            for (index, calculation) in file.calculations.iter().enumerate() {
+                c.within(&index, 1, |c| {
+                    c.comment(calculation.comment.as_ref());
+                    let (code, kind) = c.within(&"value", 0, |c| {
+                        let (code, kind) = c.expr(&calculation.value);
+                        if !c.is_prices(&code) {
+                            c.problem(
+                                "a calculation can only read prices, settings and calculations; move this into the rules",
+                            );
+                        }
+                        Some((code, kind))
+                    }).unwrap_or(NOTHING);
+                    let column = c.column(Column::Prices);
+                    c.prepare.push(Prepare::Column(column, code));
+                    c.name(&calculation.name, Named::Calculation(column), kind);
+                });
+            }
+        });
+        self.within(&"remembered", 2, |c| {
+            for (index, remembered) in file.remembered.iter().enumerate() {
+                c.within(&index, 1, |c| {
+                    c.comment(remembered.comment.as_ref());
+                    let (code, kind) = c.expr(&remembered.start);
+                    let start = code.fixed().unwrap_or_else(|| {
+                        c.problem("it must start from a number, a setting or None");
+                        Value::Missing
+                    });
+                    let column = c.column(Column::Rules);
+                    c.remembered.push((column, start));
+                    c.name(&remembered.name, Named::Changing(column), kind);
+                });
+            }
+        });
+        self.within(&"exits", 1, |c| c.exits(file));
+        self.within(&"test", 1, |c| {
+            c.comment(file.test.comment.as_ref());
+            if file
+                .test
+                .tick
+                .is_some_and(|tick| tick <= flinttrade_core::Decimal::ZERO)
+            {
+                c.problem("the price step must be above zero");
+            }
+        });
+        collect_entry_ids(&file.rules, &mut self.entry_ids);
+        self.rules = self.within(&"rules", 2, |c| c.block(&file.rules, 0));
+    }
+
+    fn prices(&mut self, file: &StrategyFile) {
+        let daily = !matches!(file.prices.candle, CandleSize::Minutes(_));
+        self.within(&"prices", 1, |c| {
+            if let CandleSize::Minutes(minutes) = file.prices.candle
+                && !(1..=1440).contains(&minutes)
+            {
+                c.problem("a candle is 1 to 1440 minutes, 1d or 1w");
+            }
+            if daily && file.prices.holding == Holding::Intraday {
+                c.problem("a strategy on daily or weekly candles must hold overnight");
+            }
+        });
+    }
+
+    fn exits(&mut self, file: &StrategyFile) {
+        let exits = &file.exits;
+        self.comment(exits.comment.as_ref());
+        self.default_exits = self.within(&"protection", 1, |c| c.protection(&exits.protection));
+        if exits.open_entries == 0 {
+            self.problem("allow at least one open entry");
+        }
+        if exits.entries_per_day == Some(0) {
+            self.problem("allow at least one entry a day");
+        }
+        if !matches!(file.prices.candle, CandleSize::Minutes(_))
+            && (exits.square_off.is_some() || exits.last_entry.is_some())
+        {
+            self.problem("a time of day needs candles shorter than a day");
+        }
+    }
+
+    fn is_prices(&self, code: &Code) -> bool {
+        !code.reads(&|column| self.columns[column] != Column::Prices)
+    }
+
+    /// An expression used by the rules, of the kind they need.
+    fn wanted(&mut self, part: &str, expr: &Expr, wanted: Kind) -> Code {
+        self.within(&part, 1, |c| {
+            let (code, kind) = c.expr(expr);
+            if !kind.fits(wanted) {
+                c.problem(format!("this needs {}, not {}", wanted.name(), kind.name()));
+            }
+            Some(code)
+        })
+        .unwrap_or(NOTHING.0)
+    }
+
+    fn expr(&mut self, expr: &Expr) -> Compiled {
+        let (code, kind) = self.expr_inner(expr);
+        self.reach = self.reach.max(code.reach());
+        (code, kind)
+    }
+
+    /// An inner expression, `levels` of JSON deeper.
+    fn inner(&mut self, part: &dyn ToString, levels: usize, expr: &Expr) -> Compiled {
+        self.within(part, levels, |c| Some(c.expr_inner(expr)))
+            .unwrap_or(NOTHING)
+    }
+
+    fn inner_wanted(
+        &mut self,
+        part: &dyn ToString,
+        levels: usize,
+        expr: &Expr,
+        wanted: Kind,
+    ) -> Code {
+        self.within(part, levels, |c| {
+            let (code, kind) = c.expr_inner(expr);
+            if !kind.fits(wanted) {
+                c.problem(format!("this needs {}, not {}", wanted.name(), kind.name()));
+            }
+            Some(code)
+        })
+        .unwrap_or(NOTHING.0)
+    }
+
+    fn expr_inner(&mut self, expr: &Expr) -> Compiled {
+        let two = 2;
+        match expr {
+            Expr::Number(number) => {
+                if !number.is_finite() {
+                    self.problem("the number must be finite");
+                }
+                (Code::Fixed(Value::from_number(Some(*number))), Kind::Number)
+            }
+            Expr::Truth(truth) => (Code::Fixed(Value::Truth(*truth)), Kind::Truth),
+            Expr::Text(text) => {
+                self.text(text, "the word");
+                if crate::file::Clock::from_code(text).is_some() {
+                    self.problem("write a time as a time, not as a word");
+                }
+                (Code::Fixed(self.intern(text)), Kind::Text)
+            }
+            Expr::Clock(clock) => (Code::Fixed(Value::Clock(clock.minutes())), Kind::Clock),
+            Expr::Missing => NOTHING,
+            Expr::Name(name) => self.read_name(name),
+            Expr::Past { of, back } => {
+                let (of, kind) = self.inner(&"past/of", two, of);
+                let back = self.inner_wanted(&"past/back", two, back, Kind::Number);
+                self.past(of, back, kind)
+            }
+            Expr::Not(inner) => (
+                Code::Not(Box::new(self.inner_wanted(&"not", 1, inner, Kind::Truth))),
+                Kind::Truth,
+            ),
+            Expr::Minus(inner) => (
+                Code::Minus(Box::new(self.inner_wanted(
+                    &"minus",
+                    1,
+                    inner,
+                    Kind::Number,
+                ))),
+                Kind::Number,
+            ),
+            Expr::Math { op, left, right } => {
+                let left = self.inner_wanted(&"math/left", two, left, Kind::Number);
+                let right = self.inner_wanted(&"math/right", two, right, Kind::Number);
+                (
+                    Code::Math(*op, Box::new(left), Box::new(right)),
+                    Kind::Number,
+                )
+            }
+            Expr::Compare { op, left, right } => {
+                let (left, left_kind) = self.inner(&"compare/left", two, left);
+                let (right, right_kind) = self.inner(&"compare/right", two, right);
+                if !left_kind.fits(right_kind) {
+                    self.problem(format!(
+                        "{} can't be compared with {}",
+                        left_kind.name(),
+                        right_kind.name()
+                    ));
+                }
+                let ordered = !matches!(op, CompareOp::Equal | CompareOp::NotEqual);
+                if ordered
+                    && [left_kind, right_kind]
+                        .iter()
+                        .any(|kind| matches!(kind, Kind::Truth | Kind::Text))
+                {
+                    self.problem("only numbers and times can be above or below each other");
+                }
+                (
+                    Code::Compare(*op, Box::new(left), Box::new(right)),
+                    Kind::Truth,
+                )
+            }
+            Expr::All(parts) => (Code::All(self.parts("all", parts)), Kind::Truth),
+            Expr::Any(parts) => (Code::Any(self.parts("any", parts)), Kind::Truth),
+            Expr::Choose {
+                when,
+                then,
+                otherwise,
+            } => {
+                let when = self.inner_wanted(&"choose/when", two, when, Kind::Truth);
+                let (then, kind) = self.inner(&"choose/then", two, then);
+                let (otherwise, other_kind) = self.inner(&"choose/otherwise", two, otherwise);
+                if !kind.fits(other_kind) {
+                    self.problem("both values must be of the same kind");
+                }
+                (
+                    Code::Choose(Box::new([when, then, otherwise])),
+                    known(kind, other_kind),
+                )
+            }
+            Expr::Call { name, inputs } => self.call(name, inputs),
+        }
+    }
+
+    fn parts(&mut self, part: &str, exprs: &[Expr]) -> Vec<Code> {
+        if exprs.len() < 2 {
+            self.problem("this joins at least two questions");
+        }
+        exprs
+            .iter()
+            .enumerate()
+            .map(|(index, expr)| {
+                self.inner_wanted(&format!("{part}/{index}"), 2, expr, Kind::Truth)
+            })
+            .collect()
+    }
+
+    fn read_name(&mut self, name: &str) -> Compiled {
+        if let Some((named, kind)) = self.names.get(name) {
+            let code = match named {
+                Named::Setting(value) => Code::Fixed(*value),
+                Named::Calculation(column) | Named::Changing(column) | Named::Counter(column) => {
+                    Code::Column(*column)
+                }
+            };
+            return (code, *kind);
+        }
+        let built_in = CANDLE_WORDS.iter().chain(ACCOUNT_WORDS);
+        for (column, word) in built_in.enumerate() {
+            if word.name == name {
+                return (Code::Column(column), word.kind);
+            }
+        }
+        self.problem(format!("nothing called {name} is set before this"));
+        NOTHING
+    }
+
+    /// A value some candles ago.
+    fn past(&mut self, of: Code, back: Code, kind: Kind) -> Compiled {
+        if of.reads(&|column| self.columns[column] == Column::Counter) {
+            self.problem("a repeat's counter has no value on earlier candles");
+            return NOTHING;
+        }
+        if let Some(back) = back.fixed() {
+            let whole = back
+                .number()
+                .is_some_and(|n| n.fract() == 0.0 && (0.0..=MAX_BACK as f64).contains(&n));
+            if !whole {
+                self.problem(format!(
+                    "look back a whole number of candles, up to {MAX_BACK}"
+                ));
+                return NOTHING;
+            }
+        }
+        (Code::Past(Box::new(of), Box::new(back)), kind)
+    }
+
+    fn call(&mut self, name: &str, given: &[Expr]) -> Compiled {
+        let Some(word) = words::find_call(name) else {
+            self.problem(format!("there is no calculation called {name}"));
+            return NOTHING;
+        };
+        let needed = word.inputs.iter().filter(|i| i.default.is_none()).count();
+        if given.len() < needed || given.len() > word.inputs.len() {
+            let names: Vec<_> = word.inputs.iter().map(|input| input.name).collect();
+            self.problem(format!("{name} takes ({})", names.join(", ")));
+            return NOTHING;
+        }
+        let mut changing = Vec::new();
+        let mut fixed = Vec::new();
+        let mut kinds = Vec::new();
+        let before = self.problems.len();
+        for (index, input) in word.inputs.iter().enumerate() {
+            let Some(expr) = given.get(index) else {
+                fixed.push(input.default.unwrap_or(f64::NAN));
+                continue;
+            };
+            let part = format!("call/inputs/{index}");
+            let wanted = match input.takes {
+                Takes::Any => Kind::Unknown,
+                Takes::Truth => Kind::Truth,
+                Takes::Number | Takes::Period | Takes::Fixed => Kind::Number,
+            };
+            match input.takes {
+                Takes::Period | Takes::Fixed => {
+                    let code = self.inner_wanted(&part, 3, expr, wanted);
+                    let number = code.fixed().and_then(Value::number);
+                    let period = number
+                        .is_some_and(|n| n.fract() == 0.0 && (1.0..=MAX_BACK as f64).contains(&n));
+                    if input.takes == Takes::Period && !period {
+                        self.problem(format!(
+                            "{name}'s {} must be a whole number from 1 to {MAX_BACK} that stays the same",
+                            input.name
+                        ));
+                    } else if number.is_none() {
+                        self.problem(format!(
+                            "{name}'s {} must be a number that stays the same",
+                            input.name
+                        ));
+                    }
+                    fixed.push(number.unwrap_or(f64::NAN));
+                }
+                Takes::Number | Takes::Truth | Takes::Any => {
+                    let (code, kind) = self.inner(&part, 3, expr);
+                    if !kind.fits(wanted) {
+                        self.problem(format!(
+                            "{name}'s {} needs {}, not {}",
+                            input.name,
+                            wanted.name(),
+                            kind.name()
+                        ));
+                    }
+                    changing.push(code);
+                    kinds.push(kind);
+                }
+            }
+        }
+        if self.problems.len() > before {
+            return (Code::Fixed(Value::Missing), word.gives);
+        }
+        if let Some((key, output, engine)) = series::engine(name, &fixed, self.ema_start) {
+            return match engine {
+                Ok(engine) => (
+                    self.series(key, output, engine, changing, fixed),
+                    word.gives,
+                ),
+                Err(error) => {
+                    self.problem(format!("{name} can't use these numbers ({})", error.code()));
+                    NOTHING
+                }
+            };
+        }
+        if let Some(function) = Function::from_name(name) {
+            let mut kind = word.gives;
+            if function == Function::OrElse {
+                if !kinds[0].fits(kinds[1]) {
+                    self.problem("both values must be of the same kind");
+                }
+                kind = known(kinds[0], kinds[1]);
+            }
+            return (Code::Function(function, changing), kind);
+        }
+        self.against_earlier(name, changing, &fixed, word.gives)
+    }
+
+    /// Calculations that compare a value with itself on an earlier candle.
+    /// These work on anything, not only on prices.
+    fn against_earlier(
+        &mut self,
+        name: &str,
+        mut inputs: Vec<Code>,
+        fixed: &[f64],
+        gives: Kind,
+    ) -> Compiled {
+        if inputs
+            .iter()
+            .any(|code| code.reads(&|column| self.columns[column] == Column::Counter))
+        {
+            self.problem("a repeat's counter has no value on earlier candles");
+            return NOTHING;
+        }
+        let way = match name {
+            "crosses_above" => Cross::Above,
+            "crosses_below" => Cross::Below,
+            "crosses" => Cross::Either,
+            _ => {
+                // Checked to be a whole number up to MAX_BACK.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let by = fixed.first().map_or(1, |by| *by as usize);
+                return (Code::Change(Box::new(inputs.remove(0)), by), gives);
+            }
+        };
+        let b = inputs.remove(1);
+        let a = inputs.remove(0);
+        (Code::Cross(way, Box::new([a, b])), gives)
+    }
+
+    /// The column of a built-in calculation, shared when it is already there.
+    fn series(
+        &mut self,
+        key: &'static str,
+        output: usize,
+        engine: Engine,
+        inputs: Vec<Code>,
+        fixed: Vec<f64>,
+    ) -> Code {
+        if !inputs.iter().all(|code| self.is_prices(code)) {
+            self.problem(
+                "a calculation over several candles can only read prices, settings and calculations, not values the rules change",
+            );
+            return NOTHING.0;
+        }
+        for known in &self.series {
+            if known.key == key && known.inputs == inputs && known.fixed == fixed {
+                return Code::Column(known.column + output);
+            }
+        }
+        if self.series.len() == MAX_SERIES {
+            self.problem(format!("use at most {MAX_SERIES} built-in calculations"));
+            return NOTHING.0;
+        }
+        for input in &inputs {
+            self.reach = self.reach.max(input.reach());
+        }
+        let column = self.columns.len();
+        self.columns.resize(column + OUTPUTS, Column::Prices);
+        self.prepare.push(Prepare::Series(self.series.len()));
+        self.series.push(Series {
+            engine,
+            inputs,
+            column,
+            key,
+            fixed,
+        });
+        Code::Column(column + output)
+    }
+
+    fn block(&mut self, steps: &[Step], repeats: usize) -> Vec<Do> {
+        let mut done = Vec::with_capacity(steps.len());
+        for (index, step) in steps.iter().enumerate() {
+            self.steps += 1;
+            if self.steps == MAX_STEPS + 1 {
+                self.problem(format!("use at most {MAX_STEPS} steps"));
+            }
+            if self.steps > MAX_STEPS {
+                break;
+            }
+            let last = index + 1 == steps.len();
+            let step = self.within(&index, 2, |c| {
+                c.comment(step.comment.as_ref());
+                c.within(&"action", 0, |c| c.action(step, last, repeats))
+            });
+            done.extend(step);
+        }
+        done
+    }
+
+    fn action(&mut self, step: &Step, last: bool, repeats: usize) -> Option<Do> {
+        Some(match &step.action {
+            Action::Note(text) => {
+                self.comment(Some(text));
+                if !last || step.comment.is_some() {
+                    self.problem(
+                        "a note goes at the end of a block; make it the next step's comment",
+                    );
+                }
+                return None;
+            }
+            Action::Set { name, value } => self.set(name, value),
+            Action::If {
+                when,
+                then,
+                otherwise_if,
+                otherwise,
+            } => self.within(&"if", 1, |c| {
+                let mut branches = vec![(
+                    c.wanted("when", when, Kind::Truth),
+                    c.within(&"do", 1, |c| c.block(then, repeats)),
+                )];
+                c.within(&"otherwise_if", 1, |c| {
+                    for (index, branch) in otherwise_if.iter().enumerate() {
+                        c.within(&index, 1, |c| {
+                            c.comment(branch.comment.as_ref());
+                            let when = c.wanted("when", &branch.when, Kind::Truth);
+                            let then = c.within(&"do", 1, |c| c.block(&branch.then, repeats));
+                            branches.push((when, then));
+                        });
+                    }
+                });
+                let otherwise = c.within(&"otherwise", 1, |c| c.block(otherwise, repeats));
+                Some(Do::If(branches, otherwise))
+            })?,
+            Action::Repeat {
+                counter,
+                from,
+                to,
+                body,
+            } => self.within(&"repeat", 1, |c| {
+                let from = c.wanted("from", from, Kind::Number);
+                let to = c.wanted("to", to, Kind::Number);
+                let column = c.column(Column::Counter);
+                // A counter's name lasts for its repeat, so two repeats in a
+                // row may both use `i`.
+                c.name(counter, Named::Counter(column), Kind::Number);
+                let body = c.within(&"do", 1, |c| c.block(body, repeats + 1));
+                if c.names
+                    .get(counter)
+                    .is_some_and(|(n, _)| *n == Named::Counter(column))
+                {
+                    c.names.remove(counter);
+                }
+                Some(Do::Repeat {
+                    counter: column,
+                    from,
+                    to,
+                    body,
+                })
+            })?,
+            Action::Leave => {
+                if repeats == 0 {
+                    self.problem("there is no repeat to leave here");
+                }
+                Do::Leave
+            }
+            Action::Enter(entry) => {
+                let entry = self.within(&"enter", 1, |c| Some(c.entry(entry)))?;
+                Do::Enter(Box::new(entry))
+            }
+            Action::Protect { id, protection } => self.within(&"protect", 1, |c| {
+                c.known_id(id.as_ref());
+                if protection.is_empty() {
+                    c.problem("give a stop, a target or a trailing stop");
+                }
+                let exits = c.within(&"protection", 1, |c| c.protection(protection));
+                Some(Do::Protect(id.clone(), exits))
+            })?,
+            Action::Close { id } => {
+                self.known_id(id.as_ref());
+                Do::Close(id.clone())
+            }
+            Action::Cancel { id } => {
+                self.known_id(id.as_ref());
+                Do::Cancel(id.clone())
+            }
+        })
+    }
+
+    fn set(&mut self, name: &str, value: &Expr) -> Do {
+        self.within(&"set", 1, |c| {
+            let (code, kind) = c
+                .within(&"value", 0, |c| Some(c.expr(value)))
+                .unwrap_or(NOTHING);
+            let column = match c.names.get(name).copied() {
+                Some((Named::Changing(column), known_kind)) => {
+                    if !kind.fits(known_kind) {
+                        c.problem(format!(
+                            "{name} holds {}, not {}",
+                            known_kind.name(),
+                            kind.name()
+                        ));
+                    }
+                    if known_kind == Kind::Unknown {
+                        c.names
+                            .insert(name.to_owned(), (Named::Changing(column), kind));
+                    }
+                    column
+                }
+                Some(_) => {
+                    c.problem(format!("{name} can't be changed by the rules"));
+                    0
+                }
+                None => {
+                    let column = c.column(Column::Rules);
+                    c.name(name, Named::Changing(column), kind);
+                    column
+                }
+            };
+            Some(Do::Set(column, code))
+        })
+        .unwrap_or(Do::Leave)
+    }
+
+    fn known_id(&mut self, id: Option<&String>) {
+        if let Some(id) = id
+            && !self.entry_ids.contains(id)
+        {
+            self.problem(format!("no entry is called {id:?}"));
+        }
+    }
+
+    fn entry(&mut self, entry: &Entry) -> Enter {
+        let id = entry_id(entry);
+        self.text(&id, "the entry's name");
+        if id.is_empty() || id.chars().count() > 100 {
+            self.problem("give the entry a name of up to 100 characters");
+        }
+        let (unit, part, size) = match &entry.size {
+            Size::Lots(size) => (Unit::Lots, "size/lots", size),
+            Size::Units(size) => (Unit::Units, "size/units", size),
+            Size::Money(size) => (Unit::Money, "size/money", size),
+            Size::EquityPercent(size) => (Unit::EquityPercent, "size/equity_percent", size),
+        };
+        let size = self.wanted(part, size, Kind::Number);
+        let price = |c: &mut Self, part: &str, expr: &Option<Expr>| {
+            expr.as_ref().map(|expr| c.wanted(part, expr, Kind::Number))
+        };
+        let limit = price(self, "limit", &entry.limit);
+        let trigger = price(self, "trigger", &entry.trigger);
+        let exits = if entry.protection.is_empty() {
+            self.default_exits.clone()
+        } else {
+            self.within(&"protection", 1, |c| c.protection(&entry.protection))
+        };
+        Enter {
+            id,
+            side: entry.side,
+            unit,
+            size,
+            limit,
+            trigger,
+            exits,
+        }
+    }
+
+    fn protection(&mut self, protection: &Protection) -> Protect {
+        let level = |c: &mut Self, part: &str, level: &Level| {
+            c.within(&part, 1, |c| Some(c.level(level)))
+                .unwrap_or((Measure::Points, NOTHING.0))
+        };
+        let stop = protection.stop.as_ref().map(|l| level(self, "stop", l));
+        let target = protection.target.as_ref().map(|l| level(self, "target", l));
+        let trail = protection.trail.as_ref().map(|Trail { by, after }| {
+            if matches!(by, Level::Price(_)) {
+                self.problem("a trailing stop follows by points or percent, not at a price");
+            }
+            (
+                level(self, "trail/by", by),
+                after.as_ref().map(|l| level(self, "trail/after", l)),
+            )
+        });
+        Protect {
+            stop,
+            target,
+            trail,
+        }
+    }
+
+    fn level(&mut self, level: &Level) -> Placed {
+        let (measure, part, expr) = match level {
+            Level::Points(expr) => (Measure::Points, "points", expr),
+            Level::Percent(expr) => (Measure::Percent, "percent", expr),
+            Level::Price(expr) => (Measure::Price, "price", expr),
+        };
+        (measure, self.wanted(part, expr, Kind::Number))
+    }
+}
+
+const fn known(a: Kind, b: Kind) -> Kind {
+    if matches!(a, Kind::Unknown) { b } else { a }
+}
+
+/// An entry's name: its own, or `buy` or `sell`.
+fn entry_id(entry: &Entry) -> String {
+    entry
+        .id
+        .clone()
+        .unwrap_or_else(|| entry.side.code().to_owned())
+}
+
+fn collect_entry_ids(steps: &[Step], ids: &mut Vec<String>) {
+    // Blocks nested past the limit are refused when they are checked; this
+    // stops short of them so a hostile file can't use up the stack.
+    fn walk(steps: &[Step], ids: &mut Vec<String>, depth: usize) {
+        if depth > MAX_LEVELS {
+            return;
+        }
+        for step in steps {
+            match &step.action {
+                Action::Enter(entry) => {
+                    let id = entry_id(entry);
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                Action::If {
+                    then,
+                    otherwise_if,
+                    otherwise,
+                    ..
+                } => {
+                    walk(then, ids, depth + 1);
+                    for branch in otherwise_if {
+                        walk(&branch.then, ids, depth + 1);
+                    }
+                    walk(otherwise, ids, depth + 1);
+                }
+                Action::Repeat { body, .. } => walk(body, ids, depth + 1),
+                _ => {}
+            }
+        }
+    }
+    walk(steps, ids, 0);
+}

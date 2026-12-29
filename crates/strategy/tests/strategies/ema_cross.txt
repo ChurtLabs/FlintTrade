@@ -1,0 +1,15 @@
+strategy("EMA cross", candle="15m", holding="overnight")
+
+f = setting(9, label="Fast")
+s = setting(21, label="Slow")
+
+fast = ema(close, f)
+slow = ema(close, s)
+
+test(path="nearest_first", tick=0.05)
+
+def on_candle():
+    if crosses_above(fast, slow):
+        buy(units=1, id="L")
+    if crosses_below(fast, slow):
+        sell(units=1, id="S")

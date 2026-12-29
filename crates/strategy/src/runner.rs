@@ -1,0 +1,760 @@
+//! Runs a strategy, one finished candle at a time.
+
+use std::fmt;
+
+use flinttrade_core::Decimal;
+use flinttrade_core::instrument::InstrumentId;
+use flinttrade_core::ist::IstDateTime;
+use serde::{Deserialize, Serialize};
+use time::Date;
+
+use crate::file::{Problem, Side, StrategyFile};
+use crate::orders::{
+    Account, Ask, Candle, ExitLevel, ExitLevels, FillReason, Filler, OrderRequest, OrderState,
+    OrderUpdate, Quantity, TrailLevel,
+};
+use crate::program::{
+    ACCOUNT_COLUMN, Code, Do, Enter, Measure, Placed, Prepare, Program, Protect, Table, Unit, Value,
+};
+use crate::series::{Bar, Engine};
+
+/// The parts of an expression one candle may work out before the strategy is
+/// stopped. A long strategy uses a few thousand; an endless one is caught in
+/// well under a second.
+const WORK_PER_CANDLE: u32 = 2_000_000;
+/// The most orders a strategy may ask for on one candle.
+const MAX_REQUESTS: usize = 100;
+/// Prices worked out in doubles are rounded to this many places, so
+/// 101.30000000000001 is 101.3 before anyone rounds it to a tick.
+const PRICE_PLACES: usize = 8;
+
+/// What a strategy asks for on one candle.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Decision {
+    /// The orders, in the order they were asked for.
+    pub requests: Vec<OrderRequest>,
+    /// Entries the rules wanted that were not asked for, and why.
+    pub skipped: Vec<Skipped>,
+}
+
+/// An order the rules wanted that was not asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    /// The entry's name.
+    pub id: String,
+    /// Why.
+    pub reason: SkipReason,
+}
+
+/// Why an order was not asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    /// Its size was missing, zero or below, or bought less than one lot.
+    NoSize,
+    /// Its price, or an exit it needs, was missing or not above zero.
+    NoPrice,
+    /// Its size needs the account's money, which was not given.
+    NoEquity,
+    /// As many entries are open as the strategy allows.
+    TooManyOpen,
+    /// The day's entries are used up.
+    TooManyToday,
+    /// It is past the time for new entries.
+    TooLate,
+}
+
+/// Why a strategy was stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunError {
+    /// A candle came out of order or twice.
+    OutOfOrder,
+    /// A candle whose high, low, open and close don't agree.
+    BadCandle,
+    /// The rules did too much work on one candle.
+    TooMuchWork,
+    /// The rules asked for too many orders on one candle.
+    TooManyOrders,
+    /// The candles given to restore a run are not the ones it saw.
+    OtherCandles,
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OutOfOrder => "a candle came out of order",
+            Self::BadCandle => "a candle's prices don't agree with each other",
+            Self::TooMuchWork => "the rules take too long on one candle",
+            Self::TooManyOrders => "the rules ask for too many orders on one candle",
+            Self::OtherCandles => "these are not the candles the strategy ran on",
+        })
+    }
+}
+
+impl std::error::Error for RunError {}
+
+/// A strategy at work on one instrument.
+///
+/// It gives the same answers for the same candles, account and updates,
+/// wherever it runs.
+#[derive(Debug, Clone)]
+pub struct Runner {
+    file: StrategyFile,
+    program: Program,
+    instrument: InstrumentId,
+    engines: Vec<Engine>,
+    table: Table,
+    progress: Progress,
+}
+
+/// What a runner keeps besides its table.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Progress {
+    first_candle: Option<IstDateTime>,
+    last_candle: Option<IstDateTime>,
+    candles: u64,
+    requests: u64,
+    /// Entries filled on the day of the last candle.
+    entries_today: u32,
+    /// When the open position was opened, and the candles since.
+    trade: Option<(IstDateTime, u64)>,
+}
+
+/// A run set aside, to carry on after a restart.
+///
+/// It holds what the rules changed. Everything worked out from prices is
+/// worked out again from the same candles.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedRun {
+    strategy: StrategyFile,
+    progress: Progress,
+    /// The rules' values on recent candles, the latest first.
+    kept: Vec<Vec<SavedValue>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedValue {
+    Missing,
+    Number(f64),
+    Truth(bool),
+    Text(u32),
+    Clock(u16),
+}
+
+impl From<Value> for SavedValue {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Missing => Self::Missing,
+            Value::Number(v) => Self::Number(v),
+            Value::Truth(v) => Self::Truth(v),
+            Value::Text(v) => Self::Text(v),
+            Value::Clock(v) => Self::Clock(v),
+        }
+    }
+}
+
+impl From<SavedValue> for Value {
+    fn from(value: SavedValue) -> Self {
+        match value {
+            SavedValue::Missing => Self::Missing,
+            SavedValue::Number(v) => Self::Number(v),
+            SavedValue::Truth(v) => Self::Truth(v),
+            SavedValue::Text(v) => Self::Text(v),
+            SavedValue::Clock(v) => Self::Clock(v),
+        }
+    }
+}
+
+/// Whether a block ran to its end.
+enum Flow {
+    On,
+    Leave,
+}
+
+impl Runner {
+    /// A runner for `file` on `instrument`, before its first candle.
+    ///
+    /// # Errors
+    ///
+    /// Every [`Problem`] in the strategy.
+    pub fn new(file: &StrategyFile, instrument: InstrumentId) -> Result<Self, Vec<Problem>> {
+        let program = Program::compile(file)?;
+        Ok(Self {
+            file: file.clone(),
+            engines: program.series.iter().map(|s| s.engine.clone()).collect(),
+            table: Table::new(program.width, program.depth),
+            program,
+            instrument,
+            progress: Progress::default(),
+        })
+    }
+
+    /// The strategy it runs.
+    #[must_use]
+    pub const fn file(&self) -> &StrategyFile {
+        &self.file
+    }
+
+    /// Takes a past candle to start the calculations, without running the
+    /// rules.
+    ///
+    /// # Errors
+    ///
+    /// [`RunError`] for a candle out of order or with bad prices.
+    pub fn warm_up(&mut self, candle: &Candle) -> Result<(), RunError> {
+        self.start(candle)?;
+        self.carry_remembered();
+        self.end()
+    }
+
+    /// Takes a finished candle and answers with the orders the rules want.
+    ///
+    /// `account` is the account after the candle, and `updates` is the news
+    /// of orders since the candle before.
+    ///
+    /// # Errors
+    ///
+    /// [`RunError`] when the strategy must be stopped. The runner is then of
+    /// no further use.
+    pub fn on_candle(
+        &mut self,
+        candle: &Candle,
+        account: &Account,
+        updates: &[OrderUpdate],
+    ) -> Result<Decision, RunError> {
+        self.start(candle)?;
+        self.read_account(candle, account, updates);
+        self.carry_remembered();
+        let mut turn = Turn {
+            candle,
+            account,
+            asked: Decision::default(),
+        };
+        // The rules are lent out while they run, so they can change the
+        // runner's values.
+        let rules = std::mem::take(&mut self.program.rules);
+        let ran = self.block(&rules, &mut turn);
+        self.program.rules = rules;
+        ran?;
+        self.square_off(&mut turn);
+        self.end()?;
+        Ok(turn.asked)
+    }
+
+    /// Sets the run aside.
+    #[must_use]
+    pub fn save(&self) -> SavedRun {
+        let rows = usize::try_from(self.progress.candles)
+            .unwrap_or(usize::MAX)
+            .min(self.table.depth());
+        SavedRun {
+            strategy: self.file.clone(),
+            progress: self.progress.clone(),
+            kept: (0..rows)
+                .map(|back| {
+                    let columns = self.program.kept.iter();
+                    columns
+                        .map(|&column| self.table.get(column, back).into())
+                        .collect()
+                })
+                .collect(),
+        }
+    }
+
+    /// Carries on with a saved run, given every candle it saw, in order.
+    ///
+    /// # Errors
+    ///
+    /// [`RestoreError`] when the saved strategy has a problem or the candles
+    /// are not the ones it ran on.
+    pub fn restore(
+        saved: &SavedRun,
+        instrument: InstrumentId,
+        candles: &[Candle],
+    ) -> Result<Self, RestoreError> {
+        let mut runner = Self::new(&saved.strategy, instrument).map_err(RestoreError::Strategy)?;
+        for candle in candles {
+            runner.warm_up(candle).map_err(RestoreError::Run)?;
+        }
+        let same = runner.progress.candles == saved.progress.candles
+            && runner.progress.first_candle == saved.progress.first_candle
+            && runner.progress.last_candle == saved.progress.last_candle;
+        if !same {
+            return Err(RestoreError::Run(RunError::OtherCandles));
+        }
+        for (back, row) in saved.kept.iter().enumerate() {
+            for (&column, &value) in runner.program.kept.iter().zip(row) {
+                runner.table.put_back(column, back, value.into());
+            }
+        }
+        runner.progress = saved.progress.clone();
+        Ok(runner)
+    }
+
+    /// Starts a row for the candle and works out everything that comes from
+    /// prices.
+    fn start(&mut self, candle: &Candle) -> Result<(), RunError> {
+        let progress = &mut self.progress;
+        if candle.close_time <= candle.open_time
+            || progress
+                .last_candle
+                .is_some_and(|last| candle.open_time <= last)
+        {
+            return Err(RunError::OutOfOrder);
+        }
+        let inside = |price: Decimal| candle.low <= price && price <= candle.high;
+        if !inside(candle.open) || !inside(candle.close) || candle.volume < Decimal::ZERO {
+            return Err(RunError::BadCandle);
+        }
+        let date = candle.open_time.date();
+        let new_day = progress.last_candle.is_none_or(|last| last.date() != date);
+        if new_day {
+            progress.entries_today = 0;
+        }
+        progress.first_candle.get_or_insert(candle.open_time);
+        progress.last_candle = Some(candle.open_time);
+
+        let bar = Bar {
+            high: to_f64(candle.high),
+            low: to_f64(candle.low),
+            close: to_f64(candle.close),
+            volume: to_f64(candle.volume),
+            new_day,
+        };
+        #[allow(clippy::cast_precision_loss)] // far below 2^53
+        let words = [
+            Value::Number(to_f64(candle.open)),
+            Value::Number(bar.high),
+            Value::Number(bar.low),
+            Value::Number(bar.close),
+            Value::Number(bar.volume),
+            Value::Clock(minute_of(candle.open_time)),
+            Value::Clock(minute_of(candle.close_time)),
+            Value::Number(f64::from(date.day())),
+            Value::Number(f64::from(u8::from(date.month()))),
+            Value::Number(f64::from(date.year())),
+            Value::Number(f64::from(date.weekday().number_from_monday())),
+            Value::Truth(new_day),
+            Value::Number(progress.candles as f64),
+        ];
+        const { assert!(ACCOUNT_COLUMN == 13) };
+        self.table.start_row(WORK_PER_CANDLE);
+        for (column, value) in words.into_iter().enumerate() {
+            self.table.set(column, value);
+        }
+        for step in &self.program.prepare {
+            match step {
+                Prepare::Column(column, code) => {
+                    let value = code.value(&self.table);
+                    self.table.set(*column, value);
+                }
+                Prepare::Series(index) => {
+                    let series = &self.program.series[*index];
+                    let inputs: Vec<Value> =
+                        series.inputs.iter().map(|c| c.value(&self.table)).collect();
+                    let values = self.engines[*index].update(bar, &inputs);
+                    for (offset, value) in values.into_iter().enumerate() {
+                        self.table.set(series.column + offset, value);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies each remembered value from the candle before.
+    fn carry_remembered(&mut self) {
+        for &(column, start) in &self.program.remembered {
+            let value = if self.progress.candles == 0 {
+                start
+            } else {
+                self.table.get(column, 1)
+            };
+            self.table.set(column, value);
+        }
+    }
+
+    fn end(&mut self) -> Result<(), RunError> {
+        if self.table.is_spent() {
+            return Err(RunError::TooMuchWork);
+        }
+        self.progress.candles += 1;
+        Ok(())
+    }
+
+    fn read_account(&mut self, candle: &Candle, account: &Account, updates: &[OrderUpdate]) {
+        let today = candle.open_time.date();
+        self.progress.entries_today += count_entries(updates, today);
+        let Some(position) = &account.position else {
+            self.progress.trade = None;
+            self.table.set(ACCOUNT_COLUMN, Value::Number(0.0));
+            return;
+        };
+        let candles = match self.progress.trade {
+            Some((opened_at, candles)) if opened_at == position.opened_at => {
+                candles + u64::from(candle.open_time > opened_at)
+            }
+            _ => 0,
+        };
+        self.progress.trade = Some((position.opened_at, candles));
+        let sign = match position.side {
+            Side::Buy => 1.0,
+            Side::Sell => -1.0,
+        };
+        let units = to_f64(position.units) * sign;
+        let entry = to_f64(position.average_price);
+        #[allow(clippy::cast_precision_loss)] // far below 2^53
+        let values = [
+            units,
+            entry,
+            (to_f64(candle.close) - entry) * units,
+            candles as f64,
+        ];
+        for (offset, value) in values.into_iter().enumerate() {
+            self.table
+                .set(ACCOUNT_COLUMN + offset, Value::from_number(Some(value)));
+        }
+    }
+
+    fn block(&mut self, steps: &[Do], turn: &mut Turn<'_>) -> Result<Flow, RunError> {
+        for step in steps {
+            if !self.table.spend() {
+                return Err(RunError::TooMuchWork);
+            }
+            match step {
+                Do::Set(column, code) => {
+                    let value = code.value(&self.table);
+                    self.table.set(*column, value);
+                }
+                Do::If(branches, otherwise) => {
+                    let table = &self.table;
+                    let chosen = branches
+                        .iter()
+                        .find(|(when, _)| when.value(table).is_yes())
+                        .map_or(otherwise, |(_, steps)| steps);
+                    if matches!(self.block(chosen, turn)?, Flow::Leave) {
+                        return Ok(Flow::Leave);
+                    }
+                }
+                Do::Repeat {
+                    counter,
+                    from,
+                    to,
+                    body,
+                } => {
+                    let bounds = from
+                        .value(&self.table)
+                        .number()
+                        .zip(to.value(&self.table).number());
+                    let Some((from, to)) = bounds else { continue };
+                    let mut number = from.ceil();
+                    while number < to {
+                        if !self.table.spend() {
+                            return Err(RunError::TooMuchWork);
+                        }
+                        self.table.set(*counter, Value::Number(number));
+                        if matches!(self.block(body, turn)?, Flow::Leave) {
+                            break;
+                        }
+                        number += 1.0;
+                    }
+                }
+                Do::Leave => return Ok(Flow::Leave),
+                Do::Enter(entry) => {
+                    if let Err(reason) = self.enter(entry, turn) {
+                        turn.asked.skipped.push(Skipped {
+                            id: entry.id.clone(),
+                            reason,
+                        });
+                    }
+                }
+                Do::Protect(id, exits) => {
+                    // A missing level is left out: a trailing calculation has
+                    // none until it starts.
+                    let (exits, _) = self.exits(exits);
+                    if !exits.is_empty() && turn.has_entry() {
+                        let id = id.clone();
+                        self.ask(turn, Ask::Protect { id, exits });
+                    }
+                }
+                Do::Close(id) => {
+                    if turn.account.position.is_some() {
+                        self.ask(turn, Ask::Close { id: id.clone() });
+                    }
+                }
+                Do::Cancel(id) => {
+                    if !turn.account.waiting.is_empty() {
+                        self.ask(turn, Ask::Cancel { id: id.clone() });
+                    }
+                }
+            }
+            if turn.asked.requests.len() + turn.asked.skipped.len() > MAX_REQUESTS {
+                return Err(RunError::TooManyOrders);
+            }
+        }
+        // An allowance used up part-way leaves values missing, so nothing
+        // decided with them may stand.
+        if self.table.is_spent() {
+            return Err(RunError::TooMuchWork);
+        }
+        Ok(Flow::On)
+    }
+
+    fn ask(&mut self, turn: &mut Turn<'_>, ask: Ask) {
+        self.progress.requests += 1;
+        turn.asked.requests.push(OrderRequest {
+            number: self.progress.requests,
+            instrument: self.instrument.clone(),
+            asked_at: turn.candle.close_time,
+            ask,
+        });
+    }
+
+    fn enter(&mut self, entry: &Enter, turn: &mut Turn<'_>) -> Result<(), SkipReason> {
+        let rules = &self.program.exits;
+        let now = minute_of(turn.candle.close_time);
+        // The candle's day, not the clock's: one closing at midnight is late.
+        let late = turn.candle.close_time.date() != turn.candle.open_time.date();
+        let past = |clock: Option<crate::file::Clock>, at_least: bool| {
+            clock.is_some_and(|clock| {
+                late || now > clock.minutes() || (at_least && now == clock.minutes())
+            })
+        };
+        if past(rules.last_entry, false) || past(rules.square_off, true) {
+            return Err(SkipReason::TooLate);
+        }
+        let open_entries = rules.open_entries;
+        let same_side = turn
+            .account
+            .position
+            .as_ref()
+            .filter(|position| position.side == entry.side)
+            .map_or(0, |position| position.entries);
+        if same_side >= open_entries {
+            return Err(SkipReason::TooManyOpen);
+        }
+        if let Some(most) = rules.entries_per_day {
+            // An order that replaces a waiting one of the same name does not
+            // count twice.
+            let waiting = turn.account.waiting.iter();
+            let waiting = waiting
+                .filter(|w| w.id != entry.id && !turn.asks_for(&w.id))
+                .count();
+            let asked = turn.entries_other_than(&entry.id);
+            if self.progress.entries_today as usize + waiting + asked >= most as usize {
+                return Err(SkipReason::TooManyToday);
+            }
+        }
+        let price = |code: &Option<Code>| match code {
+            None => Ok(None),
+            Some(code) => self
+                .decimal(code)
+                .filter(|price| *price > Decimal::ZERO)
+                .map(Some)
+                .ok_or(SkipReason::NoPrice),
+        };
+        let limit = price(&entry.limit)?;
+        let trigger = price(&entry.trigger)?;
+        let quantity = self.quantity(
+            entry,
+            turn.account,
+            limit.or(trigger).unwrap_or(turn.candle.close),
+        )?;
+        let (exits, whole) = self.exits(&entry.exits);
+        if !whole {
+            // Never enter without a stop the strategy asked for.
+            return Err(SkipReason::NoPrice);
+        }
+        let ask = Ask::Enter {
+            id: entry.id.clone(),
+            side: entry.side,
+            quantity,
+            limit,
+            trigger,
+            exits,
+            open_entries,
+        };
+        self.ask(turn, ask);
+        Ok(())
+    }
+
+    fn quantity(
+        &self,
+        entry: &Enter,
+        account: &Account,
+        price: Decimal,
+    ) -> Result<Quantity, SkipReason> {
+        let size = self
+            .decimal(&entry.size)
+            .filter(|size| *size > Decimal::ZERO)
+            .ok_or(SkipReason::NoSize)?;
+        let money = match entry.unit {
+            Unit::Lots => return Ok(Quantity::Lots(size)),
+            Unit::Units => return Ok(Quantity::Units(size)),
+            Unit::Money => Some(size),
+            Unit::EquityPercent => account
+                .equity
+                .ok_or(SkipReason::NoEquity)?
+                .checked_mul(size)
+                .and_then(|money| money.checked_div(Decimal::ONE_HUNDRED)),
+        };
+        let lots = money
+            .zip(price.checked_mul(account.lot_size))
+            .and_then(|(money, lot)| money.checked_div(lot))
+            .map(|lots| lots.floor())
+            .filter(|lots| *lots > Decimal::ZERO)
+            .ok_or(SkipReason::NoSize)?;
+        Ok(Quantity::Lots(lots))
+    }
+
+    /// The exits as numbers, and whether every one had a usable value.
+    fn exits(&self, exits: &Protect) -> (ExitLevels, bool) {
+        let mut whole = true;
+        let mut level = |level: &Placed| {
+            let value = self.decimal(&level.1).filter(|v| *v > Decimal::ZERO);
+            whole &= value.is_some();
+            value.map(match level.0 {
+                Measure::Points => ExitLevel::Points,
+                Measure::Percent => ExitLevel::Percent,
+                Measure::Price => ExitLevel::Price,
+            })
+        };
+        let stop = exits.stop.as_ref().and_then(&mut level);
+        let target = exits.target.as_ref().and_then(&mut level);
+        let trail = exits.trail.as_ref().and_then(|(by, after)| {
+            let by = level(by)?;
+            match after {
+                None => Some(TrailLevel { by, after: None }),
+                Some(after) => level(after).map(|after| TrailLevel {
+                    by,
+                    after: Some(after),
+                }),
+            }
+        });
+        (
+            ExitLevels {
+                stop,
+                target,
+                trail,
+            },
+            whole,
+        )
+    }
+
+    fn decimal(&self, code: &Code) -> Option<Decimal> {
+        code.value(&self.table).number().and_then(to_decimal)
+    }
+
+    /// At the square-off time, cancels every waiting entry and closes the
+    /// position, whatever the rules asked for.
+    fn square_off(&mut self, turn: &mut Turn<'_>) {
+        let Some(clock) = self.program.exits.square_off else {
+            return;
+        };
+        let late = turn.candle.close_time.date() != turn.candle.open_time.date();
+        if !late && minute_of(turn.candle.close_time) < clock.minutes() {
+            return;
+        }
+        if !turn.account.waiting.is_empty() {
+            self.ask(turn, Ask::Cancel { id: None });
+        }
+        let closing = |request: &OrderRequest| request.ask == Ask::Close { id: None };
+        if turn.account.position.is_some() && !turn.asked.requests.iter().any(closing) {
+            self.ask(turn, Ask::Close { id: None });
+        }
+    }
+}
+
+/// One candle's work.
+struct Turn<'a> {
+    candle: &'a Candle,
+    account: &'a Account,
+    asked: Decision,
+}
+
+impl Turn<'_> {
+    /// Whether anything is open, waiting or asked for that exits could
+    /// belong to.
+    fn has_entry(&self) -> bool {
+        self.account.position.is_some()
+            || !self.account.waiting.is_empty()
+            || self.entry_ids().next().is_some()
+    }
+
+    fn entry_ids(&self) -> impl Iterator<Item = &str> {
+        self.asked.requests.iter().filter_map(|r| match &r.ask {
+            Ask::Enter { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+    }
+
+    fn asks_for(&self, id: &str) -> bool {
+        self.entry_ids().any(|asked| asked == id)
+    }
+
+    fn entries_other_than(&self, id: &str) -> usize {
+        self.entry_ids().filter(|asked| *asked != id).count()
+    }
+}
+
+/// Why a saved run can't carry on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreError {
+    /// The saved strategy has problems.
+    Strategy(Vec<Problem>),
+    /// The candles don't fit the run.
+    Run(RunError),
+}
+
+/// Runs a strategy over past candles.
+///
+/// `each` sees every candle's decision and the updates that led to it. The
+/// answer is the news that came after the last candle's decision.
+///
+/// # Errors
+///
+/// [`RunError`] when the strategy had to be stopped.
+pub fn replay(
+    runner: &mut Runner,
+    filler: &mut dyn Filler,
+    candles: &[Candle],
+    each: &mut dyn FnMut(&Candle, &[OrderUpdate], &Decision),
+) -> Result<Vec<OrderUpdate>, RunError> {
+    let mut news = Vec::new();
+    for candle in candles {
+        news.extend(filler.candle(candle));
+        let decision = runner.on_candle(candle, &filler.account(), &news)?;
+        each(candle, &news, &decision);
+        news = filler.submit(candle, &decision.requests);
+    }
+    Ok(news)
+}
+
+fn count_entries(updates: &[OrderUpdate], day: Date) -> u32 {
+    let entries = updates.iter().filter(|update| {
+        matches!(&update.state, OrderState::Filled(fill)
+            if fill.reason == FillReason::Entry && fill.time.date() == day)
+    });
+    u32::try_from(entries.count()).unwrap_or(u32::MAX)
+}
+
+fn minute_of(moment: IstDateTime) -> u16 {
+    let time = moment.time();
+    u16::from(time.hour()) * 60 + u16::from(time.minute())
+}
+
+/// The double nearest `value`.
+fn to_f64(value: Decimal) -> f64 {
+    value.to_string().parse().unwrap_or(f64::NAN)
+}
+
+/// `value` to [`PRICE_PLACES`] places; `None` when it does not fit.
+fn to_decimal(value: f64) -> Option<Decimal> {
+    if !value.is_finite() {
+        return None;
+    }
+    Decimal::from_str_exact(&format!("{value:.PRICE_PLACES$}"))
+        .ok()
+        .map(|value| value.normalize())
+}
