@@ -190,6 +190,8 @@ mod tests {
         for path in [
             "workspace.json",
             "journal.sqlite",
+            "strategies.db",
+            "backtest_tries.db",
             "journal_screenshots/a.png",
             "strategies/token_bucket.py",
             "action_center.duckdb",
