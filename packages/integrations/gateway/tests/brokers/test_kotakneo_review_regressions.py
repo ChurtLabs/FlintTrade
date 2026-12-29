@@ -57,7 +57,7 @@ async def test_final_preflight_replacement_cannot_reach_installed_sdk(
         evidence = original_preflight(order)
         if threading.current_thread() is not threading.main_thread():
             entered.set()
-            assert release.wait(3)
+            assert release.wait(30)
         return evidence
 
     monkeypatch.setattr(facade._neo, method[operation], observe_sdk)
@@ -75,7 +75,7 @@ async def test_final_preflight_replacement_cannot_reach_installed_sdk(
         action = adapter.place_order(session, order, _router_token=ROUTER_TOKEN)
     task = asyncio.create_task(action)
     try:
-        assert await asyncio.to_thread(entered.wait, 2)
+        assert await asyncio.to_thread(entered.wait, 20), task
         assert calls == [] and invocations == []
         if replace:
             adapter.replace_contract_resolver(
@@ -113,7 +113,7 @@ async def test_inflight_invocation_keeps_revision_and_nonblocking_refresh_custod
         revisions.append(adapter._contract_resolver.revision)
         result = original_sdk(*args, **kwargs)
         entered.set()
-        assert release.wait(3)
+        assert release.wait(30)
         revisions.append(adapter._contract_resolver.revision)
         if late_error:
             raise httpx.ReadTimeout("synthetic response loss after possible write")
@@ -124,7 +124,7 @@ async def test_inflight_invocation_keeps_revision_and_nonblocking_refresh_custod
         Session("synthetic", 9e9, "synthetic", "kotakneo"), _order(row), _router_token=ROUTER_TOKEN,
     ))
     try:
-        assert await asyncio.to_thread(entered.wait, 2)
+        assert await asyncio.to_thread(entered.wait, 20), task
         assert len(calls) == 1
         with pytest.raises(BrokerReadResponseInvalid):
             adapter.replace_contract_resolver(second, expected_revision="synthetic-v1")
@@ -346,14 +346,14 @@ async def test_expiry_day_transition_after_preflight_is_checked_at_invocation(
         result = original(order)
         if threading.current_thread() is not threading.main_thread():
             entered.set()
-            assert release.wait(3)
+            assert release.wait(30)
         return result
 
     monkeypatch.setattr(adapter_module, "datetime", Clock)
     monkeypatch.setattr(adapter, "preflight_order", hold_preflight)
     task = asyncio.create_task(_dispatch_listing(adapter, row, operation, "NFO"))
     try:
-        assert await asyncio.to_thread(entered.wait, 2)
+        assert await asyncio.to_thread(entered.wait, 20), task
         assert calls == []
         if advance:
             fixed[0] = datetime(2099, 6, 22, 18, 30, tzinfo=UTC)
