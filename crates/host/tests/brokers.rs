@@ -30,13 +30,14 @@ use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody};
-use flinttrade_engine::live_orders::{LiveOrders as _, LiveWrite};
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
 use flinttrade_engine::market::{Exchange, LoadedMarket};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Engine, Response as EngineResponse, Services};
 use flinttrade_host::brokers::live::LiveReads;
 use flinttrade_host::brokers::orders::{LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
+use flinttrade_host::engine::audit::AuditedOrders;
 use flinttrade_host::link::{
     AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
 };
@@ -47,7 +48,7 @@ use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::emergency_journal::{
     EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource,
 };
-use flinttrade_store::{Workspace, WorkspaceLease};
+use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
 use http::{HeaderMap, Request, Response};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
@@ -1588,6 +1589,81 @@ async fn a_change_sends_the_whole_order_and_only_what_upstox_can_change() {
         .await;
     assert_eq!(answer.code(), "unsupported_change");
     assert_eq!(live.sent(MODIFY_PATH).len(), 1);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_live_order_that_left_is_in_the_audit_log() {
+    let live = writing().await;
+    let log = live.dir.path().join("audit");
+    let folder = log.clone();
+    let audited = Arc::new(AuditedOrders::new(Arc::clone(&live.writer), move || {
+        Ok(AuditChain::at(&folder))
+    }));
+    let write = |pressed: bool, f: fn(&dyn LiveOrders, &LiveWrite<'_>) -> EngineResponse| {
+        let audited = Arc::clone(&audited);
+        live.write(person(), pressed, move |_, write| f(&*audited, write))
+    };
+    let place = |orders: &dyn LiveOrders, write: &LiveWrite<'_>| {
+        orders.place(write, &call(Side::Buy, 65), Some(number("90")))
+    };
+    assert_eq!(write(false, place).await.status, 200);
+    write(false, |orders, write| {
+        orders.modify(write, &resting(), &call(Side::Buy, 65), Some(number("90")))
+    })
+    .await;
+    write(false, |orders, write| orders.cancel(write, "7")).await;
+    // Never left: nothing to record.
+    assert_eq!(write(true, place).await.status, 403);
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    write(false, |orders, write| orders.cancel_all(write)).await;
+    live.upstox.will(PLACE_PATH, 400, r#"{"status":"error"}"#);
+    assert_eq!(write(false, place).await.status, 400);
+    live.upstox.will(PLACE_PATH, 500, "{}");
+    assert_eq!(write(false, place).await.body["order_outcome"], "unknown");
+    // Closing the app waits for what is not written yet.
+    drop(audited);
+
+    let report = AuditChain::at(&log).verify().expect("verify");
+    assert_eq!((report.checked, report.broken), (6, None));
+    let day = std::fs::read_dir(&log)
+        .expect("log")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| path.extension().is_some_and(|kind| kind == "jsonl"))
+        .expect("a day");
+    let records: Vec<Value> = std::fs::read_to_string(day)
+        .expect("text")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("json"))
+        .collect();
+    let types: Vec<_> = records.iter().map(|record| &record["event_type"]).collect();
+    assert_eq!(
+        types,
+        [
+            "ORDER_PLACED",
+            "ORDER_MODIFIED",
+            "ORDER_CANCELLED",
+            "ORDERS_CANCELLED_ALL",
+            "ORDER_REJECTED",
+            "ORDER_OUTCOME_UNKNOWN"
+        ]
+    );
+    let placed = &records[0];
+    for (field, value) in [
+        ("adapter_id", "upstox"),
+        ("account_id", "main"),
+        ("actor_id", "owner"),
+        ("actor_type", "human"),
+        ("operation", "place"),
+        ("orderid", "51"),
+        ("symbol", CALL),
+        ("action", "BUY"),
+        ("quantity", "65"),
+    ] {
+        assert_eq!(placed[field], value, "{field}");
+    }
+    assert_eq!(records[2]["orderid"], "7");
+    assert_eq!(records[5]["operation"], "place");
     live.desk.stop().await;
 }
 

@@ -125,14 +125,16 @@ is by default on Linux and macOS:
   let go while an account is read or written, so the kill switch and
   Practice never wait for a broker. Closing Live accounts with the kill
   switch first waits, for 25 seconds at most, for the write on its way, so
-  that what it opens is closed too. A bracket and exit-all are never handed
-  over. Tried only against a stand-in Upstox.
+  that what it opens is closed too. Each write that may have reached the
+  broker is in the audit log with its outcome (accepted, refused or
+  unknown), who sent it and the order; a write that never left is not. The
+  record is written after the answer, so a crash in between loses it. A
+  bracket and exit-all are never handed over. Tried only against a stand-in Upstox.
 
   Before `LIVE_ORDERS_OPEN` may be true: the lifecycle ledger kept on disk
   and a screen that settles an order whose outcome is unknown (until then one
   lost answer stops every later write until a restart, which forgets it);
-  each Live write in the audit log; the daily-loss breaker's caller (row 62);
-  brackets and exit-all; resting orders in L2's count; and the owner's yes.
+  the daily-loss breaker's caller (row 62); brackets and exit-all; resting orders in L2's count; and the owner's yes.
 - **The engine's routes in the host, behind a switch.** With
   `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
   routes above itself and Flask keeps the rest. Sessions are checked as the

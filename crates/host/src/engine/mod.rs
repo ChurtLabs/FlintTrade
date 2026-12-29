@@ -97,16 +97,16 @@ use flinttrade_engine::pin::WorkspacePin;
 use flinttrade_engine::practice::read_of;
 use flinttrade_engine::strategies;
 use flinttrade_engine::{Engine, Services};
-use flinttrade_store::EmergencyJournal;
 use flinttrade_store::order_limits;
 use flinttrade_store::practice::practice_path;
 use flinttrade_store::strategies::DB_NAME as STRATEGIES_DB;
+use flinttrade_store::{AuditChain, EmergencyJournal};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use tokio::runtime::Handle;
 
-use self::audit::ChainAudit;
+use self::audit::{AuditedOrders, ChainAudit};
 use self::calendar::HolidayLink;
 use self::closes::UpstoxCloses;
 use self::contracts::ContractFiles;
@@ -387,11 +387,15 @@ pub fn services(
             runtime.clone(),
         ));
         if LIVE_ORDERS_OPEN {
-            services.live_orders = Box::new(LiveWriter::new(
+            let writer = LiveWriter::new(
                 Arc::clone(&reads),
                 live_configuration(WRITE_LIMIT)?,
                 EmergencyJournal::new(root),
-            )?);
+            )?;
+            let workspace = root.to_path_buf();
+            services.live_orders = Box::new(AuditedOrders::new(writer, move || {
+                AuditChain::for_workspace(&workspace)
+            }));
         }
         services.live = Box::new(reads);
     }
