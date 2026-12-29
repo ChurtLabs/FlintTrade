@@ -552,8 +552,8 @@ and `/v1/…` from the inside. Do not double-prefix.
 Broker credentials are entered in the Brokers workspace and stored in the
 encrypted gateway vault, never in `.env` or `workspace.json`. The native
 connect routes (`native/accounts`, `native/oauth/start`,
-`native/oauth/callback`) are documented in [API](API.md). Broker writes
-return 503 and broker reads return 409 on these routes.
+`native/oauth/callback`) are documented in [API](API.md). For Upstox the Rust
+host answers them; no route there places an order.
 
 ### Safety layers
 

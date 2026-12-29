@@ -69,13 +69,18 @@ impl Upstream {
         if is_upgrade(request.headers()) {
             return self.forward_upgrade(request).await;
         }
+        self.send(request.map(BodyExt::boxed)).await
+    }
+
+    /// Sends on a request whose body has been read already.
+    pub async fn send(&self, request: Request<Body>) -> Response<Body> {
         let (mut parts, body) = request.into_parts();
         let Some(uri) = self.child_uri(&parts.uri) else {
             return bad_gateway();
         };
         parts.uri = uri;
         strip_hop_by_hop(&mut parts.headers);
-        let request = Request::from_parts(parts, body.boxed());
+        let request = Request::from_parts(parts, body);
         match self.client.request(request).await {
             Ok(response) => {
                 let (mut parts, body) = response.into_parts();

@@ -241,7 +241,10 @@ impl<'a> BrokerAccounts<'a> {
                 .ledger
                 .latest(connection, &request.selector)?
                 .is_some_and(|latest| latest.stage == Stage::AuthenticationUnknown);
-            require(request.kind == Kind::Reconnect || !unknown, CONFLICT)?;
+            // Only a fresh sign-in settles an unknown one: a reconnect, or for
+            // an account the vault never came to hold, connecting it again.
+            let fresh = matches!(request.kind, Kind::Reconnect | Kind::Connect);
+            require(fresh || !unknown, CONFLICT)?;
             self.unchanged(connection, request)?;
             self.provenance(connection, request, settings)?;
             not_taken(connection, &request.selector)?;
