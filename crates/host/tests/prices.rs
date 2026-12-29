@@ -542,10 +542,10 @@ async fn quotes_reach_the_desks_that_want_them_as_exact_decimals_and_never_the_t
     ));
     option.until(|seen| !quotes(seen).is_empty()).await;
     index.until(|seen| !quotes(seen).is_empty()).await;
-    // 101.07 is moved to the ₹0.05 tick; an index keeps two places.
+    // Each price as the broker sent it, off its tick or not.
     assert_eq!(
         quotes(&option.seen),
-        [("NFO:35000".to_owned(), Some("101.05".to_owned()), false)]
+        [("NFO:35000".to_owned(), Some("101.07".to_owned()), false)]
     );
     assert_eq!(
         quotes(&index.seen),
@@ -566,7 +566,7 @@ async fn quotes_reach_the_desks_that_want_them_as_exact_decimals_and_never_the_t
     let at = quote.last_traded_at.expect("trade time");
     assert_eq!(at.as_offset().offset().whole_minutes(), 330);
     assert!(
-        option.raw.contains("\"last_price\":\"101.05\""),
+        option.raw.contains("\"last_price\":\"101.07\""),
         "{}",
         option.raw
     );
