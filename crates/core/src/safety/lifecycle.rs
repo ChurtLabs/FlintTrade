@@ -653,15 +653,19 @@ impl LifecycleLedger {
             .collect()
     }
 
-    /// Whether an ordinary write may start: refused while any outcome is
-    /// unresolved or the ledger is marked critical.
+    /// Whether an ordinary write may start on `selector`: refused while any
+    /// outcome there is unresolved or the ledger is marked critical.
     ///
     /// # Errors
     ///
     /// [`LifecycleError::OutcomeUnresolved`] or
     /// [`LifecycleError::HealthCritical`].
-    pub fn assert_write_ready(&self) -> Result<(), LifecycleError> {
-        if !self.unresolved_outcomes().is_empty() {
+    pub fn assert_write_ready(&self, selector: &str) -> Result<(), LifecycleError> {
+        let unresolved = self.unresolved_outcomes();
+        if unresolved
+            .iter()
+            .any(|attempt| attempt.selector() == selector)
+        {
             return Err(LifecycleError::OutcomeUnresolved);
         }
         if let Some(reason) = &self.critical {

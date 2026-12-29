@@ -1079,7 +1079,7 @@ fn the_attempt_is_written_to_the_ledger_before_the_adapter_is_called() {
 }
 
 #[test]
-fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
+fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_the_accounts_later_orders() {
     let mock = Mock::default();
     mock.answer(
         "/v3/order/place",
@@ -1099,8 +1099,7 @@ fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
     assert_eq!(unknown[0].error_kind, "ack_invalid");
     assert_eq!(router.lifecycle_faults().len(), 1);
 
-    // Every later ordinary write is refused, a cancel included, and nothing
-    // more is sent.
+    // Every later order on the account is refused and not sent. A cancel goes.
     let sent = mock.sent().len();
     mock.answer("/v3/order/place", 200, &ACK());
     let again = place(&mut router, &broker, &limit_order(), &call, 85);
@@ -1110,15 +1109,50 @@ fn a_lost_acknowledgement_is_outcome_unknown_and_blocks_later_normal_writes() {
         ("order_id", text("250101000000001")),
     ]);
     let context = mint(&cancel, &call.identity, "upstox", 86);
-    let refused = run(router.cancel(&broker, context, cancel, &call.write_call()));
-    assert_eq!(refused.map_err(|r| r.code()), Err("lifecycle_faulted"));
     assert_eq!(mock.sent().len(), sent);
+    run(router.cancel(&broker, context, cancel, &call.write_call())).unwrap();
+    assert_eq!(mock.sent().len(), sent + 1);
+    assert_eq!(router.lifecycle_faults().len(), 1, "it settles nothing");
 
     // A clean broker snapshot never clears it.
     let later = IstDateTime::from_offset(now().as_offset() + time::Duration::seconds(30));
     router.record_snapshot("upstox", "A1", &[], later).unwrap();
     let still = place(&mut router, &broker, &limit_order(), &call, 87);
     assert_eq!(still.map_err(|r| r.code()), Err("lifecycle_faulted"));
+}
+
+#[test]
+fn an_unknown_outcome_holds_back_only_its_own_account() {
+    let mock = Mock::default();
+    let broker = adapter(&mock, false);
+    let lost = json!({"status": "success", "data": {}});
+    mock.answer("/v3/order/place", 200, &lost);
+    let mut before = router();
+    let mut call = Call::live();
+    call.acls.set("upstox", "A2", ["agent-1"]);
+    assert!(place(&mut before, &broker, &limit_order(), &call, 60).is_err());
+    let mut after = router();
+    after.restore_lifecycle(before.lifecycle().clone(), now());
+
+    mock.answer("/v3/order/place", 200, &ACK());
+    for (seed, router) in [(61, &mut before), (63, &mut after)] {
+        let payload = limit_order().payload();
+        let secret = secret();
+        let minting = Minting {
+            secret: &secret,
+            backend_incarnation: Some(INCARNATION),
+            gate_bytes: [seed; 18],
+            now: now(),
+        };
+        let mut elsewhere = options();
+        elsewhere.account_id = "A2".into();
+        let context = gate_order(&payload, &call.identity, "upstox", &elsewhere, &minting).unwrap();
+        let mut other = call.write_call();
+        other.account_id = "A2";
+        run(router.place(&broker, context, payload, &other)).unwrap();
+        let here = place(router, &broker, &limit_order(), &call, seed + 1);
+        assert_eq!(here.map_err(|r| r.code()), Err("lifecycle_faulted"));
+    }
 }
 
 #[test]

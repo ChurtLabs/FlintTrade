@@ -7,8 +7,8 @@
 //! write's intent is written to it before the adapter is called, as the
 //! gateway's `_prepare_lifecycle` does. While an attempt's outcome is
 //! unknown, or a decision on one is not yet committed, or a fault this
-//! router saw is not cleared, no ordinary write starts
-//! (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
+//! router saw is not cleared, no ordinary write but a cancel starts on its
+//! account (`lifecycle_faulted`, `lifecycle_outcome_unresolved`). An adapter error
 //! that proves nothing was sent, or the broker's own answer that it did not
 //! take the write (a 4xx other than its timeout), fails the attempt; any
 //! other error, or an acknowledgement the ledger cannot record, makes it
@@ -369,8 +369,9 @@ impl WriteRouter {
     }
 
     /// Writes the attempt to the ledger and marks it invoked, just before
-    /// the adapter is called. An ordinary write is refused while a fault is
-    /// held or the ledger is not ready; an emergency write goes on even when
+    /// the adapter is called. An ordinary write is refused while its account
+    /// has a fault or the ledger is not ready for it. A cancel goes on, since
+    /// it opens nothing and sending it twice does no harm; an emergency write goes on even when
     /// its intent cannot be written, as the gateway's does.
     fn begin(
         &mut self,
@@ -378,12 +379,19 @@ impl WriteRouter {
         emergency: bool,
         now: flinttrade_core::ist::IstDateTime,
     ) -> Result<Option<String>, RouterRefusal> {
-        if !emergency {
-            if !self.faults.is_empty() {
+        if !emergency && !intent.operation.starts_with("cancel_") {
+            let selector = format!("{}:{}", intent.adapter_id, intent.account_id);
+            // An attempt the ledger no longer knows could be anyone's.
+            let here = |id: &String| {
+                self.lifecycle
+                    .attempt(id)
+                    .is_none_or(|attempt| attempt.selector() == selector)
+            };
+            if self.faults.keys().any(here) {
                 return Err(RouterRefusal::LifecycleFaulted);
             }
             self.lifecycle
-                .assert_write_ready()
+                .assert_write_ready(&selector)
                 .map_err(RouterRefusal::Lifecycle)?;
         }
         let attempt = match self.lifecycle.prepare_dispatch(intent, emergency, now) {
