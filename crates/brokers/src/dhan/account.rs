@@ -1,0 +1,500 @@
+//! Signing in to Dhan and reading the account.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade, Unread};
+use flinttrade_core::accounts::today::{Greek, Price};
+use flinttrade_core::brokers::dhan::{from_dhan_exchange, to_dhan_product, to_dhan_side};
+use flinttrade_core::brokers::{Broker, is_commodity};
+use flinttrade_core::ist::IstDateTime;
+use rust_decimal::Decimal;
+use serde_json::{Number, Value, json};
+use time::format_description::BorrowedFormatItem;
+use time::macros::format_description;
+use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime};
+
+use super::client::{AppAsk, Client, Failed};
+use super::reads;
+use crate::account::{
+    AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
+};
+use crate::number::json_number;
+use crate::row;
+use crate::secret::AccessToken;
+use crate::signin::{BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required};
+use crate::transport::encode;
+
+const API: &str = "https://api.dhan.co";
+const SIGN_IN: &str = "https://auth.dhan.co";
+
+const PROFILE_PATH: &str = "/v2/profile";
+const FUNDS_PATH: &str = "/v2/fundlimit";
+const HOLDINGS_PATH: &str = "/v2/holdings";
+const POSITIONS_PATH: &str = "/v2/positions";
+const ORDERS_PATH: &str = "/v2/orders";
+const TRADES_PATH: &str = "/v2/trades";
+const PRICE_PATH: &str = "/v2/marketfeed/ltp";
+const MARGIN_PATH: &str = "/v2/margincalculator";
+
+/// The longest any of Dhan's tokens is good for.
+const TOKEN_LASTS: Duration = Duration::hours(24);
+/// The most instruments in one price question.
+const MOST_PRICES: usize = 1_000;
+
+/// How the sign-in answer writes a token's end, on the clock in India.
+const EXPIRY: &[BorrowedFormatItem<'_>] =
+    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second][optional [.[subsecond]]]");
+/// How the profile writes it.
+const VALIDITY: &[BorrowedFormatItem<'_>] =
+    format_description!("[day]/[month]/[year] [hour]:[minute]");
+
+const WAYS: &[Way] = &[
+    Way {
+        code: "browser",
+        fields: &[
+            Field {
+                name: "client_id",
+                hidden: false,
+                once: false,
+            },
+            Field {
+                name: "api_key",
+                hidden: false,
+                once: false,
+            },
+            Field {
+                name: "api_secret",
+                hidden: true,
+                once: false,
+            },
+        ],
+    },
+    Way {
+        code: "token",
+        fields: &[Field {
+            name: "access_token",
+            hidden: true,
+            once: false,
+        }],
+    },
+];
+
+/// Dhan's sign-in and account reads.
+///
+/// Two ways in: Dhan's own page, with the person's client id and their app's
+/// key and secret, or a token made on Dhan's site and pasted. Either lasts at
+/// most a day. The page sends the person back to the address registered with
+/// that app with a token id and nothing else, no `state`
+/// ([`BrokerSignIn::returns_state`]).
+#[derive(Debug, Clone)]
+pub struct DhanAccount {
+    client: Client,
+    api: String,
+    sign_in: String,
+}
+
+/// The moment `text` names on the clock in India.
+fn moment(text: Option<&Value>, format: &[BorrowedFormatItem<'_>]) -> Option<OffsetDateTime> {
+    let at = PrimitiveDateTime::parse(text?.as_str()?.trim(), format).ok()?;
+    Some(IstDateTime::new(at.date(), at.time()).as_offset())
+}
+
+/// The text `name` of an answer; `None` when it is absent or blank.
+fn text(answer: &Value, name: &str) -> Option<String> {
+    let text = answer.get(name)?.as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Dhan's segment and security id in an instrument key such as
+/// `NSE_EQ|1333`.
+fn instrument(key: &str) -> Result<(&str, u64), ReadError> {
+    key.split_once('|')
+        .and_then(|(segment, id)| Some((segment, id.parse().ok()?)))
+        .ok_or(ReadError::Unsupported)
+}
+
+fn rows(answer: &Value) -> Result<&Vec<Value>, ReadError> {
+    answer.as_array().ok_or(ReadError::Unreadable)
+}
+
+impl DhanAccount {
+    /// Over the address `base` for both of Dhan's sites.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn new(base: &str) -> Result<Self, reqwest::Error> {
+        Self::over(base, base)
+    }
+
+    /// Over Dhan's own addresses.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn live() -> Result<Self, reqwest::Error> {
+        Self::over(API, SIGN_IN)
+    }
+
+    fn over(api: &str, sign_in: &str) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: Client::new()?,
+            api: api.to_owned(),
+            sign_in: sign_in.to_owned(),
+        })
+    }
+
+    /// Dhan's answer under `path`. With `body` it is a question, never an
+    /// order.
+    async fn ask(
+        &self,
+        session: &BrokerSession,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, Failed> {
+        let url = format!("{}{path}", self.api);
+        self.client
+            .ask(&url, Some(&session.user_id), &session.token, body)
+            .await
+    }
+
+    async fn read(&self, session: &BrokerSession, path: &str) -> Result<Value, ReadError> {
+        self.ask(session, path, None)
+            .await
+            .map_err(|failed| failed.read_error())
+    }
+
+    /// The holdings' rows. Dhan refuses an account that holds nothing, with a
+    /// code and words of its own.
+    async fn shares(&self, session: &BrokerSession) -> Result<Vec<Value>, ReadError> {
+        match self.ask(session, HOLDINGS_PATH, None).await {
+            Ok(answer) => rows(&answer).cloned(),
+            Err(Failed::Refused { code, message, .. })
+                if code == "DH-1111" && message.to_ascii_lowercase().contains("no holdings") =>
+            {
+                Ok(Vec::new())
+            }
+            Err(failed) => Err(failed.read_error()),
+        }
+    }
+
+    /// Asks Dhan for a consent and gives the page the person allows it on.
+    /// It signs nobody in, so no answer is a plain failure too.
+    async fn open(&self, given: &Given) -> Result<Step, SignInError> {
+        let refused = |broker_code| SignInError::Refused { broker_code };
+        let client_id = required(given, "client_id")?;
+        let key = required(given, "api_key")?;
+        let secret = required(given, "api_secret")?;
+        let url = format!(
+            "{}/app/generate-consent?client_id={}",
+            self.sign_in,
+            encode(client_id)
+        );
+        let answer = self
+            .client
+            .as_app(AppAsk::Consent(&url), key, secret)
+            .await
+            .map_err(|failed| refused(failed.code()))?;
+        let consent = text(&answer, "consentAppId")
+            .filter(|_| answer["status"] == "success")
+            .ok_or_else(|| refused("no_consent".to_owned()))?;
+        Ok(Step::Open {
+            url: format!(
+                "{}/login/consentApp-login?consentAppId={}",
+                self.sign_in,
+                encode(&consent)
+            ),
+        })
+    }
+
+    /// Exchanges the single-use token id for the day's token.
+    async fn exchange(
+        &self,
+        given: &Given,
+        token_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<BrokerSession, SignInError> {
+        let url = format!(
+            "{}/app/consumeApp-consent?tokenId={}",
+            self.sign_in,
+            encode(token_id)
+        );
+        let (key, secret) = (required(given, "api_key")?, required(given, "api_secret")?);
+        let answer = self
+            .client
+            .as_app(AppAsk::Token(&url), key, secret)
+            .await
+            .map_err(|failed| match failed {
+                Failed::Refused { status, .. } if (400..500).contains(&status) && status != 408 => {
+                    SignInError::Refused {
+                        broker_code: failed.code(),
+                    }
+                }
+                _ => SignInError::Unknown,
+            })?;
+        // From here on the id is spent, so a bad answer is an unknown one.
+        let needed = |name| text(&answer, name).ok_or(SignInError::Unknown);
+        let longest = now + TOKEN_LASTS;
+        Ok(BrokerSession {
+            user_id: needed("dhanClientId")?,
+            token: AccessToken::new(needed("accessToken")?),
+            read_only: false,
+            expires_at: moment(answer.get("expiryTime"), EXPIRY)
+                .map_or(longest, |ends| ends.min(longest)),
+        })
+    }
+
+    /// Signs in with a pasted token by asking Dhan whose it is and when it
+    /// ends.
+    async fn paste(
+        &self,
+        given: &Given,
+        now: OffsetDateTime,
+    ) -> Result<BrokerSession, SignInError> {
+        let token = AccessToken::new(required(given, "access_token")?.to_owned());
+        let url = format!("{}{PROFILE_PATH}", self.api);
+        let refused = |failed: Failed| SignInError::Refused {
+            broker_code: failed.code(),
+        };
+        let profile =
+            self.client
+                .ask(&url, None, &token, None)
+                .await
+                .map_err(|failed| match failed.read_error() {
+                    ReadError::SignInNeeded => SignInError::BadToken,
+                    _ => refused(failed),
+                })?;
+        let (Some(user_id), Some(expires_at)) = (
+            text(&profile, "dhanClientId"),
+            moment(profile.get("tokenValidity"), VALIDITY),
+        ) else {
+            return Err(refused(Failed::Unreadable));
+        };
+        if expires_at <= now {
+            return Err(SignInError::Expired);
+        }
+        Ok(BrokerSession {
+            user_id,
+            token,
+            read_only: false,
+            expires_at,
+        })
+    }
+}
+
+impl BrokerSignIn for DhanAccount {
+    fn broker(&self) -> Broker {
+        Broker::Dhan
+    }
+
+    fn ways(&self) -> &'static [Way] {
+        WAYS
+    }
+
+    fn returns_state(&self) -> bool {
+        false
+    }
+
+    fn begin<'a>(
+        &'a self,
+        way: &'a str,
+        given: &'a Given,
+        _redirect: &'a str,
+        _state: &'a str,
+        now: OffsetDateTime,
+    ) -> Call<'a, Step, SignInError> {
+        Box::pin(async move {
+            match way {
+                "browser" => self.open(given).await,
+                "token" => self.paste(given, now).await.map(Step::Done),
+                _ => Err(SignInError::UnknownWay),
+            }
+        })
+    }
+
+    fn finish<'a>(
+        &'a self,
+        way: &'a str,
+        given: &'a Given,
+        _redirect: &'a str,
+        returned: &'a [(String, String)],
+        now: OffsetDateTime,
+    ) -> Call<'a, BrokerSession, SignInError> {
+        Box::pin(async move {
+            if way != "browser" {
+                return Err(SignInError::UnknownWay);
+            }
+            let token_id = returned
+                .iter()
+                .find(|(name, id)| name == "tokenId" && !id.trim().is_empty())
+                .map(|(_, id)| id.trim())
+                .ok_or(SignInError::Cancelled)?;
+            self.exchange(given, token_id, now).await
+        })
+    }
+}
+
+impl AccountReads for DhanAccount {
+    fn funds<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Funds, ReadError> {
+        Box::pin(async move {
+            let answer = self.read(session, FUNDS_PATH).await?;
+            reads::funds(&answer).map_err(|_| ReadError::Unreadable)
+        })
+    }
+
+    fn holdings<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Holding>, ReadError> {
+        Box::pin(async move { Ok(reads::held(&self.shares(session).await?)) })
+    }
+
+    fn positions<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Position>, ReadError> {
+        Box::pin(async move {
+            let answer = self.read(session, POSITIONS_PATH).await?;
+            let mut book = row::book(rows(&answer)?, reads::position);
+            // Margin-funded shares are with the holdings. Dhan does not say
+            // whether they can be in both lists, so one that is in both is
+            // counted once and told.
+            let funded = self
+                .shares(session)
+                .await
+                .map(|shares| row::book(&shares, reads::mtf));
+            let mut whole = false;
+            match funded {
+                Ok(funded) => {
+                    whole = funded.is_whole();
+                    for share in funded.rows.into_iter().flatten() {
+                        let twice = book.rows.iter().any(|row| {
+                            row.product == share.product && row.instrument == share.instrument
+                        });
+                        if twice {
+                            whole = false;
+                        } else {
+                            book.rows.push(share);
+                        }
+                    }
+                }
+                Err(ReadError::SignInNeeded) => return Err(ReadError::SignInNeeded),
+                Err(_) => {}
+            }
+            if !whole {
+                book.unread.push(Unread {
+                    row: None,
+                    field: "mtf_positions",
+                });
+            }
+            Ok(book)
+        })
+    }
+
+    fn orders<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<OrderRow>, ReadError> {
+        Box::pin(async move {
+            let answer = self.read(session, ORDERS_PATH).await?;
+            Ok(row::book(rows(&answer)?, reads::order))
+        })
+    }
+
+    fn trades<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Trade>, ReadError> {
+        Box::pin(async move {
+            let answer = self.read(session, TRADES_PATH).await?;
+            Ok(row::book(rows(&answer)?, reads::trade))
+        })
+    }
+}
+
+impl MarketReads for DhanAccount {
+    /// Live prices come only from Upstox so far.
+    fn index_contracts<'a>(
+        &'a self,
+        _session: &'a BrokerSession,
+        _underlying: &'a str,
+        _today: Date,
+    ) -> Call<'a, IndexContracts, ReadError> {
+        Box::pin(async { Err(ReadError::Unsupported) })
+    }
+}
+
+impl OrderReads for DhanAccount {
+    /// These need Dhan's paid data plan; without it Dhan refuses.
+    fn prices<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        instruments: &'a [String],
+    ) -> Call<'a, BTreeMap<String, Price>, ReadError> {
+        Box::pin(async move {
+            let asked: BTreeSet<(&str, u64)> = instruments
+                .iter()
+                .map(|key| instrument(key))
+                .collect::<Result<_, _>>()?;
+            let asked: Vec<_> = asked.into_iter().collect();
+            let mut prices = BTreeMap::new();
+            for some in asked.chunks(MOST_PRICES) {
+                let mut body: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+                for (segment, id) in some {
+                    body.entry(segment).or_default().push(*id);
+                }
+                let answer = self
+                    .ask(session, PRICE_PATH, Some(&json!(body)))
+                    .await
+                    .map_err(|failed| failed.read_error())?;
+                let data = answer.get("data").ok_or(ReadError::Unreadable)?;
+                for (segment, id) in some {
+                    if let Some(quote) = data.get(*segment).and_then(|ids| ids.get(id.to_string()))
+                        && let Some(price) =
+                            reads::price(quote).map_err(|_| ReadError::Unreadable)?
+                    {
+                        prices.insert(format!("{segment}|{id}"), price);
+                    }
+                }
+            }
+            Ok(prices)
+        })
+    }
+
+    /// Dhan gives Greeks with a whole option chain only, and does not say
+    /// what they are of, so they are not used.
+    fn greeks<'a>(
+        &'a self,
+        _session: &'a BrokerSession,
+        options: &'a [String],
+    ) -> Call<'a, BTreeMap<String, Greek>, ReadError> {
+        Box::pin(async move {
+            if options.is_empty() {
+                Ok(BTreeMap::new())
+            } else {
+                Err(ReadError::Unsupported)
+            }
+        })
+    }
+
+    fn margin<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        order: &'a MarginFor,
+    ) -> Call<'a, Decimal, ReadError> {
+        Box::pin(async move {
+            let (segment, id) = instrument(&order.instrument)?;
+            let exchange = from_dhan_exchange(segment).map_err(|_| ReadError::Unsupported)?;
+            if is_commodity(exchange) {
+                return Err(ReadError::Unsupported);
+            }
+            let mut asked = json!({
+                "dhanClientId": session.user_id,
+                "exchangeSegment": segment,
+                "transactionType": to_dhan_side(order.side),
+                "quantity": order.units,
+                "productType": to_dhan_product(order.product),
+                "securityId": id.to_string(),
+            });
+            if let Some(price) = order.price {
+                let price: Number = json_number(price)
+                    .parse()
+                    .map_err(|_| ReadError::Unsupported)?;
+                asked["price"] = Value::Number(price);
+            }
+            let answer = self
+                .ask(session, MARGIN_PATH, Some(&asked))
+                .await
+                .map_err(|failed| failed.read_error())?;
+            reads::margin(&answer).map_err(|_| ReadError::Unreadable)
+        })
+    }
+}

@@ -71,6 +71,15 @@ impl<'a> Row<'a> {
             .map(ToOwned::to_owned)
     }
 
+    /// A yes or no; no when it is absent or null.
+    pub(crate) fn flag(self, name: Stopped) -> Result<bool, Stopped> {
+        match self.0.get(name) {
+            None | Some(Value::Null) => Ok(false),
+            Some(Value::Bool(is)) => Ok(*is),
+            Some(_) => Err(name),
+        }
+    }
+
     /// An id, which a broker may write as text or as a whole number.
     pub(crate) fn id(self, name: Stopped) -> Result<String, Stopped> {
         match self.0.get(name) {

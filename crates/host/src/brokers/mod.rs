@@ -503,6 +503,15 @@ impl BrokerRoutes {
                 text_field(body, name).ok_or_else(|| Box::new(refused(Refused::Invalid)))?;
             given.insert(name.to_owned(), Secret::new(value));
         }
+        // Dhan asks whose account it is before it opens its page; its
+        // accounts are named by that id. A broker that does not ask is not
+        // told.
+        if given.values().any(|value| !value.expose().is_empty()) {
+            let said = |name| text_field(body, name).filter(|id| !id.is_empty());
+            if let Some(id) = said("client_id").or_else(|| said("account_id")) {
+                given.insert("client_id".to_owned(), Secret::new(id));
+            }
+        }
         let id = accounts::new_operation_id().map_err(|why| Box::new(refused(why)))?;
         let ask = self.ask(request, body, None, "browser", given, id)?;
         let page = Arc::clone(&self.accounts)

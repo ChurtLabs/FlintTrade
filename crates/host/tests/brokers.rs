@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine as _;
 use bytes::Bytes;
 use flinttrade_brokers::delta::DeltaAccount;
+use flinttrade_brokers::dhan::DhanAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -74,6 +75,7 @@ struct Upstox {
     base: String,
     answers: Arc<Mutex<HashMap<&'static str, (u16, String)>>>,
     seen: Arc<Mutex<Vec<(String, String, String)>>>,
+    queries: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Upstox {
@@ -83,6 +85,7 @@ impl Upstox {
             base: format!("http://{}", listener.local_addr().expect("addr")),
             answers: Arc::default(),
             seen: Arc::default(),
+            queries: Arc::default(),
         };
         upstox.will_sign_in("AB1234", "tok-one");
         upstox.will(FUNDS_PATH, 200, FUNDS);
@@ -109,6 +112,11 @@ impl Upstox {
         request: Request<Incoming>,
     ) -> Result<Response<flinttrade_host::proxy::Body>, std::io::Error> {
         let path = request.uri().path().to_owned();
+        let query = request.uri().query().unwrap_or_default().to_owned();
+        self.queries
+            .lock()
+            .expect("queries")
+            .push((path.clone(), query));
         let bearer = request
             .headers()
             .get("authorization")
@@ -156,6 +164,16 @@ impl Upstox {
             .iter()
             .filter(|(to, _, _)| to == path)
             .map(|(_, bearer, body)| (bearer.clone(), body.clone()))
+            .collect()
+    }
+
+    fn queries(&self, path: &str) -> Vec<String> {
+        self.queries
+            .lock()
+            .expect("queries")
+            .iter()
+            .filter(|(to, _)| to == path)
+            .map(|(_, query)| query.clone())
             .collect()
     }
 }
@@ -224,6 +242,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
                 DeltaAccount::new(&upstox.base, || datetime!(2026-12-29 10:00 +5:30))
                     .expect("client"),
             ),
+            Arc::new(DhanAccount::new(&upstox.base).expect("client")),
         ],
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
@@ -583,14 +602,14 @@ async fn nothing_opens_without_a_session_here() {
 async fn every_other_brokers_requests_still_go_to_flask() {
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
     let desk = owned(dir.path(), &upstox, &clock).await;
-    let dhan = json!({"adapter_id": "dhan", "account_id": "main"});
+    let kotak = json!({"adapter_id": "kotakneo", "account_id": "main"});
     for (method, path) in [
         ("POST", START),
         ("POST", ACCOUNTS),
-        ("GET", "/api/v1/native/accounts/dhan/main/funds"),
-        ("DELETE", "/api/v1/native/accounts/dhan/main"),
+        ("GET", "/api/v1/native/accounts/kotakneo/main/funds"),
+        ("DELETE", "/api/v1/native/accounts/kotakneo/main"),
     ] {
-        let (_, body) = desk.change(method, path, &dhan).await;
+        let (_, body) = desk.change(method, path, &kotak).await;
         assert_eq!(body["from"], "flask", "{method} {path}");
         assert!(desk.flask_saw(path));
     }
@@ -722,6 +741,48 @@ async fn delta_keys_sign_in_at_once_and_its_money_says_its_currency() {
         .accounts
         .session(&AccountRef::parse("deltaexchange/coins").expect("name"));
     assert!(read.is_some(), "the keys have no daily end");
+}
+
+// ------------------------------------------------------------------- Dhan
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhan_is_asked_for_the_client_id_the_account_is_named_by() {
+    const CONSENT: &str = "/app/generate-consent";
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &stand_in, &clock).await;
+    let consent = json!({"status": "success", "consentAppId": "c-1"});
+    stand_in.will(CONSENT, 200, &consent.to_string());
+    let token = json!({"dhanClientId": "1000000001", "accessToken": "dhan-day"});
+    stand_in.will("/app/consumeApp-consent", 200, &token.to_string());
+    stand_in.will("/v2/fundlimit", 200, r#"{"availabelBalance":98440.05}"#);
+
+    let mut asked = app("1000000001");
+    asked["adapter_id"] = json!("dhan");
+    desk.start(&asked).await;
+    let (status, page) = desk.land("tokenId=one-use").await;
+    assert_eq!(status, 200, "{page}");
+    let (status, read) = desk
+        .get("/api/v1/native/accounts/dhan/1000000001/funds")
+        .await;
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["data"]["available"], "98440.05");
+
+    // Another name needs the client id said, and the keys kept are used
+    // again when none are given.
+    asked["account_id"] = json!("mine");
+    asked["client_id"] = json!("1000000002");
+    let token = json!({"dhanClientId": "1000000002", "accessToken": "dhan-day"});
+    stand_in.will("/app/consumeApp-consent", 200, &token.to_string());
+    desk.start(&asked).await;
+    let (status, page) = desk.land("tokenId=two").await;
+    assert_eq!(status, 200, "{page}");
+    let again = json!({"adapter_id": "dhan", "account_id": "mine", "label": "Mine"});
+    desk.start(&again).await;
+    assert_eq!(desk.land("tokenId=three").await.0, 200);
+    assert_eq!(stand_in.sent(CONSENT).len(), 3);
+    let queries = stand_in.queries(CONSENT);
+    let (first, second) = ("client_id=1000000001", "client_id=1000000002");
+    assert_eq!(queries, [first, second, second]);
 }
 
 // ------------------------------------------------------------- TradeSmart
