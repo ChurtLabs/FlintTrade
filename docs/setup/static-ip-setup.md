@@ -20,6 +20,24 @@ for a written undertaking.
 5. Test with example data and Practice first, then unlock Live only after the broker
    dashboard shows the IP as active.
 
+## The check in FlintTrade
+
+The engine can compare this computer's address with the ones you registered, so
+that you find out before going Live and not from a refused order. In the desk
+it is under Settings > Brokers > **Registered internet address**. It uses these
+routes, for the signed-in user on this computer only:
+
+- `GET /v1/address` gives the address found and, for each broker, the addresses
+  typed in and `state`: `same`, `different`, `not_checked` or `not_told`.
+- `POST /v1/address/registered` with `broker` and `addresses` keeps up to two
+  public IPv4 addresses for a broker. An empty list removes them.
+- `POST /v1/address/look` asks `api.ipify.org` which address this computer
+  has. That service sees your address, as any site does, and nothing else.
+  FlintTrade asks only when you do, and forgets the answer after 10 minutes.
+
+It is a check to read. It holds no order back, since an address may have been
+typed wrong here and an exit must always be tried.
+
 ## Broker Notes
 
 | Broker | Where to configure | Notes |

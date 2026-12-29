@@ -162,6 +162,11 @@ fn words(code: &str) -> Option<&'static Words> {
     BROKERS.iter().find(|words| words.code == code)
 }
 
+/// Every broker's code and name, in the order they are shown.
+pub(crate) fn names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BROKERS.iter().map(|words| (words.code, words.name))
+}
+
 /// The name of the broker `code` is for, or the code itself.
 pub(super) fn name(code: &str) -> &str {
     words(code).map_or(code, |words| words.name)
