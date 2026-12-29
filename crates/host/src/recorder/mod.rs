@@ -37,6 +37,7 @@ use std::time::Duration;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId, Quote};
 use flinttrade_recordings::{Event, Recorded, Recordings, RecordingsError};
+use time::Date;
 
 pub use self::routes::RecorderRoutes;
 pub use self::settings::{LEAST_LIMIT_BYTES, SETTINGS_FILE, Settings, SettingsError};
@@ -331,6 +332,18 @@ impl Recorder {
     #[must_use]
     pub const fn store(&self) -> &Recordings {
         &self.store
+    }
+
+    /// Keeps the contract file `exchange` had on `day` with that day's
+    /// prices, also while recording is off: it names the shares when
+    /// FlintTrade next starts with no internet. Not while the disk is full.
+    pub fn keep_contracts(&self, day: Date, exchange: &str, packed: &[u8]) {
+        if lock(&self.shared.faults).contains(&Fault::DiskLow) {
+            return;
+        }
+        if let Err(error) = self.store.save_contracts(day, exchange, packed) {
+            eprintln!("flinttrade-host: contract file not kept: {error}");
+        }
     }
 
     /// The bytes the recordings take.

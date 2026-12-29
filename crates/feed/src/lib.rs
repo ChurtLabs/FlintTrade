@@ -36,6 +36,7 @@ pub mod candle;
 #[cfg(feature = "upstox")]
 pub mod decode;
 pub mod error;
+pub mod listed;
 pub mod market;
 pub mod model;
 pub mod price;

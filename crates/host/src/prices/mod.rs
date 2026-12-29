@@ -143,7 +143,7 @@ fn refused(refusal: &LinkRefusal) -> Response<Body> {
 }
 
 /// The query's values by name, decoded; `None` for a value that is not.
-fn query(text: Option<&str>) -> Option<BTreeMap<String, String>> {
+pub(crate) fn query(text: Option<&str>) -> Option<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     for pair in text
         .unwrap_or("")

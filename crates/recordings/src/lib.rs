@@ -43,6 +43,11 @@ const DAY: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day]
 const WRITTEN: &str = "csv";
 const PACKED: &str = "parquet";
 const PACKING: &str = "packing";
+/// An exchange's contract file in a day's folder: `contracts-NSE.json.gz`.
+const LISTING: &str = "contracts-";
+const LISTING_ENDING: &str = ".json.gz";
+/// What a contract file ends with until it is whole.
+const SAVING: &str = ".saving";
 
 /// The columns before the depth levels, in order.
 const COLUMNS: [(&str, &str); 19] = [
@@ -262,7 +267,7 @@ impl Recordings {
             let folder = entry
                 .file_type()
                 .map_err(io_at("cannot read", &entry.path()))?;
-            if folder.is_dir() && !parts(&entry.path())?.is_empty() {
+            if folder.is_dir() && !own_files(&entry.path())?.is_empty() {
                 days.push(day);
             }
         }
@@ -282,15 +287,15 @@ impl Recordings {
     }
 
     fn day_bytes(&self, day: Date) -> Result<u64> {
-        Ok(parts(&self.day_folder(day))?
+        Ok(own_files(&self.day_folder(day))?
             .iter()
-            .map(|part| part.bytes)
+            .map(|(_, bytes)| bytes)
             .sum())
     }
 
     /// Remove the oldest days until the recordings fit in `limit` bytes.
     /// `today` and later days always stay, so the recording can be over the
-    /// limit by up to a day. Only FlintTrade's own parts are removed.
+    /// limit by up to a day. Only FlintTrade's own files are removed.
     /// Returns the days removed.
     ///
     /// # Errors
@@ -304,8 +309,8 @@ impl Recordings {
                 break;
             }
             let size = self.day_bytes(day)?;
-            for part in parts(&self.day_folder(day))? {
-                fs::remove_file(&part.path).map_err(io_at("cannot remove", &part.path))?;
+            for (path, _) in own_files(&self.day_folder(day))? {
+                remove_if_there(&path).map_err(io_at("cannot remove", &path))?;
             }
             // Stays when the user keeps something of their own in it.
             let _ = fs::remove_dir(self.day_folder(day));
@@ -313,6 +318,51 @@ impl Recordings {
             removed.push(day);
         }
         Ok(removed)
+    }
+
+    /// Save the contract file `exchange` had on `day`, as it was downloaded,
+    /// beside that day's prices. A token names a contract only while it
+    /// lives, so without its own day's file a recording cannot be read
+    /// years later. A later file for the day replaces the one there.
+    ///
+    /// # Errors
+    ///
+    /// When the disk refuses it; the one there before then stays.
+    pub fn save_contracts(&self, day: Date, exchange: &str, packed: &[u8]) -> Result<()> {
+        let folder = self.day_folder(day);
+        create_private_folders(&folder).map_err(io_at("cannot create", &folder))?;
+        let path = folder.join(format!("{LISTING}{exchange}{LISTING_ENDING}"));
+        let saving = folder.join(format!("{LISTING}{exchange}{LISTING_ENDING}{SAVING}"));
+        let save = || {
+            remove_if_there(&saving)?;
+            let mut file = private_new_file(&saving)?;
+            file.write_all(packed)?;
+            file.sync_all()?;
+            fs::rename(&saving, &path)?;
+            sync_folder(&path)
+        };
+        save().map_err(|error| {
+            let _ = remove_if_there(&saving);
+            io_at("cannot save", &path)(error)
+        })
+    }
+
+    /// The last contract file saved for `exchange`, and its day.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    pub fn newest_contracts(&self, exchange: &str) -> Result<Option<(Date, Vec<u8>)>> {
+        for day in self.days()?.into_iter().rev() {
+            let name = format!("{LISTING}{exchange}{LISTING_ENDING}");
+            let path = self.day_folder(day).join(name);
+            match fs::read(&path) {
+                Ok(packed) => return Ok(Some((day, packed))),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_at("cannot read", &path)(error)),
+            }
+        }
+        Ok(None)
     }
 
     /// Read `day`'s packed parts in the order they were recorded, all of
@@ -742,6 +792,38 @@ fn parts(folder: &Path) -> Result<Vec<Part>> {
     }
     parts.sort_unstable();
     Ok(parts)
+}
+
+/// FlintTrade's own files in a day's folder, with their sizes: the parts and
+/// the contract files.
+fn own_files(folder: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let mut files: Vec<_> = parts(folder)?
+        .into_iter()
+        .map(|part| (part.path, part.bytes))
+        .collect();
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(io_at("cannot read", folder)(error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(io_at("cannot read", folder))?;
+        let name = entry.file_name();
+        let exchange = name.to_str().and_then(|name| {
+            let name = name.strip_suffix(SAVING).unwrap_or(name);
+            name.strip_prefix(LISTING)?.strip_suffix(LISTING_ENDING)
+        });
+        if !exchange.is_some_and(|code| code.bytes().all(|b| b.is_ascii_uppercase())) {
+            continue;
+        }
+        match fs::symlink_metadata(entry.path()) {
+            Ok(found) if found.is_file() => files.push((entry.path(), found.len())),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_at("cannot read", &entry.path())(error)),
+        }
+    }
+    Ok(files)
 }
 
 fn remove_if_there(path: &Path) -> io::Result<()> {

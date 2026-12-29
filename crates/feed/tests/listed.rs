@@ -1,0 +1,212 @@
+//! The daily instrument file, read into shares, futures and options.
+#![allow(clippy::unwrap_used, reason = "tests")]
+
+use flinttrade_feed::listed::{FOUND_MOST, Listed, Share, find};
+use serde_json::{Value, json};
+use time::Date;
+use time::macros::{date, datetime};
+
+fn equity(exchange: &str, symbol: &str, name: &str, isin: &str, key: &str) -> Value {
+    json!({
+        "segment": format!("{exchange}_EQ"), "exchange": exchange, "isin": isin, "name": name,
+        "instrument_type": "EQ", "instrument_key": format!("{exchange}_EQ|{key}"),
+        "lot_size": 1, "trading_symbol": symbol, "security_type": "NORMAL",
+    })
+}
+
+fn contract(kind: &str, token: u32, on: (&str, &str), expiry: Date, strike: f64) -> Value {
+    json!({
+        "segment": "NSE_FO", "instrument_type": kind, "instrument_key": format!("NSE_FO|{token}"),
+        "underlying_symbol": on.0, "underlying_key": on.1, "lot_size": 65,
+        "expiry": expiry.with_time(datetime!(2026-12-29 18:29:59).time()).assume_utc().unix_timestamp() * 1000,
+        "strike_price": strike,
+    })
+}
+
+fn read(rows: &[Value]) -> Option<Listed> {
+    Listed::from_upstox(serde_json::to_string(rows).unwrap().as_bytes())
+}
+
+fn nse() -> Listed {
+    read(&[
+        equity(
+            "NSE",
+            "RELIANCE",
+            "RELIANCE INDUSTRIES LTD",
+            "INE002A01018",
+            "INE002A01018",
+        ),
+        equity(
+            "NSE",
+            "RELINFRA",
+            "RELIANCE INFRASTRUCTU LTD",
+            "INE036A01016",
+            "INE036A01016",
+        ),
+        equity(
+            "NSE",
+            "M&M",
+            "MAHINDRA & MAHINDRA LTD",
+            "INE101A01026",
+            "INE101A01026",
+        ),
+        equity(
+            "NSE",
+            "TATASTEEL",
+            "TATA STEEL LIMITED",
+            "INE081A01020",
+            "INE081A01020",
+        ),
+        equity(
+            "NSE",
+            "TATAMOTORS",
+            "TATA MOTORS LIMITED",
+            "INE155A01022",
+            "INE155A01022",
+        ),
+        equity(
+            "NSE",
+            "NIFTYBEES",
+            "NIP IND ETF NIFTY BEES",
+            "INF204KB14I2",
+            "INF204KB14I2",
+        ),
+        equity(
+            "NSE",
+            "EMBASSY",
+            "EMBASSY OFFICE PARKS REIT",
+            "INE041025011",
+            "INE041025011",
+        ),
+        // Not shares: a company's bond, a government bond, rights, a test.
+        equity(
+            "NSE",
+            "RELBOND",
+            "RELIANCE NCD",
+            "INE002A07018",
+            "INE002A07018",
+        ),
+        equity("NSE", "GS2030", "GOI LOAN", "IN0020200070", "IN0020200070"),
+        equity(
+            "NSE",
+            "RELRE",
+            "RELIANCE RE",
+            "INE002A20018",
+            "INE002A20018",
+        ),
+        equity("NSE", "011NSETEST", "TEST", "INE999A01018", "INE999A01018"),
+        json!({"segment": "NSE_EQ", "trading_symbol": 7}),
+    ])
+    .unwrap()
+}
+
+fn codes(found: &[&Share]) -> Vec<String> {
+    found.iter().map(|share| share.symbol.clone()).collect()
+}
+
+#[test]
+fn names_a_share_by_its_code_in_any_case() {
+    let listed = nse();
+    let share = listed.share(" reliance").unwrap();
+    assert_eq!(share.company, "RELIANCE INDUSTRIES LTD");
+    assert_eq!(share.instrument.to_string(), "NSE:INE002A01018");
+    assert!(listed.share("M&M").is_some());
+    for traded_alike in ["NIFTYBEES", "EMBASSY"] {
+        assert!(listed.share(traded_alike).is_some(), "{traded_alike}");
+    }
+    for not_a_share in ["RELBOND", "GS2030", "RELRE", "011NSETEST", "RELIANC", ""] {
+        assert!(listed.share(not_a_share).is_none(), "{not_a_share}");
+    }
+}
+
+#[test]
+fn finds_the_best_match_first() {
+    let nse = nse();
+    let bse = read(&[equity(
+        "BSE",
+        "RELIANCE",
+        "RELIANCE INDUSTRIES LTD.",
+        "INE002A01018",
+        "INE002A01018",
+    )])
+    .unwrap();
+    let found = find([&nse, &bse], "reliance");
+    let ids: Vec<_> = found.iter().map(|s| s.instrument.to_string()).collect();
+    assert_eq!(
+        ids,
+        ["NSE:INE002A01018", "BSE:INE002A01018", "NSE:INE036A01016"]
+    );
+    assert_eq!(codes(&find([&nse], "tata mo")), ["TATAMOTORS"]);
+    assert_eq!(codes(&find([&nse], "steel tata")), ["TATASTEEL"]);
+    assert_eq!(codes(&find([&nse], "mahindra")), ["M&M"]);
+    assert_eq!(codes(&find([&nse], "bees")), ["NIFTYBEES"]);
+    assert!(find([&nse], "zzz").is_empty());
+    assert!(find([&nse], "  ").is_empty());
+}
+
+#[test]
+fn a_search_gives_a_short_list() {
+    let many: Vec<Value> = (0..60)
+        .map(|n| {
+            let isin = format!("INE{n:03}A01018");
+            equity("NSE", &format!("AB{n}"), "AB LTD", &isin, &isin)
+        })
+        .collect();
+    assert_eq!(find([&read(&many).unwrap()], "ab").len(), FOUND_MOST);
+}
+
+#[test]
+fn gives_the_nearest_future_and_expiry_of_an_index_or_a_share() {
+    let nifty = ("NIFTY", "NSE_INDEX|Nifty 50");
+    let itc = ("ITC", "NSE_EQ|INE154A01025");
+    let (week, month, next) = (
+        date!(2026 - 12 - 22),
+        date!(2026 - 12 - 29),
+        date!(2027 - 01 - 26),
+    );
+    let listed = read(&[
+        equity("NSE", "ITC", "ITC LTD", "INE154A01025", "INE154A01025"),
+        contract("FUT", 2, nifty, next, 0.0),
+        contract("FUT", 1, nifty, month, 0.0),
+        contract("PE", 11, nifty, week, 26000.0),
+        contract("CE", 10, nifty, week, 26000.0),
+        contract("CE", 12, nifty, week, 25950.0),
+        contract("CE", 13, nifty, month, 26000.0),
+        contract("FUT", 20, itc, month, 0.0),
+        contract("CE", 21, itc, month, 262.5),
+        contract("CE", 22, itc, month, 0.0),
+        json!({"segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "ITC"}),
+    ])
+    .unwrap();
+    let index = listed.underlying("nifty").unwrap();
+    assert_eq!(index.spot.to_string(), "NSE_INDEX:Nifty 50");
+    // An expiry day still trades.
+    let (future, expiry, options) = index.nearest(week).unwrap();
+    assert_eq!(
+        (future.instrument.to_string().as_str(), future.lot_size),
+        ("NFO:1", 65)
+    );
+    assert_eq!((expiry, options.lot_size), (week, 65));
+    let ids: Vec<_> = options
+        .contracts
+        .iter()
+        .map(|c| c.instrument.token())
+        .collect();
+    assert_eq!(ids, ["12", "10", "11"]);
+    assert_eq!(index.nearest(date!(2026 - 12 - 23)).unwrap().1, month);
+    assert!(index.nearest(date!(2027 - 01 - 01)).is_none());
+
+    let share = listed.underlying("ITC").unwrap();
+    assert_eq!(share.spot, listed.share("ITC").unwrap().instrument);
+    let (_, _, options) = share.nearest(week).unwrap();
+    assert_eq!(options.contracts.len(), 1);
+    assert_eq!(options.contracts[0].strike.to_string(), "262.5");
+    assert!(listed.underlying("RELIANCE").is_none());
+}
+
+#[test]
+fn a_file_that_says_nothing_is_refused() {
+    assert!(Listed::from_upstox(b"<html>").is_none());
+    assert!(Listed::from_upstox(b"[]").is_none());
+    assert!(read(&[json!({"segment": "MCX_FO"})]).is_none());
+}
