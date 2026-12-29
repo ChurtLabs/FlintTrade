@@ -27,6 +27,7 @@ pub mod child;
 pub mod daily_backup;
 pub mod engine;
 pub mod history;
+pub mod holidays;
 pub mod link;
 pub mod listed;
 pub mod prices;

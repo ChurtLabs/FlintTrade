@@ -2,8 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 use time::macros::date;
-use time::{Date, Time};
+use time::{Date, Time, Weekday};
 
+use super::hours::standard_hours;
+use super::payload::SchedulerDay;
 use super::venue::{Venue, hm};
 
 /// What kind of special session this is. The UI names it.
@@ -12,6 +14,8 @@ use super::venue::{Venue, hm};
 pub enum SpecialKind {
     /// Muhurat Trading on Diwali.
     Muhurat,
+    /// A session or changed hours the exchange's calendar announced.
+    Announced,
 }
 
 impl SpecialKind {
@@ -20,6 +24,7 @@ impl SpecialKind {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Muhurat => "muhurat",
+            Self::Announced => "announced",
         }
     }
 }
@@ -160,4 +165,59 @@ pub fn upcoming_sessions(
     upcoming.sort_by_key(|session| session.date);
     upcoming.truncate(limit);
     upcoming
+}
+
+/// The sessions a published calendar opens outside the ordinary hours, one
+/// per exchange and date, for deciding when prices can arrive.
+///
+/// - Several sessions of an exchange on one date make one, from the first
+///   open to the last close.
+/// - A weekday session that starts at the exchange's ordinary open and ends
+///   no later than its ordinary close is left out: such a row is about
+///   settlement or another exchange, and its close can be out of date.
+/// - A session limited to some symbols, or one past midnight, is left out.
+#[must_use]
+pub fn announced_sessions(days: &[SchedulerDay]) -> Vec<SpecialSession> {
+    let mut found: Vec<SpecialSession> = Vec::new();
+    for day in days {
+        let weekend = matches!(day.date.weekday(), Weekday::Saturday | Weekday::Sunday);
+        for session in &day.sessions {
+            let Some(venue) = Venue::parse(&session.exchange) else {
+                continue;
+            };
+            if !session.symbols.is_empty() || session.end <= session.start {
+                continue;
+            }
+            let ordinary = standard_hours(venue, day.date)
+                .is_some_and(|(open, close)| session.start == open && session.end <= close);
+            if !weekend && ordinary {
+                continue;
+            }
+            if let Some(held) = found
+                .iter_mut()
+                .find(|held| held.date == day.date && held.applies_to(venue))
+            {
+                held.open = held.open.min(session.start);
+                held.close = held.close.max(session.end);
+                held.pre_open = Some(held.open);
+                continue;
+            }
+            let mut venues = vec![venue];
+            venues.extend(match venue {
+                Venue::Nse => Some(Venue::NseIndex),
+                Venue::Bse => Some(Venue::BseIndex),
+                Venue::Mcx => Some(Venue::McxIndex),
+                _ => None,
+            });
+            found.push(SpecialSession {
+                date: day.date,
+                kind: SpecialKind::Announced,
+                open: session.start,
+                close: session.end,
+                venues,
+                pre_open: Some(session.start),
+            });
+        }
+    }
+    found
 }

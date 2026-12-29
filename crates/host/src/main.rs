@@ -24,6 +24,7 @@ use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
+use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
 use flinttrade_host::prices::hub::SystemClock;
@@ -225,6 +226,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     ));
+    let holidays = Arc::new(Holidays::new(
+        UPSTOX_API,
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
     if args.rust_sign_in {
         host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
@@ -234,6 +241,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             workspace: workspace.root().to_path_buf(),
             flask: backend.addr(),
             prices,
+            holidays,
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),

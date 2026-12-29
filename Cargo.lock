@@ -1827,6 +1827,7 @@ dependencies = [
  "duckdb",
  "flinttrade-core",
  "flinttrade-feed",
+ "flinttrade-store",
  "tempfile",
  "thiserror 2.0.24",
  "time",

@@ -25,6 +25,7 @@
 //! [`strategies`] is the fifth: the user's strategies with every version saved
 //! and the original of each import.
 //! [`backup`] makes the user's one encrypted backup file and restores it.
+//! [`calendars`] keeps the exchanges' holiday lists as they were published.
 //! `candles` keeps downloaded price history with when each candle was known.
 //!
 //! Everything here works on the same files and locks as the Python backend,
@@ -36,12 +37,14 @@ pub mod auth_state;
 #[cfg(feature = "backup")]
 pub mod backup;
 pub mod broker_accounts;
+pub mod calendars;
 #[cfg(feature = "duckdb")]
 pub mod candles;
 pub mod databases;
 #[cfg(feature = "duckdb")]
 pub mod duck;
 pub mod emergency_journal;
+pub mod files;
 pub mod journal;
 pub mod lease;
 pub mod notices;

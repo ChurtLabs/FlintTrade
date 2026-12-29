@@ -28,6 +28,9 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote};
 use flinttrade_feed::price;
+use flinttrade_store::files::{
+    SAVING, create_private_folders, private_new_file, remove_if_there, save_whole, sync_folder,
+};
 use time::Date;
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
@@ -46,8 +49,6 @@ const PACKING: &str = "packing";
 /// An exchange's contract file in a day's folder: `contracts-NSE.json.gz`.
 const LISTING: &str = "contracts-";
 const LISTING_ENDING: &str = ".json.gz";
-/// What a contract file ends with until it is whole.
-const SAVING: &str = ".saving";
 
 /// The columns before the depth levels, in order.
 const COLUMNS: [(&str, &str); 19] = [
@@ -332,19 +333,7 @@ impl Recordings {
         let folder = self.day_folder(day);
         create_private_folders(&folder).map_err(io_at("cannot create", &folder))?;
         let path = folder.join(format!("{LISTING}{exchange}{LISTING_ENDING}"));
-        let saving = folder.join(format!("{LISTING}{exchange}{LISTING_ENDING}{SAVING}"));
-        let save = || {
-            remove_if_there(&saving)?;
-            let mut file = private_new_file(&saving)?;
-            file.write_all(packed)?;
-            file.sync_all()?;
-            fs::rename(&saving, &path)?;
-            sync_folder(&path)
-        };
-        save().map_err(|error| {
-            let _ = remove_if_there(&saving);
-            io_at("cannot save", &path)(error)
-        })
+        save_whole(&path, packed).map_err(io_at("cannot save", &path))
     }
 
     /// The last contract file saved for `exchange`, and its day.
@@ -826,47 +815,8 @@ fn own_files(folder: &Path) -> Result<Vec<(PathBuf, u64)>> {
     Ok(files)
 }
 
-fn remove_if_there(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
-fn create_private_folders(folder: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder.create(folder)
-}
-
-fn private_new_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options.open(path)
-}
-
 fn sync(path: &Path) -> io::Result<()> {
     OpenOptions::new().write(true).open(path)?.sync_all()
-}
-
-/// Make a rename in `path`'s folder durable, where the system can.
-fn sync_folder(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    if let Some(folder) = path.parent() {
-        File::open(folder)?.sync_all()?;
-    }
-    let _ = path;
-    Ok(())
 }
 
 fn io_at(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> RecordingsError {

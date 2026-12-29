@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_core::session::SpecialSession;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_feed::subscribe::instrument_for;
 use flinttrade_view::engine::route::PRICE_STREAM_MOST;
@@ -91,6 +92,7 @@ pub struct PriceService {
     config: ServiceConfig,
     hubs: Mutex<BTreeMap<AccountRef, Arc<Hub>>>,
     recorder: OnceLock<Arc<Recorder>>,
+    announced: Mutex<Vec<SpecialSession>>,
 }
 
 impl std::fmt::Debug for PriceService {
@@ -246,6 +248,7 @@ impl PriceService {
             config,
             hubs: Mutex::new(BTreeMap::new()),
             recorder: OnceLock::new(),
+            announced: Mutex::default(),
         })
     }
 
@@ -253,6 +256,18 @@ impl PriceService {
     /// on. Set once, before the first stream.
     pub fn record_with(&self, recorder: Arc<Recorder>) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Has every account's feed, now and later, open for the special sessions
+    /// `announced` by the exchanges.
+    pub fn set_announced(&self, announced: &[SpecialSession]) {
+        *self
+            .announced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = announced.to_vec();
+        for (_, hub) in self.hubs() {
+            hub.set_announced(announced);
+        }
     }
 
     /// Has every feed look again at what is wanted of it.
@@ -354,6 +369,13 @@ impl PriceService {
             );
             if let Some(recorder) = self.recorder.get() {
                 hub.record(recorder.feed(&account.adapter));
+            }
+            let announced = self
+                .announced
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !announced.is_empty() {
+                hub.set_announced(&announced);
             }
             hub
         }))

@@ -46,7 +46,7 @@
 //! - sessions: [`JwtVerifier`] with the workspace's `jwt_secret` and its
 //!   account files ([`WorkspaceLedger`]);
 //! - the clock: [`SystemClock`];
-//! - the calendar: [`LoadedMarket`], kept loaded with Flask's holiday lists
+//! - the calendar: [`LoadedMarket`], kept loaded with the host's holiday list
 //!   ([`calendar`]);
 //! - each contract's lot size and freeze: [`LoadedListings`], kept loaded
 //!   with Upstox's daily files ([`contracts`]);
@@ -107,7 +107,6 @@ use hyper::body::Incoming;
 use tokio::runtime::Handle;
 
 use self::audit::ChainAudit;
-use self::calendar::HolidayLink;
 use self::closes::UpstoxCloses;
 use self::contracts::ContractFiles;
 use self::emergency::FlaskEmergency;
@@ -321,6 +320,8 @@ pub struct Wiring {
     pub flask: SocketAddr,
     /// The host's price service, for ticks.
     pub prices: Arc<PriceService>,
+    /// The exchanges' holidays, which the host keeps loaded.
+    pub holidays: Arc<crate::holidays::Holidays>,
     /// Where the broker's contract files are read from
     /// ([`contracts::UPSTOX_FILES`]).
     pub contract_files: String,
@@ -436,7 +437,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
     );
     let clock: Arc<dyn Clock> = Arc::new(HostClock);
     tokio::spawn(calendar::keep_loaded(
-        HolidayLink::new(wiring.flask),
+        Arc::clone(&wiring.holidays),
         market,
         Arc::clone(&clock),
     ));
