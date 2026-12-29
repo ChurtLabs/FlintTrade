@@ -11,13 +11,14 @@
 //! section is shown. Neither takes a paste, and neither is ever copied
 //! out. Nothing here logs or saves them.
 
+use flinttrade_desk_core::first_run::Need;
 use flinttrade_screens::tracking::{
     Tone as PageTone,
     board::{Cell, Column, Table},
     page::{Field, Look},
 };
 use flinttrade_view::system::{self as model, LatencyRow, Tone};
-use flinttrade_view::words::{settings as sw, system as w};
+use flinttrade_view::words::{first_run as fw, settings as sw, system as w};
 use gpui_kit::*;
 use zeroize::Zeroize as _;
 
@@ -200,6 +201,9 @@ impl SettingsView {
                 false,
             ));
         }
+        if link.need.is_some() {
+            actions.push(button(press::SET_UP, fw::TITLE, Look::Primary, false));
+        }
         if state != LinkState::NotLocal && state != LinkState::SigningIn {
             actions.push(button(
                 press::ENGINE_REFRESH,
@@ -283,6 +287,7 @@ fn sign_in_form(b: &mut Builder, link: &LinkView, form: &SystemForm, locked: boo
 /// What the section draws from the link, read once per frame.
 struct LinkView {
     state: LinkState,
+    need: Option<Need>,
     url: Option<String>,
     wants_code: bool,
     note: Option<SignInNote>,
@@ -296,6 +301,7 @@ impl LinkView {
     fn of(link: &EngineLink) -> Self {
         Self {
             state: link.state(),
+            need: link.need(),
             url: link.url(),
             wants_code: link.wants_code(),
             note: link.note(),
@@ -453,6 +459,7 @@ mod tests {
     fn link(state: LinkState, wants_code: bool) -> LinkView {
         LinkView {
             state,
+            need: None,
             url: None,
             wants_code,
             note: None,

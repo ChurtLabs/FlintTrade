@@ -798,8 +798,10 @@ mod tests {
         // does.
         let client = include_str!("../../core/src/engine/client.rs");
         // Besides that order: the engine's sign-in and sign-out, the kill
-        // switch, and a broker account signed in, by its page or without.
-        assert_eq!(client.matches("Method::Post").count(), 6);
+        // switch, a broker account signed in, by its page or without, and
+        // the four steps of a first setup, which share one sender.
+        assert_eq!(client.matches("Method::Post").count(), 7);
+        assert_eq!(client.matches("self.setup_post(route::SETUP").count(), 4);
         assert_eq!(
             client.matches("Method::Post, route::BROKER_PAGE").count(),
             1

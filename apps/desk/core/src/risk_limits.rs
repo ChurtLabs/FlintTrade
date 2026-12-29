@@ -100,22 +100,43 @@ fn read(text: &str, range: &LimitRange) -> Option<Decimal> {
     (whole && value >= range.least && value <= range.most).then_some(value)
 }
 
-fn range_words(name: &str, range: &LimitRange) -> String {
-    let amount = |value: Decimal| {
-        if name.ends_with("_pct") {
-            format!("{}%", value.normalize())
-        } else if name.ends_with("_rupees") {
-            en_in::rupees(value, 0)
+/// A limit's value with its unit.
+fn amount(name: &str, value: Decimal) -> String {
+    if name.ends_with("_pct") {
+        format!("{}%", value.normalize())
+    } else if name.ends_with("_rupees") {
+        en_in::rupees(value, 0)
+    } else {
+        let count = en_in::quantity(i64::try_from(value).unwrap_or(i64::MAX));
+        if name.ends_with("_seconds") {
+            format!("{count} {}", w::SECONDS)
         } else {
-            let count = en_in::quantity(i64::try_from(value).unwrap_or(i64::MAX));
-            if name.ends_with("_seconds") {
-                format!("{count} {}", w::SECONDS)
-            } else {
-                count
-            }
+            count
         }
-    };
-    let words = w::limit_range(&amount(range.least), &amount(range.most));
+    }
+}
+
+/// Every limit in force, in the order Settings shows them: its name and its
+/// value with the unit, or that it is off.
+#[must_use]
+pub fn in_force(page: &OrderLimitsPage) -> Vec<(String, String)> {
+    FIELDS
+        .iter()
+        .filter_map(|field| {
+            let value = page.limits.get(field.name)?.0;
+            let range = page.ranges.get(field.name)?;
+            let words = if value.is_zero() && range.least.is_zero() {
+                flinttrade_view::words::first_run::OFF.to_owned()
+            } else {
+                amount(field.name, value)
+            };
+            Some((range.label.clone(), words))
+        })
+        .collect()
+}
+
+fn range_words(name: &str, range: &LimitRange) -> String {
+    let words = w::limit_range(&amount(name, range.least), &amount(name, range.most));
     if name.starts_with("loss_close_") || name.starts_with("price_guard_") {
         format!("{words}. {}", w::BOTH_ZERO_IS_OFF)
     } else if range.least.is_zero() {

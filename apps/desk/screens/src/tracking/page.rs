@@ -27,6 +27,7 @@ use super::board::{Cell, Table};
 use super::plot::{self, Plot};
 use super::{Action, Tone, empty_state, ink, labelled_switch, numbers, post};
 use crate::chrome::token;
+use crate::icons::{Glyph, icon_in};
 use crate::look::LOOK_TOKENS;
 use crate::parts;
 
@@ -49,6 +50,23 @@ pub struct Page {
     /// when it changes.
     #[serde(default)]
     pub place: String,
+    /// A window gone through in order: its steps stay at the top, its
+    /// buttons at the bottom, and the page between them has more room.
+    #[serde(default)]
+    pub guide: Option<Guide>,
+}
+
+/// What stays in place around a page gone through in order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Guide {
+    /// The steps' names, left to right.
+    pub steps: Vec<String>,
+    /// The one being done, from 0.
+    pub at: usize,
+    /// The buttons at the bottom's left: the way back.
+    pub back: Vec<Control>,
+    /// The buttons at the bottom's right, the main one last.
+    pub go: Vec<Control>,
 }
 
 /// One block, kept by its id.
@@ -131,6 +149,27 @@ pub enum Part {
         /// The box.
         field: Field,
     },
+    /// Boxes to type in, two beside each other, wrapping when narrow.
+    Pair {
+        /// Left to right.
+        boxes: Vec<NotedField>,
+    },
+    /// Cards to choose from, each a tick box; each posts
+    /// [`Action::Press`] with its id.
+    Choices {
+        /// Left to right, top to bottom.
+        choices: Vec<Choice>,
+    },
+    /// One large figure with what it means beside it.
+    Figure {
+        /// The figure.
+        value: String,
+        /// What it means.
+        text: String,
+        /// Its colour.
+        #[serde(default)]
+        tone: Tone,
+    },
     /// Log lines in the numbers typeface.
     Lines {
         /// The lines.
@@ -168,6 +207,32 @@ pub enum Part {
     },
     /// A line across.
     Rule,
+}
+
+/// A box to type in with a quiet line under it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NotedField {
+    /// Its id, as a field block's.
+    pub id: String,
+    /// The box.
+    pub field: Field,
+    /// What it takes; its error takes this line's place.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// One card to choose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// What it posts.
+    pub id: String,
+    /// Its name.
+    pub title: String,
+    /// What choosing it does.
+    pub detail: String,
+    /// It is chosen.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// One named figure with its bar.
@@ -377,6 +442,9 @@ enum Kind {
     Controls,
     Table,
     Field,
+    Pair,
+    Choices,
+    Figure,
     Lines,
     Plot,
     Chat,
@@ -396,6 +464,9 @@ impl Part {
             Self::Controls { .. } => Kind::Controls,
             Self::Table { .. } => Kind::Table,
             Self::Field { .. } => Kind::Field,
+            Self::Pair { .. } => Kind::Pair,
+            Self::Choices { .. } => Kind::Choices,
+            Self::Figure { .. } => Kind::Figure,
             Self::Lines { .. } => Kind::Lines,
             Self::Plot { .. } => Kind::Plot,
             Self::Chat { .. } => Kind::Chat,
@@ -417,30 +488,62 @@ pub(super) fn draw(key: String, page: Memo<Page>) -> AnyElement {
         let _ = place.get();
         list.scroll_to(point(px(0.0), px(0.0)), false);
     });
-    scroll()
-        .test_id("page")
-        .element_ref(&list)
+    let guide = computed(move || page.with(|p| p.guide.clone()));
+    let guided = computed(move || guide.with(Option::is_some));
+    let foot_key = key.clone();
+    let bar = |below: bool, child: View| {
+        view()
+            .flex_none()
+            .w_full()
+            .px_8()
+            .py_4()
+            .border_color(move || token(LOOK_TOKENS.pane_line))
+            .when(below, |v| v.border_b_1())
+            .when(!below, |v| v.border_t_1())
+            .child(child)
+    };
+    view()
         .flex_1()
         .min_h_0()
         .child(dynamic(move || {
-            let dense = dense.get();
-            let key = key.clone();
-            view()
-                .w_full()
-                .when(dense, |v| v.gap_1().py_1())
-                .when(!dense, |v| v.gap_3().p_4())
-                .child(each(
-                    move || ids.get(),
-                    String::clone,
-                    move |id, _| block(key.clone(), page, id.get_untracked(), dense),
-                ))
-                .into_element()
+            guided.get().then(|| bar(true, steps(guide)).into_element())
+        }))
+        .child(
+            scroll()
+                .test_id("page")
+                .element_ref(&list)
+                .flex_1()
+                .min_h_0()
+                .child(dynamic(move || {
+                    let dense = dense.get();
+                    let guided = guided.get();
+                    let key = key.clone();
+                    view()
+                        .w_full()
+                        .when(dense, |v| v.gap_1().py_1())
+                        .when(!dense && !guided, |v| v.gap_3().p_4())
+                        .when(guided, |v| v.gap_4().px_8().py_6())
+                        .child(each(
+                            move || ids.get(),
+                            String::clone,
+                            move |id, _| {
+                                block(key.clone(), page, id.get_untracked(), dense, guided)
+                            },
+                        ))
+                        .into_element()
+                })),
+        )
+        .child(dynamic(move || {
+            let key = foot_key.clone();
+            guided
+                .get()
+                .then(|| bar(false, foot(key, guide)).into_element())
         }))
         .into_element()
 }
 
 /// Block `id`, drawn again only when its kind changes.
-fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
+fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -> AnyElement {
     let name = id.clone();
     let part = computed(move || {
         page.with(|p| p.blocks.iter().find(|b| b.id == id).map(|b| b.part.clone()))
@@ -458,7 +561,8 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
                 Some(Part::Title { text }) => text,
                 _ => String::new(),
             })
-            .text_lg()
+            .when(guided, |t| t.text_2xl())
+            .when(!guided, |t| t.text_lg())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(move || theme().foreground)
             .into_element(),
@@ -482,6 +586,9 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool) -> AnyElement {
                 }),
             ),
             Kind::Field => pad(field(key, name.clone(), part)).into_element(),
+            Kind::Pair => pad(pair(key, part)).into_element(),
+            Kind::Choices => pad(choices(key, part)).into_element(),
+            Kind::Figure => pad(figure(part)).into_element(),
             Kind::Lines => pad(lines(part)).into_element(),
             Kind::Plot => {
                 let shown = computed(move || match part.get() {
@@ -633,13 +740,14 @@ fn controls(key: String, part: Memo<Option<Part>>) -> View {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .children(list.get().into_iter().map(|c| control(&key, c)))
+                .children(list.get().into_iter().map(|c| control(&key, c, false)))
                 .into_element()
         }))
 }
 
-/// One control, posting its own act.
-fn control(key: &str, c: Control) -> AnyElement {
+/// One control, posting its own act; `large` for the buttons at the bottom
+/// of a window.
+fn control(key: &str, c: Control, large: bool) -> AnyElement {
     let key = key.to_owned();
     match c {
         Control::Button {
@@ -653,8 +761,8 @@ fn control(key: &str, c: Control) -> AnyElement {
                 .test_id(&format!("press-{id}"))
                 .disabled(disabled)
                 .rounded_full()
-                .px_3()
-                .py_1()
+                .when(large, |b| b.px_5().py_2())
+                .when(!large, |b| b.px_3().py_1())
                 .when(look == Look::Outline, |b| {
                     b.bg(move || token(LOOK_TOKENS.pill))
                 })
@@ -669,15 +777,20 @@ fn control(key: &str, c: Control) -> AnyElement {
                 })
                 .active(|s| s.bg(move || theme().accent))
                 .on_press(move || post(&key, Action::Press { id: id.clone() }))
-                .child(text(label).text_xs().text_color(move || {
-                    if primary {
-                        theme().background
-                    } else if disabled {
-                        theme().muted_foreground
-                    } else {
-                        theme().foreground
-                    }
-                }))
+                .child(
+                    text(label)
+                        .when(large, |t| t.text_sm().font_weight(FontWeight::MEDIUM))
+                        .when(!large, |t| t.text_xs())
+                        .text_color(move || {
+                            if primary {
+                                theme().background
+                            } else if disabled {
+                                theme().muted_foreground
+                            } else {
+                                theme().foreground
+                            }
+                        }),
+                )
                 .into_element()
         }
         Control::Tab { id, label, chosen } => button()
@@ -813,6 +926,266 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                     .into_element()
             })
         }))
+}
+
+/// The boxes of a pair, each kept by its id.
+fn pair(key: String, part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Pair { boxes }) => boxes,
+        _ => Vec::new(),
+    });
+    let ids = computed(move || list.with(|l| l.iter().map(|b| b.id.clone()).collect::<Vec<_>>()));
+    view().flex_row().flex_wrap().gap_3().child(each(
+        move || ids.get(),
+        String::clone,
+        move |id, _| {
+            let id = id.get_untracked();
+            let name = id.clone();
+            let own = computed(move || list.with(|l| l.iter().find(|b| b.id == id).cloned()));
+            let boxed = computed(move || own.get().map(|b| Part::Field { field: b.field }));
+            let note = computed(move || own.get().filter(|b| b.field.error.is_none())?.note);
+            view()
+                .w(px(PAIR_W))
+                .gap_1()
+                .child(field(key.clone(), name, boxed))
+                .child(dynamic(move || {
+                    note.get().map(|words| {
+                        text(words)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                            .into_element()
+                    })
+                }))
+                .into_element()
+        },
+    ))
+}
+
+/// How wide a box of a pair, and a card to choose, is.
+const PAIR_W: f32 = 380.0;
+
+fn choices(key: String, part: Memo<Option<Part>>) -> View {
+    let list = computed(move || match part.get() {
+        Some(Part::Choices { choices }) => choices,
+        _ => Vec::new(),
+    });
+    view().flex_row().flex_wrap().gap_2().child(each(
+        move || list.get(),
+        |c: &Choice| c.id.clone(),
+        move |c, _| {
+            let c = computed(move || c.get());
+            let key = key.clone();
+            let id = c.with_untracked(|c| c.id.clone());
+            let on = move || c.with(|c| c.chosen);
+            button()
+                .test_id(&format!("choice-{id}"))
+                .selected(on)
+                .w(px(PAIR_W))
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(move || {
+                    if on() {
+                        theme().foreground
+                    } else {
+                        token(LOOK_TOKENS.card_line)
+                    }
+                })
+                .bg(move || {
+                    token(if on() {
+                        LOOK_TOKENS.tab_active
+                    } else {
+                        LOOK_TOKENS.card
+                    })
+                })
+                .hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
+                .on_press(move || post(&key, Action::Press { id: id.clone() }))
+                .child(dynamic(move || {
+                    let chosen = on();
+                    view()
+                        .flex_none()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(move || {
+                            if chosen {
+                                theme().foreground
+                            } else {
+                                theme().muted_foreground
+                            }
+                        })
+                        .when(chosen, |v| {
+                            v.bg(move || theme().foreground).child(icon_in(
+                                Glyph::Tick,
+                                14.0,
+                                move || theme().background,
+                            ))
+                        })
+                        .into_element()
+                }))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            text(move || c.with(|c| c.title.clone()))
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(dynamic(move || {
+                            let detail = c.with(|c| c.detail.clone());
+                            (!detail.is_empty()).then(|| {
+                                text(detail)
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                                    .into_element()
+                            })
+                        })),
+                )
+                .into_element()
+        },
+    ))
+}
+
+/// The steps in a row: a tick on those done, the one being done filled.
+fn steps(guide: Memo<Option<Guide>>) -> View {
+    view().w_full().child(dynamic(move || {
+        let Guide {
+            steps: names, at, ..
+        } = guide.get().unwrap_or_default();
+        let last = names.len().saturating_sub(1);
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .children(names.into_iter().enumerate().flat_map(|(i, name)| {
+                let (done, now) = (i < at, i == at);
+                let mark = view()
+                    .flex_none()
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(move || {
+                        if now {
+                            theme().foreground
+                        } else if done {
+                            token(LOOK_TOKENS.good_soft)
+                        } else {
+                            theme().muted_foreground.opacity(0.18)
+                        }
+                    })
+                    .child(if done {
+                        icon_in(Glyph::Tick, 14.0, move || ink(Tone::Good)).into_element()
+                    } else {
+                        text((i + 1).to_string())
+                            .text_xs()
+                            .font_family(numbers)
+                            .text_color(move || {
+                                if now {
+                                    theme().background
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            })
+                            .into_element()
+                    });
+                let step = view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap_1p5()
+                    .child(mark)
+                    .child(
+                        text(name)
+                            .text_xs()
+                            .when(now, |t| t.font_weight(FontWeight::SEMIBOLD))
+                            .text_color(move || {
+                                if now {
+                                    theme().foreground
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            }),
+                    )
+                    .into_element();
+                let line = (i != last).then(|| {
+                    view()
+                        .flex_1()
+                        .h(px(1.0))
+                        .bg(move || theme().muted_foreground.opacity(0.3))
+                        .into_element()
+                });
+                std::iter::once(step).chain(line)
+            }))
+            .into_element()
+    }))
+}
+
+/// The buttons under a page gone through in order.
+fn foot(key: String, guide: Memo<Option<Guide>>) -> View {
+    view().w_full().child(dynamic(move || {
+        let Guide { back, go, .. } = guide.get().unwrap_or_default();
+        let row = |controls: Vec<Control>| {
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .children(controls.into_iter().map(|c| control(&key, c, true)))
+        };
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(row(back))
+            .child(row(go))
+            .into_element()
+    }))
+}
+
+/// One large figure and what it means.
+fn figure(part: Memo<Option<Part>>) -> View {
+    let found = computed(move || match part.get() {
+        Some(Part::Figure { value, text, tone }) => (value, text, tone),
+        _ => (String::new(), String::new(), Tone::Plain),
+    });
+    view()
+        .flex_row()
+        .items_center()
+        .gap_5()
+        .p_4()
+        .rounded_lg()
+        .bg(move || token(LOOK_TOKENS.card))
+        .border_1()
+        .border_color(move || token(LOOK_TOKENS.card_line))
+        .child(
+            text(move || found.get().0)
+                .flex_none()
+                .text_size(px(44.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(found.get().2)),
+        )
+        .child(
+            text(move || found.get().1)
+                .flex_1()
+                .min_w_0()
+                .selectable(true)
+                .text_sm()
+                .text_color(move || theme().foreground),
+        )
 }
 
 /// The colour of a shade of `tone`, `strength` 0 (none) to 3.
@@ -1263,6 +1636,7 @@ mod tests {
             ],
             dense: true,
             place: String::new(),
+            guide: None,
         };
         let value = serde_json::to_value(&page).unwrap();
         assert_eq!(value["blocks"][0]["part"], "heading");

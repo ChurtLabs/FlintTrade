@@ -7,7 +7,7 @@
 use flinttrade_screens::tracking::{
     Tone,
     board::{Cell, Column, Table},
-    page::{Block, Control, Field, LogLine, Look, Page, Part, Tile},
+    page::{Block, Choice, Control, Field, LogLine, Look, NotedField, Page, Part, Tile},
 };
 use flinttrade_view::system::{Line, Tone as StateTone};
 
@@ -154,6 +154,45 @@ impl Builder {
     /// A box to type in.
     pub fn field(&mut self, id: &str, field: Field) -> &mut Self {
         self.add(id, Part::Field { field })
+    }
+
+    /// Boxes to type in, side by side.
+    pub fn pair(&mut self, id: &str, boxes: Vec<NotedField>) -> &mut Self {
+        self.add(id, Part::Pair { boxes })
+    }
+
+    /// Cards to choose from.
+    pub fn choices(&mut self, id: &str, choices: Vec<Choice>) -> &mut Self {
+        self.add(id, Part::Choices { choices })
+    }
+
+    /// One large figure with what it means beside it.
+    pub fn figure(&mut self, id: &str, value: &str, words: &str, tone: Tone) -> &mut Self {
+        self.add(
+            id,
+            Part::Figure {
+                value: value.to_owned(),
+                text: words.to_owned(),
+                tone,
+            },
+        )
+    }
+
+    /// The steps over a window gone through in order, `at` being done.
+    pub fn steps(&mut self, steps: &[&str], at: usize) -> &mut Self {
+        let guide = self.page.guide.get_or_insert_default();
+        guide.steps = steps.iter().map(|&s| s.to_owned()).collect();
+        guide.at = at;
+        self
+    }
+
+    /// The buttons under it: the way back at the left, the way on at the
+    /// right with the main one last.
+    pub fn foot(&mut self, back: Vec<Control>, go: Vec<Control>) -> &mut Self {
+        let guide = self.page.guide.get_or_insert_default();
+        guide.back = back;
+        guide.go = go;
+        self
     }
 
     /// Log lines.

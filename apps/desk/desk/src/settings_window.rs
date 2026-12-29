@@ -114,6 +114,7 @@ mod press {
     pub const ENGINE_SIGN_IN: &str = "engine-sign-in";
     pub const ENGINE_SIGN_OUT: &str = "engine-sign-out";
     pub const ENGINE_REFRESH: &str = "engine-refresh";
+    pub const SET_UP: &str = "set-up";
 }
 
 /// The desk's own on-or-off settings.
@@ -920,6 +921,7 @@ impl SettingsView {
                 press::AI_STOP => self.stop_ai(cx),
                 press::KILL_OFF => self.turn_kill_off(cx),
                 press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
+                press::SET_UP => self.desk.update(cx, |d, cx| d.open_first_run(cx)),
                 press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
                 press::ENGINE_REFRESH => {
                     let link = self.engine_link(cx);

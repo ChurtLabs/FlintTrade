@@ -512,6 +512,23 @@ impl Workspace {
         self.load(layouts::template_state(template, link), window, cx);
     }
 
+    /// Puts the layouts chosen in setup at the top and shows the first.
+    pub fn lay_out(
+        &mut self,
+        templates: &[Template],
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if templates.is_empty() {
+            return;
+        }
+        self.store_active(cx);
+        let link = self.link(cx);
+        self.layouts.lay_out(templates, link);
+        let state = self.layouts.active().dock.clone();
+        self.load(state, window, cx);
+    }
+
     /// Adds a new `kind` widget to the shown layout.
     fn add_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
         if !kind.built() {

@@ -61,6 +61,8 @@ glyphs! {
     Down => r#"<path d="M7 10l5 5 5-5"/>"#,
     /// Arrowheads up and down: changes one step at a time.
     UpDown => r#"<path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4"/>"#,
+    /// A tick: done, or chosen.
+    Tick => r#"<path d="M6 12.5l4 4 8-9"/>"#,
     /// Three dots: more to choose from.
     More => r#"<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="2.6"/>"#,
     /// Two corners apart: makes a pane fill the window.

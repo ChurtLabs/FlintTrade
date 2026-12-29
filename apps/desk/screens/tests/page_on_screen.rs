@@ -176,6 +176,7 @@ fn page(status: &str, address: Option<&str>, key_reset: u64) -> Page {
         ],
         dense: false,
         place: String::new(),
+        guide: None,
     }
 }
 
