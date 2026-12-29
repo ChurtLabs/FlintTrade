@@ -73,6 +73,12 @@ It does not check exchange price bands or freeze quantities, and it handles one 
 
 Random entries repeat the real trades' number, direction, size and holding time at random times on random days of the same round. They are not kept on their own days, because what a day had already done is often why a trade was made, and an earlier entry in the same direction would know what was coming. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
 
+**Example playbooks.** `flinttrade_backtest::playbooks` holds the opening range breakout as a strategy file, its six versions and the simple rule it must beat. It is there to read, change and test, not to trade as it is: on five-minute candles of the NIFTYBEES and BANKBEES funds it lost money after costs from January 2023 to December 2025 and failed all eight checks. To test it on your own candles, saved as described at the top of `crates/backtest/examples/playbook.rs`:
+
+```text
+cargo run --release -p flinttrade-backtest --example playbook -- FOLDER NIFTYBEES BANKBEES
+```
+
 ### Strategies
 
 `flinttrade-strategy` holds one saved strategy and everything needed to edit, check and run it. It reads no file, clock, network or key, and it only ever asks for orders: whoever fills them (a test, a Practice account, the engine) decides what happens to a request.

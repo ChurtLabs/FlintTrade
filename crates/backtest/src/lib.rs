@@ -11,6 +11,7 @@
 //!   ([`replay`])
 //! - Tests on later dates, a count of every try and eight checks for whether
 //!   a result is more than luck ([`proof`])
+//! - An example set of trading rules, ready to test ([`playbooks`])
 //! - Built-in EMA crossover strategy
 //! - Pairs trading with OLS cointegration signal
 //! - Options strategy (straddle / strangle) with Black-Scholes Greeks
