@@ -60,6 +60,8 @@ PACKAGES: dict[str, dict[str, object]] = {
             "crates/core/Cargo.toml",
             "crates/core/data",
             "crates/core/src",
+            "crates/strategy/Cargo.toml",
+            "crates/strategy/src",
             "packages/core/ticks/pyproject.toml",
             "packages/core/ticks/python",
             "rust-toolchain.toml",

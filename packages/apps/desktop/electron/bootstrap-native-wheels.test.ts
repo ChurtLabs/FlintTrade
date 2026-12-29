@@ -58,6 +58,8 @@ const NATIVE_INPUT_FILES = [
   "crates/backtest/src/lib.rs",
   "crates/backtest-py/Cargo.toml",
   "crates/backtest-py/src/lib.rs",
+  "crates/strategy/Cargo.toml",
+  "crates/strategy/src/lib.rs",
   "packages/core/ticks/pyproject.toml",
   "packages/core/ticks/python/tick_engine/__init__.py",
 ];
