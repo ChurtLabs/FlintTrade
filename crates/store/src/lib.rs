@@ -50,10 +50,14 @@ pub mod files;
 pub mod journal;
 pub mod lease;
 pub mod notices;
+#[cfg(feature = "duckdb")]
+mod nse_days;
 pub mod order_limits;
 pub mod practice;
 pub mod pyjson;
 pub mod scan_alerts;
+#[cfg(feature = "duckdb")]
+pub mod settlement;
 pub mod snapshot;
 pub mod sqlite;
 pub mod strategies;

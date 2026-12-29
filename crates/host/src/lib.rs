@@ -25,12 +25,12 @@
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
-pub mod delivery;
 pub mod engine;
 pub mod history;
 pub mod holidays;
 pub mod link;
 pub mod listed;
+pub mod nse_days;
 pub mod nse_lists;
 pub mod prices;
 pub mod proxy;
@@ -52,11 +52,11 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::brokers::BrokerRoutes;
-use crate::delivery::DeliveryRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
+use crate::nse_days::DailyRoutes;
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
@@ -75,7 +75,7 @@ pub struct Host {
     brokers: Option<Arc<BrokerRoutes>>,
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
-    delivery: Option<DeliveryRoutes>,
+    daily: Option<DailyRoutes>,
 }
 
 impl Host {
@@ -91,7 +91,7 @@ impl Host {
             brokers: None,
             listed: None,
             history: None,
-            delivery: None,
+            daily: None,
         }
     }
 
@@ -150,10 +150,10 @@ impl Host {
         self
     }
 
-    /// Serves delivery figures.
+    /// Serves what NSE's daily files say of past days.
     #[must_use]
-    pub fn with_delivery(mut self, routes: DeliveryRoutes) -> Self {
-        self.delivery = Some(routes);
+    pub fn with_daily(mut self, routes: DailyRoutes) -> Self {
+        self.daily = Some(routes);
         self
     }
 
@@ -212,10 +212,10 @@ impl Host {
         {
             return history.handle(request, peer).await;
         }
-        if let Some(delivery) = &self.delivery
-            && DeliveryRoutes::serves(request.method(), request.uri().path())
+        if let Some(daily) = &self.daily
+            && DailyRoutes::serves(request.method(), request.uri().path())
         {
-            return delivery.handle(request, peer).await;
+            return daily.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

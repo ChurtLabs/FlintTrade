@@ -1,5 +1,5 @@
-//! Delivery figures through the running host: a local server stands in for
-//! NSE's archive.
+//! Delivery figures and settlement prices through the running host: a local
+//! server stands in for NSE's archive.
 
 #[path = "support/feed.rs"]
 mod feed;
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use feed::*;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_host::delivery::DeliveryRoutes;
+use flinttrade_host::nse_days::DailyRoutes;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::{Host, bind_loopback};
 use serde_json::{Value, json};
@@ -33,14 +33,14 @@ fn file(day: &str, delivered: &str) -> String {
 /// and the days asked for.
 #[derive(Default)]
 struct Archive {
-    files: Mutex<BTreeMap<String, (u16, String)>>,
+    files: Mutex<BTreeMap<String, (u16, Vec<u8>)>>,
     asked: Mutex<Vec<String>>,
 }
 
 impl Archive {
-    fn put(&self, day: &str, status: u16, body: String) {
+    fn put(&self, day: &str, status: u16, body: impl Into<Vec<u8>>) {
         let mut files = self.files.lock().expect("files");
-        files.insert(day.to_owned(), (status, body));
+        files.insert(day.to_owned(), (status, body.into()));
     }
 
     fn asked(&self) -> Vec<String> {
@@ -62,19 +62,23 @@ async fn serve(archive: Arc<Archive>) -> SocketAddr {
                 .split(' ')
                 .nth(1)
                 .and_then(|path| {
-                    path.strip_prefix("/products/content/sec_bhavdata_full_")?
-                        .strip_suffix(".csv")
+                    let (_, name) = path.rsplit_once('/')?;
+                    match path.strip_prefix("/products/content/sec_bhavdata_full_") {
+                        Some(day) => day.strip_suffix(".csv"),
+                        None => path.starts_with("/content/fo/").then_some(name),
+                    }
                 })
                 .expect("the file's address")
                 .to_owned();
             let found = archive.files.lock().expect("files").get(&day).cloned();
             archive.asked.lock().expect("asked").push(day);
-            let (status, body) = found.unwrap_or((404, String::new()));
+            let (status, body) = found.unwrap_or((404, Vec::new()));
             let reply = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
             let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
         }
     });
     addr
@@ -90,11 +94,15 @@ struct Running {
 
 impl Running {
     async fn get(&self, query: &str) -> (u16, Value) {
+        self.ask(&format!("delivery?{query}")).await
+    }
+
+    async fn ask(&self, route: &str) -> (u16, Value) {
         let bearer = format!("Bearer {}", session("practice", false, "desk"));
         send(
             self.addr,
             "GET",
-            &format!("/api/v1/prices/delivery?{query}"),
+            &format!("/api/v1/prices/{route}"),
             &[("Authorization", &bearer)],
             &json!({}),
         )
@@ -111,13 +119,13 @@ async fn host() -> Running {
     let archive = Arc::new(Archive::default());
     let base = format!("http://{}", serve(Arc::clone(&archive)).await);
     let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
-    let routes = DeliveryRoutes::new(&base, clock, dir.path()).expect("routes");
+    let routes = DailyRoutes::new(&base, clock, dir.path()).expect("routes");
     let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_delivery(routes);
+    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_daily(routes);
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
@@ -207,4 +215,51 @@ async fn an_ask_that_does_not_read_is_refused() {
     let (status, _) = send(host.addr, "GET", &path, &[], &json!({})).await;
     assert_eq!(status, 401);
     assert_eq!(host.archive.asked(), Vec::<String>::new());
+}
+
+/// NSE's futures and options file of 28 December, `count` times in a zip.
+fn settlements(count: usize) -> Vec<u8> {
+    use std::io::Write as _;
+    let text = "TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\n\
+        2026-12-28,IDO,NIFTY,2026-12-29,26000.00,CE,25390.65,0.05\n";
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for n in 0..count {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(format!("{n}.csv"), options).expect("start");
+        zip.write_all(text.as_bytes()).expect("write");
+    }
+    zip.finish().expect("finish").into_inner()
+}
+
+const SETTLEMENT: &str = "BhavCopy_NSE_FO_0_0_0_20261228_F_0000.csv.zip";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_option_has_its_settlement_price_under_its_lasting_name() {
+    let host = host().await;
+    let ask = "settlement?contract=NFO:NIFTY:2026-12-29:26000:CE&from=2026-12-28&to=2026-12-28";
+    // Neither a file that is not a zip nor one with two files is taken.
+    for bad in [b"<html>".to_vec(), settlements(2)] {
+        host.archive.put(SETTLEMENT, 200, bad);
+        let (_, answer) = host.ask(ask).await;
+        assert_eq!(answer["data"]["missing"], json!(["2026-12-28"]));
+    }
+    host.archive.put(SETTLEMENT, 200, settlements(1));
+    let (status, answer) = host.ask(ask).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        answer["data"],
+        json!({
+            "contract": "NFO:NIFTY:2026-12-29:26000:CE",
+            "days": [{"day": "2026-12-28", "price": "0.05", "final_level": null, "underlying": "25390.65"}],
+            "missing": [],
+        })
+    );
+    let bse = ask.replace("NFO:NIFTY", "BFO:SENSEX");
+    let (status, answer) = host.ask(&bse).await;
+    assert_eq!((status, &answer["error"]), (404, &json!("no_settlement")));
+    let (status, answer) = host.ask("settlement?symbol=ITC").await;
+    assert_eq!(
+        (status, &answer["error"]),
+        (400, &json!("settlement_invalid"))
+    );
 }

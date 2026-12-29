@@ -22,12 +22,12 @@ use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
-use flinttrade_host::delivery::DeliveryRoutes;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::nse_days::DailyRoutes;
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
@@ -224,7 +224,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?;
     host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
-    host = host.with_delivery(DeliveryRoutes::new(
+    host = host.with_daily(DailyRoutes::new(
         NSE_ARCHIVES,
         Arc::new(SystemClock),
         workspace.root(),

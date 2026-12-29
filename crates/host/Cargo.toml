@@ -48,6 +48,8 @@ sha2 = "=0.11.3"
 time = { workspace = true }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "signal", "process"] }
 upstox-rust = { workspace = true }
+# Unpacks NSE's daily futures and options file. Deflate only.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }

@@ -37,11 +37,13 @@
 //! - [`fresh::check_bar_ready`]: a bar is usable once it has ended and while
 //!   it is recent enough for its interval.
 //!
-//! [`nse_delivery`] reads how much of each share's trading was delivered.
+//! [`nse_delivery`] reads how much of each share's trading was delivered, and
+//! [`nse_settlement`] each future's and option's settlement price.
 
 pub mod bar;
 pub mod fresh;
 pub mod nse_delivery;
+pub mod nse_settlement;
 pub mod time;
 
 /// Declares a fault-code enum: one stable code per variant, every variant in

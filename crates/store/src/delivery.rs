@@ -12,11 +12,10 @@ use std::path::Path;
 use duckdb::{Connection, params};
 use flinttrade_core::data::nse_delivery::Delivery;
 use flinttrade_core::ist::IstDateTime;
-use time::format_description::well_known::Iso8601;
-use time::{Date, Time};
+use time::Date;
 
-use crate::candles::{CANDLES_DIR, CandlesError};
-use crate::files::create_private_folders;
+use crate::candles::CandlesError;
+use crate::nse_days;
 
 const FILE: &str = "delivery.duckdb";
 
@@ -41,13 +40,6 @@ pub struct Deliveries {
     connection: Connection,
 }
 
-fn known_at(day: Date, fetched_at: IstDateTime) -> IstDateTime {
-    day.next_day()
-        .map(|next| IstDateTime::new(next, Time::MIDNIGHT))
-        .filter(|next| next.unix_millis() < fetched_at.unix_millis())
-        .unwrap_or(fetched_at)
-}
-
 impl Deliveries {
     /// The figures of the workspace at `workspace`, made when not there.
     ///
@@ -55,18 +47,12 @@ impl Deliveries {
     ///
     /// When they cannot be made or opened.
     pub fn open(workspace: &Path) -> Result<Self> {
-        let folder = workspace.join(CANDLES_DIR);
-        create_private_folders(&folder)?;
-        let connection = Connection::open(folder.join(FILE))?;
+        let connection = nse_days::open(workspace, FILE)?;
         connection.execute_batch(
-            "SET threads = 1; SET memory_limit = '256MB';
-             SET autoinstall_known_extensions = false;
-             CREATE TABLE IF NOT EXISTS deliveries (
+            "CREATE TABLE IF NOT EXISTS deliveries (
                  day DATE NOT NULL, symbol VARCHAR NOT NULL, series VARCHAR NOT NULL,
                  traded UBIGINT NOT NULL, delivered UBIGINT,
-                 known_at BIGINT NOT NULL, fetched_at BIGINT NOT NULL);
-             CREATE TABLE IF NOT EXISTS files (
-                 day DATE NOT NULL, fetched_at BIGINT NOT NULL);",
+                 known_at BIGINT NOT NULL, fetched_at BIGINT NOT NULL);",
         )?;
         Ok(Self { connection })
     }
@@ -108,15 +94,12 @@ impl Deliveries {
                  OR h.delivered IS DISTINCT FROM n.delivered",
             params![
                 text,
-                known_at(day, fetched_at).unix_millis(),
+                nse_days::known_at(day, fetched_at).unix_millis(),
                 fetched,
                 fetched
             ],
         )?;
-        transaction.execute(
-            "INSERT INTO files VALUES (?::DATE, ?)",
-            params![text, fetched],
-        )?;
+        nse_days::keep_file(&transaction, day, fetched_at)?;
         transaction.commit()?;
         Ok(())
     }
@@ -148,7 +131,7 @@ impl Deliveries {
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
             found.push(Delivered {
-                day: day(&row.get::<_, String>(0)?)?,
+                day: nse_days::day(&row.get::<_, String>(0)?)?,
                 series: row.get(1)?,
                 traded: row.get(2)?,
                 delivered: row.get(3)?,
@@ -163,20 +146,6 @@ impl Deliveries {
     ///
     /// When the database cannot be read.
     pub fn missing(&self, days: (Date, Date)) -> Result<Vec<Date>> {
-        let mut statement = self.connection.prepare(
-            "SELECT d.day::DATE::VARCHAR
-             FROM generate_series(?::DATE, ?::DATE, INTERVAL 1 DAY) d(day)
-             WHERE d.day::DATE NOT IN (SELECT day FROM files) ORDER BY 1",
-        )?;
-        let mut rows = statement.query(params![days.0.to_string(), days.1.to_string()])?;
-        let mut missing = Vec::new();
-        while let Some(row) = rows.next()? {
-            missing.push(day(&row.get::<_, String>(0)?)?);
-        }
-        Ok(missing)
+        nse_days::missing(&self.connection, days)
     }
-}
-
-fn day(text: &str) -> Result<Date> {
-    Date::parse(text, &Iso8601::DATE).map_err(|_| CandlesError::Unreadable("day"))
 }
