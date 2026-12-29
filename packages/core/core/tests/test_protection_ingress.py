@@ -157,6 +157,19 @@ def fixed(desk, **overrides):
         return asyncio.run(desk.run.adapter.place_order(**{**body, **overrides}))
 
 
+def refused(desk, monkeypatch, **overrides):
+    """Try the exit, holding back the run's own reaction to a refusal.
+
+    A refused read stops the run, which then closes its own position in the
+    background. That is right, but it would race the caller's checks that the
+    refused order itself changed nothing.
+    """
+    with monkeypatch.context() as held:
+        held.setattr(desk.run.stop, "set", lambda: None)
+        held.setattr(desk.run.trader, "request_stop", lambda **_: None)
+        return fixed(desk, **overrides)
+
+
 def test_read_credential_retirement_at_canonical_admission_refuses(protection_desk, monkeypatch):
     from flinttrade_core import order_routes
     desk = protection_desk
@@ -169,7 +182,7 @@ def test_read_credential_retirement_at_canonical_admission_refuses(protection_de
         return result
 
     monkeypatch.setattr(order_routes, "_admit_place", retire)
-    result = fixed(desk)
+    result = refused(desk, monkeypatch)
     assert result["status"] == "error", result
     assert len(desk.sandbox.get_trades()) == 1
     assert len(desk.read_calls) == 1
@@ -222,7 +235,7 @@ def test_risk_change_after_quote_refuses_consumption(protection_desk, monkeypatc
         return result
 
     monkeypatch.setattr(order_routes, "_admit_place", change_risk)
-    result = fixed(desk)
+    result = refused(desk, monkeypatch)
     assert result["status"] == "error", result
     assert len(desk.sandbox.get_trades()) == 1
     assert not desk.protection.maintenance_snapshot()["runs"][0]["attempts"]
@@ -314,7 +327,7 @@ def test_grant_never_expands_to_entry_foreign_or_unbounded_write(protection_desk
         from flinttrade_core import protection_grants
         instant = desk.policy["valid_until"] + 1 if change == "expiry" else desk.policy["read"]["valid_until"] + 1
         monkeypatch.setattr(protection_grants.time, "time", lambda: instant)
-    result = fixed(desk, **body)
+    result = refused(desk, monkeypatch, **body)
     assert result["status"] == "error", result
     assert len(desk.sandbox.get_trades()) == 1
     assert not desk.protection.maintenance_snapshot()["disposal_authorised"]
