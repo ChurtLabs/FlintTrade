@@ -98,6 +98,7 @@ fn setup(instrument: Instrument, product: Product) -> Setup {
     Setup {
         instrument,
         product,
+        fund: None,
         capital: d("1000000"),
         margin: Margin::Full,
         brokerage: Brokerage::LeftOut,
@@ -237,6 +238,40 @@ fn a_brokers_published_price_is_charged_and_dated() {
     assert_eq!((old.brokerage_left_out, old.later_brokerage), (0, 3));
     let new = costs(Product::Mis, published("zerodha"), rate.read_on);
     assert_eq!(new.later_brokerage, 0);
+}
+
+#[test]
+fn a_fund_pays_its_own_transaction_tax() {
+    use flinttrade_core::orders::charges::FundKind;
+    let charges = |product, fund| {
+        let mut setup = setup(share(), product);
+        setup.fund = fund;
+        let steps = vec![
+            (0, vec![place(market("in", Side::Buy, 100))]),
+            (2, vec![place(market("out", Side::Sell, 100))]),
+        ];
+        Replay::run(&setup, &flat(DAY, "1000", 6), &mut script(steps))
+            .expect("replay")
+            .charges
+    };
+    // ₹1,00,000 each way. A share pays 0.1% twice, a fund of shares 0.001%
+    // on the sale and a gold fund nothing.
+    let share = charges(Product::Cnc, None);
+    assert_eq!(
+        share - charges(Product::Cnc, Some(FundKind::Equity)),
+        d("199")
+    );
+    assert_eq!(
+        share - charges(Product::Cnc, Some(FundKind::Other)),
+        d("200")
+    );
+    // Within the day a fund of shares pays what a share does.
+    let share = charges(Product::Mis, None);
+    assert_eq!(share, charges(Product::Mis, Some(FundKind::Equity)));
+    assert_eq!(
+        share - charges(Product::Mis, Some(FundKind::Other)),
+        d("25")
+    );
 }
 
 #[test]

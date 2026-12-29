@@ -67,6 +67,7 @@ fn setup(product: Product, slip: u32) -> Setup {
             broker_quantities: Vec::new(),
         },
         product,
+        fund: None,
         capital: Decimal::from(20_000),
         margin: Margin::Full,
         brokerage: Brokerage::Own(Fee {
