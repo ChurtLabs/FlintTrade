@@ -50,10 +50,13 @@ pub mod error;
 pub mod gated;
 pub mod live;
 pub mod router;
+mod row;
 pub mod secret;
 pub mod signin;
+pub mod tradesmart;
 pub mod transport;
 pub mod upstox;
+pub mod zerodha;
 
 mod number;
 

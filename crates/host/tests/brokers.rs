@@ -7,16 +7,25 @@
 
 mod support;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use bytes::Bytes;
+use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
+use flinttrade_brokers::zerodha::ZerodhaAccount;
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_host::brokers::{self, BrokerLink, Wiring};
+use flinttrade_core::orders::listing::ContractListing;
+use flinttrade_engine::contracts::LoadedListings;
+use flinttrade_engine::live::{LiveAccounts, OrderBody};
+use flinttrade_engine::market::{Exchange, LoadedMarket};
+use flinttrade_host::brokers::live::LiveReads;
+use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::link::{
     AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
 };
@@ -32,7 +41,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use support::{Seen, flask, random_secret};
-use time::macros::datetime;
+use time::macros::{date, datetime};
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -155,6 +164,7 @@ struct Desk {
     addr: SocketAddr,
     seen: Seen,
     link: Arc<BrokerLink>,
+    accounts: Arc<Accounts>,
     shutdown: watch::Sender<bool>,
     server: tokio::task::JoinHandle<()>,
     session: String,
@@ -205,7 +215,11 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
         .expect("client");
     let (routes, link) = brokers::start(Wiring {
         lease: Arc::new(lease),
-        brokers: vec![Arc::new(UpstoxAccount::new(configuration))],
+        brokers: vec![
+            Arc::new(ZerodhaAccount::new(&upstox.base)),
+            Arc::new(TradeSmartAccount::new(&upstox.base)),
+            Arc::new(UpstoxAccount::new(configuration)),
+        ],
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
         flask: Arc::new(FlaskLink::new(
@@ -213,6 +227,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
             LinkSecret::generate().expect("secret"),
         )),
     });
+    let accounts = Arc::clone(routes.accounts());
     let host = Host::new(None, flask)
         .with_sign_in(SignInRoutes::open(dir).expect("sign-in"))
         .with_brokers(routes);
@@ -222,6 +237,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
         addr,
         seen,
         link,
+        accounts,
         shutdown,
         server,
         session: String::new(),
@@ -605,4 +621,393 @@ async fn the_price_service_gets_the_token_only_for_a_signed_in_desk() {
         refused.err(),
         Some(LinkRefusal::Refused { status: 401, .. })
     ));
+}
+
+// ---------------------------------------------------------------- Zerodha
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zerodha_account_signs_in_the_same_way_and_outlives_a_restart() {
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk1 = owned(dir.path(), &stand_in, &clock).await;
+    let answer = json!({"user_id": "ZR1234", "access_token": "kite-day"});
+    stand_in.will("/session/token", 200, &data(&answer));
+    let money = json!({"equity": {"net": 90000.5, "available": {}, "utilised": {}}});
+    stand_in.will("/user/margins", 200, &data(&money));
+
+    let mut asked = app("main");
+    asked["adapter_id"] = json!("zerodha");
+    let state = desk1.start(&asked).await;
+    // Kite's own way back: its word for the code, and the state we gave it.
+    let back = format!("action=login&status=success&request_token=one-use&state={state}");
+    let (status, page) = desk1.land(&back).await;
+    assert_eq!(status, 200, "{page}");
+    let funds = "/api/v1/native/accounts/zerodha/main/funds";
+    let (status, read) = desk1.get(funds).await;
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["data"]["available"], "90000.5");
+    assert!(!read.to_string().contains("kite-day"));
+    assert_eq!(
+        stand_in.sent("/user/margins")[0].0,
+        "token app-key:kite-day"
+    );
+    let session = desk1.session.clone();
+    desk1.stop().await;
+
+    let mut desk2 = desk(dir.path(), &stand_in, &clock).await;
+    desk2.session = session;
+    let (status, read) = desk2.get(funds).await;
+    assert_eq!(status, 200, "{read}");
+    // Kite's day ends at six, two and a half hours after Upstox's.
+    *clock.0.lock().expect("clock") += Duration::hours(19);
+    assert_eq!(desk2.get(funds).await.0, 200, "at five in the morning");
+    *clock.0.lock().expect("clock") += Duration::hours(1);
+    assert_eq!(desk2.get(funds).await.0, 409, "at six");
+}
+
+// ------------------------------------------------------------- TradeSmart
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_way_back_without_a_state_answers_only_a_page_of_a_broker_that_has_none() {
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &stand_in, &clock).await;
+    let answer = json!({"stat": "Ok", "uid": "TS1234", "access_token": "smart-day"});
+    stand_in.will("/GenAcsTok", 200, &answer.to_string());
+    let limits = json!({"stat": "Ok", "cash": "90000.5"});
+    stand_in.will("/Limits", 200, &limits.to_string());
+
+    // An Upstox page is open; its way back must bring its state.
+    let upstox = desk.start(&app("main")).await;
+    assert_eq!(desk.land("code=one-use").await.0, 400);
+
+    let mut asked = app("main");
+    asked["adapter_id"] = json!("tradesmart");
+    desk.start(&asked).await;
+    // A state that is not ours is never taken for a missing one.
+    assert_eq!(desk.land("code=one-use&state=wrong").await.0, 400);
+    let (status, page) = desk.land("code=one-use").await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(desk.land("code=one-use").await.0, 400, "good for once");
+    let (status, read) = desk
+        .get("/api/v1/native/accounts/tradesmart/main/funds")
+        .await;
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["data"]["available"], "90000.5");
+    // The Upstox page is still there, but its account's name now belongs to
+    // the TradeSmart one, so nobody is sent to Upstox for it.
+    let (status, page) = desk.land(&format!("code=one-use&state={upstox}")).await;
+    assert_eq!(status, 400);
+    assert!(page.contains("another name"), "{page}");
+    assert!(stand_in.sent(TOKEN_PATH).is_empty());
+    let (status, refused) = desk.send("POST", START, &[], &app("main")).await;
+    assert_eq!(status, 409, "{refused}");
+    assert_eq!(refused["error"], "account_name_taken");
+}
+
+// ------------------------------------------ what a Live order's checks read
+
+const POSITIONS_PATH: &str = "/v2/portfolio/short-term-positions";
+const MTF_PATH: &str = "/v3/portfolio/mtf-positions";
+const HOLDINGS_PATH: &str = "/v2/portfolio/long-term-holdings";
+const ORDERS_PATH: &str = "/v2/order/retrieve-all";
+const TRADES_PATH: &str = "/v2/order/trades/get-trades-for-day";
+const GREEKS_PATH: &str = "/v3/market-quote/option-greek";
+const MARGIN_PATH: &str = "/v2/charges/margin";
+const CALL: &str = "NIFTY29DEC2624500CE";
+
+fn number(text: &str) -> Decimal {
+    text.parse().expect("number")
+}
+
+fn data(rows: &Value) -> String {
+    json!({"status": "success", "data": rows}).to_string()
+}
+
+/// The day's contract file: one NIFTY call and one share.
+fn listings() -> Arc<LoadedListings> {
+    let file = json!([
+        {"segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
+         "expiry": datetime!(2026-12-29 23:59:59 +5:30).unix_timestamp() * 1_000,
+         "strike_price": 24500.0, "lot_size": 65, "freeze_quantity": 1800.0,
+         "instrument_key": "NSE_FO|35000", "trading_symbol": "NIFTY 24500 CE 29 DEC 26"},
+        {"segment": "NSE_EQ", "instrument_type": "EQ", "trading_symbol": "RELIANCE",
+         "instrument_key": "NSE_EQ|INE002A01018"},
+    ]);
+    let file = ContractListing::from_upstox(file.to_string().as_bytes()).expect("listing");
+    let listings = LoadedListings::new();
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file);
+    Arc::new(listings)
+}
+
+fn market() -> Arc<LoadedMarket> {
+    let market = LoadedMarket::new();
+    let holidays = BTreeSet::from([date!(2026 - 12 - 25)]);
+    market.load(Exchange::Nse, 2026, &holidays).expect("nse");
+    Arc::new(market)
+}
+
+fn position(quantity: i64) -> Value {
+    json!({
+        "exchange": "NFO", "instrument_token": "NSE_FO|35000", "product": "I",
+        "trading_symbol": "NIFTY 24500 CE 29 DEC 26", "quantity": quantity,
+        "overnight_quantity": 0, "average_price": 100, "last_price": 90, "multiplier": 1.0
+    })
+}
+
+fn working(quantity: i64) -> Value {
+    json!({
+        "order_id": "7", "instrument_token": "NSE_FO|35000",
+        "trading_symbol": "NIFTY 24500 CE 29 DEC 26", "transaction_type": "BUY", "product": "I",
+        "order_type": "SL", "validity": "DAY", "quantity": quantity, "filled_quantity": 0,
+        "pending_quantity": quantity, "price": 121, "trigger_price": 120, "average_price": 0,
+        "status": "trigger pending"
+    })
+}
+
+/// An account short one lot of the call, sold today, with ten shares.
+fn trading(upstox: &Upstox) {
+    let funds = json!({"available_to_trade": {"total": 90000,
+        "cash_available_to_trade": {"total": 90000, "cash": {"opening_balance": 120000},
+            "margin_used": {"total": 30000}}}});
+    upstox.will(FUNDS_PATH, 200, &data(&funds));
+    upstox.will(POSITIONS_PATH, 200, &data(&json!([position(-65)])));
+    upstox.will(MTF_PATH, 200, &data(&json!([])));
+    let shares = json!([{"isin": "INE002A01018", "exchange": "NSE", "quantity": 10,
+        "instrument_token": "NSE_EQ|INE002A01018", "trading_symbol": "RELIANCE",
+        "t1_quantity": 0, "average_price": 2400, "product": "D"}]);
+    upstox.will(HOLDINGS_PATH, 200, &data(&shares));
+    upstox.will(ORDERS_PATH, 200, &data(&json!([working(65)])));
+    let fill = json!([{"trade_id": "9", "order_id": "1", "instrument_token": "NSE_FO|35000",
+        "trading_symbol": "NIFTY 24500 CE 29 DEC 26", "transaction_type": "SELL",
+        "product": "I", "quantity": 65, "average_price": 100,
+        "exchange_timestamp": "29-Dec-2026 09:31:03"}]);
+    upstox.will(TRADES_PATH, 200, &data(&fill));
+    let prices = json!({
+        "NSE_FO:NIFTY": {"instrument_token": "NSE_FO|35000", "last_price": 90, "cp": 95},
+        "NSE_EQ:RELIANCE": {"instrument_token": "NSE_EQ|INE002A01018", "last_price": 2510,
+                            "cp": 2500},
+    });
+    upstox.will(PRICE_PATH, 200, &data(&prices));
+    let greeks = json!({"NSE_FO:NIFTY": {"instrument_token": "NSE_FO|35000", "last_price": 90,
+        "delta": 0.5, "vega": 10}});
+    upstox.will(GREEKS_PATH, 200, &data(&greeks));
+    let margin = json!({"required_margin": 150000, "final_margin": 140000.5});
+    upstox.will(MARGIN_PATH, 200, &data(&margin));
+}
+
+fn call(side: Side, quantity: i64) -> OrderBody {
+    OrderBody {
+        symbol: CALL.to_owned(),
+        exchange: "NFO".to_owned(),
+        side,
+        quantity,
+        product: Product::Mis,
+        order_type: OrderType::Limit,
+        price: number("90"),
+        trigger_price: Decimal::ZERO,
+        validity: None,
+        last_price: None,
+        strategy: String::new(),
+        exit_only: false,
+        instrument: None,
+        note: String::new(),
+    }
+}
+
+/// Asks the reads something, off the runtime's threads as the engine does.
+async fn ask<T: Send + 'static>(
+    reads: &Arc<LiveReads>,
+    question: impl FnOnce(&LiveReads) -> T + Send + 'static,
+) -> T {
+    let reads = Arc::clone(reads);
+    tokio::task::spawn_blocking(move || question(&reads))
+        .await
+        .expect("asked")
+}
+
+fn reads(desk: &Desk, clock: &Hands) -> Arc<LiveReads> {
+    Arc::new(LiveReads::new(
+        Arc::clone(&desk.accounts),
+        listings(),
+        market(),
+        Arc::new(clock.clone()),
+        tokio::runtime::Handle::current(),
+    ))
+}
+
+async fn reading(dir: &Path, upstox: &Upstox, clock: &Hands) -> (Desk, Arc<LiveReads>) {
+    trading(upstox);
+    let desk = owned(dir, upstox, clock).await;
+    let reads = reads(&desk, clock);
+    (desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_orders_checks_read_the_whole_account_in_flinttrades_names() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    let entry = call(Side::Sell, 65);
+    let asked = entry.clone();
+    let before = ask(&reads, move |r| r.safety_inputs("upstox:main", &asked)).await;
+    assert_eq!(before, None, "not signed in");
+    desk.sign_in().await;
+
+    let asked = entry.clone();
+    let inputs = ask(&reads, move |r| r.safety_inputs("upstox:main", &asked)).await;
+    let inputs = inputs.expect("inputs");
+    let mut held: Vec<_> = inputs
+        .positions
+        .iter()
+        .map(|p| {
+            (
+                p.symbol.as_str(),
+                p.exchange.as_str(),
+                p.product.as_str(),
+                p.quantity.as_str(),
+            )
+        })
+        .collect();
+    held.sort_unstable();
+    assert_eq!(
+        held,
+        [
+            (CALL, "NFO", "MIS", "-65"),
+            ("RELIANCE", "NSE", "CNC", "10")
+        ]
+    );
+    assert_eq!(inputs.ltp, Some(number("90")));
+    assert_eq!(inputs.used_margin, number("30000"));
+    assert_eq!(inputs.total_balance, number("120000"));
+    assert_eq!(inputs.starting_capital, Some(number("120000")));
+    // 65 sold at 100 and now at 90, and 10 shares up 10 each.
+    assert_eq!(inputs.daily_pnl, Some(number("750")));
+    // Short 65 and 65 more. The resting buy would only make it smaller.
+    assert_eq!((inputs.net_delta, inputs.net_vega), (-65.0, -1300.0));
+    assert_eq!(inputs.carried.len(), 1);
+    assert_eq!(
+        (
+            inputs.carried[0].symbol.as_str(),
+            inputs.carried[0].quantity
+        ),
+        ("RELIANCE", 10)
+    );
+    assert_eq!(inputs.carried[0].average, number("2400"));
+    assert_eq!(
+        (inputs.fills[0].symbol.as_str(), inputs.fills[0].side),
+        (CALL, Side::Sell)
+    );
+    assert_eq!(
+        inputs.fills[0].at.as_offset(),
+        datetime!(2026-12-29 09:31:03 +5:30)
+    );
+
+    let resting = ask(&reads, |r| r.open_order("upstox:main", "7"))
+        .await
+        .expect("resting");
+    assert_eq!((resting.symbol.as_str(), resting.quantity), (CALL, 65));
+    assert_eq!(resting.trigger_price, number("120"));
+    let margin = ask(&reads, move |r| r.required_margin("upstox:main", &entry)).await;
+    assert_eq!(margin, Some(number("150000")));
+    assert!(upstox.sent(MARGIN_PATH)[0].1.contains("NSE_FO|35000"));
+    // One order's checks ask several times; the broker is asked once.
+    assert_eq!(upstox.sent(POSITIONS_PATH).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_book_that_is_not_whole_leaves_the_days_result_out_but_not_the_position() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    for (path, status, body) in [
+        (
+            POSITIONS_PATH,
+            200,
+            data(&json!([position(-65), {"instrument_token": "NEW|1"}])),
+        ),
+        (MTF_PATH, 500, "{}".to_owned()),
+        (HOLDINGS_PATH, 500, "{}".to_owned()),
+        (TRADES_PATH, 500, "{}".to_owned()),
+        (FUNDS_PATH, 423, "{}".to_owned()),
+        (PRICE_PATH, 500, "{}".to_owned()),
+    ] {
+        trading(&upstox);
+        // No resting order, so buying one lot only closes the short.
+        upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+        let exit = call(Side::Buy, 65);
+        let reads = reads(&desk, &clock);
+        let whole = exit.clone();
+        let inputs = ask(&reads, move |r| r.safety_inputs("upstox:main", &whole)).await;
+        assert!(inputs.is_some_and(|inputs| inputs.daily_pnl.is_some()));
+
+        upstox.will(path, status, &body);
+        let reads = self::reads(&desk, &clock);
+        let inputs = ask(&reads, move |r| r.safety_inputs("upstox:main", &exit)).await;
+        let inputs = inputs.unwrap_or_else(|| panic!("{path}: an exit still has its inputs"));
+        assert_eq!(inputs.daily_pnl, None, "{path}");
+        assert!(
+            inputs
+                .positions
+                .iter()
+                .any(|p| p.symbol == CALL && p.quantity == "-65"),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_entry_waits_for_the_options_risk_and_an_exit_does_not() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    upstox.will(GREEKS_PATH, 500, "{}");
+    let entry = call(Side::Sell, 65);
+    let entry = ask(&reads, move |r| r.safety_inputs("upstox:main", &entry)).await;
+    assert_eq!(entry, None);
+    let exit = call(Side::Buy, 65);
+    let exit = ask(&reads, move |r| r.safety_inputs("upstox:main", &exit)).await;
+    let exit = exit.expect("an exit");
+    assert_eq!((exit.net_delta, exit.net_vega), (0.0, 0.0));
+    assert_eq!(exit.daily_pnl, Some(number("750")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_book_that_is_not_whole_is_unavailable_never_empty() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    upstox.will(ORDERS_PATH, 200, &data(&json!([{"order_id": "8"}])));
+    assert_eq!(ask(&reads, |r| r.open_orders("upstox:main")).await, None);
+    assert_eq!(
+        ask(&reads, |r| r.open_order("upstox:main", "7")).await,
+        None
+    );
+    let exit = call(Side::Buy, 65);
+    let exit = ask(&reads, move |r| r.safety_inputs("upstox:main", &exit)).await;
+    assert_eq!(exit, None, "nothing proves it only closes");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_the_broker_ended_and_yesterdays_file_give_nothing() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let positions = ask(&reads, |r| r.positions("upstox:main")).await;
+    assert_eq!(positions.map(|held| held.len()), Some(2));
+    assert_eq!(ask(&reads, |r| r.positions("upstox:other")).await, None);
+    assert_eq!(ask(&reads, |r| r.positions("dhan:main")).await, None);
+
+    *clock.0.lock().expect("clock") += Duration::hours(15);
+    let entry = call(Side::Sell, 65);
+    let entry = ask(&reads, move |r| r.required_margin("upstox:main", &entry)).await;
+    assert_eq!(
+        entry,
+        Some(number("150000")),
+        "until half past six the file stands"
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    upstox.will(POSITIONS_PATH, 401, "{}");
+    assert_eq!(ask(&reads, |r| r.positions("upstox:main")).await, None);
+    let main = AccountRef::parse("upstox/main").expect("account");
+    assert!(desk.accounts.session(&main).is_none(), "forgotten");
 }

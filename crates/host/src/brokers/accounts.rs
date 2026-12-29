@@ -61,6 +61,8 @@ pub enum Refused {
     WrongUser,
     /// Another account here is the same user at the same broker.
     AlreadyConnected,
+    /// An account at another broker has this name: a name is one account's.
+    NameTaken,
     /// It could not be kept in the vault.
     NotSaved,
 }
@@ -81,8 +83,24 @@ impl Refused {
             Self::OutcomeUnknown => "account_sign_in_unconfirmed",
             Self::WrongUser => "account_wrong_user",
             Self::AlreadyConnected => "account_already_connected",
+            Self::NameTaken => "account_name_taken",
             Self::NotSaved => "account_not_saved",
         }
+    }
+}
+
+/// Whether no other broker's account is called `selector`'s name. The vault
+/// refuses a second one.
+fn name_is_free(vault: &Vault, selector: &BrokerSelector) -> Result<(), Refused> {
+    let accounts = vault.accounts().map_err(|_| Refused::NotSaved)?;
+    let taken = accounts.iter().any(|account| {
+        account.selector.account_id() == selector.account_id()
+            && account.selector.adapter_id() != selector.adapter_id()
+    });
+    if taken {
+        Err(Refused::NameTaken)
+    } else {
+        Ok(())
     }
 }
 
@@ -370,6 +388,9 @@ impl Accounts {
             .iter()
             .find(|way| way.code == ask.way)
             .ok_or(Refused::Invalid)?;
+        let vault = self.open_vault()?;
+        // Said before the person goes to the broker, not after.
+        name_is_free(&vault, &selector(&ask.account)?)?;
         // Only what the way asks for is kept or sent.
         ask.given.retain(|name, value| {
             way.fields.iter().any(|field| field.name == name) && !value.expose().trim().is_empty()
@@ -381,7 +402,6 @@ impl Accounts {
             // Half a set of keys is a mistake, not a wish for the old ones.
             return Err(Refused::Invalid);
         }
-        let vault = self.open_vault()?;
         let held = held(&vault, &selector(&ask.account)?).ok_or(Refused::NotFound)?;
         // One kept as read-only stays so.
         ask.read_only |= restored(&held).is_none_or(|session| session.read_only);
@@ -445,13 +465,31 @@ impl Accounts {
         let state = returned
             .iter()
             .find(|(name, _)| name == "state")
-            .map(|(_, state)| state.as_str())
-            .unwrap_or_default();
-        let page = locked(&self.waiting)
-            .remove(state)
+            .map(|(_, state)| state.clone());
+        let page = {
+            let mut waiting = locked(&self.waiting);
+            state
+                .or_else(|| self.newest_without_state(&waiting))
+                .and_then(|state| waiting.remove(&state))
+        };
+        let page = page
             .filter(|page| page.since.elapsed() < PAGE_OPEN)
             .ok_or(Refused::PageExpired)?;
         self.change(page.ask, Some(returned)).await
+    }
+
+    /// The page a way back without a `state` answers: the last one opened at
+    /// a broker that cannot bring it back. The code it brings is good only
+    /// with the key and secret given for that page, which the broker checks.
+    fn newest_without_state(&self, waiting: &HashMap<String, Waiting>) -> Option<String> {
+        waiting
+            .iter()
+            .filter(|(_, page)| {
+                self.broker(&page.ask.account.adapter)
+                    .is_some_and(|broker| !broker.returns_state())
+            })
+            .max_by_key(|(_, page)| page.since)
+            .map(|(state, _)| state.clone())
     }
 
     /// Signs in at once with what was given or, when nothing was, with what
@@ -574,6 +612,7 @@ impl Accounts {
         if let Some(done) = Self::repeated(&ledger, ask)? {
             return Ok(Some(done));
         }
+        name_is_free(&vault, &selector(&ask.account)?)?;
         let known = vault
             .account(&selector(&ask.account)?)
             .map_err(|_| Refused::NotSaved)?

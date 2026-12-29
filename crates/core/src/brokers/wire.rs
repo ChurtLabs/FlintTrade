@@ -231,6 +231,8 @@ pub fn call(broker: Broker, op: &str, args: &[&str]) -> MapResult<Vec<String>> {
         Broker::IndMoney => indmoney_call(op, args),
         Broker::Delta => delta_call(op, args),
         Broker::Groww => groww_call(op, args),
+        // Rust from the start: no Python calls it, so it has no operations.
+        Broker::Zerodha | Broker::TradeSmart => Err(bad(broker, MapErrorKind::BadInstrument, op)),
     }
 }
 

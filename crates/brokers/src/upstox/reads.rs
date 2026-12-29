@@ -4,7 +4,7 @@
 //! that is absent or null is left out; one that is there but is not a number
 //! stops the row.
 
-use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade, Unread};
+use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
 use flinttrade_core::brokers::upstox::{
     from_upstox_instrument_key, from_upstox_order_status, from_upstox_order_type,
     from_upstox_product, from_upstox_side, from_upstox_validity,
@@ -15,68 +15,27 @@ use serde_json::{Map, Value};
 
 use super::mapping;
 use crate::account::ReadError;
-use crate::number::parse_decimal;
+use crate::row::{self, Row, Stopped};
 
-/// The field a row could not be read for.
-type Stopped = &'static str;
+fn symbol(row: Row<'_>) -> Result<String, Stopped> {
+    row.maybe("trading_symbol")
+        .or_else(|| row.maybe("tradingsymbol"))
+        .ok_or("trading_symbol")
+}
 
-/// One row of an answer.
-#[derive(Clone, Copy)]
-pub(super) struct Row<'a>(&'a Map<String, Value>);
+/// The instrument's key and its exchange, which the key names.
+fn instrument(row: Row<'_>) -> Result<(String, Exchange), Stopped> {
+    let key = row.text("instrument_token")?;
+    let (exchange, _) = from_upstox_instrument_key(&key).map_err(|_| "instrument_token")?;
+    Ok((key, exchange))
+}
 
-impl Row<'_> {
-    fn number(self, name: Stopped) -> Result<Option<Decimal>, Stopped> {
-        let text = match self.0.get(name) {
-            None | Some(Value::Null) => return Ok(None),
-            Some(Value::Number(number)) => number.to_string(),
-            Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
-            Some(Value::String(text)) => text.clone(),
-            Some(_) => return Err(name),
-        };
-        parse_decimal(&text).map(Some).ok_or(name)
-    }
+fn product(row: Row<'_>, exchange: Exchange) -> Result<Product, Stopped> {
+    from_upstox_product(&row.text("product")?, exchange).map_err(|_| "product")
+}
 
-    fn needed(self, name: Stopped) -> Result<Decimal, Stopped> {
-        self.number(name)?.ok_or(name)
-    }
-
-    fn or_zero(self, name: Stopped) -> Result<Decimal, Stopped> {
-        Ok(self.number(name)?.unwrap_or_default())
-    }
-
-    fn maybe(self, name: &str) -> Option<String> {
-        self.0
-            .get(name)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(ToOwned::to_owned)
-    }
-
-    fn text(self, name: Stopped) -> Result<String, Stopped> {
-        self.maybe(name).ok_or(name)
-    }
-
-    fn symbol(self) -> Result<String, Stopped> {
-        self.maybe("trading_symbol")
-            .or_else(|| self.maybe("tradingsymbol"))
-            .ok_or("trading_symbol")
-    }
-
-    /// The instrument's key and its exchange, which the key names.
-    fn instrument(self) -> Result<(String, Exchange), Stopped> {
-        let key = self.text("instrument_token")?;
-        let (exchange, _) = from_upstox_instrument_key(&key).map_err(|_| "instrument_token")?;
-        Ok((key, exchange))
-    }
-
-    fn product(self, exchange: Exchange) -> Result<Product, Stopped> {
-        from_upstox_product(&self.text("product")?, exchange).map_err(|_| "product")
-    }
-
-    fn side(self) -> Result<Side, Stopped> {
-        from_upstox_side(&self.text("transaction_type")?).map_err(|_| "transaction_type")
-    }
+fn side(row: Row<'_>) -> Result<Side, Stopped> {
+    from_upstox_side(&row.text("transaction_type")?).map_err(|_| "transaction_type")
 }
 
 /// A list answer, row by row.
@@ -84,27 +43,14 @@ pub(super) fn book<T>(
     answer: &Value,
     read: impl Fn(Row<'_>) -> Result<T, Stopped>,
 ) -> Result<Book<T>, ReadError> {
-    let mut book = Book {
-        rows: Vec::new(),
-        unread: Vec::new(),
-    };
     let rows = mapping::rows(answer).map_err(|_| ReadError::Unreadable)?;
-    for (index, row) in rows.iter().enumerate() {
-        match row.as_object().ok_or("row").and_then(|row| read(Row(row))) {
-            Ok(row) => book.rows.push(row),
-            Err(field) => book.unread.push(Unread {
-                row: Some(index),
-                field,
-            }),
-        }
-    }
-    Ok(book)
+    Ok(row::book(rows, read))
 }
 
 pub(super) fn holding(row: Row<'_>) -> Result<Holding, Stopped> {
-    let (instrument, exchange) = row.instrument()?;
+    let (instrument, exchange) = instrument(row)?;
     Ok(Holding {
-        symbol: row.symbol()?,
+        symbol: symbol(row)?,
         exchange,
         instrument,
         isin: row.maybe("isin"),
@@ -121,12 +67,12 @@ pub(super) fn holding(row: Row<'_>) -> Result<Holding, Stopped> {
 }
 
 pub(super) fn position(row: Row<'_>) -> Result<Position, Stopped> {
-    let (instrument, exchange) = row.instrument()?;
+    let (instrument, exchange) = instrument(row)?;
     Ok(Position {
-        symbol: row.symbol()?,
+        symbol: symbol(row)?,
         exchange,
         instrument,
-        product: row.product(exchange)?,
+        product: product(row, exchange)?,
         quantity: row.needed("quantity")?,
         overnight: row.number("overnight_quantity")?,
         average_price: row.number("average_price")?,
@@ -139,18 +85,18 @@ pub(super) fn position(row: Row<'_>) -> Result<Position, Stopped> {
 }
 
 pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
-    let (instrument, exchange) = row.instrument()?;
+    let (instrument, exchange) = instrument(row)?;
     let quantity = row.needed("quantity")?;
     let filled = row.or_zero("filled_quantity")?;
     let broker_status = row.text("status")?;
     Ok(OrderRow {
         order_id: row.text("order_id")?,
         exchange_order_id: row.maybe("exchange_order_id"),
-        symbol: row.symbol()?,
+        symbol: symbol(row)?,
         exchange,
         instrument,
-        side: row.side()?,
-        product: row.product(exchange)?,
+        side: side(row)?,
+        product: product(row, exchange)?,
         order_type: from_upstox_order_type(&row.text("order_type")?).map_err(|_| "order_type")?,
         validity: row
             .maybe("validity")
@@ -170,15 +116,15 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
 }
 
 pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {
-    let (instrument, exchange) = row.instrument()?;
+    let (instrument, exchange) = instrument(row)?;
     Ok(Trade {
         trade_id: row.text("trade_id")?,
         order_id: row.text("order_id")?,
-        symbol: row.symbol()?,
+        symbol: symbol(row)?,
         exchange,
         instrument,
-        side: row.side()?,
-        product: row.product(exchange)?,
+        side: side(row)?,
+        product: product(row, exchange)?,
         quantity: row.needed("quantity")?,
         price: row.needed("average_price")?,
         traded_at: row
@@ -198,7 +144,9 @@ pub(super) fn funds(answer: &Value) -> Result<Funds, ReadError> {
             .pointer(&format!("/data/{parent}"))
             .and_then(Value::as_object)
             .unwrap_or(&empty);
-        Row(parent).number(name).map_err(|_| ReadError::Unreadable)
+        Row::new(parent)
+            .number(name)
+            .map_err(|_| ReadError::Unreadable)
     };
     let both = |one: Option<Decimal>, two: Option<Decimal>| match (one, two) {
         (None, None) => Ok(None),

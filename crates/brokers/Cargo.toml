@@ -19,7 +19,13 @@ time = { workspace = true }
 # routing, SDK headers) carries the live requests. Its request models hold
 # prices as f64, so the bodies are FlintTrade's own, in exact decimals.
 upstox-rust = { workspace = true }
-# The SDK's HTTP client type, to build a request on it.
+# Zerodha's official SDK: its client signs in and sends every request. Its
+# answer models hold prices as f64, so answers are read here.
+kiteconnect = { workspace = true }
+# TradeSmart's official SDK: its client signs in and sends every request. Its
+# answer models drop a figure they cannot read, so answers are read here.
+tradesmart = { workspace = true }
+# The Upstox SDK's HTTP client type, to build a request on it.
 reqwest = { version = "=0.13.5", default-features = false }
 
 [dev-dependencies]

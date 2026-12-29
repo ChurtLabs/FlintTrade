@@ -22,6 +22,7 @@
 
 pub mod accounts;
 pub mod link;
+pub mod live;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -259,6 +260,9 @@ fn page(outcome: Result<(), Refused>) -> Response<Body> {
                 }
                 Refused::AlreadyConnected => {
                     "This broker user is connected in FlintTrade under another account. Nothing was changed."
+                }
+                Refused::NameTaken => {
+                    "An account at another broker has this name already. Give this one another name in FlintTrade, then start again."
                 }
                 _ => "FlintTrade could not save the sign-in. Start again from FlintTrade.",
             },
