@@ -31,8 +31,8 @@ impl Builder {
     pub fn widget() -> Self {
         Self {
             page: Page {
-                blocks: Vec::new(),
                 dense: true,
+                ..Page::default()
             },
         }
     }
@@ -41,6 +41,12 @@ impl Builder {
     #[must_use]
     pub fn finish(self) -> Page {
         self.page
+    }
+
+    /// Names the screen this is, so another one starts at its top.
+    pub fn place(&mut self, name: impl Into<String>) -> &mut Self {
+        self.page.place = name.into();
+        self
     }
 
     /// Adds `part` as block `id`.

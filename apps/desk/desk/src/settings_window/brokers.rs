@@ -1,12 +1,13 @@
 //! Settings, Brokers: the broker accounts kept in the engine's vault and
 //! whether each is signed in, the brokers FlintTrade has adapters for, and
 //! their API rate limits, read from the engine on this computer while the
-//! section is open.
+//! section is open. Connecting an account, signing in again and removing
+//! one are in [`super::broker_sign_in`].
 //!
 //! It replaces the React terminal's Brokers page and its Accounts screen
 //! (the one that took over from Ditto); `docs/desk-brokers.md` lists what
 //! was kept, merged and cut. Four reads, with the session the System
-//! section signs in with, and nothing written:
+//! section signs in with:
 //!
 //! - `GET /api/v1/native/brokers`: the brokers and which are open for
 //!   sign-in;
@@ -16,11 +17,10 @@
 //!
 //! None of these answers carries a credential, a broker session or a
 //! secret, and the desk reads no field that could. Account ids are shown by
-//! their last characters only. Connecting, signing in again, setting the
-//! primary account, removing an account and changing limits stay in the
-//! terminal for now, and nothing here sends, changes or cancels an order.
-//! Without a session (signed out, engine not running) the section
-//! says so and shows no account at all; it never makes one up.
+//! their last characters only. Setting the primary account and changing
+//! limits stay in the terminal for now, and nothing here sends, changes or
+//! cancels an order. Without a session (signed out, engine not running) the
+//! section says so and shows no account at all; it never makes one up.
 
 use flinttrade_screens::tracking::{
     Tone as PageTone,
@@ -29,9 +29,12 @@ use flinttrade_screens::tracking::{
 };
 use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, LimitRow};
 use flinttrade_view::en_in;
-use flinttrade_view::words::{self, brokers as w};
+use flinttrade_view::engine::VaultAccounts;
+use flinttrade_view::system::Tone;
+use flinttrade_view::words::{self, broker_sign_in as sign_in, brokers as w};
 use gpui_kit::*;
 
+use super::broker_sign_in::{again_press, connect_press, remove_press, sign_in_page};
 use super::{SettingsView, later, press};
 use crate::engine::{
     LinkState, POLL, Reader,
@@ -52,6 +55,13 @@ pub struct BrokersRead {
     poll: Option<Task<()>>,
 }
 
+impl BrokersRead {
+    /// What was last read.
+    pub(super) fn snapshot(&self) -> Option<&BrokerSnapshot> {
+        self.read.as_ref().map(|(_, snapshot)| snapshot)
+    }
+}
+
 impl SettingsView {
     /// Reads the brokers every [`POLL`] while Brokers is shown, and stops
     /// (forgetting what was read) when another section is.
@@ -61,6 +71,7 @@ impl SettingsView {
             self.brokers.reading = None;
             self.brokers.read = None;
             self.brokers.unreadable = false;
+            self.leave_sign_in();
             return;
         }
         if self.brokers.poll.is_some() {
@@ -95,6 +106,7 @@ impl SettingsView {
                 self.brokers.read = None;
                 self.brokers.reading = None;
                 self.brokers.unreadable = false;
+                self.leave_sign_in();
             }
         }
     }
@@ -164,6 +176,10 @@ impl SettingsView {
             signed_out(b, "brokers", state);
             return;
         };
+        if let Some(sign_in) = &self.sign_in {
+            sign_in_page(b, sign_in);
+            return;
+        }
         let snapshot = self
             .brokers
             .read
@@ -183,7 +199,6 @@ impl SettingsView {
             ));
         }
         b.quiet("brokers-live", w::LIVE_NOTE)
-            .quiet("brokers-read-only", w::READ_ONLY_NOTE)
             .controls("brokers-actions", actions);
         if self.brokers.unreadable {
             b.warning("brokers-unreadable", w::UNREADABLE);
@@ -199,13 +214,7 @@ impl SettingsView {
             "brokers-later",
             w::LATER_HEADING,
             w::LATER_DETAIL,
-            &[
-                w::LATER_CONNECT,
-                w::LATER_RECONNECT,
-                w::LATER_PRIMARY,
-                w::LATER_DISCONNECT,
-                w::LATER_LIMITS,
-            ],
+            &[w::LATER_PRIMARY, w::LATER_LIMITS],
         );
     }
 
@@ -262,7 +271,7 @@ fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot) {
     } else if account_rows.is_empty() {
         b.quiet("accounts-none", w::NO_ACCOUNTS);
     } else {
-        account_list(b, &account_rows);
+        account_list(b, &account_rows, snapshot.accounts.read());
     }
 
     b.heading("catalogue", w::BROKERS_HEADING, None)
@@ -313,19 +322,29 @@ fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<String> {
 }
 
 /// One row per account: its name and tags over its broker and masked id,
-/// then its state over why and what to do next.
-fn account_list(b: &mut Builder, rows: &[AccountRow]) {
+/// then its state over why, signing in again where that is what it needs,
+/// and removing it.
+fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccounts>) {
+    // Only the vault's own list can be acted on: the rows follow its order.
+    let held = |i: usize| vault.and_then(|list| list.accounts.get(i));
     b.table(
         "accounts-rows",
         Table {
-            columns: vec![column("", 280.0, false), column("", 260.0, true)],
+            columns: vec![
+                column("", 220.0, false),
+                column("", 220.0, true),
+                column("", 120.0, false),
+                column("", 90.0, false),
+            ],
             rows: rows
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(i, row)| {
                     let title = std::iter::once(row.title.as_str())
                         .chain(row.tags.iter().copied())
                         .collect::<Vec<_>>()
                         .join(" · ");
+                    let out = held(i).filter(|_| row.next.is_some());
                     vec![
                         noted(
                             title,
@@ -334,12 +353,15 @@ fn account_list(b: &mut Builder, rows: &[AccountRow]) {
                         ),
                         noted(
                             row.state,
-                            joined([
-                                row.detail.as_deref().unwrap_or_default(),
-                                row.next.unwrap_or_default(),
-                            ]),
+                            joined([row.detail.as_deref().or(row.next).unwrap_or_default()]),
                             state_tone(row.tone),
                         ),
+                        out.map_or_else(Cell::default, |_| {
+                            Cell::press(sign_in::SIGN_IN_AGAIN, again_press(i))
+                        }),
+                        held(i).map_or_else(Cell::default, |_| {
+                            Cell::press(sign_in::REMOVE, remove_press(i))
+                        }),
                     ]
                 })
                 .collect(),
@@ -347,37 +369,46 @@ fn account_list(b: &mut Builder, rows: &[AccountRow]) {
     );
 }
 
-/// One row per broker: its name and tags, open or not (and what it waits
-/// on), how to sign in and on which exchanges, and its SDK.
+/// One row per broker: its name over its exchanges, how to sign in or what
+/// keeps it closed, whether live orders need a fixed address, and Connect.
 fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
     b.table(
         "catalogue-rows",
         Table {
             columns: vec![
-                column(words::system::BROKER, 160.0, false),
+                column(words::system::BROKER, 200.0, false),
+                column(w::SIGN_IN_WITH, 240.0, true),
                 column("", 200.0, false),
-                column(w::SIGN_IN_WITH, 200.0, true),
-                column(w::SDK, 160.0, false),
+                column("", 90.0, false),
             ],
             rows: rows
                 .iter()
                 .map(|row| {
-                    let name = std::iter::once(row.name.as_str())
-                        .chain(row.tags.iter().copied())
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    let waiting = (!row.waiting_on.is_empty())
-                        .then(|| format!("{} {}", w::WAITING_ON, row.waiting_on.join("; ")));
+                    let ways = if row.open {
+                        noted(row.methods.join(", "), None, PageTone::Plain)
+                    } else {
+                        let waiting = (!row.waiting_on.is_empty())
+                            .then(|| format!("{} {}", w::WAITING_ON, row.waiting_on.join("; ")));
+                        noted(row.state, waiting, state_tone(row.tone))
+                    };
                     vec![
-                        noted(name, Some(row.accounts.clone()), PageTone::Plain),
-                        noted(row.state, waiting, state_tone(row.tone)),
                         noted(
-                            row.methods.join(", "),
-                            (!row.exchanges.is_empty())
-                                .then(|| format!("{} {}", w::EXCHANGES, row.exchanges)),
+                            row.name.clone(),
+                            (!row.exchanges.is_empty()).then(|| row.exchanges.clone()),
                             PageTone::Plain,
                         ),
-                        Cell::toned(row.sdk.clone(), state_tone(row.sdk_tone)),
+                        ways,
+                        noted(
+                            row.tags.join(", "),
+                            // The SDK is said only when it stands in the way.
+                            matches!(row.sdk_tone, Tone::Warn | Tone::Bad).then(|| row.sdk.clone()),
+                            PageTone::Muted,
+                        ),
+                        if row.open {
+                            Cell::press(sign_in::CONNECT, connect_press(&row.adapter))
+                        } else {
+                            Cell::default()
+                        },
                     ]
                 })
                 .collect(),

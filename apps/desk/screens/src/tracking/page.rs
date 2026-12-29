@@ -45,6 +45,10 @@ pub struct Page {
     /// A widget's page: closer together, with no margin round it.
     #[serde(default)]
     pub dense: bool,
+    /// Which of a window's screens this is: the page goes back to its top
+    /// when it changes.
+    #[serde(default)]
+    pub place: String,
 }
 
 /// One block, kept by its id.
@@ -407,8 +411,15 @@ pub(super) fn draw(key: String, page: Memo<Page>) -> AnyElement {
     let dense = computed(move || page.with(|p| p.dense));
     let ids =
         computed(move || page.with(|p| p.blocks.iter().map(|b| b.id.clone()).collect::<Vec<_>>()));
+    let place = computed(move || page.with(|p| p.place.clone()));
+    let list = element_ref();
+    effect(move || {
+        let _ = place.get();
+        list.scroll_to(point(px(0.0), px(0.0)), false);
+    });
     scroll()
         .test_id("page")
+        .element_ref(&list)
         .flex_1()
         .min_h_0()
         .child(dynamic(move || {
@@ -1055,7 +1066,16 @@ fn height(table: &Table) -> f32 {
     let row = row_height(table);
     #[allow(clippy::cast_precision_loss)]
     let rows = table.rows.len() as f32;
-    HEADER_H + row * rows + 2.0
+    header_height(table) + row * rows + 2.0
+}
+
+/// No header when no column has a name.
+fn header_height(table: &Table) -> f32 {
+    if table.columns.iter().all(|c| c.title.is_empty()) {
+        0.0
+    } else {
+        HEADER_H
+    }
 }
 
 fn row_height(table: &Table) -> f32 {
@@ -1128,6 +1148,7 @@ fn table(key: String, block: String, table: Memo<Table>) -> AnyElement {
     classes.header = Some("border-b border-border".into());
     classes.header_cell = Some("px-2 text-xs text-muted-foreground".into());
     classes.cell = Some("px-2".into());
+    let named = table.with_untracked(|t| header_height(t) > 0.0);
     data_table()
         .test_id("page-table")
         .w_full()
@@ -1135,7 +1156,7 @@ fn table(key: String, block: String, table: Memo<Table>) -> AnyElement {
         .columns(move || columns.get())
         .data(move || data.get())
         .row_height(move || px(table.with(row_height)))
-        .header_height(Some(px(HEADER_H)))
+        .header_height(Some(px(if named { HEADER_H } else { 0.0 })))
         .row_selectable(false)
         .column_selectable(false)
         .resizable_columns(false)
@@ -1159,6 +1180,7 @@ fn table(key: String, block: String, table: Memo<Table>) -> AnyElement {
                         button()
                             .test_id(&format!("press-{id}"))
                             .rounded_full()
+                            .items_center()
                             .px_2()
                             .py_0p5()
                             .bg(move || token(LOOK_TOKENS.pill))
@@ -1240,6 +1262,7 @@ mod tests {
                 Block::new("r", Part::Rule),
             ],
             dense: true,
+            place: String::new(),
         };
         let value = serde_json::to_value(&page).unwrap();
         assert_eq!(value["blocks"][0]["part"], "heading");

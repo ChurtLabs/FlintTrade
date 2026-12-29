@@ -1902,6 +1902,7 @@ dependencies = [
  "flinttrade-models",
  "flinttrade-studio",
  "flinttrade-view",
+ "getrandom 0.4.4",
  "log",
  "pbkdf2",
  "rusqlite",

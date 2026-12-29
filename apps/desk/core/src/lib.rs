@@ -31,6 +31,7 @@
 
 pub mod analytics;
 pub mod basket;
+pub mod broker_works;
 pub mod calc_pad;
 pub mod candles;
 pub mod chain_rows;

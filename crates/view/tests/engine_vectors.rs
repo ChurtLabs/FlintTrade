@@ -441,7 +441,7 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
     };
     use flinttrade_view::words::brokers as b;
 
-    // The catalogue: the six brokers, with no login field read.
+    // The catalogue: the six brokers, each with what its ways in ask for.
     let (status, catalogue) = read_part_of::<Answer<BrokerCatalogue>>("broker_catalogue");
     assert_eq!(status, 200);
     let catalogue = catalogue.data;
@@ -469,14 +469,14 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
         Some(SdkStatus::Ok)
     );
     let written = serde_json::to_string(&catalogue).expect("serialise");
-    for unread in [
-        "\"fields\"",
-        "credential_defaults",
-        "\"mcp\"",
-        "redirect_uri",
-    ] {
-        assert!(!written.contains(unread), "{unread} was read");
-    }
+    assert!(!written.contains("\"mcp\""), "mcp was read");
+    let asked: Vec<(&str, bool)> = dhan.auth_methods[0]
+        .fields
+        .iter()
+        .map(|field| (field.name.as_str(), field.secret))
+        .collect();
+    assert_eq!(asked, [("api_key", false), ("api_secret", true)]);
+    assert!(dhan.oauth_redirect_uri.is_some());
 
     let (status, accounts) = round_trip::<Answer<VaultAccounts>>("broker_accounts");
     assert_eq!(status, 200);
@@ -539,7 +539,7 @@ fn broker_answers_round_trip_and_read_as_the_terminal_showed_them() {
         rows[1].detail.as_deref(),
         Some("Dhan rejected the token. Connect again.")
     );
-    assert_eq!(rows[1].next, Some(b::SIGN_IN_IN_TERMINAL));
+    assert_eq!(rows[1].next, Some(b::SIGN_IN_AGAIN_LINE));
     assert_eq!(rows[2].tags, [b::READ_ONLY]);
     assert!(
         rows[2]

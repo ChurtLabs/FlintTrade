@@ -162,11 +162,12 @@ pub(super) const HEAD_LIMIT: usize = 16 * 1024;
 pub enum Method {
     /// Reads.
     Get,
-    /// Signing in and out only.
+    /// Signing in and out, of FlintTrade and of a broker, and orders.
     Post,
     /// Saving the day's journal note and the order limits only.
     Put,
-    /// Turning the kill switch off only.
+    /// Turning the kill switch off, ending the AI permission and removing a
+    /// broker account only.
     Delete,
 }
 
@@ -187,6 +188,9 @@ pub struct Request<'a> {
     /// unless the session's signed mode claim is Practice too. Only a
     /// Practice order sets it, and no request can ask for another mode.
     pub practice_only: bool,
+    /// Sent as `Idempotency-Key`: the engine does a change to a broker
+    /// account once for each, and answers a repeat with what came of it.
+    pub once: Option<&'a str>,
 }
 
 /// The engine's answer.
@@ -333,6 +337,11 @@ pub(super) fn encode_accepting(
     }
     if request.practice_only {
         put("X-FlintTrade-Mode: practice\r\n");
+    }
+    if let Some(once) = request.once {
+        put("Idempotency-Key: ");
+        put(once);
+        put("\r\n");
     }
     match request.json {
         Some(json) => {
@@ -574,6 +583,7 @@ fn studio_exchange(
             json: request.body.as_deref(),
             content_type,
             practice_only: false,
+            once: None,
         },
         limits,
         started,
@@ -659,6 +669,7 @@ mod tests {
                 json: None,
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
         );
         let text = String::from_utf8(plain.to_vec()).expect("text");
@@ -676,6 +687,7 @@ mod tests {
                 json: None,
                 content_type: None,
                 practice_only: false,
+                once: None,
             },
         );
         let text = String::from_utf8(posted.to_vec()).expect("text");
@@ -692,6 +704,7 @@ mod tests {
                 json: Some(b"{}"),
                 content_type: None,
                 practice_only: true,
+                once: None,
             },
         );
         let text = String::from_utf8(order.to_vec()).expect("text");
