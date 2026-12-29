@@ -112,6 +112,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 | `key-freshness.yml` | Scheduled upstream signing-key assurance and relevant pin changes; the offline expired/revoked-key guard also runs in Test |
 | `toolchain-freshness.yml` | Scheduled/manual and relevant toolchain-version checks. The managed Ollama pin is advisory: it warns, and does not fail, once it trails the latest stable release by more than two minor versions. |
 | `broker-sdk-freshness.yml` | Daily/manual broker SDK drift checks |
+| `rules-freshness.yml` | Weekly/manual look for our figures on the pages the order rules and charges come from; keeps one issue open while a page needs a person to read it again |
 
 Supply Chain retains Python/Rust/Node audits, licence/provenance checks, NOTICE and lock drift, frozen/hashed-install enforcement and external-contributor CLA binding. Changes to installation/build support files select assurance even if the lockfiles are unchanged. The Python, Rust and Node audits run on every non-draft PR as well as in the merge queue, on protected-branch pushes and scheduled runs, so a new upstream advisory shows up on the next PR. cargo-deny is the only Rust advisory check; its rules and dated exceptions are in `supply-chain/cargo-deny-advisories.toml`.
 

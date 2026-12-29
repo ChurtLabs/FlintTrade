@@ -1,0 +1,142 @@
+{
+  "notes": "Pages the order rules and charges come from. The weekly check looks for each figure on its page; no figures means a person reads it. read_on is the day a person last read it.",
+  "sources": [
+    {
+      "url": "https://zerodha.com/charges/",
+      "used_for": "Zerodha's prices, and the exchange charge on currency",
+      "figures": [
+        "0.03%",
+        "0.3%",
+        "0.00307%",
+        "0.00035%",
+        "0.0311%",
+        "₹15.34"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://upstox.com/brokerage-charges/",
+      "used_for": "Upstox's prices",
+      "figures": [
+        "0.1%",
+        "0.05%",
+        "₹20",
+        "₹75"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://dhan.co/pricing/",
+      "used_for": "Dhan's prices",
+      "figures": [
+        "0.03%",
+        "₹20",
+        "12.5"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://groww.in/pricing",
+      "used_for": "Groww's prices",
+      "figures": [
+        "0.1%",
+        "₹20",
+        "₹5"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://www.indmoney.com/pricing",
+      "used_for": "INDmoney's prices",
+      "figures": [
+        "0.1%",
+        "₹20",
+        "₹2"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://api-docs.indstocks.com/faq",
+      "used_for": "INDmoney's API price",
+      "figures": [
+        "₹10"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://www.kotakneo.com/pricing/",
+      "used_for": "Kotak Neo's prices",
+      "figures": [
+        "0.2%",
+        "0.05%",
+        "₹10"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://tradesmartonline.in/pricing/",
+      "used_for": "TradeSmart's prices",
+      "figures": [
+        "0.07%",
+        "0.007%",
+        "₹15"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://www.delta.exchange/fees",
+      "used_for": "Delta Exchange's fees",
+      "figures": [],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://www.nseindia.in/static/invest/first-time-investor-sebi-turnover-fees-stt-other-levies",
+      "used_for": "Transaction tax, stamp duty and SEBI fee",
+      "figures": [
+        "0.001%",
+        "0.025%",
+        "0.015%",
+        "0.003%",
+        "0.0001%"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://support.zerodha.com/category/account-opening/charges-at-zerodha/articles/stt-etfs",
+      "used_for": "Transaction tax on exchange-traded funds",
+      "figures": [
+        "0.001%",
+        "0.025%"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://www.nccl.co.in/clearing-settlement/commodity-transaction-tax/",
+      "used_for": "Tax on exercised commodity options",
+      "figures": [
+        "0.0001%"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://www.nseindia.in/static/products-services/equity-derivatives-nifty50",
+      "used_for": "The daily range of NSE futures",
+      "figures": [
+        "10%"
+      ],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://upstox.com/developer/api-documentation/announcements/market-protection",
+      "used_for": "Upstox market orders through the API",
+      "figures": [],
+      "read_on": "2026-12-29"
+    },
+    {
+      "url": "https://api-docs.indstocks.com/normal_orders/",
+      "used_for": "INDmoney market orders through the API",
+      "figures": [],
+      "read_on": "2026-12-29"
+    }
+  ]
+}
