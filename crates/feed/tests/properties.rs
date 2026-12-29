@@ -1,29 +1,17 @@
 //! Property tests: the decoder never panics, and every price it gives is
-//! an exact decimal on the tick grid.
+//! an exact decimal of at most four places.
 
 use std::collections::HashMap;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::orders::tick::is_on_tick;
 use flinttrade_feed::decode::decode_frame;
-use flinttrade_feed::price::{NSE_FNO_TICK, Ticks, on_tick};
+use flinttrade_feed::price::{self, PLACES};
 use proptest::prelude::*;
 use prost::Message;
 use upstox_client::feeder::proto::{
     Feed, FeedResponse, FirstLevelWithGreeks, FullFeed, Ltpc, MarketFullFeed, MarketLevel,
     OptionGreeks, Quote, feed::FeedUnion, full_feed::FullFeedUnion,
 };
-
-fn tick() -> impl Strategy<Value = Decimal> {
-    prop_oneof![
-        Just(Decimal::new(5, 2)),
-        Just(Decimal::new(1, 2)),
-        Just(Decimal::new(10, 2)),
-        Just(Decimal::new(25, 2)),
-        Just(Decimal::new(1, 0)),
-        (1_i64..=1000).prop_map(|cents| Decimal::new(cents, 2)),
-    ]
-}
 
 /// A price in rupees as Upstox might send it: paise with float noise.
 fn price() -> BoxedStrategy<f64> {
@@ -151,7 +139,7 @@ proptest! {
 
     #[test]
     fn decoding_random_bytes_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
-        let _ = decode_frame(&bytes, &Ticks::nse_fno());
+        let _ = decode_frame(&bytes);
     }
 
     #[test]
@@ -169,20 +157,19 @@ proptest! {
             market_info: None,
         };
         let bytes = message.encode_to_vec();
-        let _ = decode_frame(&bytes, &Ticks::nse_fno());
+        let _ = decode_frame(&bytes);
         if !bytes.is_empty() {
-            let _ = decode_frame(&bytes[..cut.index(bytes.len())], &Ticks::nse_fno());
+            let _ = decode_frame(&bytes[..cut.index(bytes.len())]);
             let mut flipped = bytes.clone();
             let at = flip.index(flipped.len());
             flipped[at] ^= 0x5a;
-            let _ = decode_frame(&flipped, &Ticks::nse_fno());
+            let _ = decode_frame(&flipped);
         }
     }
 
     #[test]
-    fn every_decoded_price_is_on_its_tick(
+    fn every_decoded_price_is_a_real_price(
         feeds in prop::collection::vec(("NSE_FO\\|[1-9][0-9]{0,5}", feed()), 1..6),
-        tick in tick(),
     ) {
         let message = FeedResponse {
             r#type: 1,
@@ -190,37 +177,25 @@ proptest! {
             current_ts: 0,
             market_info: None,
         };
-        let ticks = Ticks::with_default(tick).expect("tick");
-        if let Ok(Some(frame)) = decode_frame(&message.encode_to_vec(), &ticks) {
+        if let Ok(Some(frame)) = decode_frame(&message.encode_to_vec()) {
             for quote in &frame.quotes {
                 let prices = [quote.last_price, quote.previous_close]
                     .into_iter()
                     .chain(quote.depth.iter().flat_map(|l| [l.bid_price, l.ask_price]))
                     .flatten();
                 for price in prices {
-                    prop_assert_eq!(is_on_tick(price, tick), Ok(true), "{} on {}", price, tick);
-                    prop_assert!(price.scale() >= tick.scale());
+                    prop_assert!(!price.is_zero());
+                    prop_assert!((2..=PLACES).contains(&price.scale()), "{}", price);
                 }
             }
         }
     }
 
     #[test]
-    fn rounding_lands_on_the_nearest_tick(value in price(), tick in tick()) {
-        let rounded = on_tick(value, tick).expect("a finite price rounds");
-        prop_assert_eq!(is_on_tick(rounded, tick), Ok(true));
-        // Within half a tick of the price's exact shortest text.
-        let exact: Decimal = format!("{value}").parse().expect("decimal");
-        let half = tick / Decimal::TWO;
-        prop_assert!((rounded - exact).abs() <= half, "{} -> {} on {}", exact, rounded, tick);
-        // Rounding again changes nothing.
-        prop_assert_eq!(on_tick(rounded.to_string().parse::<f64>().expect("float"), tick), Some(rounded));
-    }
-
-    #[test]
-    fn whole_paise_on_the_grid_read_back_exactly(ticks_count in 0_i64..=200_000_000) {
-        let exact = Decimal::new(ticks_count * 5, 2);
+    fn a_price_of_any_tick_reads_back_exactly(steps in 1_i64..=4_000_000_000) {
+        // Multiples of ₹0.0025 hold every tick the exchanges use.
+        let exact = Decimal::new(steps * 25, 4);
         let float: f64 = exact.to_string().parse().expect("float");
-        prop_assert_eq!(on_tick(float, NSE_FNO_TICK), Some(exact));
+        prop_assert_eq!(price::read(float), Some(exact));
     }
 }
