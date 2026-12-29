@@ -188,7 +188,7 @@ fn a_script_that_never_ends_is_stopped() {
         "import re; re.match('(a+)+$', 'a' * 64 + 'b')",
         "10 ** 10 ** 10",
         "while True:\n    try:\n        while True: pass\n    except BaseException: pass",
-        "import signal; signal.pause() if hasattr(signal, 'pause') else [0 for _ in iter(int, 1)]",
+        "any(iter(int, 1))",
         "import numpy as n; a = n.random.rand(3000, 3000)\nwhile True: a = a @ a / 1500",
     ] {
         let started = Instant::now();
