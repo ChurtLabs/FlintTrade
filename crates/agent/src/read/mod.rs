@@ -4,7 +4,7 @@
 //! News is untrusted text. Anyone can write it, and it may try to give the
 //! reader orders. So the reader has no tools and its answer has one fixed
 //! shape, in which it can add a pause, switch a playbook off or raise the
-//! risk, and nothing else. [`read_answer`] checks every line against what the
+//! risk, and nothing else. [`Morning::read_answer`] checks every line against what the
 //! reader was shown. The pauses of the event calendar are added by FlintTrade
 //! afterwards, so nothing in the news can take them away.
 //!
