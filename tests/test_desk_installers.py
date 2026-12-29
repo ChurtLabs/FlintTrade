@@ -2,7 +2,8 @@
 
 Covers scripts/check-sha256sums.py (the check that SHA256SUMS.txt matches
 the artefacts beside it), the naming and version rules in
-scripts/build-desk-installers.py, apps/desk/packaging/installers.toml and
+scripts/build-desk-installers.py, the trial of a finished installer in
+scripts/try-desk-installer.py, apps/desk/packaging/installers.toml and
 .github/workflows/desk-installers.yml. See docs/INSTALL-DESK.md.
 """
 
@@ -35,6 +36,7 @@ def _load(name: str, filename: str) -> ModuleType:
 
 sums = _load("check_sha256sums", "check-sha256sums.py")
 build = _load("build_desk_installers", "build-desk-installers.py")
+trial = _load("try_desk_installer", "try-desk-installer.py")
 
 
 def _artefacts(folder: Path) -> dict[str, bytes]:
@@ -300,3 +302,35 @@ def test_linux_installers_are_built_on_an_older_system() -> None:
     script = (ROOT / "scripts" / "build-linux-installers.sh").read_text(encoding="utf-8")
     assert re.search(r'^IMAGE="ubuntu@sha256:[0-9a-f]{64}"$', script, re.M)
     assert f"CARGO_PACKAGER_VERSION:-{build.PACKAGER_VERSION}" in script
+
+
+# --- trying a finished installer -------------------------------------------
+
+
+def test_the_engine_must_be_beside_the_desk(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="found 0"):
+        trial.programs(tmp_path)
+    engine = tmp_path / "usr" / "bin" / "flinttrade-host"
+    engine.parent.mkdir(parents=True)
+    engine.write_bytes(b"")
+    with pytest.raises(RuntimeError, match="not beside"):
+        trial.programs(tmp_path)
+    desk = engine.with_name("flinttrade-desk")
+    desk.write_bytes(b"")
+    assert trial.programs(tmp_path) == (desk, engine)
+
+
+def test_a_folder_with_no_installer_fails(tmp_path: Path) -> None:
+    assert trial.main([str(tmp_path)]) == 1
+
+
+def test_every_leg_tries_its_installers_before_uploading_them() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = [step.get("name", "") for step in workflow["jobs"]["build"]["steps"]]
+    tried = workflow["jobs"]["build"]["steps"][steps.index("Install each one and start its engine")]
+    assert tried["run"] == "python scripts/try-desk-installer.py dist-desk"
+    assert "if" not in tried and "continue-on-error" not in tried
+    assert steps.index("Install each one and start its engine") < steps.index("Upload the installers")
+    made = {suffix for _, suffix in build.FORMATS.values()}
+    tried_kinds = {suffix for kinds in trial.INSTALL.values() for suffix in kinds}
+    assert {Path(f"a{suffix}").suffix for suffix in made} == tried_kinds

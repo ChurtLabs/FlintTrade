@@ -34,7 +34,9 @@ builds them for a release tag, or when it is run by hand from the Actions
 tab. When Release Please makes a release, it starts the workflow on the new
 `v<version>` tag; a release published by hand starts it too. A run on a tag
 checks that the tag equals `v` + `VERSION` and points at the commit being
-built. It never runs on pull requests, merge queues or pushes. Each run
+built. It never runs on pull requests, merge queues or pushes. Before it
+uploads an installer, it installs it on the system it is for and checks that
+its engine starts, answers and ends (`scripts/try-desk-installer.py`). Each run
 uploads one artifact, `flinttrade-desk-installers-<version>`, that holds the
 five installers and `SHA256SUMS.txt`.
 

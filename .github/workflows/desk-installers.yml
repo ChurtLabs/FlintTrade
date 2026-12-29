@@ -190,6 +190,10 @@ jobs:
           FORMATS: ${{ matrix.formats }}
         run: python scripts/build-desk-installers.py --target "$TARGET" --formats "$FORMATS" --out dist-desk
 
+      # As a user installs it, on the system it is for; the window is not opened.
+      - name: Install each one and start its engine
+        run: python scripts/try-desk-installer.py dist-desk
+
       - name: Upload the installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
