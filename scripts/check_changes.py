@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
+import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SURFACES = ("code", "python", "terminal", "desktop", "rust", "docs", "dependencies")
+SURFACES = ("code", "python", "terminal", "desktop", "rust", "desk", "docs", "dependencies")
+PAUSE_FILE = REPO_ROOT / ".github" / "paused-checks.json"
 _INERT = {".gitignore", ".gitattributes", ".editorconfig", ".github/workflows/status-report.yml"}
 _DEPENDENCY_NAMES = {
     "pyproject.toml", "package.json", "Cargo.toml", "Cargo.lock", "uv.lock", "pnpm-lock.yaml",
@@ -41,15 +45,8 @@ _TERMINAL_CONTRACT_INPUTS = {"docs/INVENTORY.md"}
 _PYTHON_BINDING_CRATES = ("py", "backtest-py")
 
 
-def python_loaded_crates(root: Path = REPO_ROOT) -> frozenset[str]:
-    """The crates/ directories compiled into the Python app.
-
-    The binding crates and every workspace crate they depend on, followed
-    through each crate's Cargo.toml (development dependencies included, to
-    stay conservative). A crate outside this set, such as the desk's or a
-    broker's, never runs inside the Python app, so a change to it needs only
-    the Rust checks.
-    """
+def _with_dependencies(start: Iterable[str], root: Path) -> frozenset[str]:
+    """The named crates/ directories and every workspace crate they depend on."""
     crates = root / "crates"
     by_name: dict[str, str] = {}
     depends: dict[str, set[str]] = {}
@@ -68,7 +65,7 @@ def python_loaded_crates(root: Path = REPO_ROOT) -> frozenset[str]:
             if line.strip().startswith("flinttrade-") and "=" in line
         }
     loaded: set[str] = set()
-    pending = [crate for crate in _PYTHON_BINDING_CRATES if (crates / crate).is_dir()]
+    pending = [crate for crate in start if (crates / crate).is_dir()]
     while pending:
         crate = pending.pop()
         if crate in loaded:
@@ -79,6 +76,31 @@ def python_loaded_crates(root: Path = REPO_ROOT) -> frozenset[str]:
             if directory and directory not in loaded:
                 pending.append(directory)
     return frozenset(loaded)
+
+
+def python_loaded_crates(root: Path = REPO_ROOT) -> frozenset[str]:
+    """The crates/ directories compiled into the Python app.
+
+    The binding crates and every workspace crate they depend on, followed
+    through each crate's Cargo.toml (development dependencies included, to
+    stay conservative). A crate outside this set, such as the desk's or a
+    broker's, never runs inside the Python app, so a change to it needs only
+    the Rust checks.
+    """
+    return _with_dependencies(_PYTHON_BINDING_CRATES, root)
+
+
+def desk_loaded_crates(root: Path = REPO_ROOT) -> frozenset[str]:
+    """The crates/ directories compiled into the desk, followed the same way.
+
+    The desk (apps/desk) is its own Cargo workspace; its manifest names the
+    shared crates by path.
+    """
+    manifest = root / "apps" / "desk" / "Cargo.toml"
+    if not manifest.is_file():
+        return frozenset()
+    named = re.findall(r'path = "\.\./\.\./crates/([^"/]+)"', manifest.read_text(encoding="utf-8"))
+    return _with_dependencies(named, root)
 
 
 def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, bool]:
@@ -140,6 +162,8 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             continue
         if len(parts) >= 2 and parts[0] in _RUST_WORKSPACE_DIRS:
             select("code", "rust")
+            if path.startswith("apps/desk/") or (parts[0] == "crates" and parts[1] in desk_loaded_crates()):
+                select("desk")
             # The Python backend calls crates/ through flinttrade-py and
             # flinttrade-backtest-py (tick_engine) during the migration, so its
             # tests run on a change to any crate compiled into it. Other crates
@@ -150,7 +174,7 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
                 select("terminal")
             continue
         if path in _RUST_WORKSPACE_FILES:
-            select("rust", "dependencies")
+            select("rust", "desk", "dependencies")
             continue
         if len(parts) >= 4 and parts[0] == "packages" and "/".join(parts[1:3]) in _PYTHON_PACKAGES:
             package = "/".join(parts[1:3])
@@ -198,6 +222,76 @@ def changed_paths(
         return None
 
 
+def load_pause(path: Path = PAUSE_FILE) -> dict[str, Any]:
+    """Read the pause switch; a missing file means nothing is paused."""
+    if not path.is_file():
+        return {"paused": False}
+    pause = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(pause.get("paused"), bool):
+        raise ValueError(f"{path.name} must set paused to true or false")
+    return pause
+
+
+def python_reached_only_through_rust(paths: Sequence[str]) -> bool:
+    """Whether every path that selects Python is Rust compiled into it.
+
+    The binding crates count as Python: a change to them can break any caller.
+    """
+    for path in paths:
+        if not classify_paths([path])["python"]:
+            continue
+        parts = PurePosixPath(path).parts
+        if parts[0] == "apps" or path in {"Cargo.toml", "Cargo.lock"}:
+            continue
+        if parts[0] == "crates" and parts[1] not in _PYTHON_BINDING_CRATES:
+            continue
+        return False
+    return True
+
+
+# Shards of the Python package tests for each selection (python-tests runs the
+# first, python-shards the rest). They follow the recorded test times.
+PYTHON_SHARDS = {"all": 8, "wanted": 6, "rust": 1, "none": 0}
+
+
+def ci_plan(
+    surfaces: dict[str, bool], paths: Sequence[str], *, full: bool, pause: dict[str, Any],
+) -> dict[str, str]:
+    """Turn the changed surfaces into the jobs the Test workflow runs.
+
+    While the switch in .github/paused-checks.json is on, pull requests and the
+    merge queue leave out the checks that only cover code the Rust rewrite
+    replaces. A full run (weekly or manual) ignores the switch.
+    """
+    paused = bool(pause["paused"]) and not full
+    if not surfaces["python"]:
+        python_tests = "none"
+    elif not paused:
+        python_tests = "all"
+    else:
+        python_tests = "rust" if python_reached_only_through_rust(paths) else "wanted"
+    count = PYTHON_SHARDS[python_tests]
+    plan = {name: str(selected).lower() for name, selected in surfaces.items()}
+    plan["desktop"] = str(surfaces["desktop"] and not paused).lower()
+    plan["widgets"] = str(surfaces["terminal"] and not paused).lower()
+    plan["python_tests"] = python_tests
+    plan["python_shard_count"] = str(count)
+    plan["python_shards"] = json.dumps(list(range(1, count)))
+    return plan
+
+
+def python_test_runs(path: str, selection: str, pause: dict[str, Any]) -> bool:
+    """Whether a package test file belongs to a selection made by ``ci_plan``."""
+    def matches(key: str) -> bool:
+        return any(fnmatch.fnmatchcase(path, pattern) for pattern in pause[key])
+
+    if selection == "all":
+        return True
+    if matches("python_paused"):
+        return False
+    return selection == "wanted" or matches("python_for_rust_changes")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Print the check plan and optionally expose booleans to GitHub Actions."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -208,13 +302,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     paths = [] if args.full else changed_paths(args.base, args.head)
     surfaces = classify_paths(paths or [], full=args.full or paths is None)
-    print(json.dumps(surfaces, sort_keys=True))
+    full = args.full or paths is None
+    plan = ci_plan(surfaces, paths or [], full=full, pause=load_pause())
+    print(json.dumps(plan, sort_keys=True))
     if args.github_output:
         output = os.environ.get("GITHUB_OUTPUT")
         if not output:
             parser.error("--github-output requires GITHUB_OUTPUT")
         with Path(output).open("a", encoding="utf-8") as stream:
-            stream.writelines(f"{key}={str(value).lower()}\n" for key, value in surfaces.items())
+            stream.writelines(f"{key}={value}\n" for key, value in plan.items())
     return 0
 
 

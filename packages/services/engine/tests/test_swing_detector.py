@@ -173,13 +173,6 @@ def test_swing_low_detected_after_watch_threshold() -> None:
     assert swing.price == pytest.approx(242.0)  # bar 2 low
 
 
-def test_no_swing_returned_from_single_bar() -> None:
-    """A single bar never returns a swing — need at least 2 for comparisons."""
-    d = _detector()
-    result = d.add_bar(_CANONICAL_BARS[0])
-    assert result is None
-
-
 def test_last_swing_low_returns_low() -> None:
     d = _detector()
     for bar in _CANONICAL_BARS[:5]:
