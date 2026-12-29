@@ -20,9 +20,8 @@
 //!   folder, and the idle lock as it stands.
 //! - **About:** the release, the licence and the typefaces' credit.
 //!
-//! The engine's sections (Security, Practice, Data and System) list what
-//! they will hold, each marked as set in the engine for now, beside what
-//! the desk itself knows: the desk's own files and the graphics check. They
+//! The engine's sections Security and Practice, and Data while signed out,
+//! list what they will hold, each marked as set in the engine for now. They
 //! change nothing. Risk and safety ([`risk`]) shows the engine's order
 //! limits and changes them with the PIN. System also reads the engine on this computer once signed in
 //! ([`system`], through [`crate::engine`]): its health, order latency and
@@ -35,14 +34,14 @@
 //!
 //! The window's contents are an NSH page ([`crate::screen_host`]) inside
 //! the GPUI Kit window, which keeps its Practice frame and its Close
-//! shortcut: the groups' sections as rows of tabs over the section shown.
+//! shortcut: the groups' sections down its side, beside the section shown.
 //! The view keeps every setting, read and box, and works out the page, and
 //! a press on the page comes back here.
 
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Column, Table},
-    page::{Control, Field, Look as ButtonLook, Page},
+    page::{Control, Field, Look as ButtonLook, MenuGroup, MenuItem, Page},
 };
 use flinttrade_view::{
     theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId},
@@ -70,7 +69,7 @@ use crate::{
     app::Desk,
     engine::entry::Kind,
     logbook,
-    page::{Builder, button, column, note, tab},
+    page::{Builder, button, column, note},
     screen_host::{self, Mount, ScreenPanel},
     settings::{Look, Prefs, clamp_idle_minutes},
     settings_panel::{self, NameEdit, Owner, Row, Section},
@@ -464,6 +463,28 @@ fn rows(b: &mut Builder, id: &str, rows: &[Row]) {
 
 /// An engine section's settings, each marked as set in the engine for now,
 /// under the note that says nothing here changes them yet.
+/// The menu down the window's side, with `current` shown.
+fn menu(current: Section) -> Vec<MenuGroup> {
+    settings_panel::grouped()
+        .into_iter()
+        .map(|(group, sections)| MenuGroup {
+            title: group.name().to_owned(),
+            items: sections
+                .into_iter()
+                .map(|section| MenuItem {
+                    id: format!(
+                        "{}{}",
+                        press::SECTION,
+                        Section::ALL.iter().position(|&s| s == section).unwrap_or(0)
+                    ),
+                    label: section.name().to_owned(),
+                    chosen: section == current,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 fn engine_part(b: &mut Builder, section: Section) {
     let id = format!("engine-{}", section.name());
     if let Some(heading) = section.engine_heading() {
@@ -813,27 +834,19 @@ impl SettingsView {
         b.quiet("about-detail", w::ABOUT_DETAIL);
     }
 
-    /// The window's page: the groups' sections as rows of tabs, then the
+    /// The window's page: the groups' sections down its side, and the
     /// section shown.
     fn page(&self, cx: &App) -> Page {
         let current = self.section(cx);
         let mut b = Builder::window();
         b.place(current.name());
-        for (group, sections) in settings_panel::grouped() {
-            let mut row = vec![note(group.name(), Tone::Muted)];
-            row.extend(sections.into_iter().map(|section| {
-                let index = Section::ALL.iter().position(|&s| s == section).unwrap_or(0);
-                tab(
-                    &format!("{}{index}", press::SECTION),
-                    section.name(),
-                    section == current,
-                )
-            }));
-            b.controls(&format!("group-{}", group.name()), row);
-        }
-        b.rule("sections-rule").title("title", current.name());
-        if current.owner() == Owner::Engine && !matches!(current, Section::Risk | Section::Brokers)
-        {
+        b.menu(menu(current)).title("title", current.name());
+        // The other sections of the engine's say how they stand themselves.
+        let says = matches!(
+            current,
+            Section::Risk | Section::Brokers | Section::Data | Section::System
+        );
+        if current.owner() == Owner::Engine && !says {
             b.quiet("in-the-engine", w::IN_THE_ENGINE);
         }
         match current {
@@ -1024,6 +1037,15 @@ mod tests {
         assert_eq!(Section::FIRST.name(), desk::APPEARANCE);
         let listed: usize = settings_panel::grouped().iter().map(|(_, s)| s.len()).sum();
         assert_eq!(listed, Section::ALL.len());
+        for shown in Section::ALL {
+            let chosen: Vec<String> = menu(shown)
+                .into_iter()
+                .flat_map(|group| group.items)
+                .filter(|item| item.chosen)
+                .map(|item| item.label)
+                .collect();
+            assert_eq!(chosen, [shown.name()]);
+        }
     }
 
     #[::core::prelude::v1::test]

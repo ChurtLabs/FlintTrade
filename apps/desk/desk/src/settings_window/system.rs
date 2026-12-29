@@ -22,7 +22,7 @@ use flinttrade_view::words::{first_run as fw, settings as sw, system as w};
 use gpui_kit::*;
 use zeroize::Zeroize as _;
 
-use super::{SettingsView, engine_part, press, rows};
+use super::{SettingsView, press, rows};
 use crate::engine::{
     EngineLink, LinkState, POLL, SignInNote,
     client::{Part, Snapshot},
@@ -127,8 +127,8 @@ impl SettingsView {
         link.update(cx, |link, cx| link.sign_out(cx));
     }
 
-    /// The section: the graphics check, the link, then what was read or
-    /// the settings the engine holds.
+    /// The section: the graphics check, the link, then what was
+    /// read.
     pub(super) fn system_page(&self, b: &mut Builder, cx: &App) {
         let graphics = settings_panel::graphics(self.desk.read(cx).gpu.as_ref());
         b.heading("graphics", sw::GRAPHICS, None);
@@ -136,9 +136,9 @@ impl SettingsView {
         let link = LinkView::of(self.engine_link(cx).read(cx));
         b.heading("engine", w::ENGINE, None);
         self.link_part(b, &link, cx);
-        match (link.state, &link.snapshot) {
-            (LinkState::SignedIn, Some(snapshot)) => snapshot_parts(b, snapshot),
-            _ => engine_part(b, Section::System),
+        // Signed out, the words over the sign-in say what it will show.
+        if let (LinkState::SignedIn, Some(snapshot)) = (link.state, &link.snapshot) {
+            snapshot_parts(b, snapshot);
         }
     }
 

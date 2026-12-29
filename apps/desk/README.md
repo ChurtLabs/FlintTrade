@@ -247,8 +247,8 @@ starts.
 
 One window, opened from the profile menu, the Tools menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
-saved; there is no Save button, except for the display name. Rows of tabs
-across the top hold the 14 sections in four groups, each row led by its
+saved; there is no Save button, except for the display name. A menu
+down the left side holds the 14 sections in four groups, each under its
 group's name, and the window opens on the section shown last (Appearance
 the first time).
 
@@ -357,8 +357,8 @@ locked.
 - **Read only.** Setup, signing in and signing out are the only requests that
   are not reads, and no request is ever sent twice. Nothing here sends an order
   or changes a setting.
-- **When the engine is not running** System says so, and lists what it would
-  show as "Set in the engine for now"; the desk has no mode until it can read the engine.
+- **When the engine is not running** System says so and shows no
+  figures; the desk has no mode until it can read the engine.
 - **The address** is `engine_url` in `desk-settings.json`. Only a loopback
   `http://host:port` is used; any other address is replaced by the default.
 

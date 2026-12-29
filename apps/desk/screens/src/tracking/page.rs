@@ -54,6 +54,30 @@ pub struct Page {
     /// buttons at the bottom, and the page between them has more room.
     #[serde(default)]
     pub guide: Option<Guide>,
+    /// A window of many parts: their names, in groups, stay down its left
+    /// side while the part shown scrolls beside them.
+    #[serde(default)]
+    pub menu: Vec<MenuGroup>,
+}
+
+/// Parts of a window listed under one heading.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuGroup {
+    /// The heading.
+    pub title: String,
+    /// The parts, top to bottom.
+    pub items: Vec<MenuItem>,
+}
+
+/// One part's name; a press posts [`Action::Press`] with its id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItem {
+    /// What it posts.
+    pub id: String,
+    /// The name.
+    pub label: String,
+    /// Whether it is the part shown.
+    pub chosen: bool,
 }
 
 /// What stays in place around a page gone through in order.
@@ -517,7 +541,9 @@ pub(super) fn draw(key: String, page: Memo<Page>) -> AnyElement {
     });
     let guide = computed(move || page.with(|p| p.guide.clone()));
     let guided = computed(move || guide.with(Option::is_some));
+    let menu = computed(move || page.with(|p| p.menu.clone()));
     let foot_key = key.clone();
+    let menu_key = key.clone();
     let bar = |below: bool, child: View| {
         view()
             .flex_none()
@@ -536,29 +562,41 @@ pub(super) fn draw(key: String, page: Memo<Page>) -> AnyElement {
             guided.get().then(|| bar(true, steps(guide)).into_element())
         }))
         .child(
-            scroll()
-                .test_id("page")
-                .element_ref(&list)
+            view()
+                .flex_row()
                 .flex_1()
                 .min_h_0()
                 .child(dynamic(move || {
-                    let dense = dense.get();
-                    let guided = guided.get();
-                    let key = key.clone();
-                    view()
-                        .w_full()
-                        .when(dense, |v| v.gap_1().py_1())
-                        .when(!dense && !guided, |v| v.gap_3().p_4())
-                        .when(guided, |v| v.gap_4().px_8().py_6())
-                        .child(each(
-                            move || ids.get(),
-                            String::clone,
-                            move |id, _| {
-                                block(key.clone(), page, id.get_untracked(), dense, guided)
-                            },
-                        ))
-                        .into_element()
-                })),
+                    let key = menu_key.clone();
+                    menu.with(|m| !m.is_empty())
+                        .then(|| side_menu(key, menu).into_element())
+                }))
+                .child(
+                    scroll()
+                        .test_id("page")
+                        .element_ref(&list)
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(dynamic(move || {
+                            let dense = dense.get();
+                            let guided = guided.get();
+                            let key = key.clone();
+                            view()
+                                .w_full()
+                                .when(dense, |v| v.gap_1().py_1())
+                                .when(!dense && !guided, |v| v.gap_3().p_4())
+                                .when(guided, |v| v.gap_4().px_8().py_6())
+                                .child(each(
+                                    move || ids.get(),
+                                    String::clone,
+                                    move |id, _| {
+                                        block(key.clone(), page, id.get_untracked(), dense, guided)
+                                    },
+                                ))
+                                .into_element()
+                        })),
+                ),
         )
         .child(dynamic(move || {
             let key = foot_key.clone();
@@ -566,6 +604,74 @@ pub(super) fn draw(key: String, page: Memo<Page>) -> AnyElement {
                 .get()
                 .then(|| bar(false, foot(key, guide)).into_element())
         }))
+        .into_element()
+}
+
+/// How wide the menu down a window's side is.
+const MENU_W: f32 = 184.0;
+
+/// The window's parts down its left side, in groups.
+fn side_menu(key: String, menu: Memo<Vec<MenuGroup>>) -> Scroll {
+    scroll()
+        .test_id("page-menu")
+        .flex_none()
+        .w(px(MENU_W))
+        .h_full()
+        .border_r_1()
+        .border_color(move || token(LOOK_TOKENS.pane_line))
+        .child(dynamic(move || {
+            view()
+                .w_full()
+                .px_2()
+                .py_3()
+                .gap_4()
+                .children(menu.get().into_iter().map(|group| {
+                    view()
+                        .w_full()
+                        .gap(px(2.0))
+                        .child(
+                            view().px_3().pb_1().child(
+                                text(group.title)
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground),
+                            ),
+                        )
+                        .children(group.items.into_iter().map(|item| menu_item(&key, item)))
+                }))
+                .into_element()
+        }))
+}
+
+fn menu_item(key: &str, item: MenuItem) -> AnyElement {
+    let key = key.to_owned();
+    let MenuItem { id, label, chosen } = item;
+    button()
+        .test_id(&format!("press-{id}"))
+        .selected(chosen)
+        .w_full()
+        .flex_row()
+        .items_center()
+        .rounded_md()
+        .px_3()
+        .py_1()
+        .when(chosen, |b| b.bg(move || token(LOOK_TOKENS.pill)))
+        .when(!chosen, |b| {
+            b.hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
+        })
+        .active(|s| s.bg(move || theme().accent))
+        .on_press(move || post(&key, Action::Press { id: id.clone() }))
+        .child(
+            text(label)
+                .text_sm()
+                .when(chosen, |t| t.font_weight(FontWeight::MEDIUM))
+                .text_color(move || {
+                    if chosen {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
         .into_element()
 }
 
@@ -1755,6 +1861,7 @@ mod tests {
             dense: true,
             place: String::new(),
             guide: None,
+            menu: Vec::new(),
         };
         let value = serde_json::to_value(&page).unwrap();
         assert_eq!(value["blocks"][0]["part"], "heading");

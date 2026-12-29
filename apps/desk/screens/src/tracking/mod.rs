@@ -548,7 +548,7 @@ pub fn TrackingScreen() -> impl IntoElement {
     let screen = computed(move || last.with(|Last(s)| s.clone()));
     view()
         .flex_1()
-        .bg(move || theme().background)
+        .bg(move || crate::chrome::token(crate::look::LOOK_TOKENS.window))
         .text_color(move || theme().foreground)
         .child(draw(String::new(), screen))
 }

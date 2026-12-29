@@ -11,8 +11,8 @@ use std::time::Duration;
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     page::{
-        BarRow, Block, Choice, Control, Day, Field, Guide, Look, Month, NotedField, Page, Part,
-        StoryEntry,
+        BarRow, Block, Choice, Control, Day, Field, Guide, Look, MenuGroup, MenuItem, Month,
+        NotedField, Page, Part, StoryEntry,
     },
 };
 use nsh_core::{Size, prelude::px};
@@ -137,7 +137,7 @@ fn page(note_reset: u64) -> Page {
         ],
         dense: false,
         place: String::new(),
-        guide: None,
+        ..Page::default()
     }
 }
 
@@ -386,4 +386,56 @@ fn a_story_wraps_its_reasons_and_keeps_its_times_in_line() {
     assert!(why.size.height > what.size.height * 2.0);
     assert!((at("10:31").right() - at("10:30").right()).abs() < px(1.0));
     assert!(at("40 times").right() <= px(900.0));
+}
+
+#[test]
+fn a_windows_parts_stay_beside_the_part_shown_and_open_with_a_press() {
+    let item = |id: &str, label: &str, chosen| MenuItem {
+        id: id.into(),
+        label: label.into(),
+        chosen,
+    };
+    let (mut app, _host, acts) = start(Page {
+        blocks: vec![Block::new(
+            "title",
+            Part::Title {
+                text: "Window sounds".into(),
+            },
+        )],
+        menu: vec![
+            MenuGroup {
+                title: "Preferences".into(),
+                items: vec![
+                    item("part:0", "Sounds", true),
+                    item("part:1", "Shortcuts", false),
+                ],
+            },
+            MenuGroup {
+                title: "Trading".into(),
+                items: vec![item("part:2", "Brokers", false)],
+            },
+        ],
+        ..Page::default()
+    });
+    let at = |app: &Headless, words: &str| {
+        app.screen()
+            .layout(&format!("text:{words}"))
+            .expect("a selector")
+            .unwrap_or_else(|| panic!("{words} is not on the screen"))
+            .bounds
+    };
+    let title = at(&app, "Window sounds");
+    let mut above = px(0.0);
+    for name in ["Preferences", "Sounds", "Shortcuts", "Trading", "Brokers"] {
+        let name = at(&app, name);
+        assert!(name.right() < title.left() && name.top() >= above);
+        above = name.bottom();
+    }
+    app.press("text:Brokers").expect("open Brokers");
+    assert!(
+        acts.lock()
+            .expect("acts")
+            .iter()
+            .any(|act| matches!(&act.action, Action::Press { id } if id == "part:2"))
+    );
 }
