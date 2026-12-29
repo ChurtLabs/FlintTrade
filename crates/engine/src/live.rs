@@ -17,6 +17,7 @@
 //! - [`safety_refusal`]: the five layers and, for a new entry, the
 //!   account's overtrading guard (HTTP 403).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use std::str::FromStr;
@@ -35,7 +36,7 @@ use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::order::PriceGuard;
 use flinttrade_core::safety::overtrading::{OvertradingGuards, OvertradingRefusal};
-use flinttrade_core::safety::position::is_strict_reduction;
+use flinttrade_core::safety::position::{is_strict_reduction, lenient_quantity};
 use flinttrade_core::safety::shock::{self, Leg};
 use flinttrade_core::safety::{
     self, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
@@ -684,6 +685,26 @@ pub fn reduces(order: &OrderBody, positions: &[LivePosition], resting: &[OpenOrd
     is_strict_reduction(Some(&order.fields(&quantity, &price, "0")), &positions)
 }
 
+/// How many positions beside `held` the `resting` orders would open: one for
+/// each contract and product they wait on that has none.
+#[must_use]
+pub fn opened_by(resting: &[OpenOrder], held: &[LivePosition]) -> usize {
+    let key = |symbol: &str, exchange: &str, product: &str| {
+        [symbol, exchange, product].map(|part| part.trim().to_uppercase())
+    };
+    let open: BTreeSet<_> = held
+        .iter()
+        .filter(|held| lenient_quantity(&held.quantity) != 0)
+        .map(|held| key(&held.symbol, &held.exchange, &held.product))
+        .collect();
+    resting
+        .iter()
+        .map(|order| key(&order.symbol, &order.exchange, order.product.code()))
+        .collect::<BTreeSet<_>>()
+        .difference(&open)
+        .count()
+}
+
 /// One open position as the broker reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LivePosition {
@@ -716,6 +737,9 @@ pub struct LiveInputs {
     pub ltp: Option<Decimal>,
     /// Open positions.
     pub positions: Vec<LivePosition>,
+    /// How many more positions the resting orders would open. The routes
+    /// count them ([`opened_by`]); whoever reads the account leaves it 0.
+    pub waiting: usize,
     /// Margin in use.
     pub used_margin: Decimal,
     /// Account balance.
@@ -899,6 +923,7 @@ pub fn safety_refusal(
         selector,
         ltp: inputs.ltp.or(order.last_price),
         positions: &positions,
+        waiting: inputs.waiting,
         used_margin: inputs.used_margin,
         total_balance: inputs.total_balance,
         net_delta: inputs.net_delta,

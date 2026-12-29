@@ -99,6 +99,8 @@ fn evidence(error: Result<impl std::fmt::Debug, LifecycleError>) -> &'static str
 }
 
 const AUDIT: &str = "audit-receipt-1";
+/// The account every attempt here is on.
+const HERE: &str = "upstox:A1";
 
 fn audit_ok(reference: &str, _resolution: &str, _digest: &str) -> bool {
     reference == AUDIT
@@ -112,13 +114,13 @@ fn audit_ok(reference: &str, _resolution: &str, _digest: &str) -> bool {
 fn an_unknown_outcome_blocks_ordinary_writes_until_its_decision_is_committed() {
     let (ledger, _) = unknown(placement(vec![item("RELIANCE")], "place_order"));
     assert_eq!(
-        ledger.assert_write_ready(),
+        ledger.assert_write_ready(HERE),
         Err(LifecycleError::OutcomeUnresolved)
     );
     let mut critical = LifecycleLedger::new();
     critical.mark_health_critical("acknowledgement_not_recorded");
     assert_eq!(
-        evidence(critical.assert_write_ready()),
+        evidence(critical.assert_write_ready(HERE)),
         "lifecycle_critical"
     );
 }
@@ -144,7 +146,7 @@ fn a_crash_after_adapter_entry_is_marked_outcome_unknown() {
     let after = ledger.attempt(&invoked).unwrap();
     assert_eq!(after.state, DispatchState::OutcomeUnknown);
     assert_eq!(after.error_kind, "process_restart_after_invoke");
-    assert!(ledger.assert_write_ready().is_err());
+    assert!(ledger.assert_write_ready(HERE).is_err());
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +220,7 @@ fn a_decision_needs_its_exact_selector_and_a_snapshot_after_the_unknown_outcome(
     assert_eq!(pending.status, ResolutionStatus::PendingAudit);
     assert_eq!(pending.snapshot_generation, 2);
     // A pending decision does not unblock anything.
-    assert!(ledger.assert_write_ready().is_err());
+    assert!(ledger.assert_write_ready(HERE).is_err());
 
     // A retry needs a newer forced generation; the earlier one is archived.
     assert_eq!(
@@ -542,7 +544,7 @@ fn a_decision_is_audited_then_cleared_by_the_router_then_committed() {
         DispatchState::ConfirmedApplied
     );
     // Still blocked until the router clears it.
-    assert!(ledger.assert_write_ready().is_err());
+    assert!(ledger.assert_write_ready(HERE).is_err());
     assert_eq!(
         ledger.pending_router_clear(&id),
         Some((rid.clone(), "upstox:A1".to_owned()))
@@ -572,7 +574,7 @@ fn a_decision_is_audited_then_cleared_by_the_router_then_committed() {
         .unwrap();
     assert_eq!(committed.status, ResolutionStatus::Committed);
     assert_eq!(committed.router_generation.as_deref(), Some("router-7"));
-    assert_eq!(ledger.assert_write_ready(), Ok(()));
+    assert_eq!(ledger.assert_write_ready(HERE), Ok(()));
 
     // The same decision again answers the committed one; another conflicts.
     assert_eq!(

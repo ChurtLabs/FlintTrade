@@ -4266,8 +4266,12 @@ class SafetySystem:
         if not r2.passed:
             return results
 
-        # L3 — portfolio greeks
+        # L3 — portfolio greeks. It never blocks a strict reduction: past a
+        # limit is when a position most needs closing.
         r3 = self.l3_portfolio.validate(net_delta, net_vega)
+        if reducing and not r3.passed:
+            logger.warning("Greeks limit does not block a reduction for %s: %s", selector, r3.reason)
+            r3 = SafetyResult(SafetyVerdict.PASS, r3.layer)
         results.append(r3)
         if not r3.passed:
             return results

@@ -147,7 +147,9 @@ with the tooltip `GTT orders aren't supported right now.`
 **Regular modify and cancel:**
 
 1. Ordinary modify and cancel are blocked while Layer 5 is latched. A
-   cancellation can remove a protective exit, so it is not exempt.
+   cancellation can remove a protective exit, so it is not exempt. On the
+   Rust order routes your own cancels and exits still go (see the kill
+   switch below).
 2. A risk-increasing modify also runs `SafetySystem.check_order` on the
    proposed order. A proven no-increase modify and a cancel skip that chain.
 3. `gate_order` mints the `SafetyContext` over the canonical fingerprint
@@ -485,7 +487,7 @@ first refusal: L5, L4, L1, L2, L3. The defaults below are `SafetyConfig`'s.
 | L4 Daily P&L | Pause or hard-stop subsequent new orders when daily loss thresholds are hit. | Default pause at 3 % and hard stop at 15 % of the frozen opening capital; no broker-side cancel or flatten. A strict reduction passes, so a position can always be closed on a losing day. |
 | L1 Order validation | Reject malformed or disallowed orders before routing. | Tradeable exchange, market hours, market and stop-market orders refused while entry is limit only, symbol, positive quantity within the exchange cap (NSE and BSE 50,000; NFO and BFO 5,000; CDS and BCD 10,000; NCDEX and NCO 5,000; MCX 1,000), the same cap on a second leg, validity (`DAY`, `IOC`, `GTC`, `GTD`, `EOS`), and a LIMIT or SL price within 5 % of the last price. |
 | L2 Position limits | Prevent local workflows from exceeding configured exposure. | Default max five open positions and 60 % margin-use guard; a strict reduction passes. |
-| L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. |
+| L3 Portfolio risk | Cap book-level Greek exposure. | Net delta within ±500 and net vega within ±10,000. A strict reduction passes. |
 
 The Rust app's L1 holds a price only on the side that fills badly (a buy above
 the last price, or a sell below it), by 5 % or ₹2, whichever is larger.
@@ -607,8 +609,11 @@ Any signed-in session can press it, in either mode, from any device. It is
 saved, so it stays on through a restart. Turning it off takes the PIN on a
 signed-in screen (with no PIN set, none is asked) or, when Live accounts were
 closed with it or that isn't known, the unlocked Live mode. While it is on you
-can still close Practice positions; a Live exit or cancellation of your own is
-refused, so close Live with the second button or at the broker. The Python engine has only
+can still cancel your own orders and close your own positions, in Practice and
+in Live: an order goes only when the account proves it closes a position. An
+AI can do neither. While the second button is closing Live accounts, your own
+orders wait until it has finished (HTTP 409, `kill_switch_closing`), so that
+nothing is closed twice. The Python engine has only
 the second button: it refuses `"action": "stop"` with 400 rather than closing
 anything.
 
@@ -651,7 +656,8 @@ apply:
   can be set lower, never higher. At or beyond it, new AI orders are refused,
   and a P&L that cannot be read refuses too.
 - One lot per AI order by default, in whole lots, and never above the
-  account's own per-order limit.
+  account's own per-order limit. The Practice agent keeps to the
+  same limit for a new order; closing a position has none.
 - At most 5 new orders per symbol per day, on listed instruments only (none
   by default) and the MIS product.
 - Every Live AI order is a LIMIT within the price band. MARKET is refused.
@@ -677,7 +683,7 @@ until it is wired in. [RUST.md](RUST.md) has the details.
 Merged on main, with nothing calling them yet:
 
 - **Five safety layers** (`flinttrade_core::safety`): L5, L4, L1, L2 and L3
-  with `check_order`, matched to `flinttrade_engine.safety` by 403 vectors.
+  with `check_order`, matched to `flinttrade_engine.safety` by 405 vectors.
   7 carry the exact-decimal Rust answer (register: `safety-exact-ratio`).
   `check_entry` runs the overtrading guard after them for a new entry that is
   not a strict reduction, as `SafetySystem.check_order` does.

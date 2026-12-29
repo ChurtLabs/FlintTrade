@@ -651,6 +651,7 @@ fn position_vectors() {
         let result = position::check(
             &limits,
             &open,
+            0,
             amount(&case["used_margin"]),
             amount(&case["total_balance"]),
             order.as_ref(),
@@ -785,6 +786,7 @@ fn check_order_vectors() {
             selector: "dhan:main",
             ltp: money(&case["ltp"]),
             positions: &open,
+            waiting: 0,
             used_margin: amount(&case["used_margin"]),
             total_balance: amount(&case["total_balance"]),
             net_delta: case["net_delta"].as_f64().expect("delta"),

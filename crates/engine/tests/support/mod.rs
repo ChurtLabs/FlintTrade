@@ -189,6 +189,7 @@ impl LiveAccounts for Shared {
             (!w.inputs_unavailable).then(|| LiveInputs {
                 ltp: Some(w.ltp.unwrap_or_else(|| d("2500"))),
                 positions: w.positions.clone(),
+                waiting: 0,
                 used_margin: Decimal::ZERO,
                 total_balance: d("1000000"),
                 net_delta: 0.0,

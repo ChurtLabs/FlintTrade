@@ -19,6 +19,7 @@ use flinttrade_brokers::{
     Broker, GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceAck, WriteError, WriteSummary,
 };
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy, EmergencyWrite};
@@ -141,6 +142,9 @@ impl Broker for Book {
             writes.push(write("exit_all_positions", "exit_all_positions"));
         }
         Ok(Some(plan_of(writes).unwrap()))
+    }
+    async fn exiting_units(&self, _: &str, _: &str, _: &str, _: Side) -> Result<i64, WriteError> {
+        Ok(0)
     }
     async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
         Ok(0)
@@ -316,6 +320,15 @@ fn a_broker_without_an_authoritative_read_back_fails_closed() {
         }
         async fn cancel(&self, _: GatedCancel) -> Result<(), WriteError> {
             unreachable!()
+        }
+        async fn exiting_units(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Side,
+        ) -> Result<i64, WriteError> {
+            Ok(0)
         }
         async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
             Ok(0)

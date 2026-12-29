@@ -314,13 +314,14 @@ impl<'a> Held<'a> {
         &mut self,
         services: &Services,
         selector: &str,
+        reduces: bool,
         f: impl FnOnce(&dyn Fn() -> KillSwitch) -> T,
     ) -> T {
         self.sending(|mutex| {
             f(&|| {
                 Held::take(mutex)
                     .kill
-                    .for_a_write(services.journal.as_ref(), selector)
+                    .for_a_write(services.journal.as_ref(), selector, reduces)
             })
         })
     }

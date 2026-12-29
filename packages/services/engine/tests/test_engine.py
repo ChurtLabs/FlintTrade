@@ -738,6 +738,29 @@ class TestSafetySystem:
         # Selling more than is held would open a short, so it waits for the reset.
         assert refused(action="SELL", quantity="101") == "L4_PNL"
 
+    @pytest.mark.parametrize("greeks", [{"net_delta": 500.5}, {"net_vega": -10_000.5}])
+    def test_the_greeks_limits_block_entries_but_never_an_exit(self, greeks):
+        from flinttrade_core.models import Position
+
+        ss = self._make_system()
+        entry = self._make_order()
+        held = [Position(symbol=entry.symbol, exchange=entry.exchange, product=entry.product, quantity="100")]
+
+        def refused(**changes):
+            results = ss.check_order(
+                entry.model_copy(update=changes),
+                selector="dhan:primary",
+                starting_capital=100000,
+                positions=held,
+                ltp=float(entry.price),
+                **greeks,
+            )
+            return next((r.layer for r in results if not r.passed), None)
+
+        assert refused() == "L3_PORTFOLIO"
+        assert refused(action="SELL", quantity="100") is None
+        assert refused(action="SELL", quantity="101") == "L3_PORTFOLIO"
+
     def test_an_exit_on_a_losing_day_still_latches_the_pause(self):
         from flinttrade_core.models import Position
 

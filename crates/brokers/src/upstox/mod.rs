@@ -21,6 +21,7 @@ pub use account::{UpstoxAccount, live_configuration};
 pub use sdk::SdkTransport;
 
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
 
@@ -252,6 +253,21 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
         let response = self.send(&mapping::positions_request()).await?;
         let answer = mapping::answer(&response, WriteError::ReadInvalid)?;
         mapping::net_position(&answer, key.trim(), product)
+    }
+
+    async fn exiting_units(
+        &self,
+        symbol: &str,
+        exchange: &str,
+        product: &str,
+        side: Side,
+    ) -> Result<i64, WriteError> {
+        let key = self
+            .resolver
+            .instrument_key(symbol, exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        let orders = self.read(&mapping::order_book_request()).await?;
+        flatten::waiting_units(&orders, key.trim(), product, side)
     }
 
     async fn order_status(&self, order_id: &str) -> Result<OrderStatus, WriteError> {

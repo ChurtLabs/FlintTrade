@@ -113,10 +113,9 @@ fn a_refused_order_is_never_sent() {
 
     latch(&engine);
     assert_eq!(place(&limit_buy(1)).code(), "kill_switch_active");
-    for path in [MODIFY, CANCEL, CANCEL_ALL] {
-        let answer = ask(&engine, &world, path, &named(&json!({"quantity": 5})));
-        assert_eq!(answer.code(), "kill_switch_active", "{path}");
-    }
+    world.with(|w| w.open_order = Some(resting(10, "2500")));
+    let fewer = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 5})));
+    assert_eq!(fewer.code(), "kill_switch_active");
     engine.with_state(|state| state.kill.switch.clear());
 
     world.with(|w| w.inputs_unavailable = true);
@@ -143,6 +142,49 @@ fn a_refused_order_is_never_sent() {
         "live_path_locked"
     );
     assert!(world.with(|w| w.sent.is_empty()));
+}
+
+#[test]
+fn orders_waiting_to_open_positions_count_towards_the_limit() {
+    let (engine, world) = engine_sending();
+    let place = |body: &Value| ask(&engine, &world, PLACE, body);
+    let waiting = |symbol: &str, id: &str| {
+        let mut order = resting(10, "2500");
+        symbol.clone_into(&mut order.symbol);
+        id.clone_into(&mut order.order_id);
+        order
+    };
+    // Eight open and two waiting in other contracts: ten, the limit.
+    world.with(|w| {
+        w.positions = ["A", "B", "C", "D", "E", "F", "G", "H"]
+            .iter()
+            .map(|s| position(s, "1"))
+            .collect();
+        w.open_orders = Some(vec![
+            waiting("Y", "1"),
+            waiting("Z", "2"),
+            waiting("Z", "3"),
+        ]);
+    });
+    let refused = place(&limit_buy(1));
+    assert_eq!(refused.code(), "positions_at_limit");
+    assert_eq!(
+        refused.body["message"],
+        "Not placed. You have 8 positions open and orders waiting to open 2 more, and your limit is 10. Close or cancel one, or change the limit in Settings."
+    );
+    // One that waits on a position already open opens no other.
+    world.with(|w| w.open_orders = Some(vec![waiting("Y", "1"), waiting("A", "2")]));
+    assert_eq!(place(&limit_buy(1)).status, StatusCode::OK);
+    // The order being changed is not counted beside itself.
+    world.with(|w| {
+        w.open_order = Some(resting(10, "2500"));
+        w.open_orders = Some(vec![waiting("Y", "1"), resting(10, "2500")]);
+    });
+    let more = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 12})));
+    assert_eq!(more.status, StatusCode::OK, "{:?}", more.body);
+    // Orders that can't be read may hide one.
+    world.with(|w| w.open_orders = None);
+    assert_eq!(place(&on("TCS")).status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[test]
@@ -364,6 +406,89 @@ fn the_kill_switch_waits_for_the_order_on_its_way_before_it_closes() {
         let done: Vec<_> = w.order_of.iter().filter(|w| **w != "read").collect();
         assert_eq!(done, [&"sent", &"emergency"]);
     });
+}
+
+fn sell(quantity: i64) -> Value {
+    let mut body = limit_buy(quantity);
+    body["action"] = json!("SELL");
+    body
+}
+
+#[test]
+fn while_stopped_a_person_can_cancel_and_close_but_not_open() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.positions = vec![position("RELIANCE", "10")]);
+    latch(&engine);
+    for path in [CANCEL, CANCEL_ALL, "/api/v1/orders/upstox/cancel"] {
+        let answer = ask(&engine, &world, path, &named(&json!({})));
+        assert_eq!(answer.status, StatusCode::OK, "{path} {:?}", answer.body);
+    }
+    let closed = ask(&engine, &world, PLACE, &sell(10));
+    assert_eq!(closed.status, StatusCode::OK, "{:?}", closed.body);
+    // An exit's order can be moved.
+    let mut held = resting(10, "2500");
+    held.side = Side::Sell;
+    world.with(|w| w.open_order = Some(held));
+    let moved = ask(&engine, &world, MODIFY, &named(&json!({"price": "2495"})));
+    assert_eq!(moved.status, StatusCode::OK, "{:?}", moved.body);
+    let sent = world.with(|w| w.sent.clone());
+    assert_eq!(sent.len(), 5);
+    assert!(
+        sent.iter().all(|write| !write.stopped),
+        "the sender lets them go"
+    );
+
+    // More than is held, or the side already held, opens a position.
+    for body in [sell(11), limit_buy(1)] {
+        let answer = ask(&engine, &world, PLACE, &body);
+        assert_eq!(answer.code(), "kill_switch_active", "{body}");
+    }
+    // An account that can't be read proves no exit.
+    world.with(|w| w.inputs_unavailable = true);
+    assert_ne!(ask(&engine, &world, PLACE, &sell(1)).status, StatusCode::OK);
+    assert_eq!(world.with(|w| w.sent.len()), 5);
+}
+
+#[test]
+fn while_stopped_an_ai_can_neither_cancel_nor_close() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.positions = vec![position("RELIANCE", "10")]);
+    latch(&engine);
+    for (path, body) in [(CANCEL, named(&json!({}))), (PLACE, sell(10))] {
+        let run = independent_run(post(path, Some(&live_token()), &body));
+        world.with(|w| w.monotonic += Decimal::ONE);
+        assert_eq!(engine.handle(&run).code(), "kill_switch_active", "{path}");
+    }
+    assert!(world.with(|w| w.sent.is_empty()));
+}
+
+#[test]
+fn nothing_of_ones_own_is_sent_while_everything_is_being_closed() {
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "10")];
+        w.emergency_complete = Some(true);
+    });
+    let (stop, half) = Halfway::new();
+    world.with(|w| w.while_sending = Some(stop));
+    let order = aside(&engine, PLACE, on("TCS"));
+    half.wait();
+    let press = aside(&engine, KILL, json!({"action": "close"}));
+    while !engine.with_state(|state| state.kill.switch.is_active()) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    for (path, body) in [(CANCEL, named(&json!({}))), (PLACE, sell(10))] {
+        let answer = ask(&engine, &world, path, &body);
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{path}");
+        assert_eq!(answer.code(), "kill_switch_closing", "{path}");
+    }
+    half.go_on();
+    order.recv_timeout(PATIENCE).expect("answered");
+    press.recv_timeout(PATIENCE).expect("answered");
+    // What it left open is the person's to close.
+    let closed = ask(&engine, &world, PLACE, &sell(10));
+    assert_eq!(closed.status, StatusCode::OK, "{:?}", closed.body);
 }
 
 #[test]
