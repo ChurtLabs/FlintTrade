@@ -49,6 +49,7 @@ pub mod delta;
 pub mod dhan;
 pub mod emergency;
 pub mod error;
+mod flatten;
 pub mod gated;
 pub mod groww;
 pub mod indmoney;

@@ -36,6 +36,22 @@ pub struct WriteSummary {
     pub errors: Vec<String>,
 }
 
+/// Resolves a FlintTrade contract to the broker's own name for it, from the
+/// instruments file the caller holds: Upstox's `NSE_FO|43919`, Zerodha's
+/// `NFO:NIFTY26DECFUT`.
+pub trait InstrumentResolver {
+    /// The broker's name for `symbol` on `exchange` (FlintTrade's codes), or
+    /// `None` when the file has no single answer.
+    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String>;
+
+    /// The most units the exchange takes in one order of the instrument the
+    /// broker names `key`, in whole lots; `None` when it is not known.
+    fn most_per_order(&self, key: &str) -> Option<u64> {
+        let _ = key;
+        None
+    }
+}
+
 /// A broker's write surface. Each write takes its gated order by value, so
 /// it cannot happen without a verified context, and not twice.
 ///
