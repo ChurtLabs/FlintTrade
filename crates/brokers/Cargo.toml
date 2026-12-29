@@ -25,8 +25,12 @@ kiteconnect = { workspace = true }
 # TradeSmart's official SDK: its client signs in and sends every request. Its
 # answer models drop a figure they cannot read, so answers are read here.
 tradesmart = { workspace = true }
-# The Upstox SDK's HTTP client type, to build a request on it.
-reqwest = { version = "=0.13.5", default-features = false }
+# The Upstox SDK's HTTP client type, to build a request on it, and the client
+# for brokers with no SDK.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+# Signs requests to Delta Exchange, which has no Rust SDK.
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
 
 [dev-dependencies]
 # Runs the SDK transport against a stub server on loopback; nothing else

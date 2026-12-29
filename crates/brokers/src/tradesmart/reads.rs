@@ -120,6 +120,7 @@ pub(super) fn mtf(row: Row<'_>) -> Result<Position, Stopped> {
         realised: None,
         unrealised: None,
         pnl: None,
+        currency: None,
     })
 }
 
@@ -159,6 +160,7 @@ pub(super) fn position(row: Row<'_>) -> Result<Position, Stopped> {
         pnl: realised
             .zip(unrealised)
             .and_then(|(booked, open)| booked.checked_add(open)),
+        currency: None,
     })
 }
 
@@ -243,6 +245,7 @@ pub(super) fn funds(data: &Value) -> Result<Funds, ReadError> {
             withdrawn: row.number("payout")?,
             margin_from_pledge: row.number("brkcollamt")?,
             unsettled: None,
+            currency: None,
         })
     };
     read().map_err(|_: Stopped| ReadError::Unreadable)

@@ -98,6 +98,7 @@ pub(super) fn mtf(row: Row<'_>) -> Result<Option<Position>, Stopped> {
         realised: None,
         unrealised: None,
         pnl: None,
+        currency: None,
     }))
 }
 
@@ -116,6 +117,7 @@ pub(super) fn position(row: Row<'_>) -> Result<Position, Stopped> {
         realised: row.number("realised")?,
         unrealised: row.number("unrealised")?,
         pnl: row.number("pnl")?,
+        currency: None,
     })
 }
 
@@ -189,6 +191,7 @@ pub(super) fn funds(data: &Value) -> Result<Funds, ReadError> {
             withdrawn: used.number("payout")?,
             margin_from_pledge: pledged,
             unsettled: None,
+            currency: None,
         })
     };
     read().map_err(|_: Stopped| ReadError::Unreadable)

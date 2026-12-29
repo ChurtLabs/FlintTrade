@@ -30,6 +30,7 @@ fn position(instrument: &str, exchange: Exchange, product: Product, units: &str)
         unrealised: None,
         // The broker's own figure is never used.
         pnl: Some(d("99999")),
+        currency: None,
     }
 }
 

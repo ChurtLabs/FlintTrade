@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use bytes::Bytes;
+use flinttrade_brokers::delta::DeltaAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -219,6 +220,10 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
             Arc::new(ZerodhaAccount::new(&upstox.base)),
             Arc::new(TradeSmartAccount::new(&upstox.base)),
             Arc::new(UpstoxAccount::new(configuration)),
+            Arc::new(
+                DeltaAccount::new(&upstox.base, || datetime!(2026-12-29 10:00 +5:30))
+                    .expect("client"),
+            ),
         ],
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
@@ -316,6 +321,13 @@ impl Desk {
         let _ = self.shutdown.send(true);
         let _ = self.server.await;
         drop(self.link);
+        // A connection just closed lets go of the workspace a moment later.
+        for _ in 0..500 {
+            if Arc::strong_count(&self.accounts) == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     fn flask_saw(&self, path: &str) -> bool {
@@ -662,6 +674,54 @@ async fn a_zerodha_account_signs_in_the_same_way_and_outlives_a_restart() {
     assert_eq!(desk2.get(funds).await.0, 200, "at five in the morning");
     *clock.0.lock().expect("clock") += Duration::hours(1);
     assert_eq!(desk2.get(funds).await.0, 409, "at six");
+}
+
+// ---------------------------------------------------------- Delta Exchange
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delta_keys_sign_in_at_once_and_its_money_says_its_currency() {
+    const WALLETS: &str = "/v2/wallet/balances";
+    const FUNDS: &str = "/api/v1/native/accounts/deltaexchange/coins/funds";
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk1 = owned(dir.path(), &stand_in, &clock).await;
+    let wallet = json!({"asset_symbol": "USD", "user_id": 42, "balance": "12.5",
+        "available_balance": "10.25", "blocked_margin": "2.25"});
+    let answer = json!({"success": true, "result": [wallet]});
+    stand_in.will(WALLETS, 200, &answer.to_string());
+
+    let mut asked = json!({
+        "adapter_id": "deltaexchange", "account_id": "coins", "label": "Coins",
+        "credentials": {"api_key": "key", "api_secret": "delta-secret"},
+    });
+    let (status, said) = desk1.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(
+        status, 400,
+        "which site a key is for is not guessed: {said}"
+    );
+    assert!(stand_in.sent(WALLETS).is_empty());
+    asked["credentials"]["environment"] = json!("india_prod");
+    let (status, said) = desk1.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, funds) = desk1.get(FUNDS).await;
+    assert_eq!(status, 200, "{funds}");
+    assert_eq!(funds["data"]["available"], "10.25");
+    assert_eq!(funds["data"]["currency"], "USD");
+    assert!(!format!("{said}{funds}").contains("delta-secret"));
+    let session = desk1.session.clone();
+    desk1.stop().await;
+
+    let mut desk2 = desk(dir.path(), &stand_in, &clock).await;
+    desk2.session = session;
+    *clock.0.lock().expect("clock") += Duration::days(30);
+    let read = desk2
+        .accounts
+        .session(&AccountRef::parse("deltaexchange/coins").expect("name"));
+    assert!(read.is_none(), "nothing is read before the vault is opened");
+    desk2.accounts.wake().await;
+    let read = desk2
+        .accounts
+        .session(&AccountRef::parse("deltaexchange/coins").expect("name"));
+    assert!(read.is_some(), "the keys have no daily end");
 }
 
 // ------------------------------------------------------------- TradeSmart

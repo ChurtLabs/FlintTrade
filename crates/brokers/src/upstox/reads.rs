@@ -81,6 +81,7 @@ pub(super) fn position(row: Row<'_>) -> Result<Position, Stopped> {
         realised: row.number("realised")?,
         unrealised: row.number("unrealised")?,
         pnl: row.number("pnl")?,
+        currency: None,
     })
 }
 
@@ -178,5 +179,6 @@ pub(super) fn funds(answer: &Value) -> Result<Funds, ReadError> {
             read(UNSETTLED, "todays_profit")?,
             read(UNSETTLED, "previous_days")?,
         )?,
+        currency: None,
     })
 }

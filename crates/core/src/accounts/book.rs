@@ -2,7 +2,11 @@
 //! and trades, in one shape for every broker.
 //!
 //! Amounts and quantities are exact [`Decimal`]s; quantities are units, not
-//! lots. A figure a broker does not give is `None`, never zero.
+//! lots, except at Delta Exchange, where a position's [`multiplier`] says
+//! what one contract is worth. A figure a broker does not give is `None`,
+//! never zero. Amounts are in rupees unless a row names another currency.
+//!
+//! [`multiplier`]: Position::multiplier
 //!
 //! A list comes as a [`Book`]: the rows that could be read, and an
 //! [`Unread`] for each that could not. So one odd row neither hides the
@@ -66,6 +70,8 @@ pub struct Funds {
     pub margin_from_pledge: Option<Decimal>,
     /// Profit not settled yet, so not free to trade with.
     pub unsettled: Option<Decimal>,
+    /// The currency these are in, where it is not the rupee.
+    pub currency: Option<String>,
 }
 
 /// Shares or units held for delivery.
@@ -126,6 +132,8 @@ pub struct Position {
     pub unrealised: Option<Decimal>,
     /// Profit or loss in all, as the broker works it out.
     pub pnl: Option<Decimal>,
+    /// The currency its prices and amounts are in, where it is not the rupee.
+    pub currency: Option<String>,
 }
 
 /// An order of the day.

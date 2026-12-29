@@ -45,6 +45,7 @@
 pub mod account;
 pub mod ai_tools;
 pub mod broker;
+pub mod delta;
 pub mod emergency;
 pub mod error;
 pub mod gated;

@@ -71,6 +71,14 @@ impl<'a> Row<'a> {
             .map(ToOwned::to_owned)
     }
 
+    /// An id, which a broker may write as text or as a whole number.
+    pub(crate) fn id(self, name: Stopped) -> Result<String, Stopped> {
+        match self.0.get(name) {
+            Some(Value::Number(number)) if number.is_u64() => Ok(number.to_string()),
+            _ => self.text(name),
+        }
+    }
+
     pub(crate) fn text(self, name: Stopped) -> Result<String, Stopped> {
         self.maybe(name).ok_or(name)
     }
