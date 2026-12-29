@@ -22,8 +22,7 @@ Converted |         elif crossover(self.signal, self.macd) and self.data.Close <
 Converted |             self.sell(size=3)
 Blank | 
 Blank | 
-LeftOut | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
-    -> it is made from a file or a download; FlintTrade brings its own prices
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
 Converted | bt = Backtest(df, MacdTurn, cash=1000000, exclusive_orders=True)
 LeftOut | bt.run()
 * Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.

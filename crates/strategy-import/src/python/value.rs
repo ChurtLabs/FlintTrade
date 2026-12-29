@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use flinttrade_strategy::file::{CompareOp, Expr, MathOp};
+use flinttrade_strategy::file::{CompareOp, Expr, MathOp, Side};
 use flinttrade_strategy::words::{ACCOUNT_WORDS, CANDLE_WORDS, Kind, find_call};
 use ruff_python_ast::{ExprLambda, StmtFunctionDef};
 
@@ -10,14 +10,30 @@ use crate::pine::value::{call, choose, compare, each, equal, name, negative, num
 
 pub type Read<T> = Result<T, String>;
 
-/// How a pandas `ewm` was asked for.
+/// What the library tells about an order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fades {
-    /// By `span`: an EMA.
-    Span,
-    /// By `alpha=1/n` or `com=n-1`: Wilder's average.
-    Wilder,
+pub enum Fill {
+    /// It has opened the position.
+    Entry,
+    /// It has closed the position, by an order of this side.
+    Exit(Side),
+    /// Anything else, by the library's own word.
+    Other(&'static str),
 }
+
+/// Every word Backtrader has for how an order stands.
+pub const STATUSES: &[&str] = &[
+    "Created",
+    "Submitted",
+    "Accepted",
+    "Partial",
+    "Completed",
+    "Canceled",
+    "Cancelled",
+    "Expired",
+    "Margin",
+    "Rejected",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val<'a> {
@@ -37,13 +53,15 @@ pub enum Val<'a> {
     Window(Expr, Expr),
     /// pandas' `rolling`.
     Rolling(Expr, Expr),
-    /// pandas' `ewm`.
-    Ewm(Expr, Expr, Fades),
+    /// pandas' `ewm`, by its span.
+    Ewm(Expr, Expr),
     /// All prices.
     Data,
     /// The times of the candles, or the time of this one.
     Moment,
     Date,
+    /// The date the rules kept on the candle before.
+    LastDate,
     Position,
     Broker,
     /// `self`.
@@ -54,6 +72,16 @@ pub enum Val<'a> {
     Bar(Expr),
     /// An order the rules have just sent.
     Sent,
+    /// An order the library tells the strategy about.
+    Filled(Fill),
+    /// backtesting.py's open trades, one of them, and how many there are.
+    Trades,
+    Trade,
+    TradeCount,
+    /// Without end, below zero when true.
+    Endless(bool),
+    /// A value, or without end where there is none.
+    OrEndless(Expr),
     /// A word of a library, by its whole path.
     Path(String),
     Function(&'a StmtFunctionDef, bool),
@@ -290,4 +318,23 @@ pub fn is_not_zero(expr: Expr) -> Expr {
 
 pub fn is_flat() -> Expr {
     equal(name("position"), num(0.0))
+}
+
+/// Whether this answer means that no new day has begun.
+pub fn is_same_day(when: &Expr, yes: bool) -> bool {
+    match when {
+        Expr::Name(own) => own == "new_day" && !yes,
+        Expr::Not(inner) => is_same_day(inner, !yes),
+        Expr::All(parts) if yes => parts.iter().any(|part| is_same_day(part, true)),
+        Expr::Any(parts) if !yes => parts.iter().any(|part| is_same_day(part, false)),
+        _ => false,
+    }
+}
+
+/// The larger (`max`) or smaller of two values, or the one there is.
+pub fn either_of(word: &str, a: Expr, b: Expr) -> Expr {
+    call(
+        "or_else",
+        [call(word, [a.clone(), b.clone()]), call("or_else", [a, b])],
+    )
 }

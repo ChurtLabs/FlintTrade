@@ -1,0 +1,54 @@
+LeftOut | import pandas as pd
+LeftOut | from backtesting import Backtest
+LeftOut | from backtesting.lib import SignalStrategy, TrailingStrategy
+LeftOut | from backtesting.test import SMA
+Blank | 
+Blank | 
+Converted | class SmaCross(SignalStrategy, TrailingStrategy):
+Converted |     n1 = 10
+Converted |     n2 = 25
+Blank | 
+Converted |     def init(self):
+Converted |         super().init()
+Converted |         sma1 = self.I(SMA, self.data.Close, self.n1)
+Converted |         sma2 = self.I(SMA, self.data.Close, self.n2)
+Converted |         signal = (pd.Series(sma1) > sma2).astype(int).diff().fillna(0)
+Converted |         signal = signal.replace(-1, 0)
+Converted |         entry_size = signal * 5
+Converted |         self.set_signal(entry_size=entry_size)
+Changed |         self.set_trailing_sl(2)
+    -> until the average range has a value, backtesting.py takes a later one, and here the stop starts with the first
+    -> every trade has its own stop in the library; here the whole position shares one
+Blank | 
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | bt = Backtest(df, SmaCross, cash=1000000)
+LeftOut | bt.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("SmaCross", candle="15m", holding="overnight")
+
+n1 = setting(10)
+n2 = setting(25)
+
+sma1 = sma(close, n1)
+sma2 = sma(close, n2)
+signal = or_else((1 if sma1 > sma2 else 0) - (1 if sma1 > sma2 else 0)[1], 0)
+signal_value = 0 if signal == -(1) else signal
+entry_size = signal_value * 5
+true_range = max(high, close[1]) - min(low, close[1])
+average_range = sma(true_range, 100)
+
+stop_price = remember(None)
+
+exits(open_entries=1000)
+
+def on_candle():
+    # Moves the stop with the price.
+    if position != 0:
+        stop_price = or_else(max(stop_price, close - average_range * 2), or_else(stop_price, close - average_range * 2))
+        protect(stop_price=stop_price)
+    if entry_size > 0:
+        buy(units=5)
+        stop_price = stop_price if position > 0 else None

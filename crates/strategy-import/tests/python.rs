@@ -116,11 +116,20 @@ fn scripts_trade_as_in_their_library() {
             .collect()
         };
         let (mut ours, mut expected) = (shown(ours), shown(expected));
-        if name == "bt_bracket" {
+        // Where the report says that a fill can differ: ours, then theirs.
+        let differs = match name.as_str() {
             // Its target is reached on the entry's own candle, where
-            // Backtrader does not look at it yet. The report says so.
-            ours.retain(|fill| fill != "3200 34136.23 -2");
-            expected.retain(|fill| fill != "3201 34136.50 -2");
+            // Backtrader does not look at it yet.
+            "bt_bracket" => Some(("3200 34136.23 -2", "3201 34136.50 -2")),
+            // Its first stop uses a range from later candles.
+            "bpy_signals" => Some(("113 25126.38 -5", "94 24917.49 -5")),
+            _ => None,
+        };
+        if let Some((own, other)) = differs {
+            assert!(ours.iter().any(|fill| fill == own), "{name}");
+            assert!(expected.iter().any(|fill| fill == other), "{name}");
+            ours.retain(|fill| fill != own);
+            expected.retain(|fill| fill != other);
         }
         if ours != expected {
             let at = ours.iter().zip(&expected).position(|(a, b)| a != b);
@@ -134,6 +143,6 @@ fn scripts_trade_as_in_their_library() {
             ));
         }
     }
-    assert!(count >= 12);
+    assert!(count >= 22);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

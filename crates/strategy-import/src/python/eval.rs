@@ -8,11 +8,13 @@ use ruff_python_ast as py;
 use ruff_python_ast::{CmpOp, Operator, UnaryOp};
 
 use super::value::{
-    Read, Val, ago, all, any, crossed, crossing, is_flat, is_not_zero, kind, minus, not, now, pick,
-    plain,
+    Fill, Read, STATUSES, Val, ago, all, any, crossed, crossing, either_of, is_flat, is_not_zero,
+    is_same_day, kind, minus, not, now, pick, plain,
 };
 use super::{Phase, Reader};
-use crate::pine::value::{above, add, below, call, clock, compare, div, math, mul, name, num, sub};
+use crate::pine::value::{
+    above, add, below, call, clock, compare, div, equal, math, mul, name, num, sub,
+};
 
 /// The largest expression worth keeping.
 const MOST_PARTS: usize = 1500;
@@ -55,6 +57,7 @@ impl<'a> Reader<'a> {
             Val::None => Expr::Missing,
             Val::Unknown(reason) => return Err(reason.clone()),
             Val::Data => name("close"),
+            Val::TradeCount => pick(&not(is_flat()), num(1.0), num(0.0)),
             _ => return Err("it is not a number here".to_owned()),
         };
         Ok(if self.kind(&expr) == Kind::Truth {
@@ -69,8 +72,10 @@ impl<'a> Reader<'a> {
         Ok(match val {
             Val::None => Expr::Truth(false),
             Val::Text(text) => Expr::Truth(!text.is_empty()),
-            Val::Position => not(is_flat()),
-            Val::Sent | Val::Bar(_) | Val::Data | Val::Me => Expr::Truth(true),
+            Val::Position | Val::Trades | Val::TradeCount => not(is_flat()),
+            Val::Sent | Val::Bar(_) | Val::Data | Val::Me | Val::Filled(_) | Val::Trade => {
+                Expr::Truth(true)
+            }
             Val::Cross(a, b) => crossed(a, b, CompareOp::NotEqual, 0.0),
             Val::Tuple(parts) if !parts.iter().all(is_line) => Expr::Truth(!parts.is_empty()),
             _ => {
@@ -139,6 +144,9 @@ impl<'a> Reader<'a> {
                 let val = self.eval(&unary.operand)?;
                 if let Val::Unknown(_) = val {
                     return Ok(val);
+                }
+                if let (Val::Endless(is_below), UnaryOp::USub) = (&val, unary.op) {
+                    return Ok(Val::Endless(!is_below));
                 }
                 let line = is_line(&val);
                 match unary.op {
@@ -222,6 +230,9 @@ impl<'a> Reader<'a> {
                         .collect(),
                 )
             }
+            // Whatever the answer, it holds the date of this candle now.
+            (Val::Date, Val::LastDate) if is_same_day(when, false) => then,
+            (Val::LastDate, Val::Date) if is_same_day(when, true) => otherwise,
             (Val::Sent, _) | (_, Val::Sent) => {
                 Val::Unknown("whether an order was sent depends on the candle".to_owned())
             }
@@ -249,8 +260,14 @@ impl<'a> Reader<'a> {
             if index == 0 && !is_and && both.values.len() == 2 {
                 match &val {
                     Val::None => return self.eval(&both.values[1]),
-                    Val::Expr(expr) if self.kind(expr) == Kind::Number => {
+                    Val::Expr(expr)
+                        if self.kind(expr) == Kind::Number
+                            || self.kind(expr) == Kind::Unknown && plain(expr).is_none() =>
+                    {
                         let otherwise = self.eval(&both.values[1])?;
+                        if let Val::Endless(_) = otherwise {
+                            return Ok(Val::OrEndless(expr.clone()));
+                        }
                         let when = is_not_zero(expr.clone());
                         return Ok(self.join(&when, val, otherwise));
                     }
@@ -354,6 +371,22 @@ impl<'a> Reader<'a> {
             return Ok(if op == CmpOp::In { found } else { not(found) });
         }
         let is_equal = op == CmpOp::Eq;
+        // The date kept on the candle before.
+        let days = match (left, right) {
+            (Val::Date, Val::Date) => Some(Expr::Truth(true)),
+            (Val::Date, Val::LastDate) | (Val::LastDate, Val::Date) => Some(not(name("new_day"))),
+            (Val::None, Val::LastDate) | (Val::LastDate, Val::None) => {
+                Some(equal(name("candle_number"), num(0.0)))
+            }
+            _ => None,
+        };
+        if let Some(same) = days {
+            return match op {
+                CmpOp::Eq => Ok(same),
+                CmpOp::NotEq => Ok(not(same)),
+                _ => Err("it asks which of two dates is later".to_owned()),
+            };
+        }
         if let (Val::None, other) | (other, Val::None) = (left, right) {
             let missing = match other {
                 Val::None => Expr::Truth(true),
@@ -399,6 +432,22 @@ impl<'a> Reader<'a> {
                         right,
                     } if plain(a) == Some(0.0) => compare(op, (**left).clone(), (**right).clone()),
                     b => compare(op, b.clone(), a.clone()),
+                });
+            }
+            (Val::TradeCount, other) | (other, Val::TradeCount) => {
+                let op = if *left == Val::TradeCount { op } else { turned };
+                let with = plain(&self.number(other)?)
+                    .ok_or("it compares how many trades are open with a value that changes")?;
+                let passes = |own: f64| crate::flow::position::passes(own, &(op, with));
+                if self.learnt.adds && (2..10).any(|own| passes(f64::from(own)) != passes(1.0)) {
+                    return Err(
+                        "it asks how many trades are open; here they are one position".to_owned(),
+                    );
+                }
+                return Ok(match (passes(0.0), passes(1.0)) {
+                    (true, false) => is_flat(),
+                    (false, true) => not(is_flat()),
+                    (same, _) => Expr::Truth(same),
                 });
             }
             (Val::Cross(a, b), other) | (other, Val::Cross(a, b)) => {
@@ -464,6 +513,8 @@ impl<'a> Reader<'a> {
                 .cloned()
                 .ok_or_else(|| format!("it has no parameter called {own}"))?,
             Val::Data => match own {
+                _ if self.columns.contains_key(own) => self.columns[own].clone(),
+                "ta" => Val::Path("prices.ta".to_owned()),
                 "lines" | "l" | "df" => Val::Data,
                 "datetime" | "index" => Val::Moment,
                 _ => match field(own) {
@@ -471,12 +522,68 @@ impl<'a> Reader<'a> {
                     None => to_call(Val::Data),
                 },
             },
+            Val::Trade => match own {
+                "is_long" => above(name("position"), num(0.0)).into(),
+                "is_short" => below(name("position"), num(0.0)).into(),
+                "size" => name("position").into(),
+                "entry_price" => name("entry_price").into(),
+                "pl" => name("open_profit").into(),
+                "pl_pct" => {
+                    let gain = sub(div(name("close"), name("entry_price")), num(1.0));
+                    mul(gain, call("sign", [name("position")])).into()
+                }
+                "sl" | "tp" => match self.level(own) {
+                    Some(level) => name(&level).into(),
+                    None => Val::Unknown("it asks for a trade's own price".to_owned()),
+                },
+                "close" => to_call(of),
+                _ => Val::Unknown(format!("a trade's {own} isn't read here")),
+            },
+            Val::Filled(fill) => match own {
+                "status" => Val::Text(match fill {
+                    Fill::Entry | Fill::Exit(_) => "Completed".to_owned(),
+                    Fill::Other(status) => status.to_owned(),
+                }),
+                _ if STATUSES.contains(&own) => Val::Text(own.to_owned()),
+                "executed" | "isbuy" | "issell" | "alive" => to_call(of),
+                _ => Val::Unknown(format!("an order's {own} isn't read here")),
+            },
+            Val::Part(ref inner, ref word)
+                if word == "executed" && matches!(**inner, Val::Filled(_)) =>
+            {
+                match (&**inner, own) {
+                    (Val::Filled(Fill::Entry), "price") => name("entry_price").into(),
+                    (Val::Filled(Fill::Entry), "size") => {
+                        let mut sides = self.reach.iter().filter_map(|pos| match pos {
+                            super::orders::Pos::Held(side, _) => Some(*side),
+                            super::orders::Pos::Flat => None,
+                        });
+                        // An order that turns the position round is larger.
+                        let first = sides.next();
+                        if sides.all(|side| Some(side) == first) {
+                            name("position").into()
+                        } else {
+                            Val::Unknown(
+                                "it uses the size of an order that may have closed a position too"
+                                    .to_owned(),
+                            )
+                        }
+                    }
+                    _ => Val::Unknown(format!("the {own} of a filled order isn't read here")),
+                }
+            }
             Val::Lines(ref lines) => {
                 if let Some((_, expr)) = lines.iter().find(|(line, _)| line == own) {
                     return Ok(Val::Line(expr.clone()));
                 }
                 match own {
-                    "lines" | "l" => of,
+                    "lines" | "l" | "loc" | "values" | "T" => of,
+                    "iloc" => Val::Tuple(
+                        lines
+                            .iter()
+                            .map(|(_, expr)| Val::Line(expr.clone()))
+                            .collect(),
+                    ),
                     _ => to_call(of),
                 }
             }
@@ -499,7 +606,7 @@ impl<'a> Reader<'a> {
                 }
                 _ => to_call(of),
             },
-            Val::Moment => match own {
+            Val::Moment | Val::Date => match own {
                 "hour" | "minute" | "month" | "year" => name(own).into(),
                 "day" => name("day_of_month").into(),
                 "dayofweek" => sub(name("weekday"), num(1.0)).into(),
@@ -508,6 +615,10 @@ impl<'a> Reader<'a> {
             },
             Val::Path(path) => match format!("{path}.{own}").as_str() {
                 "numpy.nan" | "numpy.NaN" | "math.nan" => Val::Expr(Expr::Missing),
+                "math.inf" | "numpy.inf" | "numpy.Inf" => Val::Endless(false),
+                whole if whole.starts_with("backtrader.Order.") && STATUSES.contains(&own) => {
+                    Val::Text(own.to_owned())
+                }
                 "math.pi" | "numpy.pi" => num(std::f64::consts::PI).into(),
                 whole => Val::Path(whole.to_owned()),
             },
@@ -524,10 +635,48 @@ impl<'a> Reader<'a> {
         if let py::Expr::Slice(slice) = &*own.slice {
             return self.slice(&of, slice);
         }
+        // `x.iloc[:, 0]`: one of its columns.
+        if let (Val::Tuple(_) | Val::Lines(_), py::Expr::Tuple(place)) = (&of, &*own.slice)
+            && let [py::Expr::Slice(all), column] = place.elts.as_slice()
+            && all.lower.is_none()
+            && all.upper.is_none()
+        {
+            let index = self.eval(column)?;
+            return self.pick_part(of, &index);
+        }
         let index = self.eval(&own.slice)?;
-        if let Val::Text(key) = &index {
+        self.pick_part(of, &index)
+    }
+
+    /// One part of something, by its place or its name.
+    fn pick_part(&mut self, of: Val<'a>, index: &Val<'a>) -> Read<Val<'a>> {
+        if of == Val::Data {
+            let is_words = |val: &Val<'a>| matches!(val, Val::Tuple(parts) if parts.iter().all(|part| matches!(part, Val::Text(_))));
+            if is_words(index) {
+                return Ok(of);
+            }
+            if is_line(index) {
+                self.changed(
+                    "it leaves some candles out of its test, and here every candle counts",
+                );
+                return Ok(of);
+            }
+        }
+        if let Val::Text(key) = index {
             return match &of {
-                Val::Data => self.part(of, key),
+                Val::Data => match self.part(of, key)? {
+                    Val::Part(..) => Err(format!("its prices have no {key:?} that is read here")),
+                    found => Ok(found),
+                },
+                // pandas-ta's `MACDs_12_26_9` is its line called MACDs.
+                Val::Lines(lines) => {
+                    let first = key.split('_').next().unwrap_or(key);
+                    lines
+                        .iter()
+                        .find(|(line, _)| line == key || line == first)
+                        .map(|(_, expr)| Val::Line(expr.clone()))
+                        .ok_or_else(|| format!("its {key} isn't read here yet"))
+                }
                 Val::Dict(pairs) => pairs
                     .iter()
                     .find(|(own, _)| own == key)
@@ -536,9 +685,10 @@ impl<'a> Reader<'a> {
                 _ => Err(format!("{key:?} of it isn't read yet")),
             };
         }
-        let at = self.number(&index)?;
+        let at = self.number(index)?;
         let settings = &self.settings;
         match of {
+            Val::Trades => Ok(Val::Trade),
             Val::Tuple(parts) => {
                 let at = plain(&at).ok_or("it picks from a list by a number that changes")?;
                 #[allow(clippy::cast_precision_loss)]
@@ -687,7 +837,10 @@ impl<'a> Reader<'a> {
                     answer
                 })
             }
-            Val::Path(path) => self.library(&path, args, named),
+            Val::Path(path) => match path.strip_prefix("class:") {
+                Some(own) => self.own_indicator(own, args, named),
+                None => self.library(&path, args, named),
+            },
             Val::Part(of, own) => self.method(*of, &own, args, named),
             Val::Line(_) | Val::Lines(_) if self.is_backtrader() => {
                 // `line(-1)`: the line one candle before.
@@ -779,6 +932,16 @@ impl<'a> Reader<'a> {
             [Val::Tuple(parts)] => parts.clone(),
             _ => args,
         };
+        // The end that never wins says nothing.
+        let is_least = word == "max";
+        let parts: Vec<Val<'a>> = parts
+            .into_iter()
+            .filter(|part| *part != Val::Endless(is_least))
+            .collect();
+        if let [Val::OrEndless(first), second] | [second, Val::OrEndless(first)] = parts.as_slice()
+        {
+            return Ok(either_of(word, first.clone(), self.number(second)?).into());
+        }
         let line = parts.iter().any(is_line);
         let mut parts = parts.iter();
         let first = parts.next().ok_or("it has nothing to compare")?;

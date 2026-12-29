@@ -1,0 +1,56 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class StopLoss(bt.Strategy):
+Converted |     params = (('sl', 0.01), ('tp', 0.02), ('fast', 8), ('slow', 34))
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.ema1 = bt.ind.EMA(self.data, period=self.p.fast)
+Converted |         self.ema2 = bt.ind.EMA(self.data, period=self.p.slow)
+Converted |         self.entry_price = 0
+Blank | 
+Converted |     def next(self):
+Converted |         if not self.position:
+Converted |             if self.ema1[0] > self.ema2[0] and self.ema1[-1] <= self.ema2[-1]:
+Converted |                 self.buy(size=3)
+Converted |                 self.entry_price = self.data.close[0]
+Converted |         else:
+Converted |             if self.data.close[0] <= self.entry_price * (1.0 - self.p.sl):
+Converted |                 self.close()
+Converted |             elif self.data.close[0] >= self.entry_price * (1.0 + self.p.tp):
+Converted |                 self.close()
+Converted |             elif self.ema1[0] < self.ema2[0]:
+Converted |                 self.close()
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+Converted | cerebro.addstrategy(StopLoss)
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1, timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.broker.setcash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("StopLoss", candle="15m", holding="overnight")
+
+sl = setting(0.01)
+tp = setting(0.02)
+fast = setting(8)
+slow = setting(34)
+
+ema1 = ema(close, fast)
+ema2 = ema(close, slow)
+
+entry_price_ = remember(0)
+
+def on_candle():
+    if position == 0:
+        if ema1 > ema2 and ema1[1] <= ema2[1]:
+            buy(units=3)
+            entry_price_ = close
+    elif close <= entry_price_ * (1 - sl):
+        close_position()
+    elif close >= entry_price_ * (1 + tp):
+        close_position()
+    elif ema1 < ema2:
+        close_position()

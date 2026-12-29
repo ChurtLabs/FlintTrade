@@ -9,7 +9,7 @@ use ruff_python_ast::{ExceptHandler, Stmt, StmtFunctionDef};
 use ruff_text_size::Ranged;
 
 use super::orders::{Case, Pos};
-use super::value::{Read, Val, not, plain, reads};
+use super::value::{Read, Val, not, pick, plain, reads};
 use super::{Phase, Reader, library};
 use crate::Mark;
 use crate::flow::position::passes;
@@ -20,6 +20,7 @@ use crate::pine::value::{self, name};
 const MOST_STEPS: usize = 4000;
 /// A value with more parts than this gets a name of its own.
 const PARTS: usize = 6;
+pub const GONE: &str = "it has a value only on some candles";
 
 /// What is known at a place in the script.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +73,24 @@ fn is_nothing(steps: &[Step]) -> bool {
     steps
         .iter()
         .all(|step| matches!(step.action, Action::Note(_)))
+}
+
+/// Whether the steps order anything, or can't tell.
+pub fn orders(steps: &[Step]) -> bool {
+    steps.iter().any(|step| match &step.action {
+        Action::If {
+            then,
+            otherwise_if,
+            otherwise,
+            ..
+        } => {
+            orders(then)
+                || orders(otherwise)
+                || otherwise_if.iter().any(|branch| orders(&branch.then))
+        }
+        Action::Set { .. } | Action::Note(_) => false,
+        _ => true,
+    })
 }
 
 /// Without questions that lead to nothing.
@@ -233,8 +252,27 @@ impl<'a> Reader<'a> {
             found: bool,
         }
         impl<'a> Visitor<'a> for Find<'a, '_> {
+            fn visit_stmt(&mut self, statement: &'a Stmt) {
+                // `trade.sl = …`
+                if let Stmt::Assign(own) = statement {
+                    self.found |= own.targets.iter().any(|target| {
+                        matches!(target, py::Expr::Attribute(own)
+                            if matches!(own.attr.as_str(), "sl" | "tp") && !own.value.is_name_expr()
+                                || matches!(&*own.value, py::Expr::Name(of) if of.id.as_str() != "self")
+                                    && matches!(own.attr.as_str(), "sl" | "tp"))
+                    });
+                }
+                walk_stmt(self, statement);
+            }
             fn visit_expr(&mut self, expr: &'a py::Expr) {
                 if let py::Expr::Call(call) = expr {
+                    if let py::Expr::Attribute(own) = &*call.func
+                        && own.attr.as_str() == "next"
+                        && own.value.is_call_expr()
+                        && !(self.reader.signals.is_empty() && self.reader.trail.is_none())
+                    {
+                        self.found = true;
+                    }
                     let (own, of_self) = match &*call.func {
                         py::Expr::Attribute(own) => {
                             let of = &*own.value;
@@ -329,6 +367,7 @@ impl<'a> Reader<'a> {
 
     fn statement(&mut self, statement: &'a Stmt) {
         self.steps += 1;
+        let outer = std::mem::replace(&mut self.at, statement.range());
         let before = (self.state.clone(), self.out.len());
         let reasons = std::mem::take(&mut self.reasons);
         let flags = (
@@ -363,6 +402,31 @@ impl<'a> Reader<'a> {
                 self.out.truncate(before.1);
                 self.state = before.0;
                 self.failed(statement, reason);
+            }
+        }
+        self.at = outer;
+    }
+
+    /// Does what a library's own code does for the statement at `at`.
+    pub fn aside(
+        &mut self,
+        at: ruff_text_size::TextRange,
+        work: impl FnOnce(&mut Self) -> Read<()>,
+    ) {
+        let before = (self.state.clone(), self.out.len());
+        let reasons = std::mem::take(&mut self.reasons);
+        let flags = (std::mem::take(&mut self.is_changed), self.is_kept);
+        let done = work(self);
+        let own = std::mem::replace(&mut self.reasons, reasons);
+        let is_changed = self.is_changed;
+        (self.is_changed, self.is_kept) = flags;
+        match done {
+            Ok(()) if is_changed => self.mark(at, Mark::Changed, &own),
+            Ok(()) => self.mark(at, Mark::Converted, &own),
+            Err(reason) => {
+                self.out.truncate(before.1);
+                self.state = before.0;
+                self.refuse(at, &reason);
             }
         }
     }
@@ -468,13 +532,20 @@ impl<'a> Reader<'a> {
                 if returns(statement) || !own.orelse.is_empty() {
                     return Err("it leaves a loop early".to_owned());
                 }
-                let Val::Tuple(parts) = self.eval(&own.iter)? else {
-                    return Err("it repeats for each of something that changes".to_owned());
-                };
                 let body: Vec<&'a Stmt> = own.body.iter().collect();
                 if body.iter().any(|own| leaves(own)) {
                     return Err("it leaves a loop early".to_owned());
                 }
+                let parts = match self.eval(&own.iter)? {
+                    Val::Tuple(parts) => parts,
+                    Val::Trades => {
+                        self.assign(&own.target, Val::Trade)?;
+                        let when = not(super::value::is_flat());
+                        self.fork(when, None, &mut |reader| reader.run(&body), &mut |_| {});
+                        return Ok(Mark::Converted);
+                    }
+                    _ => return Err("it repeats for each of something that changes".to_owned()),
+                };
                 for part in parts {
                     self.assign(&own.target, part)?;
                     self.run(&body);
@@ -518,12 +589,21 @@ impl<'a> Reader<'a> {
     fn give(&mut self, target: &'a py::Expr, value: &'a py::Expr) -> Read<Mark> {
         let own = own_name(target).or(match target {
             py::Expr::Name(own) => Some(own.id.as_str()),
+            py::Expr::Subscript(own) => match &*own.slice {
+                py::Expr::StringLiteral(key) => Some(key.value.to_str()),
+                _ => None,
+            },
             _ => None,
         });
         let hint = std::mem::replace(&mut self.hint, own.map(str::to_owned));
         let val = self.eval(value);
         self.hint = hint;
-        let val = val?;
+        // A column that can't be read is still a column.
+        let val = if target.is_subscript_expr() && self.phase == Phase::Module {
+            val.unwrap_or_else(Val::Unknown)
+        } else {
+            val?
+        };
         let mark = match &val {
             Val::Unknown(reason) if self.phase == Phase::Module => {
                 self.reasons.push(reason.clone());
@@ -564,9 +644,20 @@ impl<'a> Reader<'a> {
                 }
                 Ok(())
             }
+            py::Expr::Subscript(own) => self.assign_part(own, val),
             target => {
                 if let Some(own) = own_name(target) {
                     return self.keep(own, val);
+                }
+                if let py::Expr::Attribute(own) = target
+                    && let py::Expr::Name(_) | py::Expr::Subscript(_) = &*own.value
+                {
+                    match (self.eval(&own.value)?, own.attr.as_str()) {
+                        (Val::Trade, word @ ("sl" | "tp")) => return self.set_level(word, &val),
+                        // The names of the columns and rows.
+                        (Val::Data, "index" | "columns" | "name") => return Ok(()),
+                        _ => {}
+                    }
                 }
                 // `self.lines.x = …`
                 if let py::Expr::Attribute(own) = target
@@ -579,14 +670,85 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// `x[…] = val`: a column of the prices, or the values where a question
+    /// is yes.
+    fn assign_part(&mut self, own: &'a py::ExprSubscript, val: Val<'a>) -> Read<()> {
+        let not_read = || "it changes a part of something that isn't read yet".to_owned();
+        // `self.lines.x[0] = …` in an indicator's own next.
+        if let py::Expr::Attribute(line) = &*own.value
+            && matches!(own_name(&line.value), Some("lines" | "l"))
+            && self.phase != Phase::Rules
+        {
+            let at = self.eval(&own.slice)?;
+            if plain(&self.number(&at)?) != Some(0.0) {
+                return Err(not_read());
+            }
+            let val = Val::Line(self.number(&val)?);
+            self.state.me.insert(line.attr.as_str().to_owned(), val);
+            return Ok(());
+        }
+        // `data.loc[question, "x"] = …`
+        if let py::Expr::Attribute(loc) = &*own.value
+            && loc.attr.as_str() == "loc"
+            && self.eval(&loc.value)? == Val::Data
+        {
+            let Val::Tuple(place) = self.eval(&own.slice)? else {
+                return Err(not_read());
+            };
+            let [when, Val::Text(key)] = place.as_slice() else {
+                return Err(not_read());
+            };
+            let when = self.truth(when)?;
+            let old = match self.columns.get(key) {
+                Some(old) => self.number(&old.clone())?,
+                None => super::eval::field(key).unwrap_or(Expr::Missing),
+            };
+            let new = pick(&when, self.number(&val)?, old);
+            self.column(key, Val::Line(new));
+            return Ok(());
+        }
+        let of = self.eval(&own.value)?;
+        match (&of, self.eval(&own.slice)?) {
+            (Val::Data, Val::Text(key)) => {
+                self.column(&key, val);
+                Ok(())
+            }
+            (Val::Line(old), when) if super::eval::is_line(&when) => {
+                let when = self.truth(&when)?;
+                let new = pick(&when, self.number(&val)?, old.clone());
+                self.assign(&own.value, Val::Line(new))
+            }
+            _ => Err(not_read()),
+        }
+    }
+
+    /// Adds a column to the prices.
+    fn column(&mut self, key: &str, val: Val<'a>) {
+        let val = match val {
+            Val::Line(expr) => Val::Line(self.calculation(key, expr)),
+            Val::Expr(expr) => Val::Line(expr),
+            val => val,
+        };
+        self.columns.insert(key.to_owned(), val);
+    }
+
     /// `self.own = val`.
     fn keep(&mut self, own: &str, val: Val<'a>) -> Read<()> {
         if self.phase != Phase::Rules {
             let val = self.named(own, val);
+            // backtesting.py waits for the indicators it finds on `self`.
+            if let Val::Line(expr) = &val
+                && !self.is_backtrader()
+            {
+                self.needed(expr.clone());
+            }
             self.state.me.insert(own.to_owned(), val);
             return Ok(());
         }
         let Some(kept) = self.remembered.get(own).cloned() else {
+            if val == Val::Date {
+                self.changed_only("here the rules ask whether a new day has begun");
+            }
             // Only a value that lasts for this candle.
             self.state.me.insert(own.to_owned(), val);
             return Ok(());
@@ -599,6 +761,13 @@ impl<'a> Reader<'a> {
             Val::Unknown(reason) => {
                 self.lost.insert(own.to_owned(), reason.clone());
                 self.state.me.insert(own.to_owned(), val);
+                return Ok(());
+            }
+            Val::Date => {
+                if !self.found.dates.iter().any(|known| known == own) {
+                    self.found.dates.push(own.to_owned());
+                }
+                self.changed_only("here the rules ask whether a new day has begun");
                 return Ok(());
             }
             Val::None => Expr::Missing,
@@ -724,9 +893,18 @@ impl<'a> Reader<'a> {
             .first()
             .map_or(first, |own| self.line_at(own.start()).saturating_sub(1));
         let depth = self.depth_at(function.start());
+        let rank = self.chains.get(function.name.as_str()).and_then(|chain| {
+            chain
+                .iter()
+                .find(|(_, own)| own.range() == function.range())
+                .map(|(rank, _)| *rank)
+        });
+        let outer = self.ranks.last().copied().unwrap_or(0);
         self.deeper(|reader| {
+            reader.ranks.push(rank.unwrap_or(outer));
             reader.state.frames.push(frame);
-            let sent = (reader.out.len(), reader.warm.len());
+            let sent = (reader.out.len(), reader.warm.len(), reader.signals.len());
+            let trail = reader.trail.clone();
             let body: Vec<&'a Stmt> = function.body.iter().collect();
             let hint = reader.hint.take();
             let reasons = std::mem::take(&mut reader.reasons);
@@ -737,9 +915,12 @@ impl<'a> Reader<'a> {
             (reader.is_changed, reader.is_kept) = flags;
             reader.hint = hint;
             reader.state.frames.pop();
+            reader.ranks.pop();
             let answer = reader.state.returned.take().unwrap_or(Val::None);
             let is_used = reader.out.len() > sent.0
                 || reader.warm.len() > sent.1
+                || reader.signals.len() != sent.2
+                || reader.trail != trail
                 || reader.state.me != before.1
                 || !matches!(answer, Val::None | Val::Unknown(_));
             let mark = if is_used {
@@ -805,7 +986,6 @@ impl<'a> Reader<'a> {
                 return;
             }
         };
-        let start = self.out.len();
         match when {
             Expr::Truth(true) => {
                 line(self, Mark::Converted, &own_reasons);
@@ -819,40 +999,85 @@ impl<'a> Reader<'a> {
             }
             _ => {}
         }
-        let before = self.state.clone();
-        let within = |state: &State<'a>, when: &Expr, yes: bool| -> Vec<Case> {
-            let cases = state.cases.iter();
-            cases
-                .filter(|case| can_be(&case.start, when, yes))
-                .cloned()
-                .collect()
-        };
-        let (yes, no) = (within(&before, &when, true), within(&before, &when, false));
-        if self.phase == Phase::Rules
-            && (yes.is_empty() || no.is_empty())
-            && !before.cases.is_empty()
-        {
+        if let Some(answer) = self.answered(&when) {
             // The position answers it already.
-            if yes.is_empty() {
+            if answer {
+                line(self, Mark::Converted, &own_reasons);
+                self.run(&then);
+            } else {
                 line(
                     self,
                     Mark::LeftOut,
                     &["the strategy never holds a position that gets here".to_owned()],
                 );
                 self.branches(own, clause + 1, rest);
-            } else {
-                line(self, Mark::Converted, &own_reasons);
-                self.run(&then);
             }
             return;
         }
         line(self, Mark::Converted, &own_reasons);
+        let comment = self.comment_at(self.line_at(if clause == 0 {
+            own.start()
+        } else {
+            own.elif_else_clauses[clause - 1].start()
+        }));
+        self.fork(
+            when,
+            comment,
+            &mut |reader| reader.run(&then),
+            &mut |reader| {
+                reader.branches(own, clause + 1, rest);
+            },
+        );
+    }
+
+    fn within(&self, when: &Expr, yes: bool) -> Vec<Case> {
+        let cases = self.state.cases.iter();
+        cases
+            .filter(|case| can_be(&case.start, when, yes))
+            .cloned()
+            .collect()
+    }
+
+    /// The answer the position gives by itself, if it does.
+    fn answered(&self, when: &Expr) -> Option<bool> {
+        if self.phase != Phase::Rules || self.state.cases.is_empty() {
+            return None;
+        }
+        if self.within(when, true).is_empty() {
+            Some(false)
+        } else if self.within(when, false).is_empty() {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    /// Follows both answers of a question, and joins what they leave.
+    pub fn fork(
+        &mut self,
+        when: Expr,
+        comment: Option<String>,
+        then: &mut dyn FnMut(&mut Self),
+        otherwise: &mut dyn FnMut(&mut Self),
+    ) {
+        let answer = match when {
+            Expr::Truth(answer) => Some(answer),
+            _ => self.answered(&when),
+        };
+        match answer {
+            Some(true) => return then(self),
+            Some(false) => return otherwise(self),
+            None => {}
+        }
+        let start = self.out.len();
+        let before = self.state.clone();
+        let (yes, no) = (self.within(&when, true), self.within(&when, false));
         self.state.cases = yes;
-        self.run(&then);
+        then(self);
         let then_steps = self.out.split_off(start);
         let then_state = std::mem::replace(&mut self.state, before.clone());
         self.state.cases = no;
-        self.branches(own, clause + 1, rest);
+        otherwise(self);
         let otherwise = self.out.split_off(start);
         let no_state = std::mem::replace(&mut self.state, before);
 
@@ -867,11 +1092,6 @@ impl<'a> Reader<'a> {
             when = self.local("condition", when);
         }
         self.merge(&when, then_state, no_state);
-        let comment = self.comment_at(self.line_at(if clause == 0 {
-            own.start()
-        } else {
-            own.elif_else_clauses[clause - 1].start()
-        }));
         let mut steps = vec![Step {
             comment,
             action: Action::If {
@@ -946,7 +1166,7 @@ impl<'a> Reader<'a> {
         }
         self.state.cases = cases;
         self.state.has_sent = then.has_sent || otherwise.has_sent;
-        let gone = || Val::Unknown("it has a value only on some candles".to_owned());
+        let gone = || Val::Unknown(GONE.to_owned());
         let join = |reader: &Self, a: HashMap<String, Val<'a>>, mut b: HashMap<String, Val<'a>>| {
             let mut joined = HashMap::new();
             for (own, val) in a {

@@ -229,6 +229,85 @@ impl Reader<'_> {
         }
         self.state.has_sent = true;
         self.out.extend(steps);
+        self.keep_levels(ask);
+        Ok(())
+    }
+
+    /// Keeps the stop and target an entry starts with.
+    fn keep_levels(&mut self, ask: &Ask) {
+        let given = [("sl", &ask.protection.stop), ("tp", &ask.protection.target)];
+        if !self.learnt.levels.contains(&true) {
+            return;
+        }
+        for (own, level) in given {
+            let is_given = matches!(level, Some(Level::Price(_)));
+            if !is_given && !self.learnt.levels[usize::from(own == "tp")] {
+                continue;
+            }
+            let Some(kept) = self.level(own) else {
+                continue;
+            };
+            let value = match level {
+                Some(Level::Price(price)) => price.clone(),
+                _ => Expr::Missing,
+            };
+            // What is added shares the stop there is.
+            let adds = self
+                .state
+                .cases
+                .iter()
+                .any(|case| matches!(case.start, Pos::Held(side, _) if side == ask.side));
+            let value = if adds {
+                let holds = match ask.side {
+                    Side::Buy => above(name("position"), num(0.0)),
+                    Side::Sell => below(name("position"), num(0.0)),
+                };
+                super::value::pick(&holds, name(&kept), value)
+            } else {
+                value
+            };
+            self.out.push(Action::Set { name: kept, value }.into());
+        }
+    }
+
+    /// `trade.sl = …`
+    pub fn set_level(&mut self, own: &str, val: &super::value::Val<'_>) -> Read<()> {
+        let price = match val {
+            super::value::Val::Expr(expr) | super::value::Val::Line(expr) => expr.clone(),
+            _ => return Err("it gives a trade a stop or target that can't be read".to_owned()),
+        };
+        if self.state.has_sent {
+            return Err(UNSURE.to_owned());
+        }
+        if self.learnt.adds {
+            self.changed(
+                "every trade has its own stop in the library; here the whole position shares one",
+            );
+        }
+        let Some(kept) = self.level(own) else {
+            return Ok(());
+        };
+        self.out.push(
+            Action::Set {
+                name: kept,
+                value: price,
+            }
+            .into(),
+        );
+        let level = |own: &Option<String>| own.as_ref().map(|own| Level::Price(name(own)));
+        self.out.push(
+            Action::Protect {
+                id: None,
+                name: None,
+                part: None,
+                protection: Protection {
+                    stop: level(&self.levels[0]),
+                    target: level(&self.levels[1]),
+                    trail: None,
+                },
+            }
+            .into(),
+        );
         Ok(())
     }
 
@@ -301,6 +380,7 @@ impl Reader<'_> {
     fn open(&mut self, ask: &Ask, amount: Amount, adds: bool) -> flinttrade_strategy::file::Step {
         if adds {
             // The library itself has no limit.
+            self.found.adds = true;
             self.file.exits.open_entries = 1000;
         }
         Action::Enter(Box::new(Entry {
@@ -449,6 +529,7 @@ impl Reader<'_> {
             if !afters.iter().all(is_whole) {
                 return Err("it closes a part of the position that can't be told here; use protect with a percent".to_owned());
             }
+            self.found.protects = true;
             self.changed("here it belongs to the position: it ends with it, and when a stop or target closes the position the other one is cancelled");
             let mut protection = Protection::default();
             let own = if let Some(level) = &ask.trail {
@@ -503,6 +584,14 @@ impl Reader<'_> {
 
     /// Cancels what waits.
     pub fn cancel(&mut self) -> Read<()> {
+        if self.learnt.protects {
+            let is_closed = |case: &Case| case.after == Some(Pos::Flat);
+            if !self.state.cases.iter().all(is_closed) {
+                return Err("it cancels an order while a stop or target may be waiting, and which one can't be told yet".to_owned());
+            }
+            self.changed_only("a stop or target here ends with its position");
+            return Ok(());
+        }
         if self.state.has_sent {
             return Err("here it would also cancel the order sent before it on the same candle; put it before that order".to_owned());
         }

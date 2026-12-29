@@ -14,6 +14,7 @@ mod eval;
 mod indicators;
 mod library;
 mod orders;
+mod signals;
 mod steps;
 mod value;
 
@@ -27,11 +28,11 @@ use flinttrade_strategy::file::{
 use flinttrade_strategy::words::Kind;
 use ruff_python_ast as py;
 use ruff_python_ast::{Stmt, StmtClassDef, StmtFunctionDef};
-use ruff_text_size::{Ranged, TextSize};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use self::orders::{Amount, Case, Pos};
 use self::steps::{State, assigned, own_name};
-use self::value::{Kinds, Read, Val, ago, all, not, now, plain};
+use self::value::{Fill, Kinds, Read, Val, ago, all, not, now, plain};
 use crate::pine::names;
 use crate::pine::steps::each_expr;
 use crate::pine::value::{call, name, num};
@@ -56,6 +57,19 @@ pub enum Phase {
     Start,
     /// What it does on every candle.
     Rules,
+}
+
+/// What one reading of a script tells the next.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Learnt {
+    /// What the rules keep on `self` that is a date.
+    dates: Vec<String>,
+    /// They change the stop or the target of an open trade.
+    levels: [bool; 2],
+    /// They add to an open position.
+    adds: bool,
+    /// They send a stop or a target for an open position.
+    protects: bool,
 }
 
 /// Converts a Python strategy written for Backtrader or backtesting.py.
@@ -86,14 +100,21 @@ pub fn convert(source: &str, options: &Options) -> Import {
     let script = parsed.syntax();
     let mut reach = vec![Pos::Flat];
     let mut lost = HashMap::new();
+    let mut learnt = Learnt::default();
     for _ in 0..WALKS {
         let mut reader = Reader::new(source, options, reach.clone(), lost.clone());
+        reader.learnt = learnt.clone();
+        reader.found = learnt.clone();
         if let Err(note) = reader.whole(&script.body) {
             return nothing(reader.marks, note);
         }
-        if reader.reached != reach || reader.lost != lost {
+        if reader.reached != reach || reader.lost != lost || reader.found != learnt {
+            // What was lost for want of what is learnt now is read again.
+            if reader.found == learnt {
+                lost = reader.lost;
+            }
+            learnt = reader.found;
             reach = reader.reached;
-            lost = reader.lost;
             continue;
         }
         reader.finish();
@@ -144,9 +165,39 @@ pub struct Reader<'a> {
     /// The strategy the script runs, and the parameters it runs it with.
     chosen: Option<String>,
     overrides: Vec<(String, Val<'a>)>,
-    /// The nearest function of each name, and the one it hides.
+    /// The nearest function of each name.
     methods: HashMap<&'a str, &'a StmtFunctionDef>,
-    hidden: HashMap<&'a str, &'a StmtFunctionDef>,
+    /// Every function of each name, nearest class first, with its class.
+    chains: HashMap<&'a str, Vec<(usize, &'a StmtFunctionDef)>>,
+    /// The class of the function being read, the innermost last.
+    ranks: Vec<usize>,
+    /// The library's own strategies the class is made from, nearest first.
+    made_from: Vec<String>,
+    /// Columns the script adds to its prices.
+    columns: HashMap<String, Val<'a>>,
+    has_prices: bool,
+    /// The signals a library's own strategy trades by, and where they are set.
+    signals: Vec<(String, Val<'a>, TextRange)>,
+    /// Signals given to Backtrader itself, still to be made.
+    #[allow(clippy::type_complexity)]
+    makers: Vec<(
+        String,
+        Val<'a>,
+        Vec<Val<'a>>,
+        Vec<(String, Val<'a>)>,
+        TextRange,
+    )>,
+    /// How far behind a library's own trailing stop follows.
+    trail: Option<(Expr, TextRange)>,
+    atr: Option<Expr>,
+    learnt: Learnt,
+    found: Learnt,
+    /// The names in the file of an open trade's stop and target.
+    levels: [Option<String>; 2],
+    /// The parts of the account it goes to, by side.
+    shares: Vec<(flinttrade_strategy::file::Side, Expr)>,
+    /// The statement being read.
+    at: TextRange,
     file: StrategyFile,
     marks: Marks,
     notes: Vec<String>,
@@ -205,7 +256,20 @@ impl<'a> Reader<'a> {
             chosen: None,
             overrides: Vec::new(),
             methods: HashMap::new(),
-            hidden: HashMap::new(),
+            chains: HashMap::new(),
+            ranks: Vec::new(),
+            made_from: Vec::new(),
+            columns: HashMap::new(),
+            has_prices: false,
+            signals: Vec::new(),
+            makers: Vec::new(),
+            trail: None,
+            atr: None,
+            learnt: Learnt::default(),
+            found: Learnt::default(),
+            levels: [None, None],
+            shares: Vec::new(),
+            at: TextRange::default(),
             file: StrategyFile::new("Strategy", options.candle),
             marks,
             notes: Vec::new(),
@@ -240,6 +304,31 @@ impl<'a> Reader<'a> {
             work: 0,
             steps: 0,
         }
+    }
+
+    /// The name in the file of an open trade's stop (`sl`) or target (`tp`),
+    /// and a note to keep it when there is none yet.
+    pub fn level(&mut self, own: &str) -> Option<String> {
+        let at = usize::from(own == "tp");
+        self.found.levels[at] = true;
+        if !self.learnt.levels[at] {
+            return None;
+        }
+        if self.levels[at].is_none() {
+            let fresh = self.fresh(if at == 0 {
+                "stop_price"
+            } else {
+                "target_price"
+            });
+            self.kinds.insert(fresh.clone(), Kind::Number);
+            self.file.remembered.push(Remembered {
+                name: fresh.clone(),
+                comment: None,
+                start: Expr::Missing,
+            });
+            self.levels[at] = Some(fresh);
+        }
+        self.levels[at].clone()
     }
 
     pub fn is_backtrader(&self) -> bool {
@@ -346,7 +435,9 @@ impl<'a> Reader<'a> {
                 _ => None,
             })
             .collect();
-        let Some(last) = strategies.last() else {
+        let is_by_signals = strategies.is_empty() && self.source.contains(".add_signal(");
+        let nothing = ("", Library::Backtrader);
+        let Some(last) = strategies.last().or(is_by_signals.then_some(&nothing)) else {
             return Err("There is no Backtrader or backtesting.py strategy in this script: a class made from bt.Strategy or backtesting's Strategy.".to_owned());
         };
         self.library = last.1;
@@ -361,10 +452,15 @@ impl<'a> Reader<'a> {
             .find(|(own, _)| self.chosen.as_deref() == Some(own))
             .unwrap_or(last);
         self.library = chosen.1;
-        let class = self.classes[chosen.0];
-        self.file.name = chosen.0.to_owned();
         self.file.prices.holding = Holding::Overnight;
-        self.strategy_class(class);
+        let family = match self.classes.get(chosen.0).copied() {
+            Some(class) => {
+                chosen.0.clone_into(&mut self.file.name);
+                self.family(class)
+            }
+            None => Vec::new(),
+        };
+        self.strategy_class(&family);
         if strategies.len() > 1 {
             let own = chosen.0;
             self.notes.push(format!("The script has {} strategies, and this is {own}. Import it again without the others to read another one.", strategies.len()));
@@ -409,10 +505,13 @@ impl<'a> Reader<'a> {
                 return self.strategy(class, depth + 1);
             }
             match base.as_str() {
-                "backtrader.Strategy" | "backtrader.strategy.Strategy" => Some(Library::Backtrader),
-                "backtesting.Strategy" | "backtesting.backtesting.Strategy" => {
-                    Some(Library::Backtesting)
-                }
+                "backtrader.Strategy"
+                | "backtrader.strategy.Strategy"
+                | "backtrader.SignalStrategy" => Some(Library::Backtrader),
+                "backtesting.Strategy"
+                | "backtesting.backtesting.Strategy"
+                | "backtesting.lib.SignalStrategy"
+                | "backtesting.lib.TrailingStrategy" => Some(Library::Backtesting),
                 _ => None,
             }
         })
@@ -454,9 +553,9 @@ impl<'a> Reader<'a> {
         family
     }
 
-    fn strategy_class(&mut self, class: &'a StmtClassDef) {
-        let family = self.family(class);
-        for class in &family {
+    /// Notes the functions of a class and those it is made from.
+    fn functions(&mut self, family: &[&'a StmtClassDef]) {
+        for (rank, class) in family.iter().enumerate() {
             let line = self.line_at(class.name.start());
             let depth = self.depth_at(class.start());
             self.marks
@@ -464,14 +563,20 @@ impl<'a> Reader<'a> {
             for statement in &class.body {
                 if let Stmt::FunctionDef(own) = statement {
                     let known = own.name.as_str();
-                    if self.methods.contains_key(known) {
-                        self.hidden.entry(known).or_insert(own);
-                    } else {
-                        self.methods.insert(known, own);
-                    }
+                    self.methods.entry(known).or_insert(own);
+                    self.chains.entry(known).or_default().push((rank, own));
+                }
+            }
+            for base in self.bases(class) {
+                if !base.starts_with("class:") && !self.made_from.contains(&base) {
+                    self.made_from.push(base);
                 }
             }
         }
+    }
+
+    fn strategy_class(&mut self, family: &[&'a StmtClassDef]) {
+        self.functions(family);
         // The nearest class has the last word.
         for class in family.iter().rev() {
             for statement in &class.body {
@@ -484,6 +589,10 @@ impl<'a> Reader<'a> {
             if let Some(function) = self.methods.get(own).copied() {
                 self.follow(function);
             }
+        }
+        for (kind, maker, args, named, at) in std::mem::take(&mut self.makers) {
+            let made = self.call(maker, args, named).unwrap_or_else(Val::Unknown);
+            self.add_signal(&kind, made, at);
         }
         self.out.clear();
         self.keepers();
@@ -502,6 +611,15 @@ impl<'a> Reader<'a> {
                 after: Some(pos.clone()),
             })
             .collect();
+        self.unread_calls();
+        if let Some(function) = self.methods.get("notify_order").copied()
+            && self.sends(&function.body.iter().collect::<Vec<_>>())
+        {
+            self.on_fill(function);
+        }
+        if self.is_backtrader() {
+            self.backtrader_signals();
+        }
         match self.methods.get("next").copied() {
             Some(function) => {
                 if let Some(problem) = self.sizer_problem.clone() {
@@ -509,11 +627,148 @@ impl<'a> Reader<'a> {
                 }
                 self.follow(function);
             }
-            None => self
+            None if self.signals.is_empty() && self.trail.is_none() => self
                 .notes
                 .push("The strategy has no next, so it never orders.".to_owned()),
+            None => self.library_next(),
+        }
+        for own in self.learnt.dates.clone() {
+            if self.state.me.get(&own) != Some(&Val::Date) {
+                let reason = "it keeps a date, but not on every new day";
+                self.lost.insert(own, reason.to_owned());
+            }
         }
         self.file.rules = std::mem::take(&mut self.out);
+    }
+
+    /// Refuses what the library would call itself and nothing here reads.
+    fn unread_calls(&mut self) {
+        const CALLED: &[&str] = &[
+            "prenext",
+            "nextstart",
+            "next_open",
+            "nextstart_open",
+            "prenext_open",
+            "notify_trade",
+            "notify_data",
+            "notify_timer",
+            "notify_store",
+            "notify_cashvalue",
+            "notify_fund",
+        ];
+        if !self.is_backtrader() {
+            return;
+        }
+        for own in CALLED {
+            let Some(function) = self.methods.get(own).copied() else {
+                continue;
+            };
+            let body: Vec<&'a Stmt> = function.body.iter().collect();
+            let is_next = matches!(*own, "prenext" | "nextstart")
+                && body
+                    .iter()
+                    .all(|own| self.source[own.range()].trim() == "self.next()" || is_text(own));
+            if !is_next && self.sends(&body) {
+                let reason = format!("it orders from {own}, which isn't read yet");
+                self.refuse(function.name.range(), &reason);
+            }
+        }
+    }
+
+    /// Orders sent as soon as another has filled.
+    fn on_fill(&mut self, function: &'a StmtFunctionDef) {
+        let at = function.name.range();
+        // Nothing else it is told about an order may send another.
+        let mut others = vec![
+            Fill::Exit(flinttrade_strategy::file::Side::Buy),
+            Fill::Exit(flinttrade_strategy::file::Side::Sell),
+        ];
+        let status = value::STATUSES.iter().filter(|own| **own != "Completed");
+        others.extend(status.map(|own| Fill::Other(own)));
+        for fill in others {
+            let steps = self.quiet(|reader| {
+                reader.state.cases = match fill {
+                    Fill::Exit(_) => vec![Case {
+                        start: Pos::Flat,
+                        after: Some(Pos::Flat),
+                    }],
+                    _ => reader.state.cases.clone(),
+                };
+                let order = vec![Val::Filled(fill)];
+                if let Err(reason) = reader.run_function(function, true, order, Vec::new()) {
+                    reader.refuse(at, &reason);
+                }
+            });
+            if steps::orders(&steps) {
+                let what = match fill {
+                    Fill::Exit(_) => "an order that closes the position has filled".to_owned(),
+                    Fill::Other(status) => format!("an order is {}", status.to_lowercase()),
+                    Fill::Entry => String::new(),
+                };
+                self.refuse(
+                    at,
+                    &format!("it sends an order when {what}, which isn't read yet"),
+                );
+                return;
+            }
+        }
+        if self.learnt.adds {
+            self.refuse(
+                at,
+                "it sends an order after every fill, and the position can grow by several",
+            );
+            return;
+        }
+        let before = self.state.me.clone();
+        let when = all([
+            not(value::is_flat()),
+            crate::pine::value::equal(name("candles_in_trade"), num(0.0)),
+        ]);
+        let comment = Some("An entry has filled.".to_owned());
+        self.fork(
+            when,
+            comment,
+            &mut |reader| {
+                let order = vec![Val::Filled(Fill::Entry)];
+                if let Err(reason) = reader.run_function(function, true, order, Vec::new()) {
+                    reader.refuse(at, &reason);
+                }
+            },
+            &mut |_| {},
+        );
+        // What lasts is known without it.
+        let kept = self.remembered.clone();
+        for (own, val) in before {
+            if !kept.contains_key(&own) {
+                self.state.me.insert(own, val);
+            }
+        }
+        let known = |own: &String| kept.contains_key(own);
+        self.state.me.retain(|own, val| {
+            known(own) || !matches!(val, Val::Unknown(reason) if reason == steps::GONE)
+        });
+        let line = self.line_at(at.start());
+        let depth = self.depth_at(function.start());
+        self.marks
+            .set(line, line, depth, Mark::Converted, &[], is_blank);
+    }
+
+    /// Reads something for what it would do, and forgets it.
+    fn quiet(&mut self, work: impl FnOnce(&mut Self)) -> Vec<Step> {
+        let marks = self.marks.clone();
+        let state = self.state.clone();
+        let names = (self.kinds.clone(), self.locals.clone());
+        let known = (self.reached.clone(), self.lost.clone(), self.found.clone());
+        let open_entries = self.file.exits.open_entries;
+        let out = std::mem::take(&mut self.out);
+        work(self);
+        let steps = std::mem::replace(&mut self.out, out);
+        self.marks = marks;
+        self.state = state;
+        (self.kinds, self.locals) = names;
+        (self.reached, self.lost, self.found) = known;
+        self.file.exits.open_entries = open_entries;
+        steps
     }
 
     /// Reads a function the library itself calls.
@@ -540,6 +795,17 @@ impl<'a> Reader<'a> {
             },
             _ => return,
         };
+        if let (py::Expr::Tuple(names), py::Expr::Tuple(given)) = (target, value)
+            && !self.is_backtrader()
+            && names.elts.len() == given.elts.len()
+        {
+            for (own, value) in names.elts.iter().zip(&given.elts) {
+                if let py::Expr::Name(own) = own {
+                    self.parameter(own.id.as_str(), value, statement.start());
+                }
+            }
+            return;
+        }
         let py::Expr::Name(own) = target else {
             return;
         };
@@ -703,6 +969,10 @@ impl<'a> Reader<'a> {
             if is_order && self.order_kept(own) {
                 continue;
             }
+            if self.learnt.dates.iter().any(|known| known == own) {
+                self.state.me.insert(own.to_owned(), Val::LastDate);
+                continue;
+            }
             let start = match self.state.me.get(own) {
                 None | Some(Val::None) => Ok(Expr::Missing),
                 Some(Val::Expr(expr))
@@ -838,7 +1108,13 @@ impl<'a> Reader<'a> {
             "broker" => Val::Broker,
             "equity" if !self.is_backtrader() => name("equity").into(),
             "l" | "lines" => Val::Me,
-            "trades" | "closed_trades" | "orders" if !self.is_backtrader() => Val::Unknown(
+            "trades" if !self.is_backtrader() => {
+                if self.state.has_sent {
+                    return Err("it looks at its trades after an order of the same candle; put that before the order".to_owned());
+                }
+                Val::Trades
+            }
+            "closed_trades" | "orders" if !self.is_backtrader() => Val::Unknown(
                 "it goes through its trades or orders one by one; here ask about the position"
                     .to_owned(),
             ),
@@ -851,7 +1127,18 @@ impl<'a> Reader<'a> {
                     Val::Unknown(
                         "it reads the prices of a second instrument or candle size".to_owned(),
                     )
-                } else if library::is_order(own) || matches!(own, "I" | "getposition") {
+                } else if library::is_order(own)
+                    || matches!(
+                        own,
+                        "I" | "getposition"
+                            | "signal_add"
+                            | "addminperiod"
+                            | "set_signal"
+                            | "set_trailing_sl"
+                            | "set_trailing_pct"
+                            | "set_atr_periods"
+                    )
+                {
                     Val::Part(Box::new(Val::Me), own.to_owned())
                 } else {
                     Val::Unknown(format!("self.{own} isn't read here"))
@@ -917,6 +1204,7 @@ impl<'a> Reader<'a> {
         each_read(&self.file.rules, &mut read);
         let mut known: HashSet<&String> = self.locals.iter().collect();
         known.extend(self.remembered.values());
+        known.extend(self.levels.iter().flatten());
         let is_unread = |own: &String| known.contains(own) && !read.contains(own);
         drop_sets(&mut self.file.rules, &is_unread);
         self.file.rules = steps::prune(std::mem::take(&mut self.file.rules));
@@ -1121,6 +1409,10 @@ impl<'a> Reader<'a> {
             _ => 1,
         }
     }
+}
+
+fn is_text(statement: &Stmt) -> bool {
+    matches!(statement, Stmt::Expr(own) if own.value.is_string_literal_expr())
 }
 
 /// The value a name is given in the rules.

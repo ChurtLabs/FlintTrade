@@ -183,6 +183,38 @@ pub const TALIB: &[Indicator] = &[
     differs(TIES, indicator("AROONOSC", "high low timeperiod=14", "real", "real = 100 * (candles_since_lowest(low, timeperiod + 1) - candles_since_highest(high, timeperiod + 1)) / timeperiod")),
 ];
 
+/// Names in lower case are the functions, the last name is what its column
+/// starts with.
+#[rustfmt::skip]
+pub const PANDAS_TA: &[Indicator] = &[
+    indicator("sma SMA", "source length=10", "real", "real = sma(source, length)"),
+    indicator("ema EMA", "source length=10", "real", "real = ema(source, length)"),
+    indicator("wma WMA", "source length=10", "real", "real = wma(source, length)"),
+    indicator("hma HMA", "source length=10", "real", "real = wma(2 * wma(source, floor(length / 2)) - wma(source, length), floor(sqrt(length)))"),
+    indicator("dema DEMA", "source length=10", "real", "once = ema(source, length)\nreal = 2 * once - ema(once, length)"),
+    indicator("tema TEMA", "source length=10", "real", "once = ema(source, length)\ntwice = ema(once, length)\nreal = 3 * once - 3 * twice + ema(twice, length)"),
+    differs("pandas-ta starts it from the first value and FlintTrade from an average, so its first values differ", indicator("rma RMA", "source length=10", "real", "real = rma(source, length)")),
+    indicator("rsi RSI", "source length=14", "real", "real = rsi(source, length)"),
+    indicator("atr ATRr", "high low close length=14", "real", "true_range = max(high, close[1]) - min(low, close[1])\nreal = rma(true_range, length)"),
+    indicator("natr NATR", "high low close length=14", "real", "true_range = max(high, close[1]) - min(low, close[1])\nreal = 100 * rma(true_range, length) / close"),
+    indicator("true_range TRUERANGE", "high low close", "real", "real = max(high, close[1]) - min(low, close[1])"),
+    differs("TA-Lib starts MACD's faster average later than FlintTrade, so its first values differ a little", indicator("macd MACD", "source fast=12 slow=26 signal=9", "MACD MACDh MACDs", "MACD = macd(source, fast, slow, signal)\nMACDh = macd_histogram(source, fast, slow, signal)\nMACDs = macd_signal(source, fast, slow, signal)")),
+    indicator("bbands BB", "source length=5 lower_std=2.0 upper_std=2.0", "BBL BBM BBU BBB BBP", "BBL = bollinger_lower(source, length, lower_std)\nBBM = bollinger_middle(source, length, lower_std)\nBBU = bollinger_upper(source, length, upper_std)\nBBB = 100 * (BBU - BBL) / BBM\nBBP = (source - BBL) / (BBU - BBL)"),
+    differs("TA-Lib starts it a little differently, so its first values are not the same", indicator("stoch STOCH", "high low close k=14 d=3 smooth_k=3", "STOCHk STOCHd STOCHh", "raw = 100 * (close - lowest(low, k)) / (highest(high, k) - lowest(low, k))\nSTOCHk = sma(raw, smooth_k)\nSTOCHd = sma(STOCHk, d)\nSTOCHh = STOCHk - STOCHd")),
+    differs("TA-Lib starts it a little differently, so its first values are not the same", indicator("adx ADX", "high low close length=14", "ADX", "ADX = adx(length)")),
+    indicator("cci CCI", "high low close length=14", "real", "typical = (high + low + close) / 3\nreal = (typical - sma(typical, length)) / (0.015 * mean_deviation(typical, length))"),
+    indicator("mfi MFI", "high low close volume length=14", "real", "typical = (high + low + close) / 3\nturn = sign(change(typical, 1))\nup = total(typical * volume * max(turn, 0), length)\ndown = total(typical * volume * max(0 - turn, 0), length)\nreal = 100 * up / (up + down)"),
+    indicator("roc ROC", "source length=10", "real", "real = 100 * (source - source[length]) / source[length]"),
+    indicator("mom MOM", "source length=10", "real", "real = source - source[length]"),
+    indicator("willr WILLR", "high low close length=14", "real", "real = -100 * (highest(high, length) - close) / (highest(high, length) - lowest(low, length))"),
+    differs("TA-Lib starts it a little differently, so its first values are not the same", indicator("supertrend SUPERT", "high low close length=7 multiplier=3.0", "SUPERT SUPERTd SUPERTl SUPERTs", "SUPERT = supertrend(length, multiplier)\nup = supertrend_up(length, multiplier)\nSUPERTd = 1 if up else -1\nSUPERTl = SUPERT if up else None\nSUPERTs = None if up else SUPERT")),
+    indicator("donchian DC", "high low lower_length=20 upper_length=20", "DCL DCM DCU", "DCL = lowest(low, lower_length)\nDCU = highest(high, upper_length)\nDCM = (DCL + DCU) / 2"),
+    indicator("ao AO", "high low fast=5 slow=34", "real", "real = sma((high + low) / 2, fast) - sma((high + low) / 2, slow)"),
+    indicator("hl2 HL2", "high low", "real", "real = (high + low) / 2"),
+    indicator("hlc3 HLC3", "high low close", "real", "real = (high + low + close) / 3"),
+    indicator("ohlc4 OHLC4", "open high low close", "real", "real = (open + high + low + close) / 4"),
+];
+
 /// Words of the strategy file that read the whole candle by themselves.
 pub const WHOLE: &[&str] = &[
     "atr",
@@ -205,7 +237,7 @@ mod tests {
 
     use serde_json::Value;
 
-    use super::{BACKTRADER, Indicator, TALIB};
+    use super::{BACKTRADER, Indicator, PANDAS_TA, TALIB};
     use crate::seen::{candles, values};
 
     /// Its code with every input at its default.
@@ -233,7 +265,11 @@ mod tests {
         let candles = candles();
         let at: Vec<usize> = serde_json::from_value(vectors["at"].clone()).unwrap();
         let mut wrong = Vec::new();
-        for (table, library) in [(BACKTRADER, "backtrader"), (TALIB, "talib")] {
+        for (table, library) in [
+            (BACKTRADER, "backtrader"),
+            (TALIB, "talib"),
+            (PANDAS_TA, "pandas_ta"),
+        ] {
             for indicator in table {
                 let own = indicator.names.split(' ').next().unwrap();
                 if let Err(problem) = indicator.steps(Some("sma")) {

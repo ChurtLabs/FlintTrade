@@ -20,8 +20,7 @@ Converted |             self.position.close()
 Blank | 
 Blank | 
 Converted | if __name__ == '__main__':
-LeftOut |     df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
-    -> it is made from a file or a download; FlintTrade brings its own prices
+Converted |     df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
 Converted |     Backtest(df, RsiOscillator, cash=1000000).run()
 * Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
 * Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.

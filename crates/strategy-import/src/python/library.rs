@@ -6,9 +6,9 @@ use flinttrade_strategy::file::{CompareOp, Expr, FillTime, Level, Protection, Si
 use super::eval::is_line;
 use super::indicators::{self, Indicator};
 use super::orders::{Amount, Ask};
-use super::value::{Fades, Read, Val, ago, all, any, deviation, minus, not, now, pick, plain};
+use super::value::{Fill, Read, Val, ago, all, any, deviation, minus, not, now, pick, plain};
 use super::{Library, Phase, Reader};
-use crate::pine::value::{add, call, compare, div, mul, name, num, sub};
+use crate::pine::value::{above, add, call, compare, div, mul, name, num, sub};
 
 type Named<'a> = Vec<(String, Val<'a>)>;
 
@@ -48,6 +48,20 @@ impl<'a> Reader<'a> {
                 let indicator = indicators::find(table, own)
                     .ok_or_else(|| format!("TA-Lib's {own} can't be worked out here yet"))?;
                 self.indicator(indicator, args, named)
+            }
+            "pandas_ta" | "pandas_ta_classic" => self.pandas_ta(own, args, named),
+            "prices.ta" => {
+                // Its prices come with it.
+                let table = indicators::find(indicators::PANDAS_TA, own);
+                let prices = table
+                    .iter()
+                    .flat_map(|own| own.inputs())
+                    .filter_map(|(input, _)| {
+                        let input = if input == "source" { "close" } else { input };
+                        super::eval::field(input).map(Val::Line)
+                    });
+                let args = prices.chain(args).collect();
+                self.pandas_ta(own, args, named)
             }
             "backtrader.feeds" => Ok(Val::Unknown(NO_FILE.to_owned())),
             "backtrader.indicators"
@@ -92,6 +106,9 @@ impl<'a> Reader<'a> {
                 let all = [self.number(of)?, self.number(period)?];
                 Ok(Val::Line(call("sma", all)))
             }
+            "yfinance" if own == "Ticker" => Ok(Val::Path("ticker".to_owned())),
+            "yfinance" if own == "download" => Ok(self.prices()),
+            "ticker" if own == "history" => Ok(self.prices()),
             "datetime" if own == "time" => self.time_of_day(&args),
             _ => Ok(Val::Unknown(format!("{own} isn't read yet"))),
         }
@@ -141,6 +158,12 @@ impl<'a> Reader<'a> {
         #[allow(clippy::cast_precision_loss)] // short lists
         Ok(match (own, of) {
             ("len", Val::Me | Val::Data | Val::Line(_) | Val::Moment) => Val::Bar(num(0.0)),
+            ("len", Val::Trades) => Val::TradeCount,
+            ("float", Val::Text(text)) => match text.trim_start_matches(['+', '-']) {
+                "inf" | "infinity" | "Infinity" => Val::Endless(text.starts_with('-')),
+                "nan" => Val::Expr(Expr::Missing),
+                _ => return Err("it reads a number from a text".to_owned()),
+            },
             ("len", Val::Tuple(parts)) => num(parts.len() as f64).into(),
             ("abs", _) => {
                 let expr = self.number(of)?;
@@ -228,6 +251,15 @@ impl<'a> Reader<'a> {
                     vec![("ddof".to_owned(), num(0.0).into())],
                 ),
             ("max" | "min", _) => self.extreme(own, args),
+            ("select", [Val::Tuple(asks), Val::Tuple(gives), rest @ ..])
+                if asks.len() == gives.len() =>
+            {
+                let mut answer = rest.first().map_or(Ok(num(0.0)), |val| self.number(val))?;
+                for (ask, give) in asks.iter().zip(gives).rev() {
+                    answer = pick(&self.truth(ask)?, self.number(give)?, answer);
+                }
+                Ok(Val::Line(answer))
+            }
             _ => Ok(Val::Unknown(format!("numpy's {own} isn't read here yet"))),
         }
     }
@@ -239,8 +271,18 @@ impl<'a> Reader<'a> {
             ("notna" | "notnull", [of]) => {
                 Ok(same_line(of, not(call("is_missing", [self.number(of)?]))))
             }
+            ("to_datetime", _) => Ok(Val::Moment),
+            _ if own.starts_with("read_") => Ok(self.prices()),
             _ => Ok(Val::Unknown(NO_FILE.to_owned())),
         }
+    }
+
+    /// The prices a script loads. Only one set has a place here.
+    fn prices(&mut self) -> Val<'a> {
+        if std::mem::replace(&mut self.has_prices, true) {
+            return Val::Unknown("it reads the prices of a second instrument".to_owned());
+        }
+        Val::Data
     }
 
     /// An indicator of one of the tables.
@@ -431,6 +473,81 @@ impl<'a> Reader<'a> {
         self.indicator(indicator, args, named)
     }
 
+    /// An indicator of pandas-ta, which can add itself to the prices.
+    fn pandas_ta(&mut self, own: &str, args: Vec<Val<'a>>, mut named: Named<'a>) -> Read<Val<'a>> {
+        let indicator = indicators::find(indicators::PANDAS_TA, own)
+            .filter(|found| found.names.starts_with(own))
+            .ok_or_else(|| format!("pandas-ta's {own} can't be worked out here yet"))?;
+        let adds = matches!(
+            take(&mut named, "append"),
+            Some(Val::Expr(Expr::Truth(true)))
+        );
+        named.retain(|(own, val)| *val != Val::None && !matches!(own.as_str(), "talib" | "fillna"));
+        // Older versions have one width for both bands.
+        if let Some(width) = take(&mut named, "std") {
+            named.push(("lower_std".to_owned(), width.clone()));
+            named.push(("upper_std".to_owned(), width));
+        }
+        let mut words = Vec::new();
+        for (index, (input, default)) in indicator
+            .inputs()
+            .filter(|(_, default)| default.is_some())
+            .enumerate()
+        {
+            let prices = indicator.inputs().count()
+                - indicator.inputs().filter(|own| own.1.is_some()).count();
+            let given = named
+                .iter()
+                .find(|(own, _)| own == input)
+                .map(|(_, val)| val)
+                .or(args.get(prices + index));
+            let number = match given {
+                Some(val) => self
+                    .number(val)
+                    .ok()
+                    .and_then(|val| now(&val, &self.settings)),
+                None => default.and_then(|own| own.parse().ok()),
+            };
+            let Some(number) = number else {
+                continue;
+            };
+            words.push(if input.ends_with("std") || input == "multiplier" {
+                format!("{number:?}")
+            } else {
+                number.to_string()
+            });
+        }
+        let lines = indicator.lines;
+        let answer = self.indicator(indicator, args, named)?;
+        let answer = match answer {
+            Val::Tuple(parts) => Val::Lines(
+                lines
+                    .split(' ')
+                    .zip(parts)
+                    .map(|(line, part)| Ok((line.to_owned(), self.number(&part)?)))
+                    .collect::<Read<_>>()?,
+            ),
+            answer => answer,
+        };
+        if adds {
+            let end: String = words.iter().map(|word| format!("_{word}")).collect();
+            match &answer {
+                Val::Lines(lines) => {
+                    for (line, expr) in lines {
+                        self.columns
+                            .insert(format!("{line}{end}"), Val::Line(expr.clone()));
+                    }
+                }
+                own => {
+                    let first = indicator.names.rsplit(' ').next().unwrap_or_default();
+                    self.columns.insert(format!("{first}{end}"), own.clone());
+                }
+            }
+            self.is_used();
+        }
+        Ok(answer)
+    }
+
     fn backtesting_lib(&mut self, own: &str, args: Vec<Val<'a>>) -> Read<Val<'a>> {
         match (own, args.as_slice()) {
             ("crossover" | "cross", [a, b]) => {
@@ -477,9 +594,75 @@ impl<'a> Reader<'a> {
         match &of {
             Val::Me => return self.own_method(own, args, named),
             Val::Super => {
-                return match self.hidden.get(own).copied() {
+                let rank = self.ranks.last().copied().unwrap_or(0);
+                let hidden = self
+                    .chains
+                    .get(own)
+                    .and_then(|chain| chain.iter().find(|(known, _)| *known > rank))
+                    .map(|(_, function)| *function);
+                return match hidden {
                     Some(function) => self.run_function(function, true, args, named),
+                    None if own == "next" && self.phase == Phase::Rules => {
+                        self.library_next();
+                        self.is_used();
+                        Ok(Val::None)
+                    }
+                    None if own == "init" || own == "__init__" => {
+                        self.is_used();
+                        Ok(Val::None)
+                    }
                     None => Ok(Val::None),
+                };
+            }
+            Val::Filled(fill) => {
+                let is_buy = match fill {
+                    Fill::Entry => above(name("position"), num(0.0)),
+                    Fill::Exit(side) => Expr::Truth(*side == Side::Buy),
+                    Fill::Other(status) => {
+                        return Ok(match own {
+                            "alive" => Expr::Truth(matches!(
+                                *status,
+                                "Created" | "Submitted" | "Accepted" | "Partial"
+                            ))
+                            .into(),
+                            _ => Val::Unknown(
+                                "it asks about an order that has not filled".to_owned(),
+                            ),
+                        });
+                    }
+                };
+                return Ok(match own {
+                    "isbuy" => is_buy.into(),
+                    "issell" => not(is_buy).into(),
+                    "alive" => Expr::Truth(false).into(),
+                    _ => Val::Unknown(format!("an order's {own} isn't read here")),
+                });
+            }
+            Val::Trade if own == "close" => {
+                let portion = first(self, &mut named, "portion")?.unwrap_or(num(1.0));
+                if plain(&portion) != Some(1.0) {
+                    return Err("it closes a part of a trade, which isn't read yet".to_owned());
+                }
+                self.close_all()?;
+                return Ok(Val::None);
+            }
+            // Something done to the whole table of prices.
+            Val::Data if !self.is_backtrader() || self.phase == Phase::Module => {
+                return match own {
+                    "copy" | "dropna" | "sort_index" | "reset_index" | "set_index" | "rename"
+                    | "astype" | "ffill" | "bfill" | "fillna" | "tz_localize" | "tz_convert"
+                    | "round" | "drop" | "drop_duplicates" | "tail" | "head" => Ok(of),
+                    "apply" | "progress_apply" if matches!(take(&mut named, "axis"), Some(Val::Expr(axis)) if plain(&axis) == Some(1.0)) =>
+                    {
+                        let function = args.first().cloned().ok_or("it applies nothing")?;
+                        let answer = self.call(function, vec![Val::Data], Vec::new())?;
+                        Ok(match answer {
+                            Val::Expr(expr) => Val::Line(expr),
+                            answer => answer,
+                        })
+                    }
+                    "resample" => Err("it makes larger candles, which isn't read yet".to_owned()),
+                    _ => Err(format!("{own} of its prices isn't read here yet")),
                 };
             }
             Val::Unknown(_) => return Ok(of),
@@ -581,18 +764,9 @@ impl<'a> Reader<'a> {
                     answer.into()
                 });
             }
-            ("mean", Val::Ewm(expr, period, fades)) => {
-                let word = match fades {
-                    Fades::Span => {
-                        self.starts_at_first(true);
-                        "ema"
-                    }
-                    Fades::Wilder => {
-                        self.changed("pandas starts it from the first value, and here it starts from an average, so its first values differ");
-                        "rma"
-                    }
-                };
-                return Ok(Val::Line(call(word, [expr.clone(), period.clone()])));
+            ("mean", Val::Ewm(expr, span)) => {
+                self.starts_at_first(true);
+                return Ok(Val::Line(call("ema", [expr.clone(), span.clone()])));
             }
             _ => {}
         }
@@ -631,28 +805,37 @@ impl<'a> Reader<'a> {
                         .map(|val| self.number(&val))
                         .transpose()
                 };
-                if let Some(span) = number("span")? {
-                    Val::Ewm(expr, period(self, Some(span))?, Fades::Span)
-                } else if let Some(com) = number("com")? {
-                    Val::Ewm(expr, period(self, Some(add(com, num(1.0))))?, Fades::Wilder)
-                } else if let Some(alpha) = number("alpha")? {
-                    let of = match &alpha {
+                let (span, com) = (number("span")?, number("com")?);
+                let alpha = number("alpha")?;
+                let com = match (com, args.first()) {
+                    (None, Some(first)) => Some(self.number(first)?),
+                    (com, _) => com,
+                };
+                // Wilder's average over n is an EMA over 2n - 1.
+                let span = match (span, com, alpha) {
+                    (Some(span), ..) => span,
+                    (_, Some(com), _) => add(mul(num(2.0), com), num(1.0)),
+                    (_, _, Some(alpha)) => match &alpha {
                         Expr::Math {
                             op: flinttrade_strategy::file::MathOp::Divide,
                             left,
                             right,
-                        } if plain(left) == Some(1.0) => (**right).clone(),
+                        } if plain(left) == Some(1.0) => {
+                            sub(mul(num(2.0), (**right).clone()), num(1.0))
+                        }
                         _ => {
-                            let of = plain(&alpha).map(|alpha| (1.0 / alpha * 1e9).round() / 1e9);
-                            num(of
-                                .filter(|of| of.fract() == 0.0)
+                            let span = plain(&alpha)
+                                .map(|alpha| ((2.0 / alpha - 1.0) * 1e9).round() / 1e9);
+                            num(span
+                                .filter(|span| span.fract() == 0.0)
                                 .ok_or("its alpha is not one over a whole number")?)
                         }
-                    };
-                    Val::Ewm(expr, period(self, Some(of))?, Fades::Wilder)
-                } else {
-                    return Err("its average fades in a way that isn't read yet".to_owned());
-                }
+                    },
+                    _ => {
+                        return Err("its average fades in a way that isn't read yet".to_owned());
+                    }
+                };
+                Val::Ewm(expr, period(self, Some(span))?)
             }
             "shift" => {
                 let by = first(self, &mut named, "periods")?.unwrap_or(num(1.0));
@@ -707,6 +890,17 @@ impl<'a> Reader<'a> {
                     pick(&when, other, expr)
                 })
             }
+            "replace" => {
+                let [from, to] = args.as_slice() else {
+                    return Err("it replaces values in a way that isn't read yet".to_owned());
+                };
+                let (from, to) = (self.number(from)?, self.number(to)?);
+                Val::Line(pick(
+                    &compare(CompareOp::Equal, expr.clone(), from),
+                    to,
+                    expr,
+                ))
+            }
             "isna" | "isnull" => Val::Line(call("is_missing", [expr])),
             "item" => expr.into(),
             "total_seconds" | "strftime" | "isoformat" | "format" => {
@@ -747,21 +941,27 @@ impl<'a> Reader<'a> {
             let answer = self.call(callee, args.collect(), named)?;
             let answer = match answer {
                 Val::Data => Val::Line(name("close")),
+                Val::Lines(lines) => {
+                    Val::Tuple(lines.into_iter().map(|(_, expr)| Val::Line(expr)).collect())
+                }
                 answer => answer,
             };
-            let parts = match &answer {
-                Val::Tuple(parts) => parts.clone(),
-                Val::Unknown(reason) => return Err(reason.clone()),
-                own => vec![own.clone()],
-            };
-            for part in &parts {
-                let expr = self.number(part)?;
-                self.needed(expr);
+            if let Val::Unknown(reason) = answer {
+                return Err(reason);
             }
             return Ok(answer);
         }
         if own == "getposition" {
             return Ok(Val::Position);
+        }
+        if super::signals::is_signal_word(own) {
+            self.set_signal(own, &args, named)?;
+            return Ok(Val::None);
+        }
+        if own == "addminperiod" {
+            let count = args.first().ok_or("it has no number of candles")?;
+            self.wait_for(count)?;
+            return Ok(Val::None);
         }
         if !is_order(own) {
             return Ok(Val::Unknown(format!("{own} isn't read here yet")));
@@ -874,7 +1074,7 @@ impl<'a> Reader<'a> {
         Ok(Val::Sent)
     }
 
-    fn backtesting_size(&mut self, size: Option<Expr>) -> Read<Amount> {
+    pub fn backtesting_size(&mut self, size: Option<Expr>) -> Read<Amount> {
         let size = size.unwrap_or(num(0.9999));
         // A number that changes is a number of units.
         let Some(own) = now(&size, &self.settings) else {
@@ -899,31 +1099,62 @@ impl<'a> Reader<'a> {
         use super::orders::Pos;
         let goal = now(&target, &self.settings).ok_or("its target changes")?;
         let side = if goal > 0.0 { Side::Buy } else { Side::Sell };
-        let is_held = |case: &super::orders::Case| matches!(&case.after, Some(Pos::Held(own, _)) if *own == side);
-        if own == "order_target_value" || self.state.cases.iter().any(is_held) {
-            return Err("it changes the position's size as the price moves; ask first whether there is a position, or use a number of units".to_owned());
-        }
-        self.changed("it is sized in whole units at the candle's close");
-        // An entry the other way closes the position by itself.
-        for case in &mut self.state.cases {
-            if case.after.is_some() {
-                case.after = Some(Pos::Flat);
-            }
-        }
         let share = if goal > 0.0 { target } else { minus(target) };
-        let percent = match plain(&share) {
-            Some(own) => num((own * 1e6).round() / 1e4),
-            None => mul(share, num(100.0)),
+        let known = (side, share.clone());
+        if self.shares.iter().any(|own| own.0 == side && *own != known) {
+            return Err(
+                "it moves the position between several parts of the account, which isn't read yet"
+                    .to_owned(),
+            );
+        }
+        self.shares.push(known);
+        self.changed("it is sized in whole units at the candle's close");
+        let amount = if own == "order_target_value" {
+            Amount::Units(call("floor", [div(share, name("close"))]))
+        } else {
+            Amount::Percent(match plain(&share) {
+                Some(own) => num((own * 1e6).round() / 1e4),
+                None => mul(share, num(100.0)),
+            })
         };
-        self.send(&Ask {
+        let ask = Ask {
             side,
-            amount: Amount::Percent(percent),
+            amount,
             limit: None,
             trigger: None,
             trail: None,
             protection: Protection::default(),
-        })?;
-        Ok(Val::Sent)
+        };
+        let held = match side {
+            Side::Buy => compare(CompareOp::AtMost, name("position"), num(0.0)),
+            Side::Sell => compare(CompareOp::AtLeast, name("position"), num(0.0)),
+        };
+        let is_held = |case: &super::orders::Case| matches!(&case.after, Some(Pos::Held(own, _)) if *own == side);
+        if self.state.cases.iter().any(is_held) {
+            if self.state.has_sent {
+                return Err(
+                    "it goes to a part of the account after another order of the same candle"
+                        .to_owned(),
+                );
+            }
+            self.changed("Backtrader tops up or trims an open position as the price moves; here it stays as it is");
+        }
+        let mut failed = None;
+        self.fork(
+            held,
+            None,
+            &mut |reader| {
+                // An entry the other way closes the position by itself.
+                for case in &mut reader.state.cases {
+                    if case.after.is_some() {
+                        case.after = Some(Pos::Flat);
+                    }
+                }
+                failed = reader.send(&ask).err();
+            },
+            &mut |_| {},
+        );
+        failed.map_or(Ok(Val::Sent), Err)
     }
 
     fn money(&self, val: Option<&Val<'a>>) -> Option<Decimal> {
@@ -939,6 +1170,15 @@ impl<'a> Reader<'a> {
                     self.overrides.extend(named);
                     self.is_used();
                 }
+            }
+            "add_signal" => {
+                let (Some(Val::Path(kind)), Some(maker)) = (args.first(), args.get(1)) else {
+                    return Err("its signal can't be read".to_owned());
+                };
+                let more = args[2..].to_vec();
+                self.makers
+                    .push((kind.clone(), maker.clone(), more, named, self.at));
+                self.is_used();
             }
             "addsizer" => {
                 let Some(Val::Path(sizer)) = args.first() else {

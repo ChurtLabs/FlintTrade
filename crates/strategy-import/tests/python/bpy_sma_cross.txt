@@ -3,8 +3,7 @@ LeftOut | from backtesting.lib import crossover
 LeftOut | from backtesting.test import SMA
 LeftOut | import pandas as pd
 Blank | 
-LeftOut | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
-    -> it is made from a file or a download; FlintTrade brings its own prices
+Converted | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
 Blank | 
 Blank | 
 Converted | class SmaCross(Strategy):

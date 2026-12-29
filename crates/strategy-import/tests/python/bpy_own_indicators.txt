@@ -30,14 +30,14 @@ Converted |     slow = 50
 Converted |     k = 1.0
 Blank | 
 Converted |     def init(self):
-LeftOut |         super().init()
+Converted |         super().init()
 Converted |         self.ema_fast = self.I(EMA, self.data.Close, self.fast)
 Converted |         self.ema_slow = self.I(EMA, self.data.Close, self.slow)
 Converted |         self.atr = self.I(ATR, self.data.High, self.data.Low, self.data.Close, n=20)
 Converted |         self.lower, self.upper = self.I(BBANDS, self.data, 20, self.k)
 Blank | 
 Converted |     def next(self):
-LeftOut |         super().next()
+Converted |         super().next()
 Converted |         close = self.data.Close[-1]
 Converted |         hour = self.data.index[-1].hour
 Converted |         if self.position.is_long:
@@ -53,8 +53,7 @@ Converted |             elif self.ema_fast[-1] < self.ema_slow[-1] and self.data
 Converted |                 self.sell(size=STAKE)
 Blank | 
 Blank | 
-LeftOut | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
-    -> it is made from a file or a download; FlintTrade brings its own prices
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
 Converted | bt = Backtest(df, Pullback, cash=1000000, commission=.0, exclusive_orders=True)
     -> a test here uses your broker's own charges
 LeftOut | print(bt.run())
