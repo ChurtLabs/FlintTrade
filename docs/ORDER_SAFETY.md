@@ -656,7 +656,8 @@ apply:
   can be set lower, never higher. At or beyond it, new AI orders are refused,
   and a P&L that cannot be read refuses too.
 - One lot per AI order by default, in whole lots, and never above the
-  account's own per-order limit.
+  account's own per-order limit. The Practice agent keeps to the
+  same limit for a new order; closing a position has none.
 - At most 5 new orders per symbol per day, on listed instruments only (none
   by default) and the MIS product.
 - Every Live AI order is a LIMIT within the price band. MARKET is refused.
