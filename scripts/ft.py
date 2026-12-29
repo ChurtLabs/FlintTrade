@@ -1542,6 +1542,9 @@ def pytest_argv(extra_flags: Sequence[str], *, env: dict[str, str] | None = None
         if available:
             # Zero must override -n inherited through pytest's config/addopts too.
             parallel_args = ["-n", str(workers)]
+            # As in CI: an idle worker takes tests queued behind a slow one.
+            if workers > 0 and not any(arg.startswith("--dist") for arg in option_args):
+                parallel_args += ["--dist", "worksteal"]
         elif workers > 0:
             info("pytest-xdist unavailable - running pytest sequentially")
     timeout_plugin = ["-p", "pytest_timeout"] if autoload_disabled and not timeout_loaded else []

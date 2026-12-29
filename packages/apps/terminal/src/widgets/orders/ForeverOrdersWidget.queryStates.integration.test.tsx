@@ -700,7 +700,8 @@ describe("a dropped Forever cancel survives a fresh client", () => {
     await waitFor(() => expect(screen.queryAllByText(CANCEL_PENDING)).toEqual([]));
     expect(screen.queryByText("Order cancelled")).not.toBeInTheDocument();
     expect(screen.getByText("No resting forever orders for this broker account.")).toBeInTheDocument();
-    expect(sessionStorage.getItem(pendingCancelKey("live", "A1"))).toBeNull();
+    // The stored record goes in an effect after the row does, so wait for it.
+    await waitFor(() => expect(sessionStorage.getItem(pendingCancelKey("live", "A1"))).toBeNull());
   });
 
   it("a failed list read keeps the stored pending cancel", async () => {

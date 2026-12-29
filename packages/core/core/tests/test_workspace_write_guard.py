@@ -21,8 +21,21 @@ OWNER = ROOT / "packages/core/core/src/flinttrade_core/workspace_migrations.py"
 
 def _workspace_write_violations(source: str) -> list[int]:
     tree = ast.parse(source)
+    nodes = list(ast.walk(tree))
+    # Every rule below needs one of these three to match, so a file that has
+    # none of them cannot break a rule.
+    if not any(
+        isinstance(node, ast.Constant)
+        and node.value == "workspace.json"
+        or isinstance(node, ast.Attribute)
+        and node.attr == "config_path"
+        or isinstance(node, ast.ImportFrom)
+        and (node.module or "").endswith("workspace_migrations")
+        for node in nodes
+    ):
+        return []
     violations = []
-    scopes = [tree, *(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef))]
+    scopes = [tree, *(node for node in nodes if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef))]
     for scope in scopes:
         names = set()
 

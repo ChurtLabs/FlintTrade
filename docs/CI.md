@@ -53,13 +53,17 @@ The Test workflow has no path filter on its pull-request trigger, so every non-d
 
 All repository and Python script tests run in `python-invariants` on every non-draft PR. Documentation guards, install/frozen-lockfile rules, catalogue/count pins and workflow-coverage guards remain present even on docs-only changes.
 
-Python package tests run across five shards: shard 0 inside the required `python-tests` job and shards 1 to 4 in the `python-shards` matrix. `scripts/pytest_shard_durations.json` records how long each test file took in CI, and whole files are placed longest first onto the least loaded shard, so the shards finish close together. Every collected test lands in exactly one shard; a file missing from the record is charged a small default per test and still runs. Each shard keeps xdist workspace isolation, frozen installation, optional ML compatibility tests, strict markers and watchdog timeouts, and uploads a JUnit artefact. Refresh the record from one full run's artefacts with `python scripts/update_shard_durations.py python-*.xml` when the shards drift apart.
+Python package tests run across eight shards: shard 0 inside the required `python-tests` job and shards 1 to 7 in the `python-shards` matrix. `scripts/pytest_shard_durations.json` records how long each test file took in CI, and whole files are placed longest first onto the least loaded shard, so the shards finish close together. Every collected test lands in exactly one shard; a file missing from the record is charged a small default per test and still runs. Within a shard, `--dist worksteal` lets an idle worker take tests queued behind a slow file. Each shard keeps xdist workspace isolation, frozen installation, optional ML compatibility tests, strict markers and watchdog timeouts, and uploads a JUnit artefact. Refresh the record from one full run's artefacts with `python scripts/update_shard_durations.py python-*.xml` when the shards drift apart.
 
 The Python jobs classify the diff themselves instead of waiting for `changed-surfaces`, so they queue as soon as the run starts. When Python is not selected, each shard reports success without installing anything.
 
 The required `python-tests` context runs shard 0 and then waits, through the Actions API, for `python-invariants` and every `python-shards` job in the same run. It succeeds only when its own shard passes and every one of those jobs ends in success. A failed classifier, malformed selection, failure, cancellation, skip, or a job that never appears or finishes within 75 minutes makes it fail. Keeping the summary inside a job that already holds a runner avoids a separate summary job queueing for a new runner after the shards finish.
 
 Rust changes run three jobs. `rust-ticks-tests` tests the tick engine. `rust-workspace` runs rustfmt, Clippy, the workspace tests, cargo-deny and a WebAssembly build of `flinttrade-core` and `flinttrade-view`. `golden-contracts`, which also runs for Python changes, starts a fresh backend behind the Rust host and replays the recorded HTTP exchanges against it. The desk is outside that workspace: `desk.yml` checks it on Linux when `apps/desk` or a shared crate it lists changes.
+
+A pull request or merge queue run can read a build cache only from its own branch or from main, and Test does not run on main. `rust-cache.yml` therefore compiles the dependencies there, and `rust-workspace` and the Python jobs read the result without saving their own. The `CARGO_*` variables are part of the cache key, so change them in both files; `tests/test_rust_cache_workflow.py` checks that.
+
+The Python jobs keep each test's temporary files in memory (`/dev/shm`), because the databases under test sync to disk on every commit, and delete them when the test passes.
 
 The existing required terminal, widget, Rust, Electron and secrets check names remain intact. An unrelated surface is skipped at job level. The Python aggregate remains reachable even when the classifier fails. Do not add a PR-level path filter to Test: omitted required contexts can block merging.
 
@@ -73,6 +77,7 @@ Merge queue groups run the surfaces the group's changes select, with the same cl
 |---|---|
 | `test.yml` | Required quality checks; affected non-draft PRs and merge queue groups, exhaustive dev pushes, weekly Sunday 04:00 UTC and manual runs |
 | `supply-chain.yml` | Python, Rust and Node audits on every non-draft PR; scoped dependency PR assurance; exhaustive merge queue groups, main/dev pushes, weekly Monday and manual runs; native install/ACL smoke remains weekly/manual |
+| `rust-cache.yml` | Compiles the Rust dependencies on main when a manifest, the lockfile or the toolchain changes, and daily when the saved build is missing, so Test runs can reuse them |
 | `cla.yml` | CLA GPG binding for pull requests from forks, on `pull_request_target` so the base branch's copy always runs; checks out the base branch only and never runs the fork's code |
 | `desk.yml` | The native desk: rustfmt, Clippy, tests, cargo-deny on its own lock, a release build and a start-up run on Linux, for PRs and main pushes that touch `apps/desk` or the crates it shares. A manual run also builds and tests it on macOS and Windows |
 | `visual-a11y.yml` | Advisory terminal screenshots and axe checks for relevant non-draft PRs and main/dev pushes; manual baseline regeneration |
@@ -110,6 +115,6 @@ python scripts/ft.py test-fast tests/test_workflow_policy.py tests/test_required
 
 A shard failure is investigated using the named test and uploaded JUnit evidence. An unexpected skip is a failure to schedule required work, not a passing test. Do not weaken an assertion, timeout or safety guard to get a green result.
 
-Five time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
+Eight time-balanced shards and focused invariant lanes keep the per-push suite inside the hosted job budget. Local timings do not establish GitHub runner timings.
 
 Hosted runners are shared across every open pull request, so most of a run's wall time is spent waiting for a free runner rather than running tests. Pull request runs of Test, Supply Chain, Desk, Visual and accessibility, and PR Title cancel when a newer commit arrives on the same branch, which frees runners for the newest code. Those workflows' pushes to main and dev are never cancelled, so every protected commit keeps a complete result.

@@ -507,3 +507,17 @@ with MemoryLedger(Path(sys.argv[1])) as store:
         [sys.executable, "-c", script, str(tmp_path / "memory")], env=env, text=True, capture_output=True, timeout=15
     )
     assert result.returncode == 0, f"child status={result.returncode}; {result.stderr}"
+
+
+def test_a_row_changed_after_it_was_read_is_still_refused(tmp_path):
+    """Checked rows are remembered by their exact bytes, never by their identity."""
+    with api().MemoryLedger(tmp_path / "memory") as store:
+        store.append(event(payload="alpha", rights=permitted()))
+        assert store.get_event("event-1").payload == "alpha"
+        with sqlite3.connect(tmp_path / "memory" / "memory.sqlite") as db:
+            trigger = db.execute("SELECT sql FROM sqlite_master WHERE name='events_no_update'").fetchone()[0]
+            db.execute("DROP TRIGGER events_no_update")
+            db.execute("UPDATE events SET body=replace(body, 'alpha', 'gamma') WHERE event_id='event-1'")
+            db.execute(trigger)
+        with pytest.raises(api().MemoryUnavailable):
+            store.get_event("event-1")

@@ -117,6 +117,37 @@ def _install_local_package_paths() -> None:
 
 
 _install_local_package_paths()
+
+
+def _cache_installed_package_metadata() -> None:
+    """Parse each installed package's METADATA file once per test process.
+
+    Building the app checks the pinned broker SDKs, which reads the metadata of
+    every installed package several times over. The application must do that
+    afresh; hundreds of tests that each build an app need not. The key holds
+    the file's identity, size and modification time, so a test that writes or
+    replaces a package still sees its own bytes.
+    """
+    from importlib import metadata
+
+    original = metadata.Distribution.metadata.fget
+    parsed: dict[tuple[str, int, int, int], object] = {}
+
+    def cached(self):
+        try:
+            path = str(self._path / "METADATA")
+            info = os.stat(path)
+        except (AttributeError, OSError, TypeError):
+            return original(self)
+        key = (path, info.st_ino, info.st_size, info.st_mtime_ns)
+        if key not in parsed:
+            parsed[key] = original(self)
+        return parsed[key]
+
+    metadata.Distribution.metadata = property(cached)
+
+
+_cache_installed_package_metadata()
 # One workspace per process, minted, seeded and env-pinned by the shared helper.
 # Each of the three conftests that isolate FLINTTRADE_WORKSPACE_DIR used to mint
 # its own, so a worker created three and whichever conftest imported last won

@@ -132,6 +132,7 @@ def _terminal_lifecycle_case(
     phases: list[dict[str, Any]] = []
     original_mint = safety_module.gate_order
     minted: list[tuple[Any, Any, Any]] = []
+    verified: list[bool] = []
     original_send = requests.Session.send
     terminal = False
     fault: str | None = None
@@ -146,6 +147,9 @@ def _terminal_lifecycle_case(
         """Observe and forward the unchanged canonical gate and retain its actual ticket."""
         result = original_mint(*args, **kwargs)
         minted.append((args[0], args[1], result))
+        # Verified here because a ticket lasts seconds: on a busy machine it
+        # can have expired, correctly, by the time the worker has finished.
+        verified.append(result.verify(args[0], args[1], "dhan", "Mounted"))
         phases.append({"phase": "canonical_mint", "order": args[0].model_dump(mode="json")})
         return result
 
@@ -245,7 +249,7 @@ def _terminal_lifecycle_case(
     typed, context, ticket = minted[0]
     assert typed.model_dump(mode="json") == registration.order
     assert context.actor_id == "bounded:mounted-native"
-    assert ticket.verify(typed, context, "dhan", "Mounted")
+    assert verified == [True]
     router = desk.app.config["BROKER_ROUTER"]
     assert type(router._consume_gate.__self__) is safety_module.SafetyGate
     before_replay = list(phases)

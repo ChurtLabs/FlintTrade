@@ -90,6 +90,15 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
