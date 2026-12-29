@@ -483,6 +483,33 @@ fn a_part_is_whole_lots_and_never_more_than_is_open() {
 }
 
 #[test]
+fn a_total_closes_the_oldest_entries_first() {
+    use FillReason::{Close, Entry};
+    let file = strategy(
+        "exits(open_entries=5)\n",
+        "    if candle_number < 3:
+        buy(units=10, id=\"L\")
+    if candle_number == 3:
+        close_position(total_units=15)
+    if candle_number == 4:
+        close_position(total_units=99)",
+    );
+    let ran = run(&file, &flat(&["100", "101", "102", "103", "104", "105"]));
+    assert_eq!(
+        parts(&ran),
+        [
+            part(Entry, "101", "10"),
+            part(Entry, "102", "10"),
+            part(Entry, "103", "10"),
+            part(Close, "104", "10"),
+            part(Close, "104", "5"),
+            part(Close, "105", "5"),
+            part(Close, "105", "10"),
+        ]
+    );
+}
+
+#[test]
 fn a_filled_entry_cancels_the_others_of_its_group() {
     let rules = |group: &str| {
         format!(

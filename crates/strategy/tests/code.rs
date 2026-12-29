@@ -66,6 +66,7 @@ def on_candle():
     protect(trail_percent=width, id="L", percent=50, name="Half")
     protect(stop=9, id="L")
     close_position("L", lots=1)
+    close_position(total_units=75)
     cancel()
     close_position()
     # The end.
@@ -235,6 +236,11 @@ fn mistakes_are_named_with_their_place() {
         ("x = 1", "    x = 2", "x can't be changed by the rules"),
         ("", "    break", "there is no repeat to leave here"),
         ("", "    close_position(\"L\")", "no entry is called \"L\""),
+        (
+            "",
+            "    buy(lots=1)\n    protect(stop=5, total_units=1)",
+            "only a close can count units in all",
+        ),
         (
             "",
             "    for i in range(0, 3):\n        x = (close * i)[1]",

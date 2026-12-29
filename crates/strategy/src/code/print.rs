@@ -297,6 +297,7 @@ fn part(part: &Part) -> String {
         Part::Percent(size) => ("percent", size),
         Part::Units(size) => ("units", size),
         Part::Lots(size) => ("lots", size),
+        Part::TotalUnits(size) => ("total_units", size),
     };
     format!("{name}={}", expr(size, 0))
 }

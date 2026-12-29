@@ -171,6 +171,7 @@ impl Inputs {
             ("percent", Part::Percent as fn(Expr) -> Part),
             ("units", Part::Units),
             ("lots", Part::Lots),
+            ("total_units", Part::TotalUnits),
         ] {
             if let Some(size) = self.expr(name)?
                 && part.replace(kind(size)).is_some()
