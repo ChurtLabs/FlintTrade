@@ -86,6 +86,16 @@ def test_partial_holiday_closes_equities_but_keeps_only_mcx_special_session() ->
     )
 
 
+def test_a_day_of_the_next_year_does_not_stand_for_that_years_list() -> None:
+    from flinttrade_engine.scheduler import TimeScheduler
+
+    scheduler = TimeScheduler()
+    scheduler.set_holidays(["2026-12-25", "2027-01-26"], year="2026")
+
+    assert scheduler._holidays == {"2026": ["2026-12-25"]}
+    assert not scheduler.is_trading_day("NSE", on=date(2027, 1, 26))
+
+
 def test_weekend_special_session_overrides_closure_only_inside_session() -> None:
     from flinttrade_engine.scheduler import TimeScheduler
 

@@ -69,6 +69,15 @@ class TestHolidaysRoute:
         assert isinstance(data["holidays"], list)
         assert data["count"] == len(data["holidays"])
 
+    def test_only_the_asked_years_dates_are_answered(self, client) -> None:  # type: ignore[no-untyped-def]
+        """A published list can run into the next year; those dates are left out."""
+        mock = _mock_client(["2026-12-25", "2027-01-26"])
+        with patch("flinttrade_historical.holidays_routes.resolve_broker_client", return_value=(mock, True)):
+            response = client.get("/api/v1/holidays?exchange=NSE&year=2026")
+        data = response.get_json()
+        assert data["holidays"] == ["2026-12-25"]
+        assert data["count"] == 1
+
     def test_invalid_year_returns_400(self, client) -> None:  # type: ignore[no-untyped-def]
         """Non-integer year returns HTTP 400."""
         response = client.get("/api/v1/holidays?year=twentytwentysix")

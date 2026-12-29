@@ -492,6 +492,9 @@ class TimeScheduler:
         grouped: dict[str, list[str]] = {}
         for value in values:
             grouped.setdefault(value[:4], []).append(value)
+        # A year's list can hold the next year's first days, which are not that year's list.
+        if year is not None:
+            grouped.pop(str(int(year) + 1), None)
         for holiday_year, dates in grouped.items():
             self._holidays[holiday_year] = dates
         if not values:
