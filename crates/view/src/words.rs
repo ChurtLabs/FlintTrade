@@ -482,6 +482,10 @@ pub mod desk {
     pub const SHORTCUT_EVALUATION: &str = "Open Evaluation";
     /// The shortcut list's line for closing the Evaluation window.
     pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
+    /// The shortcut list's line for opening the Strategies window.
+    pub const SHORTCUT_STRATEGIES: &str = "Open Strategies";
+    /// The shortcut list's line for closing the Strategies window.
+    pub const SHORTCUT_CLOSE_STRATEGIES: &str = "Close Strategies (in its window)";
     /// The shortcut list's line for opening the Studio window.
     pub const SHORTCUT_STUDIO: &str = "Open Unsloth Studio";
     /// The shortcut list's line for closing the Studio window.
@@ -4690,6 +4694,245 @@ pub mod agent {
     pub fn of(used: u64, most: u64) -> String {
         format!("{used} of {}", en_in::group(&most.to_string()))
     }
+}
+
+/// The Strategies window: bringing one in from another platform, and the
+/// ones saved.
+pub mod strategies {
+    use crate::en_in;
+    use flinttrade_core::Decimal;
+
+    fn count(n: usize) -> String {
+        en_in::number(Decimal::from(n), 0)
+    }
+
+    /// The window.
+    pub const TITLE: &str = "Strategies";
+    /// The menu's one heading.
+    pub const MENU: &str = "Strategies";
+    /// The saved ones.
+    pub const SAVED: &str = "Saved";
+    /// Bringing one in.
+    pub const IMPORT: &str = "Import";
+
+    // The platforms.
+    /// TradingView's language.
+    pub const PINE: &str = "TradingView (Pine Script)";
+    /// Scripts and notebooks.
+    pub const PYTHON: &str = "Python";
+    /// AmiBroker's formulas.
+    pub const AMIBROKER: &str = "AmiBroker";
+    /// Chartink's scans.
+    pub const CHARTINK: &str = "Chartink";
+    /// OpenAlgo's workflows.
+    pub const OPENALGO_FLOW: &str = "OpenAlgo Flow";
+    /// The desk tells the platform from the text.
+    pub const WORK_IT_OUT: &str = "Work it out";
+
+    // What is asked.
+    /// The page's title.
+    pub const IMPORT_TITLE: &str = "Import a strategy";
+    /// Under it.
+    pub const IMPORT_DETAIL: &str = "Paste a script or open its file. FlintTrade reads it on \
+        this computer, never runs it, and shows what became of every line.";
+    /// Over the platforms.
+    pub const FROM: &str = "Written for";
+    /// Over the candles.
+    pub const CANDLE: &str = "Candle it trades on";
+    /// Under the candles.
+    pub const CANDLE_DETAIL: &str = "Used only when the script does not say.";
+    /// The box for the script.
+    pub const SCRIPT: &str = "Script";
+    /// In it while empty.
+    pub const SCRIPT_HINT: &str = "Paste the script here";
+    /// The price step's box.
+    pub const STEP: &str = "Price step";
+    /// What it is for.
+    pub const STEP_DETAIL: &str = "Fill this in if the script gives stops or targets in ticks.";
+    /// Picks a file.
+    pub const OPEN_FILE: &str = "Open a file";
+    /// Reads the script.
+    pub const CONVERT: &str = "Convert";
+    /// While it does.
+    pub const CONVERTING: &str = "Converting";
+    /// A file on this computer that was opened.
+    #[must_use]
+    pub fn opened(name: &str, lines: usize) -> String {
+        format!("{name}, {}", self::lines(lines))
+    }
+    /// A file too long for the box.
+    pub const NOT_SHOWN: &str = "It is too long to show here. It is converted whole.";
+    /// Puts the box back in place of a file.
+    pub const PASTE_INSTEAD: &str = "Paste a script instead";
+
+    /// A candle's length: minutes, or a day.
+    #[must_use]
+    pub fn candle(minutes: Option<u16>) -> String {
+        match minutes {
+            None => "1 day".to_owned(),
+            Some(60) => "1 hour".to_owned(),
+            Some(n) => format!("{n} min"),
+        }
+    }
+
+    // What is wrong with it.
+    /// Nothing to read.
+    pub const NO_SCRIPT: &str = "Paste a script or open a file first.";
+    /// Over the engine's limit.
+    pub const TOO_LONG: &str = "This script is larger than 4 MB, the most FlintTrade can keep.";
+    /// The text does not tell.
+    pub const PICK_PLATFORM: &str = "FlintTrade can't tell where this script is from. Pick the \
+        platform it was written for.";
+    /// Not a price step.
+    pub const BAD_STEP: &str = "Give a number above 0, such as 0.05.";
+    /// The file could not be read.
+    pub const NOT_TEXT: &str = "That file could not be read as text. Save the script as a text \
+        file, or paste it here.";
+    /// The computer shows no file window.
+    pub const NO_PICKER: &str = "This computer did not open a window to pick a file. Paste the \
+        script here.";
+
+    // How it came out.
+    /// No strategy in it.
+    pub const NONE: &str = "There is no strategy in this script";
+    /// Under it.
+    pub const NONE_DETAIL: &str = "Check that it is the whole script, and that the platform is \
+        right.";
+    /// Lines that affect orders are missing.
+    #[must_use]
+    pub fn blocked(n: usize) -> String {
+        if n == 1 {
+            "1 line that affects orders was not converted".to_owned()
+        } else {
+            format!("{} lines that affect orders were not converted", count(n))
+        }
+    }
+    /// Under it.
+    pub const BLOCKED_DETAIL: &str = "You can save this strategy, but it can't start while they \
+        are missing.";
+    /// Everything converted, some of it with a difference.
+    #[must_use]
+    pub fn changed(n: usize) -> String {
+        if n == 1 {
+            "Converted, and 1 line works differently here".to_owned()
+        } else {
+            format!("Converted, and {} lines work differently here", count(n))
+        }
+    }
+    /// Under it.
+    pub const CHANGED_DETAIL: &str = "Read them before you rely on it. They can change when it \
+        trades.";
+    /// Everything converted.
+    pub const SAME: &str = "Every line that affects orders was converted";
+    /// Under it.
+    pub const SAME_DETAIL: &str = "Test it before you rely on it.";
+    /// What it was read as, when the text told.
+    #[must_use]
+    pub fn read_as(platform: &str) -> String {
+        format!("Read as {platform}")
+    }
+    /// Back to the script and what was asked.
+    pub const CHANGE_SCRIPT: &str = "Change the script";
+
+    // The lines, by what became of them.
+    /// They block starting.
+    pub const MARK_BLOCKED: &str = "Not converted";
+    /// They differ.
+    pub const MARK_CHANGED: &str = "Works differently";
+    /// They have no effect on orders.
+    pub const MARK_LEFT_OUT: &str = "Left out, no effect on orders";
+    /// They do the same.
+    pub const MARK_SAME: &str = "Converted";
+    /// So many lines.
+    #[must_use]
+    pub fn lines(n: usize) -> String {
+        if n == 1 {
+            "1 line".to_owned()
+        } else {
+            format!("{} lines", count(n))
+        }
+    }
+    /// One line, or some next to each other.
+    #[must_use]
+    pub fn at_lines(first: usize, last: usize) -> String {
+        if first == last {
+            format!("Line {first}")
+        } else {
+            format!("Lines {first} to {last}")
+        }
+    }
+    /// More of them than are listed.
+    #[must_use]
+    pub fn more(n: usize) -> String {
+        format!("{} more, marked in the script", count(n))
+    }
+
+    // Saving it.
+    /// Its name's box.
+    pub const NAME: &str = "Name";
+    /// Saves it.
+    pub const SAVE: &str = "Save strategy";
+    /// While it is saved.
+    pub const SAVING: &str = "Saving";
+    /// Beside the button.
+    pub const SAVE_DETAIL: &str = "Saving does not start it.";
+    /// Not saved, with why under it.
+    pub const NOT_SAVED: &str = "Not saved";
+    /// The answer never came.
+    pub const SAVE_UNKNOWN: &str = "The engine did not answer, so it may or may not be saved. \
+        Look under Saved before you save it again.";
+    /// It was saved.
+    #[must_use]
+    pub fn saved(name: &str) -> String {
+        format!("{name} is saved. It is not running.")
+    }
+
+    // The saved ones.
+    /// None yet.
+    pub const NO_SAVED: &str = "No saved strategies yet";
+    /// Under it.
+    pub const NO_SAVED_DETAIL: &str = "Import one from another platform to start.";
+    /// Under the list.
+    pub const SAVED_DETAIL: &str = "None of these is running. FlintTrade can't start a saved \
+        strategy yet.";
+    /// While they are read.
+    pub const READING: &str = "Reading your strategies";
+    /// They could not be read.
+    pub const UNREAD: &str = "Your strategies could not be read";
+    /// Reads again.
+    pub const TRY_AGAIN: &str = "Try again";
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Sign in to the engine to save and see your strategies";
+    /// Under it.
+    pub const NEEDS_ENGINE_DETAIL: &str = "You can import and read a script without it.";
+    /// The way to it.
+    pub const OPEN_SYSTEM: &str = "Open System";
+    /// An engine without the routes.
+    pub const NOT_KEPT: &str = "This engine does not keep strategies";
+    /// Under it.
+    pub const NOT_KEPT_DETAIL: &str = "It is an older one, or it runs on Windows, where this is \
+        still to come. You can import and read a script.";
+    /// A column: its name.
+    pub const COL_NAME: &str = "Strategy";
+    /// A column: where it came from.
+    pub const COL_FROM: &str = "Imported from";
+    /// A column: how many times it was saved.
+    pub const COL_VERSION: &str = "Version";
+    /// A column: when it was last saved.
+    pub const COL_SAVED: &str = "Last saved";
+    /// Made in FlintTrade.
+    pub const MADE_HERE: &str = "Made here";
+    /// Takes one off the list.
+    pub const REMOVE: &str = "Remove";
+    /// It was taken off.
+    #[must_use]
+    pub fn removed(name: &str) -> String {
+        format!("{name} was removed")
+    }
+    /// Brings it back.
+    pub const UNDO: &str = "Undo";
+    /// It could not be changed.
+    pub const NOT_CHANGED: &str = "The engine did not confirm that. Your list is read again.";
 }
 
 /// Words for Practice on the desk: the Mode chip's menu, why Practice
