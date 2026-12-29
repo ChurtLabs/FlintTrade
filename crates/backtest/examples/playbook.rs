@@ -1,10 +1,10 @@
 //! Tests an example playbook on your own candles:
 //!
 //! ```text
-//! cargo run --release -p flinttrade-backtest --example playbook -- FOLDER SYMBOL...
+//! cargo run --release -p flinttrade-backtest --example playbook -- PLAYBOOK FOLDER SYMBOL...
 //! ```
 //!
-//! FOLDER holds `SYMBOL.json` for each NSE share or fund: a list of
+//! PLAYBOOK is `opening_range` or `daily_trend`. FOLDER holds `SYMBOL.json` for each NSE share or fund: a list of
 //! five-minute candles as `[time, open, high, low, close, volume, ...]`, the
 //! oldest first. The record of tries is kept there too, in
 //! `backtest_tries.db`. The year 2026 is sealed, and opened once, only if
@@ -16,7 +16,7 @@ use std::error::Error;
 use std::path::Path;
 use std::time::SystemTime;
 
-use flinttrade_backtest::playbooks::opening_range;
+use flinttrade_backtest::playbooks::{daily_trend, opening_range};
 use flinttrade_backtest::proof::{
     Case, FoldPlan, Marks, Seal, Version, examine, sealed_check, walk_forward,
 };
@@ -38,6 +38,12 @@ type Failure = Box<dyn Error>;
 
 fn main() -> Result<(), Failure> {
     let mut words = std::env::args().skip(1);
+    // A slow playbook trades too rarely to judge in rounds of three months.
+    let (playbook, product, test_days) = match words.next().as_deref() {
+        Some("opening_range") => (opening_range(), Product::Mis, 60),
+        Some("daily_trend") => (daily_trend(), Product::Cnc, 120),
+        _ => return Err("the playbook is opening_range or daily_trend".into()),
+    };
     let folder = words.next().ok_or("give the folder and the symbols")?;
     let folder = Path::new(&folder);
     let cases = words
@@ -45,24 +51,23 @@ fn main() -> Result<(), Failure> {
             let candles = read(&folder.join(format!("{symbol}.json")))?;
             println!("{symbol}: {} candles", candles.len());
             Ok(Case {
-                setup: setup(&symbol)?,
+                setup: setup(&symbol, product)?,
                 candles,
             })
         })
         .collect::<Result<Vec<_>, Failure>>()?;
     let (cases, seal) = Seal::close(cases, date!(2026 - 01 - 01));
 
-    let playbook = opening_range();
     let versions: Vec<_> = playbook
         .versions
         .into_iter()
         .map(|(name, file)| Version::of_file(name, file))
         .collect();
-    let simple = Version::of_file("hold the day", playbook.simple);
+    let simple = Version::of_file("simple", playbook.simple);
     let plan = FoldPlan {
         train_days: 250,
         gap_days: 5,
-        test_days: 60,
+        test_days,
         anchored: false,
     };
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
@@ -91,7 +96,7 @@ fn main() -> Result<(), Failure> {
 
 /// ₹1,00,000 for each symbol and no borrowing, at Dhan's published price with
 /// 0.02% of slippage on every trade.
-fn setup(symbol: &str) -> Result<Setup, Failure> {
+fn setup(symbol: &str, product: Product) -> Result<Setup, Failure> {
     Ok(Setup {
         instrument: Instrument {
             id: InstrumentId::new(Exchange::Nse, symbol)?,
@@ -105,7 +110,7 @@ fn setup(symbol: &str) -> Result<Setup, Failure> {
             lots: LotSchedule::fixed(date!(2020 - 01 - 01), LotTerms::per_unit(1)),
             broker_quantities: Vec::new(),
         },
-        product: Product::Mis,
+        product,
         capital: Decimal::from(100_000),
         margin: Margin::Full,
         brokerage: Brokerage::Published {

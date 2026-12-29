@@ -1,6 +1,6 @@
 //! The example playbooks: what their rules do on candles made by hand.
 
-use flinttrade_backtest::playbooks::{Playbook, opening_range};
+use flinttrade_backtest::playbooks::{Playbook, daily_trend, opening_range};
 use flinttrade_backtest::replay::{Brokerage, Candle, Margin, Setup, Slippage, StrategyReplay};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Exchange, Product};
@@ -10,7 +10,7 @@ use flinttrade_core::instrument::{
 };
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::code;
-use flinttrade_strategy::file::StrategyFile;
+use flinttrade_strategy::file::{Holding, StrategyFile};
 use flinttrade_strategy::orders::OrderState;
 use time::macros::{date, time};
 use time::{Date, Duration};
@@ -86,7 +86,11 @@ fn setup() -> Setup {
 
 /// Every fill: `09:35 buy 104`.
 fn fills(file: &StrategyFile, candles: &[Candle]) -> Vec<String> {
-    let ran = StrategyReplay::run(&setup(), candles, file).expect("run");
+    let mut setup = setup();
+    if file.prices.holding == Holding::Overnight {
+        setup.product = Product::Cnc;
+    }
+    let ran = StrategyReplay::run(&setup, candles, file).expect("run");
     ran.orders
         .iter()
         .filter_map(|update| match &update.state {
@@ -188,12 +192,50 @@ fn the_simple_rule_holds_from_the_morning_to_the_square_off() {
     );
 }
 
+/// Days at one price each, from the first of June on.
+fn days(prices: &[i64]) -> Vec<Candle> {
+    let on = |at: usize| DAY + Duration::days(at as i64);
+    let days = prices.iter().enumerate();
+    days.flat_map(|(at, price)| day(on(at), &[*price]))
+        .collect()
+}
+
+#[test]
+fn the_daily_trend_is_held_from_a_close_above_its_average_to_one_below() {
+    // Twenty even days, then up, up, down, and one more day.
+    let mut prices = vec![100; 20];
+    prices.extend([110, 120, 90, 95]);
+    assert_eq!(
+        fills(version(&daily_trend(), "20 days"), &days(&prices)),
+        ["09:20 buy 120", "09:20 sell 95"]
+    );
+}
+
+#[test]
+fn the_daily_trend_waits_until_its_average_is_known() {
+    let prices: Vec<i64> = (100..119).collect();
+    assert!(fills(version(&daily_trend(), "20 days"), &days(&prices)).is_empty());
+}
+
+#[test]
+fn the_slow_simple_rule_buys_once_and_keeps_it() {
+    assert_eq!(
+        fills(&daily_trend().simple, &days(&[100, 90, 120])),
+        ["09:20 buy 100"]
+    );
+}
+
 #[test]
 fn every_version_is_a_sound_file_with_its_own_name() {
-    let playbook = opening_range();
+    for (playbook, count) in [(opening_range(), 6), (daily_trend(), 3)] {
+        sound(&playbook, count);
+    }
+}
+
+fn sound(playbook: &Playbook, count: usize) {
     let names: std::collections::BTreeSet<_> =
         playbook.versions.iter().map(|(name, _)| name).collect();
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), count);
     for (name, file) in &playbook.versions {
         assert_eq!(file.check(), Ok(()), "{name}");
         // Every rule can be read in the code view.

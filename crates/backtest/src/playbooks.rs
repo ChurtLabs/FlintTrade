@@ -51,6 +51,30 @@ pub fn opening_range() -> Playbook {
     }
 }
 
+/// Trend following on daily prices, held overnight, on five-minute candles of
+/// the NSE cash market: three lengths of the average.
+///
+/// # Panics
+///
+/// Never: its files are part of the program and a test reads them.
+#[must_use]
+pub fn daily_trend() -> Playbook {
+    let file = built_in(include_str!("../playbooks/daily_trend.txt"));
+    let versions = [20, 50, 100]
+        .map(|days| {
+            let version = file
+                .with_setting("days", &SettingValue::Whole(days))
+                .expect("a setting of the file");
+            (format!("{days} days"), version)
+        })
+        .into();
+    Playbook {
+        name: "daily trend",
+        versions,
+        simple: built_in(include_str!("../playbooks/buy_and_hold.txt")),
+    }
+}
+
 fn built_in(text: &str) -> StrategyFile {
     code::read(text).expect("a built-in playbook reads")
 }

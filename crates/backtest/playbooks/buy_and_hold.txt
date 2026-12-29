@@ -1,0 +1,6 @@
+# The simple rule a slow strategy must beat: buy once and keep it.
+strategy("Buy and hold", candle="5m", holding="overnight")
+
+def on_candle():
+    if new_day and position == 0:
+        buy(equity_percent=95)
