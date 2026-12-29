@@ -212,8 +212,8 @@ fn a_pasted_token_is_whose_and_as_long_as_dhan_says() {
 #[test]
 fn nothing_secret_is_ever_printed() {
     let printed = format!("{:?} {:?} {:?}", nobody(), session(), app());
-    assert!(!printed.contains("app-secret"), "{printed}");
-    assert!(!printed.contains("day-token"), "{printed}");
+    assert!(!printed.contains("app-secret"), "a secret was printed");
+    assert!(!printed.contains("day-token"), "a secret was printed");
 }
 
 // ------------------------------------------------------------------ reads

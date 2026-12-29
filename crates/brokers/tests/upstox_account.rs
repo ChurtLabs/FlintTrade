@@ -245,7 +245,7 @@ fn a_pasted_token_for_today_may_trade_and_a_spent_or_broken_one_is_refused() {
 fn nothing_secret_is_ever_printed() {
     let printed = format!("{:?} {:?}", app(), session());
     for secret in ["s&cret", "app key", "made-up-token"] {
-        assert!(!printed.contains(secret), "{printed}");
+        assert!(!printed.contains(secret), "a secret was printed");
     }
 }
 

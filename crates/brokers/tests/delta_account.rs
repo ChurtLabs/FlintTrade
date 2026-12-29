@@ -142,7 +142,7 @@ fn a_sign_in_changes_nothing_at_delta_so_it_never_ends_unknown() {
 fn nothing_secret_is_ever_printed() {
     let account = nobody();
     let printed = format!("{account:?} {:?} {:?}", session(), keys("india_prod"));
-    assert!(!printed.contains("appsecret"), "{printed}");
+    assert!(!printed.contains("appsecret"), "a secret was printed");
 }
 
 // ------------------------------------------------------------------ reads

@@ -234,8 +234,8 @@ fn nothing_is_asked_without_every_field() {
 #[test]
 fn nothing_secret_is_ever_printed() {
     let printed = format!("{:?} {:?} {:?}", nobody(), session(), given(CODES));
-    assert!(!printed.contains("2468"), "{printed}");
-    assert!(!printed.contains("day-token"), "{printed}");
+    assert!(!printed.contains("2468"), "a secret was printed");
+    assert!(!printed.contains("day-token"), "a secret was printed");
 }
 
 // ------------------------------------------------------------------ reads

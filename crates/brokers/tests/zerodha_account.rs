@@ -137,7 +137,7 @@ fn nothing_secret_is_ever_printed() {
     let account = server.zerodha();
     run(account.orders(&session())).expect("orders");
     let printed = format!("{account:?} {:?}", session());
-    assert!(!printed.contains("made-up-token"), "{printed}");
+    assert!(!printed.contains("made-up-token"), "a secret was printed");
 }
 
 // ------------------------------------------------------------------ reads

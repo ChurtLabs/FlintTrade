@@ -265,7 +265,7 @@ fn nothing_secret_is_ever_printed() {
         given(GIVEN)
     );
     for secret in ["app-key", "2468", "trade-token", "trade-sid"] {
-        assert!(!printed.contains(secret), "{printed}");
+        assert!(!printed.contains(secret), "a secret was printed");
     }
 }
 
