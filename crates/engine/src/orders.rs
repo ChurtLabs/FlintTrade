@@ -16,6 +16,7 @@ use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
+use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::closed::{Net, closed_results};
@@ -28,6 +29,7 @@ use http::StatusCode;
 use serde_json::Value;
 
 use crate::contracts::priced_by;
+use crate::day_limits::{range_warning, surveillance_warning};
 use crate::http::{InProcess, Request, Response};
 use crate::live::{
     Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Warnings, decision_check,
@@ -345,7 +347,18 @@ fn send_place(
         admitted.exit,
         |orders, write| orders.place(write, order, admitted.last),
     );
-    with_warnings(answer, admitted.warnings)
+    let Admitted {
+        mut warnings,
+        exit,
+        _turn: turn,
+        ..
+    } = admitted;
+    // The account's next order needn't wait for the range.
+    drop(turn);
+    if answer.status.is_success() && !exit {
+        add_day_limits(state, services, order, &mut warnings);
+    }
+    with_warnings(answer, warnings)
 }
 
 fn send_change(
@@ -523,11 +536,13 @@ pub fn practice_place(
         services.feed.as_ref(),
         now,
     );
-    if !answer.status.is_success() {
-        warnings.one_percent = None;
-    }
     // Not saved now, it is tried again before the next entry.
     let _ = state.keep_practice_guard(now);
+    if !answer.status.is_success() {
+        warnings.one_percent = None;
+    } else if !exit {
+        add_day_limits(state, services, &order, &mut warnings);
+    }
     with_warnings(answer, warnings)
 }
 
@@ -719,6 +734,8 @@ fn sizing(
             && services
                 .contracts
                 .no_intraday(&order.exchange, &order.symbol, now),
+        delivery_only: order.product == flinttrade_core::codes::Product::Mis
+            && measures(services, order).is_some_and(|share| share.delivery_only),
     }
 }
 
@@ -739,6 +756,35 @@ struct Change<'s> {
     to: OrderBody,
     risk_increasing: bool,
     admitted: Admitted<'s>,
+}
+
+/// The surveillance measures on `order`'s share: NSE's own list, for its
+/// shares only.
+fn measures(services: &Services, order: &OrderBody) -> Option<Measures> {
+    (order.exchange == "NSE")
+        .then(|| services.day_limits.measures(&order.symbol))
+        .flatten()
+}
+
+/// Adds to `warnings` what the exchange limits today for an entry that has
+/// gone. The state is let go meanwhile.
+fn add_day_limits(
+    state: &mut Held<'_>,
+    services: &Services,
+    order: &OrderBody,
+    warnings: &mut Warnings,
+) {
+    warnings.surveillance =
+        measures(services, order).and_then(|share| surveillance_warning(order, &share));
+    if order.prices().next().is_none() {
+        return;
+    }
+    let now = services.clock.now();
+    if let Some(key) = services.contracts.key(&order.exchange, &order.symbol, now) {
+        warnings.price_range = state
+            .unlocked(|| services.day_limits.range(&key))
+            .and_then(|range| range_warning(order, range));
+    }
 }
 
 /// The step in rupees that prices of `order`'s contract move in now.

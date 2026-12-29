@@ -342,7 +342,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     nse_lists.keep_loaded(recorder.as_ref());
     host = host.with_listed(ListedRoutes::new(
         listed,
-        nse_lists,
+        Arc::clone(&nse_lists),
         Arc::new(SystemClock),
         workspace.root(),
     ));
@@ -374,6 +374,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),
+            quotes: engine::day_limits::UPSTOX_QUOTES.to_owned(),
+            nse_lists,
             candles: engine::closes::UPSTOX_CANDLES.to_owned(),
             settle_every: engine::SETTLE_EVERY,
             accounts: signed_in,

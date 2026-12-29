@@ -67,6 +67,7 @@
 pub mod ai_permission;
 pub mod bracket;
 pub mod contracts;
+pub mod day_limits;
 pub mod decision;
 pub mod gtt;
 pub mod http;
@@ -216,6 +217,8 @@ pub struct Services {
     pub feed: Box<dyn TickFeed>,
     /// Each contract's lot size and freeze.
     pub contracts: Box<dyn ContractListings>,
+    /// Today's price ranges and surveillance measures.
+    pub day_limits: Box<dyn day_limits::DayLimits>,
     /// The broker's margin for a contract sold first, or a future.
     pub margins: Box<dyn BrokerMargins>,
     /// The closing prices expired contracts settle at.
@@ -248,6 +251,7 @@ impl Services {
             market: Box::new(NoMarket),
             feed: Box::new(NoTickFeed),
             contracts: Box::new(NoListings),
+            day_limits: Box::new(day_limits::NoDayLimits),
             margins: Box::new(NoMargins),
             closes: Box::new(settlement::NoCloses),
             practice: None,

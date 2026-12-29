@@ -74,6 +74,7 @@ pub mod audit;
 pub mod calendar;
 pub mod closes;
 pub mod contracts;
+pub mod day_limits;
 pub mod emergency;
 pub mod margins;
 pub mod studio;
@@ -110,6 +111,7 @@ use tokio::runtime::Handle;
 use self::audit::{AuditedOrders, ChainAudit};
 use self::closes::UpstoxCloses;
 use self::contracts::ContractFiles;
+use self::day_limits::HostDayLimits;
 use self::emergency::FlaskEmergency;
 use self::margins::UpstoxMargins;
 use self::studio::StudioModel;
@@ -117,6 +119,7 @@ use self::ticks::HubTicks;
 use crate::brokers::Accounts;
 use crate::brokers::live::LiveReads;
 use crate::brokers::orders::{LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
+use crate::nse_lists::NseLists;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -332,6 +335,10 @@ pub struct Wiring {
     pub ban_list: String,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
     pub margins: String,
+    /// The broker's full quote ([`day_limits::UPSTOX_QUOTES`]).
+    pub quotes: String,
+    /// NSE's daily lists on shares, kept loaded by whoever made them.
+    pub nse_lists: Arc<NseLists>,
     /// The broker's daily candles ([`closes::UPSTOX_CANDLES`]).
     pub candles: String,
     /// How often Practice contracts past their expiry day are looked for
@@ -407,6 +414,12 @@ pub fn services(
     services.margins = Box::new(UpstoxMargins::new(
         Arc::clone(&wiring.prices),
         &wiring.margins,
+        runtime.clone(),
+    )?);
+    services.day_limits = Box::new(HostDayLimits::new(
+        Arc::clone(&wiring.prices),
+        Arc::clone(&wiring.nse_lists),
+        &wiring.quotes,
         runtime.clone(),
     )?);
     services.closes = Box::new(UpstoxCloses::new(
