@@ -179,8 +179,13 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - **Orders.** A market order fills at the opening price the script sees. Stops and limits are followed through the later candles; when one candle reaches both, the stop comes first and the result says how often that happened. Intraday positions close at the day's last price. Charges and slippage are not in the trades; what compares them adds its own.
 - **Nothing is skipped.** A test has the candles of one symbol. A call that it can't answer, such as another symbol, the option chain, live price streams, threads or the script's own web requests, ends the test with that reason, even when the script catches every error.
 - **A process of its own.** The app holds broker keys, so `test_apart` starts `flinttrade-script` for each test. That process gets the script and the candles, no environment, and is ended when the user stops the test or the time is up.
-- **The download.** Python for WebAssembly is an optional 129 MB file from PyPI. `Python::install` unpacks it only when it is exactly the file that the box's security test used. No screen offers it yet.
+- **The download.** Python for WebAssembly is an optional 129 MB file from PyPI. `Python::install` unpacks it only when it is exactly the file that the box's security test used. The host fetches it into the workspace's `python-box/`, which snapshots and backups leave out.
+- **Without the box.** The host uses this crate with its `box` feature off, so the app itself holds no part of Wasmtime; it starts the `flinttrade-script` program from beside its own.
 - **What it was checked against.** OpenAlgo's EMA Crossover and Supertrend sample scripts, unchanged, gave the same 68 and 100 trades as their own functions called candle by candle outside the box, on made-up candles. It was not compared with a running OpenAlgo.
+
+### Tests on past candles
+
+The host's `/api/v1/strategy-tests` routes (`crates/host/src/strategy_tests.rs`, `docs/API.md`) run a saved strategy, or a script as above, on the price history. They make longer candles from those of a minute with `flinttrade_strategy::candles_of`, which leaves out what traded after the close, such as the closing auction. A strategy fills by its own test rules with no charges, so its trades can be laid beside another platform's list and compared one by one. The backtest that counts charges, slippage and lots is `StrategyReplay`, whose trades differ on purpose: it moves a trailing stop only when a candle has finished, and ignores the file's own fill rules. No screen calls these routes yet.
 
 ### Storage
 

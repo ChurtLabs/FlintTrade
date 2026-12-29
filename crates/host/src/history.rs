@@ -87,14 +87,18 @@ enum Fault {
 
 impl Fault {
     fn answer(self) -> Answer {
-        let (status, code) = match self {
+        let (status, code) = self.code();
+        refuse(status, code)
+    }
+
+    const fn code(self) -> (StatusCode, &'static str) {
+        match self {
             Self::Unavailable => (StatusCode::BAD_GATEWAY, "history_unavailable"),
             Self::SignIn => (StatusCode::CONFLICT, "history_sign_in_needed"),
             Self::TooMany => (StatusCode::TOO_MANY_REQUESTS, "history_busy"),
             Self::Unlisted | Self::Unknown => (StatusCode::NOT_FOUND, "no_history"),
             Self::Store => (StatusCode::INTERNAL_SERVER_ERROR, "history_not_kept"),
-        };
-        refuse(status, code)
+        }
     }
 }
 
@@ -335,6 +339,39 @@ impl History {
             }
         }
         Ok(())
+    }
+
+    /// The days of one ask to the source for candles of `length`, from
+    /// `days.0` to `days.1`.
+    pub(crate) fn parts(length: Length, days: (Date, Date)) -> Vec<(Date, Date)> {
+        history::asks(length, days.0, days.1)
+    }
+
+    /// The finished candles of `days`, downloaded where they never were.
+    /// Pass one of [`Self::parts`] at a time, so a chart gets its turn in
+    /// between.
+    ///
+    /// # Errors
+    ///
+    /// The code [`HISTORY_PATH`] answers with.
+    pub(crate) async fn past(
+        &self,
+        instrument: &InstrumentId,
+        length: Length,
+        days: (Date, Date),
+    ) -> Result<Vec<Kept>, &'static str> {
+        let ask = Ask {
+            instrument: instrument.clone(),
+            length,
+            from: days.0,
+            to: days.1,
+        };
+        self.candles(&ask).await.map_err(|fault| fault.code().1)
+    }
+
+    /// Today, by the clock the history goes by.
+    pub(crate) fn today(&self) -> Date {
+        self.clock.now().date()
     }
 
     async fn candles(&self, ask: &Ask) -> Result<Vec<Kept>, Fault> {

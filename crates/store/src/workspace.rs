@@ -82,6 +82,9 @@ impl Workspace {
 pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";
 /// The backups directory's name inside the workspace.
 pub(crate) const BACKUPS_DIR: &str = "backups";
+/// The folder of the optional Python download for scripts. It can be
+/// downloaded again, so neither a snapshot nor a backup copies it.
+pub const PYTHON_BOX_DIR: &str = "python-box";
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
     // Python's Path.home(): HOME on POSIX, USERPROFILE on Windows.

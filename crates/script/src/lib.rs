@@ -16,17 +16,23 @@
 mod apart;
 mod install;
 mod market;
+#[cfg(feature = "box")]
+mod serve;
 
+#[cfg(feature = "box")]
 use flinttrade_sandbox::{Ended, Limits, Sandbox};
 use serde::{Deserialize, Serialize};
 
-pub use apart::{ApartError, Times, serve, test_apart};
+pub use apart::{ApartError, Times, test_apart};
 pub use install::{Download, InstallError, Python};
 pub use market::{Market, Order, OrderKind, OrderStatus, Product, Setup};
+#[cfg(feature = "box")]
+pub use serve::serve;
 
 use flinttrade_strategy::orders::OrderUpdate;
 
 /// What starts the script in the box and stands in for its platform.
+#[cfg(feature = "box")]
 const GUEST: &str = include_str!("../guest/start.py");
 
 /// How a test ended.
@@ -62,6 +68,7 @@ pub struct Tested {
 
 /// Runs `script` over the candles of `setup`. `python` holds Python for
 /// WebAssembly and its library.
+#[cfg(feature = "box")]
 #[must_use]
 pub fn test(python: &Sandbox, script: &str, setup: &Setup<'_>, limits: Limits) -> Tested {
     let mut market = Market::new(script, setup);

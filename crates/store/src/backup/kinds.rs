@@ -1,5 +1,7 @@
 //! What each workspace file is to a backup.
 
+use crate::workspace::PYTHON_BOX_DIR;
+
 /// How a backup, and a restore, treat a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -120,7 +122,11 @@ pub(super) fn kind(path: &str) -> Kind {
     if name.starts_with("workspace.") && name.ends_with(".bak.json") {
         return Kind::Key;
     }
-    if name.ends_with(".tmp") || name.ends_with(".partial") || name.ends_with(".restoring") {
+    if top == PYTHON_BOX_DIR
+        || name.ends_with(".tmp")
+        || name.ends_with(".partial")
+        || name.ends_with(".restoring")
+    {
         return Kind::Scratch;
     }
     if PRICE_FILES.iter().any(|file| belongs(&lower, file))
