@@ -491,6 +491,7 @@ pub fn by_id(book: &FeedInstruments) -> Option<PriceInstruments> {
             instrument: id(&book.future.instrument_key)?,
             expiry: book.future.expiry,
             lot_size: book.future.lot_size,
+            price_step: None,
         },
         options: PriceOptions {
             expiry: book.options.expiry,
@@ -504,6 +505,7 @@ pub fn by_id(book: &FeedInstruments) -> Option<PriceInstruments> {
                         strike: contract.strike.clone(),
                         kind: contract.kind.clone(),
                         instrument: id(&contract.instrument_key)?,
+                        price_step: None,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,

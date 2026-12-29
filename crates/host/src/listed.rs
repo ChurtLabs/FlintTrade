@@ -4,7 +4,7 @@
 //! - `GET /api/v1/prices/shares?symbols=NSE:RELIANCE,BSE:INFY`: those shares,
 //!   in the order asked for, without the ones not listed.
 //! - `GET /api/v1/prices/shares?find=<text>`: the shares the text finds, the
-//!   best first.
+//!   best first. A share carries the step its prices move in.
 //! - `GET /api/v1/prices/instruments?underlying=RELIANCE`: the index or
 //!   share itself, its nearest future and its nearest option expiry.
 //!
@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use flinttrade_core::Decimal;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
 use flinttrade_engine::market::Exchange;
@@ -177,6 +178,10 @@ impl ListedBook {
     }
 }
 
+fn text(step: Option<Decimal>) -> Option<String> {
+    step.map(|step| step.to_string())
+}
+
 fn instruments(symbol: &str, underlying: &Underlying, today: Date) -> Option<PriceInstruments> {
     let (future, expiry, options) = underlying.nearest(today)?;
     Some(PriceInstruments {
@@ -188,6 +193,7 @@ fn instruments(symbol: &str, underlying: &Underlying, today: Date) -> Option<Pri
             instrument: future.instrument.to_string(),
             expiry: future.expiry,
             lot_size: future.lot_size,
+            price_step: text(future.price_step),
         },
         options: PriceOptions {
             expiry,
@@ -199,6 +205,7 @@ fn instruments(symbol: &str, underlying: &Underlying, today: Date) -> Option<Pri
                     strike: contract.strike.to_string(),
                     kind: if contract.call { "CE" } else { "PE" }.to_owned(),
                     instrument: contract.instrument.to_string(),
+                    price_step: text(contract.price_step),
                 })
                 .collect(),
         },
@@ -360,10 +367,14 @@ fn named(list: &str) -> Option<Vec<(Exchange, String)>> {
 }
 
 fn shown(share: &Share) -> Value {
-    json!({
+    let mut shown = json!({
         "exchange": share.instrument.exchange().code(),
         "symbol": share.symbol,
         "company": share.company,
         "instrument": share.instrument.to_string(),
-    })
+    });
+    if let Some(step) = text(share.price_step) {
+        shown["price_step"] = step.into();
+    }
+    shown
 }

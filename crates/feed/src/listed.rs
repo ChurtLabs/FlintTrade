@@ -31,6 +31,8 @@ pub struct Share {
     pub company: String,
     /// Its id for live prices, `NSE:INE002A01018`.
     pub instrument: InstrumentId,
+    /// The step in rupees its prices move in; `None` when not known.
+    pub price_step: Option<Decimal>,
 }
 
 /// A future.
@@ -42,6 +44,8 @@ pub struct Future {
     pub expiry: Date,
     /// Its units in a lot; 0 when not known.
     pub lot_size: u32,
+    /// The step in rupees its prices move in; `None` when not known.
+    pub price_step: Option<Decimal>,
 }
 
 /// One strike's call or put.
@@ -53,6 +57,8 @@ pub struct OptionContract {
     pub call: bool,
     /// Its id.
     pub instrument: InstrumentId,
+    /// The step in rupees its prices move in; `None` when not known.
+    pub price_step: Option<Decimal>,
 }
 
 /// One expiry's options.
@@ -110,6 +116,7 @@ struct Row {
     expiry: Value,
     strike_price: Value,
     lot_size: Value,
+    tick_size: Value,
 }
 
 /// Whether an ISIN is of something that trades as a share does: equity
@@ -147,11 +154,19 @@ impl Row {
             symbol,
             company: company.to_owned(),
             instrument,
+            price_step: self.step(),
         })
     }
 
     fn expiry(&self) -> Option<Date> {
         IstDateTime::from_unix_millis(self.expiry.as_i64()?).map(IstDateTime::date)
+    }
+
+    /// The file gives it in paise.
+    fn step(&self) -> Option<Decimal> {
+        number(&self.tick_size)
+            .filter(|paise| *paise > Decimal::ZERO)
+            .map(|paise| (paise / Decimal::ONE_HUNDRED).normalize())
     }
 
     fn lot(&self) -> u32 {
@@ -170,7 +185,11 @@ impl Listed {
     pub fn from_upstox(json: &[u8]) -> Option<Self> {
         let rows: Vec<Row> = serde_json::from_slice(json).ok()?;
         let mut listed = Self::default();
-        for row in &rows {
+        // A warrant or a partly paid share can carry its share's own code,
+        // which then names the share, in the series ordinary shares trade in.
+        let ordinary = |row: &&Row| row.instrument_type.as_str() == Some("EQ");
+        let (first, rest): (Vec<_>, Vec<_>) = rows.iter().partition(ordinary);
+        for row in first.into_iter().chain(rest) {
             match row.segment.as_str() {
                 Some("NSE_EQ" | "BSE_EQ") => {
                     if let Some(share) = row.share()
@@ -206,6 +225,7 @@ impl Listed {
         let spot = instrument_for(row.underlying_key.as_str()?).ok()?;
         let expiry = row.expiry()?;
         let lot_size = row.lot();
+        let price_step = row.step();
         let call = match row.instrument_type.as_str()? {
             "FUT" => None,
             "CE" => Some(true),
@@ -241,12 +261,14 @@ impl Listed {
                 strike,
                 call,
                 instrument,
+                price_step,
             });
         } else {
             underlying.futures.push(Future {
                 instrument,
                 expiry,
                 lot_size,
+                price_step,
             });
         }
         Some(())

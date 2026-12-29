@@ -205,6 +205,66 @@ fn gives_the_nearest_future_and_expiry_of_an_index_or_a_share() {
 }
 
 #[test]
+fn reads_each_price_step_in_rupees_from_the_files_paise() {
+    let itc = ("ITC", "NSE_EQ|INE154A01025");
+    let day = date!(2026 - 12 - 29);
+    let stepped = |mut row: Value, step: Value| {
+        row["tick_size"] = step;
+        row
+    };
+    let share = |symbol: &str, isin: &str| equity("NSE", symbol, symbol, isin, isin);
+    let listed = read(&[
+        stepped(share("ITC", "INE154A01025"), json!(5.0)),
+        stepped(share("MRF", "INE883A01011"), json!(500)),
+        stepped(share("ZERO", "INE000A01011"), json!(0.0)),
+        stepped(share("TEXT", "INE001A01011"), json!("5.0")),
+        share("NONE", "INE002B01011"),
+        stepped(contract("FUT", 1, itc, day, 0.0), json!(10.0)),
+        stepped(contract("CE", 2, itc, day, 262.5), json!(5)),
+        contract("PE", 3, itc, day, 262.5),
+    ])
+    .unwrap();
+    let text = |step: Option<flinttrade_core::Decimal>| step.map(|step| step.to_string());
+    for (symbol, step) in [
+        ("ITC", Some("0.05")),
+        ("MRF", Some("5")),
+        ("ZERO", None),
+        ("TEXT", None),
+        ("NONE", None),
+    ] {
+        let read = text(listed.share(symbol).unwrap().price_step);
+        assert_eq!(read.as_deref(), step, "{symbol}");
+    }
+    let (future, _, options) = listed.underlying("ITC").unwrap().nearest(day).unwrap();
+    assert_eq!(text(future.price_step).as_deref(), Some("0.1"));
+    let steps: Vec<_> = options
+        .contracts
+        .iter()
+        .map(|c| text(c.price_step))
+        .collect();
+    assert_eq!(steps, [Some("0.05".to_owned()), None]);
+}
+
+#[test]
+fn a_share_is_told_from_a_warrant_or_part_paid_share_of_its_symbol() {
+    let row = |series: &str, isin: &str| {
+        let mut row = equity("NSE", "MOTHERSON", "SAMVARDHANA MOTHERSON", isin, isin);
+        row["instrument_type"] = json!(series);
+        row
+    };
+    let (own, other) = (row("EQ", "INE775A01035"), row("D1", "INE775A01043"));
+    for rows in [[own.clone(), other.clone()], [other.clone(), own]] {
+        let listed = read(&rows).unwrap();
+        let share = listed.share("MOTHERSON").unwrap();
+        assert_eq!(share.instrument.to_string(), "NSE:INE775A01035");
+        assert_eq!(find([&listed], "motherson").len(), 1, "found once");
+    }
+    // One in another series alone, as a share moved to BE is, still counts.
+    let alone = read(&[other]).unwrap();
+    assert!(alone.share("MOTHERSON").is_some());
+}
+
+#[test]
 fn a_file_that_says_nothing_is_refused() {
     assert!(Listed::from_upstox(b"<html>").is_none());
     assert!(Listed::from_upstox(b"[]").is_none());

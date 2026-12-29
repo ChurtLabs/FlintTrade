@@ -41,6 +41,7 @@ fn equity(exchange: &str, symbol: &str, name: &str, isin: &str) -> Value {
     json!({
         "segment": format!("{exchange}_EQ"), "isin": isin, "name": name, "trading_symbol": symbol,
         "instrument_key": format!("{exchange}_EQ|{isin}"), "instrument_type": "EQ",
+        "tick_size": if exchange == "NSE" { json!(10.0) } else { json!(null) },
     })
 }
 
@@ -48,6 +49,7 @@ fn contract(segment: &str, kind: &str, token: u32, on: (&str, &str), strike: f64
     json!({
         "segment": segment, "instrument_type": kind, "instrument_key": format!("{segment}|{token}"),
         "underlying_symbol": on.0, "underlying_key": on.1, "strike_price": strike, "lot_size": 20,
+        "tick_size": 5.0,
         "expiry": datetime!(2026-12-24 23:59:59 +5:30).unix_timestamp() * 1000,
     })
 }
@@ -178,7 +180,7 @@ async fn names_and_finds_shares_without_a_broker() {
         answer,
         json!({"shares": [
             {"exchange": "BSE", "symbol": "ITC", "company": "ITC LTD.", "instrument": "BSE:INE154A01025"},
-            {"exchange": "NSE", "symbol": "M&M", "company": "MAHINDRA & MAHINDRA LTD", "instrument": "NSE:INE101A01026"},
+            {"exchange": "NSE", "symbol": "M&M", "company": "MAHINDRA & MAHINDRA LTD", "instrument": "NSE:INE101A01026", "price_step": "0.1"},
         ]})
     );
     host.loaded(&format!("{SHARES}?symbols=NSE:ITC")).await;
@@ -217,9 +219,9 @@ async fn gives_the_contracts_of_any_index_or_share() {
         json!({
             "underlying": "ITC",
             "index": {"instrument": "NSE:INE154A01025"},
-            "future": {"instrument": "NFO:1", "expiry": "2026-12-24", "lot_size": 20},
+            "future": {"instrument": "NFO:1", "expiry": "2026-12-24", "lot_size": 20, "price_step": "0.05"},
             "options": {"expiry": "2026-12-24", "lot_size": 20, "contracts": [
-                {"strike": "262.5", "kind": "CE", "instrument": "NFO:2"},
+                {"strike": "262.5", "kind": "CE", "instrument": "NFO:2", "price_step": "0.05"},
             ]},
         })
     );
