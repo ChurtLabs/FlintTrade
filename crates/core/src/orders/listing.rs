@@ -73,6 +73,9 @@ impl ListingFault {
 pub struct ContractListing {
     /// `None` marks a contract listed twice with different terms.
     contracts: HashMap<Key, Option<ContractTerms>>,
+    /// The broker's key for each underlying's own price, by exchange and
+    /// name; `None` for one the file gives two of.
+    underlyings: HashMap<(Exchange, String), Option<String>>,
 }
 
 /// One row, with only the fields read here. Each is read on its own, so a row
@@ -83,6 +86,7 @@ struct Row {
     segment: Value,
     instrument_type: Value,
     underlying_symbol: Value,
+    underlying_key: Value,
     expiry: Value,
     strike_price: Value,
     lot_size: Value,
@@ -168,7 +172,21 @@ impl ContractListing {
     pub fn from_upstox(json: &[u8]) -> Result<Self, ListingFault> {
         let rows: Vec<Row> = serde_json::from_slice(json).map_err(|_| ListingFault::Unreadable)?;
         let mut contracts: HashMap<Key, Option<ContractTerms>> = HashMap::new();
-        for (key, terms) in rows.iter().filter_map(Row::contract) {
+        let mut underlyings: HashMap<(Exchange, String), Option<String>> = HashMap::new();
+        for row in &rows {
+            let Some((key, terms)) = row.contract() else {
+                continue;
+            };
+            if let Some(price) = row.underlying_key.as_str().filter(|key| !key.is_empty()) {
+                underlyings
+                    .entry((key.exchange, key.underlying.clone()))
+                    .and_modify(|held| {
+                        if held.as_deref() != Some(price) {
+                            *held = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(price.to_owned()));
+            }
             contracts
                 .entry(key)
                 .and_modify(|held| {
@@ -181,7 +199,10 @@ impl ContractListing {
         if contracts.is_empty() {
             return Err(ListingFault::NoContracts);
         }
-        Ok(Self { contracts })
+        Ok(Self {
+            contracts,
+            underlyings,
+        })
     }
 
     /// How many contracts it lists.
@@ -194,6 +215,17 @@ impl ContractListing {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.contracts.is_empty()
+    }
+
+    /// The broker's key for the price `underlying`'s contracts on `exchange`
+    /// settle at (`NSE_INDEX|Nifty 50`); `None` when the file does not give
+    /// one.
+    #[must_use]
+    pub fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<&str> {
+        let exchange = Exchange::from_code(exchange).ok()?;
+        self.underlyings
+            .get(&(exchange, normalise_symbol(underlying)))?
+            .as_deref()
     }
 
     /// The terms of the contract FlintTrade spells `symbol` on `exchange`
@@ -255,6 +287,30 @@ mod tests {
 
     fn listing(rows: &[Value]) -> ContractListing {
         ContractListing::from_upstox(json!(rows).to_string().as_bytes()).expect("listing")
+    }
+
+    #[test]
+    fn an_underlyings_own_key_is_kept_unless_the_file_gives_two() {
+        let expiry = Date::from_calendar_date(2026, time::Month::December, 29).expect("date");
+        let keyed = |underlying: &str, key: &str| {
+            let mut row = row("NSE_FO", "CE", underlying, expiry, 65);
+            row["underlying_key"] = json!(key);
+            row
+        };
+        let file = listing(&[
+            keyed("NIFTY", "NSE_INDEX|Nifty 50"),
+            keyed("NIFTY", "NSE_INDEX|Nifty 50"),
+            keyed("SBIN", "NSE_EQ|INE062A01020"),
+            keyed("SBIN", "NSE_EQ|other"),
+            row("NSE_FO", "CE", "TCS", expiry, 175),
+        ]);
+        assert_eq!(
+            file.underlying_key("NFO", "NIFTY"),
+            Some("NSE_INDEX|Nifty 50")
+        );
+        for (exchange, name) in [("NFO", "SBIN"), ("NFO", "TCS"), ("BFO", "NIFTY")] {
+            assert_eq!(file.underlying_key(exchange, name), None, "{name}");
+        }
     }
 
     fn terms(lot_size: u64) -> Option<ContractTerms> {

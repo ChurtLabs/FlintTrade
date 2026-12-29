@@ -40,6 +40,13 @@ pub trait ContractListings: Send + Sync {
     /// The terms of `symbol` on `exchange` at `at`; `None` when not known.
     fn terms(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<ContractTerms>;
 
+    /// The broker's key for the price `underlying`'s contracts on `exchange`
+    /// settle at; `None` when not known.
+    fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
+        let _ = (exchange, underlying);
+        None
+    }
+
     /// Whether the futures and options on the stock `underlying` are in the
     /// exchanges' ban at `at`: only orders that reduce a position are taken.
     /// False when the day's list is not held.
@@ -60,6 +67,10 @@ pub trait ContractListings: Send + Sync {
 impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
     fn terms(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<ContractTerms> {
         (**self).terms(exchange, symbol, at)
+    }
+
+    fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
+        (**self).underlying_key(exchange, underlying)
     }
 
     fn banned(&self, underlying: &str, at: IstDateTime) -> bool {
@@ -218,6 +229,19 @@ impl ContractListings for LoadedListings {
             _ => None,
         }?;
         (*day == file_day(at)).then(|| listing.terms(exchange, symbol))?
+    }
+
+    // From any day's file: an underlying keeps its key.
+    fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        let (_, listing) = match exchange {
+            "NFO" => held.nse.as_ref(),
+            "BFO" => held.bse.as_ref(),
+            _ => None,
+        }?;
+        listing
+            .underlying_key(exchange, underlying)
+            .map(str::to_owned)
     }
 
     fn banned(&self, underlying: &str, at: IstDateTime) -> bool {

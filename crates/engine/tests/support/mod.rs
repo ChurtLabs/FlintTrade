@@ -28,6 +28,7 @@ use flinttrade_engine::margins::{BrokerMargins, Opening};
 use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::pin::{PinAnswer, PinCheck};
 use flinttrade_engine::session::TokenVerifier;
+use flinttrade_engine::settlement::ClosingPrices;
 use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
 use flinttrade_store::EmergencyJournal;
 use flinttrade_store::emergency_journal::EmergencySource;
@@ -83,6 +84,9 @@ pub struct World {
     pub while_asked: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
+    /// The closing prices by broker key, and what was asked for.
+    pub closes: BTreeMap<String, Decimal>,
+    pub close_asks: Vec<(String, Date)>,
     /// The stocks in the F&O ban.
     pub banned: Vec<String>,
     /// The day's Live fills.
@@ -199,12 +203,28 @@ impl ContractListings for Shared {
         self.with(|w| w.terms.get(&format!("{exchange}:{symbol}")).copied())
     }
 
+    fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
+        (exchange == "NFO").then(|| match underlying {
+            "NIFTY" => "NSE_INDEX|Nifty 50".to_owned(),
+            stock => format!("NSE_EQ|{stock}"),
+        })
+    }
+
     fn banned(&self, underlying: &str, _at: IstDateTime) -> bool {
         self.with(|w| w.banned.iter().any(|name| name == underlying))
     }
 
     fn no_intraday(&self, _exchange: &str, symbol: &str, _at: IstDateTime) -> bool {
         self.with(|w| w.no_intraday.iter().any(|name| name == symbol))
+    }
+}
+
+impl ClosingPrices for Shared {
+    fn close_on(&self, key: &str, expiry: Date, _today: Date) -> Option<Decimal> {
+        self.with(|w| {
+            w.close_asks.push((key.to_owned(), expiry));
+            w.closes.get(key).copied()
+        })
     }
 }
 
@@ -401,6 +421,7 @@ fn build(
     services.feed = Box::new(shared.clone());
     services.contracts = Box::new(shared.clone());
     services.margins = Box::new(shared.clone());
+    services.closes = Box::new(shared.clone());
     services.mode_switch = Box::new(shared.clone());
     services.emergency = Box::new(shared.clone());
     services.audit = Box::new(shared.clone());

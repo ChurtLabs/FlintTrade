@@ -190,7 +190,7 @@ pub fn unavailable() -> Response {
 }
 
 /// Works one change on the book: on the saved account when there is one.
-fn work<T>(
+pub(crate) fn work<T>(
     store: &mut Option<PracticeStore>,
     book: &mut PracticeBook,
     now: IstDateTime,
@@ -328,7 +328,7 @@ impl PracticeDesk {
         self.synced(now).map_err(|_| unavailable())
     }
 
-    fn synced(&mut self, now: IstDateTime) -> Result<(), PracticeStoreError> {
+    pub(crate) fn synced(&mut self, now: IstDateTime) -> Result<(), PracticeStoreError> {
         match &mut self.store {
             Some(store) => store.sync(&mut self.book, now),
             None => Ok(()),

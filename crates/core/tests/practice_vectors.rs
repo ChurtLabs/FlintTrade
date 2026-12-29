@@ -30,7 +30,7 @@ use rust_decimal::RoundingStrategy;
 use serde_json::{Map, Value, json};
 use time::{Date, Time};
 
-const REGISTER: &str = "practice-exact-money";
+const REGISTERS: [&str; 2] = ["practice-exact-money", "practice-expiry-settlement"];
 const ANY: &str = "<not compared>";
 
 fn vectors() -> Value {
@@ -412,7 +412,14 @@ fn run(book: &mut PracticeBook, op: &str, args: &Value, now: IstDateTime) -> Val
                 time::macros::format_description!("[year]-[month]-[day]"),
             )
             .expect("date");
-            match book.settle_expired_options(&prices, today, now) {
+            // The sandbox priced an underlying, whatever the expiry.
+            let priced = |name: &str| prices.get(name).copied();
+            let prices = book
+                .expired(today)
+                .into_iter()
+                .filter_map(|due| priced(&due.underlying).map(|price| (due, price)))
+                .collect();
+            match book.settle_expired(&prices, today, now) {
                 Ok(outcome) => json!({
                     "settled": outcome.settled.iter().map(|settled| json!({
                         "symbol": settled.symbol,
@@ -649,7 +656,7 @@ fn practice_book_matches_the_sandbox() {
             let answer = run(&mut book, op, &step["args"], now);
             let path = format!("{name} #{index} {op}");
             if let Some(expected) = step.get("rust") {
-                assert_eq!(text(&step["register"]), REGISTER);
+                assert!(REGISTERS.contains(&text(&step["register"])));
                 registered += 1;
                 // An object names only the fields the exact answer changes.
                 match expected.as_object() {
@@ -682,13 +689,13 @@ fn practice_book_matches_the_sandbox() {
         }
     }
     assert_eq!(sequences.len(), 25);
-    assert_eq!(steps, 178);
-    assert_eq!(registered, 2);
+    assert_eq!(steps, 177);
+    assert_eq!(registered, 3);
     eprintln!(
         "{} values compared, {} amounts differ in float noise",
         tally.values, tally.float_noise
     );
     assert!(tally.values > 15_000, "{} values", tally.values);
     // Float noise only: the averages and sums that floats round.
-    assert_eq!(tally.float_noise, 197, "amounts that differ in float noise");
+    assert_eq!(tally.float_noise, 195, "amounts that differ in float noise");
 }
