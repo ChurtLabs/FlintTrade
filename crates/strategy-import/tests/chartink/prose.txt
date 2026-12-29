@@ -1,0 +1,3 @@
+NotConverted | Buy shares when they go up
+    -> buy shares when they go up isn't read here yet
+* No condition of this scan could be read.

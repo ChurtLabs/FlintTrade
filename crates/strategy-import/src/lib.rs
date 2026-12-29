@@ -1,7 +1,8 @@
 //! Turns strategies from other platforms into FlintTrade's strategy file.
 //!
-//! [`pine`] reads TradingView's Pine Script and [`flow`] OpenAlgo's Flow
-//! workflows. An import is a [`StrategyFile`] and a [`Report`] that marks
+//! [`pine`] reads TradingView's Pine Script, [`python`] scripts and notebooks
+//! for Python's trading libraries, [`flow`] OpenAlgo's Flow workflows and
+//! [`chartink`] Chartink's scans. An import is a [`StrategyFile`] and a [`Report`] that marks
 //! every line of the original as converted, changed, not converted or left
 //! out. A line that affects orders and could
 //! not be converted stays in the file as
@@ -19,6 +20,7 @@ use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::CandleSize;
 
+pub mod chartink;
 pub mod compare;
 pub mod flow;
 pub mod pine;

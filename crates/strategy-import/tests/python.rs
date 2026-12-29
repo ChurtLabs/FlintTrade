@@ -192,3 +192,37 @@ fn notebooks_are_read_as_one_script() {
     assert!(empty.strategy.is_none());
     assert_eq!(empty.report.notes, ["This notebook has no code in it."]);
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+    /// A script with lines left out or swapped still gets a report, and a
+    /// strategy only when it can be saved.
+    #[test]
+    fn a_damaged_script_gets_an_answer(
+        script in 0..39_usize,
+        gone in proptest::collection::vec(0..80_usize, 0..6),
+        swapped in proptest::collection::vec((0..80_usize, 0..80_usize), 0..4),
+    ) {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/python");
+        let mut paths: Vec<PathBuf> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|kind| kind == "py"))
+            .collect();
+        paths.sort();
+        let text = fs::read_to_string(&paths[script % paths.len()]).unwrap();
+        let mut lines: Vec<&str> = text.lines().collect();
+        for (a, b) in swapped {
+            let count = lines.len();
+            lines.swap(a % count, b % count);
+        }
+        for line in gone {
+            let at = line % lines.len();
+            lines[at] = "";
+        }
+        let import = python::convert(&lines.join("\n"), &common::options());
+        if let Some(file) = import.strategy {
+            proptest::prop_assert!(file.check().is_ok());
+        }
+    }
+}

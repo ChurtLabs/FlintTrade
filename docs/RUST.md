@@ -124,6 +124,13 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - Refused by name: options picked by strike, baskets, a second instrument, monthly candles, changing or cancelling one order by its number, waiting in the middle of a run, and workflows started by a webhook, an order, a button or one fixed date.
 - `tests/flow/` holds workflows with the report and code expected of each. `tests/flow_walk.rs` converts random ones and compares the position after every candle with a separate walker written from OpenAlgo's description of a run. Nothing has been compared with a running OpenAlgo.
 
+**Chartink.** `chartink::convert` reads a scan's formula, or its filters as copied from the scan's page, into an entry rule with one report line for each condition. A scan has no orders and does not say when to get out, so the file keeps a line that stops it from running until the user adds an exit.
+
+- The strategy's candle is the smallest one the scan uses. A filter on a larger candle that is still being formed reads the last finished one here, and its line is marked changed. The price now and the day's open are the same either way.
+- Chartink publishes no full description of its formulas. The importer was written from its examples, and nothing has been compared with a running scan; every report says so.
+- Refused by name: company figures such as market cap, monthly and longer candles, stochastics, and any measure the importer does not know.
+- `tests/chartink/` holds scans with the report and code expected of each.
+
 ### Storage
 
 `flinttrade-store` owns the workspace on disk. It resolves the workspace exactly as the backend does (`FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, then the platform default), claims it with the same two kernel locks the backend holds, `<parent>/.<name>.backend-instance.lock` and `backend_instance.lock`, and opens SQLite databases with the backend's pragmas (WAL, `synchronous` NORMAL or FULL, foreign keys on). While the Python backend is running, the store's commands refuse to touch the workspace, and the backend will not start while one of them holds it.
