@@ -47,6 +47,7 @@ pub mod errors;
 pub mod metrics;
 pub mod money;
 pub mod monte_carlo;
+pub mod playbooks;
 pub mod proof;
 pub mod replay;
 pub mod session;
