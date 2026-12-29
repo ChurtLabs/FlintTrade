@@ -1,0 +1,105 @@
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class MacdAtr(bt.Strategy):
+LeftOut |     '''The manual example of Backtrader's documentation, with a trailing stop.'''
+Converted |     params = (
+Converted |         ('macd1', 12),
+Converted |         ('macd2', 26),
+Converted |         ('macdsig', 9),
+Converted |         ('atrperiod', 14),
+Converted |         ('atrdist', 3.0),
+Converted |         ('smaperiod', 30),
+Converted |         ('dirperiod', 10),
+Converted |     )
+Blank | 
+LeftOut |     def notify_order(self, order):
+LeftOut |         if order.status == order.Completed:
+LeftOut |             pass
+Blank | 
+LeftOut |         if not order.alive():
+LeftOut |             self.order = None  # indicate no order is pending
+Blank | 
+Converted |     def __init__(self):
+Converted |         self.macd = bt.indicators.MACD(self.data,
+Converted |                                        period_me1=self.p.macd1,
+Converted |                                        period_me2=self.p.macd2,
+Converted |                                        period_signal=self.p.macdsig)
+Blank |         # Cross of macd.macd and macd.signal
+Changed |         self.mcross = bt.indicators.CrossOver(self.macd.macd, self.macd.signal)
+    -> when two lines only touch and part again, Backtrader and FlintTrade can count the cross on another candle
+Blank |         # To set the stop price
+Converted |         self.atr = bt.indicators.ATR(self.data, period=self.p.atrperiod)
+Blank |         # Control market trend
+Converted |         self.sma = bt.indicators.SMA(self.data, period=self.p.smaperiod)
+Converted |         self.smadir = self.sma - self.sma(-self.p.dirperiod)
+Blank | 
+Converted |     def start(self):
+Converted |         self.order = None  # sentinel to avoid operrations on pending order
+Blank | 
+Converted |     def next(self):
+LeftOut |         if self.order:
+LeftOut |             return  # pending order execution
+Blank | 
+Converted |         if not self.position:  # not in the market
+Converted |             if self.mcross[0] > 0.0 and self.smadir < 0.0:
+Converted |                 self.order = self.buy()
+Converted |                 pdist = self.atr[0] * self.p.atrdist
+Converted |                 self.pstop = self.data.close[0] - pdist
+Blank | 
+Converted |         else:  # in the market
+Converted |             pclose = self.data.close[0]
+Converted |             pstop = self.pstop
+Blank | 
+Converted |             if pclose < pstop:
+Converted |                 self.close()  # stop met - get out
+Converted |             else:
+Converted |                 pdist = self.atr[0] * self.p.atrdist
+Blank |                 # Update only if greater than
+Converted |                 self.pstop = max(pstop, pclose - pdist)
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+LeftOut |                                         timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.addstrategy(MacdAtr)
+Converted | cerebro.broker.set_cash(1000000)
+Converted | cerebro.addsizer(bt.sizers.FixedSize, stake=2)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("MacdAtr", candle="15m", holding="overnight")
+
+macd1 = setting(12)
+macd2 = setting(26)
+macdsig = setting(9)
+atrperiod = setting(14)
+atrdist = setting(3.0)
+smaperiod = setting(30)
+dirperiod = setting(10)
+
+macd_ = macd(close, macd1, macd2, macdsig)
+macd_signal_ = macd_signal(close, macd1, macd2, macdsig)
+atr_true_range = max(high, close[1]) - min(low, close[1])
+atr_ = rma(atr_true_range, atrperiod)
+sma_ = sma(close, smaperiod)
+smadir = sma_ - sma_[dirperiod]
+
+pstop = remember(None)
+
+def on_candle():
+    # Backtrader starts once every indicator has a value.
+    if not is_missing((macd_ - macd_signal_)[1]):
+        # not in the market
+        if position == 0:
+            if crosses_above(macd_, macd_signal_) and smadir < 0:
+                buy(units=2)
+                pstop = close - atr_ * atrdist
+        else:
+            condition = close < pstop
+            if condition:
+                # stop met - get out
+                close_position()
+            else:
+                pstop = max(pstop, close - atr_ * atrdist)

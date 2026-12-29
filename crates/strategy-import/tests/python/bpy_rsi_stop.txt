@@ -1,0 +1,43 @@
+LeftOut | from backtesting import Backtest, Strategy
+LeftOut | import pandas as pd
+LeftOut | import talib
+Blank | 
+Blank | 
+Converted | class RsiOscillator(Strategy):
+Converted |     upper_bound = 65
+Converted |     lower_bound = 35
+Converted |     rsi_window = 14
+Blank | 
+Converted |     def init(self):
+Converted |         self.rsi = self.I(talib.RSI, self.data.Close, self.rsi_window)
+Blank | 
+Converted |     def next(self):
+Converted |         price = self.data.Close[-1]
+Converted |         if self.rsi[-1] < self.lower_bound and not self.position:
+Converted |             self.buy(size=7, sl=price * 0.99, tp=price * 1.015)
+Converted |         elif self.position and self.rsi[-1] > self.upper_bound:
+Converted |             self.position.close()
+Blank | 
+Blank | 
+Converted | if __name__ == '__main__':
+LeftOut |     df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+    -> it is made from a file or a download; FlintTrade brings its own prices
+Converted |     Backtest(df, RsiOscillator, cash=1000000).run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("RsiOscillator", candle="15m", holding="overnight")
+
+upper_bound = setting(65)
+lower_bound = setting(35)
+rsi_window = setting(14)
+
+rsi_ = rsi(close, rsi_window)
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(rsi_[1]):
+        if rsi_ < lower_bound and position == 0:
+            buy(units=7, stop_price=close * 0.99, target_price=close * 1.015)
+        elif position != 0 and rsi_ > upper_bound:
+            close_position()

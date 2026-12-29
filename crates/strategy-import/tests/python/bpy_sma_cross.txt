@@ -1,0 +1,55 @@
+LeftOut | from backtesting import Backtest, Strategy
+LeftOut | from backtesting.lib import crossover
+LeftOut | from backtesting.test import SMA
+LeftOut | import pandas as pd
+Blank | 
+LeftOut | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+    -> it is made from a file or a download; FlintTrade brings its own prices
+Blank | 
+Blank | 
+Converted | class SmaCross(Strategy):
+Converted |     n1 = 10
+Converted |     n2 = 20
+Blank | 
+Converted |     def init(self):
+Converted |         close = self.data.Close
+Converted |         self.sma1 = self.I(SMA, close, self.n1)
+Converted |         self.sma2 = self.I(SMA, close, self.n2)
+Blank | 
+Converted |     def next(self):
+Converted |         if crossover(self.sma1, self.sma2):
+Converted |             self.position.close()
+Changed |             self.buy()
+    -> backtesting.py sizes a part of the account at the price it fills at, and here it is sized at the candle's close, so the number of units can differ
+Converted |         elif crossover(self.sma2, self.sma1):
+Converted |             self.position.close()
+Changed |             self.sell()
+    -> backtesting.py sizes a part of the account at the price it fills at, and here it is sized at the candle's close, so the number of units can differ
+Blank | 
+Blank | 
+Converted | bt = Backtest(data, SmaCross, cash=1_000_000, commission=0)
+    -> a test here uses your broker's own charges
+LeftOut | stats = bt.run()
+    -> it is the test's result
+LeftOut | print(stats)
+LeftOut | bt.plot()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("SmaCross", candle="15m", holding="overnight")
+
+n1 = setting(10)
+n2 = setting(20)
+
+sma1 = sma(close, n1)
+sma2 = sma(close, n2)
+
+exits(open_entries=1000)
+
+def on_candle():
+    if sma1[1] < sma2[1] and sma1 > sma2:
+        close_position()
+        buy(equity_percent=99.99)
+    elif sma2[1] < sma1[1] and sma2 > sma1:
+        close_position()
+        sell(equity_percent=99.99)

@@ -1,0 +1,94 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+LeftOut | from backtesting import Backtest, Strategy
+Blank | 
+Converted | STAKE = 5
+Blank | 
+Blank | 
+Converted | def EMA(values, n):
+LeftOut |     """Exponential moving average"""
+Converted |     return pd.Series(values).ewm(span=n, adjust=False).mean()
+Blank | 
+Blank | 
+Converted | def ATR(high, low, close, n=14):
+Converted |     high, low, close = pd.Series(high), pd.Series(low), pd.Series(close)
+Converted |     prev = close.shift(1)
+Converted |     tr = pd.concat([high - low, (high - prev).abs(), (low - prev).abs()], axis=1).max(axis=1)
+Converted |     return tr.rolling(n).mean()
+Blank | 
+Blank | 
+Converted | def BBANDS(data, n, k):
+Converted |     s = pd.Series(data.Close)
+Converted |     mean = s.rolling(n).mean()
+Converted |     std = s.rolling(n).std()
+Converted |     return mean - k * std, mean + k * std
+Blank | 
+Blank | 
+Converted | class Pullback(Strategy):
+Converted |     fast = 12
+Converted |     slow = 50
+Converted |     k = 1.0
+Blank | 
+Converted |     def init(self):
+LeftOut |         super().init()
+Converted |         self.ema_fast = self.I(EMA, self.data.Close, self.fast)
+Converted |         self.ema_slow = self.I(EMA, self.data.Close, self.slow)
+Converted |         self.atr = self.I(ATR, self.data.High, self.data.Low, self.data.Close, n=20)
+Converted |         self.lower, self.upper = self.I(BBANDS, self.data, 20, self.k)
+Blank | 
+Converted |     def next(self):
+LeftOut |         super().next()
+Converted |         close = self.data.Close[-1]
+Converted |         hour = self.data.index[-1].hour
+Converted |         if self.position.is_long:
+Converted |             if close > self.upper[-1] or close < self.ema_slow[-1] - 2 * self.atr[-1]:
+Converted |                 self.position.close()
+Converted |         elif self.position.is_short:
+Converted |             if close < self.lower[-1]:
+Converted |                 self.position.close()
+Converted |         elif 10 <= hour < 14:
+Converted |             if self.ema_fast[-1] > self.ema_slow[-1] and close < self.lower[-1]:
+Converted |                 self.buy(size=STAKE)
+Converted |             elif self.ema_fast[-1] < self.ema_slow[-1] and self.data.Close[-2] < close > self.upper[-1]:
+Converted |                 self.sell(size=STAKE)
+Blank | 
+Blank | 
+LeftOut | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+    -> it is made from a file or a download; FlintTrade brings its own prices
+Converted | bt = Backtest(df, Pullback, cash=1000000, commission=.0, exclusive_orders=True)
+    -> a test here uses your broker's own charges
+LeftOut | print(bt.run())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Pullback", candle="15m", holding="overnight")
+
+fast = setting(12)
+slow = setting(50)
+k = setting(1.0)
+
+ema_fast = ema(close, fast)
+ema_slow = ema(close, slow)
+tr = atr(1)
+atr_ = sma(tr, 20)
+mean = sma(close, 20)
+std = (bollinger_upper(close, 20, 1) - bollinger_middle(close, 20, 1)) * sqrt(1.0526315789473684)
+lower = mean - k * std
+upper = mean + k * std
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(upper[1]):
+        if position > 0:
+            if close > upper or close < ema_slow - 2 * atr_:
+                close_position()
+        elif position < 0:
+            if close < lower:
+                close_position()
+        elif 10 <= hour and hour < 14:
+            if ema_fast > ema_slow and close < lower:
+                buy(units=5)
+            elif ema_fast < ema_slow and close[1] < close and close > upper:
+                sell(units=5)
