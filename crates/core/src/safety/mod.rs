@@ -338,6 +338,8 @@ pub enum Refusal {
     PositionsAtLimit {
         /// Open positions.
         open: usize,
+        /// More that resting orders would open.
+        waiting: usize,
         /// The limit.
         limit: i64,
     },
@@ -510,6 +512,8 @@ pub struct OrderCheckInputs<'a> {
     pub ltp: Option<Decimal>,
     /// The account's open positions.
     pub positions: &'a [PositionFields<'a>],
+    /// How many more positions the account's resting orders would open.
+    pub waiting: usize,
     /// Margin in use.
     pub used_margin: Decimal,
     /// The account balance.
@@ -645,6 +649,7 @@ pub fn check_order(
     let r2 = position::check(
         &config.position_limits(),
         inputs.positions,
+        inputs.waiting,
         inputs.used_margin,
         inputs.total_balance,
         Some(order),

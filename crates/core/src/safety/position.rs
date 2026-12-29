@@ -1,7 +1,7 @@
 //! L2: the position limits.
 //!
-//! Two limits, on the account as a whole: the number of open positions
-//! (default 5) and the margin in use as a percentage of the balance (default
+//! Two limits, on the account as a whole: the number of open positions,
+//! with those that resting Live orders would open (default 5), and the margin in use as a percentage of the balance (default
 //! 60 %). There is no per-symbol limit. An order that can only move one
 //! exact position (same symbol, exchange and product) toward zero passes
 //! either limit: it reduces risk. The same test decides whether L1 treats
@@ -98,11 +98,13 @@ pub fn is_strict_reduction(
 }
 
 /// L2's verdict. Positions with a zero (or unreadable) quantity are not
-/// open; the margin is checked only for a positive balance.
+/// open. `waiting` is how many more the account's resting orders would open;
+/// each counts as one. The margin is checked only for a positive balance.
 #[must_use]
 pub fn check(
     limits: &Limits,
     positions: &[PositionFields<'_>],
+    waiting: usize,
     used_margin: Decimal,
     total_balance: Decimal,
     order: Option<&OrderFields<'_>>,
@@ -114,13 +116,14 @@ pub fn check(
         .collect();
     let reduction = is_strict_reduction(order, &open);
     let pass = LayerResult::pass(super::Layer::Position);
-    let count = i64::try_from(open.len()).unwrap_or(i64::MAX);
+    let count = i64::try_from(open.len().saturating_add(waiting)).unwrap_or(i64::MAX);
     if count >= limits.max_positions {
         return if reduction {
             pass
         } else {
             LayerResult::fail(Refusal::PositionsAtLimit {
                 open: open.len(),
+                waiting,
                 limit: limits.max_positions,
             })
         };

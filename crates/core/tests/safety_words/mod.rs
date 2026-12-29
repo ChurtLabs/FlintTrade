@@ -165,7 +165,7 @@ pub fn reason_text(refusal: &Refusal) -> String {
             decimal_float(*ltp),
             py_float(*limit_pct)
         ),
-        Refusal::PositionsAtLimit { open, limit } => {
+        Refusal::PositionsAtLimit { open, limit, .. } => {
             format!("Already at max positions ({open}/{limit})")
         }
         Refusal::MarginAtLimit {

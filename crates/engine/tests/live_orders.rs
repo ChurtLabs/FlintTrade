@@ -145,6 +145,49 @@ fn a_refused_order_is_never_sent() {
 }
 
 #[test]
+fn orders_waiting_to_open_positions_count_towards_the_limit() {
+    let (engine, world) = engine_sending();
+    let place = |body: &Value| ask(&engine, &world, PLACE, body);
+    let waiting = |symbol: &str, id: &str| {
+        let mut order = resting(10, "2500");
+        symbol.clone_into(&mut order.symbol);
+        id.clone_into(&mut order.order_id);
+        order
+    };
+    // Eight open and two waiting in other contracts: ten, the limit.
+    world.with(|w| {
+        w.positions = ["A", "B", "C", "D", "E", "F", "G", "H"]
+            .iter()
+            .map(|s| position(s, "1"))
+            .collect();
+        w.open_orders = Some(vec![
+            waiting("Y", "1"),
+            waiting("Z", "2"),
+            waiting("Z", "3"),
+        ]);
+    });
+    let refused = place(&limit_buy(1));
+    assert_eq!(refused.code(), "positions_at_limit");
+    assert_eq!(
+        refused.body["message"],
+        "Not placed. You have 8 positions open and orders waiting to open 2 more, and your limit is 10. Close or cancel one, or change the limit in Settings."
+    );
+    // One that waits on a position already open opens no other.
+    world.with(|w| w.open_orders = Some(vec![waiting("Y", "1"), waiting("A", "2")]));
+    assert_eq!(place(&limit_buy(1)).status, StatusCode::OK);
+    // The order being changed is not counted beside itself.
+    world.with(|w| {
+        w.open_order = Some(resting(10, "2500"));
+        w.open_orders = Some(vec![waiting("Y", "1"), resting(10, "2500")]);
+    });
+    let more = ask(&engine, &world, MODIFY, &named(&json!({"quantity": 12})));
+    assert_eq!(more.status, StatusCode::OK, "{:?}", more.body);
+    // Orders that can't be read may hide one.
+    world.with(|w| w.open_orders = None);
+    assert_eq!(place(&on("TCS")).status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[test]
 fn a_change_sends_the_whole_order_and_a_cancel_its_number() {
     let (engine, world) = engine_sending();
     world.with(|w| w.open_order = Some(resting(10, "2500")));

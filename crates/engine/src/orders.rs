@@ -31,8 +31,9 @@ use crate::contracts::priced_by;
 use crate::http::{InProcess, Request, Response};
 use crate::live::{
     Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Warnings, decision_check,
-    live_path_locked, live_target, one_percent_warning, order_type_of, price_of, quantity_of,
-    quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable, with_warnings,
+    live_path_locked, live_target, one_percent_warning, opened_by, order_type_of, price_of,
+    quantity_of, quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable,
+    with_warnings,
 };
 use crate::live_orders::{LiveOrders, LiveWrite, Turn};
 use crate::margins::{self, Opening};
@@ -564,6 +565,7 @@ fn practice_limits(
                 quantity: held.net_qty.to_string(),
             })
             .collect(),
+        waiting: 0,
         used_margin: used,
         total_balance: book.capital.current,
         net_delta: 0.0,
@@ -753,6 +755,19 @@ fn reduces_live(
     };
     resting.retain(|other| Some(other.order_id.as_str()) != replaces);
     reduces(order, &positions, &resting)
+}
+
+/// How many more positions the account's resting orders would open, without
+/// the one that is replaced; `None` when they can't be read.
+fn waiting_live(
+    services: &Services,
+    selector: &str,
+    inputs: &LiveInputs,
+    replaces: Option<&str>,
+) -> Option<usize> {
+    let mut resting = services.live.open_orders(selector)?;
+    resting.retain(|other| Some(other.order_id.as_str()) != replaces);
+    Some(opened_by(&resting, &inputs.positions))
 }
 
 /// The checks on a Practice modify: a new quantity's size, then, when any
@@ -1008,6 +1023,9 @@ pub fn admit_live<'s>(
                 None => Decimal::ZERO,
             };
             inputs.used_margin += (margin - back).max(Decimal::ZERO);
+        }
+        if !exit {
+            inputs.waiting = waiting_live(services, selector, &inputs, replaced)?;
         }
         // The position may have closed since: this is no longer an exit.
         (!exit || reduces_live(services, selector, order, replaced)).then_some(inputs)
@@ -1549,10 +1567,12 @@ fn check_modify<'s>(
     if !no_increase {
         let (mut inputs, exit) = state
             .unlocked(|| {
-                Some((
-                    services.live.safety_inputs(selector, &proposed)?,
-                    reduces_live(services, selector, &proposed, Some(&order_id)),
-                ))
+                let mut inputs = services.live.safety_inputs(selector, &proposed)?;
+                let exit = reduces_live(services, selector, &proposed, Some(&order_id));
+                if !exit {
+                    inputs.waiting = waiting_live(services, selector, &inputs, Some(&order_id))?;
+                }
+                Some((inputs, exit))
             })
             .ok_or_else(state_unavailable)?;
         inputs.used_margin += (proposed_margin - held_margin).max(Decimal::ZERO);

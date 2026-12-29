@@ -91,6 +91,7 @@ impl Account<'_> {
             price_guard: PriceGuard::BadSide,
             ltp: self.ltp,
             positions: &self.positions,
+            waiting: 0,
             used_margin: self.used_margin,
             total_balance: d("100000"),
             net_delta: self.net_delta,

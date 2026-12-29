@@ -249,6 +249,7 @@ impl World {
                 selector: "upstox:A1",
                 ltp: None,
                 positions: &[],
+                waiting: 0,
                 used_margin: Decimal::ZERO,
                 total_balance: d("1000000"),
                 net_delta: 0.0,

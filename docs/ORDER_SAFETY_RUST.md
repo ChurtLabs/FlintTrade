@@ -133,8 +133,9 @@ is by default on Linux and macOS:
 
   Before `LIVE_ORDERS_OPEN` may be true: the lifecycle ledger kept on disk
   and a screen that settles an order whose outcome is unknown (until then one
-  lost answer stops every later write until a restart, which forgets it);
-  the daily-loss breaker's caller (row 62); brackets and exit-all; resting orders in L2's count; and the owner's yes.
+  lost answer stops every later order on its account until a restart, which
+  forgets it);
+  the daily-loss breaker's caller (row 62); brackets and exit-all; and the owner's yes.
 - **The engine's routes in the host, behind a switch.** With
   `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
   routes above itself and Flask keeps the rest. Sessions are checked as the
@@ -251,7 +252,7 @@ is by default on Linux and macOS:
 | 55 | L1: the same cap on a second leg. | `order::check` | `order_vectors`, `l1_holds_a_second_leg_to_the_same_cap` | matches |
 | 56 | L1: validity is `DAY`, `IOC`, `GTC`, `GTD` or `EOS`. | `order::ALLOWED_VALIDITIES` | `order_vectors`, `l1_takes_only_day_ioc_gtc_gtd_and_eos` | matches |
 | 57 | L1: a LIMIT or SL price within 5 % of the last price. | `order::check`, `PriceGuard::BadSide`: only a buy above or a sell below its reference is refused, by more than 5 % or ₹2, whichever is larger; on the engine's routes the user can widen that or switch it off for their own orders. A LIMIT is measured from the last price and an SL from its trigger; an SL that strictly reduces a position is not guarded. The shadow still compares the Python's rule (`PriceGuard::EitherSide`). | `order_vectors`, `l1_guards_a_limit_only_on_the_side_that_fills_badly`, `l1_lets_a_cheap_contract_price_2_rupees_past_the_last_price`, `l1_measures_a_stop_from_its_trigger_and_never_holds_back_a_protective_one` | deliberate difference (`price-guard-bad-side`; `safety-exact-ratio`: a price exactly at the edge passes) |
-| 58 | L2: at most five open positions and a 60 % margin-use guard; a strict reduction passes. | `core::safety::position::check`, `is_strict_reduction` | `position_vectors`, `l2_allows_five_open_positions_and_a_strict_reduction_past_them`, `l2_refuses_at_60_percent_margin_in_use` | matches |
+| 58 | L2: at most five open positions and a 60 % margin-use guard; a strict reduction passes. | `core::safety::position::check`, `is_strict_reduction` | `position_vectors`, `l2_allows_five_open_positions_and_a_strict_reduction_past_them`, `l2_refuses_at_60_percent_margin_in_use`; on Live the positions that resting orders would open count too (added): `orders_waiting_to_open_positions_count_towards_the_limit` | matches |
 | 59 | L3: net delta within ±500 and net vega within ±10,000; a strict reduction passes. | `core::safety::greeks::check` | `portfolio_vectors`, `l3_holds_net_delta_within_500_and_net_vega_within_10000` | matches |
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
 | 61 | An MTM latch also stops ordinary writes at the broker router. A person's own cancel, and an order of theirs proven to only close a position, still go, cut to what is open; not while the breaker's own closing order may be on its way (HTTP 409 `daily_loss_closing`). The Python refuses them. | `WriteRouter` write latches, `LiveWrite::reduces`, `flinttrade_host::brokers::orders` (added) | `an_mtm_latch_refuses_every_write_for_its_account_only`, `a_person_can_still_cancel_and_close_after_the_daily_loss_limit` | deliberate difference |
