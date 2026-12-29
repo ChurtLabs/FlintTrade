@@ -145,6 +145,10 @@ impl Reader<'_> {
             };
             return Ok((Does::Open(ask.amount.clone()), vec![Pos::Held(side, sum)]));
         }
+        // An entry the other way ends at its own size.
+        if self.is_by_columns() {
+            return Ok((Does::Open(ask.amount.clone()), vec![opened(&ask.amount)]));
+        }
         let Amount::Units(units) = &ask.amount else {
             return if self.is_backtrader() {
                 // Its sizer gives the whole position.
@@ -186,6 +190,7 @@ impl Reader<'_> {
             self.close_first(ask.side)?;
         }
         if !ask.protection.is_empty()
+            && !self.is_by_columns()
             && self
                 .afters()?
                 .iter()

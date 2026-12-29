@@ -59,8 +59,7 @@ ma50 = sma(close, 50)
 gain = close - close[1]
 gain_value = 0 if gain < 0 else gain
 loss = 0 if gain > 0 else gain
-rs = ema(gain_value, 2 * d_rsi + 1) / ema(abs(loss), 2 * d_rsi + 1)
-daily_rsi = 100 - 100 / (1 + rs)
+daily_rsi = 100 * ema(gain_value, 2 * d_rsi + 1) / (ema(gain_value, 2 * d_rsi + 1) + ema(abs(loss), 2 * d_rsi + 1))
 
 test(fill="next_open", path="worst_first", ema_start="first_value")
 

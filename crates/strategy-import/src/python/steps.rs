@@ -595,6 +595,9 @@ impl<'a> Reader<'a> {
             },
             _ => None,
         });
+        if self.is_constant(target, value) {
+            return Ok(Mark::LeftOut);
+        }
         let hint = std::mem::replace(&mut self.hint, own.map(str::to_owned));
         let val = self.eval(value);
         self.hint = hint;
@@ -604,6 +607,10 @@ impl<'a> Reader<'a> {
         } else {
             val?
         };
+        if self.earned(&val, self.at) {
+            self.assign(target, Self::earned_val())?;
+            return Ok(Mark::Converted);
+        }
         let mark = match &val {
             Val::Unknown(reason) if self.phase == Phase::Module => {
                 self.reasons.push(reason.clone());
@@ -841,7 +848,10 @@ impl<'a> Reader<'a> {
             (Phase::Rules, Val::Expr(expr)) if is_long(&expr) && self.state.frames.len() <= 2 => {
                 self.local(own, expr).into()
             }
-            (Phase::Rules, val) | (Phase::Module, val) => val,
+            (Phase::Module, Val::Line(expr)) if self.is_by_columns() => {
+                Val::Line(self.calculation(own, expr))
+            }
+            (Phase::Rules | Phase::Module, val) => val,
             (Phase::Start, Val::Line(expr)) => Val::Line(self.calculation(own, expr)),
             (Phase::Start, Val::Lines(lines)) => {
                 let named = lines.into_iter().map(|(line, expr)| {

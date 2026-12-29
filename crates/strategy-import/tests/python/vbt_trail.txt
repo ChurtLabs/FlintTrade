@@ -1,0 +1,79 @@
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | bb = vbt.BBANDS.run(df.Close, window=20, alpha=2)
+Converted | trend = vbt.MA.run(df.Close, 100, ewm=True).ma
+Blank | 
+Converted | long_entries = bb.close_crossed_above(bb.upper) & (df.Close > trend)
+Converted | long_exits = bb.close_crossed_below(bb.middle)
+Converted | short_entries = bb.close_crossed_below(bb.lower) & (df.Close < trend)
+Converted | short_exits = bb.close_crossed_above(bb.middle)
+Blank | 
+Converted | pf = vbt.Portfolio.from_signals(
+Converted |     df.Close,
+Converted |     entries=long_entries,
+Converted |     exits=long_exits,
+Converted |     short_entries=short_entries,
+Converted |     short_exits=short_exits,
+Converted |     open=df.Open, high=df.High, low=df.Low,
+Converted |     sl_stop=0.015, sl_trail=True,
+Converted |     size=3, init_cash=1_000_000,
+Converted | )
+LeftOut | print(pf.trades.records_readable)
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+bb_middle = bollinger_middle(close, 20, 2)
+bb_upper = bollinger_upper(close, 20, 2)
+bb_lower = bollinger_lower(close, 20, 2)
+trend = ema(close, 100)
+long_entries = crosses_above(close, bb_upper) and close > trend
+long_exits = crosses_below(close, bb_middle)
+short_entries = crosses_below(close, bb_lower) and close < trend
+short_exits = crosses_above(close, bb_middle)
+
+in_trade = remember(False)
+stop_price = remember(None)
+
+test(fill="same_close", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # vectorbt starts once every indicator has a value.
+    if candle_number >= 99:
+        # vectorbt's own rules for signals.
+        if position == 0:
+            # A stop or target closed it on this candle.
+            if in_trade:
+                in_trade = False
+            elif long_entries and not long_exits:
+                buy(units=3, stop_price=close * 0.985)
+                stop_price = close * 0.985
+                in_trade = True
+            elif short_entries and not short_exits:
+                sell(units=3, stop_price=close * 1.015)
+                stop_price = close * 1.015
+                in_trade = True
+        elif position > 0:
+            if short_entries and not short_exits:
+                sell(units=3, stop_price=close * 1.015)
+                stop_price = close * 1.015
+                in_trade = True
+            elif long_exits and not long_entries:
+                close_position()
+                in_trade = False
+            else:
+                stop_price = max(stop_price, high * 0.985)
+                protect(stop_price=stop_price)
+        elif long_entries and not long_exits:
+            buy(units=3, stop_price=close * 0.985)
+            stop_price = close * 0.985
+            in_trade = True
+        elif short_exits and not short_entries:
+            close_position()
+            in_trade = False
+        else:
+            stop_price = min(stop_price, low * 1.015)
+            protect(stop_price=stop_price)

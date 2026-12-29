@@ -1,6 +1,6 @@
 //! What Python strategies become: each script in `tests/python` with the
-//! report and the code expected of it beside it, and its trades as Backtrader
-//! or backtesting.py made them on the same candles.
+//! report and the code expected of it beside it, and its trades as its own
+//! library made them on the same candles.
 
 mod common;
 
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flinttrade_strategy::code;
-use flinttrade_strategy::file::Side;
+use flinttrade_strategy::file::{FillTime, Side};
 use flinttrade_strategy::orders::{OrderState, OrderUpdate};
 use flinttrade_strategy_import::{Import, python};
 use serde_json::Value;
@@ -88,15 +88,21 @@ fn scripts_trade_as_in_their_library() {
             let price = format!("{:.2}", fill[2].as_f64().unwrap());
             *expected.entry((at, price)).or_default() += fill[1].as_f64().unwrap();
         }
+        let file = import.strategy.as_ref().unwrap();
         let mut ours = Fills::new();
         for update in common::our_updates(&import, &candles) {
             let OrderUpdate { state, .. } = update;
             let OrderState::Filled(fill) = state else {
                 continue;
             };
-            let at = candles.partition_point(|c| c.open_time <= fill.time) - 1;
+            let mut at = candles.partition_point(|c| c.open_time <= fill.time) - 1;
             let units: f64 = fill.units.to_string().parse().unwrap();
             let price: f64 = fill.price.to_string().parse().unwrap();
+            // A fill at the close is not one of the candle that opens then.
+            let is_at_close = file.test.fill == FillTime::SameClose
+                && candles[at].open_time == fill.time
+                && (candles[at - 1].close.to_string().parse::<f64>().unwrap() - price).abs() < 1e-6;
+            at -= usize::from(is_at_close);
             let sign = if fill.side == Side::Buy { 1.0 } else { -1.0 };
             *ours.entry((at, format!("{price:.2}"))).or_default() += units * sign;
         }
@@ -143,6 +149,6 @@ fn scripts_trade_as_in_their_library() {
             ));
         }
     }
-    assert!(count >= 22);
+    assert!(count >= 33);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -1,4 +1,4 @@
-//! The indicators of Backtrader, TA-Lib and pandas-ta, written in our own
+//! The indicators of Backtrader, TA-Lib, pandas-ta and vectorbt, written in our own
 //! code language and checked against the libraries' numbers.
 
 use flinttrade_strategy::code;
@@ -59,8 +59,8 @@ impl Indicator {
             })
     }
 
-    /// Its lines of code, with `average` in place.
-    pub fn steps(&self, average: Option<&str>) -> Read<Vec<(String, Expr)>> {
+    /// Its lines of code, with its averages in place.
+    pub fn steps(&self, averages: &[(&str, &str)]) -> Read<Vec<(String, Expr)>> {
         let mut text = String::from("strategy(\"t\", candle=\"5m\", holding=\"overnight\")\n");
         for (input, default) in self.inputs() {
             if input == "source" {
@@ -70,10 +70,11 @@ impl Indicator {
                 text += &format!("{input} = setting({})\n", number.unwrap_or("2"));
             }
         }
-        text += &match average {
-            Some(average) => self.code.replace("average(", &format!("{average}(")),
-            None => self.code.to_owned(),
-        };
+        text += &averages
+            .iter()
+            .fold(self.code.to_owned(), |code, (own, average)| {
+                code.replace(&format!("{own}("), &format!("{average}("))
+            });
         text += "\ndef on_candle():\n    pass\n";
         let file =
             code::read(&text).map_err(|_| format!("{} can't be worked out here", self.names))?;
@@ -215,6 +216,17 @@ pub const PANDAS_TA: &[Indicator] = &[
     indicator("ohlc4 OHLC4", "open high low close", "real", "real = (open + high + low + close) / 4"),
 ];
 
+#[rustfmt::skip]
+pub const VECTORBT: &[Indicator] = &[
+    indicator("MA", "source window ewm=False", "ma", "ma = ewm(source, window)"),
+    indicator("MSTD", "source window ewm=False", "mstd", "mstd = bollinger_upper(source, window, 1) - bollinger_middle(source, window, 1)"),
+    indicator("BBANDS", "source window=20 ewm=False alpha=2", "middle upper lower percent_b bandwidth", "middle = bollinger_middle(source, window, alpha)\nupper = bollinger_upper(source, window, alpha)\nlower = bollinger_lower(source, window, alpha)\npercent_b = (source - lower) / (upper - lower)\nbandwidth = (upper - lower) / middle"),
+    indicator("RSI", "source window=14 ewm=False", "rsi", "up = ewm(max(source - source[1], 0), window)\ndown = ewm(max(source[1] - source, 0), window)\nrsi_ = 100 * up / (up + down)"),
+    indicator("STOCH", "high low close k_window=14 d_window=3 d_ewm=False", "percent_k percent_d", "percent_k = 100 * (close - lowest(low, k_window)) / (highest(high, k_window) - lowest(low, k_window))\npercent_d = d_ewm(percent_k, d_window)"),
+    indicator("MACD", "source fast_window=12 slow_window=26 signal_window=9 macd_ewm=False signal_ewm=False", "macd signal hist", "macd_ = macd_ewm(source, fast_window) - macd_ewm(source, slow_window)\nsignal = signal_ewm(macd_, signal_window)\nhist = macd_ - signal"),
+    indicator("ATR", "high low close window=14 ewm=True", "tr atr", "tr = or_else(max(high, close[1]) - min(low, close[1]), high - low)\natr_ = ewm(tr, window)"),
+];
+
 /// Words of the strategy file that read the whole candle by themselves.
 pub const WHOLE: &[&str] = &[
     "atr",
@@ -237,7 +249,7 @@ mod tests {
 
     use serde_json::Value;
 
-    use super::{BACKTRADER, Indicator, PANDAS_TA, TALIB};
+    use super::{BACKTRADER, Indicator, PANDAS_TA, TALIB, VECTORBT};
     use crate::seen::{candles, values};
 
     /// Its code with every input at its default.
@@ -247,14 +259,23 @@ mod tests {
         for (input, default) in indicator.inputs() {
             match (input, default) {
                 ("movav", Some(own)) => average = own,
+                (own, _) if own.ends_with("ewm") => {}
                 ("source", _) => code += "source = close\n",
                 // TA-Lib's own default is not the same in every version.
-                ("timeperiod", None) => code += "timeperiod = setting(20)\n",
+                (own @ ("timeperiod" | "window"), None) => {
+                    writeln!(code, "{own} = setting(20)").unwrap()
+                }
                 (_, Some(own)) => writeln!(code, "{input} = setting({own})").unwrap(),
                 _ => {}
             }
         }
-        code + &indicator.code.replace("average(", &format!("{average}("))
+        code + &indicator
+            .code
+            .replace("average(", &format!("{average}("))
+            .replace("macd_ewm(", "sma(")
+            .replace("signal_ewm(", "sma(")
+            .replace("d_ewm(", "sma(")
+            .replace("ewm(", "sma(")
     }
 
     #[test]
@@ -269,10 +290,17 @@ mod tests {
             (BACKTRADER, "backtrader"),
             (TALIB, "talib"),
             (PANDAS_TA, "pandas_ta"),
+            (VECTORBT, "vectorbt"),
         ] {
             for indicator in table {
                 let own = indicator.names.split(' ').next().unwrap();
-                if let Err(problem) = indicator.steps(Some("sma")) {
+                if let Err(problem) = indicator.steps(&[
+                    ("average", "sma"),
+                    ("macd_ewm", "sma"),
+                    ("signal_ewm", "sma"),
+                    ("d_ewm", "sma"),
+                    ("ewm", "sma"),
+                ]) {
                     wrong.push(format!("{own}: {problem}"));
                 }
                 let lines = indicator.lines.split(' ');

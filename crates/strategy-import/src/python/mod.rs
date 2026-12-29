@@ -1,4 +1,5 @@
-//! Reads Python strategies written for Backtrader and backtesting.py.
+//! Reads Python strategies written for Backtrader, backtesting.py, vectorbt
+//! and pandas.
 //!
 //! The script is read, never run. [`convert`] follows what the strategy's
 //! `next` would do on a candle and writes it down as the steps of a candle's
@@ -9,6 +10,9 @@
 //! What an order means depends on the position, which these libraries keep as
 //! one net number. The reading is therefore repeated until it knows every
 //! position the strategy can hold.
+//!
+//! vectorbt and pandas scripts have no `next`: they make columns of signals or
+//! positions, and `tables` writes down what those make of a candle.
 
 mod eval;
 mod indicators;
@@ -16,6 +20,7 @@ mod library;
 mod orders;
 mod signals;
 mod steps;
+mod tables;
 mod value;
 
 use std::collections::{HashMap, HashSet};
@@ -46,6 +51,8 @@ const WALKS: usize = 16;
 pub enum Library {
     Backtrader,
     Backtesting,
+    Vectorbt,
+    Pandas,
 }
 
 /// Which part of the script is being read.
@@ -187,6 +194,16 @@ pub struct Reader<'a> {
         Vec<(String, Val<'a>)>,
         TextRange,
     )>,
+    /// What a script does with whole columns of prices.
+    plans: Vec<tables::Plan<'a>>,
+    /// Names of the script that are given a value more than once.
+    given_twice: HashSet<&'a str>,
+    /// The first candle with a value, for each average that fades.
+    starts_at: Vec<Expr>,
+    /// Entries and exits made to take turns, with what they were before.
+    cleaned: Vec<([Expr; 2], [Expr; 2])>,
+    /// Why the rules being written can't be.
+    problem: Option<String>,
     /// How far behind a library's own trailing stop follows.
     trail: Option<(Expr, TextRange)>,
     atr: Option<Expr>,
@@ -263,6 +280,11 @@ impl<'a> Reader<'a> {
             has_prices: false,
             signals: Vec::new(),
             makers: Vec::new(),
+            plans: Vec::new(),
+            given_twice: HashSet::new(),
+            starts_at: Vec::new(),
+            cleaned: Vec::new(),
+            problem: None,
             trail: None,
             atr: None,
             learnt: Learnt::default(),
@@ -438,7 +460,7 @@ impl<'a> Reader<'a> {
         let is_by_signals = strategies.is_empty() && self.source.contains(".add_signal(");
         let nothing = ("", Library::Backtrader);
         let Some(last) = strategies.last().or(is_by_signals.then_some(&nothing)) else {
-            return Err("There is no Backtrader or backtesting.py strategy in this script: a class made from bt.Strategy or backtesting's Strategy.".to_owned());
+            return self.by_columns(script);
         };
         self.library = last.1;
         let main: Vec<&'a Stmt> = script
@@ -466,6 +488,39 @@ impl<'a> Reader<'a> {
             self.notes.push(format!("The script has {} strategies, and this is {own}. Import it again without the others to read another one.", strategies.len()));
         }
         Ok(())
+    }
+
+    /// Reads a script that works on whole columns of prices.
+    fn by_columns(&mut self, script: &'a [Stmt]) -> Result<(), String> {
+        let uses = |library: &str| {
+            self.globals.values().any(
+                |val| matches!(val, Val::Path(path) if path.split('.').next() == Some(library)),
+            )
+        };
+        self.library = if uses("vectorbt") {
+            Library::Vectorbt
+        } else if uses("pandas") {
+            Library::Pandas
+        } else {
+            return Err("There is no strategy in this script that can be read. FlintTrade reads Backtrader, backtesting.py, vectorbt and pandas scripts.".to_owned());
+        };
+        self.file.prices.holding = Holding::Overnight;
+        let mut seen = HashSet::new();
+        for statement in script {
+            assigned(statement, &mut |target, _| {
+                if let py::Expr::Name(own) = target
+                    && !seen.insert(own.id.as_str())
+                {
+                    self.given_twice.insert(own.id.as_str());
+                }
+            });
+        }
+        let main: Vec<&'a Stmt> = script
+            .iter()
+            .filter(|own| !matches!(own, Stmt::FunctionDef(_) | Stmt::ClassDef(_)))
+            .collect();
+        self.run(&main);
+        self.column_rules()
     }
 
     /// Names a library's words the way the script does.
@@ -1189,9 +1244,15 @@ impl<'a> Reader<'a> {
         }
         let mut notes = vec!["Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.".to_owned()];
         if let Some(money) = self.start_money {
+            let does = match self.library {
+                Library::Vectorbt => "vectorbt buys fewer units when its money runs out",
+                Library::Backtesting => {
+                    "backtesting.py refuses an order that costs more than its money"
+                }
+                _ => "Backtrader refuses an order that costs more than its money",
+            };
             notes.push(format!(
-                "Its test starts with {money}. {} refuses an order that costs more than its money; here your own limits decide.",
-                self.library_name()
+                "Its test starts with {money}. {does}; here your own limits decide."
             ));
         }
         notes.append(&mut self.notes);

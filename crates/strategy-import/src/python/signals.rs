@@ -24,7 +24,7 @@ pub fn is_signal_word(own: &str) -> bool {
     )
 }
 
-fn market(side: Side, amount: Amount) -> Ask {
+pub fn market(side: Side, amount: Amount) -> Ask {
     Ask {
         side,
         amount,
@@ -419,7 +419,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Every number a value can be, when they are few.
-    fn outcomes(&self, expr: &Expr) -> Option<Vec<f64>> {
+    pub fn outcomes(&self, expr: &Expr) -> Option<Vec<f64>> {
         let join = |a: Option<Vec<f64>>, b: Option<Vec<f64>>| {
             let mut all = a?;
             for number in b? {
@@ -460,6 +460,7 @@ impl<'a> Reader<'a> {
                 }
                 join(self.outcomes(then), Some(rest))
             }
+            Expr::Call { name, inputs } if name == "value_when" => self.outcomes(inputs.get(1)?),
             Expr::Call { name, inputs } if name == "or_else" => join(
                 self.outcomes(inputs.first()?),
                 self.outcomes(inputs.get(1)?),

@@ -9,6 +9,7 @@ use super::orders::{Amount, Ask};
 use super::value::{Fill, Read, Val, ago, all, any, deviation, minus, not, now, pick, plain};
 use super::{Library, Phase, Reader};
 use crate::pine::value::{above, add, call, compare, div, mul, name, num, sub};
+use flinttrade_strategy::words::Kind;
 
 type Named<'a> = Vec<(String, Val<'a>)>;
 
@@ -38,6 +39,9 @@ pub fn is_order(own: &str) -> bool {
 impl<'a> Reader<'a> {
     /// A call of a library's own word.
     pub fn library(&mut self, path: &str, args: Vec<Val<'a>>, named: Named<'a>) -> Read<Val<'a>> {
+        if path.starts_with("vectorbt.") || path.contains(".vbt.") {
+            return self.vectorbt(path, args, named);
+        }
         let (home, own) = path.rsplit_once('.').unwrap_or(("", path));
         match home {
             "builtins" => self.builtin(own, args),
@@ -209,6 +213,7 @@ impl<'a> Reader<'a> {
             return Ok(unknown.clone());
         }
         match (own, args.as_slice()) {
+            ("arange", _) => self.builtin("range", args),
             ("array" | "asarray" | "nan_to_num" | "float64", [of]) => Ok(of.clone()),
             (
                 "abs" | "absolute" | "fabs" | "sqrt" | "log" | "exp" | "sign" | "floor" | "ceil",
@@ -278,7 +283,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The prices a script loads. Only one set has a place here.
-    fn prices(&mut self) -> Val<'a> {
+    pub fn prices(&mut self) -> Val<'a> {
         if std::mem::replace(&mut self.has_prices, true) {
             return Val::Unknown("it reads the prices of a second instrument".to_owned());
         }
@@ -295,7 +300,7 @@ impl<'a> Reader<'a> {
         let what = indicator.names.split(' ').next().unwrap_or_default();
         let mut given = args.into_iter().peekable();
         let mut values: Vec<(String, Expr)> = Vec::new();
-        let mut average = None;
+        let mut averages: Vec<(&str, &str)> = Vec::new();
         // Backtrader's prices come first and may be left out; the rest is
         // given by name only.
         let mut prices = None;
@@ -307,12 +312,29 @@ impl<'a> Reader<'a> {
         let is_whole = prices.as_ref().is_none_or(|val| *val == Val::Data);
         for (input, default) in indicator.inputs() {
             if input == "movav" {
-                average = Some(match take(&mut named, "movav") {
+                let average = match take(&mut named, "movav") {
                     None => default.unwrap_or("sma"),
                     Some(Val::Path(path)) => average_word(&path)
                         .ok_or_else(|| format!("{what} uses an average that isn't read here"))?,
                     Some(_) => return Err(format!("{what} uses an average that isn't read here")),
-                });
+                };
+                averages.push(("average", average));
+                continue;
+            }
+            // vectorbt asks whether an average fades.
+            if input.ends_with("ewm") {
+                let val = take(&mut named, input).or_else(|| given.next());
+                let average = match val {
+                    Some(Val::Expr(Expr::Truth(true))) => "ema",
+                    Some(Val::Expr(Expr::Truth(false))) => "sma",
+                    None if default == Some("True") => "ema",
+                    None => "sma",
+                    Some(_) => return Err(format!("{what} uses an average that isn't read here")),
+                };
+                if average == "ema" && !indicator.code.contains(&format!("{input}(")) {
+                    return Err(format!("{what} is worked out in a way that isn't read yet"));
+                }
+                averages.push((input, average));
                 continue;
             }
             let is_price = matches!(
@@ -357,7 +379,10 @@ impl<'a> Reader<'a> {
         if let Some(note) = indicator.note {
             self.changed(note);
         }
-        if reads("ema(") || reads("macd") || average == Some("ema") {
+        let fades = averages.iter().any(|(_, average)| *average == "ema");
+        if self.library == Library::Vectorbt && fades {
+            self.starts_at_first(true);
+        } else if reads("ema(") || reads("macd(") || fades {
             self.starts_at_first(false);
         }
         let hint = self
@@ -365,7 +390,7 @@ impl<'a> Reader<'a> {
             .clone()
             .unwrap_or_else(|| what.to_ascii_lowercase());
         let mut lines = Vec::new();
-        let steps = indicator.steps(average)?;
+        let steps = indicator.steps(&averages)?;
         let outputs: Vec<&str> = indicator.lines.split(' ').collect();
         for (index, (step, value)) in steps.iter().enumerate() {
             let value = crate::pine::value::rewrite(value, &mut |part| {
@@ -474,7 +499,12 @@ impl<'a> Reader<'a> {
     }
 
     /// An indicator of pandas-ta, which can add itself to the prices.
-    fn pandas_ta(&mut self, own: &str, args: Vec<Val<'a>>, mut named: Named<'a>) -> Read<Val<'a>> {
+    pub fn pandas_ta(
+        &mut self,
+        own: &str,
+        args: Vec<Val<'a>>,
+        mut named: Named<'a>,
+    ) -> Read<Val<'a>> {
         let indicator = indicators::find(indicators::PANDAS_TA, own)
             .filter(|found| found.names.starts_with(own))
             .ok_or_else(|| format!("pandas-ta's {own} can't be worked out here yet"))?;
@@ -593,6 +623,11 @@ impl<'a> Reader<'a> {
         };
         match &of {
             Val::Me => return self.own_method(own, args, named),
+            // `entries.vbt.signals.clean(exits)`
+            Val::Line(_) if own == "clean" && args.len() == 1 => {
+                self.is_used();
+                return self.clean(&[of, args[0].clone()]);
+            }
             Val::Super => {
                 let rank = self.ranks.last().copied().unwrap_or(0);
                 let hidden = self
@@ -649,6 +684,10 @@ impl<'a> Reader<'a> {
             // Something done to the whole table of prices.
             Val::Data if !self.is_backtrader() || self.phase == Phase::Module => {
                 return match own {
+                    "get" => match args.first() {
+                        Some(Val::Text(column)) => self.part(of, column),
+                        _ => Ok(of),
+                    },
                     "copy" | "dropna" | "sort_index" | "reset_index" | "set_index" | "rename"
                     | "astype" | "ffill" | "bfill" | "fillna" | "tz_localize" | "tz_convert"
                     | "round" | "drop" | "drop_duplicates" | "tail" | "head" => Ok(of),
@@ -666,6 +705,7 @@ impl<'a> Reader<'a> {
                 };
             }
             Val::Unknown(_) => return Ok(of),
+            Val::Later(..) => return Err("it reads candles that have not come yet".to_owned()),
             Val::Broker => {
                 return Ok(match own {
                     "getvalue" | "get_value" => name("equity").into(),
@@ -700,6 +740,19 @@ impl<'a> Reader<'a> {
             }
             _ => {}
         }
+        if self.is_by_columns()
+            && let Some(answer) = self.line_question(&of, own, &args, &named)
+        {
+            return answer;
+        }
+        if matches!(own, "cumprod" | "cumsum" | "sum" | "prod" | "mean" | "std")
+            && matches!(of, Val::Line(_))
+            && self.earned(&of, self.at)
+        {
+            self.is_used();
+            return Ok(Self::earned_val());
+        }
+        let is_truth = matches!(&of, Val::Line(expr) if self.kind(expr) == Kind::Truth);
         let period = |reader: &Self, val: Option<Expr>| -> Read<Expr> {
             let period = val.ok_or("it does not say over how many candles")?;
             now(&period, &reader.settings)
@@ -707,8 +760,39 @@ impl<'a> Reader<'a> {
                 .ok_or_else(|| "over how many candles changes".to_owned())
         };
         match (own, &of) {
-            ("copy" | "to_numpy" | "dropna" | "astype" | "squeeze" | "bfill" | "ffill", _) => {
+            (
+                "copy" | "to_numpy" | "dropna" | "astype" | "squeeze" | "to_frame"
+                | "infer_objects",
+                _,
+            ) => {
                 return Ok(of);
+            }
+            ("bfill" | "backfill", _) => {
+                self.changed(
+                    "it fills gaps with a later value, which nobody has yet; here they stay empty",
+                );
+                return Ok(of);
+            }
+            ("ffill" | "pad", Val::Line(expr)) => {
+                return Ok(Val::Line(last_value(expr)));
+            }
+            ("ffill" | "pad", _) => return Ok(of),
+            // A yes or no stays one.
+            ("fillna", Val::Line(expr))
+                if is_truth && args.first() == Some(&Val::Expr(Expr::Truth(false))) =>
+            {
+                return Ok(Val::Line(expr.clone()));
+            }
+            ("shift" | "fshift", Val::Line(expr)) if is_truth => {
+                let by = named
+                    .first()
+                    .map(|(_, val)| val)
+                    .or(args.first())
+                    .map_or(Ok(num(1.0)), |val| self.number(val))?;
+                if now(&by, &self.settings).is_none_or(|by| by < 0.0) {
+                    return Err("it reads candles that have not come yet".to_owned());
+                }
+                return Ok(Val::Line(ago(expr.clone(), by)));
             }
             ("get", Val::Line(expr)) if self.is_backtrader() => {
                 let size = first(self, &mut named, "size")?;
@@ -837,8 +921,11 @@ impl<'a> Reader<'a> {
                 };
                 Val::Ewm(expr, period(self, Some(span))?)
             }
-            "shift" => {
+            "shift" | "fshift" => {
                 let by = first(self, &mut named, "periods")?.unwrap_or(num(1.0));
+                if self.is_by_columns() && plain(&by) == Some(-1.0) {
+                    return Ok(Val::Later(expr, 1));
+                }
                 if now(&by, &self.settings).is_none_or(|by| by < 0.0) {
                     return Err("it reads candles that have not come yet".to_owned());
                 }
@@ -889,6 +976,17 @@ impl<'a> Reader<'a> {
                 } else {
                     pick(&when, other, expr)
                 })
+            }
+            "replace" if matches!(take(&mut named, "method"), Some(Val::Text(how)) if how == "ffill") =>
+            {
+                let gone = take(&mut named, "to_replace").or(args.first().cloned());
+                let gone = self.number(&gone.ok_or("it replaces nothing")?)?;
+                let kept = pick(
+                    &compare(CompareOp::Equal, expr.clone(), gone),
+                    Expr::Missing,
+                    expr,
+                );
+                Val::Line(last_value(&kept))
             }
             "replace" => {
                 let [from, to] = args.as_slice() else {
@@ -1157,8 +1255,8 @@ impl<'a> Reader<'a> {
         failed.map_or(Ok(Val::Sent), Err)
     }
 
-    fn money(&self, val: Option<&Val<'a>>) -> Option<Decimal> {
-        let number = plain(&self.number(val?).ok()?)?;
+    pub fn money(&self, val: Option<&Val<'a>>) -> Option<Decimal> {
+        let number = now(&self.number(val?).ok()?, &self.settings)?;
         Decimal::try_from(number).ok()
     }
 
@@ -1293,8 +1391,24 @@ impl<'a> Reader<'a> {
         match self.library {
             Library::Backtrader => "Backtrader",
             Library::Backtesting => "backtesting.py",
+            Library::Vectorbt => "vectorbt",
+            Library::Pandas => "pandas",
         }
     }
+}
+
+/// The last value there was, as pandas fills a gap.
+fn last_value(expr: &Expr) -> Expr {
+    let is_there = match expr {
+        // Only one of its values is a gap.
+        Expr::Choose {
+            when,
+            then,
+            otherwise,
+        } if **otherwise == Expr::Missing && plain(then).is_some() => (**when).clone(),
+        _ => not(call("is_missing", [expr.clone()])),
+    };
+    call("value_when", [is_there, expr.clone()])
 }
 
 fn as_line(val: Val<'_>) -> Val<'_> {

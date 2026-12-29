@@ -82,6 +82,8 @@ pub enum Val<'a> {
     Endless(bool),
     /// A value, or without end where there is none.
     OrEndless(Expr),
+    /// A value of so many candles later, as it is written on this one.
+    Later(Expr, u32),
     /// A word of a library, by its whole path.
     Path(String),
     Function(&'a StmtFunctionDef, bool),

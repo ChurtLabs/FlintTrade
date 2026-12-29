@@ -58,6 +58,7 @@ impl<'a> Reader<'a> {
             Val::Unknown(reason) => return Err(reason.clone()),
             Val::Data => name("close"),
             Val::TradeCount => pick(&not(is_flat()), num(1.0), num(0.0)),
+            Val::Later(..) => return Err("it reads candles that have not come yet".to_owned()),
             _ => return Err("it is not a number here".to_owned()),
         };
         Ok(if self.kind(&expr) == Kind::Truth {
@@ -284,6 +285,33 @@ impl<'a> Reader<'a> {
         Ok(Val::Expr(if is_and { all(parts) } else { any(parts) }))
     }
 
+    /// `100 - 100 / (1 + up / down)` as `100 * up / (up + down)`: the same,
+    /// also when nothing fell and pandas divides by zero.
+    fn strength(&self, whole: &Expr, rest: &Expr) -> Option<Expr> {
+        let halves = |expr: &Expr, own: MathOp| match expr {
+            Expr::Math { op, left, right } if *op == own => {
+                Some(((**left).clone(), (**right).clone()))
+            }
+            _ => None,
+        };
+        let (top, bottom) = halves(rest, MathOp::Divide)?;
+        let (a, b) = halves(&bottom, MathOp::Add)?;
+        let ratio = match (plain(&a), plain(&b)) {
+            (Some(1.0), _) => b,
+            (_, Some(1.0)) => a,
+            _ => return None,
+        };
+        let ratio = match &ratio {
+            Expr::Name(own) => {
+                let known = self.file.calculations.iter().find(|one| one.name == *own);
+                known.map_or(ratio.clone(), |one| one.value.clone())
+            }
+            _ => ratio,
+        };
+        let (up, down) = halves(&ratio, MathOp::Divide)?;
+        (plain(whole).is_some() && top == *whole).then(|| div(mul(top, up.clone()), add(up, down)))
+    }
+
     pub fn binary(&mut self, op: Operator, left: Val<'a>, right: Val<'a>) -> Read<Val<'a>> {
         for side in [&left, &right] {
             if let Val::Unknown(_) = side {
@@ -306,6 +334,30 @@ impl<'a> Reader<'a> {
                     add(less.clone(), more)
                 }));
             }
+            // Both as they are on the later candle.
+            (Val::Later(a, by), other, _) if !matches!(other, Val::Later(..)) => {
+                let other = ago(self.number(other)?, num(f64::from(*by)));
+                let answer = self.binary(op, Val::Line(a.clone()), Val::Line(other))?;
+                return Ok(match answer {
+                    Val::Line(expr) => Val::Later(expr, *by),
+                    answer => answer,
+                });
+            }
+            (other, Val::Later(b, by), _) if !matches!(other, Val::Later(..)) => {
+                let other = ago(self.number(other)?, num(f64::from(*by)));
+                let answer = self.binary(op, Val::Line(other), Val::Line(b.clone()))?;
+                return Ok(match answer {
+                    Val::Line(expr) => Val::Later(expr, *by),
+                    answer => answer,
+                });
+            }
+            (Val::Later(a, x), Val::Later(b, y), _) if x == y => {
+                let answer = self.binary(op, Val::Line(a.clone()), Val::Line(b.clone()))?;
+                return Ok(match answer {
+                    Val::Line(expr) => Val::Later(expr, *x),
+                    answer => answer,
+                });
+            }
             (Val::Tuple(a), Val::Tuple(b), Operator::Add) => {
                 return Ok(Val::Tuple(a.iter().chain(b).cloned().collect()));
             }
@@ -324,7 +376,10 @@ impl<'a> Reader<'a> {
         let (a, b) = (self.number(&left)?, self.number(&right)?);
         let answer = match op {
             Operator::Add => add(a, b),
-            Operator::Sub => sub(a, b),
+            Operator::Sub => match self.strength(&a, &b) {
+                Some(expr) => expr,
+                None => sub(a, b),
+            },
             Operator::Mult => mul(a, b),
             Operator::Div => div(a, b),
             Operator::Mod => math(MathOp::Remainder, a, b),
@@ -515,7 +570,7 @@ impl<'a> Reader<'a> {
             Val::Data => match own {
                 _ if self.columns.contains_key(own) => self.columns[own].clone(),
                 "ta" => Val::Path("prices.ta".to_owned()),
-                "lines" | "l" | "df" => Val::Data,
+                "lines" | "l" | "df" | "data" => Val::Data,
                 "datetime" | "index" => Val::Moment,
                 _ => match field(own) {
                     Some(price) => Val::Line(price),
@@ -588,7 +643,8 @@ impl<'a> Reader<'a> {
                 }
             }
             Val::Line(_) | Val::Cross(..) => match own {
-                "s" | "values" | "iloc" | "loc" | "iat" | "array" | "lines" | "l" | "T" => of,
+                "s" | "values" | "iloc" | "loc" | "iat" | "array" | "lines" | "l" | "T" | "vbt"
+                | "signals" => of,
                 _ => to_call(of),
             },
             Val::Position => match own {

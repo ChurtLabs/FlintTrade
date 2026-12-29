@@ -1,0 +1,61 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+Blank | 
+Converted | RSI_WINDOW = 14
+Converted | OVERSOLD = 30      # buy when it comes back over this
+Converted | OVERBOUGHT = 70
+Blank | 
+Converted | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | open_, high, low, close = data['Open'], data['High'], data['Low'], data['Close']
+Blank | 
+Converted | rsi = vbt.RSI.run(close, window=RSI_WINDOW, ewm=True)
+Converted | entries = rsi.rsi_crossed_above(OVERSOLD)
+Converted | exits = rsi.rsi_above(OVERBOUGHT)
+Blank | 
+Converted | pf = vbt.Portfolio.from_signals(
+Converted |     close,
+Converted |     entries,
+Converted |     exits,
+Converted |     open=open_,
+Converted |     high=high,
+Converted |     low=low,
+Converted |     sl_stop=0.01,
+Converted |     tp_stop=0.03,
+Converted |     size=5,
+Converted |     init_cash=1_000_000,
+Converted | )
+LeftOut | print(pf.orders.records_readable)
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+RSI_WINDOW = setting(14)
+# buy when it comes back over this
+OVERSOLD = setting(30)
+OVERBOUGHT = setting(70)
+
+rsi_up = ema(max(close - close[1], 0), RSI_WINDOW)
+rsi_down = ema(max(close[1] - close, 0), RSI_WINDOW)
+entries = crosses_above(100 * rsi_up / (rsi_up + rsi_down), OVERSOLD)
+exits_ = 100 * rsi_up / (rsi_up + rsi_down) > OVERBOUGHT
+
+in_trade = remember(False)
+
+test(fill="same_close", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # vectorbt starts once every indicator has a value.
+    if candle_number >= RSI_WINDOW:
+        # vectorbt's own rules for signals.
+        if position == 0:
+            # A stop or target closed it on this candle.
+            if in_trade:
+                in_trade = False
+            elif entries and not exits_:
+                buy(units=5, stop_percent=1, target_percent=3)
+                in_trade = True
+        elif exits_ and not entries:
+            close_position()
+            in_trade = False

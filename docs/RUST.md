@@ -106,6 +106,15 @@ An entry can have several named exits, each for a part of it. A named exit works
 
 An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
 
+**Python.** `python::convert` reads a script and never runs it. It knows four ways of writing a strategy: a Backtrader class, a backtesting.py class, vectorbt's `Portfolio.from_signals`, and a pandas script that multiplies the position it holds by the price's returns.
+
+- A class is followed through its `next` as it would run on one candle: its indicators become calculations, its parameters settings, and what it keeps on `self` remembered values. The column libraries have no such function, so `tables` writes their own rules for signals as steps: neither of two opposite signals on one candle counts, an opposite entry turns the position round, and nothing else happens on a candle whose stop was reached.
+- vectorbt and pandas scripts trade at the close of the candle that gives the signal, so their test fills there too. A pandas script that uses the return of the signal's own candle has looked at a price that had passed; its line is marked changed.
+- A pandas script has no size, so the number of units is a setting. vectorbt's size of all the money becomes 100% of the strategy's account, in whole units.
+- Indicators give each library's own numbers at 30 places in the 3,250 made-up candles, compared in `tests/vectors/python_indicators.json`.
+- `tests/python/` holds 33 scripts with the report and code expected of each. Each one's trades must be those its library made on the same candles (`tests/vectors/python.json`). Two scripts differ in one fill each, which the test names and the report explains.
+- Refused by name: `Portfolio.from_orders`, adding to a vectorbt position, positions of changing size, larger candles made in the script, a stop that looks at later candles, and a hand-written loop over the candles.
+
 **OpenAlgo Flow.** `flow::convert` reads a workflow, and its report has one line for each node. OpenAlgo walks a workflow afresh on every run, so the importer walks it once and writes what a run does as the steps of a candle's close. The candle follows from the schedule: a workflow that runs every 5 minutes becomes a 5-minute strategy, and one that runs daily at 09:20 acts on the candle that closes then.
 
 - What an order does depends on the position: selling closes what was bought, or opens a short position when there is nothing. The importer works out which positions the workflow can hold at each order and writes only the steps that can happen.

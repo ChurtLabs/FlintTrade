@@ -1,0 +1,41 @@
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+Blank | 
+Converted | price = pd.read_csv('data.csv', index_col=0, parse_dates=True)['Close']
+Converted | RSI = vbt.IndicatorFactory.from_talib('RSI')
+Converted | rsi = RSI.run(price, timeperiod=21).real
+Blank | 
+Converted | entries = rsi.vbt.crossed_below(40)
+Converted | exits = rsi.vbt.crossed_above(65)
+Converted | entries, exits = pd.Series.vbt.signals.clean(entries, exits)
+Blank | 
+Converted | portfolio = vbt.Portfolio.from_signals(price, entries, exits, sl_stop=0.02, tp_stop=0.02, size=4, init_cash=1e6)
+    -> without high and low, vectorbt looks at its stops only at the close, and so do these rules
+LeftOut | print(portfolio.total_profit())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+rsi_ = rsi(close, 21)
+entries = crosses_below(rsi_, 40)
+exits_ = crosses_above(rsi_, 65)
+entries_value = entries and not or_else(value_when(entries or exits_, 1 if entries else 0)[1], 0) == 1
+exits_value = exits_ and or_else(value_when(entries or exits_, 1 if entries else 0)[1], 0) == 1
+
+stop_price = remember(None)
+target_price = remember(None)
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    # vectorbt's own rules for signals.
+    if position == 0:
+        if entries_value:
+            buy(units=4)
+            stop_price = close * 0.98
+            target_price = close * 1.02
+    elif close <= stop_price or close >= target_price:
+        close_position()
+    elif exits_value:
+        close_position()
