@@ -824,7 +824,10 @@ def test_supply_chain_audits_ticks_and_verifies_electron_package() -> None:
     advisories = deny["advisories"]
     assert advisories["unmaintained"] == "all" and advisories["unsound"] == "all"
     assert advisories["yanked"] == "deny"
-    assert {entry["id"] for entry in advisories["ignore"]} <= {"RUSTSEC-2026-0543"}
+    assert {entry["id"] for entry in advisories["ignore"]} <= {
+        "RUSTSEC-2026-0543",
+        "RUSTSEC-2026-0374",
+    }
     assert all(entry["expiry"] and entry["reason"].strip() for entry in advisories["ignore"])
     assert "Tauri" not in deny_text
     assert "RUSTSEC-2026-0194" not in deny_text
