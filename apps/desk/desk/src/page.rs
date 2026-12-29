@@ -8,7 +8,8 @@ use flinttrade_screens::tracking::{
     Tone,
     board::{Cell, Column, Table},
     page::{
-        Block, Choice, Control, Field, LogLine, Look, NotedField, Page, Part, StoryEntry, Tile,
+        Block, Choice, Control, Field, LogLine, Look, MenuGroup, NotedField, Page, Part,
+        StoryEntry, Tile,
     },
 };
 use flinttrade_view::system::{Line, Tone as StateTone};
@@ -37,6 +38,12 @@ impl Builder {
                 ..Page::default()
             },
         }
+    }
+
+    /// The window's parts, down its left side.
+    pub fn menu(&mut self, menu: Vec<MenuGroup>) -> &mut Self {
+        self.page.menu = menu;
+        self
     }
 
     /// The page.

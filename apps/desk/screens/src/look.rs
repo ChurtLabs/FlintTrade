@@ -67,6 +67,8 @@ pub struct LookTokens {
     pub add: &'static str,
     /// An add button under the pointer.
     pub add_hover: &'static str,
+    /// The ground of a window of its own, such as Settings.
+    pub window: &'static str,
     /// A menu's ground.
     pub menu: &'static str,
     /// The line round a menu, and between its parts.
@@ -119,6 +121,7 @@ pub const LOOK_TOKENS: LookTokens = LookTokens {
     pill_hover: "look-pill-hover",
     add: "look-add",
     add_hover: "look-add-hover",
+    window: "look-window",
     menu: "look-menu",
     menu_line: "look-menu-line",
     menu_hover: "look-menu-hover",
@@ -344,11 +347,16 @@ pub fn extra(palette: &Palette) -> Vec<(String, String)> {
             },
         ),
         (names.pane_tab, lift(0x26, 0x0d)),
-        (names.pane_line, tint(rgb(0xe1e1e1), 0x0b)),
+        (names.pane_line, lift(0x0a, 0x12)),
         (names.pill, palette.pill),
         (names.pill_hover, palette.pill_hover),
         (names.add, lift(0x08, 0x10)),
         (names.add_hover, lift(0x10, 0x20)),
+        (
+            names.window,
+            // A light window's buttons are the colour of the light desk.
+            if dark { palette.base } else { palette.surface },
+        ),
         (
             names.menu,
             if dark {

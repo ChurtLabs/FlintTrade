@@ -1146,7 +1146,7 @@ fn open_main(desk: Entity<Desk>, cx: &mut App) {
 
 fn open_settings(desk: Entity<Desk>, cx: &mut App) {
     let window_options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(820.), px(600.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(940.), px(660.)), cx)),
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{} · {}", desk::SETTINGS, desk::APP_NAME).into()),
             ..Default::default()
