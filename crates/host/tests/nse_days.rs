@@ -1,5 +1,5 @@
-//! Delivery figures and settlement prices through the running host: a local
-//! server stands in for NSE's archive.
+//! Delivery figures, settlement prices and companies' events through the
+//! running host: a local server stands in for NSE's archive.
 
 #[path = "support/feed.rs"]
 mod feed;
@@ -65,7 +65,9 @@ async fn serve(archive: Arc<Archive>) -> SocketAddr {
                     let (_, name) = path.rsplit_once('/')?;
                     match path.strip_prefix("/products/content/sec_bhavdata_full_") {
                         Some(day) => day.strip_suffix(".csv"),
-                        None => path.starts_with("/content/fo/").then_some(name),
+                        None => (path.starts_with("/content/fo/")
+                            || path.starts_with("/archives/equities/bhavcopy/pr/"))
+                        .then_some(name),
                     }
                 })
                 .expect("the file's address")
@@ -262,4 +264,97 @@ async fn an_option_has_its_settlement_price_under_its_lasting_name() {
         (status, &answer["error"]),
         (400, &json!("settlement_invalid"))
     );
+}
+
+fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, text) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).expect("start");
+        zip.write_all(text.as_bytes()).expect("write");
+    }
+    zip.finish().expect("finish").into_inner()
+}
+
+const ACTIONS: &str = "SERIES,SYMBOL,SECURITY,RECORD_DT,BC_STRT_DT,BC_END_DT,EX_DT,ND_STRT_DT,ND_END_DT,PURPOSE\n\
+    BE,BOSCHLTD,Bosch Limited,2026-12-30,,,2026-12-30,,,FVSPLT FRM RS 10 TO RS 2\n\
+    EQ,BOSCHLTD,Bosch Limited,2026-12-30,,,2026-12-30,,,FVSPLT FRM RS 10 TO RS 2\n\
+    EQ,BOSCHLTD,Bosch Limited,2026-12-30,,,2026-12-30,,,INT DIV - RS 8.50 PER SH\n";
+/// Listed on Thursday alone.
+const CORRECTED: &str =
+    "EQ,BOSCHLTD,Bosch Limited,2026-12-30,,,2026-12-30,,,INT DIV - RS 85 PER SH\n";
+const MEETINGS: &str = "COMPANY NAME    SYMBOL     : BM DATE    : BM PURPOSE\n\
+    Bosch Limited BOSCHLTD : 05-FEB-2027 : Financial Results To consider\n";
+const SENT_IN: &str = "Bosch Limited BOSCHLTD : Outcome of Board Meeting BOSCHLTD : Bosch Limited has \
+    submitted to the Exchange, the financial results for the period ended September 30, 2026.\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_companys_events_say_what_they_do_and_when_nse_told() {
+    let host = host().await;
+    let ask = "events?symbol=boschltd&from=2026-12-24&to=2026-12-28";
+    let monday = [
+        ("bc28122026.csv", ACTIONS),
+        ("bm28122026.txt", MEETINGS),
+        ("an28122026.txt", SENT_IN),
+        ("pd28122026.csv", "not read"),
+    ];
+    // Named as NSE did until 2025.
+    let listed = format!("{ACTIONS}{CORRECTED}");
+    let thursday = [
+        ("Bc241226.csv", listed.as_str()),
+        ("Bm241226.txt", MEETINGS),
+        ("An241226.txt", ""),
+    ];
+    host.archive.put("PR241226.zip", 200, zipped(&thursday));
+    // A part is not there, or is of another day.
+    let mut mixed = monday;
+    mixed[1].0 = "bm24122026.txt";
+    for bad in [zipped(&monday[..2]), zipped(&mixed)] {
+        host.archive.put("PR281226.zip", 200, bad);
+        let (_, answer) = host.ask(ask).await;
+        assert_eq!(answer["data"]["missing"], json!(["2026-12-28"]));
+    }
+    host.archive.put("PR281226.zip", 200, zipped(&monday));
+    let (status, answer) = host.ask(ask).await;
+    assert_eq!(status, 200, "{answer}");
+    let sent_in = SENT_IN.split_once(" : ").expect("text").1.trim();
+    assert_eq!(
+        answer["data"],
+        json!({
+            "symbol": "BOSCHLTD",
+            "events": [
+                {
+                    "kind": "results", "day": "2026-12-28", "purpose": sent_in,
+                    "told_first": "2026-12-28", "told_last": "2026-12-28",
+                },
+                {
+                    "kind": "action", "day": "2026-12-30", "record_day": "2026-12-30",
+                    "purpose": "FVSPLT FRM RS 10 TO RS 2", "does": ["split"],
+                    "pays": null, "shares": {"before": "2", "after": "10"},
+                    "told_first": "2026-12-24", "told_last": "2026-12-28",
+                },
+                {
+                    "kind": "action", "day": "2026-12-30", "record_day": "2026-12-30",
+                    "purpose": "INT DIV - RS 8.50 PER SH", "does": ["dividend"],
+                    "pays": "8.50", "shares": null,
+                    "told_first": "2026-12-24", "told_last": "2026-12-28",
+                },
+                {
+                    "kind": "meeting", "day": "2027-02-05", "moved_from": null,
+                    "purpose": "Financial Results To consider", "for_results": true,
+                    "told_first": "2026-12-24", "told_last": "2026-12-28",
+                },
+            ],
+            "replaced": [{
+                "kind": "action", "day": "2026-12-30", "record_day": "2026-12-30",
+                "purpose": "INT DIV - RS 85 PER SH", "does": ["dividend"],
+                "pays": "85", "shares": null,
+                "told_first": "2026-12-24", "told_last": "2026-12-24",
+            }],
+            "missing": [],
+        })
+    );
+    let (status, answer) = host.ask("events?symbol=ITC").await;
+    assert_eq!((status, &answer["error"]), (400, &json!("events_invalid")));
 }

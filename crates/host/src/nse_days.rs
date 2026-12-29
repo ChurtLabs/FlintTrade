@@ -1,11 +1,14 @@
 //! What NSE's daily files say of past days: how much of each share's trading
-//! was delivered, and each future's and option's settlement price.
+//! was delivered, each future's and option's settlement price, and companies'
+//! dividends, splits, bonuses, board meetings and results days.
 //!
 //! - `GET /api/v1/prices/delivery?symbol=ITC&from=2026-12-01&to=2026-12-28`
 //! - `GET /api/v1/prices/settlement?contract=NFO:NIFTY:2026-12-29:26000:CE&from=...&to=...`
+//! - `GET /api/v1/prices/events?symbol=IOC&from=...&to=...`, where the days are
+//!   those NSE told of the events, which happen on days of their own
 //!
-//! Both answer from the workspace ([`flinttrade_store::delivery`],
-//! [`flinttrade_store::settlement`]) and download NSE's file for each day
+//! All answer from the workspace ([`flinttrade_store::delivery`],
+//! [`flinttrade_store::settlement`], [`flinttrade_store::events`]) and download NSE's file for each day
 //! never downloaded, one file for the whole market. A day whose file could
 //! not be had is named in the answer as missing, never given as zero.
 
@@ -16,6 +19,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use flinttrade_core::data::nse_delivery::{self, Delivery};
+use flinttrade_core::data::nse_events::{self, Event, EventKind, Terms};
 use flinttrade_core::data::nse_settlement::{self, Settlement};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::nse_daily::DailyFileError;
@@ -24,12 +28,13 @@ use flinttrade_engine::jwt::JwtVerifier;
 use flinttrade_engine::session::{Session, session};
 use flinttrade_store::candles::CandlesError;
 use flinttrade_store::delivery::{Delivered, Deliveries};
+use flinttrade_store::events::{Events, Told};
 use flinttrade_store::settlement::{Settled, Settlements};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
 use time::format_description::well_known::Iso8601;
-use time::macros::time;
+use time::macros::{format_description, time};
 use time::{Date, Time};
 
 use crate::engine;
@@ -44,6 +49,8 @@ use crate::proxy::Body;
 pub const DELIVERY_PATH: &str = "/api/v1/prices/delivery";
 /// The settlement prices' path.
 pub const SETTLEMENT_PATH: &str = "/api/v1/prices/settlement";
+/// The companies' events' path.
+pub const EVENTS_PATH: &str = "/api/v1/prices/events";
 /// The most bytes a file may unpack to.
 const FILE_LIMIT: u64 = 64 << 20;
 /// The most days in one answer.
@@ -56,8 +63,6 @@ const LATE: i64 = 2;
 const PACE: Duration = Duration::from_millis(250);
 
 type Kept<T> = Result<T, CandlesError>;
-/// The day a file is of, and its rows.
-type Read<T> = Result<(Date, Vec<T>), DailyFileError>;
 
 /// One kind of daily file, and the store it fills.
 trait Daily: Send + Sized + 'static {
@@ -69,9 +74,8 @@ trait Daily: Send + Sized + 'static {
     /// Whether NSE's files can have `name` in them.
     fn covers(name: &str) -> bool;
     fn path(day: Date) -> String;
-    /// The file's text; `None` when it does not unpack.
-    fn text(file: Vec<u8>) -> Option<Vec<u8>>;
-    fn parse(text: &str) -> Read<Self::Row>;
+    /// The day the file is of and its rows, or why it does not read.
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Self::Row>), String>;
     fn open(workspace: &Path) -> Kept<Self>;
     fn save(&mut self, day: Date, at: IstDateTime, rows: &[Self::Row]) -> Kept<()>;
     fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>>;
@@ -92,12 +96,8 @@ impl Daily for Deliveries {
         format!("products/content/sec_bhavdata_full_{day:02}{month:02}{year:04}.csv")
     }
 
-    fn text(file: Vec<u8>) -> Option<Vec<u8>> {
-        Some(file)
-    }
-
-    fn parse(text: &str) -> Read<Delivery> {
-        nse_delivery::from_nse(text)
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Delivery>), String> {
+        nse_delivery::from_nse(&String::from_utf8_lossy(&file)).map_err(unread)
     }
 
     fn open(workspace: &Path) -> Kept<Self> {
@@ -131,19 +131,12 @@ impl Daily for Settlements {
         format!("content/fo/BhavCopy_NSE_FO_0_0_0_{year:04}{month:02}{day:02}_F_0000.csv.zip")
     }
 
-    fn text(file: Vec<u8>) -> Option<Vec<u8>> {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(file)).ok()?;
-        if archive.len() != 1 {
-            return None;
-        }
-        let mut text = Vec::new();
-        let packed = archive.by_index(0).ok()?;
-        packed.take(FILE_LIMIT + 1).read_to_end(&mut text).ok()?;
-        (u64::try_from(text.len()).ok()? <= FILE_LIMIT).then_some(text)
-    }
-
-    fn parse(text: &str) -> Read<Settlement> {
-        nse_settlement::from_nse(text)
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Settlement>), String> {
+        let files = unpack(file, |_| true).ok_or(PACKED)?;
+        let [(_, text)] = files.as_slice() else {
+            return Err(PACKED.to_owned());
+        };
+        nse_settlement::from_nse(text).map_err(unread)
     }
 
     fn open(workspace: &Path) -> Kept<Self> {
@@ -161,6 +154,102 @@ impl Daily for Settlements {
     fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Settled>> {
         self.read(name, days, as_of)
     }
+}
+
+impl Daily for Events {
+    type Row = Event;
+    type Found = Told;
+
+    fn covers(_: &str) -> bool {
+        true
+    }
+
+    fn path(day: Date) -> String {
+        let (year, month, day) = day.to_calendar_date();
+        let (year, month) = (year.rem_euclid(100), u8::from(month));
+        format!("archives/equities/bhavcopy/pr/PR{day:02}{month:02}{year:02}.zip")
+    }
+
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Event>), String> {
+        let files = unpack(file, |name| dated(name).is_some()).ok_or(PACKED)?;
+        let of = |kind| {
+            let mut named = files.iter().filter_map(|(name, text)| {
+                let (of, day) = dated(name)?;
+                (of == kind).then_some((day, text.as_str()))
+            });
+            named.next().filter(|_| named.next().is_none())
+        };
+        let (Some((day, actions)), Some((met, meetings)), Some((said, announcements))) =
+            (of("bc"), of("bm"), of("an"))
+        else {
+            return Err("a file is not in it".to_owned());
+        };
+        if met != day || said != day {
+            return Err("its files are of different days".to_owned());
+        }
+        let events = nse_events::from_nse(day, actions, meetings, announcements);
+        events.map(|events| (day, events)).map_err(unread)
+    }
+
+    fn open(workspace: &Path) -> Kept<Self> {
+        Self::open(workspace)
+    }
+
+    fn save(&mut self, day: Date, at: IstDateTime, rows: &[Event]) -> Kept<()> {
+        self.save(day, at, rows)
+    }
+
+    fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>> {
+        self.missing(days)
+    }
+
+    fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Told>> {
+        self.read(name, days, as_of)
+    }
+}
+
+/// Which of the three files read `name` is, and of which day: `bc28122026.csv`,
+/// or `Bc140624.csv` as they were named until 2025.
+fn dated(name: &str) -> Option<(&'static str, Date)> {
+    const NAMED: [(&str, &str); 3] = [("bc", ".csv"), ("bm", ".txt"), ("an", ".txt")];
+    let name = name.to_ascii_lowercase();
+    let (kind, day) = NAMED.into_iter().find_map(|(kind, ending)| {
+        let day = name.strip_prefix(kind)?.strip_suffix(ending)?;
+        Some((kind, day))
+    })?;
+    let day = match day.len() {
+        6 => format!("{}20{}", day.get(..4)?, day.get(4..)?),
+        _ => day.to_owned(),
+    };
+    let day = Date::parse(&day, format_description!("[day][month][year]")).ok()?;
+    Some((kind, day))
+}
+
+const PACKED: &str = "it does not unpack";
+
+/// The name and text of each file `wanted` in the zip `file`; `None` when it
+/// does not unpack or they are too large.
+fn unpack(file: Vec<u8>, wanted: impl Fn(&str) -> bool) -> Option<Vec<(String, String)>> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(file)).ok()?;
+    let mut left = FILE_LIMIT;
+    let mut found = Vec::new();
+    for at in 0..archive.len() {
+        let packed = archive.by_index(at).ok()?;
+        let name = packed.name().ok()?.into_owned();
+        if !wanted(&name) {
+            continue;
+        }
+        let mut text = Vec::new();
+        packed.take(left + 1).read_to_end(&mut text).ok()?;
+        left = left.checked_sub(u64::try_from(text.len()).ok()?)?;
+        found.push((name, String::from_utf8_lossy(&text).into_owned()));
+    }
+    Some(found)
+}
+
+fn unread(error: DailyFileError) -> String {
+    let (fault, line) = (error.fault.code(), error.line);
+    format!("it does not read ({fault} on line {line})")
 }
 
 /// The figures of one workspace.
@@ -215,16 +304,7 @@ impl<T: Daily> Figures<T> {
         let path = T::path(day);
         let failed = |why: String| format!("{path} could not be read, {why}");
         let file = self.archive.download(&path).await.map_err(failed)?;
-        let read = tokio::task::spawn_blocking(move || {
-            let Some(file) = file else { return Ok(None) };
-            let text = T::text(file).ok_or("it does not unpack")?;
-            T::parse(&String::from_utf8_lossy(&text))
-                .map(Some)
-                .map_err(|error| {
-                    let (fault, line) = (error.fault.code(), error.line);
-                    format!("it does not read ({fault} on line {line})")
-                })
-        });
+        let read = tokio::task::spawn_blocking(move || file.map(T::parse).transpose());
         let read = read
             .await
             .unwrap_or_else(|error| Err(error.to_string()))
@@ -286,6 +366,7 @@ fn parse(text: Option<&str>, key: &str, today: Date) -> Option<(String, (Date, D
 pub struct DailyRoutes {
     delivery: Arc<Figures<Deliveries>>,
     settlement: Arc<Figures<Settlements>>,
+    events: Arc<Figures<Events>>,
     verifier: Arc<JwtVerifier>,
 }
 
@@ -305,7 +386,8 @@ impl DailyRoutes {
     pub fn new(base: &str, clock: Arc<dyn Clock>, root: &Path) -> anyhow::Result<Self> {
         Ok(Self {
             delivery: Arc::new(Figures::new(base, Arc::clone(&clock), root)?),
-            settlement: Arc::new(Figures::new(base, clock, root)?),
+            settlement: Arc::new(Figures::new(base, Arc::clone(&clock), root)?),
+            events: Arc::new(Figures::new(base, clock, root)?),
             verifier: Arc::new(engine::verifier(root)),
         })
     }
@@ -313,7 +395,7 @@ impl DailyRoutes {
     /// Whether `method` on `path` is answered here.
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {
-        method == Method::GET && [DELIVERY_PATH, SETTLEMENT_PATH].contains(&path)
+        method == Method::GET && [DELIVERY_PATH, SETTLEMENT_PATH, EVENTS_PATH].contains(&path)
     }
 
     /// Answers one of the routes for a client at `peer`.
@@ -323,7 +405,7 @@ impl DailyRoutes {
             Ok(request) => request,
             Err(refused) => return *refused,
         };
-        let settlement = request.path == SETTLEMENT_PATH;
+        let path = request.path.clone();
         let verifier = Arc::clone(&self.verifier);
         // The session check reads files, so off the runtime.
         let signed_in = tokio::task::spawn_blocking(move || {
@@ -335,10 +417,18 @@ impl DailyRoutes {
         let query = query.as_deref();
         engine::answer(if !signed_in {
             refuse(StatusCode::UNAUTHORIZED, "Unauthorized")
-        } else if settlement {
-            answer(&self.settlement, query, "contract", "settlement", settled).await
+        } else if path == SETTLEMENT_PATH {
+            answer(&self.settlement, query, "contract", "settlement", |found| {
+                days(found, settled)
+            })
+            .await
+        } else if path == EVENTS_PATH {
+            answer(&self.events, query, "symbol", "events", events).await
         } else {
-            answer(&self.delivery, query, "symbol", "delivery", delivered).await
+            answer(&self.delivery, query, "symbol", "delivery", |found| {
+                days(found, delivered)
+            })
+            .await
         })
     }
 }
@@ -348,7 +438,7 @@ async fn answer<T: Daily>(
     query: Option<&str>,
     key: &str,
     route: &str,
-    row: fn(&T::Found) -> Value,
+    fields: fn(&[T::Found]) -> Value,
 ) -> Answer {
     let today = figures.clock.now().date();
     let Some((name, days)) = parse(query, key, today) else {
@@ -361,11 +451,21 @@ async fn answer<T: Daily>(
         let code = format!("{route}_not_kept");
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, &code);
     };
-    success(&json!({
-        key: name,
-        "days": found.iter().map(row).collect::<Vec<_>>(),
-        "missing": missing.iter().map(ToString::to_string).collect::<Vec<_>>(),
-    }))
+    let mut answer = fields(&found);
+    answer[key] = json!(name);
+    answer["missing"] = missing.iter().map(ToString::to_string).collect();
+    success(&answer)
+}
+
+fn days<T>(found: &[T], row: fn(&T) -> Value) -> Value {
+    json!({"days": found.iter().map(row).collect::<Vec<_>>()})
+}
+
+/// The events, with those replaced apart so that none is counted twice.
+fn events(found: &[Told]) -> Value {
+    let (replaced, events): (Vec<_>, Vec<_>) = found.iter().partition(|told| told.replaced);
+    let rows = |found: Vec<&Told>| found.into_iter().map(told).collect::<Vec<_>>();
+    json!({"events": rows(events), "replaced": rows(replaced)})
 }
 
 fn delivered(found: &Delivered) -> Value {
@@ -384,4 +484,39 @@ fn settled(found: &Settled) -> Value {
         "final_level": found.final_level.map(|level| level.to_string()),
         "underlying": found.underlying.map(|price| price.to_string()),
     })
+}
+
+fn told(found: &Told) -> Value {
+    let event = &found.event;
+    let day = |day: Option<Date>| day.map(|day| day.to_string());
+    let mut row = json!({
+        "kind": event.kind.code(),
+        "day": day(event.day),
+        "purpose": event.purpose,
+        "told_first": found.first.to_string(),
+        "told_last": found.last.to_string(),
+    });
+    let more = match event.kind {
+        EventKind::Action => {
+            let terms = Terms::read(&event.purpose);
+            json!({
+                "record_day": day(event.record_day),
+                "does": terms.does.iter().map(|term| term.code()).collect::<Vec<_>>(),
+                "pays": terms.pays.map(|amount| amount.to_string()),
+                "shares": terms.shares.map(|change| json!({
+                    "before": change.before.to_string(),
+                    "after": change.after.to_string(),
+                })),
+            })
+        }
+        EventKind::Meeting => json!({
+            "moved_from": day(event.moved_from),
+            "for_results": event.purpose.to_ascii_lowercase().contains("financial results"),
+        }),
+        EventKind::Results => json!({}),
+    };
+    if let (Value::Object(row), Value::Object(more)) = (&mut row, more) {
+        row.extend(more);
+    }
+    row
 }

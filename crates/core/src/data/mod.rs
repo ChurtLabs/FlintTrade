@@ -37,12 +37,14 @@
 //! - [`fresh::check_bar_ready`]: a bar is usable once it has ended and while
 //!   it is recent enough for its interval.
 //!
-//! [`nse_delivery`] reads how much of each share's trading was delivered, and
-//! [`nse_settlement`] each future's and option's settlement price.
+//! [`nse_delivery`] reads how much of each share's trading was delivered,
+//! [`nse_settlement`] each future's and option's settlement price, and
+//! [`nse_events`] companies' dividends, splits, bonuses and board meetings.
 
 pub mod bar;
 pub mod fresh;
 pub mod nse_delivery;
+pub mod nse_events;
 pub mod nse_settlement;
 pub mod time;
 
