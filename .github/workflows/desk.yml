@@ -61,7 +61,7 @@ jobs:
           workspaces: apps/desk
           # Nothing can read what a merge queue run saves.
           save-if: ${{ github.event_name != 'merge_group' }}
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-deny@0.22.3
       - name: rustfmt
