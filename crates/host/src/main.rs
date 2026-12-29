@@ -1,4 +1,5 @@
-//! `flinttrade-host`: serves port 5100 and runs Flask behind it. See the library docs.
+//! `flinttrade-host`: serves port 5100 and runs Flask behind it, or serves
+//! alone what is already in Rust. See the library docs.
 #![allow(
     clippy::print_stdout,
     reason = "readiness is reported on standard output for the launcher"
@@ -23,7 +24,7 @@ use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
-use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
+use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -56,9 +57,8 @@ struct Args {
         env = engine::SWITCH_ENV,
         action = clap::ArgAction::Set,
         value_parser = clap::builder::BoolishValueParser::new(),
-        default_value_t = cfg!(unix)
     )]
-    rust_order_routes: bool,
+    rust_order_routes: Option<bool>,
     /// Serve setup, sign-in, the PIN and sign-out here instead of Flask's.
     /// Off by default. Both sides share the account's files.
     #[arg(long, env = "FLINTTRADE_RUST_SIGN_IN", default_value_t = false)]
@@ -76,9 +76,19 @@ struct Args {
     /// The remote-access folder; the workspace's `remote` folder by default.
     #[arg(long, env = "FLINTTRADE_REMOTE_DIR")]
     remote_dir: Option<PathBuf>,
-    /// The backend command, after `--`.
-    #[arg(last = true, required = true)]
+    /// The backend command, after `--`. Without one there is no Python: the
+    /// host serves the parts that are in Rust, and the rest answers 503.
+    #[arg(last = true)]
     command: Vec<String>,
+}
+
+impl Args {
+    /// Whether Practice orders run here. Unless the user says, they do where
+    /// there is a Python backend to share the workspace with, but not on Windows.
+    fn rust_order_routes(&self) -> bool {
+        self.rust_order_routes
+            .unwrap_or(cfg!(unix) && !self.command.is_empty())
+    }
 }
 
 fn main() -> ExitCode {
@@ -124,38 +134,53 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let workspace = Workspace::resolve()?;
     // A second host for this workspace stops here. Flask joins these locks;
     // on Windows, where it can't, it takes them itself.
-    if cfg!(unix) {
+    if cfg!(unix) || args.command.is_empty() {
         *lease = Some(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
     }
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
-    if args.rust_sign_in {
+    let alone = args.command.is_empty();
+    let rust_order_routes = args.rust_order_routes();
+    if alone && rust_order_routes {
+        anyhow::bail!(
+            "the Rust order routes still need the Python backend: give its command after --"
+        );
+    }
+    let rust_sign_in = args.rust_sign_in || alone;
+    if rust_sign_in {
         // Before the backend, which keeps the secret it first reads.
         flinttrade_engine::jwt::ensure_secret(workspace.root())?;
     }
-    let mut backend = Backend::spawn(&ChildSpec {
-        command: args.command,
-        public_port,
-        link_secret: Some(secret.clone()),
-        shares_practice: args.rust_order_routes,
-        #[cfg(unix)]
-        locks: lease.as_deref().map(WorkspaceLease::share).transpose()?,
-    })?;
-
-    tokio::select! {
-        ready = backend.wait_ready(Duration::from_secs(args.ready_timeout)) => {
-            if let Some(status) = ready? {
+    let grace = Duration::from_secs(args.stop_grace);
+    let mut backend = None;
+    if !alone {
+        let started = backend.insert(Backend::spawn(&ChildSpec {
+            command: args.command,
+            public_port,
+            link_secret: Some(secret.clone()),
+            shares_practice: rust_order_routes,
+            #[cfg(unix)]
+            locks: lease.as_deref().map(WorkspaceLease::share).transpose()?,
+        })?);
+        tokio::select! {
+            ready = started.wait_ready(Duration::from_secs(args.ready_timeout)) => {
+                if let Some(status) = ready? {
+                    return Ok(exit_code(status));
+                }
+            }
+            () = stop_requested() => {
+                let status = started.stop(grace).await?;
                 return Ok(exit_code(status));
             }
         }
-        () = stop_requested() => {
-            let status = backend.stop(Duration::from_secs(args.stop_grace)).await?;
-            return Ok(exit_code(status));
-        }
     }
+    let flask = backend.as_ref().map(Backend::addr);
 
     let (shutdown, receiver) = watch::channel(false);
-    let mut link: Arc<dyn EngineLink> = Arc::new(FlaskLink::new(backend.addr(), secret));
+    let mut link: Arc<dyn EngineLink> = match flask {
+        Some(flask) => Arc::new(FlaskLink::new(flask, secret)),
+        None => Arc::new(NoFlask),
+    };
     // Where Flask holds the workspace, it keeps the broker accounts too.
     let mut accounts = None;
     if let Some(lease) = lease.as_ref() {
@@ -185,7 +210,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );
-    let mut host = Host::new(terminal, backend.addr()).with_prices(Arc::clone(&prices));
+    let mut host = match flask {
+        Some(flask) => Host::new(terminal, flask),
+        None => Host::alone(terminal),
+    }
+    .with_prices(Arc::clone(&prices));
     // Prices and orders go on without it.
     let recorder = Recorder::start(
         workspace.root(),
@@ -208,14 +237,14 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         signed_in = Some(Arc::clone(accounts.accounts()));
         host = host.with_brokers(accounts);
     }
-    if args.rust_sign_in {
+    if rust_sign_in {
         host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
-    if args.rust_order_routes {
+    if let (true, Some(flask)) = (rust_order_routes, flask) {
         let wiring = Wiring {
             workspace: workspace.root().to_path_buf(),
-            flask: backend.addr(),
+            flask,
             prices,
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
@@ -249,16 +278,22 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         let at: Vec<String> = remote.addresses().iter().map(ToString::to_string).collect();
         println!("FLINTTRADE_REMOTE_READY listen={}", at.join(","));
     }
-    println!("FLINTTRADE_HOST_READY listen={}", args.listen);
+    println!("FLINTTRADE_HOST_READY listen={host_addr}");
     let backing_up = tokio::spawn(daily_backup.keep());
 
-    let status = tokio::select! {
-        status = backend.wait() => status?,
-        () = stop_requested() => {
-            // Stop taking new connections first, so Flask's drain has an end.
-            let _ = shutdown.send(true);
-            backend.stop(Duration::from_secs(args.stop_grace)).await?
-        }
+    let code = if let Some(backend) = &mut backend {
+        let status = tokio::select! {
+            status = backend.wait() => status?,
+            () = stop_requested() => {
+                // Stop taking new connections first, so Flask's drain has an end.
+                let _ = shutdown.send(true);
+                backend.stop(grace).await?
+            }
+        };
+        exit_code(status)
+    } else {
+        stop_requested().await;
+        0
     };
     backing_up.abort();
     let _ = shutdown.send(true);
@@ -269,7 +304,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if let Some(recorder) = recorder {
         tokio::task::spawn_blocking(move || recorder.stop()).await?;
     }
-    Ok(exit_code(status))
+    Ok(code)
 }
 
 /// Resolves on Ctrl+C, or on SIGTERM where there is one.
@@ -303,7 +338,7 @@ mod tests {
         let mut words = vec!["flinttrade-host"];
         words.extend(more);
         words.extend(["--", "flask"]);
-        Args::try_parse_from(words).map(|args| args.rust_order_routes)
+        Args::try_parse_from(words).map(|args| args.rust_order_routes())
     }
 
     /// The setting is not in the environment the tests run in.
@@ -324,5 +359,16 @@ mod tests {
             assert_eq!(rust_orders(&[&set]).expect("read"), on, "{word}");
         }
         assert!(rust_orders(&["--rust-order-routes=maybe"]).is_err());
+    }
+
+    #[test]
+    fn without_python_practice_is_off_unless_it_is_asked_for() {
+        let alone = |more: &[&str]| {
+            Args::try_parse_from([&["flinttrade-host"], more].concat())
+                .expect("read")
+                .rust_order_routes()
+        };
+        assert!(!alone(&[]));
+        assert!(alone(&["--rust-order-routes=on"]));
     }
 }

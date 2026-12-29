@@ -70,9 +70,19 @@ pub struct Host {
 impl Host {
     /// A host that serves `terminal` (if built) and passes the rest to `upstream`.
     pub fn new(terminal: Option<Terminal>, upstream: SocketAddr) -> Self {
+        Self::with_upstream(terminal, Upstream::new(upstream))
+    }
+
+    /// A host with no Flask behind it: it answers what Rust serves, and 503
+    /// to the rest.
+    pub fn alone(terminal: Option<Terminal>) -> Self {
+        Self::with_upstream(terminal, Upstream::none())
+    }
+
+    fn with_upstream(terminal: Option<Terminal>, upstream: Upstream) -> Self {
         Self {
             terminal: terminal.map(Arc::new),
-            upstream: Upstream::new(upstream),
+            upstream,
             prices: None,
             engine: None,
             sign_in: None,
