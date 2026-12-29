@@ -45,8 +45,20 @@ impl Market {
     #[must_use]
     pub fn quote(&self, instrument: Instrument) -> Option<Quote> {
         match &self.feed {
-            Some(feed) => Some(quotes::quote(feed, instrument)),
+            Some(feed) => feed
+                .has(instrument)
+                .then(|| quotes::quote(feed, instrument)),
             None => self.live.quote(instrument),
+        }
+    }
+
+    /// The company behind `instrument`, for a share the engine named.
+    #[must_use]
+    pub fn company(&self, instrument: Instrument) -> Option<&str> {
+        let share = instrument.as_share()?;
+        match &self.feed {
+            Some(feed) => feed.company(share),
+            None => self.live.book()?.company(share),
         }
     }
 
@@ -141,8 +153,8 @@ mod tests {
             Some(Decimal::new(8840, 2))
         );
         assert_eq!(market.atm_strike(), Some(26_000));
-        // A watchlist row for a test stock has no live price.
-        assert_eq!(market.quote(Instrument::Stock { index: 1 }), None);
+        // A watchlist row for a share the engine does not know has no live price.
+        assert_eq!(market.quote(Instrument::test_share(1)), None);
         // The chart's series carries the last price, as a float only for
         // drawing.
         let series = market

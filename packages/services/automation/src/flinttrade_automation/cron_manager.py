@@ -373,6 +373,7 @@ def make_post_market_analysis_job(
     provider: Callable[[], tuple[Any, Any, str | None]],
     telegram_bot: Any = None,
     holidays: set[str] | None = None,
+    practice_fills: Callable[[str], list[dict[str, Any]]] | None = None,
 ) -> Callable[[], None]:
     """Create the post_market_analysis handler — daily report at 3:45 PM IST.
 
@@ -390,6 +391,9 @@ def make_post_market_analysis_job(
         provider: Zero-arg callable returning ``(storage, lock, report_db)``.
         telegram_bot: Optional Telegram bot for the daily summary message.
         holidays: Market holiday dates (ISO strings) to skip.
+        practice_fills: The Practice account's fills of one IST day. They make
+            the report on a day with no recorded broker fill, so Practice and
+            real results never share one.
     """
 
     def post_market_analysis() -> None:
@@ -415,6 +419,16 @@ def make_post_market_analysis_job(
         except Exception as exc:
             logger.error("post_market_analysis: could not read today's trades — %s", exc)
             return
+        account = ""
+        if not rows and practice_fills is not None:
+            try:
+                # A closing fill is one finished trade; the fill that opened it
+                # has no result, and counting it would halve the win rate.
+                rows = [row for row in practice_fills(today) if row.get("pnl") is not None]
+                account = "Practice"
+            except Exception as exc:
+                logger.error("post_market_analysis: could not read today's Practice fills — %s", exc)
+                return
 
         # Lazy import keeps APScheduler-only deployments light and mirrors the
         # other built-in handlers.
@@ -423,9 +437,10 @@ def make_post_market_analysis_job(
         try:
             trades = [_stored_trade(TradeEntry, row) for row in rows]
             engine = PostMarketAnalysis(telegram_bot=telegram_bot, duckdb_path=report_db)
-            report = engine.run(trades, report_date=today)
+            report = engine.run(trades, report_date=today, account=account)
             logger.info(
-                "post_market_analysis: report built for %s — %d trades, net P&L %+.0f",
+                "post_market_analysis: %s report built for %s — %d trades, net P&L %+.0f",
+                account or "broker",
                 report.report_date,
                 report.total_trades,
                 report.net_pnl,
@@ -576,6 +591,8 @@ class CronManager:
         # app factory, which runs after the CronManager is built).
         self.trade_storage = trade_storage
         self.trade_storage_lock = trade_storage_lock
+        #: The Practice account's fills of one IST day, for the daily report.
+        self.practice_fills: Callable[[str], list[dict[str, Any]]] | None = None
         self.webhook_nonce_gc = webhook_nonce_gc
         # The live tick store (a SEPARATE DuckDB file written by TickRecorder on
         # the async loop) + the lock it shares with that recorder. Set after
@@ -756,6 +773,7 @@ class CronManager:
                 lambda: (self.trade_storage, self.trade_storage_lock, self.post_market_report_db),
                 telegram_bot=self.telegram_bot,
                 holidays=self._holidays,
+                practice_fills=lambda day: self.practice_fills(day) if self.practice_fills is not None else [],
             ),
             **DEFAULT_JOBS["post_market_analysis"],
         )

@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_changes import SURFACES, changed_paths, classify_paths
+from scripts.check_changes import (
+    SURFACES, changed_paths, ci_plan, classify_paths, desk_loaded_crates, load_pause, python_test_runs,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.unit
@@ -244,8 +246,11 @@ def test_cli_unknown_base_writes_all_github_outputs(tmp_path: Path) -> None:
         env=os.environ | {"GITHUB_OUTPUT": str(output)}, check=False, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert all(json.loads(result.stdout).values())
-    assert set(output.read_text(encoding="utf-8").splitlines()) == {f"{key}=true" for key in SURFACES}
+    # An unknown base runs everything, whatever the pause switch says.
+    assert json.loads(result.stdout) | dict.fromkeys(SURFACES, "true") == json.loads(result.stdout)
+    assert set(output.read_text(encoding="utf-8").splitlines()) == {f"{key}=true" for key in SURFACES} | {
+        "widgets=true", "python_tests=all", "python_shard_count=8", "python_shards=[1, 2, 3, 4, 5, 6, 7]",
+    }
 
 
 def test_python_loaded_crates_follow_the_bindings_dependencies() -> None:
@@ -266,3 +271,94 @@ def test_rust_outside_the_python_app_skips_the_python_lanes(path: str) -> None:
     result = classify_paths([path])
     assert result["rust"] and result["code"]
     assert not result["python"]
+
+
+def test_the_desk_is_checked_when_a_crate_it_uses_changes() -> None:
+    assert {"core", "view", "feed", "store", "automation", "studio", "models"} <= desk_loaded_crates()
+    for path in ("apps/desk/desk/src/main.rs", "crates/studio/src/lib.rs", "deny.toml"):
+        assert classify_paths([path])["desk"]
+    for path in ("crates/engine/src/lib.rs", "xtask/src/main.rs", "packages/services/journal/src/models.py"):
+        assert not classify_paths([path])["desk"]
+
+
+def _plan(*paths: str, paused: bool = True, full: bool = False) -> dict[str, str]:
+    return ci_plan(classify_paths(paths, full=full), paths, full=full, pause={"paused": paused})
+
+
+def test_the_pause_leaves_out_only_the_old_code_checks() -> None:
+    plan = _plan("conftest.py")
+    assert plan["widgets"] == plan["desktop"] == "false"
+    assert plan["python_tests"] == "wanted"
+    for kept in ("rust", "desk", "terminal", "python", "dependencies"):
+        assert plan[kept] == "true"
+
+
+@pytest.mark.parametrize("options", [{"paused": False}, {"full": True}])
+def test_switching_the_pause_off_or_a_full_run_brings_every_check_back(options: dict[str, bool]) -> None:
+    plan = _plan("conftest.py", **options)
+    assert plan["widgets"] == plan["desktop"] == "true"
+    assert plan["python_tests"] == "all"
+
+
+@pytest.mark.parametrize("paths,selection", [
+    (["crates/core/src/lib.rs", "docs/RUST.md"], "rust"),
+    (["Cargo.lock"], "rust"),
+    (["crates/py/src/lib.rs"], "wanted"),
+    (["crates/core/src/lib.rs", "packages/services/journal/src/models.py"], "wanted"),
+    (["pyproject.toml"], "wanted"),
+    (["crates/host/src/main.rs"], "none"),
+])
+def test_paused_python_selection_follows_what_changed(paths: list[str], selection: str) -> None:
+    assert _plan(*paths)["python_tests"] == selection
+
+
+def test_the_switch_file_itself_runs_every_surface() -> None:
+    assert all(classify_paths([".github/paused-checks.json"]).values())
+
+
+def _package_tests() -> list[str]:
+    return [path.relative_to(ROOT).as_posix() for path in ROOT.glob("packages/*/*/tests/**/test_*.py")]
+
+
+def test_every_pause_pattern_still_matches_a_test_file() -> None:
+    import fnmatch
+
+    pause, files = load_pause(), _package_tests()
+    for key in ("python_paused", "python_for_rust_changes"):
+        dead = [pattern for pattern in pause[key] if not fnmatch.filter(files, pattern)]
+        assert not dead, f"{key} patterns match nothing: {dead}"
+
+
+@pytest.mark.parametrize("path", [
+    "packages/core/core/tests/test_order_routes.py", "packages/core/core/tests/test_native_order_safety_v2.py",
+    "packages/core/core/tests/test_protection_ingress.py", "packages/core/core/tests/test_emergency_dispatcher_wiring.py",
+    "packages/core/core/tests/test_account_setup.py", "packages/core/core/tests/test_auth_routes.py",
+    "packages/core/core/tests/test_indian_charges.py", "packages/core/core/tests/test_backup.py",
+    "packages/core/data/tests/test_sandbox_engine.py", "packages/core/data/tests/test_practice_exits.py",
+    "packages/services/engine/tests/test_safety_guards.py", "packages/services/journal/tests/test_pnl_tracker.py",
+    "packages/integrations/gateway/tests/test_credentials.py",
+    "packages/integrations/gateway/tests/brokers/test_upstox_order_contract_mapping.py",
+])
+def test_order_money_and_key_tests_are_never_paused(path: str) -> None:
+    assert (ROOT / path).is_file()
+    assert python_test_runs(path, "wanted", load_pause())
+
+
+def test_order_engine_and_broker_packages_are_not_paused() -> None:
+    pause = load_pause()
+    kept = ("packages/services/engine/", "packages/integrations/gateway/", "packages/services/journal/",
+            "packages/core/native/")
+    assert not [path for path in _package_tests()
+                if path.startswith(kept) and not python_test_runs(path, "rust", pause)]
+
+
+def test_the_plugin_skips_paused_files_before_importing_them() -> None:
+    paused = "packages/core/indicators/tests/test_utils.py"
+    kept = "packages/services/journal/tests/test_pnl_tracker.py"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "packages/core/indicators/tests", kept, "-p", "scripts.pytest_shard",
+         "--ft-selection=wanted", "--import-mode=importlib", "--collect-only", "-q", "-n", "0"],
+        cwd=ROOT, check=False, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert kept in result.stdout and Path(paused).name not in result.stdout

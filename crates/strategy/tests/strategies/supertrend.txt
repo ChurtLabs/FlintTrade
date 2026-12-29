@@ -1,0 +1,11 @@
+strategy("Supertrend", candle="15m", holding="overnight")
+
+up = supertrend_up(10, 3)
+
+test(path="nearest_first", tick=0.05)
+
+def on_candle():
+    if up == True and up[1] == False:
+        buy(units=1, id="L")
+    if up == False and up[1] == True:
+        sell(units=1, id="S")

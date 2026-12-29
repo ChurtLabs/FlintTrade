@@ -4284,6 +4284,15 @@ class OrderLifecycleLedger:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def live_selectors(self) -> list[tuple[str, str]]:
+        """Return each ``(adapter, account)`` a Live write has ever been sent to."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                """SELECT DISTINCT adapter_id, account_id FROM dispatch_attempts
+                   WHERE invoked_at IS NOT NULL ORDER BY adapter_id, account_id"""
+            ).fetchall()
+        return [(str(row["adapter_id"]), str(row["account_id"])) for row in rows]
+
     def list_unresolved_outcomes(self) -> list[dict[str, Any]]:
         """Return operator-safe intent details for every unresolved broker outcome."""
         with self._connection() as connection:

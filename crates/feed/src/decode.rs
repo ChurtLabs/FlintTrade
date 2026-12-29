@@ -4,8 +4,8 @@
 //! `FeedResponse` that the official Upstox SDK (`upstox_client`) already
 //! decoded. Both give a [`Frame`] of the broker-neutral types in
 //! [`crate::model`]: the quotes, one per instrument in instrument order,
-//! and the market status per segment. Every price is an exact decimal on
-//! its instrument's tick ([`crate::price`]) and every time is IST. Upstox's
+//! and the market status per segment. Every price is an exact decimal, as
+//! sent ([`crate::price`]), and every time is IST. Upstox's
 //! instrument keys (`NSE_FO|35000`) become FlintTrade's instrument ids
 //! (`NFO:35000`) here, and nothing past this module sees them.
 //!
@@ -37,7 +37,7 @@ use crate::model::{
     DepthLevel, Detail, Frame, FrameKind, Greeks, InstrumentId, MarketPhase, Quote, Refused,
     SegmentStatus,
 };
-use crate::price::{Ticks, on_tick};
+use crate::price;
 
 /// Reads one binary frame.
 ///
@@ -47,15 +47,15 @@ use crate::price::{Ticks, on_tick};
 /// # Errors
 ///
 /// [`FeedError::Malformed`] when the bytes are not a feed message.
-pub fn decode_frame(bytes: &[u8], ticks: &Ticks) -> Result<Option<Frame>, FeedError> {
+pub fn decode_frame(bytes: &[u8]) -> Result<Option<Frame>, FeedError> {
     let message =
         FeedResponse::decode(bytes).map_err(|error| FeedError::Malformed(error.to_string()))?;
-    Ok(decode_response(&message, ticks))
+    Ok(decode_response(&message))
 }
 
 /// Reads one message the SDK decoded; `None` as [`decode_frame`] gives it.
 #[must_use]
-pub fn decode_response(message: &FeedResponse, ticks: &Ticks) -> Option<Frame> {
+pub fn decode_response(message: &FeedResponse) -> Option<Frame> {
     let Ok(kind) = Type::try_from(message.r#type) else {
         return None;
     };
@@ -71,7 +71,7 @@ pub fn decode_response(message: &FeedResponse, ticks: &Ticks) -> Option<Frame> {
     let mut refused = Vec::new();
     for key in keys {
         let feed = &message.feeds[key];
-        match quote(key, feed, ticks) {
+        match quote(key, feed) {
             Ok(Some(quote)) => quotes.push(quote),
             Ok(None) => {}
             Err(field) => refused.push(Refused {
@@ -177,18 +177,17 @@ fn parts(feed: &proto::Feed) -> Option<Parts> {
 
 /// One instrument's quote; `Ok(None)` when the feed carries nothing, and
 /// `Err` with the field that could not be read.
-fn quote(key: &str, feed: &proto::Feed, ticks: &Ticks) -> Result<Option<Quote>, &'static str> {
+fn quote(key: &str, feed: &proto::Feed) -> Result<Option<Quote>, &'static str> {
     let (exchange, token) = from_upstox_instrument_key(key).map_err(|_| "instrument_key")?;
     let instrument = InstrumentId::new(exchange, token).map_err(|_| "instrument_key")?;
     let Some(parts) = parts(feed) else {
         return Ok(None);
     };
-    let tick = ticks.for_instrument(&instrument);
     let price = |value: f64, field: &'static str| -> Result<Option<Decimal>, &'static str> {
         if value == 0.0 {
             return Ok(None);
         }
-        on_tick(value, tick).map(Some).ok_or(field)
+        price::read(value).map(Some).ok_or(field)
     };
 
     let (last_price, last_quantity, last_traded_at, previous_close) = match parts.ltpc {

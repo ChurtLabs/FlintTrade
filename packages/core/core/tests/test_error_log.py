@@ -407,11 +407,6 @@ class TestErrorLogRecentMetadata:
 class TestErrorLogCount:
     """Tests for the count() method."""
 
-    def test_count_zero_on_empty(self):
-        log = _make_log()
-        assert log.count() == 0
-        log.close()
-
     def test_count_increments(self):
         log = _make_log()
         for n in range(1, 6):

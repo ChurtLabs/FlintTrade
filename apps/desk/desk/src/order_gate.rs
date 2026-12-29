@@ -676,7 +676,7 @@ mod tests {
     fn a_practice_order_with_no_contract_or_fresh_price_is_not_sent() {
         let order = trade(CALL, Side::Buy, 1);
         let unlisted = trade(Instrument::Call { strike: 30_000 }, Side::Buy, 1);
-        let stock = trade(Instrument::Stock { index: 0 }, Side::Buy, 1);
+        let stock = trade(Instrument::test_share(0), Side::Buy, 1);
         let later = IstDateTime::from_unix_millis(placed().unix_millis() + 31_000).expect("t");
         let mut stopped = live();
         stopped.set_ended();

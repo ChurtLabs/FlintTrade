@@ -11,9 +11,9 @@
 //!   message (the official SDK's prost types) into [`model::Frame`]: per instrument the last price, quantity and
 //!   trade time, the previous close, volume, open interest, the Greeks and
 //!   five depth levels; and the market status per segment. Every price
-//!   becomes an exact [`flinttrade_core::Decimal`] on the tick grid the
-//!   moment it is read; times are IST.
-//! - [`price`]: the tick sizes prices are rounded to.
+//!   becomes an exact [`flinttrade_core::Decimal`] the moment it is read;
+//!   times are IST.
+//! - [`price`]: reading a price off the wire without altering it.
 //! - [`market`]: whether a feed is worth holding open now, from the
 //!   instruments' venues' session hours, and when that changes.
 //! - [`candle`]: one-minute OHLCV candles in IST, built from decoded quotes

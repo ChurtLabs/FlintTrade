@@ -2,9 +2,10 @@
 //! last price, change and change %. A fixed list is edited here (add,
 //! remove and move symbols; add, rename and remove lists); a scan view
 //! lists the symbols that match a saved scan now, worked out with the
-//! core's scan conditions on the market's candles. In Practice with Upstox
+//! core's scan conditions on the market's candles. A share is found by its
+//! code or company through the engine ([`crate::share_find`]). In Practice with Upstox
 //! connected the prices are live ([`crate::live`]); a symbol with no live
-//! price (a test stock, or a strike Upstox does not list for the nearest
+//! price (a share the engine does not know, or a strike Upstox does not list for the nearest
 //! expiry) shows dashes. Scan views need the test market's candle history,
 //! so with live prices they list no matches yet. With no prices at all the
 //! widget shows its empty state.
@@ -21,11 +22,12 @@
 //! [`WatchStore`]: crate::watchlist::WatchStore
 
 use std::cell::RefCell;
+use std::time::Duration;
 
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     watchlists::{
-        AddMenu, Group, Item, ListMenu, Lists, WatchBody, WatchRow, WatchTable, Watchlists,
+        AddMenu, Find, Group, Item, ListMenu, Lists, WatchBody, WatchRow, WatchTable, Watchlists,
     },
 };
 use flinttrade_view::{
@@ -43,16 +45,21 @@ use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::{
+    engine::client::{BrokerRead, LinkError},
     instrument::Instrument,
     market::Market,
     scan_view::ScanCache,
     screen_host::{self, Mount, ScreenPanel},
+    share_find::{self, Stand},
     watch_view::{self, saved_list},
     watchlist::{self, Watchlist, Watchlists as AllLists},
 };
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Watchlists";
+
+/// How long typing must pause before a share is looked up.
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
 /// The watchlists panel.
 pub struct WatchlistsPanel {
@@ -64,6 +71,10 @@ pub struct WatchlistsPanel {
     scans: RefCell<ScanCache>,
     /// The open list is being renamed: its tab is a field.
     renaming: bool,
+    /// What the share search shows.
+    find: Stand,
+    /// The search under way; a new one replaces it.
+    finding: Option<Task<()>>,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -90,6 +101,8 @@ impl WatchlistsPanel {
             list: saved_list(saved),
             scans: RefCell::default(),
             renaming: false,
+            find: Stand::Idle,
+            finding: None,
             mount: None,
             focus: cx.focus_handle(),
             _subs: subs,
@@ -184,6 +197,47 @@ impl WatchlistsPanel {
         if let Err(refused) = added {
             window.push_notification(Notification::warning(refused.words()), cx);
         }
+    }
+
+    /// Looks up the shares `text` finds, once typing pauses. The test
+    /// market answers itself, in the tests.
+    fn find_share(&mut self, text: &str, cx: &mut Context<'_, Self>) {
+        self.finding = None;
+        cx.notify();
+        let Some(text) = share_find::query(text) else {
+            self.find = Stand::Idle;
+            return;
+        };
+        if let Some(feed) = &self.h.market.read(cx).feed {
+            self.find = Stand::Found(share_find::in_test_market(feed, &text));
+            return;
+        }
+        let engine = self.h.practice.read(cx).engine().clone();
+        let Some(reader) = engine.read(cx).reader() else {
+            self.find = Stand::SignedOut;
+            return;
+        };
+        self.find = Stand::Looking;
+        self.finding = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let generation = reader.generation;
+            let answer = cx
+                .background_executor()
+                .spawn(async move { reader.client.find_shares(&reader.session, &text) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.find = match &answer {
+                    Ok(BrokerRead::Read(shares)) => Stand::Found(share_find::read(shares)),
+                    Ok(BrokerRead::NotAllowed | BrokerRead::Unavailable)
+                    | Err(LinkError::Unreadable(_)) => Stand::Failed,
+                    Err(LinkError::SessionEnded | LinkError::NotRunning) => Stand::SignedOut,
+                };
+                if let Err(error) = &answer {
+                    engine.update(cx, |link, cx| link.read_failed(generation, error, cx));
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn remove_item(&mut self, instrument: Instrument, cx: &mut Context<'_, Self>) {
@@ -296,9 +350,30 @@ fn add_menu(list: &Watchlist, atm: f64) -> AddMenu {
     }
 }
 
+/// The field that finds a share to add to `list`, with where the search
+/// stands; none once the list is full.
+fn find_field(list: &Watchlist, stand: &Stand) -> Option<Find> {
+    watch_view::has_room(list).then(|| Find {
+        hint: desk::FIND_SHARE.to_owned(),
+        note: stand.note().to_owned(),
+        found: watch_view::found_choices(list, stand.found())
+            .into_iter()
+            .map(|c| Item {
+                key: watch_view::key(c.instrument),
+                label: c.label,
+                enabled: c.enabled,
+            })
+            .collect(),
+    })
+}
+
 /// `instrument`'s row at the market's quote: dashes without one.
 fn watch_row(instrument: Instrument, market: &Market) -> WatchRow {
-    let row = watch_view::row(instrument, market.quote(instrument));
+    let row = watch_view::row(
+        instrument,
+        market.company(instrument),
+        market.quote(instrument),
+    );
     WatchRow {
         key: watch_view::key(instrument),
         symbol: row.symbol,
@@ -316,7 +391,8 @@ fn watch_row(instrument: Instrument, market: &Market) -> WatchRow {
 }
 
 /// The screen for the open list `open` of `lists` on `market`, with
-/// `symbols` its symbols now and `linked` the instrument on the widget's
+/// `symbols` its symbols now, `find` where the share search stands and
+/// `linked` the instrument on the widget's
 /// colour.
 #[must_use]
 pub fn screen(
@@ -326,6 +402,7 @@ pub fn screen(
     market: &Market,
     linked: Option<Instrument>,
     renaming: bool,
+    find: &Stand,
 ) -> Watchlists {
     if !market.has_prices() {
         return Watchlists::NoData {
@@ -376,6 +453,7 @@ pub fn screen(
         menu,
         renaming: renaming.then(|| list.name.clone()),
         add: (!is_scan).then(|| add_menu(list, atm)),
+        find: (!is_scan).then(|| find_field(list, find)).flatten(),
         scan: list
             .scan
             .and_then(|id| lists.scan(id))
@@ -397,6 +475,7 @@ impl ScreenPanel for WatchlistsPanel {
             market,
             self.linked(cx),
             self.renaming,
+            &self.find,
         ))
     }
 
@@ -418,6 +497,7 @@ impl ScreenPanel for WatchlistsPanel {
             Action::StartRename => self.start_rename(cx),
             Action::Rename { name } => self.rename(&name, cx),
             Action::RemoveList => self.remove_list(cx),
+            Action::FindShare { text } => self.find_share(&text, cx),
             Action::AddSymbol { key } => {
                 if let Some(i) = symbol(&key) {
                     self.add_item(i, window, cx);
@@ -542,6 +622,7 @@ mod tests {
             &Market::empty(),
             None,
             false,
+            &Stand::Idle,
         );
         assert_eq!(
             shown,
@@ -564,6 +645,7 @@ mod tests {
             &market,
             Some(open.items[0]),
             false,
+            &Stand::Idle,
         );
         let rows = table(&shown);
         assert_eq!(rows.rows.len(), open.items.len());
@@ -583,7 +665,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn a_symbol_without_a_price_shows_dashes() {
-        let row = watch_row(Instrument::Stock { index: 0 }, &Market::empty());
+        let row = watch_row(Instrument::test_share(0), &Market::empty());
         assert_eq!(row.last, desk::NO_VALUE);
         assert_eq!(row.change, desk::NO_VALUE);
         assert_eq!(row.change_pct, desk::NO_VALUE);
@@ -595,7 +677,15 @@ mod tests {
     fn renaming_shows_the_open_lists_name_in_its_tab() {
         let lists = AllLists::seeded();
         let open = first(&lists);
-        let shown = screen(&lists, Some(&open), &open.items, &market(), None, true);
+        let shown = screen(
+            &lists,
+            Some(&open),
+            &open.items,
+            &market(),
+            None,
+            true,
+            &Stand::Idle,
+        );
         let Watchlists::Lists(l) = shown else {
             panic!("lists")
         };
@@ -606,7 +696,15 @@ mod tests {
     fn an_empty_list_says_how_to_fill_it() {
         let lists = AllLists::seeded();
         let open = first(&lists);
-        let shown = screen(&lists, Some(&open), &[], &market(), None, false);
+        let shown = screen(
+            &lists,
+            Some(&open),
+            &[],
+            &market(),
+            None,
+            false,
+            &Stand::Idle,
+        );
         let Watchlists::Lists(l) = shown else {
             panic!("lists")
         };
@@ -628,10 +726,41 @@ mod tests {
         let future = &menu.groups[0].items[0];
         assert!(!future.enabled);
         assert_eq!(watch_view::from_key(&future.key), Some(Instrument::Future));
-        let option = &menu.groups[2].items[0];
+        let option = &menu.groups[1].items[0];
         assert_eq!(
             watch_view::from_key(&option.key),
             Some(Instrument::option(OptionKind::Call, 23_900))
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_found_share_is_offered_with_its_company_unless_the_list_has_it() {
+        let mut list = first(&AllLists::seeded());
+        let feed = market().feed.expect("the test market");
+        let found = Stand::Found(share_find::in_test_market(&feed, "am"));
+        list.items = vec![Instrument::test_share(0)];
+        let field = find_field(&list, &found).expect("a field");
+        assert!(field.note.is_empty());
+        let amber = &field.found[0];
+        assert_eq!(
+            (amber.label.as_str(), amber.enabled),
+            ("AMBER  Amber Motors", false)
+        );
+        list.items.clear();
+        let field = find_field(&list, &found).expect("a field");
+        assert!(field.found[0].enabled);
+        assert_eq!(
+            watch_view::from_key(&field.found[0].key),
+            Some(Instrument::test_share(0))
+        );
+        // A full list has no field: the Add button says it is full.
+        list.items = vec![Instrument::Future; watchlist::MAX_ITEMS];
+        assert_eq!(find_field(&list, &found), None);
+        // Its row shows the company under the code.
+        let row = watch_row(Instrument::test_share(0), &market());
+        assert_eq!(
+            (row.symbol.as_str(), row.name.as_str()),
+            ("AMBER", "Amber Motors")
         );
     }
 

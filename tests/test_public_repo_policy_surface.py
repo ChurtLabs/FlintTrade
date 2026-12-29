@@ -315,3 +315,11 @@ def test_brand_lines_are_read_from_copy_ts() -> None:
         problems.extend(_old_variant_hits(path))
 
     assert problems == []
+
+
+def test_allowed_signers_file_publishes_no_personal_principal() -> None:
+    """The tracked allowed-signers file must not publish a personal email or key."""
+    path = ROOT / "flinttrade-design" / "baselines" / "pre-restructure-baseline.allowed-signers"
+    text = path.read_text(encoding="utf-8").lower()
+    assert "@" not in text
+    assert "ssh-" not in text

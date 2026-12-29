@@ -1,0 +1,13 @@
+strategy("Limit adds", candle="15m", holding="overnight")
+
+band = bollinger_lower(close, 20, 2)
+
+exits(open_entries=3)
+
+test(path="nearest_first", tick=0.05)
+
+def on_candle():
+    if close < band:
+        buy(units=1, limit=low, id="L")
+    if close > sma(close, 20):
+        close_position("L")

@@ -2,8 +2,8 @@
  * Practice exits API — server-side stop loss, target and trailing stop.
  *
  * Exits live in the Practice book on the server (`/v1/sandbox/exits`). They
- * fire on live prices from tick capture, from the open terminal
- * (`/v1/sandbox/exits/marks`) and from the server price feed when the
+ * fire, and resting limit and stop orders fill, on live prices from tick
+ * capture, from the open terminal (`/v1/sandbox/exits/marks`) and from the server price feed when the
  * operator has granted one (`/api/v1/practice/exit-feed`). Live has no exit
  * route: the Live bracket route still refuses a stop and target together and
  * trailing stops.
@@ -81,9 +81,23 @@ export async function removePracticeExit(exitId: string): Promise<PracticeExit> 
   return data.exit;
 }
 
-export async function postPracticeExitMarks(marks: Record<string, number>): Promise<string[]> {
-  const data = await postV1<{ exit_order_ids?: string[] }>("sandbox/exits/marks", { marks });
-  return Array.isArray(data?.exit_order_ids) ? data.exit_order_ids : [];
+// --- Live prices for the Practice book ----------------------------------------
+
+export interface PracticeInstrument {
+  exchange: string;
+  symbol: string;
+}
+
+/** The instruments a resting Practice order or an active exit needs prices for. */
+export async function listPracticeWatched(signal?: AbortSignal): Promise<PracticeInstrument[]> {
+  const data = await getV1<{ instruments?: PracticeInstrument[] }>("sandbox/exits/marks", signal);
+  return Array.isArray(data?.instruments) ? data.instruments : [];
+}
+
+/** Report live prices; returns the ids of the resting orders filled and exits placed. */
+export async function postPracticeMarks(marks: Record<string, number>): Promise<string[]> {
+  const data = await postV1<{ exit_order_ids?: string[]; filled_order_ids?: string[] }>("sandbox/exits/marks", { marks });
+  return [...(data?.filled_order_ids ?? []), ...(data?.exit_order_ids ?? [])];
 }
 
 // --- Server price feed -------------------------------------------------------

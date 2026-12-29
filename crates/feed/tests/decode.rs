@@ -13,7 +13,6 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::FeedError;
 use flinttrade_feed::decode::decode_frame;
 use flinttrade_feed::model::{DepthLevel, Detail, FrameKind, MarketPhase, Refused};
-use flinttrade_feed::price::Ticks;
 use prost::Message;
 use time::macros::{date, time};
 use upstox_client::feeder::proto::{
@@ -76,9 +75,7 @@ fn reads_ltpc_mode_into_exact_decimals_in_ist() {
             },
         )],
     );
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has a quote");
+    let frame = decode_frame(&bytes).expect("decodes").expect("has a quote");
     assert_eq!(frame.kind, FrameKind::Live);
     assert_eq!(
         frame.sent_at,
@@ -94,11 +91,10 @@ fn reads_ltpc_mode_into_exact_decimals_in_ist() {
         (Exchange::Nfo, "35000")
     );
     assert_eq!(quote.detail, Some(Detail::Last));
-    // 101.07 is not on the ₹0.05 grid: the nearest tick.
-    assert_eq!(quote.last_price, Some(d("101.05")));
+    // As sent, though 101.07 is off this contract's ₹0.05 tick.
     assert_eq!(
         quote.last_price.map(|p| p.to_string()),
-        Some("101.05".to_owned())
+        Some("101.07".to_owned())
     );
     assert_eq!(
         quote.previous_close.map(|p| p.to_string()),
@@ -155,9 +151,7 @@ fn reads_full_mode_with_five_levels_volume_and_open_interest() {
             },
         )],
     );
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has a quote");
+    let frame = decode_frame(&bytes).expect("decodes").expect("has a quote");
     assert_eq!(frame.kind, FrameKind::Snapshot);
     let quote = &frame.quotes[0];
     assert_eq!(quote.detail, Some(Detail::Depth));
@@ -216,9 +210,7 @@ fn reads_option_greeks_mode_with_the_best_level() {
             },
         )],
     );
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has a quote");
+    let frame = decode_frame(&bytes).expect("decodes").expect("has a quote");
     let quote = &frame.quotes[0];
     assert_eq!(quote.detail, Some(Detail::Greeks));
     assert_eq!(quote.last_price, Some(d("12.15")));
@@ -233,7 +225,7 @@ fn reads_option_greeks_mode_with_the_best_level() {
 }
 
 #[test]
-fn keeps_an_index_on_its_own_grid() {
+fn reads_an_index_to_two_places() {
     let bytes = response(
         Type::LiveFeed,
         vec![(
@@ -249,9 +241,7 @@ fn keeps_an_index_on_its_own_grid() {
             },
         )],
     );
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has a quote");
+    let frame = decode_frame(&bytes).expect("decodes").expect("has a quote");
     let quote = &frame.quotes[0];
     assert_eq!(quote.exchange(), Exchange::NseIndex);
     assert_eq!(quote.instrument.token(), "Nifty 50");
@@ -261,33 +251,47 @@ fn keeps_an_index_on_its_own_grid() {
     assert_eq!((quote.volume, quote.open_interest), (None, None));
 }
 
-#[test]
-fn rounds_to_an_instruments_own_tick() {
-    let mut ticks = Ticks::nse_fno();
-    ticks
-        .set(&"NSE:INE002A01018".parse().expect("id"), d("0.10"))
-        .expect("tick");
+/// The last price, previous close and best bid and ask read for `key`, as text.
+fn prices_read(key: &str, last: f64, close: f64, bid: f64, ask: f64) -> [String; 4] {
     let bytes = response(
         Type::LiveFeed,
         vec![(
-            "NSE_EQ|INE002A01018",
+            key,
             Feed {
-                feed_union: Some(FeedUnion::Ltpc(ltpc(1_402.37, 10, 1_399.94))),
-                request_mode: 0,
+                feed_union: Some(FeedUnion::FirstLevelWithGreeks(FirstLevelWithGreeks {
+                    ltpc: Some(ltpc(last, 10, close)),
+                    first_depth: Some(level(bid, 1, ask, 1)),
+                    ..FirstLevelWithGreeks::default()
+                })),
+                request_mode: RequestMode::OptionGreeks as i32,
             },
         )],
     );
-    let quote = &decode_frame(&bytes, &ticks)
-        .expect("decodes")
-        .expect("quote")
-        .quotes[0];
+    let frame = decode_frame(&bytes).expect("decodes").expect("quote");
+    let quote = &frame.quotes[0];
+    [
+        quote.last_price,
+        quote.previous_close,
+        quote.depth[0].bid_price,
+        quote.depth[0].ask_price,
+    ]
+    .map(|price| price.expect("price").to_string())
+}
+
+#[test]
+fn a_cheap_share_keeps_its_paise() {
+    // Shares under ₹250 trade in steps of ₹0.01.
     assert_eq!(
-        quote.last_price.map(|p| p.to_string()),
-        Some("1402.40".to_owned())
+        prices_read("NSE_EQ|INE669E01016", 7.43, 7.41, 7.42, 7.44),
+        ["7.43", "7.41", "7.42", "7.44"]
     );
+}
+
+#[test]
+fn a_currency_contract_keeps_its_quarter_paise() {
     assert_eq!(
-        quote.previous_close.map(|p| p.to_string()),
-        Some("1399.90".to_owned())
+        prices_read("NCD_FO|1234", 90.1225, 90.0975, 90.12, 90.1275),
+        ["90.1225", "90.0975", "90.12", "90.1275"]
     );
 }
 
@@ -308,9 +312,7 @@ fn reads_market_status_per_segment() {
         }),
     }
     .encode_to_vec();
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has status");
+    let frame = decode_frame(&bytes).expect("decodes").expect("has status");
     assert_eq!(frame.kind, FrameKind::MarketInfo);
     assert!(frame.quotes.is_empty());
     let read: Vec<_> = frame
@@ -335,12 +337,8 @@ fn reads_market_status_per_segment() {
 
 #[test]
 fn an_empty_or_unknown_frame_gives_nothing() {
-    let ticks = Ticks::nse_fno();
-    assert_eq!(decode_frame(&[], &ticks), Ok(None));
-    assert_eq!(
-        decode_frame(&response(Type::LiveFeed, vec![]), &ticks),
-        Ok(None)
-    );
+    assert_eq!(decode_frame(&[]), Ok(None));
+    assert_eq!(decode_frame(&response(Type::LiveFeed, vec![])), Ok(None));
     let unknown = FeedResponse {
         r#type: 9,
         feeds: HashMap::from([(
@@ -354,24 +352,23 @@ fn an_empty_or_unknown_frame_gives_nothing() {
         market_info: None,
     }
     .encode_to_vec();
-    assert_eq!(decode_frame(&unknown, &ticks), Ok(None));
+    assert_eq!(decode_frame(&unknown), Ok(None));
     // A key with no update in it is not a quote.
     let blank = response(Type::LiveFeed, vec![("NSE_FO|1", Feed::default())]);
-    assert_eq!(decode_frame(&blank, &ticks), Ok(None));
+    assert_eq!(decode_frame(&blank), Ok(None));
 }
 
 #[test]
 fn malformed_bytes_are_an_error() {
-    let ticks = Ticks::nse_fno();
     // Field 2 (feeds), length-delimited, claiming 100 bytes with 1 present.
     let truncated = [0x12, 0x64, 0x0a];
     assert!(matches!(
-        decode_frame(&truncated, &ticks),
+        decode_frame(&truncated),
         Err(FeedError::Malformed(_))
     ));
     // Wire type 7 does not exist.
     assert!(matches!(
-        decode_frame(&[0x0f], &ticks),
+        decode_frame(&[0x0f]),
         Err(FeedError::Malformed(_))
     ));
     let mut cut = response(
@@ -385,10 +382,7 @@ fn malformed_bytes_are_an_error() {
         )],
     );
     cut.truncate(cut.len() - 3);
-    assert!(matches!(
-        decode_frame(&cut, &ticks),
-        Err(FeedError::Malformed(_))
-    ));
+    assert!(matches!(decode_frame(&cut), Err(FeedError::Malformed(_))));
 }
 
 #[test]
@@ -420,9 +414,7 @@ fn leaves_out_an_instrument_it_cannot_read_and_keeps_the_rest() {
             ("NSE_FO|7", full(f64::INFINITY, 10, 1.0)),
         ],
     );
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has a quote");
+    let frame = decode_frame(&bytes).expect("decodes").expect("has a quote");
     assert_eq!(frame.quotes.len(), 1);
     assert_eq!(frame.quotes[0].instrument.to_string(), "NFO:1");
     let refused = |key: &str, field: &'static str| Refused {
@@ -456,9 +448,7 @@ fn quotes_come_in_instrument_order() {
             ("NSE_FO|10", feed(10.0)),
         ],
     );
-    let frame = decode_frame(&bytes, &Ticks::nse_fno())
-        .expect("ok")
-        .expect("quotes");
+    let frame = decode_frame(&bytes).expect("ok").expect("quotes");
     let ids: Vec<_> = frame
         .quotes
         .iter()
@@ -545,9 +535,7 @@ fn reads_a_frame_written_from_the_proto_by_hand() {
     bytes(2, &entry, &mut frame);
     int(3, 1_797_570_040_000, &mut frame);
 
-    let read = decode_frame(&frame, &Ticks::nse_fno())
-        .expect("decodes")
-        .expect("has a quote");
+    let read = decode_frame(&frame).expect("decodes").expect("has a quote");
     assert_eq!(read.kind, FrameKind::Live);
     let quote = &read.quotes[0];
     assert_eq!(quote.instrument.to_string(), "NFO:35000");

@@ -25,7 +25,7 @@ fn an_unlinked_charts_own_pick_is_streamed() {
     bus.links.set(LinkColour::Blue, call);
     // A chart on no colour shows the put: no watchlist or colour has it.
     bus.charted.set(1, Some(put));
-    let shown = desk_shows([Instrument::Stock { index: 0 }], &bus);
+    let shown = desk_shows([Instrument::test_share(0)], &bus);
     assert!(shown.all.contains(&put), "{shown:?}");
     // The chart's pick is noted apart too, to be streamed first.
     assert_eq!(shown.charts, BTreeSet::from([put]));

@@ -233,7 +233,11 @@ def audit_logs() -> tuple[Any, int]:
 
 @operations_bp.route("/trades/journal", methods=["GET"])
 def trades_journal() -> tuple[Any, int]:
-    """Query the trade journal from DuckDB storage.
+    """Query the trade journal: recorded fills, and the Practice account's own.
+
+    Practice fills are read from the Practice account and carry ``mode``
+    ``practice``. A session with Live unlocked does not get them, so Practice
+    results never mix with real ones.
 
     Query parameters:
         start_date (str): Filter trades from this date (``YYYY-MM-DD``).
@@ -247,6 +251,8 @@ def trades_journal() -> tuple[Any, int]:
     """
     try:
         from flinttrade_data.storage import StorageManager  # noqa: PLC0415
+
+        from .order_routes import _is_live_mode_unlocked  # noqa: PLC0415
 
         start_date: str = request.args.get("start_date", "")
         end_date: str = request.args.get("end_date", "")
@@ -265,8 +271,11 @@ def trades_journal() -> tuple[Any, int]:
             storage.initialise()
             opened = True
 
+        today = _dt.now(_IST).strftime("%Y-%m-%d")
+        first_day = start_date or today
+        last_day = (end_date or start_date) if start_date else today
+
         def _query() -> list[dict[str, Any]]:
-            # Use available query methods on StorageManager.
             if strategy_filter and start_date and end_date:
                 return storage.get_trades_by_strategy(strategy_filter, start_date, end_date)
             if start_date and end_date:
@@ -274,10 +283,7 @@ def trades_journal() -> tuple[Any, int]:
                 # dashboard). Without this branch a start+end with no strategy
                 # fell through to a single-day query — the recurring contract bug.
                 return storage.get_trades_by_date_range(start_date, end_date)
-            if start_date:
-                return storage.get_trades_by_date(start_date)
-            today = _dt.now(_IST).strftime("%Y-%m-%d")
-            return storage.get_trades_by_date(today)
+            return storage.get_trades_by_date(first_day)
 
         try:
             if lock is not None and not opened:
@@ -288,6 +294,11 @@ def trades_journal() -> tuple[Any, int]:
         finally:
             if opened:
                 storage.close()
+
+        practice = current_app.config.get("DATA_SANDBOX_ENGINE")
+        if practice is not None and not _is_live_mode_unlocked():
+            fills = practice.journal_fills(first_day, last_day, strategy_filter)
+            trades = sorted([*trades, *fills], key=lambda row: row["ts"])
 
         # Apply limit + normalise for the terminal contract. The DuckDB column is
         # ``ts`` but the frontend ``JournalTrade`` type (and journalAnalytics,

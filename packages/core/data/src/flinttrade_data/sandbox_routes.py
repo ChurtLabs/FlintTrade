@@ -586,13 +586,26 @@ def set_exit() -> Response:
     return jsonify({"status": "success", "data": {"exit": result}})
 
 
+@data_sandbox_bp.route("/exits/marks", methods=["GET"])
+def watched_marks() -> Response:
+    """List the instruments resting orders and active exits need prices for."""
+    engine, err = _engine_required()
+    if err:
+        return err
+    return jsonify({"status": "success", "data": {"instruments": engine.watched_instruments()}})
+
+
 @data_sandbox_bp.route("/exits/marks", methods=["POST"])
 def exit_marks() -> Response:
-    """Check active exits against live prices from the open terminal.
+    """Fill resting orders and check exits at live prices from the open terminal.
 
     Request body: ``{"marks": {"NSE:INFY": 100.5}}``. Prices for instruments
-    no active exit watches are ignored.
+    no resting order or active exit watches are ignored. A resting order fills
+    only while its market is open: the terminal still shows the last price
+    after the close, and an order must not fill at it.
     """
+    from flinttrade_data.practice_price import practice_market_is_open
+
     engine, err = _engine_required()
     if err:
         return err
@@ -600,8 +613,18 @@ def exit_marks() -> Response:
     marks = body.get("marks")
     if not isinstance(marks, dict):
         return jsonify({"status": "error", "message": "marks must be an object of prices"}), 400
-    placed = engine.apply_exit_marks({str(key): value for key, value in marks.items()})
-    return jsonify({"status": "success", "data": {"exit_order_ids": placed}})
+    watched = {f"{item['exchange']}:{item['symbol']}" for item in engine.watched_instruments()}
+    filled: list[str] = []
+    exits: list[str] = []
+    for key, value in marks.items():
+        identity = str(key).strip().upper()
+        if identity not in watched:
+            continue
+        exchange, symbol = identity.split(":", 1)
+        done = engine.apply_live_marks({identity: value}, fill_orders=practice_market_is_open(exchange, symbol))
+        filled.extend(done["filled"])
+        exits.extend(done["exits"])
+    return jsonify({"status": "success", "data": {"exit_order_ids": exits, "filled_order_ids": filled}})
 
 
 @data_sandbox_bp.route("/exits/<exit_id>", methods=["DELETE"])

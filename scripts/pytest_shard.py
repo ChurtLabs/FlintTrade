@@ -14,11 +14,14 @@ Regenerate that record from CI JUnit files with
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 from pathlib import Path
 
 import pytest
+
+from scripts.check_changes import REPO_ROOT, load_pause, python_test_runs
 
 # Seconds charged per test in a file the timing record does not list, when
 # the record itself does not say.
@@ -133,6 +136,23 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="PATH",
         help="Balance whole files across shards using recorded per-file seconds.",
     )
+    group.addoption(
+        "--ft-selection",
+        choices=("all", "wanted", "rust"),
+        default="all",
+        help="Leave out the test files .github/paused-checks.json pauses (docs/CI.md).",
+    )
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Skip a paused test file before it is imported."""
+    selection: str = config.getoption("ft_selection")
+    if selection == "all" or not fnmatch.fnmatchcase(collection_path.name, "test_*.py"):
+        return None
+    if not collection_path.is_relative_to(REPO_ROOT):
+        return None
+    path = collection_path.relative_to(REPO_ROOT).as_posix()
+    return None if python_test_runs(path, selection, load_pause()) else True
 
 
 def _shard_settings(config: pytest.Config) -> tuple[int, int] | None:

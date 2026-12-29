@@ -136,6 +136,33 @@ class TestHandler:
         assert "Daily Report" in message
         assert "momentum" in message
 
+    @staticmethod
+    def _practice_day(_day: str) -> list[dict[str, Any]]:
+        opening = {"symbol": "INFY", "exchange": "NSE", "action": "BUY", "quantity": 10, "pnl": None}
+        return [opening, {**opening, "action": "SELL", "pnl": 250.0, "strategy": "manual"}]
+
+    def test_practice_fills_make_the_report_when_no_broker_fill_was_recorded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _no_holiday(monkeypatch)
+        bot = MagicMock()
+        make_post_market_analysis_job(
+            lambda: (_fake_storage([]), None, None), telegram_bot=bot, practice_fills=self._practice_day
+        )()
+        message = bot.send_message.call_args[0][0]
+        assert message.startswith("Practice account\n")
+        assert "100" in message  # one finished trade, won; the opening fill is not a loss
+
+    def test_practice_fills_never_join_a_broker_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _no_holiday(monkeypatch)
+        bot = MagicMock()
+        make_post_market_analysis_job(
+            lambda: (_fake_storage(_SAMPLE_ROWS), None, None), telegram_bot=bot, practice_fills=self._practice_day
+        )()
+        message = bot.send_message.call_args[0][0]
+        assert "Practice" not in message
+        assert "INFY" not in message
+
     def test_no_trades_builds_empty_report_without_telegram(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

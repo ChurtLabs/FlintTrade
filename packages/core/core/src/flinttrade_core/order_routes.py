@@ -2692,19 +2692,6 @@ def _dispatch_order(ft_action: str) -> tuple[Any, int]:
                 }
             ), 500
 
-        practice_order_type = str(body.get("order_type") or body.get("pricetype") or "MARKET").strip().upper()
-        if (
-            ft_action == "modify"
-            and practice_order_type != "MARKET"
-            and current_app.config.get("TICK_RECORDER") is None
-        ):
-            return jsonify(
-                {
-                    "status": "error",
-                    "message": ("Practice LIMIT and stop orders require tick capture to be running"),
-                }
-            ), 503
-
         if ft_action in {"modify", "cancel"}:
             rate_body = dict(body)
             looked = _practice_order_exchange(sandbox, rate_body)
@@ -2938,12 +2925,16 @@ def _subscribe_pending_practice_order(
     result: dict[str, Any],
     body: dict[str, Any],
 ) -> bool:
-    """Subscribe one resting Practice order, returning whether it is executable."""
+    """Subscribe one resting Practice order, returning whether it is executable.
+
+    Without tick capture there is nothing to subscribe: the book itself says
+    which instruments the open terminal and the server price feed must price.
+    """
     if str(result.get("status", "")).upper() != "PENDING":
         return True
     recorder = current_app.config.get("TICK_RECORDER")
     if recorder is None:
-        return False
+        return True
     exchange = str(body.get("exchange") or "").strip().upper()
     symbol = str(body.get("symbol") or "").strip().upper()
     if not exchange or not symbol:
@@ -3005,6 +2996,15 @@ def _broker_connected() -> bool:
     except Exception:  # noqa: BLE001 - an unreadable registry counts as no broker
         return False
     return any(state.status == "connected" for state in states)
+
+
+def _practice_prices_can_arrive() -> bool:
+    """Whether a resting Practice order can ever meet a live price.
+
+    Prices reach the Practice book from tick capture, from the open terminal
+    or from the server price feed, and the last two read a connected broker.
+    """
+    return current_app.config.get("TICK_RECORDER") is not None or _broker_connected()
 
 
 def _unverified_practice_ltp(body: Mapping[str, Any], order_type: str) -> bool:
@@ -3178,13 +3178,10 @@ def _dispatch_practice_place_locked(body: dict[str, Any]) -> tuple[Any, int]:
         ), 500
 
     order_type = str(body.get("order_type") or body.get("pricetype") or "MARKET").strip().upper()
-    if order_type != "MARKET" and current_app.config.get("TICK_RECORDER") is None:
+    if order_type != "MARKET" and not _practice_prices_can_arrive():
         return jsonify(
-            {
-                "status": "error",
-                "message": "Practice LIMIT and stop orders require tick capture to be running",
-            }
-        ), 503
+            {"status": "error", "message": practice_refusal("practice_no_live_price", body.get("symbol"))}
+        ), 400
 
     try:
         quantity = int(body.get("quantity", 0))
