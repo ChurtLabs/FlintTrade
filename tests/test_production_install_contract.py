@@ -659,7 +659,7 @@ def test_production_installer_does_not_upgrade_pip_unhashed() -> None:
         if line.strip().startswith('sudo "$VENV_DIR/bin/pip" install ')
     ]
     assert install_commands == [[
-        "sudo", "$VENV_DIR/bin/pip", "install", "--require-hashes",
+        "sudo", "$VENV_DIR/bin/pip", "install", "--require-hashes", "--no-deps",
         "--only-binary=growwapi", "-r", "$INSTALL_DIR/requirements.lock",
     ]]
 

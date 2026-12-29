@@ -69,7 +69,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.lock broker-sdk-build.lock broker-sdk-git-requirements.txt brokers.lock ./
 COPY scripts/broker_sdk_environment.py scripts/broker_sdk_environment.py
-RUN uv pip install --system --no-cache --require-hashes --only-binary=growwapi -r requirements.lock
+RUN uv pip install --system --no-cache --require-hashes --no-deps --only-binary=growwapi -r requirements.lock
 RUN python scripts/broker_sdk_environment.py repair
 # The Rust extensions, built above from this checkout. --no-index keeps the
 # install to exactly these two files.

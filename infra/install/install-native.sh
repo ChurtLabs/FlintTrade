@@ -121,7 +121,7 @@ if [ ! -d "$VENV_DIR" ]; then
 fi
 
 # Install dependencies — SC-07: hash-verified install only
-"$VENV_DIR/bin/pip" install --require-hashes --only-binary=growwapi -r "$INSTALL_DIR/requirements.lock" -q
+"$VENV_DIR/bin/pip" install --require-hashes --no-deps --only-binary=growwapi -r "$INSTALL_DIR/requirements.lock" -q
 
 ok "Python dependencies installed"
 
