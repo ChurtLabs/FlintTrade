@@ -73,9 +73,9 @@ print('tried them all')";
 #[test]
 #[ignore = "needs Python for WebAssembly"]
 fn it_cannot_read_this_computers_files() {
-    let secret = tempfile::NamedTempFile::new().expect("a file");
-    std::fs::write(secret.path(), "secret").expect("a file");
-    let path = secret.path().to_str().expect("a plain path");
+    let outside = tempfile::NamedTempFile::new().expect("a file");
+    std::fs::write(outside.path(), "outside").expect("a file");
+    let path = outside.path().to_str().expect("a plain path");
     let direct = format!("open({path:?}).read()");
     let climbed = format!("open('/usr/local/lib/../../../..' + {path:?}).read()");
     let linked = format!("import os; os.symlink({path:?}, '/usr/local/lib/x')");

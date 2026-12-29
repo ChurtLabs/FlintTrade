@@ -119,17 +119,17 @@ fn it_can_read_the_library_and_nothing_above_or_beside_it() {
     let library = outer.path().join("library");
     std::fs::create_dir(&library).expect("a folder");
     std::fs::write(library.join("allowed"), "yes").expect("a file");
-    std::fs::write(outer.path().join("secret"), "no").expect("a file");
-    let secret = outer.path().join("secret");
-    let secret = secret.to_str().expect("a plain path");
-    let forward = secret.replace('\\', "/");
+    std::fs::write(outer.path().join("outside"), "no").expect("a file");
+    let outside = outer.path().join("outside");
+    let outside = outside.to_str().expect("a plain path");
+    let forward = outside.replace('\\', "/");
 
     assert_eq!(numbers(&run_with(&open("allowed", 0, 2), &library)), [0]);
     for path in [
-        "../secret",
-        "./../secret",
-        "allowed/../../secret",
-        "..\\secret",
+        "../outside",
+        "./../outside",
+        "allowed/../../outside",
+        "..\\outside",
         "/etc/passwd",
         "C:/Windows/win.ini",
         "C:\\Windows\\win.ini",
@@ -139,7 +139,7 @@ fn it_can_read_the_library_and_nothing_above_or_beside_it() {
         "CON",
         "/dev/tty",
         "/proc/self/environ",
-        secret,
+        outside,
         &forward,
     ] {
         let said = numbers(&run_with(&open(path, 0, 2), &library));
@@ -182,8 +182,8 @@ fn a_link_in_the_library_does_not_lead_out() {
     let outer = tempfile::tempdir().expect("a folder");
     let library = outer.path().join("library");
     std::fs::create_dir(&library).expect("a folder");
-    std::fs::write(outer.path().join("secret"), "no").expect("a file");
-    std::os::unix::fs::symlink("../secret", library.join("near")).expect("a link");
+    std::fs::write(outer.path().join("outside"), "no").expect("a file");
+    std::os::unix::fs::symlink("../outside", library.join("near")).expect("a link");
     std::os::unix::fs::symlink("/etc/passwd", library.join("far")).expect("a link");
     for path in ["near", "far"] {
         let said = numbers(&run_with(&open(path, 0, 2), &library));
