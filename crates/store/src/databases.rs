@@ -946,8 +946,8 @@ pub enum Finding {
 }
 
 /// Check every database file in the leased workspace against the catalogue,
-/// read-only, ordered by path: no file is written. Snapshots and logs are
-/// skipped; so are files that are not SQLite or DuckDB databases.
+/// read-only, ordered by path: no file is written. Snapshots, logs and
+/// lock files are skipped; so are files that are not SQLite or DuckDB databases.
 ///
 /// # Errors
 ///
@@ -1019,7 +1019,8 @@ pub fn check_workspace(lease: &WorkspaceLease) -> Result<Vec<(String, Finding)>>
     Ok(findings)
 }
 
-/// Collect the files under `dir`, skipping snapshots, logs and links.
+/// Collect the files under `dir`, skipping snapshots, logs, links and lock
+/// files, which Windows lets nobody read while they are held.
 fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -1032,7 +1033,7 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
             if relative != "snapshots" && relative != "logs" {
                 walk(root, &path, files)?;
             }
-        } else if kind.is_file() {
+        } else if kind.is_file() && path.extension() != Some("lock".as_ref()) {
             files.push(relative);
         }
     }
