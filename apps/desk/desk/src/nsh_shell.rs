@@ -957,7 +957,6 @@ mod tests {
         use crate::panels::{chart, open_interest, payoff, saved_link, straddle, with_link};
         use crate::strategy_view::StrategySettings;
         use crate::widgets::WidgetKind as W;
-        use flinttrade_core::codes::OptionKind;
         // Each widget's settings as its panel saves them, beside its link
         // colour.
         let kinds = [
@@ -975,8 +974,9 @@ mod tests {
         let mut build = StrategySettings::saved(None);
         build.expiry = 1;
         build.lots = 4;
-        let depth = Instrument::option(OptionKind::Put, 24_000);
+        let depth = Instrument::nifty_put(24_000);
         let oi = open_interest::Settings {
+            underlying: crate::underlying::Underlying::new("BANKNIFTY").expect("index"),
             tab: open_interest::Tab::Gex,
             each_side: 12,
         };
@@ -1071,7 +1071,6 @@ mod tests {
         use crate::instrument::Instrument;
         use crate::panels::{chart, saved_link, scalper, with_link};
         use crate::widgets::WidgetKind as W;
-        use flinttrade_core::codes::OptionKind;
         use flinttrade_desk_core::chart_view::ChartState;
         use flinttrade_screens::tracking::candles::{ChartInput, Tool};
         // A chart zoomed in, with a horizontal line, on Blue, its own pick
@@ -1082,7 +1081,7 @@ mod tests {
             5,
             time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
         ));
-        drawn.show(&market, Instrument::Future);
+        drawn.show(&market, Instrument::NIFTY_FUT);
         drawn.input(ChartInput::Wheel {
             dx: 0.0,
             dy: -200.0,
@@ -1090,7 +1089,7 @@ mod tests {
         drawn.input(ChartInput::Tool { tool: Tool::Level });
         assert!(drawn.input(ChartInput::Grab { x: 100.0, y: 100.0 }).saved);
         let chart_saved = drawn.saved_state();
-        let put = Instrument::option(OptionKind::Put, 23_950);
+        let put = Instrument::nifty_put(23_950);
         let mut chart_state = with_link(chart_saved.clone(), LinkColour::Blue);
         chart_state["instrument"] = json!(put);
         let scalper_state = with_link(
@@ -1184,6 +1183,7 @@ mod tests {
         // seven strikes each side of the third expiry and a press selling,
         // on Purple; an Assistant on Blue, which saves only its colour.
         let chain = ChainSettings {
+            underlying: crate::underlying::Underlying::new("FINNIFTY").expect("index"),
             mode: ChainLook::Smile,
             greeks: true,
             oi_unit: OiUnit::Quantity,

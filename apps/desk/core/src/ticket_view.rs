@@ -48,6 +48,7 @@ use flinttrade_view::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::underlying::{Strike, Underlying};
 use crate::{
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
@@ -130,7 +131,7 @@ pub struct Form {
 impl Default for Form {
     fn default() -> Self {
         Self {
-            instrument: Instrument::Future,
+            instrument: Instrument::NIFTY_FUT,
             side: Side::Buy,
             lots: MIN_LOTS.to_string(),
             limit: String::new(),
@@ -554,15 +555,15 @@ const fn price_words(why: PriceRefusal) -> &'static str {
 
 /// The instruments to offer: the future and the calls and puts at the
 /// money, with the one shown first when it is none of them.
-fn choices(shown: Instrument, atm: Option<u32>) -> Vec<Choice> {
-    let mut list = vec![(Instrument::Future, desk::FUTURE.to_owned())];
+fn choices(shown: Instrument, atm: Option<Strike>) -> Vec<Choice> {
+    let mut list = vec![(Instrument::NIFTY_FUT, desk::FUTURE.to_owned())];
     if let Some(atm) = atm {
         for kind in [
             flinttrade_core::codes::OptionKind::Call,
             flinttrade_core::codes::OptionKind::Put,
         ] {
             list.push((
-                Instrument::option(kind, atm),
+                Instrument::option(Underlying::NIFTY, kind, atm),
                 format!("{} {}", desk::ATM, words::option_kind(kind)),
             ));
         }
@@ -612,7 +613,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     let layout = Layout::of(cx.mode);
     let instrument = form.instrument;
     let book = cx.live.book();
-    let contract = book.and_then(|b| b.contract(instrument, crate::live::UNDERLYING));
+    let contract = book.and_then(|b| b.contract(instrument));
     let lot = contract.as_ref().map(|c| c.lot_size);
     let live = cx.live.order_price(instrument, cx.now);
     let live_snapped = live
@@ -772,7 +773,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         layout,
         mode: cx.mode.map_or(top_bar::NO_MODE, words::mode),
         instrument: instrument.symbol(),
-        choices: choices(instrument, cx.live.atm_strike()),
+        choices: choices(instrument, cx.live.atm_strike(Underlying::NIFTY)),
         contract: contract.map_or_else(
             || w::CONTRACT_NOT_NAMED.to_owned(),
             |c| w::contract(&c.symbol, &en_in::quantity(i64::from(c.lot_size))),

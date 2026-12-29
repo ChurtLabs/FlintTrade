@@ -33,6 +33,7 @@ use crate::candles::{Candle, Series};
 use crate::feed::{MAX_CANDLES, STRIKE_STEP};
 use crate::instrument::Instrument;
 use crate::quotes::Quote;
+use crate::underlying::{Strike, Underlying, nearest};
 
 /// How long without a price during the session before the top bar says the
 /// prices are stale.
@@ -158,7 +159,7 @@ impl LivePrices {
     /// Takes a new day's ids. Prices and candles are kept only where the
     /// new book names the very same contract: an option of an expiry that
     /// has passed is dropped, and so is the old future after a roll, even
-    /// though the desk still calls the new one [`Instrument::Future`] (or
+    /// though the desk still calls the new one [`Instrument::NIFTY_FUT`] (or
     /// the new expiry's option at that strike by the same name).
     pub fn set_book(&mut self, book: IdBook) {
         let old = self.book.take();
@@ -437,10 +438,15 @@ impl LivePrices {
         .filter(|price| *price > Decimal::ZERO)
     }
 
-    /// The index's prices.
+    /// The prices of the index or the share `underlying` names.
     #[must_use]
-    pub fn index(&self) -> Option<LiveQuote> {
-        self.quotes.get(&Target::Index).copied()
+    pub fn spot(&self, underlying: Underlying) -> Option<LiveQuote> {
+        let target = underlying
+            .share()
+            .map_or(Target::Index(underlying), |share| {
+                Target::Instrument(Instrument::Share(share))
+            });
+        self.quotes.get(&target).copied()
     }
 
     /// `instrument`'s last price and previous close, as the watchlists
@@ -453,19 +459,22 @@ impl LivePrices {
         })
     }
 
-    /// The strike nearest the future (or the index, before the future has
-    /// traded), on the chain's step.
+    /// The strike nearest `underlying`'s future (or its spot, before the
+    /// future has traded): for NIFTY, whose options the desk orders, on its
+    /// 50-point grid, half way going up; for any other, the nearest listed.
     #[must_use]
-    pub fn atm_strike(&self) -> Option<u32> {
+    pub fn atm_strike(&self, underlying: Underlying) -> Option<Strike> {
         let spot = self
-            .live_quote(Instrument::Future)
-            .or_else(|| self.index())?
+            .live_quote(Instrument::future(underlying))
+            .or_else(|| self.spot(underlying))?
             .last;
-        let step = Decimal::try_from(STRIKE_STEP).ok()?;
-        // Half way between two strikes goes up, as on the rest of the
-        // desk's strike grid.
-        ((spot / step).round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero) * step)
-            .to_u32()
+        if underlying.is_nifty() {
+            let step = Decimal::try_from(STRIKE_STEP).ok()?;
+            let steps =
+                (spot / step).round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
+            return (steps * step).to_u32().map(Strike::rupees);
+        }
+        nearest(&self.book.as_ref()?.chain(underlying)?.strikes(), spot)
     }
 
     /// `instrument`'s candles for the chart: the closed ones and the one

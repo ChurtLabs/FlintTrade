@@ -39,7 +39,7 @@ use flinttrade_view::{
 use crate::{
     engine::client::LinkError,
     instrument::Instrument,
-    live::{UNDERLYING, prices::LivePrices, prices::PriceRefusal},
+    live::{prices::LivePrices, prices::PriceRefusal},
     practice_order::{Answer, Ticket},
 };
 
@@ -623,7 +623,7 @@ pub fn ticket_for(
     } = intent;
     let contract = live
         .book()
-        .and_then(|book| book.contract(instrument, UNDERLYING))
+        .and_then(|book| book.contract(instrument))
         .ok_or(PriceRefusal::NoContract)?;
     let price = live.order_price(instrument, now)?;
     Ok(Ticket::new(&contract, side, lots, price))
@@ -682,8 +682,8 @@ mod tests {
         Decimal::from_str(text).expect("decimal")
     }
 
-    const CALL: Instrument = Instrument::Call { strike: 26_000 };
-    const PUT: Instrument = Instrument::Put { strike: 25_950 };
+    const CALL: Instrument = Instrument::nifty_call(26_000);
+    const PUT: Instrument = Instrument::nifty_put(25_950);
 
     fn placed() -> IstDateTime {
         let date = time::Date::from_calendar_date(2026, time::Month::December, 15).expect("date");
@@ -779,7 +779,7 @@ mod tests {
             trade(PUT, Side::Sell, 3),
             DeskOrder::new(
                 Intent::Trade {
-                    instrument: Instrument::Future,
+                    instrument: Instrument::NIFTY_FUT,
                     side: Side::Sell,
                     lots: 2,
                 },
@@ -864,7 +864,7 @@ mod tests {
         // The future goes at market, marked as the live price.
         let future = DeskOrder::new(
             Intent::Trade {
-                instrument: Instrument::Future,
+                instrument: Instrument::NIFTY_FUT,
                 side: Side::Sell,
                 lots: 1,
             },

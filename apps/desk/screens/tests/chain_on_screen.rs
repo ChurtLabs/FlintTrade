@@ -197,6 +197,7 @@ fn chain(view: usize, body: ChainBody, forward: &str) -> Screen {
     };
     Screen::Chain(Box::new(Chain {
         banner: Some("Practice: orders go to the engine's Practice account.".into()),
+        underlyings: Some(choices(Group::Underlying, &["NIFTY", "BANKNIFTY"], 0)),
         views: choices(Group::Tab, &["Chain", "IV smile", "Greeks heatmap"], view),
         expiries: choices(Group::Expiry, &["15 Dec 2026"], 0),
         flags: vec![
@@ -257,8 +258,9 @@ fn the_table_shows_the_hosts_rows_and_posts_a_pick_and_the_controls() {
     app.press("text:IV smile").expect("the smile");
     app.press("role:button[More strikes]")
         .expect("more strikes");
+    app.press("text:BANKNIFTY").expect("another index");
     assert_eq!(
-        acts_after(&mut app, &acts, 4),
+        acts_after(&mut app, &acts, 5),
         [
             Action::Pick {
                 row: 1,
@@ -272,6 +274,10 @@ fn the_table_shows_the_hosts_rows_and_posts_a_pick_and_the_controls() {
             Action::Nudge {
                 dial: Dial::Strikes,
                 by: 1
+            },
+            Action::Choose {
+                group: Group::Underlying,
+                index: 1
             },
         ]
     );
