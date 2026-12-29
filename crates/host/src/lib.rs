@@ -26,6 +26,7 @@ pub mod brokers;
 pub mod child;
 pub mod daily_backup;
 pub mod engine;
+pub mod history;
 pub mod link;
 pub mod listed;
 pub mod prices;
@@ -49,6 +50,7 @@ use tokio::sync::watch;
 
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
+use crate::history::HistoryRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
 use crate::prices::PriceService;
@@ -68,6 +70,7 @@ pub struct Host {
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
     listed: Option<ListedRoutes>,
+    history: Option<HistoryRoutes>,
 }
 
 impl Host {
@@ -82,6 +85,7 @@ impl Host {
             recorder: None,
             brokers: None,
             listed: None,
+            history: None,
         }
     }
 
@@ -130,6 +134,13 @@ impl Host {
     #[must_use]
     pub fn with_listed(mut self, routes: ListedRoutes) -> Self {
         self.listed = Some(routes);
+        self
+    }
+
+    /// Serves past candles.
+    #[must_use]
+    pub fn with_history(mut self, routes: HistoryRoutes) -> Self {
+        self.history = Some(routes);
         self
     }
 
@@ -182,6 +193,11 @@ impl Host {
             && RecorderRoutes::serves(request.method(), request.uri().path())
         {
             return recorder.handle(request, peer).await;
+        }
+        if let Some(history) = &self.history
+            && HistoryRoutes::serves(request.method(), request.uri().path())
+        {
+            return history.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

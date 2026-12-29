@@ -288,6 +288,34 @@ impl Listed {
     pub fn underlying(&self, symbol: &str) -> Option<&Underlying> {
         self.underlyings.get(&symbol.trim().to_uppercase())
     }
+
+    /// A name for the future or option `instrument` that never comes to mean
+    /// another contract, as its token does after its expiry:
+    /// `NFO:NIFTY:2026-12-29:26000:CE`.
+    #[must_use]
+    pub fn contract_name(&self, instrument: &InstrumentId) -> Option<String> {
+        let exchange = instrument.exchange().code();
+        self.underlyings.iter().find_map(|(symbol, underlying)| {
+            let future = underlying
+                .futures
+                .iter()
+                .find(|future| future.instrument == *instrument)
+                .map(|future| format!("{exchange}:{symbol}:{}:FUT", future.expiry));
+            future.or_else(|| {
+                underlying.options.iter().find_map(|(expiry, options)| {
+                    let option = options
+                        .contracts
+                        .iter()
+                        .find(|option| option.instrument == *instrument)?;
+                    let kind = if option.call { "CE" } else { "PE" };
+                    Some(format!(
+                        "{exchange}:{symbol}:{expiry}:{}:{kind}",
+                        option.strike
+                    ))
+                })
+            })
+        })
+    }
 }
 
 /// How well a share answers a search, least first; `None` when it does not.

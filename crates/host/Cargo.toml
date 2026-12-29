@@ -24,7 +24,8 @@ flinttrade-feed = { workspace = true }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
 flinttrade-recordings = { path = "../recordings" }
-flinttrade-store = { workspace = true, features = ["backup"] }
+# DuckDB keeps the downloaded candles.
+flinttrade-store = { workspace = true, features = ["backup", "duckdb"] }
 # The decision model's routes, address rules and order key.
 flinttrade-studio = { workspace = true }
 flinttrade-view = { workspace = true }

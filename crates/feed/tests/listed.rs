@@ -202,6 +202,11 @@ fn gives_the_nearest_future_and_expiry_of_an_index_or_a_share() {
     assert_eq!(options.contracts.len(), 1);
     assert_eq!(options.contracts[0].strike.to_string(), "262.5");
     assert!(listed.underlying("RELIANCE").is_none());
+
+    let name = |id: &str| listed.contract_name(&id.parse().unwrap());
+    assert_eq!(name("NFO:20").unwrap(), "NFO:ITC:2026-12-29:FUT");
+    assert_eq!(name("NFO:21").unwrap(), "NFO:ITC:2026-12-29:262.5:CE");
+    assert_eq!(name("NFO:99"), None);
 }
 
 #[test]

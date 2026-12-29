@@ -23,6 +23,7 @@ use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
 use flinttrade_host::prices::hub::SystemClock;
@@ -212,6 +213,13 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let listed = Arc::new(ListedBook::default());
     let files = engine::contracts::ContractFiles::new(engine::contracts::UPSTOX_FILES)?;
     listed.keep_loaded(&files, recorder.as_ref(), &(Arc::new(SystemClock) as _));
+    let history = History::new(
+        UPSTOX_API,
+        Arc::clone(&listed),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?;
+    host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
     host = host.with_listed(ListedRoutes::new(
         listed,
         Arc::new(SystemClock),

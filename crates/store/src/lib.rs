@@ -25,6 +25,7 @@
 //! [`strategies`] is the fifth: the user's strategies with every version saved
 //! and the original of each import.
 //! [`backup`] makes the user's one encrypted backup file and restores it.
+//! `candles` keeps downloaded price history with when each candle was known.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -35,6 +36,8 @@ pub mod auth_state;
 #[cfg(feature = "backup")]
 pub mod backup;
 pub mod broker_accounts;
+#[cfg(feature = "duckdb")]
+pub mod candles;
 pub mod databases;
 #[cfg(feature = "duckdb")]
 pub mod duck;

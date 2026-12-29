@@ -18,11 +18,13 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Exchange as VenueCode;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
 use flinttrade_engine::market::Exchange;
 use flinttrade_engine::session::{Session, session};
 use flinttrade_feed::listed::{Listed, Share, Underlying, find};
+use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{
     PriceContract, PriceFuture, PriceInstrument, PriceInstruments, PriceOptions,
 };
@@ -142,6 +144,23 @@ impl ListedBook {
         }
     }
 
+    /// A lasting name for `instrument`: its own id for a share or an index,
+    /// and the contract's terms for a future or an option, whose token is
+    /// used again. `None` when no list new enough has it.
+    #[must_use]
+    pub fn lasting_name(&self, instrument: &InstrumentId, today: Date) -> Option<String> {
+        let exchange = match instrument.exchange() {
+            VenueCode::Nse | VenueCode::Bse | VenueCode::NseIndex | VenueCode::BseIndex => {
+                return Some(instrument.to_string());
+            }
+            VenueCode::Nfo => Exchange::Nse,
+            VenueCode::Bfo => Exchange::Bse,
+            _ => return None,
+        };
+        self.contracts_list(exchange, today)?
+            .contract_name(instrument)
+    }
+
     fn load_kept(&self, exchange: Exchange, recorder: &Recorder) {
         match recorder.store().newest_contracts(exchange.code()) {
             Ok(Some((day, packed))) => {
@@ -227,11 +246,11 @@ impl std::fmt::Debug for ListedRoutes {
 }
 
 /// `{"error": code}`, as the other price routes refuse.
-fn refuse(status: StatusCode, code: &str) -> Answer {
+pub(crate) fn refuse(status: StatusCode, code: &str) -> Answer {
     Answer::new(status, json!({ "error": code }))
 }
 
-fn success(data: &Value) -> Answer {
+pub(crate) fn success(data: &Value) -> Answer {
     Answer::new(StatusCode::OK, json!({"status": "ok", "data": data}))
 }
 
