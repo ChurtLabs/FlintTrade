@@ -30,7 +30,6 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::black76::Black76;
 use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::{Greeks, RiskFreeRate};
-use flinttrade_view::words::desk;
 use time::{Date, Duration, Time, Weekday};
 
 use crate::candles::{Candle, Series};
@@ -39,6 +38,7 @@ use crate::instrument::Instrument;
 #[cfg(any(test, feature = "testing"))]
 use crate::oi_book;
 use crate::oi_book::OiBook;
+use crate::share::{Listed, Share};
 
 /// Candles kept in memory. Older ones are dropped.
 pub const MAX_CANDLES: usize = 3_000;
@@ -109,14 +109,38 @@ pub fn previous_weekday(date: Date) -> Date {
     previous
 }
 
-/// The test stocks' first prices, in [`desk::TEST_STOCKS`]'s order.
+/// The test market's shares, each one's code and company. None is a real
+/// company; each is a seeded random walk in the tests.
+pub const TEST_SHARES: [(&str, &str); 10] = [
+    ("AMBER", "Amber Motors"),
+    ("BAYLF", "Bayleaf Foods"),
+    ("COBLT", "Cobalt Steel"),
+    ("DUNE", "Dune Software"),
+    ("EGRET", "Egret Bank"),
+    ("FERNH", "Fernhill Pharma"),
+    ("GULLW", "Gullwing Power"),
+    ("HERON", "Heron Cement"),
+    ("INKWL", "Inkwell Telecom"),
+    ("JASPR", "Jasper Finance"),
+];
+
+/// [`TEST_SHARES`] as NSE shares, in the same order.
+#[must_use]
+pub fn test_shares() -> Vec<Share> {
+    TEST_SHARES
+        .iter()
+        .filter_map(|(code, _)| Share::new(Listed::Nse, code))
+        .collect()
+}
+
+/// The test stocks' first prices, in [`TEST_SHARES`]'s order.
 const STOCK_START: [f64; STOCKS] = [
     1_240.0, 486.0, 152.4, 3_310.0, 812.0, 1_675.0, 274.0, 2_290.0, 98.6, 640.0,
 ];
 /// The test stocks' annual volatilities.
 const STOCK_VOL: [f64; STOCKS] = [0.22, 0.18, 0.30, 0.26, 0.20, 0.24, 0.28, 0.19, 0.34, 0.25];
 /// How many test stocks there are.
-pub const STOCKS: usize = desk::TEST_STOCKS.len();
+pub const STOCKS: usize = TEST_SHARES.len();
 /// Mixed into the market's seed for the stocks' own numbers, so they never
 /// touch the future's walk.
 const STOCK_SEED: u64 = 0x5EED_0F57_0C45_0001;
@@ -125,6 +149,8 @@ const STOCK_SEED: u64 = 0x5EED_0F57_0C45_0001;
 /// future's (the same count, dropped together).
 #[derive(Clone, Debug)]
 pub struct Stock {
+    /// Which share it is.
+    pub share: Share,
     /// The last traded price.
     pub ltp: f64,
     /// The candles, oldest first.
@@ -191,7 +217,7 @@ pub struct Feed {
     pub expiry: IstDateTime,
     /// The chain's open interest.
     pub oi: OiBook,
-    /// The stocks, in [`desk::TEST_STOCKS`]'s order.
+    /// The stocks, in [`TEST_SHARES`]'s order.
     pub stocks: Vec<Stock>,
     stock_rng: Rng,
 }
@@ -228,10 +254,12 @@ impl Feed {
             atm_strike: atm,
             expiry: IstDateTime::new(first, close_time()),
             oi: OiBook::new(seed, &strikes),
-            stocks: STOCK_START
-                .iter()
+            stocks: test_shares()
+                .into_iter()
+                .zip(STOCK_START)
                 .zip(STOCK_VOL)
-                .map(|(&start, vol)| Stock {
+                .map(|((share, start), vol)| Stock {
+                    share,
                     ltp: start,
                     candles: VecDeque::with_capacity(MAX_CANDLES),
                     start,
@@ -359,10 +387,28 @@ impl Feed {
         }
     }
 
-    /// The stock at `index`, if there is one.
+    /// `share`'s walk, if the test market has it.
     #[must_use]
-    pub fn stock(&self, index: u8) -> Option<&Stock> {
-        self.stocks.get(usize::from(index))
+    pub fn stock(&self, share: Share) -> Option<&Stock> {
+        self.stocks.iter().find(|s| s.share == share)
+    }
+
+    /// Whether the test market trades `instrument`: everything but a share
+    /// it does not have.
+    #[must_use]
+    pub fn has(&self, instrument: Instrument) -> bool {
+        instrument
+            .as_share()
+            .is_none_or(|share| self.stock(share).is_some())
+    }
+
+    /// `share`'s company, if the test market has it.
+    #[must_use]
+    pub fn company(&self, share: Share) -> Option<&'static str> {
+        TEST_SHARES
+            .iter()
+            .find(|(code, _)| share.exchange == Listed::Nse && *code == share.symbol.as_str())
+            .map(|(_, company)| *company)
     }
 
     /// The candles of `instrument` where the market keeps them itself: the
@@ -372,7 +418,7 @@ impl Feed {
     pub fn own_candles(&self, instrument: Instrument) -> Option<&VecDeque<Candle>> {
         match instrument {
             Instrument::Future => Some(&self.candles),
-            Instrument::Stock { index } => self.stock(index).map(|s| &s.candles),
+            Instrument::Share(share) => self.stock(share).map(|s| &s.candles),
             Instrument::Call { .. } | Instrument::Put { .. } => None,
         }
     }
@@ -486,7 +532,7 @@ impl Feed {
     pub fn price(&self, instrument: Instrument) -> f64 {
         match instrument {
             Instrument::Future => self.ltp,
-            Instrument::Stock { index } => self.stock(index).map_or(0.0, |s| s.ltp),
+            Instrument::Share(share) => self.stock(share).map_or(0.0, |s| s.ltp),
             Instrument::Call { strike } => {
                 self.option_at(OptionKind::Call, f64::from(strike), self.ltp, self.now())
             }
@@ -511,7 +557,7 @@ impl Feed {
     pub fn series_for(&self, instrument: Instrument, cache: &mut OptionCandles) -> Series {
         let Some((kind, strike)) = instrument.as_option() else {
             return match instrument {
-                Instrument::Stock { index } => self.stock_series(index),
+                Instrument::Share(share) => self.stock_series(share),
                 _ => self.series(),
             };
         };
@@ -570,11 +616,11 @@ impl Feed {
         }
     }
 
-    /// The candles of stock `index`; none for a stock the market
+    /// The candles of `share`; none for one the market
     /// does not have.
     #[must_use]
-    pub fn stock_series(&self, index: u8) -> Series {
-        let stock = self.stock(index);
+    pub fn stock_series(&self, share: Share) -> Series {
+        let stock = self.stock(share);
         Series {
             candles: Rc::new(
                 stock
@@ -839,7 +885,7 @@ mod tests {
     fn made_up_stocks_walk_beside_the_future_without_moving_it() {
         let mut feed = Feed::test_market(9, monday());
         assert_eq!(feed.stocks.len(), STOCKS);
-        assert_eq!(STOCKS, desk::TEST_STOCKS.len());
+        assert_eq!(STOCKS, TEST_SHARES.len());
         for stock in &feed.stocks {
             // The same candles as the future: one session, the same times.
             assert_eq!(stock.candles.len(), feed.candles.len());
@@ -864,9 +910,10 @@ mod tests {
             assert_eq!(a.candles, b.candles);
         }
         // Prices, candles and series per instrument.
-        let amber = Instrument::Stock { index: 0 };
+        let amber = Instrument::test_share(0);
+        let absent = Share::new(Listed::Nse, "ABSENT").expect("share");
         assert_eq!(feed.price(amber), feed.stocks[0].ltp);
-        assert_eq!(feed.price(Instrument::Stock { index: 99 }), 0.0);
+        assert_eq!(feed.price(Instrument::Share(absent)), 0.0);
         let series = feed.series_for(amber, &mut OptionCandles::default());
         assert_eq!(series.candles.len(), feed.candles.len());
         assert_eq!(series.last, feed.stocks[0].ltp);
@@ -874,7 +921,7 @@ mod tests {
             feed.own_candles(Instrument::Call { strike: 24_000 })
                 .is_none()
         );
-        assert!(feed.stock_series(99).candles.is_empty());
+        assert!(feed.stock_series(absent).candles.is_empty());
         // Dropping old candles keeps them in step.
         for _ in 0..(CANDLE_SECONDS * MAX_CANDLES as u64) {
             feed.step();

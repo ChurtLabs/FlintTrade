@@ -287,8 +287,8 @@ pub mod prices {
     /// The market closed; the desk keeps the last prices.
     pub const MARKET_CLOSED: &str =
         "The market is closed. The last prices stay on the desk until the next session.";
-    /// A watchlist row with no live price: a test stock, or an option
-    /// outside the nearest expiry's strikes.
+    /// A watchlist row with no live price: a share the engine does
+    /// not know, or an option outside the nearest expiry's strikes.
     pub const NO_LIVE_PRICE: &str = "No live price for this symbol";
 }
 
@@ -878,20 +878,9 @@ pub mod desk {
     /// A mode widget's heading while no mode is in effect.
     pub const NO_MODE: &str = "No mode in effect";
 
-    /// Test data: the test market's stocks, each one's code and name. None
-    /// is a real company; each is a seeded random walk in the tests.
-    pub const TEST_STOCKS: [(&str, &str); 10] = [
-        ("AMBER", "Amber Motors"),
-        ("BAYLF", "Bayleaf Foods"),
-        ("COBLT", "Cobalt Steel"),
-        ("DUNE", "Dune Software"),
-        ("EGRET", "Egret Bank"),
-        ("FERNH", "Fernhill Pharma"),
-        ("GULLW", "Gullwing Power"),
-        ("HERON", "Heron Cement"),
-        ("INKWL", "Inkwell Telecom"),
-        ("JASPR", "Jasper Finance"),
-    ];
+    /// The shares a new desk's first watchlist holds, by their NSE codes.
+    /// Only the codes: their prices and names come from the engine.
+    pub const STARTER_SHARES: [&str; 5] = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS"];
 
     // The tracking widgets: positions, orders, watchlists, heatmap and news.
 
@@ -972,6 +961,17 @@ pub mod desk {
     pub const WATCHLIST_MENU: &str = "Watchlist";
     /// Adds a symbol to the watchlist shown.
     pub const ADD_SYMBOL: &str = "Add symbol";
+    /// The field that finds a share by its code or company.
+    pub const FIND_SHARE: &str = "Find a share by code or company";
+    /// While the engine looks a share up.
+    pub const FINDING_SHARES: &str = "Looking for shares.";
+    /// Nothing listed matches what was typed.
+    pub const NO_SHARE_FOUND: &str = "No NSE or BSE share matches.";
+    /// Looking shares up needs the engine.
+    pub const FIND_SHARES_SIGNED_OUT: &str = "Sign in to the engine to look up shares.";
+    /// The engine could not look shares up.
+    pub const FIND_SHARES_FAILED: &str =
+        "The engine could not look up shares. Change the text to try again.";
     /// Takes a symbol off the watchlist shown.
     pub const REMOVE_SYMBOL: &str = "Remove from the watchlist";
     /// Moves a symbol one row up.
@@ -6659,6 +6659,7 @@ mod tests {
             desk::RENAME_WATCHLIST,
             desk::WATCHLIST_MENU,
             desk::ADD_SYMBOL,
+            desk::FIND_SHARE,
             desk::REMOVE_SYMBOL,
             desk::MOVE_UP,
             desk::MOVE_DOWN,
@@ -6695,6 +6696,10 @@ mod tests {
             desk::SCAN_VIEW_FIXED,
             desk::EMPTY_WATCHLIST,
             desk::WATCHLIST_DETAIL,
+            desk::FINDING_SHARES,
+            desk::NO_SHARE_FOUND,
+            desk::FIND_SHARES_SIGNED_OUT,
+            desk::FIND_SHARES_FAILED,
             desk::NO_MATCHES,
             desk::SCAN_DETAIL,
             desk::HEATMAP_DETAIL,
@@ -6704,16 +6709,13 @@ mod tests {
         ];
         let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();
         let operators: Vec<&str> = Operator::ALL.iter().map(|&o| scan_operator(o)).collect();
-        let stocks: Vec<&str> = desk::TEST_STOCKS
-            .iter()
-            .flat_map(|(code, name)| [*code, *name])
-            .collect();
+        let shares: Vec<&str> = desk::STARTER_SHARES.to_vec();
         for word in labels
             .iter()
             .chain(sentences.iter())
             .chain(&indicators)
             .chain(&operators)
-            .chain(&stocks)
+            .chain(&shares)
         {
             assert!(!word.is_empty());
             assert_eq!(*word, word.trim());
@@ -6728,17 +6730,13 @@ mod tests {
         for sentence in sentences {
             assert!(sentence.ends_with('.'), "{sentence}");
         }
-        for names in [&indicators, &operators, &stocks] {
+        for names in [&indicators, &operators, &shares] {
             assert!(
                 names
                     .iter()
                     .enumerate()
                     .all(|(i, a)| !names[i + 1..].contains(a))
             );
-        }
-        // Test stock codes are short capitals, so they read as codes.
-        for (code, _) in desk::TEST_STOCKS {
-            assert!(code.len() <= 5 && code.bytes().all(|b| b.is_ascii_uppercase()));
         }
         // The news widget says why it is empty and never reads as Live.
         assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));

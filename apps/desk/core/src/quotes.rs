@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(q.last, decimal(feed.ltp));
         assert_eq!(q.change(), Some(q.last - decimal(friday_last.close)));
         // A stock, from its own candles.
-        let amber = Instrument::Stock { index: 0 };
+        let amber = Instrument::test_share(0);
         let s = quote(&feed, amber);
         let stock_last = feed.stocks[0]
             .candles

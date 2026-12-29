@@ -1,6 +1,6 @@
-//! What a widget follows: the NIFTY future, one of its options or one of
-//! the test market's stocks, and the link colours that make widgets follow
-//! the same one.
+//! What a widget follows: the NIFTY future, one of its options or a
+//! listed share, and the link colours that make widgets follow the same
+//! one.
 //!
 //! Widgets on the same [`LinkColour`] share one [`Instrument`] through
 //! [`Links`]: when a chart on Blue switches to a call, every chart on Blue
@@ -19,8 +19,10 @@ use flinttrade_view::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The future, an option on it at a strike in whole rupees, or one of the
-/// test market's stocks.
+use crate::share::Share;
+
+/// The future, an option on it at a strike in whole rupees, or a listed
+/// share.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -39,12 +41,8 @@ pub enum Instrument {
         /// The strike, in rupees.
         strike: u32,
     },
-    /// A test stock, by its place in `desk::TEST_STOCKS`. Only the test
-    /// market has any.
-    Stock {
-        /// Its place in the list.
-        index: u8,
-    },
+    /// A share on NSE or BSE.
+    Share(Share),
 }
 
 impl Instrument {
@@ -57,42 +55,38 @@ impl Instrument {
         }
     }
 
-    /// The option's kind and strike, or `None` for the future and a stock.
+    /// The option's kind and strike, or `None` for the future and a share.
     #[must_use]
     pub const fn as_option(self) -> Option<(OptionKind, u32)> {
         match self {
-            Self::Future | Self::Stock { .. } => None,
+            Self::Future | Self::Share(_) => None,
             Self::Call { strike } => Some((OptionKind::Call, strike)),
             Self::Put { strike } => Some((OptionKind::Put, strike)),
         }
     }
 
-    /// Every test stock, in the list's order.
+    /// The share, or `None` for the future and its options.
     #[must_use]
-    pub fn stocks() -> Vec<Self> {
-        (0..desk::TEST_STOCKS.len())
-            .filter_map(|i| u8::try_from(i).ok())
-            .map(|index| Self::Stock { index })
-            .collect()
-    }
-
-    /// A test stock's code and name, or `None` for anything else (and for
-    /// a stock the list does not have).
-    #[must_use]
-    pub fn stock(self) -> Option<(&'static str, &'static str)> {
+    pub const fn as_share(self) -> Option<Share> {
         match self {
-            Self::Stock { index } => desk::TEST_STOCKS.get(usize::from(index)).copied(),
+            Self::Share(share) => Some(share),
             _ => None,
         }
     }
 
-    /// Whether the market has this instrument: a stock it lists, the
-    /// future, or an option at a strike on the chain's step.
+    /// The test market's share at `index`.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn test_share(index: usize) -> Self {
+        Self::Share(crate::feed::test_shares()[index])
+    }
+
+    /// Whether the desk can follow this: the future, any share, or an
+    /// option at a strike on the chain's step.
     #[must_use]
     pub fn known(self) -> bool {
         match self {
-            Self::Future => true,
-            Self::Stock { .. } => self.stock().is_some(),
+            Self::Future | Self::Share(_) => true,
             Self::Call { strike } | Self::Put { strike } => {
                 strike > 0 && f64::from(strike) % crate::feed::STRIKE_STEP == 0.0
             }
@@ -100,46 +94,27 @@ impl Instrument {
     }
 
     /// The symbol as orders and titles show it: `NIFTY FUT`,
-    /// `NIFTY 24,000 CE`, `AMBER`.
+    /// `NIFTY 24,000 CE`, `RELIANCE`.
     #[must_use]
     pub fn symbol(self) -> String {
-        match (self.as_option(), self.stock()) {
-            (Some((kind, strike)), _) => format!(
-                "{} {} {}",
-                desk::UNDERLYING,
-                en_in::number(Decimal::from(strike), 0),
-                words::option_kind(kind),
-            ),
-            (None, Some((code, _))) => code.to_owned(),
-            (None, None) if self == Self::Future => {
-                format!("{} {}", desk::UNDERLYING, desk::FUTURE)
-            }
-            (None, None) => desk::NOT_AVAILABLE.to_owned(),
+        match self {
+            Self::Share(share) => share.label(),
+            _ => format!("{} {}", desk::UNDERLYING, self.short()),
         }
     }
 
-    /// The short name, without the underlying: `FUT`, `24,000 CE`, `AMBER`.
+    /// The short name, without the underlying: `FUT`, `24,000 CE`,
+    /// `RELIANCE`.
     #[must_use]
     pub fn short(self) -> String {
-        match (self.as_option(), self.stock()) {
-            (Some((kind, strike)), _) => format!(
+        match (self, self.as_option()) {
+            (Self::Share(share), _) => share.label(),
+            (_, Some((kind, strike))) => format!(
                 "{} {}",
                 en_in::number(Decimal::from(strike), 0),
                 words::option_kind(kind)
             ),
-            (None, Some((code, _))) => code.to_owned(),
-            (None, None) if self == Self::Future => desk::FUTURE.to_owned(),
-            (None, None) => desk::NOT_AVAILABLE.to_owned(),
-        }
-    }
-
-    /// The longer name a watchlist shows under the symbol: the stock's
-    /// company, or the symbol for the future and its options.
-    #[must_use]
-    pub fn name(self) -> String {
-        match self.stock() {
-            Some((_, name)) => name.to_owned(),
-            None => self.symbol(),
+            (_, None) => desk::FUTURE.to_owned(),
         }
     }
 }
@@ -303,22 +278,29 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn test_stocks_read_by_code_and_name() {
-        let amber = Instrument::Stock { index: 0 };
-        assert_eq!(amber.symbol(), "AMBER");
-        assert_eq!(amber.short(), "AMBER");
-        assert_eq!(amber.name(), "Amber Motors");
-        assert_eq!(amber.as_option(), None);
-        assert!(amber.known());
-        let missing = Instrument::Stock { index: 200 };
-        assert!(!missing.known());
-        assert_eq!(missing.short(), desk::NOT_AVAILABLE);
-        assert_eq!(Instrument::stocks().len(), desk::TEST_STOCKS.len());
+    fn a_share_reads_by_its_code_and_saves_with_its_exchange() {
+        let share = Share::new(crate::share::Listed::Nse, "RELIANCE").expect("share");
+        let reliance = Instrument::Share(share);
+        assert_eq!(reliance.symbol(), "RELIANCE");
+        assert_eq!(reliance.short(), "RELIANCE");
+        assert_eq!(reliance.as_option(), None);
+        assert_eq!(reliance.as_share(), Some(share));
+        assert_eq!(Instrument::Future.as_share(), None);
+        assert!(reliance.known());
         assert!(Instrument::Call { strike: 24_050 }.known());
         assert!(!Instrument::Call { strike: 24_010 }.known());
         assert!(!Instrument::Put { strike: 0 }.known());
-        let text = serde_json::to_string(&amber).expect("json");
-        assert_eq!(text, r#"{"kind":"stock","index":0}"#);
+        let text = serde_json::to_string(&reliance).expect("json");
+        assert_eq!(
+            text,
+            r#"{"kind":"share","exchange":"NSE","symbol":"RELIANCE"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Instrument>(&text).expect("share"),
+            reliance
+        );
+        // A made-up stock an older desk saved is no longer read.
+        assert!(serde_json::from_str::<Instrument>(r#"{"kind":"stock","index":0}"#).is_err());
     }
 
     #[::core::prelude::v1::test]
