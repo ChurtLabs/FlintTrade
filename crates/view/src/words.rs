@@ -287,8 +287,8 @@ pub mod prices {
     /// The market closed; the desk keeps the last prices.
     pub const MARKET_CLOSED: &str =
         "The market is closed. The last prices stay on the desk until the next session.";
-    /// A watchlist row with no live price: a test stock, or an option
-    /// outside the nearest expiry's strikes.
+    /// A watchlist row with no live price: a share the engine does
+    /// not know, or an option outside the nearest expiry's strikes.
     pub const NO_LIVE_PRICE: &str = "No live price for this symbol";
 }
 
@@ -591,6 +591,14 @@ pub mod desk {
     pub const LINK_WIDGET: &str = "Link colour of this widget";
     /// The chart's instrument menu.
     pub const INSTRUMENT: &str = "Instrument";
+    /// A chain or open interest widget on an underlying the prices have no
+    /// contracts for.
+    pub const NO_CONTRACTS: &str = "No options to show.";
+    /// Why, under [`NO_CONTRACTS`].
+    pub const NO_CONTRACTS_DETAIL: &str = "FlintTrade has no option prices for this one now. It may have no options, or its prices may still be on their way.";
+    /// A press on a price of an underlying the basket does not take, in a
+    /// chain with no link colour.
+    pub const LINK_TO_CHART: &str = "The basket takes NIFTY options only for now. To see this option on a chart, give the chain and the chart the same link colour.";
     /// The underlying's name in a symbol.
     pub const UNDERLYING: &str = "NIFTY";
     /// The future, as the chart's instrument menu names it.
@@ -878,20 +886,9 @@ pub mod desk {
     /// A mode widget's heading while no mode is in effect.
     pub const NO_MODE: &str = "No mode in effect";
 
-    /// Test data: the test market's stocks, each one's code and name. None
-    /// is a real company; each is a seeded random walk in the tests.
-    pub const TEST_STOCKS: [(&str, &str); 10] = [
-        ("AMBER", "Amber Motors"),
-        ("BAYLF", "Bayleaf Foods"),
-        ("COBLT", "Cobalt Steel"),
-        ("DUNE", "Dune Software"),
-        ("EGRET", "Egret Bank"),
-        ("FERNH", "Fernhill Pharma"),
-        ("GULLW", "Gullwing Power"),
-        ("HERON", "Heron Cement"),
-        ("INKWL", "Inkwell Telecom"),
-        ("JASPR", "Jasper Finance"),
-    ];
+    /// The shares a new desk's first watchlist holds, by their NSE codes.
+    /// Only the codes: their prices and names come from the engine.
+    pub const STARTER_SHARES: [&str; 5] = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS"];
 
     // The tracking widgets: positions, orders, watchlists, heatmap and news.
 
@@ -972,6 +969,17 @@ pub mod desk {
     pub const WATCHLIST_MENU: &str = "Watchlist";
     /// Adds a symbol to the watchlist shown.
     pub const ADD_SYMBOL: &str = "Add symbol";
+    /// The field that finds a share by its code or company.
+    pub const FIND_SHARE: &str = "Find a share by code or company";
+    /// While the engine looks a share up.
+    pub const FINDING_SHARES: &str = "Looking for shares.";
+    /// Nothing listed matches what was typed.
+    pub const NO_SHARE_FOUND: &str = "No NSE or BSE share matches.";
+    /// Looking shares up needs the engine.
+    pub const FIND_SHARES_SIGNED_OUT: &str = "Sign in to the engine to look up shares.";
+    /// The engine could not look shares up.
+    pub const FIND_SHARES_FAILED: &str =
+        "The engine could not look up shares. Change the text to try again.";
     /// Takes a symbol off the watchlist shown.
     pub const REMOVE_SYMBOL: &str = "Remove from the watchlist";
     /// Moves a symbol one row up.
@@ -1300,13 +1308,17 @@ pub mod desk {
     pub const PER_IV_POINT: &str = "per IV point";
     /// What the option chain shows.
     pub const CHAIN_DETAIL: &str = "Priced with the core's Black-76 on the synthetic \
-        future from put-call parity. Greeks are per unit: theta per day, vega per IV point. \
-        Click a price to add a leg to the basket.";
+        future from put-call parity. Greeks are per unit: theta per day, vega per IV point.";
+    /// What a press on a NIFTY price does.
+    pub const PRESS_ADDS_LEG: &str = "Click a price to add a leg to the basket.";
+    /// What a press on any other index's or share's price does.
+    pub const PRESS_SHOWS_OPTION: &str = "Click a price to show that option on the chart and \
+        depth of the same link colour. Orders are for NIFTY only for now.";
     /// Under the option chain on the live prices.
     pub const CHAIN_LIVE_DETAIL: &str = "The nearest expiry, live from Upstox: IV and Greeks \
         as Upstox sends them, per unit (theta per day, vega per IV point); the synthetic future \
         from put-call parity on the last prices. Open interest is in lots; OI change needs the \
-        open's figure, which the feed does not send. Click a price to add a leg to the basket.";
+        open's figure, which the feed does not send.";
     /// Why a later expiry shows no open interest and cannot be placed.
     pub const LATER_EXPIRY_NOTE: &str = "Later expiries are priced for looking at and for \
         payoffs. Only the nearest trades, and the open interest covers only that one.";
@@ -6547,6 +6559,11 @@ mod tests {
             desk::NO_MARKET_DATA,
             desk::NO_MARKET_DATA_DETAIL,
             desk::CHAIN_LIVE_DETAIL,
+            desk::PRESS_ADDS_LEG,
+            desk::PRESS_SHOWS_OPTION,
+            desk::NO_CONTRACTS,
+            desk::NO_CONTRACTS_DETAIL,
+            desk::LINK_TO_CHART,
             desk::OI_LIVE_DETAIL,
             desk::OI_TRACKER_LIVE_DETAIL,
         ];
@@ -6659,6 +6676,7 @@ mod tests {
             desk::RENAME_WATCHLIST,
             desk::WATCHLIST_MENU,
             desk::ADD_SYMBOL,
+            desk::FIND_SHARE,
             desk::REMOVE_SYMBOL,
             desk::MOVE_UP,
             desk::MOVE_DOWN,
@@ -6695,6 +6713,10 @@ mod tests {
             desk::SCAN_VIEW_FIXED,
             desk::EMPTY_WATCHLIST,
             desk::WATCHLIST_DETAIL,
+            desk::FINDING_SHARES,
+            desk::NO_SHARE_FOUND,
+            desk::FIND_SHARES_SIGNED_OUT,
+            desk::FIND_SHARES_FAILED,
             desk::NO_MATCHES,
             desk::SCAN_DETAIL,
             desk::HEATMAP_DETAIL,
@@ -6704,16 +6726,13 @@ mod tests {
         ];
         let indicators: Vec<&str> = Indicator::ALL.iter().map(|&i| scan_indicator(i)).collect();
         let operators: Vec<&str> = Operator::ALL.iter().map(|&o| scan_operator(o)).collect();
-        let stocks: Vec<&str> = desk::TEST_STOCKS
-            .iter()
-            .flat_map(|(code, name)| [*code, *name])
-            .collect();
+        let shares: Vec<&str> = desk::STARTER_SHARES.to_vec();
         for word in labels
             .iter()
             .chain(sentences.iter())
             .chain(&indicators)
             .chain(&operators)
-            .chain(&stocks)
+            .chain(&shares)
         {
             assert!(!word.is_empty());
             assert_eq!(*word, word.trim());
@@ -6728,17 +6747,13 @@ mod tests {
         for sentence in sentences {
             assert!(sentence.ends_with('.'), "{sentence}");
         }
-        for names in [&indicators, &operators, &stocks] {
+        for names in [&indicators, &operators, &shares] {
             assert!(
                 names
                     .iter()
                     .enumerate()
                     .all(|(i, a)| !names[i + 1..].contains(a))
             );
-        }
-        // Test stock codes are short capitals, so they read as codes.
-        for (code, _) in desk::TEST_STOCKS {
-            assert!(code.len() <= 5 && code.bytes().all(|b| b.is_ascii_uppercase()));
         }
         // The news widget says why it is empty and never reads as Live.
         assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));

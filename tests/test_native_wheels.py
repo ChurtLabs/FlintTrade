@@ -243,7 +243,6 @@ def _job_steps(workflow: str, job: str) -> list[dict]:
     [
         ("test.yml", "python-invariants"),
         ("test.yml", "python-shards"),
-        ("test.yml", "python-tests"),
     ],
 )
 def test_python_ci_installs_the_pinned_toolchain_before_building_the_extensions(workflow: str, job: str) -> None:

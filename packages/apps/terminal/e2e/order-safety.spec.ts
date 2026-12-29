@@ -64,7 +64,7 @@ test("the first switch to Live asks once; Turn on Live stays disabled until tick
   const dialog = page.getByRole("alertdialog");
   await expect(dialog.getByRole("heading", { name: "Turn on Live" })).toBeVisible();
   await expect(dialog).toContainText(
-    "Orders will be sent from this computer through your broker account. Losses from your own strategy or automation aren't covered by the exchange grievance process.",
+    "Orders will be sent from this computer through your broker account. The exchange requires your broker to have this undertaking from you: “As a 'Tech Savvy Client' since we are developing our own algos using programming knowledge, we shall have no recourse to the Investor Grievance mechanism of the Exchange in the event of losses incurred on account of the logic of Algo used.”",
   );
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();

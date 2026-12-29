@@ -64,6 +64,8 @@ pub mod risk_limits;
 pub mod safety_view;
 pub mod scan_view;
 pub mod settings;
+pub mod share;
+pub mod share_find;
 pub mod signals;
 pub mod sound;
 pub mod straddle_view;
@@ -71,6 +73,7 @@ pub mod strategy_view;
 pub mod studio;
 pub mod ticket_view;
 pub mod tray;
+pub mod underlying;
 pub mod watch_view;
 pub mod watchlist;
 

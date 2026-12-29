@@ -10,7 +10,7 @@ use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     heatmap::{self, Heatmap, Map, Source, Tile},
     watchlists::{
-        AddMenu, Group, Item, ListMenu, Lists, WatchBody, WatchRow, WatchTable, Watchlists,
+        AddMenu, Find, Group, Item, ListMenu, Lists, WatchBody, WatchRow, WatchTable, Watchlists,
     },
 };
 use nsh_core::{Size, prelude::px};
@@ -105,6 +105,10 @@ fn lists(n: usize, last: &str) -> Lists {
                     item("s1", "Birch Ltd", false),
                 ],
             }],
+        }),
+        find: Some(Find {
+            hint: "Find a share".into(),
+            ..Find::default()
         }),
         scan: None,
         body: WatchBody::Table(WatchTable {
@@ -235,6 +239,54 @@ fn the_menus_post_what_they_add_and_the_tabs_open_lists() {
 }
 
 #[test]
+fn a_share_is_found_by_typing_and_added_by_a_press() {
+    let (mut app, host, acts) = start(watch(lists(1, "100.00")));
+    app.wait_for("id:watch-find").expect("the field");
+    assert!(!app.screen().matches("id:watch-found").unwrap());
+    app.type_text("id:watch-find", "amb").expect("type");
+    let typed = acts_after(&mut app, &acts, 1);
+    assert!(matches!(typed.last(), Some(Action::FindShare { .. })));
+    let find = |note: &str, found: Vec<Item>| Find {
+        hint: "Find a share".into(),
+        note: note.into(),
+        found,
+    };
+    let mut l = lists(1, "100.00");
+    l.find = Some(find("Looking for shares.", Vec::new()));
+    show(&host, watch(l.clone()));
+    app.wait_for("text:Looking for shares.").expect("the note");
+    // A price tick and new strikes in the menu keep the field.
+    let field = app.screen().id("id:watch-find").expect("the field");
+    l.find = Some(find(
+        "",
+        vec![
+            item("amber", "AMBER  Amber Motors", true),
+            item("ambit", "AMBIT  Ambit Mills", false),
+        ],
+    ));
+    if let Some(add) = &mut l.add {
+        add.groups[0].items[0].label = "Another strike".into();
+    }
+    show(&host, watch(l));
+    app.wait_for("text:AMBER  Amber Motors").expect("the share");
+    assert_eq!(app.screen().id("id:watch-find").expect("the field"), field);
+    let before = acts.lock().expect("acts").len();
+    app.press("id:watch-found-0").expect("add it");
+    let posted = acts_after(&mut app, &acts, before + 2);
+    assert_eq!(
+        posted[before..],
+        [
+            Action::AddSymbol {
+                key: "amber".into()
+            },
+            Action::FindShare {
+                text: String::new()
+            },
+        ]
+    );
+}
+
+#[test]
 fn renaming_types_in_the_tab_and_posts_the_name() {
     let mut l = lists(1, "100.00");
     l.renaming = Some("Main".into());
@@ -256,6 +308,7 @@ fn renaming_types_in_the_tab_and_posts_the_name() {
 fn a_scan_view_shows_its_conditions_and_no_row_buttons() {
     let mut l = lists(1, "100.00");
     l.add = None;
+    l.find = None;
     l.scan = Some("Scan: change above 2%".into());
     if let WatchBody::Table(t) = &mut l.body {
         t.editable = false;

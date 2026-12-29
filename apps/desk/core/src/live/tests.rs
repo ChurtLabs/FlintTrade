@@ -12,13 +12,16 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::{
-    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, StopReason,
-    VaultAccounts,
+    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, PriceShare,
+    PriceShares, StopReason, VaultAccounts,
 };
 use flinttrade_view::model::Feed as FeedWord;
 use time::{Date, Month, Time};
 
-use super::book::{IdBook, Shown, testing::engine_answer};
+use super::book::{
+    IdBook, Shown,
+    testing::{answer_for, engine_answer},
+};
 use super::pick_account;
 use super::prices::{CLOSE_GRACE, LivePrices, PriceRefusal, STALE_AFTER, feed_word};
 use super::source::{
@@ -27,6 +30,8 @@ use super::source::{
     closed_wait, next_backoff, reopen_at, run,
 };
 use crate::instrument::Instrument;
+use crate::share::Share;
+use crate::underlying::{Strike, Underlying};
 
 const INDEX: &str = "NSE_INDEX:Nifty 50";
 const FUTURE: &str = "NFO:49229";
@@ -92,23 +97,27 @@ fn a_snapshot_gives_exact_prices_and_previous_closes() {
     assert!(!live.has_prices());
     snapshot(&mut live);
     assert!(live.has_prices());
-    let future = live.live_quote(Instrument::Future).expect("future");
+    let future = live.live_quote(Instrument::NIFTY_FUT).expect("future");
     assert_eq!(future.last, d("26102.35"));
     assert_eq!(future.prev_close, Some(d("25990")));
-    let call = live
-        .quote(Instrument::Call { strike: 26_000 })
-        .expect("call");
+    let call = live.quote(Instrument::nifty_call(26_000)).expect("call");
     assert_eq!(call.last, d("181.10"));
     assert_eq!(call.change(), Some(d("15.05")));
     assert_eq!(call.change_pct(), Some(d("9.06")));
-    assert_eq!(live.index().expect("index").last, d("26010.40"));
+    assert_eq!(
+        live.spot(Underlying::NIFTY).expect("index").last,
+        d("26010.40")
+    );
     // No price yet for a strike nobody sent, and none for a test stock.
-    assert_eq!(live.quote(Instrument::Put { strike: 25_950 }), None);
-    assert_eq!(live.quote(Instrument::Stock { index: 0 }), None);
+    assert_eq!(live.quote(Instrument::nifty_put(25_950)), None);
+    assert_eq!(live.quote(Instrument::test_share(0)), None);
     // At the money on the 50-point grid, from the future.
-    assert_eq!(live.atm_strike(), Some(26_100));
+    assert_eq!(
+        live.atm_strike(Underlying::NIFTY),
+        Some(Strike::rupees(26_100))
+    );
     // A snapshot only sets where the volume starts: no candle yet.
-    let series = live.series(Instrument::Future).expect("series");
+    let series = live.series(Instrument::NIFTY_FUT).expect("series");
     assert!(series.candles.is_empty());
     assert!((series.last - 26_102.35).abs() < 1e-9);
 }
@@ -121,7 +130,7 @@ fn a_quote_without_a_price_keeps_the_last_one() {
     quiet.last_price = None;
     quiet.previous_close = None;
     live.apply(&quiet, at(10, 0, 1));
-    let future = live.live_quote(Instrument::Future).expect("future");
+    let future = live.live_quote(Instrument::NIFTY_FUT).expect("future");
     assert_eq!(future.last, d("26102.35"));
     assert_eq!(future.prev_close, Some(d("25990")));
 }
@@ -130,15 +139,15 @@ fn a_quote_without_a_price_keeps_the_last_one() {
 fn an_order_uses_only_a_fresh_streamed_price() {
     let mut live = live();
     snapshot(&mut live);
-    let call = Instrument::Call { strike: 26_000 };
+    let call = Instrument::nifty_call(26_000);
     // Not streaming yet: no price for an order, even with one on screen.
     assert_eq!(
-        live.order_price(Instrument::Future, at(10, 0, 1)),
+        live.order_price(Instrument::NIFTY_FUT, at(10, 0, 1)),
         Err(PriceRefusal::NoPrice)
     );
     live.set_stage(Stage::Streaming);
     assert_eq!(
-        live.order_price(Instrument::Future, at(10, 0, 1)),
+        live.order_price(Instrument::NIFTY_FUT, at(10, 0, 1)),
         Ok(d("26102.35"))
     );
     assert_eq!(live.order_price(call, at(10, 0, 30)), Ok(d("181.10")));
@@ -161,25 +170,25 @@ fn an_order_uses_only_a_fresh_streamed_price() {
     );
     // Listed but never priced, not listed, a test stock, no book.
     assert_eq!(
-        live.order_price(Instrument::Put { strike: 25_950 }, at(10, 0, 1)),
+        live.order_price(Instrument::nifty_put(25_950), at(10, 0, 1)),
         Err(PriceRefusal::NoPrice)
     );
     assert_eq!(
-        live.order_price(Instrument::Call { strike: 30_000 }, at(10, 0, 1)),
+        live.order_price(Instrument::nifty_call(30_000), at(10, 0, 1)),
         Err(PriceRefusal::NoContract)
     );
     assert_eq!(
-        live.order_price(Instrument::Stock { index: 0 }, at(10, 0, 1)),
+        live.order_price(Instrument::test_share(0), at(10, 0, 1)),
         Err(PriceRefusal::NoContract)
     );
     assert_eq!(
-        LivePrices::default().order_price(Instrument::Future, at(10, 0, 1)),
+        LivePrices::default().order_price(Instrument::NIFTY_FUT, at(10, 0, 1)),
         Err(PriceRefusal::NoContract)
     );
     // The feed stopping takes the price away at once.
     live.set_ended();
     assert_eq!(
-        live.order_price(Instrument::Future, at(10, 0, 1)),
+        live.order_price(Instrument::NIFTY_FUT, at(10, 0, 1)),
         Err(PriceRefusal::NoPrice)
     );
 }
@@ -194,7 +203,7 @@ fn live_quotes_build_one_minute_candles_for_the_chart() {
     tick("26110.00", at(10, 0, 30));
     tick("26095.50", at(10, 0, 59));
     tick("26101.00", at(10, 1, 2));
-    let series = live.series(Instrument::Future).expect("series");
+    let series = live.series(Instrument::NIFTY_FUT).expect("series");
     // The closed minute and the one being built.
     assert_eq!(series.candles.len(), 2);
     let first = series.candles[0];
@@ -208,7 +217,7 @@ fn live_quotes_build_one_minute_candles_for_the_chart() {
     // The building minute closes on the clock as well.
     live.close_through(at(10, 2, 0));
     assert_eq!(
-        live.series(Instrument::Future)
+        live.series(Instrument::NIFTY_FUT)
             .expect("series")
             .candles
             .len(),
@@ -222,13 +231,13 @@ fn live_quotes_build_one_minute_candles_for_the_chart() {
     );
     assert!(
         early
-            .series(Instrument::Future)
+            .series(Instrument::NIFTY_FUT)
             .expect("series")
             .candles
             .is_empty()
     );
     assert_eq!(
-        early.live_quote(Instrument::Future).map(|q| q.last),
+        early.live_quote(Instrument::NIFTY_FUT).map(|q| q.last),
         Some(d("26000"))
     );
 }
@@ -254,7 +263,7 @@ fn another_instruments_quote_never_closes_this_ones_minute() {
         &quote(FUTURE, "26105.00", at(10, 1, 5), "25990.00", false),
         at(10, 1, 5),
     );
-    let series = live.series(Instrument::Future).expect("series");
+    let series = live.series(Instrument::NIFTY_FUT).expect("series");
     let times: Vec<IstDateTime> = series.candles.iter().map(|c| c.time).collect();
     assert_eq!(times, [at(10, 0, 0), at(10, 1, 0)], "one candle a minute");
     assert!((series.candles[0].close - 26_111.0).abs() < 1e-9);
@@ -275,13 +284,13 @@ fn the_clock_closes_a_quiet_minute_after_a_grace_and_a_later_trade_joins_it() {
     // Well past it: closed. A trade of it that is later still joins it.
     live.close_through(at(10, 1, 30));
     tick(&mut live, "26090.00", at(10, 0, 58), at(10, 1, 31));
-    let drawn = live.series(Instrument::Future).expect("series");
+    let drawn = live.series(Instrument::NIFTY_FUT).expect("series");
     assert_eq!(drawn.candles.len(), 1);
     assert!((drawn.candles[0].high - 26_120.0).abs() < 1e-9);
     assert!((drawn.candles[0].low - 26_090.0).abs() < 1e-9);
     live.close_through(at(10, 2, 0));
     tick(&mut live, "26101.00", at(10, 2, 3), at(10, 2, 3));
-    let drawn = live.series(Instrument::Future).expect("series");
+    let drawn = live.series(Instrument::NIFTY_FUT).expect("series");
     let times: Vec<IstDateTime> = drawn.candles.iter().map(|c| c.time).collect();
     assert_eq!(times, [at(10, 0, 0), at(10, 2, 0)]);
     assert!((drawn.candles[0].low - 26_090.0).abs() < 1e-9);
@@ -300,7 +309,7 @@ fn a_late_trade_from_earlier_in_the_minute_leaves_the_latest_trades_close() {
     // A trade of 10:00:58 arrives after the clock closed the minute.
     tick(&mut live, "26090.00", at(10, 0, 58), at(10, 1, 31));
     let close = |live: &LivePrices| {
-        let drawn = live.series(Instrument::Future).expect("series");
+        let drawn = live.series(Instrument::NIFTY_FUT).expect("series");
         assert_eq!(drawn.candles.len(), 1);
         (drawn.candles[0].close, drawn.candles[0].low)
     };
@@ -321,7 +330,7 @@ fn a_late_trade_from_earlier_in_the_minute_leaves_the_latest_trades_close() {
     // The building minute's own close and open follow trade time too.
     tick(&mut live, "26130.00", at(10, 3, 40), at(10, 3, 40));
     tick(&mut live, "26125.00", at(10, 3, 20), at(10, 3, 41));
-    let drawn = live.series(Instrument::Future).expect("series");
+    let drawn = live.series(Instrument::NIFTY_FUT).expect("series");
     let building = drawn.candles.last().expect("building");
     assert_eq!(building.time, at(10, 3, 0));
     assert!((building.close - 26_130.0).abs() < 1e-9);
@@ -339,7 +348,7 @@ fn a_late_trade_from_before_the_first_one_opens_the_minute() {
     live.close_through(at(10, 1, 30));
     tick(&mut live, "26080.00", at(10, 0, 10), at(10, 1, 31));
     let open = |live: &LivePrices| {
-        let drawn = live.series(Instrument::Future).expect("series");
+        let drawn = live.series(Instrument::NIFTY_FUT).expect("series");
         assert_eq!(drawn.candles.len(), 1);
         (drawn.candles[0].open, drawn.candles[0].close)
     };
@@ -362,7 +371,7 @@ fn a_rolled_future_or_expiry_drops_the_old_contracts_prices() {
             at(10, minute, 0),
         );
     }
-    assert!(live.series(Instrument::Future).is_some());
+    assert!(live.series(Instrument::NIFTY_FUT).is_some());
     // The next book: a new future, and the 26,000 call of a new expiry.
     let mut next = engine_answer();
     next.future.instrument = "NFO:60001".to_owned();
@@ -372,24 +381,27 @@ fn a_rolled_future_or_expiry_drops_the_old_contracts_prices() {
         }
     }
     live.set_book(IdBook::from_engine(&next));
-    assert_eq!(live.live_quote(Instrument::Future), None);
-    assert!(live.series(Instrument::Future).is_none());
-    assert_eq!(live.quote(Instrument::Call { strike: 26_000 }), None);
+    assert_eq!(live.live_quote(Instrument::NIFTY_FUT), None);
+    assert!(live.series(Instrument::NIFTY_FUT).is_none());
+    assert_eq!(live.quote(Instrument::nifty_call(26_000)), None);
     // The index is the same contract: kept.
-    assert_eq!(live.index().expect("index").last, d("26010.40"));
+    assert_eq!(
+        live.spot(Underlying::NIFTY).expect("index").last,
+        d("26010.40")
+    );
     // The new future's own quotes come in under the desk's future.
     live.apply(
         &quote("NFO:60001", "26300.00", at(10, 3, 0), "26200.00", false),
         at(10, 3, 0),
     );
-    let series = live.series(Instrument::Future).expect("series");
+    let series = live.series(Instrument::NIFTY_FUT).expect("series");
     assert_eq!(series.candles.len(), 1);
     assert_eq!(series.first_index, 0);
     assert!((series.last - 26_300.0).abs() < 1e-9);
 }
 
 #[test]
-fn the_money_strike_rounds_half_way_up_like_the_strike_grid() {
+fn niftys_money_strike_rounds_half_way_up_on_its_grid() {
     for (future, strike) in [
         ("26025.00", 26_050),
         ("26024.99", 26_000),
@@ -401,7 +413,34 @@ fn the_money_strike_rounds_half_way_up_like_the_strike_grid() {
             &quote(FUTURE, future, at(10, 0, 0), "25990.00", true),
             at(10, 0, 0),
         );
-        assert_eq!(live.atm_strike(), Some(strike), "{future}");
+        assert_eq!(
+            live.atm_strike(Underlying::NIFTY),
+            Some(Strike::rupees(strike)),
+            "{future}"
+        );
+    }
+}
+
+#[test]
+fn another_underlyings_money_is_its_nearest_listed_strike() {
+    let share = Underlying::new("ITC").expect("share");
+    for (future, strike) in [("263.70", "262.50"), ("263.75", "265"), ("400.00", "265")] {
+        let mut live = LivePrices::default();
+        live.set_book(IdBook::from_engine(&answer_for(
+            "ITC",
+            "NSE:INE154A01025",
+            70_000,
+            &["262.5", "265"],
+            1_600,
+        )));
+        live.apply(
+            &quote("NFO:70000", future, at(10, 0, 0), "260.00", true),
+            at(10, 0, 0),
+        );
+        let money = live.atm_strike(share).expect("a strike");
+        assert_eq!(money.label(), strike, "{future}");
+        // NIFTY has no price here, so no money strike.
+        assert_eq!(live.atm_strike(Underlying::NIFTY), None);
     }
 }
 
@@ -419,8 +458,8 @@ fn a_new_days_book_drops_options_it_no_longer_lists() {
     let mut next = engine_answer();
     next.options.contracts.retain(|c| c.strike != "25950");
     live.set_book(IdBook::from_engine(&next));
-    assert!(live.quote(Instrument::Future).is_some());
-    assert_eq!(live.quote(Instrument::Put { strike: 25_950 }), None);
+    assert!(live.quote(Instrument::NIFTY_FUT).is_some());
+    assert_eq!(live.quote(Instrument::nifty_put(25_950)), None);
 }
 
 #[test]
@@ -582,6 +621,14 @@ fn backoff_doubles_to_a_minute_and_closed_waits_reach_the_open() {
 struct Calls {
     accounts: usize,
     instruments: usize,
+    /// Each read of shares, by what it asked for.
+    shares: Vec<Vec<String>>,
+    /// How many reads of shares fail before one is answered.
+    shares_fail: usize,
+    /// Each read of contracts besides NIFTY's, by what it asked for.
+    chains: Vec<String>,
+    /// How many of those fail before one is answered.
+    chains_fail: usize,
     /// Each stream opened, by its ids.
     opened: Vec<Vec<String>>,
     /// Each stream opened, by its ids and their detail.
@@ -638,9 +685,40 @@ impl EngineSide for FakeEngine {
         }
     }
 
-    fn instruments(&mut self, _: &Account) -> Result<PriceInstruments, EngineFailure> {
-        self.calls.lock().expect("calls").instruments += 1;
-        Ok(engine_answer())
+    fn instruments(
+        &mut self,
+        _: &Account,
+        underlying: Underlying,
+    ) -> Result<PriceInstruments, EngineFailure> {
+        let mut calls = self.calls.lock().expect("calls");
+        if underlying == Underlying::NIFTY {
+            calls.instruments += 1;
+            return Ok(engine_answer());
+        }
+        calls.chains.push(underlying.as_str().to_owned());
+        if calls.chains_fail > 0 {
+            calls.chains_fail -= 1;
+            return Err(EngineFailure::Failed);
+        }
+        Ok(answer_for(
+            underlying.as_str(),
+            "NSE_INDEX:Nifty Bank",
+            60_000,
+            &["55900", "56000"],
+            30,
+        ))
+    }
+
+    fn shares(&mut self, shares: &[Share]) -> Result<PriceShares, EngineFailure> {
+        let mut calls = self.calls.lock().expect("calls");
+        calls.shares.push(shares.iter().map(Share::key).collect());
+        if calls.shares_fail > 0 {
+            calls.shares_fail -= 1;
+            return Err(EngineFailure::Failed);
+        }
+        Ok(PriceShares {
+            shares: shares.iter().filter_map(listed_share).collect(),
+        })
     }
 
     fn open(
@@ -800,8 +878,157 @@ fn feed(
     (calls, engine)
 }
 
+/// The share as the engine names it. DUNE is not listed.
+fn listed_share(share: &Share) -> Option<PriceShare> {
+    let symbol = share.symbol.as_str();
+    (symbol != "DUNE").then(|| PriceShare {
+        exchange: share.exchange.code().to_owned(),
+        symbol: symbol.to_owned(),
+        company: format!("{symbol} Limited"),
+        instrument: format!("{}:{symbol}-ID", share.exchange.code()),
+    })
+}
+
+/// The last book the thread told the desk.
+fn last_book(pilot: &FakePilot) -> &IdBook {
+    pilot
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::Book(book) => Some(book),
+            _ => None,
+        })
+        .expect("a book")
+}
+
+#[test]
+fn shares_are_named_before_the_stream_opens_and_each_is_asked_for_once() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected()]), Ok(vec![connected()])],
+    );
+    let (amber, dune) = (Instrument::test_share(0), Instrument::test_share(3));
+    let more: Shown = [
+        Instrument::NIFTY_FUT,
+        amber,
+        dune,
+        Instrument::test_share(4),
+    ]
+    .into_iter()
+    .collect();
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(9);
+    pilot.orders.push_front((4, Control::Watch(more)));
+    let first: Shown = [Instrument::NIFTY_FUT, amber, dune].into_iter().collect();
+    run(engine, first, &mut pilot);
+    let calls = calls.lock().expect("calls");
+    // DUNE is not listed: it is not asked for again, and has no price.
+    assert_eq!(
+        calls.shares,
+        [vec!["NSE:AMBER", "NSE:DUNE"], vec!["NSE:EGRET"]]
+    );
+    assert_eq!(calls.opened.len(), 2);
+    assert!(calls.opened[0].contains(&"NSE:AMBER-ID".to_owned()));
+    assert!(calls.opened[1].contains(&"NSE:EGRET-ID".to_owned()));
+    let book = last_book(&pilot);
+    assert_eq!(
+        book.company(amber.as_share().expect("share")),
+        Some("AMBER Limited")
+    );
+    assert_eq!(book.id(dune), None);
+    assert_eq!(calls.instruments, 1);
+}
+
+fn bank_future() -> Instrument {
+    Instrument::future(Underlying::new("BANKNIFTY").expect("index"))
+}
+
+#[test]
+fn another_underlyings_contracts_are_read_once_before_the_stream_opens() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected(), priced()])],
+    );
+    let shown: Shown = [Instrument::NIFTY_FUT, bank_future()].into_iter().collect();
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(20);
+    run(engine, shown, &mut pilot);
+    let calls = calls.lock().expect("calls");
+    assert_eq!((calls.instruments, calls.chains.len()), (1, 1));
+    for id in ["NFO:60000", "NSE_INDEX:Nifty Bank", FUTURE] {
+        assert!(calls.opened[0].contains(&id.to_owned()), "{id}");
+    }
+    let underlying = bank_future().written_on().expect("future");
+    assert!(last_book(&pilot).chain(underlying).is_some());
+}
+
+#[test]
+fn contracts_the_engine_cannot_read_leave_the_other_prices_running() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected(), priced()]), Ok(vec![connected()])],
+    );
+    calls.lock().expect("calls").chains_fail = 1;
+    let shown: Shown = [Instrument::NIFTY_FUT, bank_future()].into_iter().collect();
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(70);
+    run(engine, shown, &mut pilot);
+    let calls = calls.lock().expect("calls");
+    assert_eq!(pilot.quotes(), 1);
+    // Asked again a minute later, then the stream opens with them.
+    assert_eq!(calls.chains, ["BANKNIFTY"; 2]);
+    assert!(!calls.opened[0].contains(&"NFO:60000".to_owned()));
+    assert!(calls.opened[1].contains(&"NFO:60000".to_owned()));
+    assert!(pilot.ended().is_empty());
+}
+
+#[test]
+fn shares_the_engine_cannot_name_leave_the_other_prices_running() {
+    let (calls, engine) = feed(
+        vec![Ok(upstox("s1"))],
+        vec![Ok(vec![connected(), priced()]), Ok(vec![connected()])],
+    );
+    calls.lock().expect("calls").shares_fail = 1;
+    let shown: Shown = [Instrument::NIFTY_FUT, Instrument::test_share(0)]
+        .into_iter()
+        .collect();
+    let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(70);
+    run(engine, shown, &mut pilot);
+    let calls = calls.lock().expect("calls");
+    assert_eq!(pilot.quotes(), 1);
+    // Asked again a minute later, then the stream opens with the share.
+    assert_eq!(calls.shares.len(), 2);
+    assert_eq!(calls.opened.len(), 2);
+    assert!(!calls.opened[0].contains(&"NSE:AMBER-ID".to_owned()));
+    assert!(calls.opened[1].contains(&"NSE:AMBER-ID".to_owned()));
+    assert!(pilot.ended().is_empty());
+}
+
+#[test]
+fn a_share_keeps_its_price_when_another_is_named() {
+    let mut live = live();
+    let (amber, egret) = (Instrument::test_share(0), Instrument::test_share(4));
+    let mut book = live.book().expect("a book").clone();
+    let named = |instrument: Instrument| PriceShares {
+        shares: vec![listed_share(&instrument.as_share().expect("share")).expect("listed")],
+    };
+    book.take_shares(&named(amber));
+    live.set_book(book.clone());
+    live.apply(
+        &quote("NSE:AMBER-ID", "1240.55", at(10, 0, 0), "1230.00", true),
+        at(10, 0, 0),
+    );
+    book.take_shares(&named(egret));
+    live.set_book(book);
+    let price = live.quote(amber).expect("a price");
+    assert_eq!(price.last_text(), "1,240.55");
+    assert_eq!(price.change_text(), "+10.55");
+    assert_eq!(live.quote(egret), None);
+    // Nothing on the desk can order a share yet.
+    let book = live.book().expect("a book");
+    assert_eq!(book.contract(amber), None);
+}
+
 fn watching() -> Shown {
-    [Instrument::Future, Instrument::Call { strike: 26_000 }]
+    [Instrument::NIFTY_FUT, Instrument::nifty_call(26_000)]
         .into_iter()
         .collect()
 }
@@ -1137,12 +1364,12 @@ fn showing_other_instruments_opens_the_stream_again_for_them() {
     let stock: Shown = watching()
         .all
         .into_iter()
-        .chain([Instrument::Stock { index: 1 }])
+        .chain([Instrument::test_share(1)])
         .collect();
     let more: Shown = watching()
         .all
         .into_iter()
-        .chain([Instrument::Put { strike: 25_950 }])
+        .chain([Instrument::nifty_put(25_950)])
         .collect();
     pilot.orders.push_front((5, Control::Watch(more)));
     pilot.orders.push_front((3, Control::Watch(stock)));
@@ -1166,7 +1393,7 @@ fn a_chain_opening_on_shown_strikes_asks_for_their_greeks() {
     // The same instruments, the call now on a chain: the stream is opened
     // again for its Greeks.
     let mut chained = watching();
-    chained.greeks.insert(Instrument::Call { strike: 26_000 });
+    chained.greeks.insert(Instrument::nifty_call(26_000));
     pilot.orders.push_front((3, Control::Watch(chained)));
     run(engine, watching(), &mut pilot);
     let calls = calls.lock().expect("calls");
@@ -1348,7 +1575,7 @@ mod over_loopback {
         pilot.max_waits = 1;
         // The call is on a chain: it is asked for with its Greeks.
         let mut shown = watching();
-        shown.greeks.insert(Instrument::Call { strike: 26_000 });
+        shown.greeks.insert(Instrument::nifty_call(26_000));
         run(EngineReads { reader }, shown, &mut pilot);
         let seen = fake.finish();
 

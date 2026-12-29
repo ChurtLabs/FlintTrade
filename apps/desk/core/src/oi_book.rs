@@ -26,6 +26,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::oi::{OiUnit, OpenInterest};
 
 use crate::feed::{Rng, STRIKE_STEP};
+use crate::underlying::Strike;
 
 /// The unit the open interest is in: contracts (lots).
 pub const OI_UNIT: OiUnit = OiUnit::Contracts;
@@ -47,7 +48,7 @@ const STREAM: u64 = 0x9E37_79B9_7F4A_7C15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StrikeOi {
     /// The strike, in rupees.
-    pub strike: u32,
+    pub strike: Strike,
     /// Call open interest, in contracts.
     pub call: u64,
     /// Put open interest, in contracts.
@@ -91,7 +92,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug)]
 pub struct OiBook {
     rng: Rng,
-    strikes: Vec<u32>,
+    strikes: Vec<Strike>,
     call: Vec<f64>,
     put: Vec<f64>,
     call_volume: Vec<f64>,
@@ -109,7 +110,10 @@ impl OiBook {
         let n = strikes.len();
         Self {
             rng: Rng::new(seed ^ STREAM),
-            strikes: strikes.iter().map(|&k| k.round() as u32).collect(),
+            strikes: strikes
+                .iter()
+                .map(|&k| Strike::rupees(k.round() as u32))
+                .collect(),
             call: vec![0.0; n],
             put: vec![0.0; n],
             call_volume: vec![0.0; n],
@@ -125,7 +129,7 @@ impl OiBook {
         if new_expiry {
             for i in 0..self.strikes.len() {
                 let k = f64::from(self.strikes[i]);
-                let wall = if self.strikes[i].is_multiple_of(500) {
+                let wall = if self.strikes[i].paise().is_multiple_of(500 * 100) {
                     1.5
                 } else {
                     1.0
@@ -193,6 +197,7 @@ impl OiBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::underlying::Strike;
     use time::{Date, Month, Time};
 
     fn strikes() -> Vec<f64> {
@@ -230,22 +235,22 @@ mod tests {
         assert_eq!(now.len(), 41);
         let calls_above: u64 = now
             .iter()
-            .filter(|s| s.strike > 24_000)
+            .filter(|s| s.strike > Strike::rupees(24_000))
             .map(|s| s.call)
             .sum();
         let calls_below: u64 = now
             .iter()
-            .filter(|s| s.strike < 24_000)
+            .filter(|s| s.strike < Strike::rupees(24_000))
             .map(|s| s.call)
             .sum();
         let puts_above: u64 = now
             .iter()
-            .filter(|s| s.strike > 24_000)
+            .filter(|s| s.strike > Strike::rupees(24_000))
             .map(|s| s.put)
             .sum();
         let puts_below: u64 = now
             .iter()
-            .filter(|s| s.strike < 24_000)
+            .filter(|s| s.strike < Strike::rupees(24_000))
             .map(|s| s.put)
             .sum();
         assert!(calls_above > calls_below && puts_below > puts_above);
@@ -280,11 +285,23 @@ mod tests {
             assert!(b.call_volume > 0 && b.put_volume > 0);
         }
         // Out of the money near the money grows on the day.
-        let near_call = close.iter().find(|s| s.strike == 24_200).expect("strike");
-        let near_call_open = open.iter().find(|s| s.strike == 24_200).expect("strike");
+        let near_call = close
+            .iter()
+            .find(|s| s.strike == Strike::rupees(24_200))
+            .expect("strike");
+        let near_call_open = open
+            .iter()
+            .find(|s| s.strike == Strike::rupees(24_200))
+            .expect("strike");
         assert!(near_call.call > near_call_open.call);
-        let near_put = close.iter().find(|s| s.strike == 23_800).expect("strike");
-        let near_put_open = open.iter().find(|s| s.strike == 23_800).expect("strike");
+        let near_put = close
+            .iter()
+            .find(|s| s.strike == Strike::rupees(23_800))
+            .expect("strike");
+        let near_put_open = open
+            .iter()
+            .find(|s| s.strike == Strike::rupees(23_800))
+            .expect("strike");
         assert!(near_put.put > near_put_open.put);
     }
 
@@ -306,7 +323,11 @@ mod tests {
         }
         book.open_session(at(9, 15), 24_000.0, true);
         assert_ne!(book.now(), carried);
-        assert!(book.now().iter().any(|s| s.strike == 24_000));
+        assert!(
+            book.now()
+                .iter()
+                .any(|s| s.strike == Strike::rupees(24_000))
+        );
     }
 
     impl OiBook {

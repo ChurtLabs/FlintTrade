@@ -306,44 +306,87 @@ pub fn williams_r(
 // CCI, ROC, momentum, TRIX
 // ---------------------------------------------------------------------------
 
+/// Commodity Channel Index, one bar at a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cci {
+    typical: Window,
+}
+
+impl Cci {
+    /// A new index over `period` bars (at least 1).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 1)?;
+        Ok(Self {
+            typical: Window::new(period),
+        })
+    }
+
+    /// Adds a bar and returns the index once `period` bars are in: 0 when
+    /// the mean deviation is zero.
+    pub fn update(&mut self, high: f64, low: f64, close: f64) -> Option<f64> {
+        let tp = (high + low + close) / 3.0;
+        self.typical.push(tp);
+        if !self.typical.is_full() {
+            return None;
+        }
+        let window = self.typical.ordered();
+        let sma_tp = numeric::mean(&window);
+        let deviations: Vec<f64> = window.iter().map(|v| (v - sma_tp).abs()).collect();
+        let mean_dev = numeric::mean(&deviations);
+        Some(if mean_dev != 0.0 {
+            (tp - sma_tp) / (0.015 * mean_dev)
+        } else {
+            0.0
+        })
+    }
+}
+
 /// Commodity Channel Index over `period` bars of typical price (0 when the
 /// mean deviation is zero).
 pub fn cci(high: &[f64], low: &[f64], close: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
     let n = check_same(&[high, low, close], period)?;
-    check_period(period, 1)?;
-    let tp: Vec<f64> = (0..n)
-        .map(|i| (high[i] + low[i] + close[i]) / 3.0)
-        .collect();
-    let mut out = vec![f64::NAN; n];
-    for i in period - 1..n {
-        let window = &tp[i + 1 - period..=i];
-        let sma_tp = numeric::mean(window);
-        let deviations: Vec<f64> = window.iter().map(|v| (v - sma_tp).abs()).collect();
-        let mean_dev = numeric::mean(&deviations);
-        out[i] = if mean_dev != 0.0 {
-            (tp[i] - sma_tp) / (0.015 * mean_dev)
-        } else {
-            0.0
-        };
+    let mut state = Cci::new(period)?;
+    Ok((0..n)
+        .map(|i| or_nan(state.update(high[i], low[i], close[i])))
+        .collect())
+}
+
+/// Rate of change in percent, one bar at a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Roc {
+    earlier: Window,
+}
+
+impl Roc {
+    /// A new rate of change over `period` bars (at least 1).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 1)?;
+        Ok(Self {
+            earlier: Window::new(period),
+        })
     }
-    Ok(out)
+
+    /// Adds a bar and returns the change from the close `period` bars
+    /// earlier (0 when that close is zero), once there is one.
+    pub fn update(&mut self, close: f64) -> Option<f64> {
+        let earlier = self.earlier.oldest();
+        self.earlier.push(close);
+        earlier.map(|prev| {
+            if prev != 0.0 {
+                (close - prev) / prev * 100.0
+            } else {
+                0.0
+            }
+        })
+    }
 }
 
 /// Rate of change in percent over `period` bars (0 when the earlier close is
 /// zero).
 pub fn roc(close: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
     check_len(close.len(), period + 1)?;
-    check_period(period, 1)?;
-    let mut out = vec![f64::NAN; close.len()];
-    for i in period..close.len() {
-        let prev = close[i - period];
-        out[i] = if prev != 0.0 {
-            (close[i] - prev) / prev * 100.0
-        } else {
-            0.0
-        };
-    }
-    Ok(out)
+    let mut state = Roc::new(period)?;
+    Ok(close.iter().map(|&c| or_nan(state.update(c))).collect())
 }
 
 /// Momentum: the close less the close `period` bars earlier.
@@ -408,30 +451,56 @@ pub fn awesome_oscillator(
     Ok(fast_sma.iter().zip(&slow_sma).map(|(f, s)| f - s).collect())
 }
 
+/// Linear-regression value, one bar at a time: the end point of the
+/// least-squares line through the last `period` values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Linreg {
+    window: Window,
+    /// Each place in the window less the middle one.
+    offsets: Vec<f64>,
+    spread: f64,
+}
+
+impl Linreg {
+    /// A new line over `period` bars (at least 2).
+    pub fn new(period: usize) -> IndicatorResult<Self> {
+        check_period(period, 2)?;
+        let x: Vec<f64> = (0..period).map(|i| i as f64).collect();
+        let x_mean = numeric::mean(&x);
+        let offsets: Vec<f64> = x.iter().map(|v| v - x_mean).collect();
+        let squares: Vec<f64> = offsets.iter().map(|v| v * v).collect();
+        Ok(Self {
+            window: Window::new(period),
+            spread: numeric::sum(&squares),
+            offsets,
+        })
+    }
+
+    /// Adds a bar and returns the line's end point once `period` bars are in.
+    pub fn update(&mut self, value: f64) -> Option<f64> {
+        self.window.push(value);
+        if !self.window.is_full() {
+            return None;
+        }
+        let y = self.window.ordered();
+        let y_mean = numeric::mean(&y);
+        let products: Vec<f64> = self
+            .offsets
+            .iter()
+            .zip(&y)
+            .map(|(x, v)| x * (v - y_mean))
+            .collect();
+        let slope = numeric::sum(&products) / self.spread;
+        self.offsets.last().map(|last| y_mean + slope * last)
+    }
+}
+
 /// Linear-regression value: the end point of the least-squares line through
 /// the last `period` values (at least 2).
 pub fn linreg(values: &[f64], period: usize) -> IndicatorResult<Vec<f64>> {
     check_len(values.len(), 1)?;
-    check_period(period, 2)?;
-    let n = values.len();
-    let mut out = vec![f64::NAN; n];
-    let x: Vec<f64> = (0..period).map(|i| i as f64).collect();
-    let x_mean = numeric::mean(&x);
-    let squares: Vec<f64> = x.iter().map(|v| (v - x_mean) * (v - x_mean)).collect();
-    let x_var = numeric::sum(&squares);
-    let x_last = x[period - 1] - x_mean;
-    for i in period - 1..n {
-        let y = &values[i + 1 - period..=i];
-        let y_mean = numeric::mean(y);
-        let products: Vec<f64> = x
-            .iter()
-            .zip(y)
-            .map(|(xv, yv)| (xv - x_mean) * (yv - y_mean))
-            .collect();
-        let slope = numeric::sum(&products) / x_var;
-        out[i] = y_mean + slope * x_last;
-    }
-    Ok(out)
+    let mut state = Linreg::new(period)?;
+    Ok(values.iter().map(|&v| or_nan(state.update(v))).collect())
 }
 
 /// The parameters of [`squeeze_momentum`].

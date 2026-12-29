@@ -116,7 +116,8 @@ const EXPIRED: &str = "Session expired or invalid. Sign in again.";
 
 /// A refusal, or a store that failed.
 type Answer = Result<Response, Box<Response>>;
-type Claims = Map<String, Value>;
+/// A verified session's claims.
+pub type Claims = Map<String, Value>;
 
 /// Sessions end at 08:00 IST, 02:30 UTC.
 const SESSION_END_UTC: i64 = 2 * 3600 + 30 * 60;
@@ -945,7 +946,8 @@ fn end_of(claims: &Claims) -> f64 {
 
 /// The scopes `claims` carries. One without them has the old ones; ones that
 /// can't be read are none.
-fn scopes(claims: &Claims) -> Vec<String> {
+#[must_use]
+pub fn scopes(claims: &Claims) -> Vec<String> {
     match claims.get("scopes") {
         None => OLD_SCOPES.map(str::to_owned).to_vec(),
         Some(Value::Array(scopes)) => scopes

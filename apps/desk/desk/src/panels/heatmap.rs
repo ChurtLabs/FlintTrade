@@ -5,8 +5,9 @@
 //! Clicking a tile shows its symbol on the widget's link colour.
 //!
 //! Its figures are the market's: the live prices in Practice, the test
-//! market in the tests. A symbol without a price (a test stock while the
-//! prices are live) shows dashes on the flat step; no price is made up.
+//! market in the tests. A symbol without a price (a share the engine does
+//! not know, or a strike outside the nearest expiry's) shows dashes on the
+//! flat step; no price is made up.
 //! With no prices at all it shows its empty state. Its screen is NSH's
 //! ([`crate::screen_host`]): a price tick changes each tile in place. The
 //! steps' colours go to the screen as theme tokens
@@ -80,10 +81,10 @@ impl HeatmapPanel {
     /// symbol in the market when the watchlist is gone.
     fn symbols(&self, lists: &Watchlists, market: &Market) -> (Vec<Instrument>, String) {
         let Source::Watchlist { id } = self.source else {
-            return (heatmap_view::market(), desk::ALL_SYMBOLS.to_owned());
+            return (heatmap_view::market(lists), desk::ALL_SYMBOLS.to_owned());
         };
         let Some(list) = lists.list(id) else {
-            return (heatmap_view::market(), desk::ALL_SYMBOLS.to_owned());
+            return (heatmap_view::market(lists), desk::ALL_SYMBOLS.to_owned());
         };
         let symbols = match list.scan {
             None => list.items.clone(),
@@ -190,7 +191,7 @@ impl ScreenPanel for HeatmapPanel {
                 .links
                 .read(cx)
                 .links
-                .follow(self.link, Instrument::Future);
+                .follow(self.link, Instrument::NIFTY_FUT);
             (i, self.link)
         });
         Screen::Heatmap(screen(self.source, lists, (&symbols, name), market, linked))
@@ -302,7 +303,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn no_prices_shows_the_empty_state() {
         let lists = Watchlists::seeded();
-        let symbols = heatmap_view::market();
+        let symbols = heatmap_view::market(&lists);
         let shown = screen(
             Source::Market,
             &lists,
@@ -315,15 +316,21 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_market_shows_a_tile_per_symbol_with_its_step() {
-        let lists = Watchlists::seeded();
-        let symbols = heatmap_view::market();
+        let mut lists = Watchlists::seeded();
+        // The test market's shares in place of the real ones a new list
+        // starts with, which it has no prices for.
+        lists.lists[0].items.truncate(1);
+        lists.lists[0]
+            .items
+            .extend((0..4).map(Instrument::test_share));
+        let symbols = heatmap_view::market(&lists);
         let market = market();
         let m = map(screen(
             Source::Market,
             &lists,
             (&symbols, desk::ALL_SYMBOLS.to_owned()),
             &market,
-            Some((Instrument::Future, LinkColour::Blue)),
+            Some((Instrument::NIFTY_FUT, LinkColour::Blue)),
         ));
         assert_eq!(m.tiles.len(), symbols.len());
         let expected = heatmap_view::tiles(market.feed.as_ref().expect("feed"), &symbols);
@@ -332,7 +339,7 @@ mod tests {
             assert_eq!(tile.change_pct, want.change_pct);
             assert_eq!(tile.step, step(want.bucket));
         }
-        assert_eq!(m.chosen, Some(watch_view::key(Instrument::Future)));
+        assert_eq!(m.chosen, Some(watch_view::key(Instrument::NIFTY_FUT)));
         assert_eq!(m.link.as_deref(), Some("link-blue"));
         assert_eq!(m.legend.len(), screen::STEPS);
         assert!(m.sources[0].chosen);

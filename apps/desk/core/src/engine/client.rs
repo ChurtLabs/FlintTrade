@@ -14,8 +14,8 @@ use flinttrade_view::engine::{
     AuditDay, AuthStatus, BrokerCatalogue, DailyNote, DatasetCatalogue, Experiment, ExperimentPage,
     Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification, ModelFilePage,
     OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders, PracticePositions,
-    PriceInstruments, RateLimits, Refusal, RetrainingPage, RunnerList, ScanAlertList, SignedIn,
-    StoreSummary, StrategyList, StrategyLog, TickStatus, Trial, VaultAccounts, route,
+    PriceInstruments, PriceShares, RateLimits, Refusal, RetrainingPage, RunnerList, ScanAlertList,
+    SignedIn, StoreSummary, StrategyList, StrategyLog, TickStatus, Trial, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::de::DeserializeOwned;
@@ -798,6 +798,26 @@ impl Client {
         let path = route::price_instruments(adapter, account, underlying);
         let answer = self.broker_get(&path, session)?;
         broker_read_of(&answer, "price instruments")
+    }
+
+    /// The listed shares named, each `EXCHANGE:SYMBOL`, by FlintTrade's ids.
+    pub fn price_shares(
+        &self,
+        session: &Session,
+        shares: &[String],
+    ) -> Result<BrokerRead<PriceShares>, LinkError> {
+        let answer = self.broker_get(&route::price_shares(shares), session)?;
+        broker_read_of(&answer, "price shares")
+    }
+
+    /// The listed shares whose code or company `text` finds, best first.
+    pub fn find_shares(
+        &self,
+        session: &Session,
+        text: &str,
+    ) -> Result<BrokerRead<PriceShares>, LinkError> {
+        let answer = self.broker_get(&route::find_shares(text), session)?;
+        broker_read_of(&answer, "price shares")
     }
 
     /// Opens the engine's live price stream for `instruments` (FlintTrade's

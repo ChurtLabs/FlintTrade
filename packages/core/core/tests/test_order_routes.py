@@ -1269,9 +1269,11 @@ class TestLiveModeForwarding:
         httpx forward is never called, so an order cannot escape ungated.
         """
 
+        # A limit order: the order rules refuse a market order sent through an
+        # API before it would reach the router.
         resp = client.post(
             "/api/v1/orders/place",
-            json=_SAMPLE_ORDER_BODY,
+            json={**_SAMPLE_ORDER_BODY, "order_type": "LIMIT", "price": 812.4},
             headers=_auth_headers(mode="live", include_live_token=True),
         )
         # The ungated raw forward must never be reached on the live /place path.

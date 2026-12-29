@@ -170,6 +170,11 @@ impl Window {
         out
     }
 
+    /// The oldest value, once the window is full.
+    pub(crate) fn oldest(&self) -> Option<f64> {
+        self.is_full().then(|| self.values[self.start])
+    }
+
     pub(crate) fn clear(&mut self) {
         self.values.clear();
         self.start = 0;

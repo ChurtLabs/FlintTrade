@@ -35,7 +35,8 @@ One window holds, inside a dock layout:
   **Model signals** marks the adopted signal model's call on each closed
   candle of the future: a rising mark under a long, a falling one over a
   short, a quiet dot under a flat. See [Model signals](#model-signals).
-- **Option chain:** the strikes around the money on four expiries, priced
+- **Option chain:** any index's or share's strikes around the money (the
+  test market has NIFTY's on four expiries), priced
   by `flinttrade-core`'s Black-76 on the synthetic future, with IV, the
   Greeks, open interest, an IV smile and a Greeks heatmap, and the adopted
   signal model's latest call on the future as the **Model signal** figure.
@@ -153,7 +154,7 @@ always the shared `signal_model`'s.
   heatmap, the option chain, open interest and the depth widget read them;
   the other price widgets say they have no market data. The tick
   simulator in `core/src/feed.rs` (a seeded walk for a NIFTY future, its
-  options, ten stocks, open interest and a five-level book) is test data: it
+  options, ten shares, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
   runs in the app.
 - **Practice orders only.** Every desk order, from a button, a hotkey or
@@ -754,7 +755,9 @@ read for now; with another broker connected and no Upstox account a notice
 says "Live prices come from Upstox for now. Connect Upstox in Brokers."
 
 - **What is read.** The NIFTY 50 index, the nearest NIFTY future (the
-  desk's future) and, on the nearest option expiry, the calls and puts the
+  desk's future), the spot and nearest future of any other index or share
+  whose options the desk shows and, on the nearest option expiry, the calls
+  and puts the
   watchlists, the link colours, the charts (a chart on no colour included),
   the option chains, the open interest widgets and the depth widgets show.
   Most are read at the stream's `last` detail: the last price, its time and
@@ -763,8 +766,8 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   IV, the Greeks and the best bid and ask),
   and what a depth widget shows at `depth` (five levels a side); see
   [Option chain and depth](#option-chain-and-depth). The chart's at-the-money call and put
-  follow the future's last price on the 50-point grid, half way rounding
-  up. A chart whose instrument has no price yet draws no candles and says
+  are at the strike nearest the future's last price, the higher one half
+  way: on the 50-point grid for NIFTY, the listed strikes for the others. A chart whose instrument has no price yet draws no candles and says
   "No live price for this symbol". When the next day's instruments name a
   new future or a new expiry, the old contract's prices and candles are
   dropped, even where the desk's name for it stays the same.
@@ -773,7 +776,11 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   and reads NIFTY's instruments once a day by FlintTrade's ids
   (`GET /api/v1/prices/instruments?account=upstox%2F<account>&underlying=NIFTY`:
   `NSE_INDEX:Nifty 50`, the future as `NFO:<token>`, each strike's call and
-  put). It then opens one price stream,
+  put). When a widget shows another index or a share, its contracts are read
+  the same way, `&underlying=BANKNIFTY`, once a day; one the engine cannot
+  read (it answers for NIFTY only for now) is asked for again after a
+  minute, and the other prices keep running. The desk then opens one price
+  stream,
   `GET /api/v1/prices/stream?account=upstox%2F<account>&instruments=<ids>&detail=last&greeks=<ids>&depth=<ids>`
   (every instrument at `last`, the chains' strikes raised to `greeks` and
   the depth widgets' instruments to `depth`; an empty list is left out),
@@ -847,6 +854,15 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
 
 ### Option chain and depth
 
+- **Whose options.** NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50,
+  SENSEX and BANKEX have a button each in the option chain and in open
+  interest. A share's options show when the widget is linked to a colour
+  that follows the share: choose it in a watchlist of that colour. Strikes
+  may carry paise (`262.50`), and each index or share has its own strikes
+  and lot. One with no contracts now says "No options to show." Orders are
+  NIFTY's only for now: a press on another's price adds nothing to the
+  basket, and shows that option on the chart and the depth of the chain's
+  colour instead. The Model signal figure is NIFTY's too.
 - **Option chain.** The nearest expiry the engine names (the only one it
   lists for now), the strikes either side of the one nearest the future (or
   the index before the future has traded), as many as the widget's
@@ -1024,9 +1040,10 @@ have no instrument and no link, and neither do safety and automation, which
 cover the whole account, nor the basket, the payoff, the strategy builder
 and the P&L dashboard, which work on the one basket and the whole account. The Assistant keeps its link colour like every widget, though nothing it says follows an instrument yet. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
-The option chain, open interest and the straddle read one underlying, so
-they look the same on every colour; they keep their colour for when there
-are more.
+The option chain and open interest show the options of whatever their
+colour follows (a share, or the index a future or an option is on), and
+choosing an index in one sets it for the colour. The straddle reads NIFTY
+only, so it looks the same on every colour.
 
 ## Options widgets
 
@@ -1043,7 +1060,7 @@ in the saved layout.
   **OI change** since the open, **GEX** by strike (calls positive, puts
   negative, in rupees per 1% move) with the **gamma flip**, **Gamma density**
   and the **OI tracker** (the change by strike every 15 minutes, newest
-  first). **−** and **+** set the strikes either side of the money (2 to
+  first). The index's buttons come first, then the views. **−** and **+** set the strikes either side of the money (2 to
   20, default 8). Above the plot: PCR of open interest with what it
   suggests, PCR of volume, max pain, call and put open interest and their
   change, net GEX, the gamma flip, the peak-gamma strike and the one-day
@@ -1084,7 +1101,7 @@ the strategy builder per position (lots × lot size), each labelled.
   each priced by Black-76 on its own synthetic future from put-call parity,
   with IVs from the core's solver; on the live prices, the nearest expiry
   with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
-  never a made-up figure. Clicking a price adds a
+  never a made-up figure. Clicking a NIFTY price adds a
   leg to the basket. The whole widget (its controls, its figures and its
   three views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
   drawn as the other widgets' are (see [The NSH shell](#the-nsh-shell)):
@@ -1128,14 +1145,19 @@ its link colour and its own settings in the saved layout.
   scan views (a saved scan's matches, evaluated with `flinttrade_core::scan`
   on the closed one-minute candles), saved in `desk-watchlists.json`. In
   Practice with Upstox connected each row shows its live last price and its
-  change from the previous close; a symbol with no live price (one of the
-  test market's made-up stocks, or a strike Upstox does not list for the
-  nearest expiry) shows dashes. Scan views read only the test market's
+  change from the previous close; a symbol with no live price (a share the
+  engine does not know, or a strike Upstox does not list for the nearest
+  expiry) shows dashes. Any share on NSE or BSE can join a list: **Find a
+  share** looks up its code or company through the engine
+  (`GET /api/v1/prices/shares`), which also gives the id its prices stream
+  under. A new desk starts with NIFTY's future and five large NSE shares.
+  Shares can be watched and charted; the order gate refuses an order for
+  one until the engine takes share orders. Scan views read only the test market's
   candles, so with live prices they list no matches yet. With no prices at
   all the widget shows the empty state; the saved lists are kept.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
-  close in seven steps of the theme's colours, of every symbol in the market
-  or of a watchlist (a scan view's matches included). In Practice with
+  close in seven steps of the theme's colours, of NIFTY's future
+  and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with
   Upstox connected the tiles show the live prices the watchlists and link
   colours already read (it asks for no instrument of its own); a symbol
   with no live price shows dashes on the flat step. With no prices at all
@@ -1679,7 +1701,7 @@ basis (spot carried back to the future by the core, the basis
 shrinking to nothing at expiry, and the view's words), every desk order
 going only through the order gate and journalled with what became of it,
 the
-test stocks leaving the future's walk as it was, the
+test shares leaving the future's walk as it was, the
 theme-to-colour mapping and its contrast, saving and restoring the layouts
 (the five templates and their weights, a layout the dock can read, up to
 five layouts, a damaged entry dropped, and a layout file saved before

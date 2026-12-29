@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::feed::Feed;
 use crate::instrument::Instrument;
 use crate::quotes::{self, Quote};
+use crate::watchlist::Watchlists;
 
 /// How far a symbol has moved, in seven steps from a big fall to a big
 /// rise. The edges are in percent of the close before.
@@ -260,12 +261,17 @@ pub fn saved_source(saved: Option<&serde_json::Value>) -> Source {
         .unwrap_or_default()
 }
 
-/// Every symbol in the market, as the heatmap lists them.
+/// Every symbol, as the heatmap lists them: the future and each share on
+/// any of the watchlists, once.
 #[must_use]
-pub fn market() -> Vec<Instrument> {
-    std::iter::once(Instrument::Future)
-        .chain(Instrument::stocks())
-        .collect()
+pub fn market(lists: &Watchlists) -> Vec<Instrument> {
+    let mut symbols = vec![Instrument::NIFTY_FUT];
+    for instrument in lists.lists.iter().flat_map(|list| &list.items) {
+        if instrument.as_share().is_some() && !symbols.contains(instrument) {
+            symbols.push(*instrument);
+        }
+    }
+    symbols
 }
 
 #[cfg(test)]
@@ -303,8 +309,8 @@ mod tests {
             prev_close: Some(Decimal::new(10_000, 2)),
         };
         let tiles = tiles_of(&[
-            (Instrument::Future, Some(up)),
-            (Instrument::Stock { index: 0 }, None),
+            (Instrument::NIFTY_FUT, Some(up)),
+            (Instrument::test_share(0), None),
         ]);
         assert_eq!(tiles[0].ltp, "102.50");
         assert_eq!(tiles[0].change_pct, "+2.50%");
@@ -429,8 +435,7 @@ mod tests {
             feed.step();
         }
         feed.reprice();
-        let symbols = market();
-        assert_eq!(symbols.len(), 1 + crate::feed::STOCKS);
+        let symbols = crate::scan_view::universe(&feed);
         let all = tiles(&feed, &symbols);
         assert_eq!(all.len(), symbols.len());
         for tile in &all {
@@ -440,6 +445,20 @@ mod tests {
             assert_eq!(tile.code, tile.instrument.short());
         }
         assert!(tiles(&feed, &[]).is_empty());
+    }
+
+    #[test]
+    fn every_symbol_is_the_future_and_the_watchlists_shares_once() {
+        let mut lists = Watchlists::seeded();
+        let id = lists.add_list().expect("a list");
+        let (amber, dune) = (Instrument::test_share(0), Instrument::test_share(3));
+        for instrument in [dune, amber, Instrument::nifty_call(24_000)] {
+            lists.add_item(id, instrument).expect("added");
+        }
+        lists.add_item(1, amber).expect("added");
+        let mut expected = lists.list(1).expect("the first").items.clone();
+        expected.push(dune);
+        assert_eq!(market(&lists), expected);
     }
 
     #[test]

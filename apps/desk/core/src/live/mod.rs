@@ -21,8 +21,11 @@ use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId};
-use flinttrade_view::engine::{PriceEvent, PriceInstruments, VaultAccount, VaultAccounts};
+use flinttrade_view::engine::{
+    PriceEvent, PriceInstruments, PriceShares, VaultAccount, VaultAccounts,
+};
 
+use crate::underlying::Underlying;
 use crate::{
     engine::{
         Reader,
@@ -31,14 +34,12 @@ use crate::{
         stream::{EventStream, Next},
     },
     logbook,
+    share::Share,
 };
 use source::{Account, Accounts, EngineFailure, EngineSide, Incoming, PriceStream};
 
 /// The broker whose prices the desk reads. Only Upstox for now.
 pub const ADAPTER: &str = "upstox";
-/// The index the desk follows.
-pub const UNDERLYING: &str = "NIFTY";
-
 /// What the engine's broker accounts say about live prices: the primary
 /// Upstox account with a session first, then any Upstox account with one.
 #[must_use]
@@ -144,12 +145,36 @@ impl EngineSide for EngineReads {
         }
     }
 
-    fn instruments(&mut self, account: &Account) -> Result<PriceInstruments, EngineFailure> {
+    fn instruments(
+        &mut self,
+        account: &Account,
+        underlying: Underlying,
+    ) -> Result<PriceInstruments, EngineFailure> {
         let Reader {
             client, session, ..
         } = &self.reader;
         match client
-            .price_instruments(session, &account.adapter, &account.account, UNDERLYING)
+            .price_instruments(
+                session,
+                &account.adapter,
+                &account.account,
+                underlying.as_str(),
+            )
+            .map_err(|e| link_failure(&e))?
+        {
+            BrokerRead::Read(read) => Ok(read),
+            BrokerRead::NotAllowed => Err(EngineFailure::NotAllowed),
+            BrokerRead::Unavailable => Err(EngineFailure::Unavailable),
+        }
+    }
+
+    fn shares(&mut self, shares: &[Share]) -> Result<PriceShares, EngineFailure> {
+        let Reader {
+            client, session, ..
+        } = &self.reader;
+        let names: Vec<String> = shares.iter().map(Share::key).collect();
+        match client
+            .price_shares(session, &names)
             .map_err(|e| link_failure(&e))?
         {
             BrokerRead::Read(read) => Ok(read),

@@ -20,16 +20,16 @@ const PUT_25950: &str = "NFO:50111";
 #[test]
 fn an_unlinked_charts_own_pick_is_streamed() {
     let mut bus = LinkBus::default();
-    let call = Instrument::Call { strike: 26_000 };
-    let put = Instrument::Put { strike: 25_950 };
+    let call = Instrument::nifty_call(26_000);
+    let put = Instrument::nifty_put(25_950);
     bus.links.set(LinkColour::Blue, call);
     // A chart on no colour shows the put: no watchlist or colour has it.
     bus.charted.set(1, Some(put));
-    let shown = desk_shows([Instrument::Stock { index: 0 }], &bus);
+    let shown = desk_shows([Instrument::test_share(0)], &bus);
     assert!(shown.all.contains(&put), "{shown:?}");
     // The chart's pick is noted apart too, to be streamed first.
     assert_eq!(shown.charts, BTreeSet::from([put]));
-    assert!(shown.all.contains(&call) && shown.all.contains(&Instrument::Future));
+    assert!(shown.all.contains(&call) && shown.all.contains(&Instrument::NIFTY_FUT));
     let wanted: Vec<String> = IdBook::from_engine(&engine_answer())
         .wanted(&shown)
         .keys()
@@ -44,9 +44,9 @@ fn an_unlinked_charts_own_pick_is_streamed() {
 #[test]
 fn the_chain_and_the_depth_widget_ask_for_more_detail_while_open() {
     let mut bus = LinkBus::default();
-    let call = Instrument::Call { strike: 26_000 };
-    let put = Instrument::Put { strike: 26_000 };
-    let lower = Instrument::Put { strike: 25_950 };
+    let call = Instrument::nifty_call(26_000);
+    let put = Instrument::nifty_put(26_000);
+    let lower = Instrument::nifty_put(25_950);
     bus.chains.set(7, Some(BTreeSet::from([call, put])));
     bus.depths.set(8, Some(BTreeSet::from([lower])));
     let shown = desk_shows([], &bus);

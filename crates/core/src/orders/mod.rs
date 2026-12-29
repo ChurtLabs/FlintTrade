@@ -35,11 +35,13 @@
 //! never a silent default. Where today's Python falls back instead, the
 //! difference is listed in the known-failures register in `docs/RUST.md`.
 
+pub mod brokerage;
 pub mod charges;
 pub mod expiry;
 pub mod freeze;
 pub mod listing;
 pub mod lots;
+pub mod nse_daily;
 pub mod rules;
 pub mod status;
 pub mod symbol;

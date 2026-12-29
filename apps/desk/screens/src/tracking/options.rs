@@ -31,6 +31,8 @@ pub enum Group {
     Expiry,
     /// The depth widget's instrument.
     Instrument,
+    /// What a chain's options are written on.
+    Underlying,
 }
 
 /// A figure a stepper moves one step at a time.

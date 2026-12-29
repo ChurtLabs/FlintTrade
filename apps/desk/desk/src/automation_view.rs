@@ -48,12 +48,12 @@ mod tests {
         let mut scans = ready_made_scans();
         // A scan the core cannot read is never asked about.
         scans[1].rules.clear();
-        let stock = Instrument::Stock { index: 3 };
+        let stock = Instrument::test_share(3);
         let mut asked = Vec::new();
         let alerts = scan_alerts(&scans, |s| {
             asked.push(s.id);
             match s.id {
-                1 => vec![Instrument::Future, stock],
+                1 => vec![Instrument::NIFTY_FUT, stock],
                 4 => vec![stock],
                 _ => Vec::new(),
             }
@@ -63,7 +63,7 @@ mod tests {
         let ids: Vec<u32> = alerts.iter().map(|a| a.id).collect();
         assert_eq!(ids, vec![1, 4]);
         assert_eq!(alerts[0].name, desk::SCAN_RSI_STRONG);
-        assert_eq!(alerts[0].matches, vec![Instrument::Future, stock]);
+        assert_eq!(alerts[0].matches, vec![Instrument::NIFTY_FUT, stock]);
         assert!(scan_alerts(&scans, |_| Vec::new()).is_empty());
     }
 }

@@ -25,9 +25,9 @@ pub const LOOKBACK: usize = 500;
 
 /// What a scan view scans: the future and the stocks.
 #[must_use]
-pub fn universe() -> Vec<Instrument> {
-    std::iter::once(Instrument::Future)
-        .chain(Instrument::stocks())
+pub fn universe(feed: &Feed) -> Vec<Instrument> {
+    std::iter::once(Instrument::NIFTY_FUT)
+        .chain(feed.stocks.iter().map(|s| Instrument::Share(s.share)))
         .collect()
 }
 
@@ -115,7 +115,7 @@ pub fn holds(scan: &SavedScan, candles: &[Candle]) -> (bool, f64) {
 #[must_use]
 pub fn matches(scan: &SavedScan, feed: &Feed) -> Vec<Match> {
     let mut found: Vec<Match> = Vec::new();
-    for instrument in universe() {
+    for instrument in universe(feed) {
         let Some(candles) = feed.own_candles(instrument) else {
             continue;
         };
@@ -275,11 +275,11 @@ mod tests {
             feed.step();
         }
         feed.reprice();
-        assert_eq!(universe().len(), 1 + crate::feed::STOCKS);
+        assert_eq!(universe(&feed).len(), 1 + crate::feed::STOCKS);
         // A condition every symbol meets matches the whole universe.
         let everyone = scan(vec![rule("rsi", "between", &[0.0, 100.0], &[])]);
         let all = matches(&everyone, &feed);
-        assert_eq!(all.len(), universe().len());
+        assert_eq!(all.len(), universe(&feed).len());
         // Ranked as the scanner ranks: equal scores, so by symbol.
         let names: Vec<String> = all.iter().map(|m| m.instrument.short()).collect();
         let mut sorted = names.clone();

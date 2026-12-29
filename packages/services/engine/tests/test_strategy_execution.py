@@ -103,7 +103,7 @@ async def test_live_dispatch_mints_a_fresh_safety_context_for_every_order(*, bac
         account_id="default",
         portfolio_state_provider=_portfolio_state,
     )
-    order = Order(symbol="RELIANCE", action="BUY", quantity="1")
+    order = Order(symbol="RELIANCE", action="BUY", quantity="1", pricetype="LIMIT", price="2500")
 
     assert await dispatcher.dispatch_order(order) == "order-1"
     assert await dispatcher.dispatch_order(order) == "order-2"
@@ -157,7 +157,7 @@ async def test_a_lost_strategy_order_is_sent_once_and_never_resent(
         account_id="default",
         portfolio_state_provider=_portfolio_state,
     )
-    order = Order(symbol="RELIANCE", action="BUY", quantity="1")
+    order = Order(symbol="RELIANCE", action="BUY", quantity="1", pricetype="LIMIT", price="2500")
 
     with pytest.raises(TimeoutError):
         await dispatcher.dispatch_order(order)

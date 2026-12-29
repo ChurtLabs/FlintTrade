@@ -1268,6 +1268,7 @@ name = "flinttrade-backtest"
 version = "0.0.0"
 dependencies = [
  "flinttrade-core",
+ "proptest",
  "rayon",
  "serde_json",
  "thiserror 2.0.24",
@@ -1286,9 +1287,11 @@ dependencies = [
 name = "flinttrade-brokers"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "flinttrade-core",
  "reqwest",
  "rust_decimal",
+ "serde",
  "serde_json",
  "time",
  "tokio",
@@ -1395,6 +1398,7 @@ dependencies = [
  "bytes",
  "clap",
  "flate2",
+ "flinttrade-brokers",
  "flinttrade-core",
  "flinttrade-engine",
  "flinttrade-feed",
@@ -1499,6 +1503,17 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.24",
+ "time",
+]
+
+[[package]]
+name = "flinttrade-strategy"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "proptest",
+ "serde",
+ "serde_json",
  "time",
 ]
 

@@ -123,6 +123,13 @@ pub mod route {
     /// future, its nearest option expiry's calls and puts), by FlintTrade's
     /// ids. The same session as [`PRICE_STREAM`]. See [`price_instruments`].
     pub const PRICE_INSTRUMENTS: &str = "/api/v1/prices/instruments";
+    /// Shares listed on NSE and BSE, by FlintTrade's ids: the ones named
+    /// ([`price_shares`]) or those a text finds ([`find_shares`]). The same
+    /// session as [`PRICE_STREAM`], and no broker account: the list is the
+    /// same for every one. Answers with [`super::PriceShares`].
+    pub const PRICE_SHARES: &str = "/api/v1/prices/shares";
+    /// The most shares one [`price_shares`] names.
+    pub const PRICE_SHARES_MOST: usize = 100;
     /// The most instruments one [`PRICE_STREAM`] asks for, whatever their
     /// detail. It is below the fewest keys one Upstox connection holds in
     /// any one mode while more than one mode is in use (1500 in `full`),
@@ -369,6 +376,22 @@ pub mod route {
         )
     }
 
+    /// [`PRICE_SHARES`] for the shares named, each `EXCHANGE:SYMBOL`
+    /// (`NSE:RELIANCE`), at most [`PRICE_SHARES_MOST`]. One the exchanges do
+    /// not list is left out of the answer.
+    #[must_use]
+    pub fn price_shares(shares: &[String]) -> String {
+        let list: Vec<String> = shares.iter().map(|s| query_text(s)).collect();
+        format!("{PRICE_SHARES}?symbols={}", list.join(","))
+    }
+
+    /// [`PRICE_SHARES`] for the shares whose code or company `text` finds,
+    /// the best first.
+    #[must_use]
+    pub fn find_shares(text: &str) -> String {
+        format!("{PRICE_SHARES}?find={}", query_text(text))
+    }
+
     /// [`FEED_INSTRUMENTS`] for one broker account and one index by its
     /// FlintTrade name (`NIFTY`).
     #[must_use]
@@ -494,7 +517,7 @@ pub struct FeedOptions {
 /// One option contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedContract {
-    /// The strike in whole rupees, as text: `25950`.
+    /// The strike in rupees, as text: `25950`, `262.5`.
     pub strike: String,
     /// `CE` or `PE`.
     pub kind: String,
@@ -580,11 +603,32 @@ pub struct PriceOptions {
 /// One option contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceContract {
-    /// The strike in whole rupees, as text: `25950`.
+    /// The strike in rupees, as text: `25950`, `262.5`.
     pub strike: String,
     /// `CE` or `PE`.
     pub kind: String,
     /// `NFO:50110`.
+    pub instrument: String,
+}
+
+/// [`route::PRICE_SHARES`]'s answer, inside an [`Answer`] whose status is
+/// `ok`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceShares {
+    /// The shares, in the order asked for, or the best find first.
+    pub shares: Vec<PriceShare>,
+}
+
+/// One listed share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceShare {
+    /// `NSE` or `BSE`.
+    pub exchange: String,
+    /// Its code there: `RELIANCE`.
+    pub symbol: String,
+    /// The company's name.
+    pub company: String,
+    /// FlintTrade's id for its live prices, `NSE:INE002A01018`.
     pub instrument: String,
 }
 

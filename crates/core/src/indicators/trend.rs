@@ -167,22 +167,44 @@ pub struct SupertrendBar {
     pub uptrend: bool,
 }
 
-/// Supertrend on Wilder's ATR, one bar at a time. The first bar after the ATR
-/// warms up is an uptrend when the close is above the lower band.
+/// Which way a Supertrend points on its first bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SupertrendStart {
+    /// Up when the close is above the lower band. FlintTrade's usual start.
+    #[default]
+    ByClose,
+    /// Down whatever the close, as TradingView's `ta.supertrend` starts.
+    Down,
+}
+
+/// Supertrend on Wilder's ATR, one bar at a time. [`SupertrendStart`] says
+/// which way it points on the first bar after the ATR warms up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Supertrend {
     atr: Atr,
     multiplier: f64,
+    start: SupertrendStart,
     prev_close: Option<f64>,
     bands: Option<(f64, f64, bool)>,
 }
 
 impl Supertrend {
-    /// A new Supertrend with an ATR over `period` bars, `multiplier` ATRs wide.
+    /// A new Supertrend with an ATR over `period` bars, `multiplier` ATRs
+    /// wide, whose first direction follows the close.
     pub fn new(period: usize, multiplier: f64) -> IndicatorResult<Self> {
+        Self::with_start(period, multiplier, SupertrendStart::ByClose)
+    }
+
+    /// A new Supertrend with the given start.
+    pub fn with_start(
+        period: usize,
+        multiplier: f64,
+        start: SupertrendStart,
+    ) -> IndicatorResult<Self> {
         Ok(Self {
             atr: Atr::new(period)?,
             multiplier,
+            start,
             prev_close: None,
             bands: None,
         })
@@ -216,7 +238,13 @@ impl Supertrend {
                 };
                 (upper, lower, uptrend)
             }
-            _ => (basic_upper, basic_lower, close > basic_lower),
+            _ => {
+                let uptrend = match self.start {
+                    SupertrendStart::ByClose => close > basic_lower,
+                    SupertrendStart::Down => false,
+                };
+                (basic_upper, basic_lower, uptrend)
+            }
         };
         self.bands = Some((upper, lower, uptrend));
         Some(SupertrendBar {
@@ -453,6 +481,23 @@ mod tests {
     #[test]
     fn supertrend_needs_two_bars() {
         assert!(supertrend(&[1.0], &[1.0], &[1.0], 1, 3.0).is_err());
+    }
+
+    /// Worked by hand: period 1 and multiplier 1, so the ATR is each bar's
+    /// true range. Bars (high, low, close): (12, 10, 11), (13, 11, 12),
+    /// (17, 13, 16). Bands: 9 to 13, then 10 to 13 (the upper one may only
+    /// fall), then the close of 16 passes 13 and turns the trend up.
+    #[test]
+    fn supertrend_can_start_down() {
+        let mut state = Supertrend::with_start(1, 1.0, SupertrendStart::Down).unwrap();
+        let bars = [(12.0, 10.0, 11.0), (13.0, 11.0, 12.0), (17.0, 13.0, 16.0)];
+        let got: Vec<_> = bars
+            .iter()
+            .map(|&(h, l, c)| state.update(h, l, c).map(|b| (b.value, b.uptrend)).unwrap())
+            .collect();
+        assert_eq!(got, [(13.0, false), (13.0, false), (10.0, true)]);
+        let mut usual = Supertrend::new(1, 1.0).unwrap();
+        assert!(usual.update(12.0, 10.0, 11.0).unwrap().uptrend);
     }
 
     #[test]

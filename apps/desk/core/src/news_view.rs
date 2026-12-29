@@ -186,7 +186,7 @@ mod tests {
                 let view = build(
                     &NoNews,
                     Filters { topic, linked_only },
-                    Some(Instrument::Future),
+                    Some(Instrument::NIFTY_FUT),
                 );
                 assert_eq!(
                     view,
@@ -203,8 +203,8 @@ mod tests {
     #[test]
     fn a_feed_fills_the_same_widget_through_the_filters() {
         let feed = Fixed(vec![
-            story(40, Topic::Stocks, vec![Instrument::Stock { index: 1 }]),
-            story(30, Topic::Markets, vec![Instrument::Future]),
+            story(40, Topic::Stocks, vec![Instrument::test_share(1)]),
+            story(30, Topic::Markets, vec![Instrument::NIFTY_FUT]),
             story(20, Topic::Commodities, Vec::new()),
         ]);
         let NewsView::Stories(all) = build(&feed, Filters::default(), None) else {
@@ -226,7 +226,7 @@ mod tests {
             topic: Topic::All,
             linked_only: true,
         };
-        let NewsView::Stories(named) = build(&feed, linked, Some(Instrument::Future)) else {
+        let NewsView::Stories(named) = build(&feed, linked, Some(Instrument::NIFTY_FUT)) else {
             panic!("stories");
         };
         assert_eq!(named.len(), 1);

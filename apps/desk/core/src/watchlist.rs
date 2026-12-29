@@ -2,7 +2,7 @@
 //! beside the layout file, shared by every watchlists and heatmap widget.
 //!
 //! A watchlist is a named list of instruments (the future, its options
-//! and the stocks), or a scan view: a saved scan whose matches on the
+//! and shares), or a scan view: a saved scan whose matches on the
 //! market's candles stand in for the list (see
 //! [`crate::scan_view`]). The file is read leniently: an entry that cannot
 //! be read is dropped and the rest kept, an instrument the desk does
@@ -249,35 +249,29 @@ impl Default for Watchlists {
 
 impl Watchlists {
     /// The watchlists a desk starts with: the future and some
-    /// stocks, a few options around the money of the test market, and a
+    /// well-known shares, a few options around the money of the test market, and a
     /// scan view.
     #[must_use]
     pub fn seeded() -> Self {
-        let stock = |index| Instrument::Stock { index };
+        let mut first = vec![Instrument::NIFTY_FUT];
+        first.extend(crate::share::starters().into_iter().map(Instrument::Share));
         Self {
             version: WATCH_VERSION,
             lists: vec![
                 Watchlist {
                     id: 1,
                     name: desk::MY_WATCHLIST.to_owned(),
-                    items: vec![
-                        Instrument::Future,
-                        stock(0),
-                        stock(2),
-                        stock(4),
-                        stock(7),
-                        stock(9),
-                    ],
+                    items: first,
                     scan: None,
                 },
                 Watchlist {
                     id: 2,
                     name: desk::OPTIONS.to_owned(),
                     items: vec![
-                        Instrument::Call { strike: 24_000 },
-                        Instrument::Put { strike: 24_000 },
-                        Instrument::Call { strike: 24_200 },
-                        Instrument::Put { strike: 23_800 },
+                        Instrument::nifty_call(24_000),
+                        Instrument::nifty_put(24_000),
+                        Instrument::nifty_call(24_200),
+                        Instrument::nifty_put(23_800),
                     ],
                     scan: None,
                 },
@@ -562,7 +556,7 @@ mod tests {
         let w = Watchlists::seeded();
         assert_eq!(w.lists.len(), 3);
         assert_eq!(w.lists[0].name, desk::MY_WATCHLIST);
-        assert!(w.lists[0].items.contains(&Instrument::Future));
+        assert!(w.lists[0].items.contains(&Instrument::NIFTY_FUT));
         assert!(w.lists.iter().flat_map(|l| &l.items).all(|i| i.known()));
         assert_eq!(w.lists[2].scan, Some(1));
         assert_eq!(w.scans.len(), 5);
@@ -587,9 +581,8 @@ mod tests {
         let layout = dir.join("desk-layout.json");
         let mut w = Watchlists::seeded();
         let id = w.add_list().expect("added");
-        w.add_item(id, Instrument::Stock { index: 5 })
-            .expect("added");
-        w.add_item(id, Instrument::Put { strike: 23_500 })
+        w.add_item(id, Instrument::test_share(5)).expect("added");
+        w.add_item(id, Instrument::nifty_put(23_500))
             .expect("added");
         w.rename(id, "  Swing picks ");
         let scan = w.add_scan_view(5).expect("scan view");
@@ -622,9 +615,9 @@ mod tests {
         assert_eq!(
             w.lists[0].items,
             vec![
-                Instrument::Future,
-                Instrument::Call { strike: 24_000 },
-                Instrument::Put { strike: 23_950 }
+                Instrument::NIFTY_FUT,
+                Instrument::nifty_call(24_000),
+                Instrument::nifty_put(23_950)
             ]
         );
         assert!(w.lists[1].items.is_empty());
@@ -646,11 +639,12 @@ mod tests {
                 { "id": 1, "name": "Good", "items": [
                     { "kind": "future" },
                     { "kind": "future" },
-                    { "kind": "stock", "index": 99 },
+                    { "kind": "stock", "index": 2 },
+                    { "kind": "share", "exchange": "NSE", "symbol": "NOT ONE" },
                     { "kind": "call", "strike": 24010 },
                     { "kind": "radar" },
                     "not an instrument",
-                    { "kind": "stock", "index": 3 }
+                    { "kind": "share", "exchange": "NSE", "symbol": "DUNE" }
                 ], "scan": 77 },
                 { "id": 1, "name": "Same id" },
                 { "name": "No id" },
@@ -682,7 +676,7 @@ mod tests {
         let good = &w.lists[0];
         assert_eq!(
             good.items,
-            vec![Instrument::Future, Instrument::Stock { index: 3 }]
+            vec![Instrument::NIFTY_FUT, Instrument::test_share(3)]
         );
         // A scan that is not saved: the list is a plain list.
         assert_eq!(good.scan, None);
@@ -706,13 +700,13 @@ mod tests {
         let mut w = Watchlists::seeded();
         let id = w.add_list().expect("added");
         assert_eq!(w.list(id).expect("list").name, "Watchlist 4");
-        let amber = Instrument::Stock { index: 0 };
-        let dune = Instrument::Stock { index: 3 };
+        let amber = Instrument::test_share(0);
+        let dune = Instrument::test_share(3);
         assert_eq!(w.add_item(id, amber), Ok(()));
         assert_eq!(w.add_item(id, amber), Err(AddRefused::Listed));
         assert_eq!(w.add_item(id, dune), Ok(()));
         assert_eq!(
-            w.add_item(id, Instrument::Stock { index: 50 }),
+            w.add_item(id, Instrument::nifty_call(24_010)),
             Err(AddRefused::Unknown)
         );
         assert_eq!(w.add_item(999, amber), Err(AddRefused::NoList));
@@ -731,16 +725,11 @@ mod tests {
         assert!(!w.rename(id, "Momentum"));
         // Full lists.
         for strike in 0..MAX_ITEMS as u32 {
-            let _ = w.add_item(
-                id,
-                Instrument::Call {
-                    strike: 20_000 + strike * 50,
-                },
-            );
+            let _ = w.add_item(id, Instrument::nifty_call(20_000 + strike * 50));
         }
         assert_eq!(w.list(id).expect("list").items.len(), MAX_ITEMS);
         assert_eq!(
-            w.add_item(id, Instrument::Put { strike: 30_000 }),
+            w.add_item(id, Instrument::nifty_put(30_000)),
             Err(AddRefused::Full)
         );
         // Up to ten lists, and the last one stays.

@@ -52,10 +52,13 @@ fn mix(mut x: u64) -> u64 {
 
 fn key(instrument: Instrument) -> u64 {
     match instrument {
-        Instrument::Future => 1,
-        Instrument::Call { strike } => 2 + (u64::from(strike) << 2),
-        Instrument::Put { strike } => 3 + (u64::from(strike) << 2),
-        Instrument::Stock { index } => 4 + (u64::from(index) << 2),
+        Instrument::Future { .. } => 1,
+        Instrument::Call { strike, .. } => 2 + (u64::from(strike.paise()) << 2),
+        Instrument::Put { strike, .. } => 3 + (u64::from(strike.paise()) << 2),
+        Instrument::Share(share) => share
+            .key()
+            .bytes()
+            .fold(4, |hash, byte| mix(hash ^ u64::from(byte))),
     }
 }
 
@@ -75,7 +78,7 @@ pub fn book(seed: u64, instrument: Instrument, price: f64, second: u64) -> Depth
     let mut rng = Rng::new(mix(seed ^ mix(key(instrument) ^ mix(second))));
     // Bigger books for the future than for options far from the money.
     let scale: u64 = match instrument {
-        Instrument::Future => 40,
+        Instrument::Future { .. } => 40,
         _ if price < 20.0 => 8,
         _ => 20,
     };
@@ -148,14 +151,14 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_same_inputs_give_the_same_book() {
-        let a = book(42, Instrument::Future, 24_010.35, 100);
-        assert_eq!(a, book(42, Instrument::Future, 24_010.35, 100));
-        assert_ne!(a, book(42, Instrument::Future, 24_010.35, 101));
-        assert_ne!(a, book(43, Instrument::Future, 24_010.35, 100));
-        let call = Instrument::Call { strike: 24_000 };
+        let a = book(42, Instrument::NIFTY_FUT, 24_010.35, 100);
+        assert_eq!(a, book(42, Instrument::NIFTY_FUT, 24_010.35, 100));
+        assert_ne!(a, book(42, Instrument::NIFTY_FUT, 24_010.35, 101));
+        assert_ne!(a, book(43, Instrument::NIFTY_FUT, 24_010.35, 100));
+        let call = Instrument::nifty_call(24_000);
         assert_ne!(
             book(42, call, 120.0, 100),
-            book(42, Instrument::Put { strike: 24_000 }, 120.0, 100)
+            book(42, Instrument::nifty_put(24_000), 120.0, 100)
         );
     }
 
@@ -165,22 +168,22 @@ mod tests {
             invariants(
                 &book(
                     7,
-                    Instrument::Future,
+                    Instrument::NIFTY_FUT,
                     24_000.0 + second as f64 * 0.35,
                     second,
                 ),
                 24_000.0 + second as f64 * 0.35,
             );
-            let call = Instrument::Call { strike: 24_100 };
+            let call = Instrument::nifty_call(24_100);
             invariants(&book(7, call, 85.45, second), 85.45);
         }
-        let depth = book(1, Instrument::Future, 24_000.0, 5);
+        let depth = book(1, Instrument::NIFTY_FUT, 24_000.0, 5);
         assert_eq!((depth.bids.len(), depth.asks.len()), (LEVELS, LEVELS));
     }
 
     #[::core::prelude::v1::test]
     fn a_price_at_the_floor_keeps_its_bids_positive() {
-        let put = Instrument::Put { strike: 22_000 };
+        let put = Instrument::nifty_put(22_000);
         for second in 0..50 {
             let depth = book(3, put, 0.05, second);
             invariants(&depth, 0.05);

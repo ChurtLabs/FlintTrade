@@ -3,7 +3,7 @@
 //! A broker's feed is decoded into these types and nothing past decode sees
 //! the broker's own: an instrument is named by FlintTrade's exchange code
 //! and the exchange's token ([`InstrumentId`]), a price is an exact
-//! [`Decimal`] on its tick, and a time is IST. The Upstox decoder
+//! [`Decimal`], and a time is IST. The Upstox decoder
 //! (`decode`, behind the `upstox` feature) fills them today; another
 //! broker's feed (Dhan's, for one) can fill the same types later.
 

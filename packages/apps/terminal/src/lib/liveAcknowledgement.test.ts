@@ -22,7 +22,11 @@ describe("Live acknowledgement", () => {
     expect(pendingLiveAcknowledgement("2026-11-22")).toBe(text);
   });
 
-  it("never uses regulatory or category words on screen", () => {
-    expect(pendingLiveAcknowledgement("2026-11-22")).not.toMatch(/undertaking|algo|SEBI|regulation|we |please/i);
+  it("shows the undertaking the broker takes, in its own words", () => {
+    expect(pendingLiveAcknowledgement("2026-11-22")).toContain(
+      "“As a 'Tech Savvy Client' since we are developing our own algos using programming knowledge, " +
+        "we shall have no recourse to the Investor Grievance mechanism of the Exchange in the event of " +
+        "losses incurred on account of the logic of Algo used.”",
+    );
   });
 });

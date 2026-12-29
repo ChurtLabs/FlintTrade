@@ -13,10 +13,12 @@ use anyhow::Result;
 use clap::Parser;
 use std::sync::Arc;
 
+use flinttrade_brokers::upstox::UpstoxAccount;
+use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
-use flinttrade_host::link::{FlaskLink, LinkSecret};
+use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -93,7 +95,7 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
+async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> {
     // Checked before anything starts: a refused address stops the host.
     let remote = RemoteAccess::from_addresses(&args.remote_listen)
         .map_err(|(addr, why)| anyhow::anyhow!("remote access at {addr}: {why}"))?;
@@ -111,7 +113,7 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
     // A second host for this workspace stops here. Flask joins these locks;
     // on Windows, where it can't, it takes them itself.
     if cfg!(unix) {
-        *lease = Some(WorkspaceLease::acquire_to_run(&workspace)?);
+        *lease = Some(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
     }
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
@@ -125,7 +127,7 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
         link_secret: Some(secret.clone()),
         shares_practice: args.rust_order_routes,
         #[cfg(unix)]
-        locks: lease.as_ref().map(WorkspaceLease::share).transpose()?,
+        locks: lease.as_deref().map(WorkspaceLease::share).transpose()?,
     })?;
 
     tokio::select! {
@@ -141,13 +143,33 @@ async fn run(args: Args, lease: &mut Option<WorkspaceLease>) -> Result<u8> {
     }
 
     let (shutdown, receiver) = watch::channel(false);
+    let mut link: Arc<dyn EngineLink> = Arc::new(FlaskLink::new(backend.addr(), secret));
+    // Where Flask holds the workspace, it keeps the broker accounts too.
+    let mut accounts = None;
+    if let Some(lease) = lease.as_ref() {
+        let (routes, over) = brokers::start(brokers::Wiring {
+            lease: Arc::clone(lease),
+            brokers: vec![Arc::new(UpstoxAccount::live()?)],
+            redirect: brokers::redirect(
+                std::env::var("FLINTTRADE_OAUTH_REDIRECT_URI").ok(),
+                public_port,
+            ),
+            clock: Arc::new(SystemClock),
+            flask: link,
+        });
+        accounts = Some(routes);
+        link = over;
+    }
     let prices = PriceService::new(
-        Arc::new(FlaskLink::new(backend.addr(), secret)),
+        link,
         Arc::new(UpstoxConnector::default()),
         Arc::new(SystemClock),
         ServiceConfig::default(),
     );
     let mut host = Host::new(terminal, backend.addr()).with_prices(Arc::clone(&prices));
+    if let Some(accounts) = accounts {
+        host = host.with_brokers(accounts);
+    }
     if args.rust_sign_in {
         host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");

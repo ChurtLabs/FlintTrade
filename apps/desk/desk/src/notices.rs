@@ -998,8 +998,8 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn scan_alerts_name_symbols_as_they_start_to_match() {
-        let amber = Instrument::Stock { index: 0 };
-        let fut = Instrument::Future;
+        let amber = Instrument::test_share(0);
+        let fut = Instrument::NIFTY_FUT;
         let scan = |symbols: Vec<Instrument>| vec![(4_u32, "RSI strong".to_owned(), symbols)];
         let mut watch = ScanWatch::default();
         assert!(watch.due(1));
@@ -1031,11 +1031,7 @@ mod tests {
         assert!(watch.look(later + 1, &other).is_empty());
         let events = watch.look(
             later + 2,
-            &[(
-                9,
-                "Gap up".to_owned(),
-                vec![fut, Instrument::Stock { index: 1 }],
-            )],
+            &[(9, "Gap up".to_owned(), vec![fut, Instrument::test_share(1)])],
         );
         assert_eq!(events.len(), 1);
         assert!(events[0].body.starts_with("Gap up now matches: FUT, "));
