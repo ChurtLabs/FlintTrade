@@ -130,6 +130,36 @@ impl<'a> Reader<'a> {
         {
             return Ok(call("total", [of.clone(), period.clone()]).into());
         }
+        if let "tqdm" | "list" = own
+            && let [each @ Val::Each(..)] = args.as_slice()
+        {
+            return Ok(each.clone());
+        }
+        if own == "enumerate"
+            && let [of] = args.as_slice()
+            && let Some((item, first)) = self.each_candle(of)
+        {
+            let item = Val::Tuple(vec![Val::Bar(num(0.0)), item]);
+            return Ok(Val::Each(Box::new(item), first));
+        }
+        if own == "zip"
+            && let Some(items) = args
+                .iter()
+                .map(|of| self.each_candle(of).map(|(item, _)| item))
+                .collect()
+        {
+            return Ok(Val::Each(Box::new(Val::Tuple(items)), num(0.0)));
+        }
+        if own == "range"
+            && let Some((Val::Bar(_), before)) = args.split_last()
+            && before.len() < 2
+        {
+            let first = match before.first() {
+                Some(first) => self.number(first)?,
+                None => num(0.0),
+            };
+            return Ok(Val::Each(Box::new(Val::Bar(num(0.0))), first));
+        }
         if own == "range" {
             let ends: Vec<f64> = args
                 .iter()
@@ -161,6 +191,9 @@ impl<'a> Reader<'a> {
         }
         #[allow(clippy::cast_precision_loss)] // short lists
         Ok(match (own, of) {
+            ("len", Val::Data | Val::Line(_) | Val::Moment) if self.holds.is_some() => {
+                Val::Endless(false)
+            }
             ("len", Val::Me | Val::Data | Val::Line(_) | Val::Moment) => Val::Bar(num(0.0)),
             ("len", Val::Trades) => Val::TradeCount,
             ("float", Val::Text(text)) => match text.trim_start_matches(['+', '-']) {
@@ -680,6 +713,21 @@ impl<'a> Reader<'a> {
                 }
                 self.close_all()?;
                 return Ok(Val::None);
+            }
+            Val::Row(_) if own == "get" => {
+                let Some(Val::Text(column)) = args.first() else {
+                    return Err("it asks a candle for something that isn't read yet".to_owned());
+                };
+                return self.part(of, column);
+            }
+            Val::Data if matches!(own, "iterrows" | "itertuples") => {
+                let row = Val::Row(num(0.0));
+                let item = if own == "iterrows" {
+                    Val::Tuple(vec![self.label(), row])
+                } else {
+                    row
+                };
+                return Ok(Val::Each(Box::new(item), num(0.0)));
             }
             // Something done to the whole table of prices.
             Val::Data if !self.is_backtrader() || self.phase == Phase::Module => {

@@ -1,0 +1,70 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+Blank | 
+Blank | 
+Converted | def backtest(df, lookback=20, max_hold=40):
+LeftOut |     """Channel breakout, always out after max_hold candles."""
+Converted |     close = df['Close'].values
+Converted |     high = df['High'].values
+Converted |     low = df['Low'].values
+Converted |     position = 0
+Converted |     entry_index = 0
+Converted |     pnl = 0.0
+Converted |     entry = 0.0
+Converted |     for i in range(lookback, len(close)):
+Converted |         upper = np.max(high[i - lookback:i])
+Converted |         lower = low[i-lookback:i].min()
+Converted |         if position != 0 and i - entry_index >= max_hold:
+Converted |             pnl += (close[i] - entry) * position
+Converted |             position = 0
+Converted |             continue
+Converted |         if close[i] > upper and position <= 0:
+Converted |             if position == -1:
+Converted |                 pnl += entry - close[i]
+Converted |             position = 1
+Converted |             entry = close[i]
+Converted |             entry_index = i
+Converted |         elif close[i] < lower and position >= 0:
+Converted |             if position == 1:
+Converted |                 pnl += close[i] - entry
+Converted |             position = -1
+Converted |             entry = close[i]
+Converted |             entry_index = i
+Converted |     return pnl
+Blank | 
+Blank | 
+Converted | if __name__ == '__main__':
+Converted |     prices = pd.read_csv('data.csv', parse_dates=['t'])
+LeftOut |     print(backtest(prices, lookback=30))
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and keeps its own account of its trades, which is left out. Here it holds as many units as the setting called units, bought or sold at the close of the candle on which position changes, also where the script counts another price, such as its stop.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+# How many units to hold.
+units = setting(1)
+
+position_ = remember(0)
+entry_index = remember(0)
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    # The script's loop starts with this candle.
+    if candle_number >= 30:
+        if position_ != 0 and candle_number - entry_index >= 40:
+            position_ = 0
+        elif close > highest(high[1], 30) and position_ <= 0:
+            position_ = 1
+            entry_index = candle_number
+        elif close < lowest(low[1], 30) and position_ >= 0:
+            position_ = -(1)
+            entry_index = candle_number
+        if position_ > 0:
+            if position <= 0:
+                buy(units=units)
+        elif position_ < 0:
+            if position >= 0:
+                sell(units=units)
+        elif position != 0:
+            close_position()

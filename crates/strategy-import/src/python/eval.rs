@@ -7,6 +7,7 @@ use flinttrade_strategy::words::Kind;
 use ruff_python_ast as py;
 use ruff_python_ast::{CmpOp, Operator, UnaryOp};
 
+use super::candles::side_word;
 use super::value::{
     Fill, Read, STATUSES, Val, ago, all, any, crossed, crossing, either_of, is_flat, is_not_zero,
     is_same_day, kind, minus, not, now, pick, plain,
@@ -49,6 +50,8 @@ impl<'a> Reader<'a> {
             Val::Expr(expr) | Val::Line(expr) => expr.clone(),
             Val::Lines(lines) => lines.first().ok_or("it has no line")?.1.clone(),
             Val::Cross(a, b) => crossing(a, b),
+            // A loop counts the first candle as 0.
+            Val::Bar(less) if self.holds.is_some() => sub(name("candle_number"), less.clone()),
             Val::Bar(less) => sub(add(name("candle_number"), num(1.0)), less.clone()),
             Val::Tuple(parts) => match parts.first() {
                 Some(first) if parts.iter().all(is_line) => return self.number(first),
@@ -205,6 +208,11 @@ impl<'a> Reader<'a> {
     }
 
     fn look_up(&self, own: &str) -> Val<'a> {
+        if self.in_loop.contains(own)
+            && let Some(val) = self.state.me.get(own)
+        {
+            return val.clone();
+        }
         if let Some(val) = self.state.frames.last().and_then(|frame| frame.get(own)) {
             return val.clone();
         }
@@ -322,6 +330,7 @@ impl<'a> Reader<'a> {
             (Val::Text(_), _, _) | (_, Val::Text(_), _) => {
                 return Ok(Val::Unknown("it makes a text".to_owned()));
             }
+            (Val::Endless(_), Val::Expr(_), Operator::Add | Operator::Sub) => return Ok(left),
             (Val::Bar(a), Val::Bar(b), Operator::Sub) => {
                 return Ok(Val::Expr(sub(b.clone(), a.clone())));
             }
@@ -441,6 +450,35 @@ impl<'a> Reader<'a> {
                 CmpOp::NotEq => Ok(not(same)),
                 _ => Err("it asks which of two dates is later".to_owned()),
             };
+        }
+        if matches!(op, CmpOp::Eq | CmpOp::NotEq)
+            && (self.is_held_word(left) || self.is_held_word(right))
+        {
+            let side = |val: &Val<'a>| match val {
+                Val::None => Some(num(0.0)),
+                Val::Text(text) => side_word(text).map(num),
+                val => self.number(val).ok(),
+            };
+            let (Some(a), Some(b)) = (side(left), side(right)) else {
+                return Err("it compares the position with a word that is no side".to_owned());
+            };
+            return Ok(if is_equal {
+                equal(a, b)
+            } else {
+                not(equal(a, b))
+            });
+        }
+        // Nothing reaches the number of candles there will be.
+        if let (_, Val::Endless(is_below)) | (Val::Endless(is_below), _) = (left, right)
+            && left != right
+        {
+            let is_less = matches!(right, Val::Endless(_)) != *is_below;
+            return Ok(Expr::Truth(match op {
+                CmpOp::Eq => false,
+                CmpOp::NotEq => true,
+                CmpOp::Lt | CmpOp::LtE => is_less,
+                _ => !is_less,
+            }));
         }
         if let (Val::None, other) | (other, Val::None) = (left, right) {
             let missing = match other {
@@ -572,11 +610,33 @@ impl<'a> Reader<'a> {
                 "ta" => Val::Path("prices.ta".to_owned()),
                 "lines" | "l" | "df" | "data" => Val::Data,
                 "datetime" | "index" => Val::Moment,
+                "iloc" | "loc" | "at" | "iat" if self.holds.is_some() => Val::Data,
+                "shape" => Val::Tuple(vec![
+                    if self.holds.is_some() {
+                        Val::Endless(false)
+                    } else {
+                        Val::Bar(num(0.0))
+                    },
+                    Val::Unknown("it counts its columns".to_owned()),
+                ]),
                 _ => match field(own) {
                     Some(price) => Val::Line(price),
                     None => to_call(Val::Data),
                 },
             },
+            Val::Row(back) => {
+                if matches!(own, "name" | "Index") {
+                    return self.pick_part(Val::Moment, &Val::Bar(back));
+                }
+                match self.part(Val::Data, own)? {
+                    Val::Line(expr) => Val::Expr(ago(expr, back)),
+                    Val::Part(..) if own == "get" => to_call(Val::Row(back)),
+                    Val::Part(..) => {
+                        Val::Unknown(format!("its prices have no {own} that is read here"))
+                    }
+                    found => found,
+                }
+            }
             Val::Trade => match own {
                 "is_long" => above(name("position"), num(0.0)).into(),
                 "is_short" => below(name("position"), num(0.0)).into(),
@@ -706,6 +766,11 @@ impl<'a> Reader<'a> {
 
     /// One part of something, by its place or its name.
     fn pick_part(&mut self, of: Val<'a>, index: &Val<'a>) -> Read<Val<'a>> {
+        if self.holds.is_some()
+            && let Some(found) = self.of_candle(&of, index)
+        {
+            return found;
+        }
         if of == Val::Data {
             let is_words = |val: &Val<'a>| matches!(val, Val::Tuple(parts) if parts.iter().all(|part| matches!(part, Val::Text(_))));
             if is_words(index) {
@@ -809,6 +874,12 @@ impl<'a> Reader<'a> {
         let Val::Line(expr) = of else {
             return Err("it takes a part of a list".to_owned());
         };
+        if self.holds.is_some() {
+            let mut end =
+                |own: &'a Option<Box<py::Expr>>| own.as_ref().map(|own| self.eval(own)).transpose();
+            let (from, to) = (end(&slice.lower)?, end(&slice.upper)?);
+            return self.stretch(expr, from, to);
+        }
         if self.phase != Phase::Rules || self.is_backtrader() {
             return Err("it takes a stretch of candles in a way that isn't read yet".to_owned());
         }
@@ -864,6 +935,12 @@ impl<'a> Reader<'a> {
                 "builtins.print" | "builtins.str" | "builtins.repr"
             )
         {
+            // What it prints may be what runs the test.
+            if self.is_by_columns() && self.phase == Phase::Module {
+                for arg in own.arguments.args.iter().filter(|arg| arg.is_call_expr()) {
+                    self.eval_kept(arg);
+                }
+            }
             return Ok(Val::Unknown("it makes a text".to_owned()));
         }
         let (args, named) = self.arguments(&own.arguments)?;

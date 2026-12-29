@@ -12,6 +12,7 @@ use flinttrade_strategy::words::Kind;
 use ruff_python_ast as py;
 use ruff_text_size::{Ranged, TextRange};
 
+use super::candles::Loop;
 use super::indicators;
 use super::orders::{Amount, Case};
 use super::signals::market;
@@ -30,13 +31,18 @@ pub enum Plan<'a> {
     Signals(Vec<Val<'a>>, Named<'a>, TextRange),
     /// It holds this over each candle, as known at that candle's close.
     Held(Expr, TextRange),
+    /// It goes through the candles itself.
+    Loop(Box<Loop<'a>>, TextRange),
     Unread(String, TextRange),
 }
 
 impl Plan<'_> {
     const fn at(&self) -> TextRange {
         match self {
-            Self::Signals(_, _, at) | Self::Held(_, at) | Self::Unread(_, at) => *at,
+            Self::Signals(_, _, at)
+            | Self::Held(_, at)
+            | Self::Loop(_, at)
+            | Self::Unread(_, at) => *at,
         }
     }
 }
@@ -670,7 +676,7 @@ impl<'a> Reader<'a> {
         let Some(plan) = plans.last().cloned() else {
             return Err(match self.library {
                 Library::Vectorbt => "There is no strategy in this script that can be read: nothing calls vectorbt's Portfolio.from_signals.",
-                _ => "There is no strategy in this script that can be read. FlintTrade reads a Backtrader or backtesting.py strategy, vectorbt's Portfolio.from_signals, and a pandas script that multiplies the position it holds by the price's returns.",
+                _ => "There is no strategy in this script that can be read. FlintTrade reads a Backtrader or backtesting.py strategy, vectorbt's Portfolio.from_signals, a pandas script that multiplies the position it holds by the price's returns, and a loop over the candles that keeps what it holds in a variable called position.",
             }.to_owned());
         };
         if plans.iter().any(|other| other.at() != plan.at()) {
@@ -698,6 +704,10 @@ impl<'a> Reader<'a> {
             Plan::Held(share, _) => {
                 self.start_money = None;
                 self.aside(at, |reader| reader.hold(&share));
+            }
+            Plan::Loop(turn, _) => {
+                self.start_money = None;
+                self.aside(at, |reader| reader.read_loop(&turn));
             }
             Plan::Unread(reason, _) => self.refuse(at, &reason),
         }
@@ -738,6 +748,21 @@ impl<'a> Reader<'a> {
             );
         }
         self.file.test.fill = FillTime::SameClose;
+        let units = self.units_setting();
+        self.notes.push("The script sends no orders and has no size: it works out what holding a position would have earned. Here it holds as many units as the setting called units, bought or sold at the close.".to_owned());
+        let share = self.calculation("holds", share);
+        let mut wants = Vec::new();
+        if sizes.iter().any(|size| *size > 0.0) {
+            wants.push((Side::Buy, above(share.clone(), num(0.0))));
+        }
+        if sizes.iter().any(|size| *size < 0.0) {
+            wants.push((Side::Sell, below(share, num(0.0))));
+        }
+        self.hold_side(&wants, &units, wants.len() == 2)
+    }
+
+    /// A setting for how many units to hold, where the script has no size.
+    pub fn units_setting(&mut self) -> String {
         let units = self.fresh("units");
         self.kinds.insert(units.clone(), Kind::Number);
         self.settings.insert(units.clone(), 1.0);
@@ -752,18 +777,12 @@ impl<'a> Reader<'a> {
                 step: None,
             },
         });
-        self.notes.push("The script sends no orders and has no size: it works out what holding a position would have earned. Here it holds as many units as the setting called units, bought or sold at the close.".to_owned());
-        let share = self.calculation("holds", share);
-        let sides = [Side::Buy, Side::Sell].map(|side| {
-            let sign = if side == Side::Buy { 1.0 } else { -1.0 };
-            sizes.iter().any(|size| size * sign > 0.0).then_some(side)
-        });
-        let sides: Vec<Side> = sides.into_iter().flatten().collect();
-        self.hold_side(&share, &sides, &units, sides.len() == 2)
+        units
     }
 
-    fn hold_side(&mut self, share: &Expr, sides: &[Side], units: &str, has_both: bool) -> Read<()> {
-        let Some((side, rest)) = sides.split_first() else {
+    /// Holds the first side whose question is yes, or nothing.
+    pub fn hold_side(&mut self, wants: &[(Side, Expr)], units: &str, has_both: bool) -> Read<()> {
+        let Some(((side, wants), rest)) = wants.split_first() else {
             let mut failed = Ok(());
             self.fork(
                 not(is_flat()),
@@ -773,9 +792,9 @@ impl<'a> Reader<'a> {
             );
             return failed;
         };
-        let (wants, has_not) = match side {
-            Side::Buy => (above(share.clone(), num(0.0)), CompareOp::AtMost),
-            Side::Sell => (below(share.clone(), num(0.0)), CompareOp::AtLeast),
+        let has_not = match side {
+            Side::Buy => CompareOp::AtMost,
+            Side::Sell => CompareOp::AtLeast,
         };
         let has_not = if has_both {
             compare(has_not, name("position"), num(0.0))
@@ -784,7 +803,7 @@ impl<'a> Reader<'a> {
         };
         let (mut sent, mut others) = (Ok(()), Ok(()));
         self.fork(
-            wants,
+            wants.clone(),
             None,
             &mut |reader| {
                 reader.fork(
@@ -796,7 +815,7 @@ impl<'a> Reader<'a> {
                     &mut |_| {},
                 );
             },
-            &mut |reader| others = reader.hold_side(share, rest, units, has_both),
+            &mut |reader| others = reader.hold_side(rest, units, has_both),
         );
         sent.and(others)
     }

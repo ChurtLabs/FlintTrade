@@ -149,6 +149,46 @@ fn scripts_trade_as_in_their_library() {
             ));
         }
     }
-    assert!(count >= 33);
+    assert!(count >= 39);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A notebook's code cells are one script; its text and commands are not.
+#[test]
+fn notebooks_are_read_as_one_script() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/python");
+    let script = fs::read_to_string(folder.join("pd_sma_cross.py")).unwrap();
+    let plain = python::convert(&script, &common::options());
+    let (first, second) = script.split_at(script.find("\n\n").unwrap() + 2);
+    let lines =
+        |text: &str| -> Vec<String> { text.split_inclusive('\n').map(str::to_owned).collect() };
+    let cell =
+        |kind: &str, source: Value| serde_json::json!({ "cell_type": kind, "source": source });
+    let notebook = serde_json::json!({
+        "nbformat": 4,
+        "metadata": {},
+        "cells": [
+            cell("markdown", "# My strategy\nIt is not `python`".into()),
+            cell("code", "%matplotlib inline\n!pip install pandas\n?pd.concat".into()),
+            cell("code", "%%bash\nls -l | wc".into()),
+            cell("code", lines(first).into()),
+            cell("code", format!("%%time\n{second}").into()),
+        ],
+    });
+    let read = python::convert(&notebook.to_string(), &common::options());
+    assert_eq!(read.strategy, plain.strategy);
+    assert!(read.report.can_start());
+    let shown: Vec<&str> = read
+        .report
+        .lines
+        .iter()
+        .map(|line| line.source.as_str())
+        .collect();
+    assert!(shown.contains(&"# %matplotlib inline"));
+    assert!(shown.contains(&"# ls -l | wc"));
+    assert!(!shown.iter().any(|line| line.contains("My strategy")));
+
+    let empty = python::convert(r#"{"cells": []}"#, &common::options());
+    assert!(empty.strategy.is_none());
+    assert_eq!(empty.report.notes, ["This notebook has no code in it."]);
 }

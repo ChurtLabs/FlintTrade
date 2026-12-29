@@ -12,11 +12,14 @@
 //! position the strategy can hold.
 //!
 //! vectorbt and pandas scripts have no `next`: they make columns of signals or
-//! positions, and `tables` writes down what those make of a candle.
+//! positions, and `tables` writes down what those make of a candle. A script
+//! with a loop of its own over the candles is read by `candles`.
 
+mod candles;
 mod eval;
 mod indicators;
 mod library;
+mod notebook;
 mod orders;
 mod signals;
 mod steps;
@@ -79,7 +82,7 @@ pub struct Learnt {
     protects: bool,
 }
 
-/// Converts a Python strategy written for Backtrader or backtesting.py.
+/// Converts a Python strategy, from a script or a Jupyter notebook.
 ///
 /// The answer always has a report. It has a strategy when the script defines
 /// one, and that strategy always passes [`StrategyFile::check`].
@@ -90,6 +93,14 @@ pub fn convert(source: &str, options: &Options) -> Import {
         report: marks.report(vec![note], false),
         start_money: None,
     };
+    let notebook = notebook::script(source);
+    let source = notebook.as_deref().unwrap_or(source);
+    if notebook.is_some() && source.trim().is_empty() {
+        return nothing(
+            Marks::new(source),
+            "This notebook has no code in it.".to_owned(),
+        );
+    }
     let parsed = match ruff_python_parser::parse_module(source) {
         Ok(parsed) => parsed,
         Err(problem) => {
@@ -196,6 +207,10 @@ pub struct Reader<'a> {
     )>,
     /// What a script does with whole columns of prices.
     plans: Vec<tables::Plan<'a>>,
+    /// The variable of a loop over the candles that holds the position.
+    holds: Option<candles::Holds<'a>>,
+    /// Names such a loop keeps from candle to candle.
+    in_loop: HashSet<String>,
     /// Names of the script that are given a value more than once.
     given_twice: HashSet<&'a str>,
     /// The first candle with a value, for each average that fades.
@@ -281,6 +296,8 @@ impl<'a> Reader<'a> {
             signals: Vec::new(),
             makers: Vec::new(),
             plans: Vec::new(),
+            holds: None,
+            in_loop: HashSet::new(),
             given_twice: HashSet::new(),
             starts_at: Vec::new(),
             cleaned: Vec::new(),
@@ -1028,41 +1045,43 @@ impl<'a> Reader<'a> {
                 self.state.me.insert(own.to_owned(), Val::LastDate);
                 continue;
             }
-            let start = match self.state.me.get(own) {
-                None | Some(Val::None) => Ok(Expr::Missing),
-                Some(Val::Expr(expr))
-                    if matches!(expr, Expr::Truth(_)) || plain(expr).is_some() =>
-                {
-                    Ok(expr.clone())
-                }
-                Some(Val::Expr(Expr::Name(setting))) if self.settings.contains_key(setting) => {
-                    Ok(name(setting))
-                }
-                Some(Val::Unknown(reason)) => Err(reason.clone()),
-                Some(_) => Err(
-                    "it starts as something that can't be kept from candle to candle here"
-                        .to_owned(),
-                ),
-            };
-            let start = match start {
-                Ok(start) => start,
-                Err(reason) => {
-                    self.state.me.insert(own.to_owned(), Val::Unknown(reason));
-                    continue;
-                }
-            };
-            let fresh = self.fresh(&names::plain(own.trim_start_matches('_')));
-            self.kinds.insert(fresh.clone(), self.kind(&start));
-            self.file.remembered.push(Remembered {
-                name: fresh.clone(),
-                comment: None,
-                start,
-            });
-            self.remembered.insert(own.to_owned(), fresh.clone());
-            self.state
-                .me
-                .insert(own.to_owned(), Expr::Name(fresh).into());
+            self.remember(own);
         }
+    }
+
+    /// Keeps a value from candle to candle, from what it is before the first.
+    pub fn remember(&mut self, own: &str) {
+        let start = match self.state.me.get(own) {
+            None | Some(Val::None) => Ok(Expr::Missing),
+            Some(Val::Expr(expr)) if matches!(expr, Expr::Truth(_)) || plain(expr).is_some() => {
+                Ok(expr.clone())
+            }
+            Some(Val::Expr(Expr::Name(setting))) if self.settings.contains_key(setting) => {
+                Ok(name(setting))
+            }
+            Some(Val::Unknown(reason)) => Err(reason.clone()),
+            Some(_) => Err(
+                "it starts as something that can't be kept from candle to candle here".to_owned(),
+            ),
+        };
+        let start = match start {
+            Ok(start) => start,
+            Err(reason) => {
+                self.state.me.insert(own.to_owned(), Val::Unknown(reason));
+                return;
+            }
+        };
+        let fresh = self.fresh(&names::plain(own.trim_start_matches('_')));
+        self.kinds.insert(fresh.clone(), self.kind(&start));
+        self.file.remembered.push(Remembered {
+            name: fresh.clone(),
+            comment: None,
+            start,
+        });
+        self.remembered.insert(own.to_owned(), fresh.clone());
+        self.state
+            .me
+            .insert(own.to_owned(), Expr::Name(fresh).into());
     }
 
     /// `self.order`: an order at the market has always filled by the next
@@ -1319,11 +1338,16 @@ impl<'a> Reader<'a> {
     }
 
     fn guarded(&self, when: Expr, then: Vec<Step>) -> Step {
-        Step {
-            comment: Some(format!(
+        let comment = if self.in_loop.is_empty() {
+            format!(
                 "{} starts once every indicator has a value.",
                 self.library_name()
-            )),
+            )
+        } else {
+            "The script's loop starts with this candle.".to_owned()
+        };
+        Step {
+            comment: Some(comment),
             action: Action::If {
                 when,
                 then,

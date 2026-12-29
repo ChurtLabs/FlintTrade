@@ -57,6 +57,10 @@ pub enum Val<'a> {
     Ewm(Expr, Expr),
     /// All prices.
     Data,
+    /// The prices of the candle so many back, in a loop over the candles.
+    Row(Expr),
+    /// All candles one by one, from the first a loop looks at: what each is.
+    Each(Box<Val<'a>>, Expr),
     /// The times of the candles, or the time of this one.
     Moment,
     Date,

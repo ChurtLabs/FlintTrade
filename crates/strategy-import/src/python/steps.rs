@@ -8,7 +8,9 @@ use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
 use ruff_python_ast::{ExceptHandler, Stmt, StmtFunctionDef};
 use ruff_text_size::Ranged;
 
+use super::candles::is_holder;
 use super::orders::{Case, Pos};
+use super::tables::Plan;
 use super::value::{Read, Val, not, pick, plain, reads};
 use super::{Phase, Reader, library};
 use crate::Mark;
@@ -172,7 +174,7 @@ fn returns(statement: &Stmt) -> bool {
     impl Visitor<'_> for Find {
         fn visit_stmt(&mut self, statement: &Stmt) {
             match statement {
-                Stmt::Return(_) => self.0 = true,
+                Stmt::Return(_) | Stmt::Continue(_) => self.0 = true,
                 Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {}
                 _ => walk_stmt(self, statement),
             }
@@ -253,6 +255,10 @@ impl<'a> Reader<'a> {
         }
         impl<'a> Visitor<'a> for Find<'a, '_> {
             fn visit_stmt(&mut self, statement: &'a Stmt) {
+                // `position = 1` in a loop over the candles
+                assigned(statement, &mut |target, _| {
+                    self.found |= is_holder(self.reader.holds.as_ref(), target);
+                });
                 // `trade.sl = …`
                 if let Stmt::Assign(own) = statement {
                     self.found |= own.targets.iter().any(|target| {
@@ -453,6 +459,12 @@ impl<'a> Reader<'a> {
                     self.lost.insert(own.to_owned(), reason.to_owned());
                 }
             } else if let py::Expr::Name(own) = target
+                && self.in_loop.contains(own.id.as_str())
+            {
+                self.state.me.insert(own.id.as_str().to_owned(), lost);
+                self.lost
+                    .insert(own.id.as_str().to_owned(), reason.to_owned());
+            } else if let py::Expr::Name(own) = target
                 && let Some(frame) = self.state.frames.last_mut()
             {
                 frame.insert(own.id.as_str().to_owned(), lost);
@@ -529,6 +541,15 @@ impl<'a> Reader<'a> {
                 Ok(Mark::Converted)
             }
             Stmt::For(own) => {
+                let all = self.eval(&own.iter)?;
+                if self.phase == Phase::Module
+                    && let Some((item, first)) = self.each_candle(&all)
+                {
+                    let turn = self.candle_loop(own, item, first)?;
+                    self.plans.push(Plan::Loop(Box::new(turn), own.range()));
+                    self.forget(statement, "it is what the loop leaves at its end");
+                    return Ok(Mark::Converted);
+                }
                 if returns(statement) || !own.orelse.is_empty() {
                     return Err("it leaves a loop early".to_owned());
                 }
@@ -536,7 +557,7 @@ impl<'a> Reader<'a> {
                 if body.iter().any(|own| leaves(own)) {
                     return Err("it leaves a loop early".to_owned());
                 }
-                let parts = match self.eval(&own.iter)? {
+                let parts = match all {
                     Val::Tuple(parts) => parts,
                     Val::Trades => {
                         self.assign(&own.target, Val::Trade)?;
@@ -550,6 +571,11 @@ impl<'a> Reader<'a> {
                     self.assign(&own.target, part)?;
                     self.run(&body);
                 }
+                Ok(Mark::Converted)
+            }
+            // On to the next candle.
+            Stmt::Continue(_) if self.holds.is_some() => {
+                self.state.returned = Some(Val::None);
                 Ok(Mark::Converted)
             }
             Stmt::Import(_) | Stmt::ImportFrom(_) => {
@@ -630,6 +656,10 @@ impl<'a> Reader<'a> {
         match target {
             py::Expr::Name(own) => {
                 let own = own.id.as_str();
+                if self.in_loop.contains(own) {
+                    let val = self.held_word(own, val);
+                    return self.keep(own, val);
+                }
                 let val = self.named(own, val);
                 if self.phase == Phase::Module && self.state.frames.len() == 1 {
                     self.globals.insert(own.to_owned(), val.clone());
@@ -914,6 +944,7 @@ impl<'a> Reader<'a> {
             reader.ranks.push(rank.unwrap_or(outer));
             reader.state.frames.push(frame);
             let sent = (reader.out.len(), reader.warm.len(), reader.signals.len());
+            let plans = reader.plans.len();
             let trail = reader.trail.clone();
             let body: Vec<&'a Stmt> = function.body.iter().collect();
             let hint = reader.hint.take();
@@ -931,6 +962,7 @@ impl<'a> Reader<'a> {
                 || reader.warm.len() > sent.1
                 || reader.signals.len() != sent.2
                 || reader.trail != trail
+                || reader.plans.len() != plans
                 || reader.state.me != before.1
                 || !matches!(answer, Val::None | Val::Unknown(_));
             let mark = if is_used {
