@@ -17,6 +17,7 @@ use bytes::Bytes;
 use flinttrade_brokers::delta::DeltaAccount;
 use flinttrade_brokers::dhan::DhanAccount;
 use flinttrade_brokers::groww::GrowwAccount;
+use flinttrade_brokers::indmoney::IndMoneyAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -245,6 +246,7 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
             ),
             Arc::new(DhanAccount::new(&upstox.base).expect("client")),
             Arc::new(GrowwAccount::new(&upstox.base).expect("client")),
+            Arc::new(IndMoneyAccount::new(&upstox.base, &upstox.base).expect("client")),
         ],
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
@@ -835,6 +837,37 @@ async fn what_is_given_says_the_way_in_and_the_same_way_is_used_again() {
     let (status, said) = desk.change("POST", AGAIN, &json!({"label": "Mine"})).await;
     assert_eq!(status, 409, "{said}");
     assert_eq!(stand_in.sent(MINT).len(), 3);
+}
+
+// -------------------------------------------------------------- INDmoney
+
+#[tokio::test(flavor = "multi_thread")]
+async fn indmoneys_pin_is_asked_for_again_each_day() {
+    const MINT: &str = "/generate/token";
+    const AGAIN: &str = "/api/v1/native/accounts/indmoney/mine/login";
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &stand_in, &clock).await;
+    stand_in.will(MINT, 200, r#"{"token":"ind-day","expires_in":0}"#);
+    let user = json!({"status": "success", "data": {"user_id": "1234567"}});
+    stand_in.will("/user/profile", 200, &user.to_string());
+    let funds = json!({"status": "success", "data": {"detailed_avl_balance": {"future": 5000}}});
+    stand_in.will("/funds", 200, &funds.to_string());
+
+    let codes = json!({"client_id": "client-1", "mpin": "2468", "totp": "123456"});
+    let asked = json!({
+        "adapter_id": "indmoney", "account_id": "mine", "label": "Mine", "credentials": codes,
+    });
+    let (status, said) = desk.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 200, "{said}");
+    let (status, read) = desk
+        .get("/api/v1/native/accounts/indmoney/mine/funds")
+        .await;
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["data"]["available"], "5000");
+
+    let (status, said) = desk.change("POST", AGAIN, &json!({"label": "Mine"})).await;
+    assert_eq!(status, 409, "{said}");
+    assert_eq!(stand_in.sent(MINT).len(), 1, "nothing half is sent");
 }
 
 // ------------------------------------------------------------- TradeSmart
