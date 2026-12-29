@@ -103,7 +103,8 @@ use crate::live::{self, LiveBand, LiveOrder, LiveRefusal};
 use crate::number::parse_decimal;
 
 /// The brokers whose write path has passed. Every other broker is refused.
-pub const UNLOCKED_BROKERS: [BrokerId; 2] = [BrokerId::Upstox, BrokerId::Zerodha];
+pub const UNLOCKED_BROKERS: [BrokerId; 3] =
+    [BrokerId::Upstox, BrokerId::Zerodha, BrokerId::TradeSmart];
 
 /// Placed orders remembered so a later modify or cancel is charged to the
 /// order's exchange, and a modify is guarded as the order it changes.

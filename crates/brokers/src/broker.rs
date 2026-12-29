@@ -38,11 +38,19 @@ pub struct WriteSummary {
 
 /// Resolves a FlintTrade contract to the broker's own name for it, from the
 /// instruments file the caller holds: Upstox's `NSE_FO|43919`, Zerodha's
-/// `NFO:NIFTY26DECFUT`.
+/// `NFO:NIFTY26DECFUT`, TradeSmart's `NFO|43210`.
 pub trait InstrumentResolver {
     /// The broker's name for `symbol` on `exchange` (FlintTrade's codes), or
     /// `None` when the file has no single answer.
     fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String>;
+
+    /// What an order calls the instrument the broker names `key`, for a
+    /// broker whose orders take another name than its books; `None` when it
+    /// is not known.
+    fn trading_symbol(&self, key: &str) -> Option<String> {
+        let _ = key;
+        None
+    }
 
     /// The most units the exchange takes in one order of the instrument the
     /// broker names `key`, in whole lots; `None` when it is not known.
