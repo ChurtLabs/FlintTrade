@@ -16,6 +16,7 @@ use flinttrade_store::workspace::DATA_FORMAT;
 use flinttrade_store::{Workspace, WorkspaceLease};
 use flinttrade_update::helper::{self, Waits};
 use flinttrade_update::machine::{Place, ThisComputer};
+use flinttrade_update::rules::RuleUpdates;
 use flinttrade_update::{HELPER_ARGUMENT, Settings, Stage, UpdateError, Updates};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
@@ -41,6 +42,7 @@ pub fn version() -> &'static str {
 /// The update routes on the host's workspace.
 pub struct UpdateRoutes {
     updates: Updates,
+    rules: RuleUpdates,
     signed_in: SignedIn,
     now: fn() -> OffsetDateTime,
 }
@@ -102,8 +104,20 @@ pub async fn say_started(workspace: Workspace) {
     }
 }
 
-/// Look for a new version once a day, if the user lets it.
-pub async fn keep_looking(workspace: Workspace) {
+/// The newest rules and charges there are, from here on. Call it before
+/// anything reads one.
+#[must_use]
+pub fn start_rules(workspace: &Workspace) -> RuleUpdates {
+    let (rules, passed_over) = RuleUpdates::start(workspace);
+    if let Some(error) = passed_over {
+        eprintln!("flinttrade-host: the built-in rules and charges are used: {error}");
+    }
+    rules
+}
+
+/// Look for a new version, and for newer rules and charges, once a day, if
+/// the user lets it.
+pub async fn keep_looking(workspace: Workspace, rules: RuleUpdates) {
     let updates = Updates::new(&workspace, version(), DATA_FORMAT);
     loop {
         tokio::time::sleep(EVERY).await;
@@ -112,16 +126,29 @@ pub async fn keep_looking(workspace: Workspace) {
         {
             eprintln!("flinttrade-host: looking for a new version: {error}");
         }
+        if updates.can_update()
+            && updates.settings().look
+            && rules.is_due(OffsetDateTime::now_utc())
+        {
+            look_for_rules(&rules).await;
+        }
+    }
+}
+
+async fn look_for_rules(rules: &RuleUpdates) {
+    if let Err(error) = rules.look().await {
+        eprintln!("flinttrade-host: looking for newer rules and charges: {error}");
     }
 }
 
 impl UpdateRoutes {
-    /// The routes on `workspace`.
+    /// The routes on `workspace`, whose rules and charges are `rules`.
     #[must_use]
-    pub fn new(workspace: &Workspace) -> Self {
+    pub fn new(workspace: &Workspace, rules: RuleUpdates) -> Self {
         Self::with(
             workspace.root(),
             Updates::new(workspace, version(), DATA_FORMAT),
+            rules,
             OffsetDateTime::now_utc,
         )
     }
@@ -129,9 +156,15 @@ impl UpdateRoutes {
     /// These updates, with the time from `now`. For tests.
     #[doc(hidden)]
     #[must_use]
-    pub fn with(root: &Path, updates: Updates, now: fn() -> OffsetDateTime) -> Self {
+    pub fn with(
+        root: &Path,
+        updates: Updates,
+        rules: RuleUpdates,
+        now: fn() -> OffsetDateTime,
+    ) -> Self {
         Self {
             updates,
+            rules,
             signed_in: SignedIn::new(root),
             now,
         }
@@ -161,7 +194,13 @@ impl UpdateRoutes {
         }
         let body = request.json_object();
         let done = match request.path.as_str() {
-            "/v1/updates/look" => self.updates.look().await.map(|_| ()),
+            "/v1/updates/look" => {
+                let looked = self.updates.look().await.map(|_| ());
+                if self.updates.can_update() {
+                    look_for_rules(&self.rules).await;
+                }
+                looked
+            }
             "/v1/updates/prepare" => self.updates.prepare().await.map(|_| ()),
             "/v1/updates/settings" => match body.get("look").and_then(Value::as_bool) {
                 Some(look) => self.updates.choose(Settings { look }),
@@ -204,6 +243,8 @@ impl UpdateRoutes {
                 "going_back_needs_older_files": updates.going_back_needs_older_files(),
                 "warnings": self.warnings(),
                 "last": updates.last(),
+                // The numbers of the rule and charge tables.
+                "rules": self.rules.standing(),
                 // The desk closes when this turns true.
                 "waiting_for_close": helper::job(updates.dir())
                     .is_some_and(|job| job.stage == Stage::Waiting),

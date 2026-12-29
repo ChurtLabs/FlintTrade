@@ -165,6 +165,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         updates::recover(&workspace, held)?;
         backups::finish_restore(&workspace, held);
     }
+    // Beside a Python backend both sides keep the built-in rules and charges,
+    // as Python cannot read newer ones.
+    let rules = args
+        .command
+        .is_empty()
+        .then(|| updates::start_rules(&workspace));
     let daily_backup = DailyBackup::of(&workspace);
     daily_backup.before_start().await;
     let alone = args.command.is_empty();
@@ -346,8 +352,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if let Some(sender) = &sender {
         host = host.with_reports(ReportRoutes::new(&workspace, sender.clone()));
     }
-    if alone {
-        host = host.with_updates(UpdateRoutes::new(&workspace));
+    if let Some(rules) = &rules {
+        host = host.with_updates(UpdateRoutes::new(&workspace, rules.clone()));
     }
     host = host.with_address(AddressRoutes::new(&workspace, address::SERVICE));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
@@ -375,7 +381,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     let backing_up = tokio::spawn(daily_backup.keep());
     let reporting = sender.map(|sender| tokio::spawn(sender.keep_sending()));
     let started = tokio::spawn(updates::say_started(workspace.clone()));
-    let looking = alone.then(|| tokio::spawn(updates::keep_looking(workspace)));
+    let looking = rules.map(|rules| tokio::spawn(updates::keep_looking(workspace, rules)));
 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {

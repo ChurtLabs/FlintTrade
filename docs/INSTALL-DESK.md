@@ -121,6 +121,8 @@ come. It works like this:
 1. Once a day it looks on GitHub for a later release. You can turn that off.
    GitHub sees your internet address, as for any download, and nothing about
    you or your trades.
+   At the same time it looks for newer order rules and charges. Those need no
+   installer: once proved, they are used from the next start.
 2. When you ask, it downloads the installer, and this version's own as the way
    back. It keeps an installer only if GitHub's signed proof says that this
    repository's Desk Installers workflow built it from that version's tag.

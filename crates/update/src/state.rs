@@ -23,6 +23,8 @@ pub(crate) const JOB: &str = "job.json";
 pub(crate) const RESULT: &str = "result.json";
 /// A new version's word that it runs. Written by the running FlintTrade.
 pub(crate) const STARTED: &str = "started.json";
+/// The newest rule and charge tables. Written by the running FlintTrade.
+pub(crate) const RULES: &str = "rules.json";
 /// Held by the helper for as long as it works.
 pub(crate) const LOCK: &str = "helper.lock";
 

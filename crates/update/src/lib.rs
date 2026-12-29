@@ -14,11 +14,15 @@
 //!    start, the helper puts the old version and its files back.
 //!
 //! Going back a version later is the same job, the other way round.
+//!
+//! The order rules and charges change more often than FlintTrade does, so
+//! [`rules`] brings newer tables of them on their own, with the same proof.
 
 pub mod helper;
 pub mod machine;
 pub mod proof;
 mod release;
+pub mod rules;
 mod state;
 mod updates;
 
