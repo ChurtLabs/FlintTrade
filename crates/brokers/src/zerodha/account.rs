@@ -135,17 +135,24 @@ impl ZerodhaAccount {
 
     /// Kite's `data` for `request`, which must change nothing at Zerodha.
     async fn ask(&self, session: &BrokerSession, request: Request) -> Result<Value, ReadError> {
-        let (api_key, token) = session
-            .token
+        let ask = async { self.wire(&session.token)?.call(request).raw().await };
+        ask.await.map_err(|error| read_error(&error))
+    }
+
+    /// The SDK's client for a session's token, to read with or to write
+    /// orders through a [`ZerodhaAdapter`](super::ZerodhaAdapter).
+    ///
+    /// # Errors
+    ///
+    /// The SDK's, for a token it will not send. Nothing has been sent.
+    pub fn wire(&self, token: &AccessToken) -> Result<KiteConnect, Error> {
+        let (api_key, token) = token
             .expose_secret()
             .split_once(':')
-            .ok_or(ReadError::SignInNeeded)?;
-        let ask = async {
-            let mut client = self.client(api_key)?;
-            client.set_access_token(kiteconnect::AccessToken::new(token)?);
-            client.call(request).raw().await
-        };
-        ask.await.map_err(|error| read_error(&error))
+            .ok_or(Error::NoAccessToken)?;
+        let mut client = self.client(api_key)?;
+        client.set_access_token(kiteconnect::AccessToken::new(token)?);
+        Ok(client)
     }
 
     /// Exchanges the single-use request token for the day's session.

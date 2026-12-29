@@ -20,7 +20,7 @@
 //!    lease (`broker_write_admission`) refuses it before anything else. A
 //!    modify and a cancel are refused too: a cancel can remove a protective
 //!    exit. The emergency reducing writes are not routed here.
-//! 1. **Locked brokers**: only Upstox may write; every other broker is
+//! 1. **Locked brokers**: only Upstox and Zerodha may write; every other broker is
 //!    refused (`broker_locked`) until its own write path passes. New.
 //! 2. **Account ACL and read-only session**: the request's actor must be
 //!    listed for the adapter and account in the account ACLs, as the
@@ -103,7 +103,7 @@ use crate::live::{self, LiveBand, LiveOrder, LiveRefusal};
 use crate::number::parse_decimal;
 
 /// The brokers whose write path has passed. Every other broker is refused.
-pub const UNLOCKED_BROKERS: [BrokerId; 1] = [BrokerId::Upstox];
+pub const UNLOCKED_BROKERS: [BrokerId; 2] = [BrokerId::Upstox, BrokerId::Zerodha];
 
 /// Placed orders remembered so a later modify or cancel is charged to the
 /// order's exchange, and a modify is guarded as the order it changes.
