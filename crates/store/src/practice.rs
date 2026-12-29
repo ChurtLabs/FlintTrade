@@ -324,14 +324,15 @@ impl PracticeStore {
     }
 
     /// The contracts to watch for `book`: `(exchange, symbol, instrument)`
-    /// for every open position and resting order whose id is known.
+    /// for every open position and resting order, the instrument where its
+    /// id was kept.
     #[must_use]
-    pub fn to_watch(&mut self, book: &PracticeBook) -> Vec<(String, String, String)> {
+    pub fn to_watch(&mut self, book: &PracticeBook) -> Vec<(String, String, Option<String>)> {
         let watched = self.watched();
         in_use(book)
             .into_iter()
             .filter_map(|contract| {
-                let instrument = watched.get(&contract)?.clone();
+                let instrument = watched.get(&contract).cloned();
                 let (exchange, symbol) = contract.split_once(':')?;
                 Some((exchange.to_owned(), symbol.to_owned(), instrument))
             })

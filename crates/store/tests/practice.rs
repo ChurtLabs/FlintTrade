@@ -449,7 +449,10 @@ fn instruments_in_use_are_known_again_after_a_restart() {
     let mut book = new_book();
     again.sync(&mut book, now).expect("sync");
     let watched = again.to_watch(&book);
-    let ids: Vec<&str> = watched.iter().map(|(.., id)| id.as_str()).collect();
+    let ids: Vec<&str> = watched
+        .iter()
+        .filter_map(|(.., id)| id.as_deref())
+        .collect();
     assert_eq!(ids, ["NSE:1333", "NSE:3045"]);
 }
 

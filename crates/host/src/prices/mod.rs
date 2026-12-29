@@ -322,6 +322,25 @@ impl PriceService {
             .collect()
     }
 
+    /// Brings in the sign-ins the host keeps, so that its own work (resting
+    /// orders, margins, closing prices) has prices with no desk open.
+    /// An account that is signed in there no more loses its prices.
+    pub async fn open_kept(&self) {
+        let Some(kept) = self.link.kept_sessions().await else {
+            return;
+        };
+        for (account, hub) in self.hubs() {
+            if !kept.iter().any(|(held, _)| *held == account) {
+                hub.release();
+            }
+        }
+        for (account, credential) in kept {
+            if account.adapter == FEED_ADAPTER {
+                self.hub_for(&account).refresh(credential);
+            }
+        }
+    }
+
     fn hub_for(&self, account: &AccountRef) -> Arc<Hub> {
         let mut hubs = self
             .hubs

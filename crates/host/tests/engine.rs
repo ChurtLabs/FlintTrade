@@ -11,13 +11,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
 use flinttrade_engine::market::Exchange;
 use flinttrade_feed::subscribe::Mode;
 use flinttrade_host::engine::calendar::HolidayLink;
+use flinttrade_host::engine::emergency::FlaskEmergency;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::link::{
-    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, FlaskLink, LinkFuture,
-    LinkSecret,
+    AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, FlaskLink, KeptSessions,
+    LinkFuture, LinkRefusal, LinkSecret,
 };
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::{EventSink, FeedConnection, FeedConnector, UpstoxConnector};
@@ -25,7 +27,7 @@ use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::proxy::full;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::{AuditChain, EmergencyJournal};
-use http::{Request, Response};
+use http::{HeaderMap, Method, Request, Response};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -78,6 +80,41 @@ impl EngineLink for SignedIn {
         _underlying: &'a str,
     ) -> LinkFuture<'a, Bytes> {
         Box::pin(async { Ok(Bytes::new()) })
+    }
+}
+
+/// The host's own accounts: an Upstox one, signed in on an earlier day's
+/// screen. No desk asks for its prices.
+struct Kept;
+
+impl EngineLink for Kept {
+    fn feed_session<'a>(
+        &'a self,
+        _desk: &'a DeskSession,
+        _account: &'a AccountRef,
+    ) -> LinkFuture<'a, FeedCredential> {
+        Box::pin(async { Err(LinkRefusal::Unreachable) })
+    }
+
+    fn feed_instruments<'a>(
+        &'a self,
+        _desk: &'a DeskSession,
+        _account: &'a AccountRef,
+        _underlying: &'a str,
+    ) -> LinkFuture<'a, Bytes> {
+        Box::pin(async { Err(LinkRefusal::Unreachable) })
+    }
+
+    fn kept_sessions(&self) -> KeptSessions<'_> {
+        Box::pin(async {
+            Some(vec![(
+                AccountRef::parse("upstox/main").expect("account"),
+                FeedCredential {
+                    token: AccessToken::new("synthetic-upstox-token"),
+                    expires_at: 4_102_444_800,
+                },
+            )])
+        })
     }
 }
 
@@ -454,31 +491,39 @@ async fn the_saved_practice_account_is_read_here_for_a_signed_in_session() {
     assert_eq!(body["from"], "flask");
 }
 
+/// The sales of the expired option in the saved Practice account.
+async fn expired_sales(running: &Running, bearer: &str) -> Vec<Value> {
+    let headers = [("Authorization", bearer)];
+    let path = "/v1/sandbox/trades";
+    let (_, body) = send(running.addr, "GET", path, &headers, &json!({})).await;
+    body["data"]["trades"]
+        .as_array()
+        .expect("trades")
+        .iter()
+        .filter(|trade| trade["symbol"] == "NIFTY22DEC2624000CE" && trade["action"] == "SELL")
+        .cloned()
+        .collect()
+}
+
+/// The same, once there are any.
+async fn settled(running: &Running, bearer: &str) -> Vec<Value> {
+    for _ in 0..100 {
+        let sales = expired_sales(running, bearer).await;
+        if !sales.is_empty() {
+            return sales;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Vec::new()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_practice_option_settles_by_itself_once_upstox_is_signed_in() {
     let running = host_with(true, Some(Arc::new(SignedIn))).await;
     let practice = format!("Bearer {}", session("practice", false, "j1"));
-    let settled = || async {
-        let headers = [("Authorization", practice.as_str())];
-        let (_, body) = send(
-            running.addr,
-            "GET",
-            "/v1/sandbox/trades",
-            &headers,
-            &json!({}),
-        )
-        .await;
-        body["data"]["trades"]
-            .as_array()
-            .expect("trades")
-            .iter()
-            .filter(|trade| trade["symbol"] == "NIFTY22DEC2624000CE" && trade["action"] == "SELL")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
-        settled().await,
+        expired_sales(&running, &practice).await,
         Vec::<Value>::new(),
         "no account is signed in"
     );
@@ -493,18 +538,70 @@ async fn an_expired_practice_option_settles_by_itself_once_upstox_is_signed_in()
     tokio::io::AsyncWriteExt::write_all(&mut stream, ask.as_bytes())
         .await
         .expect("ask");
-    let mut last = Vec::new();
-    for _ in 0..100 {
-        last = settled().await;
-        if !last.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let last = settled(&running, &practice).await;
     assert_eq!(last.len(), 1, "{last:?}");
     assert_eq!(last[0]["price"], json!(150.25), "{last:?}");
     assert_eq!(last[0]["quantity"], 75);
     assert_eq!(last[0]["strategy"], "EXPIRY", "{last:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_practice_option_settles_with_no_screen_open() {
+    let running = host_with(true, Some(Arc::new(Kept))).await;
+    let practice = format!("Bearer {}", session("practice", false, "j1"));
+    let last = settled(&running, &practice).await;
+    assert_eq!(last.len(), 1, "{last:?}");
+    assert_eq!(last[0]["price"], json!(150.25), "{last:?}");
+}
+
+/// Whether the only connection made to `listener` ends soon after its one
+/// answer. Flask's stop waits for every open connection.
+async fn let_go(listener: tokio::net::TcpListener) -> bool {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (mut stream, _) = listener.accept().await.expect("accept");
+    let mut read = [0; 4096];
+    assert_ne!(stream.read(&mut read).await.expect("request"), 0);
+    let answer = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}";
+    stream.write_all(answer.as_bytes()).await.expect("answer");
+    let end = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut read)).await;
+    matches!(end, Ok(Ok(0)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_link_to_flask_keeps_its_stop_waiting() {
+    let bind = || async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        (addr, tokio::spawn(let_go(listener)))
+    };
+
+    let (addr, holidays) = bind().await;
+    let link = HolidayLink::new(addr);
+    let _ = link.fetch(Exchange::Nse, 2026).await;
+
+    let (addr, prices) = bind().await;
+    let flask = FlaskLink::new(addr, LinkSecret::generate().expect("secret"));
+    let account = AccountRef::parse("upstox/main").expect("account");
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", "Bearer desk".parse().expect("value"));
+    let desk = DeskSession::from_headers(&headers).expect("desk");
+    let _ = flask.feed_session(&desk, &account).await;
+
+    let (addr, emergency) = bind().await;
+    let runner = FlaskEmergency::new(addr, tokio::runtime::Handle::current());
+    let press = flinttrade_engine::Request::new(Method::POST, "", HeaderMap::new(), Vec::new(), "");
+    let owner = Principal {
+        actor_id: "owner".to_owned(),
+        token_id: "j1".to_owned(),
+    };
+    let pressed = tokio::task::spawn_blocking(move || runner.run(&owner, &press)).await;
+    assert!(pressed.is_ok());
+
+    assert!(holidays.await.expect("holidays"), "the holiday list");
+    assert!(prices.await.expect("prices"), "the price link");
+    assert!(emergency.await.expect("emergency"), "the kill switch");
 }
 
 #[tokio::test(flavor = "multi_thread")]

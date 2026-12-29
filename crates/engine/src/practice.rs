@@ -209,8 +209,6 @@ enum Outcome {
     Refused(EntryRefusal),
     /// It was an exit when it was admitted and is not one now.
     NoLongerExit,
-    /// It would have rested, and its prices could not be asked for.
-    Unwatched,
 }
 
 /// The Practice book, its order budget and its ticks.
@@ -459,8 +457,8 @@ impl PracticeDesk {
     }
 
     /// The contracts of the saved account to ask the feed for:
-    /// `(exchange, symbol, instrument)`.
-    pub fn to_watch(&mut self, now: IstDateTime) -> Vec<(String, String, String)> {
+    /// `(exchange, symbol, instrument)`, the instrument where it was saved.
+    pub fn to_watch(&mut self, now: IstDateTime) -> Vec<(String, String, Option<String>)> {
         if self.synced(now).is_err() {
             return Vec::new();
         }
@@ -570,6 +568,19 @@ impl PracticeDesk {
                     .crossing_fill(&order.exchange, order.side, order.price, ltp);
             request.price_source = request.fill_price.map(|_| PriceSource::Ltp);
         }
+        // One left resting needs prices to fill from. Without them nothing is
+        // placed, so no entry is counted either.
+        let rests = order.order_type != OrderType::Market && request.fill_price.is_none();
+        if rests && !feed.subscribe(&order.exchange, &order.symbol, order.instrument.as_deref()) {
+            return Response::coded(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "practice_prices_unavailable",
+                &format!(
+                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that Upstox is signed in, then try again.",
+                    order.symbol
+                ),
+            );
+        }
         let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
             let exit = book.is_exit(&request);
             if !exit && !admitted {
@@ -581,17 +592,6 @@ impl PracticeDesk {
                 book.place_entry(&request, now)
             };
             match placed {
-                Ok(placed)
-                    if placed.status == PracticeStatus::Pending
-                        && !feed.subscribe(
-                            &order.exchange,
-                            &order.symbol,
-                            order.instrument.as_deref(),
-                        ) =>
-                {
-                    let _ = book.cancel(placed.order_id, now);
-                    Outcome::Unwatched
-                }
                 Ok(placed) => Outcome::Placed(placed),
                 Err(refusal) => Outcome::Refused(refusal),
             }
@@ -609,12 +609,6 @@ impl PracticeDesk {
                     StatusCode::CONFLICT,
                     "practice_position_changed",
                     "Not placed. The position changed while the order was being placed. Check it and try again.",
-                );
-            }
-            Ok(Outcome::Unwatched) => {
-                return Response::error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Practice order was cancelled because its tick subscription failed",
                 );
             }
             Err(_) => return unavailable(),

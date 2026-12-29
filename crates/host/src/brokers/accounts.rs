@@ -438,6 +438,19 @@ impl Accounts {
             .map(Arc::clone)
     }
 
+    /// Every account's session that still lasts. [`wake`](Self::wake) first.
+    #[must_use]
+    pub fn signed_in(&self) -> Vec<(AccountRef, Arc<BrokerSession>)> {
+        let now = self.now();
+        self.sessions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, session)| session.expires_at > now)
+            .map(|(account, session)| (account.clone(), Arc::clone(session)))
+            .collect()
+    }
+
     /// Forgets a session the broker no longer takes, unless a newer one has
     /// taken its place.
     pub fn ended(&self, account: &AccountRef, session: &Arc<BrokerSession>) {
