@@ -182,8 +182,13 @@ mod tests {
         ] {
             assert!(!email_ok(bad), "{bad}");
         }
-        assert!(password_ok("पासवर्डमेरा".as_bytes()) && password_ok(b"12345678"));
-        assert!(!password_ok(b"1234567"));
+        // Passwords of one length, built and not written out. Each Hindi
+        // letter is three bytes, so bytes counted for characters would show.
+        for letters in ['a'..='z', 'क'..='ह'] {
+            let typed = |many: usize| letters.clone().take(many).collect::<String>();
+            assert!(password_ok(typed(PASSWORD_LEAST).as_bytes()));
+            assert!(!password_ok(typed(PASSWORD_LEAST - 1).as_bytes()));
+        }
         assert_eq!(pin_fault(b"482913"), None);
         for easy in [b"111111", b"123456", b"987654"] {
             assert_eq!(pin_fault(easy), Some(w::PIN_EASY));

@@ -1950,7 +1950,7 @@ fn a_new_account_is_sent_once_and_as_typed() {
 fn setup_refusals_are_told_apart() {
     let refused = |status: u16| {
         let fake = Fake::start(vec![Reply::Sized(status, "{}".to_owned())]);
-        let answer = fake.client().resume_setup(b"typed", None);
+        let answer = fake.client().resume_setup(&typed_phrase(), None);
         let (_, connections) = fake.finish();
         assert_eq!(connections, 1, "{status} was not sent again");
         answer.expect_err("refused")
@@ -1963,7 +1963,7 @@ fn setup_refusals_are_told_apart() {
     let account = NewAccount {
         username: "asha",
         email: "asha@example.com",
-        password: b"typed-phrase",
+        password: &typed_phrase(),
         pin: b"482915",
     };
     assert_eq!(
