@@ -8,6 +8,9 @@
 //! and a file with one never runs. Nothing is guessed: a difference that can
 //! change a trade is named on its line.
 //!
+//! [`compare`] then sets the import's trades against the trade list of the
+//! platform it came from.
+//!
 //! Nothing here reads a file, the clock or the network, and the original is
 //! only read, never run.
 
@@ -15,6 +18,7 @@ use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::CandleSize;
 
+pub mod compare;
 pub mod pine;
 mod report;
 

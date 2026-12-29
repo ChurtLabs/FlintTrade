@@ -73,6 +73,8 @@ Not in version 1: monthly candles, several instruments, option legs chosen by st
 
 `request.security` for a larger candle of the same instrument becomes a calculation on larger candles. Pine's `lookahead_on` is converted only when every price it reads is from an earlier larger candle, such as `high[1]`, or is the day's own opening price. Anything else reads the future in a test, so it is refused.
 
+`compare::read_trade_list` reads a strategy tester's list of trades (CSV, columns found by name), and `compare::compare` sets it against the import's trades one by one: candle, side, price and size. The answer is one label (matches, matches except for the listed trades, does not match, or not compared), every trade that differs, and a likely reason, such as another time zone or fills one candle apart. At least nine in ten trades must be equal for "matches except". The file reader follows the column names TradingView is known to use, but it has not been tried on a file exported from TradingView yet.
+
 Known gaps, each refused by name: `request.security` for another instrument, a smaller candle or a month, order groups that shrink each other (`strategy.oca.reduce`), `strategy.order` and `strategy.risk.*`, arrays, maps and own types, `while`, and functions that keep a value between candles.
 
 An entry can have several named exits, each for a part of it. A named exit works once per entry. Pine's documentation does not say whether one that is asked for again on later candles would work twice, and PineWASM lets it, so the report marks these lines as changed.

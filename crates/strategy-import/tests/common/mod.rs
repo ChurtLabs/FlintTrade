@@ -7,10 +7,10 @@ use flinttrade_core::instrument::InstrumentId;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::Runner;
 use flinttrade_strategy::file::CandleSize;
-use flinttrade_strategy::orders::Candle;
-use flinttrade_strategy::plain::{PlainFiller, PlainRules, trades};
+use flinttrade_strategy::orders::{Candle, OrderUpdate};
+use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::replay;
-use flinttrade_strategy_import::{Import, Options};
+use flinttrade_strategy_import::{Import, Options, compare};
 use pinewasm_compiler::MarketData;
 use serde_json::Value;
 
@@ -55,7 +55,8 @@ fn show(number: f64) -> String {
     format!("{number:.4}")
 }
 
-pub fn our_trades(import: &Import, candles: &[Candle]) -> Vec<Row> {
+/// Everything the import's orders did.
+pub fn our_updates(import: &Import, candles: &[Candle]) -> Vec<OrderUpdate> {
     let file = import.strategy.as_ref().unwrap();
     let instrument = InstrumentId::new(Exchange::Nse, "2885").unwrap();
     let mut runner = Runner::new(file, instrument).unwrap();
@@ -66,26 +67,22 @@ pub fn our_trades(import: &Import, candles: &[Candle]) -> Vec<Row> {
     })
     .unwrap();
     updates.extend(last);
-    let at = |time: IstDateTime| {
-        let opened = |candle: &Candle| candle.open_time <= time && time <= candle.close_time;
-        let index = candles.iter().rposition(opened).unwrap();
-        // A fill at a close belongs to the candle that closed.
-        if candles[index].open_time == time && index > 0 && file.test.fill.code() == "same_close" {
-            index - usize::from(candles[index - 1].close_time == time)
-        } else {
-            index
-        }
-    };
+    updates
+}
+
+pub fn our_trades(import: &Import, candles: &[Candle]) -> Vec<Row> {
+    let fill = import.strategy.as_ref().unwrap().test.fill;
+    let index = |time: IstDateTime| candles.iter().position(|c| c.open_time == time).unwrap();
     let number = |value: Decimal| show(value.to_string().parse().unwrap());
-    trades(&updates)
+    compare::our_trades(&our_updates(import, candles), candles, fill)
         .iter()
         .map(|trade| {
             (
-                at(trade.entry.time),
-                number(trade.entry.price),
-                at(trade.exit.time),
-                number(trade.exit.price),
-                number(trade.entry.units),
+                index(trade.entry_time),
+                number(trade.entry_price),
+                index(trade.exit_time),
+                number(trade.exit_price),
+                number(trade.units),
             )
         })
         .collect()
