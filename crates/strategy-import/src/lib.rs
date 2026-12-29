@@ -19,6 +19,7 @@ use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::CandleSize;
 
 pub mod compare;
+pub mod flow;
 pub mod pine;
 mod report;
 
