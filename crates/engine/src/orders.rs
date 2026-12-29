@@ -323,7 +323,7 @@ fn send(
     state.sending_on(services, selector, reduces, |latch| {
         write(
             services.live_orders.as_ref(),
-            &LiveWrite::new(selector, by, latch),
+            &LiveWrite::new(selector, by, latch).reducing(reduces),
         )
     })
 }

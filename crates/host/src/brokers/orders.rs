@@ -29,6 +29,7 @@ use flinttrade_core::brokers::{Broker, BrokerErrorKind};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::{RuleResult, blocking};
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
+use flinttrade_core::safety::emergency::EMERGENCY_POLICY_VERBS;
 use flinttrade_core::safety::gate::{
     ActorType, Boundary, GATE_ID_BYTES, GateOptions, GateOrder, GateSecret, MIN_SECRET_LEN,
     Minting, Payload, SafetyContext, Value as Field, gate_order,
@@ -40,7 +41,7 @@ use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
 use flinttrade_engine::practice::rate_refusal;
 use flinttrade_engine::{Response, words};
-use flinttrade_store::emergency_journal::{EmergencyJournal, EmergencySource};
+use flinttrade_store::emergency_journal::{EmergencyJournal, EmergencySource, IntentState};
 use http::StatusCode;
 use serde_json::{Value, json};
 use upstox_client::apis::configuration::Configuration;
@@ -109,6 +110,8 @@ enum Failed {
     NotConnected,
     /// The emergency journal could not be read.
     JournalUnavailable,
+    /// The daily loss exit is sending its own orders on the account.
+    Closing,
     /// The gate did not sign it, by its code.
     Unsigned(&'static str),
     /// The router or the broker.
@@ -338,6 +341,11 @@ fn answer(failed: &Failed, action: &str) -> Response {
             "emergency_journal_unavailable",
             "Not sent. FlintTrade could not read whether trading is stopped.",
         ),
+        Failed::Closing => not_sent(
+            StatusCode::CONFLICT,
+            "daily_loss_closing",
+            "Not sent. This account reached its daily loss limit and FlintTrade is closing it now. Check Orders and Positions when it has finished.",
+        ),
         Failed::Unsigned(code) => not_sent(
             StatusCode::FORBIDDEN,
             code,
@@ -423,6 +431,27 @@ impl LiveWriter {
         acls
     }
 
+    /// Refuses while a closing order of the daily loss exit may be on its
+    /// way: a person's own could then close the position twice. One the
+    /// broker has taken is counted by the exit cap instead.
+    fn not_closing(&self, selector: &str) -> Result<(), Failed> {
+        let open = self
+            .journal
+            .unresolved(
+                selector,
+                &EMERGENCY_POLICY_VERBS,
+                Some(EmergencySource::Mtm),
+            )
+            .map_err(|_| Failed::JournalUnavailable)?;
+        if open
+            .iter()
+            .any(|intent| intent.state == IntentState::Reserved)
+        {
+            return Err(Failed::Closing);
+        }
+        Ok(())
+    }
+
     /// Sends one write and answers the broker's order numbers.
     fn send(
         &self,
@@ -448,6 +477,7 @@ impl LiveWriter {
         let context = self.sign(order, write, account, now)?;
         let mut mtm = MtmLatches::new();
         match self.journal.blocks(EmergencySource::Mtm, write.selector) {
+            Ok(true) if write.reduces => self.not_closing(write.selector)?,
             Ok(true) => mtm.latch(write.selector, None),
             Ok(false) => {}
             Err(_) => return Err(Failed::JournalUnavailable),
@@ -533,7 +563,10 @@ impl LiveWriter {
 
 impl LiveOrders for LiveWriter {
     fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
-        let signed = Order::Place(place_payload(order));
+        let mut order = order.clone();
+        // The door then cuts it to what is open.
+        order.exit_only |= write.reduces;
+        let signed = Order::Place(place_payload(&order));
         let priced = Priced {
             exchange: &order.exchange,
             symbol: &order.symbol,

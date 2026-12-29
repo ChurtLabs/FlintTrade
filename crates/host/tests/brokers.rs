@@ -46,7 +46,7 @@ use flinttrade_host::proxy::full;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::emergency_journal::{
-    EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource,
+    EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource, NewIntent,
 };
 use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
 use http::{HeaderMap, Request, Response};
@@ -1750,6 +1750,59 @@ async fn nothing_is_sent_once_the_kill_switch_or_the_daily_loss_limit_holds() {
     let answer = live.place(order).await;
     assert_eq!(answer.code(), "emergency_journal_unavailable");
     assert!(live.sent(PLACE_PATH).is_empty());
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_can_still_cancel_and_close_after_the_daily_loss_limit() {
+    let live = writing().await;
+    let journal = EmergencyJournal::new(live.dir.path());
+    journal
+        .activate(
+            EmergencySource::Mtm,
+            "upstox:main",
+            "2026-12-29",
+            "daily loss",
+        )
+        .expect("latched");
+    live.upstox
+        .will(POSITIONS_PATH, 200, &data(&json!([position(130)])));
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    let close = || {
+        live.write(person(), false, |writer, write| {
+            let write = write.reducing(true);
+            writer.place(&write, &call(Side::Sell, 195), Some(number("90")))
+        })
+    };
+    let cancel = || {
+        live.write(person(), false, |writer, write| {
+            writer.cancel(&write.reducing(true), "7")
+        })
+    };
+    assert_eq!(close().await.status, 200);
+    // Never more than is open, whatever the order said.
+    assert_eq!(live.sent(PLACE_PATH)[0]["quantity"], 130);
+    assert_eq!(cancel().await.status, 200);
+
+    // Not while FlintTrade's own closing order may be on its way.
+    let (closing, _) = journal
+        .reserve(&NewIntent {
+            source: EmergencySource::Mtm,
+            selector: "upstox:main".to_owned(),
+            parent_verb: "exit_all_positions".to_owned(),
+            verb: "place_reducing_order".to_owned(),
+            payload_hash: "a".repeat(64),
+            scope: "position:1".to_owned(),
+            target_order_id: String::new(),
+            exit_tag: String::new(),
+        })
+        .expect("kept");
+    assert_eq!(close().await.code(), "daily_loss_closing");
+    assert_eq!(cancel().await.code(), "daily_loss_closing");
+    journal
+        .acknowledge(closing.id, &["60".to_owned()])
+        .expect("answered");
+    assert_eq!(close().await.status, 200);
     live.desk.stop().await;
 }
 

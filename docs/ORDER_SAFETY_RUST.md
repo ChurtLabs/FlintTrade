@@ -26,8 +26,8 @@ Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safet
 
 | Status | Rules |
 |---|---|
-| matches | 61 |
-| deliberate difference | 27 |
+| matches | 60 |
+| deliberate difference | 28 |
 | missing | 14 |
 | **Total** | **102** |
 
@@ -254,7 +254,7 @@ is by default on Linux and macOS:
 | 58 | L2: at most five open positions and a 60 % margin-use guard; a strict reduction passes. | `core::safety::position::check`, `is_strict_reduction` | `position_vectors`, `l2_allows_five_open_positions_and_a_strict_reduction_past_them`, `l2_refuses_at_60_percent_margin_in_use` | matches |
 | 59 | L3: net delta within ±500 and net vega within ±10,000; a strict reduction passes. | `core::safety::greeks::check` | `portfolio_vectors`, `l3_holds_net_delta_within_500_and_net_vega_within_10000` | matches |
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
-| 61 | An MTM latch also stops ordinary writes at the broker router. | `WriteRouter` write latches (added) | `an_mtm_latch_refuses_every_write_for_its_account_only` | matches |
+| 61 | An MTM latch also stops ordinary writes at the broker router. A person's own cancel, and an order of theirs proven to only close a position, still go, cut to what is open; not while the breaker's own closing order may be on its way (HTTP 409 `daily_loss_closing`). The Python refuses them. | `WriteRouter` write latches, `LiveWrite::reduces`, `flinttrade_host::brokers::orders` (added) | `an_mtm_latch_refuses_every_write_for_its_account_only`, `a_person_can_still_cancel_and_close_after_the_daily_loss_limit` | deliberate difference |
 | 62 | The MTM breaker flattens through the gated emergency path. In the Python, `live_loss_watch` measures each Live account and trips it; nothing calls the Rust function yet, and it needs such a caller before Live orders use the Rust path. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. On Upstox the steps come from `brokers::upstox::flatten`. | `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`), `the_kill_switch_waits_for_an_exit_the_loss_limit_sent` (`brokers/tests/upstox_close_all.rs`) | deliberate difference (`emergency-intents-in-memory`) |
 | 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python; the engine's routes use Upstox's daily list instead) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
 
