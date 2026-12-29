@@ -258,7 +258,12 @@ impl Run<'_> {
     }
 
     fn lots(&self, day: Date) -> Option<&LotTerms> {
-        self.setup.instrument.lot_terms(day)
+        self.setup.instrument.lot_terms(self.rules(day))
+    }
+
+    /// The day whose rules apply to a trade on `day`.
+    fn rules(&self, day: Date) -> Date {
+        self.setup.rules_on.unwrap_or(day)
     }
 
     /// What one unit is worth for each rupee of price. Before the first lot
@@ -275,7 +280,7 @@ impl Run<'_> {
     fn accept(&mut self, request: &Request, now: IstDateTime) {
         match request {
             Request::Place(order) => {
-                let state = match self.refusal(order) {
+                let state = match self.refusal(order, now) {
                     Some(reason) => OrderState::Refused(reason),
                     None => {
                         self.working.push(Working {
@@ -343,7 +348,7 @@ impl Run<'_> {
     }
 
     /// Why an order is refused before it reaches the market.
-    fn refusal(&mut self, order: &Order) -> Option<Refusal> {
+    fn refusal(&mut self, order: &Order, now: IstDateTime) -> Option<Refusal> {
         // An attached exit's id is taken with its entry's.
         let ids = [
             Some(order.id.clone()),
@@ -354,6 +359,9 @@ impl Run<'_> {
             if !self.ids.insert(id) {
                 return Some(Refusal::RepeatedId);
             }
+        }
+        if self.setup.trade_from.is_some_and(|from| now.date() < from) {
+            return Some(Refusal::NotYet);
         }
         if matches!(order.quantity, Quantity::Units(0) | Quantity::Lots(0)) {
             return Some(Refusal::NoQuantity);
@@ -749,8 +757,16 @@ impl Run<'_> {
             None => plan.per_order,
         };
         let lots = units / self.lots(day).map_or(1, |terms| terms.lot_size);
-        let leg = calculate_leg(exchange, segment, value, side, day, brokerage, lots)
-            .map_err(PlayError::NoCharges)?;
+        let leg = calculate_leg(
+            exchange,
+            segment,
+            value,
+            side,
+            self.rules(day),
+            brokerage,
+            lots,
+        )
+        .map_err(PlayError::NoCharges)?;
         self.times(leg.total)
     }
 
@@ -761,6 +777,7 @@ impl Run<'_> {
     /// Whether the table's rates for this day start later than the day.
     fn is_estimate(&self, side: Side, day: Date) -> Result<bool, PlayError> {
         let (exchange, segment) = self.charge;
+        let day = self.rules(day);
         let side = match side {
             Side::Buy => RateSide::Buy,
             Side::Sell => RateSide::Sell,
@@ -842,7 +859,7 @@ impl Run<'_> {
                         .and_then(|value| money::mul(value, self.per_unit(day).ok()?))
                         .ok_or(PlayError::Overflow)?;
                     let (exchange, segment) = self.charge;
-                    let tax = option_exercise_stt(exchange, segment, value, day)
+                    let tax = option_exercise_stt(exchange, segment, value, self.rules(day))
                         .map_err(PlayError::NoCharges)?;
                     self.times(tax)?
                 } else {

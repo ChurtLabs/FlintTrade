@@ -143,6 +143,8 @@ pub enum Refusal {
     ShortDelivery,
     /// The capital does not cover it.
     NotEnoughMoney,
+    /// It was made before the first day this run may trade.
+    NotYet,
     /// It reached the market after the intraday square-off time.
     AfterSquareOff,
 }
@@ -162,6 +164,7 @@ impl Refusal {
             Self::NothingToClose => "nothing_to_close",
             Self::ShortDelivery => "short_delivery",
             Self::NotEnoughMoney => "not_enough_money",
+            Self::NotYet => "not_yet",
             Self::AfterSquareOff => "after_square_off",
         }
     }

@@ -52,9 +52,21 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 - **What it costs.** Lot sizes come from the contract's `LotSchedule`, statutory charges from `orders::charges`, both by the trade's own date. Brokerage and slippage are settings. A fill older than the charges table's first row for it uses that first rate and is counted in `estimated_charges`.
 - **The end of the day.** MIS closes at the square-off time, or at the day's last candle. A cash-settled contract settles at expiry against the settlement price the caller gives, with the buyer's exercise tax.
 - **What it refuses.** A contract the charges table does not cover, MTF (its interest is not known), a position held to expiry without a settlement price or on a contract settled by delivery, and candles marked known before they ended. The run stops with a `PlayError` instead of a guess.
-- **Reading ahead.** `find_peek` runs a strategy again with the later candles hidden and returns the first decision that changed. `cost_multiple` and `late_candles` repeat a run with higher costs or late entries.
+- **Reading ahead.** `find_peek` runs a strategy again with the later candles hidden and returns the first decision that changed. `cost_multiple` and `late_candles` repeat a run with higher costs or late entries. `trade_from` lets a strategy warm up on earlier candles without trading, and `rules_on` uses another day's lots and charges.
 
 It does not check exchange price bands or freeze quantities, and it handles one contract at a time. Candle prices must be as traded that day, not adjusted later for a split or bonus.
+
+### Proof
+
+`flinttrade_backtest::proof` asks whether a backtest result is more than luck. Nothing in the app calls it yet.
+
+- **Later dates.** `walk_forward` picks a version of a playbook on earlier dates and trades it on later ones, again and again, with a gap of at least a day between. Picking never sees a later price.
+- **Every try counts.** Each version is written to a `TryRecord` before it runs. `flinttrade_store::tries` keeps the record in `backtest_tries.db`, whose rows cannot be changed or removed. A version counts once however often it runs, and each playbook has its own count.
+- **Eight checks.** `examine` tests the later dates' trades: enough trades to spot an edge that size (and at least 30), profit after costs, profit in both halves, profit with double costs, profit entering one and two candles late, profit with today's lots and charges, better than 95% of random entries on the same days, and a chance of luck below 5% divided by the number of tries. The last two limits, the fewest trades and the number of random draws are settings in `Marks`.
+- **A simple rule.** The result must also beat a plain rule on the same days, by more than luck explains.
+- **The sealed period.** `Seal::close` takes the newest dates away. `sealed_check` opens them once for each playbook, whichever version is used, and passes when the version makes money and more than the simple rule.
+
+Random entries repeat the real trades' number, direction, size and holding time at random times on the same days; trades held overnight are moved over the whole test period. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
 
 ### Storage
 

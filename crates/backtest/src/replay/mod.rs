@@ -46,7 +46,7 @@ use flinttrade_core::instrument::{Instrument, InstrumentError};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::OrderError;
 use thiserror::Error;
-use time::Time;
+use time::{Date, Time};
 
 pub use known::KnownSeries;
 pub use order::{Order, OrderState, Quantity, Refusal, Request, Update, Validity};
@@ -138,6 +138,13 @@ pub struct Setup {
     /// Holds every order back this many candles more, to test whether a
     /// result survives late entries. 0 is no delay.
     pub late_candles: u32,
+    /// The first day an order may be placed; earlier ones are refused, and
+    /// the strategy is told. It still sees the earlier candles, to warm up.
+    pub trade_from: Option<Date>,
+    /// Uses the lot sizes and charges of this day instead of each trade's
+    /// own, to test whether an old result would survive today's rules. The
+    /// strategy should ask for lots, since units may no longer fit.
+    pub rules_on: Option<Date>,
     /// Other inputs by name, each with the time it became known.
     pub facts: BTreeMap<String, KnownSeries>,
 }

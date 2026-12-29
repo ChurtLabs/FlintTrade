@@ -105,6 +105,8 @@ fn setup(instrument: Instrument, product: Product) -> Setup {
         settlement_price: None,
         cost_multiple: 1,
         late_candles: 0,
+        trade_from: None,
+        rules_on: None,
         facts: Default::default(),
     }
 }
@@ -1040,4 +1042,71 @@ fn bad_input_is_refused() {
             "MTF interest is not known yet, and shares have no NRML"
         );
     }
+}
+
+// Tests on later dates, and the rules of another day.
+
+#[test]
+fn orders_before_the_first_trading_day_are_refused_and_the_strategy_is_told() {
+    let next = date!(2026 - 06 - 02);
+    let candles = [flat(DAY, "100", 3), flat(next, "100", 3)].concat();
+    let mut setup = setup(share(), Product::Mis);
+    setup.trade_from = Some(next);
+    let replay = Replay::run(
+        &setup,
+        &candles,
+        &mut script(vec![
+            (0, vec![place(market("early", Side::Buy, 1))]),
+            (3, vec![place(market("ok", Side::Buy, 1))]),
+        ]),
+    )
+    .expect("replay");
+    assert_eq!(
+        *state(&replay, "early"),
+        OrderState::Refused(Refusal::NotYet)
+    );
+    assert!(matches!(state(&replay, "ok"), OrderState::Filled { .. }));
+}
+
+#[test]
+fn a_run_can_use_the_lots_and_charges_of_another_day() {
+    let old = date!(2024 - 06 - 03);
+    let mut contract = option(InstrumentKind::Call, date!(2026 - 06 - 02));
+    contract.lots = LotSchedule::new(vec![
+        LotRevision {
+            effective_from: date!(2024 - 01 - 01),
+            terms: LotTerms::per_unit(25),
+        },
+        LotRevision {
+            effective_from: date!(2026 - 01 - 01),
+            terms: LotTerms::per_unit(65),
+        },
+    ])
+    .expect("lots");
+    let run = |day: Date, rules_on: Option<Date>| {
+        let mut setup = setup(contract.clone(), Product::Mis);
+        setup.rules_on = rules_on;
+        Replay::run(
+            &setup,
+            &flat(day, "100", 4),
+            &mut script(vec![
+                (
+                    0,
+                    vec![place(Order::market("in", Side::Sell, Quantity::Lots(1)))],
+                ),
+                (1, vec![Request::Close("out".into())]),
+            ]),
+        )
+        .expect("replay")
+    };
+    let then = run(old, None);
+    let now = run(old, Some(DAY));
+    assert_eq!(then.fills[0].units, 25);
+    assert_eq!(now.fills[0].units, 65);
+    assert_eq!(now.charges, run(DAY, None).charges);
+    assert_eq!(
+        now.fills[0].at.date(),
+        old,
+        "only the rules move, not the trade"
+    );
 }

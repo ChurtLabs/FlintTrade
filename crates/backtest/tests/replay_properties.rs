@@ -80,6 +80,8 @@ fn setup(product: Product, slip: u32) -> Setup {
         settlement_price: None,
         cost_multiple: 1,
         late_candles: 0,
+        trade_from: None,
+        rules_on: None,
         facts: Default::default(),
     }
 }
