@@ -8,7 +8,8 @@ use common::{candles, options, our_trades, their_trades};
 use flinttrade_strategy_import::pine;
 
 /// Checks every trade but the first `skip`. PineWASM does not run versions
-/// before 5, so those come with the same rules written in version 6.
+/// before 5, so its trades come from the same rules written in version 6, kept beside
+/// them as `.v6`.
 fn same(source: &str, theirs: &str, skip: usize) {
     let import = pine::convert(source, &options());
     let report = &import.report;
@@ -19,7 +20,7 @@ fn same(source: &str, theirs: &str, skip: usize) {
         trades.sort_by(|a, b| (a.2, a.0, &a.3, &a.4).cmp(&(b.2, b.0, &b.3, &b.4)));
         trades
     };
-    let expected = in_order(their_trades(theirs, &candles));
+    let expected = in_order(their_trades(theirs));
     let found = in_order(our_trades(&import, &candles));
     let code = flinttrade_strategy::code::write(import.strategy.as_ref().unwrap());
     assert!(expected.len() > skip + 5, "only {} trades", expected.len());
@@ -38,7 +39,7 @@ macro_rules! same_trades {
         $(#[test]
         fn $name() {
             let source = include_str!(concat!("pine/", stringify!($name), ".pine"));
-            same(source, source, 0);
+            same(source, stringify!($name), 0);
         })+
     };
 }
@@ -78,25 +79,25 @@ same_trades!(
 #[test]
 fn supertrend_after_its_first_trade() {
     let source = include_str!("pine/supertrend.pine");
-    same(source, source, 1);
+    same(source, "supertrend", 1);
 }
 
 /// PineWASM smooths ADX over the first length; Pine's manual says the second,
-/// so it is given the manual's own formula.
+/// so its trades come from the manual's own formula, kept as `.long`.
 #[test]
 fn adx_smoothing() {
     let source = include_str!("pine/adx_smoothing.pine");
-    same(source, include_str!("pine/adx_smoothing.long"), 0);
+    same(source, "adx_smoothing.long", 0);
 }
 
 #[test]
 fn version_two() {
     let source = include_str!("pine/version_two.pine");
-    same(source, include_str!("pine/version_two.v6"), 0);
+    same(source, "version_two.v6", 0);
 }
 
 #[test]
 fn version_four() {
     let source = include_str!("pine/version_four.pine");
-    same(source, include_str!("pine/version_four.v6"), 0);
+    same(source, "version_four.v6", 0);
 }

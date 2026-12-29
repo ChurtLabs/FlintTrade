@@ -64,12 +64,12 @@ Not in version 1: monthly candles, several instruments, option legs chosen by st
 
 ### Imported strategies
 
-`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, pinned by commit in the root `Cargo.toml`); the script is only read, never run.
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`); the script is only read, never run.
 
 - **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
 - **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.
 - **Choices.** When a setting picks between two ways and only the one it is set to can be converted, the other choice is taken away and the report says so. If it is the chosen way that can't be converted, the line is not converted.
-- **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's compiler is used in these tests only. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
+- **The test.** `tests/pine/` holds whole scripts. Each is converted and run on the 3,250 made-up candles, and its trades must be the ones PineWASM makes from the same script, trade by trade. PineWASM's trades are recorded in `trades.json` beside the scripts. Neither is TradingView, and the scripts have not been compared with TradingView's own trade lists.
 
 `request.security` for a larger candle of the same instrument becomes a calculation on larger candles. Pine's `lookahead_on` is converted only when every price it reads is from an earlier larger candle, such as `high[1]`, or is the day's own opening price. Anything else reads the future in a test, so it is refused.
 

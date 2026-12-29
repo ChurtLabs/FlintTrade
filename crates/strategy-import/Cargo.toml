@@ -17,8 +17,6 @@ serde = { workspace = true }
 time = { workspace = true }
 
 [dev-dependencies]
-pinewasm_compiler = { workspace = true }
-pinewasm_migrate = { workspace = true }
 proptest = { workspace = true }
 serde_json = { workspace = true }
 

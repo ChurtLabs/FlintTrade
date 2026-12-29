@@ -11,7 +11,6 @@ use flinttrade_strategy::orders::{Candle, OrderUpdate};
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::replay;
 use flinttrade_strategy_import::{Import, Options, compare};
-use pinewasm_compiler::MarketData;
 use serde_json::Value;
 
 pub fn dec(text: &str) -> Decimal {
@@ -88,48 +87,15 @@ pub fn our_trades(import: &Import, candles: &[Candle]) -> Vec<Row> {
         .collect()
 }
 
-pub fn their_trades(source: &str, candles: &[Candle]) -> Vec<Row> {
-    let mut market = MarketData::default();
-    let number = |value: Decimal| value.to_string().parse::<f64>().unwrap();
-    for candle in candles {
-        #[allow(clippy::cast_precision_loss)]
-        market.time.push(candle.open_time.unix_millis());
-        market.open.push(number(candle.open));
-        market.high.push(number(candle.high));
-        market.low.push(number(candle.low));
-        market.close.push(number(candle.close));
-        market.volume.push(number(candle.volume));
-    }
-    market.mintick = 0.05;
-    market.timeframe = "15".into();
-    market.syminfo.timezone = "Asia/Kolkata".into();
-    market.syminfo.session_hours = "0915-1530".into();
-    let version_5 = source.contains("//@version=5");
-    let source = if version_5 {
-        pinewasm_migrate::migrate(source, &Default::default()).output
-    } else {
-        source.to_owned()
-    };
-    let ran = pinewasm_compiler::compile_and_run(
-        &source,
-        &market,
-        Default::default(),
-        &Default::default(),
-    );
-    let errors: Vec<_> = ran.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(errors.is_empty(), "{errors:#?}\n{source}");
-    assert!(ran.runtime_errors.is_empty(), "{:?}", ran.runtime_errors);
-    ran.strategy
-        .iter()
-        .flat_map(|strategy| &strategy.trades)
-        .map(|trade| {
-            (
-                trade.entry_bar as usize,
-                show(trade.entry_price),
-                trade.exit_bar as usize,
-                show(trade.exit_price),
-                show(trade.qty.abs()),
-            )
-        })
-        .collect()
+/// The trades PineWASM made from a script of `tests/pine` on the same candles.
+///
+/// They were recorded with PineWASM's `compile_and_run` at the commit named in
+/// `crates/pinewasm-parse/README.md`: a price step of 0.05, 15-minute candles,
+/// sessions from 0915 to 1530 in Asia/Kolkata, and everything else as it comes.
+/// Scripts in version 5 went through its `migrate` first.
+pub fn their_trades(script: &str) -> Vec<Row> {
+    let recorded: Value = serde_json::from_str(include_str!("../pine/trades.json")).unwrap();
+    let trades = recorded[script].clone();
+    assert!(trades.is_array(), "no trades are recorded for {script}");
+    serde_json::from_value(trades).unwrap()
 }

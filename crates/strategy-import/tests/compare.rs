@@ -204,7 +204,7 @@ fn trades_outside_the_prices_are_not_judged() {
 }
 
 /// Writes a run of the script in PineWASM as a trade list.
-fn listed(source: &str) -> String {
+fn listed(script: &str) -> String {
     let candles = candles();
     let mut text = "Trade #,Type,Date/Time,Signal,Price,Quantity\n".to_owned();
     let when = |index: usize| {
@@ -212,7 +212,7 @@ fn listed(source: &str) -> String {
         let (date, clock) = (time.date(), time.time());
         format!("{date} {:02}:{:02}", clock.hour(), clock.minute())
     };
-    for (index, trade) in their_trades(source, &candles).iter().enumerate() {
+    for (index, trade) in their_trades(script).iter().enumerate() {
         let (entry, entry_price, exit, exit_price, units) = trade;
         let number = index + 1;
         writeln!(
@@ -234,13 +234,13 @@ fn listed(source: &str) -> String {
 #[test]
 fn an_import_is_compared_with_a_trade_list() {
     let candles = candles();
-    for source in [
-        include_str!("pine/larger_candles.pine"),
-        include_str!("pine/same_close.pine"),
-        include_str!("pine/partial_exits.pine"),
+    for (script, source) in [
+        ("larger_candles", include_str!("pine/larger_candles.pine")),
+        ("same_close", include_str!("pine/same_close.pine")),
+        ("partial_exits", include_str!("pine/partial_exits.pine")),
     ] {
         let import = pine::convert(source, &options());
-        let theirs = read_trade_list(&listed(source), IST_MINUTES).unwrap();
+        let theirs = read_trade_list(&listed(script), IST_MINUTES).unwrap();
         let file = import.strategy.as_ref().unwrap();
         let ours = our_trades(&our_updates(&import, &candles), &candles, file.test.fill);
         let found = compare(&theirs.trades, &ours, &candles, dec("0.05"));

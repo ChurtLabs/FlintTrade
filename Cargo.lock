@@ -392,27 +392,12 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bit-set"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
-dependencies = [
- "bit-vec 0.8.0",
-]
-
-[[package]]
-name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
 dependencies = [
- "bit-vec 0.10.2",
+ "bit-vec",
 ]
-
-[[package]]
-name = "bit-vec"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
 name = "bit-vec"
@@ -823,27 +808,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "csv"
-version = "1.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52cd9d68cf7efc6ddfaaee42e7288d3a99d613d4b50f76ce9827ae0c6e14f938"
-dependencies = [
- "csv-core",
- "itoa",
- "ryu",
- "serde_core",
-]
-
-[[package]]
-name = "csv-core"
-version = "0.1.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "704a3c26996a80471189265814dbc2c257598b96b8a7feae2d31ace646bb9782"
-dependencies = [
- "memchr",
-]
-
-[[package]]
 name = "ctutils"
 version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1035,17 +999,6 @@ name = "fallible-streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
-
-[[package]]
-name = "fancy-regex"
-version = "0.19.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
-dependencies = [
- "bit-set 0.8.0",
- "regex-automata",
- "regex-syntax",
-]
 
 [[package]]
 name = "fastrand"
@@ -1346,8 +1299,6 @@ version = "0.0.0"
 dependencies = [
  "flinttrade-core",
  "flinttrade-strategy",
- "pinewasm_compiler",
- "pinewasm_migrate",
  "pinewasm_parse",
  "pinewasm_span",
  "pinewasm_syntax",
@@ -2572,113 +2523,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "pinewasm_broker"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "libm",
- "serde",
-]
-
-[[package]]
-name = "pinewasm_compiler"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "csv",
- "pinewasm_broker",
- "pinewasm_csil",
- "pinewasm_hir",
- "pinewasm_mir",
- "pinewasm_parse",
- "pinewasm_semantics",
- "pinewasm_span",
- "pinewasm_syntax",
- "pinewasm_tz",
- "pinewasm_vm",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pinewasm_csil"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "pinewasm_hir",
- "pinewasm_mir",
- "pinewasm_span",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "pinewasm_hir"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "pinewasm_broker",
- "pinewasm_span",
- "pinewasm_ta",
- "serde",
-]
-
-[[package]]
-name = "pinewasm_migrate"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "pinewasm_parse",
- "pinewasm_span",
- "pinewasm_syntax",
- "serde",
-]
-
-[[package]]
-name = "pinewasm_mir"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "pinewasm_hir",
- "pinewasm_span",
- "serde",
-]
-
-[[package]]
-name = "pinewasm_num"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "libm",
-]
-
-[[package]]
 name = "pinewasm_parse"
 version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
 dependencies = [
  "pinewasm_span",
  "pinewasm_syntax",
-]
-
-[[package]]
-name = "pinewasm_semantics"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "pinewasm_hir",
- "pinewasm_num",
- "pinewasm_span",
- "pinewasm_syntax",
- "pinewasm_tz",
- "serde_json",
+ "proptest",
 ]
 
 [[package]]
 name = "pinewasm_span"
 version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
 dependencies = [
  "serde",
 ]
@@ -2686,47 +2541,9 @@ dependencies = [
 [[package]]
 name = "pinewasm_syntax"
 version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
 dependencies = [
  "pinewasm_span",
  "serde",
-]
-
-[[package]]
-name = "pinewasm_ta"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "libm",
- "pinewasm_num",
- "serde",
-]
-
-[[package]]
-name = "pinewasm_tz"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "jiff-tzdb 0.1.9",
-]
-
-[[package]]
-name = "pinewasm_vm"
-version = "0.1.0"
-source = "git+https://github.com/artificial-intelligence-edge/PineWASM?rev=7232121b02a50c4ef236cb0c03e45f62126c7e39#7232121b02a50c4ef236cb0c03e45f62126c7e39"
-dependencies = [
- "fancy-regex",
- "pinewasm_broker",
- "pinewasm_csil",
- "pinewasm_hir",
- "pinewasm_mir",
- "pinewasm_num",
- "pinewasm_span",
- "pinewasm_ta",
- "pinewasm_tz",
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -4107,7 +3924,7 @@ checksum = "e0057beec153e39c0e08ea044e450359b6226c78a0b8c9a1d77e232d10d75849"
 dependencies = [
  "anyhow",
  "anymap3",
- "bit-set 0.11.1",
+ "bit-set",
  "derive-new",
  "downcast-rs",
  "dyn-clone",

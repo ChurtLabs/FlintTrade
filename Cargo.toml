@@ -62,15 +62,12 @@ tract-onnx = { version = "=0.23.12", default-features = false }
 # LightGBM). Apache-2.0, pure Rust; it needs no hyper-parameter search, only a
 # fitting budget.
 perpetual = "=2.7.1"
-# flinttrade-strategy-import only: PineWASM reads Pine Script, and runs the
-# original beside the converted strategy so their trades can be compared.
-# AGPL-3.0-only, all Rust. It is not on crates.io, so it is held to one commit;
-# deny.toml allows this repository alone.
-pinewasm_compiler = { git = "https://github.com/artificial-intelligence-edge/PineWASM", rev = "7232121b02a50c4ef236cb0c03e45f62126c7e39" }
-pinewasm_migrate = { git = "https://github.com/artificial-intelligence-edge/PineWASM", rev = "7232121b02a50c4ef236cb0c03e45f62126c7e39" }
-pinewasm_parse = { git = "https://github.com/artificial-intelligence-edge/PineWASM", rev = "7232121b02a50c4ef236cb0c03e45f62126c7e39" }
-pinewasm_span = { git = "https://github.com/artificial-intelligence-edge/PineWASM", rev = "7232121b02a50c4ef236cb0c03e45f62126c7e39" }
-pinewasm_syntax = { git = "https://github.com/artificial-intelligence-edge/PineWASM", rev = "7232121b02a50c4ef236cb0c03e45f62126c7e39" }
+# flinttrade-strategy-import only: PineWASM's parser reads Pine Script. It is
+# not on crates.io, so its source is kept here; crates/pinewasm-parse/README.md
+# says which commit it is.
+pinewasm_parse = { path = "crates/pinewasm-parse" }
+pinewasm_span = { path = "crates/pinewasm-span" }
+pinewasm_syntax = { path = "crates/pinewasm-syntax" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
