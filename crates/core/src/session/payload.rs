@@ -643,6 +643,10 @@ fn read_session(value: &Value) -> Result<Option<OpenSession>, PayloadError> {
 /// Whether `payload` is nonempty, wholly valid calendar evidence (for
 /// `expected_year`, when given) that may replace the calendar held.
 ///
+/// A year's list may run into the year after: Upstox's ends with the next
+/// New Year's Day. It is still the list of `expected_year` alone, and must
+/// hold a date of it.
+///
 /// # Errors
 ///
 /// Where Python raises reading the payload.
@@ -653,14 +657,18 @@ pub fn is_authoritative(payload: &Value, expected_year: Option<i64>) -> Result<b
     if entries.is_empty() {
         return Ok(false);
     }
+    let mut in_year = expected_year.is_none();
     for (entry, _) in entries {
         let Some(day) = entry_date(entry) else {
             return Ok(false);
         };
-        if let Some(year) = expected_year
-            && day[..4].parse::<i64>().ok() != Some(year)
-        {
-            return Ok(false);
+        if let Some(year) = expected_year {
+            let listed = day[..4].parse::<i64>().ok();
+            if listed == Some(year) {
+                in_year = true;
+            } else if listed != year.checked_add(1) {
+                return Ok(false);
+            }
         }
         if let Py::Dict(dict) = view(entry) {
             for key in ["closed_exchanges", "open_exchanges"] {
@@ -677,7 +685,7 @@ pub fn is_authoritative(payload: &Value, expected_year: Option<i64>) -> Result<b
             }
         }
     }
-    Ok(true)
+    Ok(in_year)
 }
 
 /// The calendar's rows, one per date in date order, closures merged.

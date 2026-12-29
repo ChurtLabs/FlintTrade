@@ -48,6 +48,10 @@ const BAN_LIMIT: usize = 64 << 10;
 /// The most bytes a file may unpack to.
 const FILE_LIMIT: u64 = 512 << 20;
 
+/// How the files' servers are told who asks. Upstox's answers 403 to a
+/// caller that does not say.
+const CALLER: &str = "FlintTrade";
+
 /// Reads the files from one address.
 #[derive(Debug, Clone)]
 pub struct ContractFiles {
@@ -62,8 +66,8 @@ pub enum Fetched<T> {
     File(Date, HeaderValue, T),
     /// The file read before has not changed.
     Unchanged,
-    /// No file, one that cannot be read, or one with no date.
-    Failed,
+    /// No file, one that cannot be read, or one with no date, and why.
+    Failed(String),
 }
 
 /// The day in IST a file last changed on.
@@ -91,6 +95,7 @@ impl ContractFiles {
         Ok(Self {
             base: base.trim_end_matches('/').to_owned(),
             http: reqwest::Client::builder()
+                .user_agent(CALLER)
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(CALL_LIMIT)
                 .build()?,
@@ -105,7 +110,9 @@ impl ContractFiles {
         held: Option<&HeaderValue>,
         read: impl FnOnce(&[u8]) -> Option<T> + Send + 'static,
     ) -> Fetched<T> {
-        self.ask(name, held, read).await.unwrap_or(Fetched::Failed)
+        self.ask(name, held, read)
+            .await
+            .unwrap_or_else(Fetched::Failed)
     }
 
     async fn ask<T: Send + 'static>(
@@ -113,31 +120,37 @@ impl ContractFiles {
         name: &str,
         held: Option<&HeaderValue>,
         read: impl FnOnce(&[u8]) -> Option<T> + Send + 'static,
-    ) -> Option<Fetched<T>> {
+    ) -> Result<Fetched<T>, String> {
+        const UNREACHED: &str = "the server could not be reached";
+        const UNREAD: &str = "the file does not read";
         let url = format!("{}/{name}.json.gz", self.base);
         let mut request = self.http.get(url);
         if let Some(held) = held {
             request = request.header(IF_MODIFIED_SINCE, held);
         }
-        let mut response = request.send().await.ok()?;
+        let mut response = request.send().await.map_err(|_| UNREACHED)?;
         match response.status() {
             reqwest::StatusCode::OK => {}
-            reqwest::StatusCode::NOT_MODIFIED if held.is_some() => return Some(Fetched::Unchanged),
-            _ => return None,
+            reqwest::StatusCode::NOT_MODIFIED if held.is_some() => return Ok(Fetched::Unchanged),
+            status => return Err(format!("the server answered {status}")),
         }
-        let changed = response.headers().get(LAST_MODIFIED)?.clone();
-        let day = changed_on(&changed)?;
+        let dated = response.headers().get(LAST_MODIFIED).cloned();
+        let (changed, day) = dated
+            .and_then(|changed| changed_on(&changed).map(|day| (changed, day)))
+            .ok_or("the file has no date")?;
         let mut packed = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
+        while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHED)? {
             if packed.len() + chunk.len() > PACKED_LIMIT {
-                return None;
+                return Err("the file is too large".to_owned());
             }
             packed.extend_from_slice(&chunk);
         }
         let file = tokio::task::spawn_blocking(move || read(&unpack(&packed, FILE_LIMIT)?))
             .await
-            .ok()??;
-        Some(Fetched::File(day, changed, file))
+            .ok()
+            .flatten()
+            .ok_or(UNREAD)?;
+        Ok(Fetched::File(day, changed, file))
     }
 }
 
@@ -177,13 +190,19 @@ pub async fn keep_ban_loaded(
 ) {
     let mut held = None;
     let mut asked = None;
+    let mut failing = false;
     loop {
         let now = clock.now();
         // The list is out the evening before, so one for a later day must
         // not replace today's.
         if is_due(now, held, asked) {
             asked = Some(now);
-            if let Some(list) = files.ban_list(&url).await
+            let list = files.ban_list(&url).await;
+            if list.is_none() && !failing {
+                eprintln!("flinttrade-host: NSE's F&O ban list could not be read; trying again");
+            }
+            failing = list.is_none();
+            if let Some(list) = list
                 && list.day <= now.date()
             {
                 held = Some(list.day);
@@ -244,6 +263,7 @@ pub async fn keep_intraday_loaded(
 }
 
 /// Hands `load` what `read` makes of the file `name`, each time it changes.
+/// Why a file could not be read is said in the log, once until it changes.
 async fn keep<T: Send + 'static>(
     files: ContractFiles,
     name: String,
@@ -253,15 +273,29 @@ async fn keep<T: Send + 'static>(
 ) {
     let mut held: Option<(Date, HeaderValue)> = None;
     let mut asked = None;
+    let mut failing = None;
     loop {
         let now = clock.now();
         if is_due(now, held.as_ref().map(|(day, _)| *day), asked) {
             asked = Some(now);
             let changed = held.as_ref().map(|(_, changed)| changed);
-            if let Fetched::File(day, changed, file) = files.fetch(&name, changed, read).await {
-                load(day, file);
-                held = Some((day, changed));
+            let mut failed = None;
+            match files.fetch(&name, changed, read).await {
+                Fetched::File(day, changed, file) => {
+                    load(day, file);
+                    held = Some((day, changed));
+                }
+                Fetched::Unchanged => {}
+                Fetched::Failed(why) => {
+                    if failing.as_ref() != Some(&why) {
+                        eprintln!(
+                            "flinttrade-host: {name}.json.gz could not be read, {why}; trying again"
+                        );
+                    }
+                    failed = Some(why);
+                }
             }
+            failing = failed;
         }
         tokio::time::sleep(LOOK).await;
     }
@@ -288,6 +322,69 @@ mod tests {
         assert_eq!(unpack(b"[1,2]", 100), None, "not compressed");
         let cut = packed(b"[1,2]");
         assert_eq!(unpack(&cut[..cut.len() - 4], 100), None, "cut short");
+    }
+
+    /// Upstox's file server: 403 to a caller that does not say who it is,
+    /// and 404 for any file but `NSE.json.gz`.
+    async fn file_server() -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut asked = Vec::new();
+                while !asked.ends_with(b"\r\n\r\n") {
+                    asked.push(stream.read_u8().await.expect("request"));
+                }
+                let asked = String::from_utf8(asked).expect("text").to_lowercase();
+                let status = if !asked.contains("\r\nuser-agent: ") {
+                    "403 Forbidden"
+                } else if asked.starts_with("get /nse.json.gz ") {
+                    "200 OK"
+                } else {
+                    "404 Not Found"
+                };
+                let file = packed(b"[]");
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nlast-modified: Mon, 21 Dec 2026 00:32:10 GMT\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    file.len()
+                );
+                stream.write_all(head.as_bytes()).await.expect("head");
+                stream.write_all(&file).await.expect("file");
+            }
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn the_file_server_is_told_who_asks() {
+        let files = ContractFiles::new(&file_server().await).expect("files");
+        let fetched = files
+            .fetch("NSE", None, |file: &[u8]| Some(file.to_vec()))
+            .await;
+        assert!(
+            matches!(&fetched, Fetched::File(_, _, file) if file == b"[]"),
+            "{fetched:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_there_says_why() {
+        let files = ContractFiles::new(&file_server().await).expect("files");
+        let why = |fetched| match fetched {
+            Fetched::Failed(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let missing = files.fetch("BSE", None, |_: &[u8]| Some(())).await;
+        assert_eq!(why(missing), "the server answered 404 Not Found");
+        let unread = files.fetch("NSE", None, |_: &[u8]| None::<()>).await;
+        assert_eq!(why(unread), "the file does not read");
+        let gone = ContractFiles::new("http://127.0.0.1:9").expect("files");
+        let gone = gone.fetch("NSE", None, |_: &[u8]| Some(())).await;
+        assert_eq!(why(gone), "the server could not be reached");
     }
 
     fn at(when: time::PrimitiveDateTime) -> IstDateTime {

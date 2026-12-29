@@ -129,6 +129,43 @@ def test_accepts_supported_authoritative_market_calendar_envelopes(payload: Any)
     assert is_authoritative_market_calendar(payload, expected_year=2026)
 
 
+def _closed(day: str) -> dict[str, Any]:
+    return {"date": day, "holiday_type": "TRADING_HOLIDAY", "closed_exchanges": ["NSE"], "open_exchanges": []}
+
+
+def test_a_list_may_run_into_the_next_year() -> None:
+    # Upstox's list for 2026 ends with New Year's Day 2027.
+    new_year = {
+        "date": "2027-01-01",
+        "description": "New Year Day",
+        "holiday_type": "SPECIAL_TIMING",
+        "closed_exchanges": [],
+        "open_exchanges": [
+            {"exchange": "NSE", "start_time": 1_798_775_100_000, "end_time": 1_798_797_600_000},
+        ],
+    }
+    payload = {"status": "success", "data": [_closed("2026-12-25"), new_year]}
+
+    assert is_authoritative_market_calendar(payload, expected_year=2026)
+    assert normalise_holiday_dates(payload) == ["2026-12-25"]
+    # One day of a year is not that year's list.
+    assert not is_authoritative_market_calendar(payload, expected_year=2027)
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        ["2027-01-01"],
+        ["2025-12-25", "2026-12-25"],
+        ["2026-12-25", "2028-01-01"],
+    ],
+)
+def test_a_list_without_the_year_or_with_a_far_one_is_refused(days: list[str]) -> None:
+    payload = {"status": "success", "data": [_closed(day) for day in days]}
+
+    assert not is_authoritative_market_calendar(payload, expected_year=2026)
+
+
 def test_clock_time_special_session_is_authoritative() -> None:
     payload = {
         "status": "success",

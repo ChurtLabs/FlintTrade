@@ -105,7 +105,8 @@ def get_holidays() -> tuple[Any, int]:
 
         if normalise_holiday_dates is None:
             raise ImportError("holiday response normaliser not available")
-        holidays_list = normalise_holiday_dates(raw, exchange=exchange)
+        # A year's list can run into the next year's first days.
+        holidays_list = [day for day in normalise_holiday_dates(raw, exchange=exchange) if day.startswith(f"{year}-")]
 
         return (
             jsonify(
