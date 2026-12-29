@@ -6,16 +6,16 @@
 //! nearest NIFTY future, and every strike's call and put on the nearest
 //! option expiry, each as FlintTrade names it (`NFO:49229`). The desk's
 //! [`Instrument::Future`] is that future, and [`Instrument::Call`] and
-//! [`Instrument::Put`] at a strike are that expiry's contracts. The test
-//! market's made-up stocks have no id, so they get no live price. No
-//! broker's own key reaches the desk.
+//! [`Instrument::Put`] at a strike are that expiry's contracts. A share's id
+//! and company come from `GET /api/v1/prices/shares`
+//! ([`IdBook::take_shares`]). No broker's own key reaches the desk.
 //!
 //! The same answer carries the lot size of the future and of the option
 //! expiry, as the broker lists the contracts, so [`IdBook::contract`] can
 //! name an instrument's contract for a Practice order: FlintTrade's own
 //! symbol for it (`NIFTY29DEC26FUT`, `NIFTY22DEC2624000CE`), its exchange
-//! and its lot. An instrument with no id, or a lot the engine did not give,
-//! has no contract, and no order is made for it.
+//! and its lot. An instrument with no id, a lot the engine did not give, and
+//! a share for now, has no contract, and no order is made for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,11 +24,12 @@ use flinttrade_core::codes::OptionKind;
 use flinttrade_core::instrument::expiry::format_day_month_year;
 use flinttrade_core::instrument::symbol::{format_future_symbol, format_option_symbol};
 use flinttrade_feed::model::{Detail, InstrumentId};
-use flinttrade_view::engine::PriceInstruments;
 use flinttrade_view::engine::route::PRICE_STREAM_MOST;
+use flinttrade_view::engine::{PriceInstruments, PriceShares};
 use time::Date;
 
 use crate::instrument::Instrument;
+use crate::share::{Listed, Share};
 
 /// What an id stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -100,6 +101,8 @@ pub struct IdBook {
     /// Units in one lot of the options; `None` when the engine gave none.
     pub option_lot: Option<u32>,
     options: BTreeMap<(OptionKind, u32), InstrumentId>,
+    /// Each share's id and company, as the engine named them.
+    shares: BTreeMap<Share, (InstrumentId, String)>,
     targets: BTreeMap<InstrumentId, Target>,
 }
 
@@ -147,6 +150,29 @@ impl IdBook {
         book
     }
 
+    /// Takes the shares the engine named. One whose exchange, code or id
+    /// does not read is left out.
+    pub fn take_shares(&mut self, read: &PriceShares) {
+        for row in &read.shares {
+            let share = Listed::from_code(&row.exchange).and_then(|on| Share::new(on, &row.symbol));
+            let (Some(share), Ok(id)) = (share, row.instrument.parse::<InstrumentId>()) else {
+                continue;
+            };
+            self.targets
+                .insert(id.clone(), Target::Instrument(Instrument::Share(share)));
+            self.shares.insert(share, (id, row.company.clone()));
+        }
+    }
+
+    /// `share`'s company, when the engine named it.
+    #[must_use]
+    pub fn company(&self, share: Share) -> Option<&str> {
+        self.shares
+            .get(&share)
+            .map(|(_, company)| company.as_str())
+            .filter(|company| !company.is_empty())
+    }
+
     /// The id for `instrument`, when it has one.
     #[must_use]
     pub fn id(&self, instrument: Instrument) -> Option<&InstrumentId> {
@@ -156,12 +182,12 @@ impl IdBook {
                 let (kind, _) = instrument.as_option()?;
                 self.options.get(&(kind, strike))
             }
-            Instrument::Stock { .. } => None,
+            Instrument::Share(share) => self.shares.get(&share).map(|(id, _)| id),
         }
     }
 
     /// The contract `instrument` stands for: the future, or an option
-    /// listed on the options' expiry. `None` for a test stock, an
+    /// listed on the options' expiry. `None` for a share, an
     /// instrument with no id, or a lot or expiry the engine did not give.
     #[must_use]
     pub fn contract(&self, instrument: Instrument, underlying: &str) -> Option<Contract> {
@@ -347,7 +373,7 @@ mod tests {
         // Not listed, an id that does not read, and a test stock: no id.
         assert_eq!(book.id(Instrument::Call { strike: 26_050 }), None);
         assert_eq!(book.id(Instrument::Call { strike: 26_100 }), None);
-        assert_eq!(book.id(Instrument::Stock { index: 0 }), None);
+        assert_eq!(book.id(Instrument::test_share(0)), None);
         assert_eq!(book.target(&id("NSE_INDEX:Nifty 50")), Some(Target::Index));
         assert_eq!(
             book.target(&id("NFO:50111")),
@@ -391,7 +417,7 @@ mod tests {
             book.contract(Instrument::Call { strike: 26_050 }, "NIFTY"),
             None
         );
-        assert_eq!(book.contract(Instrument::Stock { index: 0 }, "NIFTY"), None);
+        assert_eq!(book.contract(Instrument::test_share(0), "NIFTY"), None);
         assert_eq!(
             IdBook::default().contract(Instrument::Future, "NIFTY"),
             None
@@ -415,7 +441,7 @@ mod tests {
             Instrument::Future,
             Instrument::Call { strike: 26_000 },
             Instrument::Call { strike: 30_000 },
-            Instrument::Stock { index: 2 },
+            Instrument::test_share(2),
         ]
         .into_iter()
         .collect();

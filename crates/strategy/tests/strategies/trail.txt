@@ -1,0 +1,18 @@
+strategy("RSI with ATR trail", candle="15m", holding="overnight")
+
+r = rsi(close, 14)
+a = atr(14)
+
+floor_price = remember(None)
+
+test(path="nearest_first", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        floor_price = None
+    if crosses_above(r, 35) and position == 0:
+        buy(units=1, id="L")
+        floor_price = close - 2 * a
+    if position > 0:
+        floor_price = max(or_else(floor_price, close - 2 * a), close - 2 * a)
+        protect(stop_price=floor_price, id="L")

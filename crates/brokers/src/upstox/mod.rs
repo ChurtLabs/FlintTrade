@@ -6,11 +6,17 @@
 //! [`mapping::place_request`]. The emergency writes come from one read of
 //! the account (`flatten`). Upstox's GTT orders, but for their cancel,
 //! multi-orders and position conversion are not ported yet and are refused.
+//!
+//! [`UpstoxAccount`] signs an account in and reads it; it cannot write.
 
+mod account;
+mod contracts;
 mod flatten;
 pub mod mapping;
+mod reads;
 mod sdk;
 
+pub use account::UpstoxAccount;
 pub use sdk::SdkTransport;
 
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};

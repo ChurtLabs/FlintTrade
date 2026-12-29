@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::feed::STRIKE_STEP;
 use crate::instrument::Instrument;
 use crate::quotes::Quote;
+use crate::share_find::Found;
 use crate::watchlist::{MAX_ITEMS, Watchlist};
 
 /// How many strikes either side of the money the Add symbol menu offers.
@@ -80,8 +81,9 @@ pub struct ChoiceGroup {
     pub choices: Vec<Choice>,
 }
 
-/// The Add symbol menu for `list`: the future, the stocks, and the options
-/// around the money at `atm`, those on the list already greyed.
+/// The Add symbol menu for `list`: the future and the options around the
+/// money at `atm`, those on the list already greyed. Shares are found by
+/// typing ([`found_choices`]).
 #[must_use]
 pub fn add_choices(list: &Watchlist, atm: f64) -> Vec<ChoiceGroup> {
     let choice = |instrument: Instrument, label: String| Choice {
@@ -95,13 +97,6 @@ pub fn add_choices(list: &Watchlist, atm: f64) -> Vec<ChoiceGroup> {
             choices: vec![choice(Instrument::Future, Instrument::Future.symbol())],
         },
         ChoiceGroup {
-            heading: desk::STOCKS,
-            choices: Instrument::stocks()
-                .into_iter()
-                .map(|s| choice(s, s.name()))
-                .collect(),
-        },
-        ChoiceGroup {
             heading: desk::OPTIONS,
             choices: option_choices(atm)
                 .into_iter()
@@ -109,6 +104,27 @@ pub fn add_choices(list: &Watchlist, atm: f64) -> Vec<ChoiceGroup> {
                 .collect(),
         },
     ]
+}
+
+/// The shares a search found, as choices for `list`: each one's code and
+/// company, those on the list already greyed.
+#[must_use]
+pub fn found_choices(list: &Watchlist, found: &[Found]) -> Vec<Choice> {
+    found
+        .iter()
+        .map(|f| {
+            let instrument = Instrument::Share(f.share);
+            Choice {
+                instrument,
+                label: if f.company.is_empty() {
+                    f.share.label()
+                } else {
+                    format!("{}  {}", f.share.label(), f.company)
+                },
+                enabled: !list.items.contains(&instrument),
+            }
+        })
+        .collect()
 }
 
 /// Whether `list` can take another symbol.
@@ -138,15 +154,20 @@ pub struct Row {
     pub priced: bool,
 }
 
-/// The row for `instrument` at `quote`: dashes without one.
+/// The row for `instrument` at `quote`: dashes without one. `company` is
+/// shown under a share's code; without it the exchange is.
 #[must_use]
-pub fn row(instrument: Instrument, quote: Option<Quote>) -> Row {
+pub fn row(instrument: Instrument, company: Option<&str>, quote: Option<Quote>) -> Row {
     let text =
         |f: fn(&Quote) -> String| quote.as_ref().map_or_else(|| desk::NO_VALUE.to_owned(), f);
     Row {
         instrument,
         symbol: instrument.short(),
-        name: instrument.name(),
+        name: match (company, instrument.as_share()) {
+            (Some(company), _) => company.to_owned(),
+            (None, Some(share)) => share.exchange.code().to_owned(),
+            (None, None) => instrument.symbol(),
+        },
         last: text(Quote::last_text),
         change: text(Quote::change_text),
         change_pct: text(Quote::change_pct_text),
@@ -206,11 +227,11 @@ mod tests {
         let groups = add_choices(&list, 24_000.0);
         assert_eq!(
             groups.iter().map(|g| g.heading).collect::<Vec<_>>(),
-            [desk::FUTURE, desk::STOCKS, desk::OPTIONS]
+            [desk::FUTURE, desk::OPTIONS]
         );
         assert!(!groups[0].choices[0].enabled);
-        assert!(groups[2].choices.iter().all(|c| c.enabled));
-        assert_eq!(groups[2].choices.len(), 10);
+        assert!(groups[1].choices.iter().all(|c| c.enabled));
+        assert_eq!(groups[1].choices.len(), 10);
     }
 
     #[test]
@@ -218,7 +239,7 @@ mod tests {
         for instrument in [
             Instrument::Future,
             Instrument::option(OptionKind::Put, 24_050),
-            Instrument::Stock { index: 0 },
+            Instrument::test_share(0),
         ] {
             assert_eq!(from_key(&key(instrument)), Some(instrument));
         }
@@ -229,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_symbol_without_a_quote_shows_dashes_not_a_price() {
-        let row = row(Instrument::Future, None);
+        let row = row(Instrument::Future, None, None);
         assert_eq!(row.last, desk::NO_VALUE);
         assert_eq!(row.change, desk::NO_VALUE);
         assert_eq!(row.change_pct, desk::NO_VALUE);
@@ -243,7 +264,7 @@ mod tests {
             last: Decimal::new(2_401_235, 2),
             prev_close: Some(Decimal::new(2_400_000, 2)),
         };
-        let row = row(Instrument::Future, Some(quote));
+        let row = row(Instrument::Future, None, Some(quote));
         assert_eq!(row.last, "24,012.35");
         assert_eq!(row.change, "+12.35");
         assert_eq!(row.change_pct, "+0.05%");

@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn a_feed_fills_the_same_widget_through_the_filters() {
         let feed = Fixed(vec![
-            story(40, Topic::Stocks, vec![Instrument::Stock { index: 1 }]),
+            story(40, Topic::Stocks, vec![Instrument::test_share(1)]),
             story(30, Topic::Markets, vec![Instrument::Future]),
             story(20, Topic::Commodities, Vec::new()),
         ]);

@@ -112,6 +112,23 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
             "status": "success", "exchange": "BSE", "year": 2026,
             "holidays": [], "count": 0, "source": "fallback"
         }),
+        // What Flask knows of an Upstox account it cannot sign in.
+        ("GET", "/api/v1/native/accounts") => json!({"status": "success", "data": {"accounts": [
+            {"adapter_id": "upstox", "account_id": "main", "label": "Mine", "has_session": false,
+             "expires_at": null, "read_only": false, "read_smoke_ok": false, "needs_relogin": true,
+             "login_error": "old"},
+            {"adapter_id": "dhan", "account_id": "main", "label": "Other", "has_session": false},
+        ]}}),
+        ("GET", "/api/v1/accounts/status") => json!({"status": "success", "data": {
+            "accounts": [
+                {"broker": "upstox", "account_id": "main", "enabled": false, "connected": false,
+                 "authenticated": false, "needs_reauth": true, "login_retryable": false,
+                 "error": "Needs fresh native broker login.", "expires_at": null},
+                {"broker": "dhan", "account_id": "main", "enabled": true, "connected": false,
+                 "authenticated": false, "needs_reauth": true, "error": "x"},
+            ],
+            "summary": {"total": 2, "connected": 0, "authenticated": 0, "needs_reauth": 2},
+        }}),
         _ => json!({"from": "flask", "path": path}),
     };
     Response::builder()
@@ -159,7 +176,7 @@ pub async fn send(
     let mut stream = TcpStream::connect(addr).await.expect("connect");
     stream.write_all(text.as_bytes()).await.expect("write");
     let mut reply = Vec::new();
-    let _ = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut reply)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(60), stream.read_to_end(&mut reply)).await;
     let reply = String::from_utf8_lossy(&reply).into_owned();
     let status = reply
         .split(' ')

@@ -28,11 +28,21 @@
 //!   (`flinttrade_core::ai_orders`), then the five layers and the gate, then
 //!   the router, each step taking only the previous step's output.
 //!
+//! Before any of that an account signs in and is read, and every broker does
+//! both through the same two traits:
+//!
+//! - [`signin`] is [`BrokerSignIn`]: the ways a broker lets a person sign in,
+//!   and the [`BrokerSession`] each gives.
+//! - [`account`] is [`AccountReads`]: funds, holdings, positions, orders and
+//!   trades as [`flinttrade_core::accounts::book`] shapes them.
+//!   [`upstox::UpstoxAccount`] is the first broker with both.
+//!
 //! Money stays exact: request bodies are written from decimals, never through
 //! a float. The access token is an [`AccessToken`], which never prints.
 //!
-//! Nothing here is wired into the engine yet.
+//! The host serves sign-in and the reads. No Live write is wired in yet.
 
+pub mod account;
 pub mod ai_tools;
 pub mod broker;
 pub mod emergency;
@@ -41,13 +51,16 @@ pub mod gated;
 pub mod live;
 pub mod router;
 pub mod secret;
+pub mod signin;
 pub mod transport;
 pub mod upstox;
 
 mod number;
 
+pub use account::{AccountReads, BrokerAccount, MarketReads, ReadError};
 pub use broker::{Broker, PlaceAck, WriteSummary};
 pub use error::WriteError;
 pub use gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};
 pub use secret::AccessToken;
+pub use signin::{BrokerSession, BrokerSignIn, Secret, SignInError};
 pub use transport::{Method, Request, Response, Transport, TransportError};

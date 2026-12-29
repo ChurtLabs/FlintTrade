@@ -651,26 +651,33 @@ impl AccountStore {
 }
 
 /// Whether the workspace at `root` holds the credential vault's master
-/// password: a file of the user's own, not a link, with something in it.
-/// One that cannot be read counts as none, so Setup still asks for it.
+/// password, as [`vault_password`] reads it. One that cannot be read counts
+/// as none, so Setup still asks for it.
 #[must_use]
 pub fn vault_open(root: &Path) -> bool {
+    vault_password(root).is_some()
+}
+
+/// The credential vault's master password from the workspace at `root`: the
+/// text of a file of the user's own, not a link, without the space around it.
+/// `None` when there is none or it cannot be read.
+#[must_use]
+pub fn vault_password(root: &Path) -> Option<String> {
     let path = root.join(MASTER_PASSWORD_FILE);
     if !matches!(
         files::check_file(&path),
         Ok(true) | Err(files::FileProblem::NotHardened)
     ) {
-        return false;
+        return None;
     }
-    let mut bytes = Vec::new();
+    let mut text = String::new();
     let read = fs::File::open(&path).and_then(|file| {
         file.take(LONGEST_MASTER_PASSWORD + 1)
-            .read_to_end(&mut bytes)
+            .read_to_string(&mut text)
     });
-    let open = matches!(read, Ok(length) if length as u64 <= LONGEST_MASTER_PASSWORD)
-        && std::str::from_utf8(&bytes).is_ok_and(|text| !text.trim().is_empty());
-    bytes.fill(0);
-    open
+    let read = matches!(read, Ok(length) if length as u64 <= LONGEST_MASTER_PASSWORD);
+    let password = text.trim();
+    (read && !password.is_empty()).then(|| password.to_owned())
 }
 
 fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
