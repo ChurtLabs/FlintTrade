@@ -710,6 +710,114 @@
       "effective_from": "2026-04-01",
       "effective_to": null,
       "citation": "Finance Act, 2026: when an option is exercised the buyer pays STT of 0.15% of the settlement value from 1 April 2026."
+    },
+    {
+      "exchange": "ANY",
+      "segment": "currency_futures",
+      "component": "stt",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0",
+      "per_contract_inr": "0",
+      "effective_from": "2004-10-01",
+      "effective_to": null,
+      "citation": "No transaction tax is charged on currency derivatives (Zerodha charge list, read 29 December 2026)."
+    },
+    {
+      "exchange": "ANY",
+      "segment": "currency_futures",
+      "component": "stamp_duty",
+      "side": "buy",
+      "basis": "turnover",
+      "rate": "0.000001",
+      "per_contract_inr": "0",
+      "effective_from": "2020-07-01",
+      "effective_to": null,
+      "citation": "Uniform stamp duty from 1 July 2020: 0.0001% on the buy side of currency derivatives."
+    },
+    {
+      "exchange": "ANY",
+      "segment": "currency_options",
+      "component": "stt",
+      "side": "both",
+      "basis": "premium",
+      "rate": "0",
+      "per_contract_inr": "0",
+      "effective_from": "2004-10-01",
+      "effective_to": null,
+      "citation": "No transaction tax is charged on currency derivatives (Zerodha charge list, read 29 December 2026)."
+    },
+    {
+      "exchange": "ANY",
+      "segment": "currency_options",
+      "component": "stamp_duty",
+      "side": "buy",
+      "basis": "premium",
+      "rate": "0.000001",
+      "per_contract_inr": "0",
+      "effective_from": "2020-07-01",
+      "effective_to": null,
+      "citation": "Uniform stamp duty from 1 July 2020: 0.0001% on the buy side of currency derivatives."
+    },
+    {
+      "exchange": "NSE",
+      "segment": "currency_futures",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0.000004",
+      "per_contract_inr": "0",
+      "effective_from": "2024-10-01",
+      "effective_to": null,
+      "citation": "NSE currency futures: ₹0.35 per lakh of turnover from 1 October 2024 (Zerodha bulletin, 28 September 2024), with the ₹0.05 per lakh investor-protection contribution on top (Zerodha charge list, read 29 December 2026)."
+    },
+    {
+      "exchange": "NSE",
+      "segment": "currency_options",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "premium",
+      "rate": "0.000331",
+      "per_contract_inr": "0",
+      "effective_from": "2024-10-01",
+      "effective_to": null,
+      "citation": "NSE currency options: ₹31.10 per lakh of premium from 1 October 2024 (Zerodha bulletin, 28 September 2024), with the ₹2 per lakh investor-protection contribution on top (Zerodha charge list, read 29 December 2026)."
+    },
+    {
+      "exchange": "BSE",
+      "segment": "currency_futures",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "turnover",
+      "rate": "0.0000045",
+      "per_contract_inr": "0",
+      "effective_from": "2024-10-01",
+      "effective_to": null,
+      "citation": "BSE currency futures: ₹0.45 per lakh of turnover from 1 October 2024 (Zerodha bulletin, 28 September 2024; same on its charge list, read 29 December 2026)."
+    },
+    {
+      "exchange": "BSE",
+      "segment": "currency_options",
+      "component": "exchange_transaction",
+      "side": "both",
+      "basis": "premium",
+      "rate": "0.00001",
+      "per_contract_inr": "0",
+      "effective_from": "2024-10-01",
+      "effective_to": null,
+      "citation": "BSE currency options: ₹1 per lakh of premium, unchanged on 1 October 2024 (Zerodha bulletin, 28 September 2024; same on its charge list, read 29 December 2026)."
+    },
+    {
+      "exchange": "MCX",
+      "segment": "commodity_options",
+      "component": "stt",
+      "side": "exercise",
+      "basis": "settlement",
+      "rate": "0.000001",
+      "per_contract_inr": "0",
+      "effective_from": "2018-04-01",
+      "effective_to": null,
+      "citation": "Finance Act, 2018 (Commodities Transaction Tax, section 117): when an option on a commodity derivative is exercised the buyer pays 0.0001% of the settlement price, which the clearing corporation NCCL takes as the strike price."
     }
   ]
 }

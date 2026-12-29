@@ -122,7 +122,8 @@ impl Account {
             .expect("modified");
         assert_eq!(self.tick(at(10, 5, 0), "NFO", symbol, "117.4"), 1);
 
-        let mut dollars = PlaceRequest::market("USDINR26DECFUT", "CDS", Side::Buy, 1000, d("85.2"));
+        let mut dollars =
+            PlaceRequest::market("EURUSD26DECFUT", "CDS", Side::Buy, 1000, d("1.0823"));
         dollars.product = Product::Nrml;
         self.place(at(10, 6, 0), &dollars);
         let mut itc = PlaceRequest::market("ITC", "NSE", Side::Buy, 5, d("400"));

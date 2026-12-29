@@ -999,7 +999,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn scan_alerts_name_symbols_as_they_start_to_match() {
         let amber = Instrument::test_share(0);
-        let fut = Instrument::Future;
+        let fut = Instrument::NIFTY_FUT;
         let scan = |symbols: Vec<Instrument>| vec![(4_u32, "RSI strong".to_owned(), symbols)];
         let mut watch = ScanWatch::default();
         assert!(watch.due(1));

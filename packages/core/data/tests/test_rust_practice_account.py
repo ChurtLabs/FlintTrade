@@ -38,7 +38,7 @@ def test_python_reads_and_goes_on_from_an_account_rust_changed(account):
         square_off = trades[0]
         assert square_off["strategy"] == "SQUAREOFF"
         assert square_off["charges_breakdown"]["total"] == square_off["charges"]
-        assert [row for row in trades if row["symbol"] == "USDINR26DECFUT"][0]["charges_breakdown"] is None
+        assert [row for row in trades if row["symbol"] == "EURUSD26DECFUT"][0]["charges_breakdown"] is None
 
         margin = capital["used_margin"]
         placed = engine.place_order("INFY", "NSE", "BUY", 2, 1500.0, order_type="LIMIT")

@@ -14,6 +14,7 @@
 //! - [`listing`]: each contract's lot size and freeze from the broker's daily
 //!   file.
 //! - [`expiry`]: expiry weekdays and contract expiry dates.
+//! - [`expiry_history`]: the expiry day and settlement method in force on a date.
 //! - [`tick`]: rounding a price to a tick.
 //! - [`status`]: the typed order status and the broker spellings that map to it.
 //! - [`symbol`]: the contract spellings the tables are keyed by.
@@ -35,11 +36,14 @@
 //! never a silent default. Where today's Python falls back instead, the
 //! difference is listed in the known-failures register in `docs/RUST.md`.
 
+pub mod brokerage;
 pub mod charges;
 pub mod expiry;
+pub mod expiry_history;
 pub mod freeze;
 pub mod listing;
 pub mod lots;
+pub mod nse_daily;
 pub mod rules;
 pub mod status;
 pub mod symbol;

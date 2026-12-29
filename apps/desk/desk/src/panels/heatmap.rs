@@ -191,7 +191,7 @@ impl ScreenPanel for HeatmapPanel {
                 .links
                 .read(cx)
                 .links
-                .follow(self.link, Instrument::Future);
+                .follow(self.link, Instrument::NIFTY_FUT);
             (i, self.link)
         });
         Screen::Heatmap(screen(self.source, lists, (&symbols, name), market, linked))
@@ -330,7 +330,7 @@ mod tests {
             &lists,
             (&symbols, desk::ALL_SYMBOLS.to_owned()),
             &market,
-            Some((Instrument::Future, LinkColour::Blue)),
+            Some((Instrument::NIFTY_FUT, LinkColour::Blue)),
         ));
         assert_eq!(m.tiles.len(), symbols.len());
         let expected = heatmap_view::tiles(market.feed.as_ref().expect("feed"), &symbols);
@@ -339,7 +339,7 @@ mod tests {
             assert_eq!(tile.change_pct, want.change_pct);
             assert_eq!(tile.step, step(want.bucket));
         }
-        assert_eq!(m.chosen, Some(watch_view::key(Instrument::Future)));
+        assert_eq!(m.chosen, Some(watch_view::key(Instrument::NIFTY_FUT)));
         assert_eq!(m.link.as_deref(), Some("link-blue"));
         assert_eq!(m.legend.len(), screen::STEPS);
         assert!(m.sources[0].chosen);

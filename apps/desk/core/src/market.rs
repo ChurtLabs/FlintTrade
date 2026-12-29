@@ -11,10 +11,13 @@
 //! running desk.
 
 use crate::candles::Series;
+use crate::chain_view::window;
 use crate::feed::{Feed, OptionCandles};
 use crate::instrument::Instrument;
+use crate::live::book::Chain;
 use crate::live::prices::LivePrices;
 use crate::quotes::{self, Quote};
+use crate::underlying::{Strike, Underlying};
 
 /// The desk's market.
 pub struct Market {
@@ -62,17 +65,49 @@ impl Market {
         }
     }
 
-    /// The strike nearest the money.
+    /// `underlying`'s strike nearest the money. The test market has only
+    /// NIFTY's.
     #[must_use]
-    pub fn atm_strike(&self) -> Option<u32> {
+    pub fn atm_strike(&self, underlying: Underlying) -> Option<Strike> {
         match &self.feed {
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a strike on the test market's grid"
-            )]
-            Some(feed) => Some(feed.atm_strike.round() as u32),
-            None => self.live.atm_strike(),
+            Some(feed) => (underlying == Underlying::NIFTY)
+                .then(|| Strike::rupees(feed.atm_strike.round() as u32)),
+            None => self.live.atm_strike(underlying),
+        }
+    }
+
+    /// `underlying`'s listed strikes, `each_side` either side of the one at
+    /// the money and that one, lowest first.
+    #[must_use]
+    pub fn strikes_near(&self, underlying: Underlying, each_side: usize) -> Vec<Strike> {
+        let Some(atm) = self.atm_strike(underlying) else {
+            return Vec::new();
+        };
+        let listed = match &self.feed {
+            Some(feed) => feed
+                .chain
+                .iter()
+                .map(|row| Strike::rupees(row.strike.round() as u32))
+                .collect(),
+            None => self
+                .live
+                .book()
+                .and_then(|book| book.chain(underlying))
+                .map(Chain::strikes)
+                .unwrap_or_default(),
+        };
+        window(&listed, atm, each_side)
+    }
+
+    /// Whether the widgets can show `underlying`'s contracts now.
+    #[must_use]
+    pub fn has_chain(&self, underlying: Underlying) -> bool {
+        match &self.feed {
+            Some(_) => underlying == Underlying::NIFTY,
+            None => self
+                .live
+                .book()
+                .is_some_and(|book| book.chain(underlying).is_some()),
         }
     }
 
@@ -80,7 +115,9 @@ impl Market {
     #[must_use]
     pub fn series(&self, instrument: Instrument, cache: &mut OptionCandles) -> Option<Series> {
         match &self.feed {
-            Some(feed) => Some(feed.series_for(instrument, cache)),
+            Some(feed) => feed
+                .has(instrument)
+                .then(|| feed.series_for(instrument, cache)),
             None => self.live.series(instrument),
         }
     }
@@ -123,11 +160,11 @@ mod tests {
     fn the_shipped_market_starts_empty_and_takes_live_prices() {
         let mut market = Market::empty();
         assert!(!market.has_prices());
-        assert_eq!(market.quote(Instrument::Future), None);
-        assert_eq!(market.atm_strike(), None);
+        assert_eq!(market.quote(Instrument::NIFTY_FUT), None);
+        assert_eq!(market.atm_strike(Underlying::NIFTY), None);
         assert!(
             market
-                .series(Instrument::Future, &mut OptionCandles::default())
+                .series(Instrument::NIFTY_FUT, &mut OptionCandles::default())
                 .is_none()
         );
         market.live.set_book(IdBook::from_engine(&engine_answer()));
@@ -142,23 +179,24 @@ mod tests {
             market.feed.is_none(),
             "no simulator price in the running desk"
         );
-        let future = market.quote(Instrument::Future).expect("future");
+        let future = market.quote(Instrument::NIFTY_FUT).expect("future");
         assert_eq!(future.last_text(), "25,978.15");
         assert_eq!(future.change_text(), "-22.85");
         assert_eq!(future.change_pct_text(), "-0.09%");
         assert_eq!(
-            market
-                .quote(Instrument::Put { strike: 25_950 })
-                .map(|q| q.last),
+            market.quote(Instrument::nifty_put(25_950)).map(|q| q.last),
             Some(Decimal::new(8840, 2))
         );
-        assert_eq!(market.atm_strike(), Some(26_000));
+        assert_eq!(
+            market.atm_strike(Underlying::NIFTY),
+            Some(Strike::rupees(26_000))
+        );
         // A watchlist row for a share the engine does not know has no live price.
         assert_eq!(market.quote(Instrument::test_share(1)), None);
         // The chart's series carries the last price, as a float only for
         // drawing.
         let series = market
-            .series(Instrument::Future, &mut OptionCandles::default())
+            .series(Instrument::NIFTY_FUT, &mut OptionCandles::default())
             .expect("series");
         assert!((series.last - 25_978.15).abs() < 1e-9);
         // Live updates in one minute and the next: one closed candle.
@@ -169,7 +207,7 @@ mod tests {
             );
         }
         let series = market
-            .series(Instrument::Future, &mut OptionCandles::default())
+            .series(Instrument::NIFTY_FUT, &mut OptionCandles::default())
             .expect("series");
         assert_eq!(series.candles.len(), 2);
         assert!((series.candles[0].high - 25_990.5).abs() < 1e-9);
