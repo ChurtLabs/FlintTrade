@@ -1,0 +1,16 @@
+# Trend following on daily prices, a well-known slow idea: hold the fund while
+# yesterday closed above its average, and hold cash while it did not.
+# An example to read, change and test. It makes no promise of a profit.
+strategy("Daily trend", candle="5m", holding="overnight")
+
+days = setting(50, min=2, max=250, step=1, label="Days in the average")
+
+yesterday = larger("1d", close, previous=True)
+average = larger("1d", sma(close, days), previous=True)
+
+# The day's first candle only decides, so no order meets its opening trade.
+def on_candle():
+    if new_day and position == 0 and yesterday > average:
+        buy(equity_percent=95)
+    if new_day and position > 0 and yesterday < average:
+        close_position()

@@ -1,0 +1,1 @@
+( {cash} ( ( {cash} ( [0] 5 minute supertrend( 7,3 ) < [0] 5 minute close or [0] 5 minute close crossed above [0] 5 minute upper bollinger band( 20,2 ) ) ) and market cap > 500 and latest count( 5, 1 where latest close > latest open ) >= 3 and not ( monthly close < monthly open ) and abs( latest close - latest open ) / latest open * 100 < 2 ) )

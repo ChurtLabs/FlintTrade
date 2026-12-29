@@ -1,0 +1,9 @@
+# The simple rule the opening range breakout must beat: buy after the day's
+# first candle and hold until the square-off.
+strategy("Hold the day", candle="5m", holding="intraday")
+
+exits(square_off="15:15", last_entry="09:30", entries_per_day=1)
+
+def on_candle():
+    if new_day:
+        buy(equity_percent=95)

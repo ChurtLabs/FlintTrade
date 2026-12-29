@@ -1,0 +1,63 @@
+LeftOut | import backtrader as bt
+LeftOut | import datetime
+Blank | 
+Blank | 
+Converted | class OpeningRange(bt.Strategy):
+Converted |     def __init__(self):
+Converted |         self.high_of_range = None
+Converted |         self.low_of_range = None
+Converted |         self.day = None
+Blank | 
+Converted |     def next(self):
+Converted |         now = self.data.datetime.time(0)
+    -> a candle's time here is when it opened
+Converted |         today = self.data.datetime.date(0)
+Converted |         if today != self.day:
+Converted |             self.day = today
+    -> here the rules ask whether a new day has begun
+Converted |             self.high_of_range = self.data.high[0]
+Converted |             self.low_of_range = self.data.low[0]
+Converted |             return
+Converted |         if now < datetime.time(10, 0):
+Converted |             self.high_of_range = max(self.high_of_range, self.data.high[0])
+Converted |             self.low_of_range = min(self.low_of_range, self.data.low[0])
+Converted |             return
+Converted |         if now >= datetime.time(15, 0):
+Converted |             if self.position:
+Converted |                 self.close()
+Converted |             return
+Converted |         if not self.position:
+Converted |             if self.data.close[0] > self.high_of_range:
+Converted |                 self.buy(size=1)
+Converted |             elif self.data.close[0] < self.low_of_range:
+Converted |                 self.sell(size=1)
+Blank | 
+Blank | 
+Converted | cerebro = bt.Cerebro()
+Converted | cerebro.addstrategy(OpeningRange)
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1, timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.broker.setcash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("OpeningRange", candle="15m", holding="overnight")
+
+high_of_range = remember(None)
+low_of_range = remember(None)
+
+def on_candle():
+    if new_day:
+        high_of_range = high
+        low_of_range = low
+    elif time < "10:00":
+        high_of_range = max(high_of_range, high)
+        low_of_range = min(low_of_range, low)
+    elif time >= "15:00":
+        if position != 0:
+            close_position()
+    elif position == 0:
+        if close > high_of_range:
+            buy(units=1)
+        elif close < low_of_range:
+            sell(units=1)

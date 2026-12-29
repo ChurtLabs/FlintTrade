@@ -1,0 +1,44 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+LeftOut | import talib as ta
+LeftOut | from backtesting import Backtest, Strategy
+Blank | 
+Converted | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | data['EMA_slow'] = ta.EMA(data.Close, timeperiod=50)
+Converted | data['EMA_fast'] = ta.EMA(data['Close'], timeperiod=20)
+Converted | data['RSI'] = ta.RSI(data['Close'], 14)
+Converted | data['signal'] = np.where((data['EMA_fast'] > data['EMA_slow']) & (data['RSI'] < 45), 1,
+Converted |                           np.where((data['EMA_fast'] < data['EMA_slow']) & (data['RSI'] > 55), -1, 0))
+Blank | 
+Blank | 
+Converted | class Precomputed(Strategy):
+Converted |     def init(self):
+Converted |         self.signal = self.I(lambda: self.data.signal)
+Blank | 
+Converted |     def next(self):
+Converted |         if self.signal[-1] == 1 and not self.position.is_long:
+LeftOut |             self.position.close()
+Converted |             self.buy(size=4)
+Converted |         elif self.signal[-1] == -1 and self.position.is_long:
+Converted |             self.position.close()
+Blank | 
+Blank | 
+Converted | bt = Backtest(data, Precomputed, cash=1000000)
+LeftOut | bt.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("Precomputed", candle="15m", holding="overnight")
+
+EMA_slow = ema(close, 50)
+EMA_fast = ema(close, 20)
+RSI = rsi(close, 14)
+signal = 1 if EMA_fast > EMA_slow and RSI < 45 else -(1) if EMA_fast < EMA_slow and RSI > 55 else 0
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(signal[1]):
+        if signal == 1 and position <= 0:
+            buy(units=4)
+        elif signal == -(1) and position > 0:
+            close_position()

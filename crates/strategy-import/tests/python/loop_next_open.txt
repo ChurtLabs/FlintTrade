@@ -1,0 +1,46 @@
+LeftOut | import pandas as pd
+Blank | 
+Converted | data = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | data['High20'] = data['High'].shift(1).rolling(20).max()
+Converted | data['Low10'] = data['Low'].shift(1).rolling(10).min()
+Blank | 
+Converted | pos = 0
+Converted | buy_prices, sell_prices = [], []
+Blank | 
+Converted | n = len(data)
+Converted | for i in range(20, n - 1):
+Converted |     if pos == 0 and data['Close'].iat[i] > data['High20'].iat[i]:
+Converted |         pos = 1
+LeftOut |         buy_prices.append(data['Open'].iat[i + 1])
+Converted |     elif pos == 1 and data['Close'].iat[i] < data['Low10'].iat[i]:
+Converted |         pos = 0
+LeftOut |         sell_prices.append(data['Open'].iat[i + 1])
+Blank | 
+LeftOut | profit = sum(s - b for b, s in zip(buy_prices, sell_prices))
+    -> it is written in a way that isn't read yet
+LeftOut | print(profit)
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and keeps its own account of its trades, which is left out. Here it holds as many units as the setting called units, bought or sold at the open of the candle after the one on which pos changes, also where the script counts another price, such as its stop.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+# How many units to hold.
+units = setting(1)
+
+High20 = highest(high[1], 20)
+Low10 = lowest(low[1], 10)
+
+pos = remember(0)
+
+def on_candle():
+    # The script's loop starts with this candle.
+    if candle_number >= 20:
+        if pos == 0 and close > High20:
+            pos = 1
+        elif pos == 1 and close < Low10:
+            pos = 0
+        if pos > 0:
+            if position == 0:
+                buy(units=units)
+        elif position != 0:
+            close_position()

@@ -59,7 +59,7 @@ impl Report {
 
 /// The marks while an import is read. A statement marks all its lines, then
 /// the statements inside it mark theirs over it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Marks {
     lines: Vec<Line>,
     /// How deeply nested the statement was that marked each line; 0 for none.

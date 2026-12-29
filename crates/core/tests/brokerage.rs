@@ -6,7 +6,7 @@ use flinttrade_core::orders::brokerage::{
     BrokerSegment, Channel, Extra, Fee, Liquidity, broker_rate, brokerage, delta_fee, estimate,
     extra_charge, funding_payment, plans,
 };
-use flinttrade_core::orders::charges::Segment;
+use flinttrade_core::orders::charges::{FundKind, Segment};
 use rust_decimal::Decimal;
 use time::Date;
 use time::macros::date;
@@ -206,6 +206,13 @@ fn a_segment_reads_from_the_fill_and_the_product() {
         BrokerSegment::of(Segment::SensexOptions, "MIS"),
         Some(BrokerSegment::EquityOptions)
     );
+    let fund = Segment::EquityDelivery.of_fund(FundKind::Equity);
+    for (product, segment) in [
+        ("CNC", BrokerSegment::Delivery),
+        ("MTF", BrokerSegment::Mtf),
+    ] {
+        assert_eq!(BrokerSegment::of(fund, product), Some(segment));
+    }
     assert_eq!(BrokerSegment::of(Segment::Any, ""), None);
 }
 

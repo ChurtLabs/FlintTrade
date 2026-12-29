@@ -72,11 +72,11 @@ def verify(tool: str, expected: str, output: Path | None) -> int:
 
 
 def native_inputs() -> dict:
-    # The tick engine is flinttrade-backtest-py over flinttrade-backtest and
-    # flinttrade-core in the root Cargo workspace, built by packages/core/ticks.
+    # The tick engine is flinttrade-backtest-py over flinttrade-backtest,
+    # flinttrade-strategy and flinttrade-core in the root Cargo workspace, built by packages/core/ticks.
     package = ROOT / "packages/core/ticks"
     paths = [ROOT / name for name in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core/ticks/pyproject.toml"]]
-    for crate in ("core", "backtest", "backtest-py"):
+    for crate in ("core", "strategy", "backtest", "backtest-py"):
         paths.append(ROOT / "crates" / crate / "Cargo.toml")
         paths += sorted((ROOT / "crates" / crate / "src").rglob("*.rs"))
     paths += sorted((package / "python").rglob("*.py"))

@@ -1,0 +1,68 @@
+LeftOut | import pandas as pd
+Blank | 
+Converted | df = pd.read_csv('data.csv')
+Converted | ma = df['Close'].rolling(20).mean()
+Converted | sd = df['Close'].rolling(20).std()
+Converted | df['upper'] = ma + 2 * sd
+Converted | df['lower'] = ma - 2 * sd
+Converted | df['middle'] = ma
+Blank | 
+Converted | position = None
+Converted | signals = []
+Blank | 
+Converted | for i in range(20, len(df)):
+Converted |     price = df.loc[i, 'Close']
+Converted |     prev = df.iloc[i - 1]
+Converted |     curr = df.iloc[i]
+Blank | 
+Converted |     if position is None:
+Converted |         if prev['Close'] < prev['lower'] and price > curr['lower']:
+Converted |             position = 'LONG'
+Converted |         elif prev['Close'] > prev['upper'] and price < curr['upper']:
+Converted |             position = 'SHORT'
+Converted |     elif position == 'LONG' and price >= curr['middle']:
+Converted |         position = None
+Converted |     elif position == 'SHORT' and price <= curr['middle']:
+Converted |         position = None
+LeftOut |     signals.append(position)
+Blank | 
+LeftOut | df['signal'] = pd.Series(signals)
+    -> it is what the loop leaves at its end
+LeftOut | print(df['signal'].value_counts())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and keeps its own account of its trades, which is left out. Here it holds as many units as the setting called units, bought or sold at the close of the candle on which position changes, also where the script counts another price, such as its stop.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+# How many units to hold.
+units = setting(1)
+
+ma = sma(close, 20)
+sd = (bollinger_upper(close, 20, 1) - bollinger_middle(close, 20, 1)) * sqrt(1.0526315789473684)
+upper = ma + 2 * sd
+lower = ma - 2 * sd
+
+position_ = remember(0)
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    # The script's loop starts with this candle.
+    if candle_number >= 20:
+        if position_ == 0:
+            if close[1] < lower[1] and close > lower:
+                position_ = 1
+            elif close[1] > upper[1] and close < upper:
+                position_ = -1
+        elif position_ == 1 and close >= ma:
+            position_ = 0
+        elif position_ == -1 and close <= ma:
+            position_ = 0
+        if position_ > 0:
+            if position <= 0:
+                buy(units=units)
+        elif position_ < 0:
+            if position >= 0:
+                sell(units=units)
+        elif position != 0:
+            close_position()

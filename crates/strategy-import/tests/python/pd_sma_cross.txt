@@ -1,0 +1,45 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+LeftOut | import matplotlib.pyplot as plt
+Blank | 
+Converted | short_window = 20
+Converted | long_window = 60
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | df['SMA_short'] = df['Close'].rolling(window=short_window).mean()
+Converted | df['SMA_long'] = df['Close'].rolling(window=long_window).mean()
+Blank | 
+Converted | df['signal'] = 0
+Converted | df['signal'] = np.where(df['SMA_short'] > df['SMA_long'], 1, 0)
+Converted | df['trades'] = df['signal'].diff()
+Blank | 
+Converted | df['returns'] = df['Close'].pct_change()
+Converted | df['strategy'] = df['signal'].shift(1) * df['returns']
+LeftOut | df['equity'] = (1 + df['strategy']).cumprod()
+    -> it is what the test earned
+LeftOut | print(df['equity'].iloc[-1])
+Blank | 
+LeftOut | plt.plot(df['equity'])
+LeftOut | plt.show()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and has no size: it works out what holding a position would have earned. Here it holds as many units as the setting called units, bought or sold at the close.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+short_window = setting(20)
+long_window = setting(60)
+# How many units to hold.
+units = setting(1)
+
+SMA_short = sma(close, short_window)
+SMA_long = sma(close, long_window)
+signal = 1 if SMA_short > SMA_long else 0
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    if signal > 0:
+        if position == 0:
+            buy(units=units)
+    elif position != 0:
+        close_position()

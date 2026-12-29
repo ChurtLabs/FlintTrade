@@ -1,0 +1,29 @@
+LeftOut | import backtrader as bt
+Blank | 
+Converted | class SmaCross(bt.SignalStrategy):
+Converted |     def __init__(self):
+Converted |         sma1, sma2 = bt.ind.SMA(period=10), bt.ind.SMA(period=30)
+Changed |         crossover = bt.ind.CrossOver(sma1, sma2)
+    -> when two lines only touch and part again, Backtrader and FlintTrade can count the cross on another candle
+Converted |         self.signal_add(bt.SIGNAL_LONG, crossover)
+Blank | 
+Converted | cerebro = bt.Cerebro()
+Converted | cerebro.addstrategy(SmaCross)
+LeftOut | cerebro.adddata(bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1, timeframe=bt.TimeFrame.Minutes, compression=15))
+Converted | cerebro.broker.set_cash(1000000)
+LeftOut | cerebro.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("SmaCross", candle="15m", holding="overnight")
+
+sma1 = sma(close, 10)
+sma2 = sma(close, 30)
+
+def on_candle():
+    # Backtrader's own rules for signals.
+    if position == 0:
+        if crosses_above(sma1, sma2):
+            buy(units=1)
+    elif crosses_below(sma1, sma2):
+        close_position()

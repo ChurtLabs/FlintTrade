@@ -1,0 +1,35 @@
+LeftOut | import numpy as np
+LeftOut | import pandas as pd
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | mid = df['Close'].rolling(30).mean()
+Converted | std = df['Close'].rolling(30).std()
+Converted | df['z'] = (df['Close'] - mid) / std
+Converted | df['returns'] = df['Close'].pct_change().shift(-1)
+Converted | df['position'] = np.where(df['z'] > 1, -1, np.where(df['z'] < -1, 1, 0))
+Converted | df['strategy'] = df['position'] * df['returns']
+LeftOut | print(df['strategy'].sum())
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* The script sends no orders and has no size: it works out what holding a position would have earned. Here it holds as many units as the setting called units, bought or sold at the close.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+# How many units to hold.
+units = setting(1)
+
+mid = sma(close, 30)
+std = (bollinger_upper(close, 30, 1) - bollinger_middle(close, 30, 1)) * sqrt(1.0344827586206897)
+z = (close - mid) / std
+position_ = -(1) if z > 1 else 1 if z < -(1) else 0
+
+test(fill="same_close", path="worst_first", ema_start="average")
+
+def on_candle():
+    if position_ > 0:
+        if position <= 0:
+            buy(units=units)
+    elif position_ < 0:
+        if position >= 0:
+            sell(units=units)
+    elif position != 0:
+        close_position()

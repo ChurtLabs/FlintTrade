@@ -1,0 +1,134 @@
+LeftOut | import datetime
+Blank | 
+LeftOut | import backtrader as bt
+Blank | 
+Blank | 
+Converted | class TestStrategy(bt.Strategy):
+Converted |     params = (
+Converted |         ('maperiod', 15),
+Converted |         ('hold', 5),
+LeftOut |         ('printlog', False),
+    -> no order depends on it
+Converted |     )
+Blank | 
+LeftOut |     def log(self, txt, dt=None, doprint=False):
+LeftOut |         ''' Logging function for this strategy'''
+LeftOut |         if self.params.printlog or doprint:
+LeftOut |             dt = dt or self.datas[0].datetime.date(0)
+LeftOut |             print('%s, %s' % (dt.isoformat(), txt))
+Blank | 
+Converted |     def __init__(self):
+Blank |         # Keep a reference to the "close" line in the data[0] dataseries
+Converted |         self.dataclose = self.datas[0].close
+Blank | 
+Blank |         # To keep track of pending orders and buy price/commission
+Converted |         self.order = None
+Converted |         self.buyprice = None
+Converted |         self.buycomm = None
+Blank | 
+Blank |         # Add a MovingAverageSimple indicator
+Converted |         self.sma = bt.indicators.SimpleMovingAverage(
+Converted |             self.datas[0], period=self.params.maperiod)
+Blank | 
+Blank |         # Indicators for the plotting show
+Converted |         bt.indicators.ATR(self.datas[0], plot=False)
+Blank | 
+LeftOut |     def notify_order(self, order):
+LeftOut |         if order.status in [order.Submitted, order.Accepted]:
+LeftOut |             return
+Blank | 
+LeftOut |         if order.status in [order.Completed]:
+LeftOut |             if order.isbuy():
+LeftOut |                 self.log('BUY EXECUTED, Price: %.2f' % order.executed.price)
+Converted |                 self.buyprice = order.executed.price
+    -> here the rules ask the position itself
+LeftOut |                 self.buycomm = order.executed.comm
+LeftOut |             else:  # Sell
+LeftOut |                 self.log('SELL EXECUTED, Price: %.2f' % order.executed.price)
+Blank | 
+Converted |             self.bar_executed = len(self)
+    -> here the rules ask the position itself
+Blank | 
+LeftOut |         elif order.status in [order.Canceled, order.Margin, order.Rejected]:
+LeftOut |             self.log('Order Canceled/Margin/Rejected')
+Blank | 
+Blank |         # Write down: no pending order
+LeftOut |         self.order = None
+Blank | 
+LeftOut |     def notify_trade(self, trade):
+LeftOut |         if not trade.isclosed:
+LeftOut |             return
+LeftOut |         self.log('OPERATION PROFIT, GROSS %.2f, NET %.2f' % (trade.pnl, trade.pnlcomm))
+Blank | 
+Converted |     def next(self):
+Blank |         # Simply log the closing price of the series from the reference
+LeftOut |         self.log('Close, %.2f' % self.dataclose[0])
+Blank | 
+Blank |         # Check if an order is pending ... if yes, we cannot send a 2nd one
+LeftOut |         if self.order:
+LeftOut |             return
+Blank | 
+Blank |         # Check if we are in the market
+Converted |         if not self.position:
+Blank | 
+Blank |             # Not yet ... we MIGHT BUY if ...
+Converted |             if self.dataclose[0] > self.sma[0]:
+Blank | 
+Blank |                 # BUY, BUY, BUY!!! (with all possible default parameters)
+LeftOut |                 self.log('BUY CREATE, %.2f' % self.dataclose[0])
+Blank | 
+Blank |                 # Keep track of the created order to avoid a 2nd order
+Converted |                 self.order = self.buy()
+Blank | 
+Converted |         else:
+Blank | 
+Blank |             # Already in the market ... we might sell
+Converted |             if len(self) >= (self.bar_executed + self.p.hold):
+Blank |                 # SELL, SELL, SELL!!! (with all possible default parameters)
+LeftOut |                 self.log('SELL CREATE, %.2f' % self.dataclose[0])
+Blank | 
+Blank |                 # Keep track of the created order to avoid a 2nd order
+Converted |                 self.order = self.sell()
+Blank | 
+LeftOut |     def stop(self):
+LeftOut |         self.log('(MA Period %2d) Ending Value %.2f' %
+LeftOut |                  (self.params.maperiod, self.broker.getvalue()), doprint=True)
+Blank | 
+Blank | 
+Converted | if __name__ == '__main__':
+Converted |     cerebro = bt.Cerebro()
+Converted |     cerebro.addstrategy(TestStrategy)
+LeftOut |     data = bt.feeds.GenericCSVData(dataname='data.csv', dtformat=2, openinterest=-1,
+    -> it is made from a file or a download; FlintTrade brings its own prices
+LeftOut |                                    timeframe=bt.TimeFrame.Minutes, compression=15)
+    -> it is made from a file or a download; FlintTrade brings its own prices
+LeftOut |     cerebro.adddata(data)
+Converted |     cerebro.broker.setcash(1000000.0)
+Converted |     cerebro.addsizer(bt.sizers.FixedSize, stake=10)
+LeftOut |     cerebro.broker.setcommission(commission=0.0)
+    -> a test here uses your broker's own charges
+LeftOut |     print('Starting Portfolio Value: %.2f' % cerebro.broker.getvalue())
+LeftOut |     cerebro.run()
+LeftOut |     print('Final Portfolio Value: %.2f' % cerebro.broker.getvalue())
+LeftOut |     cerebro.plot()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. Backtrader refuses an order that costs more than its money; here your own limits decide.
+
+strategy("TestStrategy", candle="15m", holding="overnight")
+
+maperiod = setting(15)
+hold = setting(5)
+
+sma_ = sma(close, maperiod)
+
+def on_candle():
+    # Check if we are in the market
+    if position == 0:
+        # Not yet ... we MIGHT BUY if ...
+        if close > sma_:
+            # Keep track of the created order to avoid a 2nd order
+            buy(units=10)
+    # Already in the market ... we might sell
+    elif candles_in_trade >= hold:
+        # Keep track of the created order to avoid a 2nd order
+        close_position()

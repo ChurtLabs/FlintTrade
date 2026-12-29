@@ -6,7 +6,6 @@ use rayon::prelude::*;
 use super::Case;
 use super::folds::Dates;
 use super::walk::{Outcome, Pick};
-use super::within;
 use crate::money;
 use crate::monte_carlo::Xoshiro256;
 use crate::replay::{
@@ -180,22 +179,22 @@ fn ln_gamma(x: f64) -> f64 {
 struct Ground<'a> {
     setup: Setup,
     candles: &'a [Candle],
-    /// Where trades may be put, and which trades go there.
-    slots: Vec<Slot>,
+    /// Where trades may be put: from this candle to before that one. Each
+    /// tested day for trades that end the day they began, or else one for
+    /// all of the dates.
+    slots: Vec<(usize, usize)>,
+    /// The trades that go in one slot together.
+    groups: Vec<Vec<Held>>,
 }
 
-/// A run of candles and the trades to place in it.
-struct Slot {
-    start: usize,
-    end: usize,
-    /// Side, units and candles held.
-    trades: Vec<(Side, u64, usize)>,
-}
+/// Side, units and candles held.
+type Held = (Side, u64, usize);
 
 /// How often random entries did at least as well as the real ones: the same
-/// number of trades, in the same direction and size, held as long, on the
-/// same days, entered at random times. Trades held overnight are moved over
-/// all of their round's dates instead.
+/// number of trades, in the same direction and size, held as long, entered at
+/// random times on random days of their round. They are not kept on their own
+/// days: what the day had done by then is often why a trade was made, so an
+/// earlier entry in the same direction would know what was coming.
 pub(super) fn random_entries(
     cases: &[Case],
     picks: &[Pick],
@@ -259,38 +258,29 @@ impl<'a> Ground<'a> {
         let same_day = trades
             .iter()
             .all(|trade| trade.opened_at.date() == trade.closed_at.date());
-        let slots = if same_day {
-            let mut days: BTreeMap<Date, Vec<_>> = BTreeMap::new();
+        let (slots, groups) = if same_day {
+            let mut groups: BTreeMap<Date, Vec<_>> = BTreeMap::new();
             for trade in trades {
-                days.entry(trade.opened_at.date())
-                    .or_default()
-                    .push(held(trade));
+                let group = groups.entry(trade.opened_at.date()).or_default();
+                group.push(held(trade));
             }
-            days.into_iter()
-                .map(|(day, trades)| {
-                    let day = within(candles, Dates { from: day, to: day });
+            let trades_in = |candle: &Candle| {
+                let square_off = case.setup.square_off;
+                candle.open_at.date() >= dates.from
+                    && square_off.is_none_or(|square_off| candle.open_at.time() < square_off)
+            };
+            let slots = candles
+                .chunk_by(|one, next| one.open_at.date() == next.open_at.date())
+                .filter_map(|day| {
+                    let open = day.iter().take_while(|candle| trades_in(candle)).count();
                     let start = place(day[0].open_at);
-                    let open = day
-                        .iter()
-                        .take_while(|candle| {
-                            case.setup
-                                .square_off
-                                .is_none_or(|square_off| candle.open_at.time() < square_off)
-                        })
-                        .count();
-                    Slot {
-                        start: start.max(1),
-                        end: start + open,
-                        trades,
-                    }
+                    (open > 0).then_some((start.max(1), start + open))
                 })
-                .collect()
+                .collect();
+            (slots, groups.into_values().collect())
         } else {
-            vec![Slot {
-                start: 1,
-                end: candles.len(),
-                trades: trades.iter().map(held).collect(),
-            }]
+            let all = trades.iter().map(held).collect();
+            (vec![(1, candles.len())], vec![all])
         };
         Self {
             setup: Setup {
@@ -299,33 +289,43 @@ impl<'a> Ground<'a> {
             },
             candles,
             slots,
+            groups,
         }
     }
 
     /// The same trades at random places, in random order, none overlapping.
     fn shuffle(&self, rng: &mut Xoshiro256) -> Timetable {
+        let mut slots = self.slots.clone();
         let mut steps = Vec::new();
-        for slot in &self.slots {
-            let mut trades = slot.trades.clone();
+        for (at, group) in self.groups.iter().enumerate() {
+            // A slot no other group has.
+            let other = at + rng.below(slots.len() - at);
+            slots.swap(at, other);
+            let (start, end) = slots[at];
+            let mut trades = group.clone();
             for at in (1..trades.len()).rev() {
                 trades.swap(at, rng.below(at + 1));
             }
             let held: usize = trades.iter().map(|trade| trade.2).sum();
-            let free = (slot.end - slot.start.min(slot.end)).saturating_sub(held);
+            let free = end.saturating_sub(start).saturating_sub(held);
             let mut gaps: Vec<usize> = trades.iter().map(|_| rng.below(free + 1)).collect();
             gaps.sort_unstable();
-            let mut used = slot.start;
+            let mut used = start;
             for ((side, units, candles), gap) in trades.into_iter().zip(gaps) {
                 let enter = used + gap;
-                steps.push(Step {
-                    enter,
-                    leave: enter + candles,
-                    side,
-                    units,
-                });
                 used += candles;
+                // A day shorter than the trade's own ends it early.
+                if enter < end {
+                    steps.push(Step {
+                        enter,
+                        leave: (enter + candles).min(end),
+                        side,
+                        units,
+                    });
+                }
             }
         }
+        steps.sort_unstable_by_key(|step| step.enter);
         Timetable {
             steps,
             next: 0,

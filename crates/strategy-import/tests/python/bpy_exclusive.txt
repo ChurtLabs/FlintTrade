@@ -1,0 +1,49 @@
+LeftOut | from backtesting import Backtest, Strategy
+LeftOut | from backtesting.lib import crossover, resample_apply
+LeftOut | import pandas as pd
+LeftOut | import pandas_ta as ta
+Blank | 
+Blank | 
+Converted | class MacdTurn(Strategy):
+Converted |     def init(self):
+Converted |         self.macd, self.signal = self.I(self.lines, self.data.Close)
+Converted |         self.trend = self.I(lambda x: pd.Series(x).rolling(100).mean(), self.data.Close)
+Blank | 
+LeftOut |     @staticmethod
+Converted |     def lines(close):
+Converted |         close = pd.Series(close)
+Converted |         macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+Converted |         return macd, macd.ewm(span=9, adjust=False).mean()
+Blank | 
+Converted |     def next(self):
+Converted |         if crossover(self.macd, self.signal) and self.data.Close > self.trend:
+Converted |             self.buy(size=3)
+Converted |         elif crossover(self.signal, self.macd) and self.data.Close < self.trend:
+Converted |             self.sell(size=3)
+Blank | 
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | bt = Backtest(df, MacdTurn, cash=1000000, exclusive_orders=True)
+LeftOut | bt.run()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("MacdTurn", candle="15m", holding="overnight")
+
+macd_ = ema(close, 12) - ema(close, 26)
+signal = ema(macd_, 9)
+trend = sma(close, 100)
+
+exits(open_entries=1000)
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(trend[1]):
+        if macd_[1] < signal[1] and macd_ > signal and close > trend:
+            close_position()
+            buy(units=3)
+        elif signal[1] < macd_[1] and signal > macd_ and close < trend:
+            close_position()
+            sell(units=3)

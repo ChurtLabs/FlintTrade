@@ -1,0 +1,39 @@
+LeftOut | import pandas as pd
+LeftOut | import vectorbt as vbt
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | macd = vbt.MACD.run(df['Close'], fast_window=12, slow_window=26, signal_window=9, macd_ewm=True, signal_ewm=True)
+Blank | 
+Converted | long_signal = macd.macd_crossed_above(macd.signal)
+Converted | short_signal = macd.macd_crossed_below(macd.signal)
+Blank | 
+Converted | pf = vbt.Portfolio.from_signals(
+Converted |     df['Close'], long_signal, short_signal,
+Converted |     direction='both', size=1, init_cash=500_000, freq='15min')
+LeftOut | pf.stats()
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 500000. vectorbt buys fewer units when its money runs out; here your own limits decide.
+
+strategy("Strategy", candle="15m", holding="overnight")
+
+macd_macd = ema(close, 12) - ema(close, 26)
+macd_signal_ = ema(macd_macd, 9)
+long_signal = crosses_above(macd_macd, macd_signal_)
+short_signal = crosses_below(macd_macd, macd_signal_)
+
+test(fill="same_close", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # vectorbt starts once every indicator has a value.
+    if candle_number >= 33:
+        # vectorbt's own rules for signals.
+        if position == 0:
+            if long_signal:
+                buy(units=1)
+            elif short_signal:
+                sell(units=1)
+        elif position > 0:
+            if short_signal:
+                sell(units=1)
+        elif long_signal:
+            buy(units=1)

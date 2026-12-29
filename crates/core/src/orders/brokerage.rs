@@ -57,11 +57,14 @@ impl BrokerSegment {
     pub fn of(segment: Segment, product: &str) -> Option<Self> {
         Some(match segment {
             Segment::Any => return None,
-            Segment::EquityDelivery if product.trim().eq_ignore_ascii_case(Product::Mtf.code()) => {
-                Self::Mtf
+            Segment::EquityDelivery | Segment::EquityFundDelivery | Segment::OtherFundDelivery => {
+                if product.trim().eq_ignore_ascii_case(Product::Mtf.code()) {
+                    Self::Mtf
+                } else {
+                    Self::Delivery
+                }
             }
-            Segment::EquityDelivery => Self::Delivery,
-            Segment::EquityIntraday => Self::Intraday,
+            Segment::EquityIntraday | Segment::OtherFundIntraday => Self::Intraday,
             Segment::EquityFutures => Self::EquityFutures,
             Segment::EquityOptions
             | Segment::SensexOptions

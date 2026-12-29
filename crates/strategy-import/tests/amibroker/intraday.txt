@@ -1,0 +1,70 @@
+Converted | SetTradeDelays(1,1,1,1);
+Changed | SetOption("MaxOpenPositions", 5);
+    -> the strategy trades one instrument here; start it on each one
+Converted | SetPositionSize(100, spsPercentOfEquity);
+Converted | StartTime = ParamTime("Start", "09:30");
+Converted | entryOk = TimeNum() >= StartTime AND TimeNum() < 143000;
+Converted | squareoff = TimeNum() >= 151459;
+Converted | newday = Day() != Ref(Day(), -1);
+Converted | dayH = TimeFrameGetPrice("H", inDaily, -1);
+Converted | dayL = TimeFrameGetPrice("L", inDaily, -1);
+Converted | TimeFrameSet(inHourly);
+Converted | hMA = MA(C, 5);
+Converted | TimeFrameRestore();
+Converted | trend = TimeFrameExpand(hMA, inHourly);
+Converted | vwap1 = SumSince(newday, Avg * V) / SumSince(newday, V);
+Converted | UseTrend = ParamToggle("Use trend", "No|Yes", 1);
+Converted | if (UseTrend)
+Blank | {
+Converted |     ok = C > trend;
+Blank | }
+Blank | else
+Blank | {
+Converted |     ok = 1;
+Blank | }
+Converted | Buy = entryOk AND ok AND C > vwap1 AND Cross(C, dayH);
+Converted | Sell = squareoff;
+Converted | Short = entryOk AND NOT ok AND Cross(dayL, C);
+Converted | Cover = squareoff;
+Changed | ApplyStop(stopTypeLoss, stopModePercent, 0.5, True);
+    -> here it also works on the candle of the entry; in AmiBroker only with ActivateStopsImmediately
+Changed | ApplyStop(stopTypeProfit, stopModePoint, 2 * ATR(14), 1);
+    -> AmiBroker starts this average from the first value and FlintTrade from an average; the difference fades over the first candles
+    -> its distance is worked out on the signal's candle, as the entry's candle is not finished yet
+    -> here it also works on the candle of the entry; in AmiBroker only with ActivateStopsImmediately
+* Times are read as the times candles open, which is how AmiBroker marks them unless its settings say otherwise.
+* This was read from AmiBroker's guide, and AmiBroker itself has not been run beside it. Compare its trades with AmiBroker's own list before you rely on it; the first candles, while averages still start, can differ.
+
+strategy("AmiBroker formula", candle="15m", holding="overnight")
+
+StartTime = setting("09:30", label="Start")
+UseTrend = setting(True, label="Use trend")
+
+entryOk = time >= StartTime and time < "14:30"
+squareoff = time > "15:14"
+dayH = larger("1d", high, previous=True)
+dayL = larger("1d", low, previous=True)
+trend = larger("60m", sma(close, 5))
+vwap1 = total_today((high + low + close) / 3 * volume) / total_today(volume)
+ok = close > trend
+buy_signal = entryOk and (ok if UseTrend else True) and close > vwap1 and crosses_above(close, dayH)
+short_signal = entryOk and not (ok if UseTrend else True) and crosses_above(dayL, close)
+
+test(fill="next_open", path="worst_first", ema_start="average", tick=0.05)
+
+def on_candle():
+    if position == 0:
+        if buy_signal and not squareoff:
+            buy(equity_percent=100, stop_percent=0.5, target=2 * atr(14))
+        elif short_signal and not squareoff:
+            sell(equity_percent=100, stop_percent=0.5, target=2 * atr(14))
+    elif position > 0:
+        if short_signal:
+            sell(equity_percent=100, stop_percent=0.5, target=2 * atr(14))
+        elif squareoff:
+            close_position()
+    elif position < 0:
+        if buy_signal:
+            buy(equity_percent=100, stop_percent=0.5, target=2 * atr(14))
+        elif squareoff:
+            close_position()

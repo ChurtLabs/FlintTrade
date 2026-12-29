@@ -34,14 +34,15 @@ pub struct Walk {
 /// What trading on the tested dates came to, over every case.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
-    /// Every finished trade.
+    /// Every trade. One still open when its dates ended counts as closed at
+    /// the last price, or a slow strategy would be judged by its losers.
     pub trades: Vec<Trade>,
     /// The change in money on each tested day, days without a trade included.
     pub daily: BTreeMap<Date, Decimal>,
     /// Profit after charges.
     pub net: Decimal,
-    /// Positions still open when their dates ended. `net` counts them at the
-    /// last close, without the cost of closing.
+    /// How many of the trades were still open when their dates ended. They
+    /// have no cost of closing.
     pub unfinished: usize,
     /// Fills charged at a later day's rates, because none are known for
     /// theirs.
@@ -54,6 +55,8 @@ pub struct Outcome {
     pub brokerage_left_out: usize,
     /// Fills older than the broker's price they were charged.
     pub later_brokerage: usize,
+    /// Candles without a trade that a strategy file was not shown.
+    pub hidden_candles: usize,
 }
 
 /// Picks a version for each round and records every one of them as tried.
@@ -202,6 +205,7 @@ impl Outcome {
         self.untraded_closes += other.untraded_closes;
         self.brokerage_left_out += other.brokerage_left_out;
         self.later_brokerage += other.later_brokerage;
+        self.hidden_candles += other.hidden_candles;
         Ok(())
     }
 
@@ -216,16 +220,20 @@ impl Outcome {
             }
             before = equity;
         }
+        let mut trades = replay.trades;
+        let unfinished = usize::from(replay.unfinished.is_some());
+        trades.extend(replay.unfinished);
         Ok(Self {
-            trades: replay.trades,
+            trades,
             daily,
             net: replay.net,
-            unfinished: usize::from(replay.open.is_some()),
+            unfinished,
             estimated_charges: replay.estimated_charges,
             assumed_worst: replay.assumed_worst,
             untraded_closes: replay.untraded_closes,
             brokerage_left_out: replay.brokerage_left_out,
             later_brokerage: replay.later_brokerage,
+            hidden_candles: replay.hidden_candles,
         })
     }
 }
@@ -253,7 +261,7 @@ pub(super) fn trade(
         let mut setup = case.setup.clone();
         setup.trade_from = Some(traded.from);
         change(&mut setup);
-        let replay = Replay::run(&setup, candles, &mut version.build(&setup))?;
+        let replay = version.run(&setup, candles)?;
         all.add(Outcome::of(replay, setup.capital, traded.from)?)?;
     }
     Ok(all)

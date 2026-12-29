@@ -1,0 +1,7 @@
+Stock passes all of the below filters in cash segment:
+[0] 15 minuteMacd Line(26,12,9)Crossed above[0] 15 minuteMacd Signal(26,12,9)
+[0] 15 minuteADX DI Positive(14)Greater than equal to[0] 15 minuteADX DI Negative(14)
+Daily CloseGreater than1 day ago High
+Latest Close Greater than Latest Ema ( close,200 )
+Weekly Close Greater than 1 week ago Close
+[0] 15 minute CloseGreater than[=1] 15 minute High

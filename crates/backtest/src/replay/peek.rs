@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use flinttrade_core::ist::IstDateTime;
 
-use super::run::{Decision, play};
+use super::orders::{Decision, play};
 use super::{Candle, PlayError, Setup, Strategy};
 
 /// A decision that changed when later candles were hidden.

@@ -13,7 +13,7 @@ mod data;
 mod graph;
 mod indicators;
 mod orders;
-mod position;
+pub(crate) mod position;
 mod text;
 
 use std::collections::HashSet;

@@ -1,0 +1,72 @@
+LeftOut | import pandas as pd
+LeftOut | from backtesting import Backtest, Strategy
+LeftOut | from backtesting.lib import crossover
+Blank | 
+Blank | 
+Converted | def SMA(array, n):
+LeftOut |     """Simple moving average"""
+Converted |     return pd.Series(array).rolling(n).mean()
+Blank | 
+Blank | 
+Converted | def RSI(array, n):
+LeftOut |     """Relative strength index"""
+Converted |     gain = pd.Series(array).diff()
+Converted |     loss = gain.copy()
+Converted |     gain[gain < 0] = 0
+Converted |     loss[loss > 0] = 0
+Changed |     rs = gain.ewm(n).mean() / loss.abs().ewm(n).mean()
+    -> pandas weighs its first values differently unless adjust=False is given, so they differ here
+Converted |     return 100 - 100 / (1 + rs)
+Blank | 
+Blank | 
+Converted | class System(Strategy):
+Converted |     d_rsi = 14  # Daily RSI lookback periods
+Converted |     level = 60
+Blank | 
+Converted |     def init(self):
+Converted |         self.ma10 = self.I(SMA, self.data.Close, 10)
+Converted |         self.ma20 = self.I(SMA, self.data.Close, 20)
+Converted |         self.ma50 = self.I(SMA, self.data.Close, 50)
+Converted |         self.daily_rsi = self.I(RSI, self.data.Close, self.d_rsi)
+Blank | 
+Converted |     def next(self):
+Converted |         price = self.data.Close[-1]
+Converted |         if (not self.position and
+Converted |                 self.daily_rsi[-1] > self.level and
+Converted |                 self.ma10[-1] > self.ma20[-1] > self.ma50[-1]):
+Converted |             self.buy(sl=.985 * price, size=2)
+Converted |         elif price < .995 * self.ma10[-1]:
+Converted |             self.position.close()
+Blank | 
+Blank | 
+Converted | df = pd.read_csv('data.csv', index_col=0, parse_dates=True)
+Converted | backtest = Backtest(df, System, commission=.002, cash=1000000)
+    -> a test here uses your broker's own charges
+LeftOut | stats = backtest.optimize(d_rsi=range(10, 35, 5), level=range(30, 80, 10), maximize='Return [%]')
+    -> it is the test's result
+* Pick the instrument and the candles when you test or start it: the script loads its own prices, and FlintTrade uses its own.
+* Its test starts with 1000000. backtesting.py refuses an order that costs more than its money; here your own limits decide.
+
+strategy("System", candle="15m", holding="overnight")
+
+# Daily RSI lookback periods
+d_rsi = setting(14, min=10, max=30, step=5)
+level = setting(60, min=30, max=70, step=10)
+
+ma10 = sma(close, 10)
+ma20 = sma(close, 20)
+ma50 = sma(close, 50)
+gain = close - close[1]
+gain_value = 0 if gain < 0 else gain
+loss = 0 if gain > 0 else gain
+daily_rsi = 100 * ema(gain_value, 2 * d_rsi + 1) / (ema(gain_value, 2 * d_rsi + 1) + ema(abs(loss), 2 * d_rsi + 1))
+
+test(fill="next_open", path="worst_first", ema_start="first_value")
+
+def on_candle():
+    # backtesting.py starts once every indicator has a value.
+    if not is_missing(ma50[1]):
+        if position == 0 and daily_rsi > level and ma10 > ma20 and ma20 > ma50:
+            buy(units=2, stop_price=0.985 * close)
+        elif close < 0.995 * ma10:
+            close_position()

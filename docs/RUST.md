@@ -24,7 +24,7 @@ crates/
   recordings/       flinttrade-recordings: the live prices the host records: one folder a day, text while it is written and Parquet after
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
-  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script first) into the strategy file, with a line-by-line report, with no input or output
+  strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -48,13 +48,16 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 
 ### Replay
 
-`flinttrade_backtest::replay` backtests one contract using only what was known at the time. `Replay::run` walks the candles in order and, after each one becomes known, asks a `Strategy` what to do. Nothing in the app calls it yet: the strategy file's runner and the recorded market data join it next.
+`flinttrade_backtest::replay` backtests one contract using only what was known at the time. `Replay::run` walks the candles in order and, after each one becomes known, asks a `Strategy` what to do. `StrategyReplay::run` does the same with a saved strategy file. Nothing in the app calls either yet: the recorded market data joins them next.
 
 - **What a strategy sees.** Each candle, and each value in a `KnownSeries` (open interest, delivery, results), carries the time it became known. The `View` holds nothing later than the moment of the decision, and a corrected value is seen as it stood then.
-- **When an order fills.** Only on a candle that opened at or after the moment the order was made. A limit fills when the price trades past it, not when it touches it. A stop jumped over fills at the open. When a stop and its target lie in one candle the stop is taken, and `assumed_worst` counts how often. An order larger than the candle's volume waits. A candle whose volume is zero, which some sources add for a quiet minute, fills nothing, sets off no stop and is not counted by `late_candles`. An intraday position still held when nothing trades again that day closes at the last known price and is counted in `untraded_closes`.
+- **When an order fills.** Only on a candle that opened at or after the moment the order was made. A limit fills when the price trades past it, not when it touches it. A stop jumped over fills at the open. When a stop and its target lie in one candle the stop is taken. An order larger than the candle's volume waits. A candle whose volume is zero, which some sources add for a quiet minute, fills nothing, sets off no stop and is not counted by `late_candles`. An intraday position still held when nothing trades again that day closes at the last known price and is counted in `untraded_closes`.
 - **What it costs.** Lot sizes come from the contract's `LotSchedule`, statutory charges from `orders::charges`, both by the trade's own date. Slippage is a setting. Brokerage is the user's own price or the one their broker publishes (`orders::brokerage`), which adds the demat charge on shares sold and the broker's fee for closing an intraday position itself. `brokerage_left_out` counts fills with no known price, and `later_brokerage` those charged at a price read after their day. A fill older than the charges table's first row for it uses that first rate and is counted in `estimated_charges`.
+- **A strategy file.** `StrategyReplay` gives the file's runner each candle, the account and the news of its orders, and keeps the rules in `flinttrade_strategy::orders` for replacing, reversing, part exits, entry groups and closes. Prices go on the contract's ticks, never in the strategy's favour. One entry can close in parts, each its own order; a close of several entries is one order whose cost they share. `Version::of_file` puts a file through the later-date tests and the eight checks.
+- **A trailing stop** moves with a candle's best price only when the candle has finished, because the candle does not say when that price came. If the candle closed past the moved stop, the position is sold at the close. `assumed_worst` counts both this and a stop taken before a target.
+- **Quiet minutes in a strategy file.** A candle with zero volume is not shown to the rules, except the first one at the file's square-off time, and `hidden_candles` counts them. One with no volume given is shown.
 - **The end of the day.** MIS closes at the square-off time, or at the day's last candle. A cash-settled contract settles at expiry against the settlement price the caller gives, with the buyer's exercise tax.
-- **What it refuses.** A contract the charges table does not cover, MTF (its interest is not known), a position held to expiry without a settlement price or on a contract settled by delivery, and candles marked known before they ended. The run stops with a `PlayError` instead of a guess.
+- **What it refuses.** A strategy file with a problem or a line that was not converted, candles of another size than its own, a contract the charges table does not cover, MTF (its interest is not known), a position held to expiry without a settlement price or on a contract settled by delivery, and candles marked known before they ended. The run stops with a `PlayError` instead of a guess.
 - **Reading ahead.** `find_peek` runs a strategy again with the later candles hidden and returns the first decision that changed. `cost_multiple` and `late_candles` repeat a run with higher costs or late entries. `trade_from` lets a strategy warm up on earlier candles without trading, and `rules_on` uses another day's lots and charges.
 
 It does not check exchange price bands or freeze quantities, and it handles one contract at a time. Candle prices must be as traded that day, not adjusted later for a split or bonus.
@@ -65,11 +68,17 @@ It does not check exchange price bands or freeze quantities, and it handles one 
 
 - **Later dates.** `walk_forward` picks a version of a playbook on earlier dates and trades it on later ones, again and again, with a gap of at least a day between. Picking never sees a later price.
 - **Every try counts.** Each version is written to a `TryRecord` before it runs. `flinttrade_store::tries` keeps the record in `backtest_tries.db`, whose rows cannot be changed or removed. A version counts once however often it runs, and each playbook has its own count.
-- **Eight checks.** `examine` tests the later dates' trades: enough trades to spot an edge that size (and at least 30), profit after costs, profit in both halves, profit with double costs, profit entering one and two candles late, profit with today's lots and charges, better than 95% of random entries on the same days, and a chance of luck below 5% divided by the number of tries. The last two limits, the fewest trades and the number of random draws are settings in `Marks`.
+- **Eight checks.** `examine` tests the later dates' trades: enough trades to spot an edge that size (and at least 30), profit after costs, profit in both halves, profit with double costs, profit entering one and two candles late, profit with today's lots and charges, better than 95% of random entries, and a chance of luck below 5% divided by the number of tries. The last two limits, the fewest trades and the number of random draws are settings in `Marks`.
 - **A simple rule.** The result must also beat a plain rule on the same days, by more than luck explains.
 - **The sealed period.** `Seal::close` takes the newest dates away. `sealed_check` opens them once for each playbook, whichever version is used, and passes when the version makes money and more than the simple rule.
 
-Random entries repeat the real trades' number, direction, size and holding time at random times on the same days; trades held overnight are moved over the whole test period. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
+Random entries repeat the real trades' number, direction, size and holding time at random times on random days of the same round. They are not kept on their own days, because what a day had already done is often why a trade was made, and an earlier entry in the same direction would know what was coming. A trade still open when a round ends is judged at the last price and counted in `unfinished`, since a slow strategy's winners are often the ones still open. The chance of luck is Student's t on the daily results, checked against SciPy. The record is a guard against fooling oneself: deleting the file or renaming a playbook starts the count again.
+
+**Example playbooks.** `flinttrade_backtest::playbooks` holds two well-known ideas as strategy files, each with its versions and the simple rule it must beat. They are there to read, change and test, not to trade as they are. On five-minute candles of the NIFTYBEES and BANKBEES funds, from January 2023 to December 2025, the opening range breakout lost money after costs and failed all eight checks. The daily trend made money, but less than buying the funds and keeping them, and no more than random entries did. To test one on your own candles, saved as described at the top of `crates/backtest/examples/playbook.rs`:
+
+```text
+cargo run --release -p flinttrade-backtest --example playbook -- daily_trend FOLDER NIFTYBEES BANKBEES
+```
 
 ### Strategies
 
@@ -90,7 +99,7 @@ Not in version 1: monthly candles, several instruments, option legs chosen by st
 
 ### Imported strategies
 
-`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), and OpenAlgo Flow workflows exported as JSON. The original is only read, never run.
+`flinttrade-strategy-import` turns a strategy written for another platform into a `StrategyFile` and a report. It reads TradingView's Pine Script, versions 2 to 6, with PineWASM's parser (AGPL-3.0-only, kept in `crates/pinewasm-*`), OpenAlgo Flow workflows exported as JSON, Python scripts and notebooks, AmiBroker formulas and Chartink scans. `Platform::guess` works out which one a text is, or says nothing when it can't tell. The original is only read, never run.
 
 - **The report.** Every line of the original is marked converted, changed, not converted or left out, with the reason. Drawing, alerts and anything else no order depends on is left out. A difference that can change a trade is named on its line. The report never says that a strategy is right: only a comparison of trades can show that.
 - **A line that was not converted.** When it affects orders it stays in the rules as `not_converted("the line", reason="why")`. Such a file can be saved, edited and checked, and `Runner::new` refuses it until the line is replaced or taken out. Nothing is guessed.
@@ -107,6 +116,16 @@ An entry can have several named exits, each for a part of it. A named exit works
 
 An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a market order. The report says so on each entry this can happen to.
 
+**Python.** `python::convert` reads a script or a Jupyter notebook and never runs it. A notebook's code cells are read as one script, in the order they stand in, with its own commands such as `%matplotlib` as comments. The importer knows five ways of writing a strategy: a Backtrader class, a backtesting.py class, vectorbt's `Portfolio.from_signals`, a pandas script that multiplies the position it holds by the price's returns, and a loop over the candles that keeps its position in a variable.
+
+- A class is followed through its `next` as it would run on one candle: its indicators become calculations, its parameters settings, and what it keeps on `self` remembered values. The column libraries have no such function, so `tables` writes their own rules for signals as steps: neither of two opposite signals on one candle counts, an opposite entry turns the position round, and nothing else happens on a candle whose stop was reached.
+- vectorbt and pandas scripts trade at the close of the candle that gives the signal, so their test fills there too. A pandas script that uses the return of the signal's own candle has looked at a price that had passed; its line is marked changed.
+- One turn of a script's own loop is one candle (`candles`). What it keeps from turn to turn becomes remembered values, and after each turn the strategy holds whatever the variable says. The script's own account of its trades is left out, so an exit it counts at its stop's price happens at the candle's close here; the report says so.
+- A pandas script has no size, so the number of units is a setting. vectorbt's size of all the money becomes 100% of the strategy's account, in whole units.
+- Indicators give each library's own numbers at 30 places in the 3,250 made-up candles, compared in `tests/vectors/python_indicators.json`.
+- `tests/python/` holds 39 scripts with the report and code expected of each. Each one's trades must be those its library made on the same candles (`tests/vectors/python.json`). Two scripts differ in one fill each, which the test names and the report explains.
+- Refused by name: `Portfolio.from_orders`, adding to a vectorbt position, positions of changing size, larger candles made in the script, a stop that looks at later candles, and a loop that keeps its position in a dictionary or in two variables.
+
 **OpenAlgo Flow.** `flow::convert` reads a workflow, and its report has one line for each node. OpenAlgo walks a workflow afresh on every run, so the importer walks it once and writes what a run does as the steps of a candle's close. The candle follows from the schedule: a workflow that runs every 5 minutes becomes a 5-minute strategy, and one that runs daily at 09:20 acts on the candle that closes then.
 
 - What an order does depends on the position: selling closes what was bought, or opens a short position when there is nothing. The importer works out which positions the workflow can hold at each order and writes only the steps that can happen.
@@ -114,6 +133,21 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - Indicators are written in FlintTrade's own words and give OpenAlgo's numbers: 107 of its 116, compared at 30 places in the 3,250 made-up candles with version 2.4.1 of its Python package. Three of them (the two Aroon ones and Parabolic SAR) differ on a few candles, and the report says so where they are used.
 - Refused by name: options picked by strike, baskets, a second instrument, monthly candles, changing or cancelling one order by its number, waiting in the middle of a run, and workflows started by a webhook, an order, a button or one fixed date.
 - `tests/flow/` holds workflows with the report and code expected of each. `tests/flow_walk.rs` converts random ones and compares the position after every candle with a separate walker written from OpenAlgo's description of a run. Nothing has been compared with a running OpenAlgo.
+
+**Chartink.** `chartink::convert` reads a scan's formula, or its filters as copied from the scan's page, into an entry rule with one report line for each condition. A scan has no orders and does not say when to get out, so the file keeps a line that stops it from running until the user adds an exit.
+
+- The strategy's candle is the smallest one the scan uses. A filter on a larger candle that is still being formed reads the last finished one here, and its line is marked changed. The price now and the day's open are the same either way.
+- Chartink publishes no full description of its formulas. The importer was written from its examples, and nothing has been compared with a running scan; every report says so.
+- Refused by name: company figures such as market cap, monthly and longer candles, stochastics, and any measure the importer does not know.
+- `tests/chartink/` holds scans with the report and code expected of each.
+
+**AmiBroker.** `amibroker::convert` reads a formula (AFL) with a reader of its own, follows its values to `Buy`, `Sell`, `Short` and `Cover`, and writes rules that trade as AmiBroker's guide describes its regular test: a repeated signal is skipped, and an opposite one turns the trade round.
+
+- Orders fill at the next open or at the signal's close, from `SetTradeDelays` and `BuyPrice`. Signals that already look one candle back and trade at the same candle's open become the same trade without the look back. Where the formula leaves the price, the wait or the size to AmiBroker's settings, the report says what was assumed.
+- `ExRem` is left out where the rules already do the same. It stays when a stop can close the trade, as it then blocks the next entry.
+- `Param` and `Optimize` become settings, and `TimeFrameSet` with `TimeFrameExpand` becomes a calculation on larger candles.
+- Refused by name, when an order depends on it: loops over the candles, included files, other instruments, prices other than open and close, scaling in and out, portfolio code, and anything that looks at later candles.
+- Tests work out the expected trades again from the guide's rules. AmiBroker itself, which runs only on Windows, has not been run beside it, and every report says so. `tests/amibroker/` holds formulas with the report and code expected of each.
 
 ### Storage
 

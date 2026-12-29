@@ -12,15 +12,7 @@ yanked = "deny"
 # fails on unmaintained or unsound warnings for direct dependencies only.
 # supply-chain/cargo-deny-advisories.toml is the stricter advisory check that
 # supply-chain.yml runs on the root workspace for every pull request.
-ignore = [
-    # zbus 5 stops reading from D-Bus at a header field it doesn't know, so a
-    # program on the same Linux login can cut off the desk's tray icon and its
-    # screen-reader link; prices and orders don't use D-Bus. Only the desk's
-    # lock holds it. zbus 5 has no fixed release, and AccessKit, NSH and the
-    # tray crate still need zbus 5. The owner allowed it until 31 Mar 2027
-    # (27 Dec 2026). Recheck when they move to zbus 6.
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 in the desk, no fixed release; allowed until 31 Mar 2027", expiry = "2027-03-31" },
-]
+ignore = []
 
 [licenses]
 version = 2
@@ -51,6 +43,9 @@ allow = [
 exceptions = [
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
     { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # The names of Unicode characters, for flinttrade-strategy-import's Python
+    # parser: a permissive licence that asks only to keep its notice.
+    { crate = "ruff_unicode_names2", allow = ["Unicode-DFS-2016"] },
 ]
 
 [licenses.private]

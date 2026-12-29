@@ -1,0 +1,7 @@
+SetTradeDelays(1,1,1,1);
+Buy = Ref(HHV(H, 10), -1) < C;
+Sell = 0;
+ApplyStop(stopTypeLoss, stopModePercent, 1, 2);
+ApplyStop(stopTypeProfit, stopModePercent, 2, 2);
+ApplyStop(stopTypeNBar, stopModeBars, 20, 0);
+SetPositionSize(50000, spsValue);
