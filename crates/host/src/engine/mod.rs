@@ -86,6 +86,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use flinttrade_brokers::upstox::live_configuration;
+use flinttrade_brokers::zerodha::ZerodhaAccount;
+use flinttrade_core::brokers::Broker;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::decision::NoteModel;
@@ -117,7 +119,8 @@ use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::brokers::Accounts;
 use crate::brokers::live::LiveReads;
-use crate::brokers::orders::{LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
+use crate::brokers::names::Names;
+use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -325,6 +328,9 @@ pub struct Wiring {
     /// Where the broker's contract files are read from
     /// ([`contracts::UPSTOX_FILES`]).
     pub contract_files: String,
+    /// Where Zerodha's contract file is read from
+    /// ([`contracts::KITE_INSTRUMENTS`]).
+    pub kite_instruments: String,
     /// Where the F&O ban list is read from ([`contracts::NSE_BAN_LIST`]).
     pub ban_list: String,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
@@ -347,14 +353,14 @@ pub(crate) fn verifier(root: &Path) -> JwtVerifier {
 }
 
 /// What [`services`] makes: the engine's services, and the tick feed, its
-/// prices, the market and the contract listings they share with the host's
-/// tasks.
+/// prices, the market and the contract listings (Upstox's, then Zerodha's)
+/// they share with the host's tasks.
 pub type Wired = (
     Services,
     Arc<HubTicks>,
     tokio::sync::mpsc::UnboundedReceiver<flinttrade_feed::model::Quote>,
     Arc<LoadedMarket>,
-    Arc<LoadedListings>,
+    [Arc<LoadedListings>; 2],
 );
 
 /// The engine's services on `wiring`, with `studio` as the decision model,
@@ -372,6 +378,7 @@ pub fn services(
     let root: &Path = &wiring.workspace;
     let market = Arc::new(LoadedMarket::new());
     let listings = Arc::new(LoadedListings::new());
+    let kite = Arc::new(LoadedListings::new());
     let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
     let mut services = Services::new(Box::new(SystemClock::new()));
     services.verifier = Box::new(verifier(root));
@@ -382,7 +389,10 @@ pub fn services(
     if let Some(accounts) = &wiring.accounts {
         let reads = Arc::new(LiveReads::new(
             Arc::clone(accounts),
-            Arc::clone(&listings),
+            Names {
+                upstox: Arc::clone(&listings),
+                zerodha: Arc::clone(&kite),
+            },
             Arc::clone(&market),
             Arc::new(HostClock),
             runtime.clone(),
@@ -390,7 +400,10 @@ pub fn services(
         if LIVE_ORDERS_OPEN {
             let writer = LiveWriter::new(
                 Arc::clone(&reads),
-                live_configuration(WRITE_LIMIT)?,
+                Doors {
+                    upstox: live_configuration(WRITE_LIMIT)?,
+                    zerodha: ZerodhaAccount::default().within(WRITE_LIMIT),
+                },
                 EmergencyJournal::new(root),
                 &root.join(live_attempts::DB_NAME),
             )?;
@@ -418,7 +431,7 @@ pub fn services(
     services.limits = Some(root.join(order_limits::DB_NAME));
     services.strategies = Some(root.join(STRATEGIES_DB));
     services.pin = Box::new(WorkspacePin::new(root));
-    Ok((services, ticks, quotes, market, listings))
+    Ok((services, ticks, quotes, market, [listings, kite]))
 }
 
 /// Builds the engine on `wiring` and starts what keeps it fed: the holiday
@@ -433,7 +446,7 @@ pub fn services(
 pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes> {
     let runtime = Handle::current();
     let studio = Arc::new(StudioModel::new(runtime.clone())?);
-    let (services, ticks, quotes, market, listings) =
+    let (services, ticks, quotes, market, [listings, kite]) =
         services(wiring, runtime, Arc::clone(&studio))?;
     tokio::spawn(Arc::clone(&studio).keep_ready());
     let engine = Arc::new(
@@ -459,6 +472,19 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             exchange,
             Arc::clone(&listings),
             Arc::clone(&clock),
+        ));
+    }
+    if let Some(accounts) = &wiring.accounts {
+        let accounts = Arc::clone(accounts);
+        tokio::spawn(contracts::keep_kite_loaded(
+            files.clone(),
+            wiring.kite_instruments.clone(),
+            kite,
+            Arc::clone(&clock),
+            move || {
+                let accounts = Arc::clone(&accounts);
+                async move { accounts.any_at(Broker::Zerodha).await }
+            },
         ));
     }
     tokio::spawn(contracts::keep_ban_loaded(

@@ -184,6 +184,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
             flask: flask_addr,
             prices,
             contract_files: format!("http://{flask_addr}/files"),
+            kite_instruments: format!("http://{flask_addr}/files/instruments"),
             ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
             margins: format!("http://{flask_addr}/margin"),
             candles: format!("http://{flask_addr}/candles"),

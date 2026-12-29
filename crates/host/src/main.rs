@@ -218,6 +218,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             flask: backend.addr(),
             prices,
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
+            kite_instruments: engine::contracts::KITE_INSTRUMENTS.to_owned(),
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),
             candles: engine::closes::UPSTOX_CANDLES.to_owned(),

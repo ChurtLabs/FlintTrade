@@ -22,6 +22,7 @@ use flinttrade_brokers::router::{
 use flinttrade_brokers::zerodha::{KiteWire, ZerodhaAdapter};
 use flinttrade_brokers::{Broker, WriteError};
 use flinttrade_core::brokers::{BrokerErrorKind, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
 use flinttrade_core::safety::emergency::DispatchResult;
@@ -666,6 +667,21 @@ fn an_orders_state_and_a_contracts_position_are_read() {
     // Bought today, and what is left of what was carried.
     assert_eq!(net("SBIN", "NSE", "MTF"), Ok(63));
     assert_eq!(net("SBIN", "NSE", "CNC"), Ok(0));
+}
+
+#[test]
+fn what_waiting_orders_would_close_is_read() {
+    let account = Account::default().resting("7", CALL, "regular");
+    account.orders.borrow_mut()[0].filled = 5;
+    let units = |product, side| {
+        let adapter = ZerodhaAdapter::new(&account, Names, false);
+        run(adapter.exiting_units("NIFTY29DEC2626000CE", "NFO", product, side))
+    };
+    assert_eq!(units("NRML", Side::Buy), Ok(60));
+    assert_eq!(units("NRML", Side::Sell), Ok(0));
+    assert_eq!(units("MIS", Side::Buy), Ok(0));
+    account.orders.borrow_mut()[0].status = "CANCELLED";
+    assert_eq!(units("NRML", Side::Buy), Ok(0));
 }
 
 // ---------------------------------------------------------------------------

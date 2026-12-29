@@ -22,6 +22,7 @@ use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_core::Decimal;
+use flinttrade_core::brokers::Broker;
 use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractListing;
@@ -35,9 +36,11 @@ use flinttrade_engine::market::{Exchange, LoadedMarket};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Engine, Response as EngineResponse, Services};
 use flinttrade_host::brokers::live::LiveReads;
-use flinttrade_host::brokers::orders::{LIVE_ORDERS_OPEN, LiveWriter};
+use flinttrade_host::brokers::names::Names;
+use flinttrade_host::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::engine::audit::AuditedOrders;
+use flinttrade_host::engine::contracts::{ContractFiles, keep_kite_loaded};
 use flinttrade_host::link::{
     AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
 };
@@ -1154,6 +1157,28 @@ fn listings() -> Arc<LoadedListings> {
     Arc::new(listings)
 }
 
+/// Zerodha's names for the same two.
+fn kite_listings() -> Arc<LoadedListings> {
+    let file = "\
+exchange,segment,tradingsymbol,name,expiry,strike,lot_size,instrument_type
+NSE,INDICES,NIFTY 50,NIFTY 50,,0,0,EQ
+NSE,NSE,RELIANCE,RELIANCE INDUSTRIES,,0,1,EQ
+NFO,NFO-OPT,NIFTY26DEC24500CE,NIFTY,2026-12-29,24500,65,CE
+";
+    let nse = flinttrade_core::codes::Exchange::Nse;
+    let file = ContractListing::from_zerodha(nse, file.as_bytes()).expect("listing");
+    let listings = LoadedListings::new();
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file);
+    Arc::new(listings)
+}
+
+fn names() -> Names {
+    Names {
+        upstox: listings(),
+        zerodha: kite_listings(),
+    }
+}
+
 fn market() -> Arc<LoadedMarket> {
     let market = LoadedMarket::new();
     let holidays = BTreeSet::from([date!(2026 - 12 - 25)]);
@@ -1243,7 +1268,7 @@ async fn ask<T: Send + 'static>(
 fn reads(desk: &Desk, clock: &Hands) -> Arc<LiveReads> {
     Arc::new(LiveReads::new(
         Arc::clone(&desk.accounts),
-        listings(),
+        names(),
         market(),
         Arc::new(clock.clone()),
         tokio::runtime::Handle::current(),
@@ -1436,6 +1461,7 @@ const CANCEL_PATH: &str = "/v3/order/cancel";
 
 /// A signed-in account, what reads it and what writes to it.
 struct Writing {
+    selector: &'static str,
     dir: tempfile::TempDir,
     upstox: Upstox,
     desk: Desk,
@@ -1463,7 +1489,10 @@ fn writer(dir: &Path, upstox: &Upstox, reads: &Arc<LiveReads>) -> Arc<LiveWriter
         .expect("client");
     let writer = LiveWriter::new(
         Arc::clone(reads),
-        configuration,
+        Doors {
+            upstox: configuration,
+            zerodha: ZerodhaAccount::new(&upstox.base),
+        },
         EmergencyJournal::new(dir),
         &dir.join(live_attempts::DB_NAME),
     );
@@ -1474,11 +1503,22 @@ async fn writing() -> Writing {
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
     let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
     desk.sign_in().await;
-    let writer = writer(dir.path(), &upstox, &reads);
     upstox.will(PLACE_PATH, 200, &data(&json!({"order_ids": ["51"]})));
     upstox.will(MODIFY_PATH, 200, &data(&json!({"order_id": "7"})));
     upstox.will(CANCEL_PATH, 200, &data(&json!({"order_id": "7"})));
+    written_to("upstox:main", dir, upstox, desk, reads)
+}
+
+fn written_to(
+    selector: &'static str,
+    dir: tempfile::TempDir,
+    upstox: Upstox,
+    desk: Desk,
+    reads: Arc<LiveReads>,
+) -> Writing {
+    let writer = writer(dir.path(), &upstox, &reads);
     Writing {
+        selector,
         dir,
         upstox,
         desk,
@@ -1496,7 +1536,7 @@ impl Writing {
         pressed: bool,
         write: impl FnOnce(&LiveWriter, &LiveWrite<'_>) -> EngineResponse + Send + 'static,
     ) -> EngineResponse {
-        let writer = Arc::clone(&self.writer);
+        let (writer, selector) = (Arc::clone(&self.writer), self.selector);
         tokio::task::spawn_blocking(move || {
             let latch = || {
                 let mut switch = KillSwitch::new();
@@ -1505,7 +1545,7 @@ impl Writing {
                 }
                 switch
             };
-            write(&writer, &LiveWrite::new("upstox:main", &by, &latch))
+            write(&writer, &LiveWrite::new(selector, &by, &latch))
         })
         .await
         .expect("written")
@@ -1931,6 +1971,223 @@ async fn the_account_is_read_again_after_a_write_and_forgotten_when_it_ended() {
     assert_eq!(answer.status, 503);
     assert_eq!(answer.code(), "broker_not_connected");
     assert_eq!(live.sent(PLACE_PATH).len(), sent);
+    live.desk.stop().await;
+}
+
+// ------------------------------------------------ a Live order to Zerodha
+
+const KITE_CALL: &str = "NFO:NIFTY26DEC24500CE";
+
+fn kite_working() -> Value {
+    json!({
+        "order_id": "7", "variety": "regular", "exchange": "NFO",
+        "tradingsymbol": "NIFTY26DEC24500CE", "transaction_type": "BUY", "product": "MIS",
+        "order_type": "LIMIT", "validity": "DAY", "quantity": 65, "filled_quantity": 0,
+        "pending_quantity": 65, "price": 80, "trigger_price": 0, "average_price": 0,
+        "status": "OPEN", "tag": null
+    })
+}
+
+/// The account of [`trading`], at Zerodha: short one lot of the call, sold
+/// today, with ten shares.
+fn kite_trading(kite: &Upstox) {
+    let funds = json!({"equity": {"net": 90000,
+        "available": {"live_balance": 90000, "opening_balance": 120000, "collateral": 0},
+        "utilised": {"debits": 30000}}});
+    kite.will("/user/margins", 200, &data(&funds));
+    let positions = json!({"day": [], "net": [{
+        "exchange": "NFO", "tradingsymbol": "NIFTY26DEC24500CE", "product": "MIS",
+        "quantity": -65, "overnight_quantity": 0, "average_price": 100, "last_price": 90,
+        "multiplier": 1}]});
+    kite.will("/portfolio/positions", 200, &data(&positions));
+    let shares = json!([{"exchange": "NSE", "tradingsymbol": "RELIANCE", "quantity": 10,
+        "t1_quantity": 0, "average_price": 2400, "last_price": 2510}]);
+    kite.will("/portfolio/holdings", 200, &data(&shares));
+    kite.will("/orders", 200, &data(&json!([kite_working()])));
+    let fill = json!([{"trade_id": "9", "order_id": "1", "exchange": "NFO",
+        "tradingsymbol": "NIFTY26DEC24500CE", "transaction_type": "SELL", "product": "MIS",
+        "quantity": 65, "average_price": 100, "fill_timestamp": "2026-12-29 09:31:03"}]);
+    kite.will("/trades", 200, &data(&fill));
+    let prices = json!({
+        KITE_CALL: {"last_price": 90, "ohlc": {"close": 95}},
+        "NSE:RELIANCE": {"last_price": 2510, "ohlc": {"close": 2500}},
+        "NSE:NIFTY 50": {"last_price": 24500, "ohlc": {"close": 24450}},
+    });
+    kite.will("/quote/ohlc", 200, &data(&prices));
+    kite.will("/margins/orders", 200, &data(&json!([{"total": 150_000}])));
+    kite.will(
+        "/session/token",
+        200,
+        &data(&json!({"user_id": "ZR1234", "access_token": "kite-day"})),
+    );
+    for path in ["/orders/regular", "/orders/regular/7"] {
+        kite.will(path, 200, &data(&json!({"order_id": "51"})));
+    }
+}
+
+async fn kite_writing() -> Writing {
+    let (dir, kite, clock) = (workspace(), Upstox::new().await, hands());
+    kite_trading(&kite);
+    let desk = owned(dir.path(), &kite, &clock).await;
+    let mut asked = app("main");
+    asked["adapter_id"] = json!("zerodha");
+    let state = desk.start(&asked).await;
+    let back = format!("action=login&status=success&request_token=one-use&state={state}");
+    assert_eq!(desk.land(&back).await.0, 200);
+    let reads = reads(&desk, &clock);
+    written_to("zerodha:main", dir, kite, desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zerodhas_names_are_read_only_where_there_is_an_account_there() {
+    let live = kite_writing().await;
+    let file = "\
+exchange,segment,tradingsymbol,name,expiry,strike,lot_size,instrument_type
+NFO,NFO-FUT,NIFTY26DECFUT,NIFTY,2026-12-29,0,65,FUT
+BFO,BFO-FUT,SENSEX26DECFUT,SENSEX,2026-12-31,0,20,FUT
+";
+    live.upstox.will("/instruments", 200, file);
+    let files = ContractFiles::new("http://127.0.0.1:1").expect("client");
+    let load = |names: &Arc<LoadedListings>, broker: Broker| {
+        let accounts = Arc::clone(&live.desk.accounts);
+        tokio::spawn(keep_kite_loaded(
+            files.clone(),
+            format!("{}/instruments", live.upstox.base),
+            Arc::clone(names),
+            Arc::new(hands()),
+            move || {
+                let accounts = Arc::clone(&accounts);
+                async move { accounts.any_at(broker).await }
+            },
+        ))
+    };
+    let at = Clock::now(&hands());
+    let none = Arc::new(LoadedListings::new());
+    let idle = load(&none, Broker::Groww);
+    let names = Arc::new(LoadedListings::new());
+    let loading = load(&names, Broker::Zerodha);
+    for _ in 0..200 {
+        if names.key("BFO", "SENSEX31DEC26FUT", at).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let key = names.key("BFO", "SENSEX31DEC26FUT", at);
+    assert_eq!(key.as_deref(), Some("BFO:SENSEX26DECFUT"));
+    let key = names.key("NFO", "NIFTY29DEC26FUT", at);
+    assert_eq!(key.as_deref(), Some("NFO:NIFTY26DECFUT"));
+    assert_eq!(none.key("NFO", "NIFTY29DEC26FUT", at), None);
+    assert_eq!(live.upstox.sent("/instruments").len(), 1);
+    idle.abort();
+    loading.abort();
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zerodha_orders_checks_read_the_account_in_flinttrades_names() {
+    let live = kite_writing().await;
+    let entry = call(Side::Sell, 65);
+    let asked = entry.clone();
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("zerodha:main", &asked)
+    })
+    .await;
+    let inputs = inputs.expect("inputs");
+    let mut held: Vec<_> = inputs
+        .positions
+        .iter()
+        .map(|p| (p.symbol.as_str(), p.product.as_str(), p.quantity.as_str()))
+        .collect();
+    held.sort_unstable();
+    assert_eq!(held, [(CALL, "MIS", "-65"), ("RELIANCE", "CNC", "10")]);
+    assert_eq!(inputs.ltp, Some(number("90")));
+    assert_eq!(inputs.starting_capital, Some(number("120000")));
+    assert_eq!(inputs.daily_pnl, Some(number("750")));
+    // Kite gives no Greeks. At the money, so half a rupee a unit for 130.
+    assert!(
+        (inputs.net_delta + 65.0).abs() < 1.0,
+        "{}",
+        inputs.net_delta
+    );
+    assert!(inputs.net_vega < 0.0, "{}", inputs.net_vega);
+    let resting = ask(&live.reads, |r| r.open_order("zerodha:main", "7")).await;
+    assert_eq!(resting.map(|order| order.symbol), Some(CALL.to_owned()));
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("zerodha:main", &entry)
+    })
+    .await;
+    assert_eq!(margin, Some(number("150000")));
+
+    // Without the index's price nothing says what the options risk.
+    let prices = json!({KITE_CALL: {"last_price": 90, "ohlc": {"close": 95}}});
+    live.upstox.will("/quote/ohlc", 200, &data(&prices));
+    let entry = call(Side::Sell, 65);
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("zerodha:main", &entry)
+    })
+    .await;
+    assert_eq!(inputs, None);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_order_goes_to_zerodha_in_its_own_words() {
+    let live = kite_writing().await;
+    let mut order = call(Side::Buy, 65);
+    order.price = number("90.05");
+    let answer = live.place(order).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "51");
+    assert_eq!(answer.body["message"], "Order sent to Zerodha.");
+    let sent = live.upstox.sent("/orders/regular");
+    assert_eq!(sent.len(), 1);
+    let (key, form) = &sent[0];
+    assert_eq!(key, "token app-key:kite-day");
+    for field in [
+        "tradingsymbol=NIFTY26DEC24500CE",
+        "price=90.05",
+        "quantity=65",
+    ] {
+        assert!(form.split('&').any(|sent| sent == field), "{form}");
+    }
+
+    let mut to = call(Side::Buy, 65);
+    to.price = number("88");
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.modify(write, &resting(), &to, Some(number("90")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    let answer = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    let sent = live.upstox.sent("/orders/regular/7");
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].1.contains("price=88"), "{sent:?}");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zerodhas_refusal_is_said_in_its_name() {
+    let live = kite_writing().await;
+    let short = json!({"status": "error", "error_type": "MarginException",
+        "message": "Insufficient funds in ZR1234", "data": null});
+    live.upstox.will("/orders/regular", 400, &short.to_string());
+    let refused = live.place(call(Side::Buy, 65)).await;
+    assert_eq!(refused.code(), "insufficient_funds");
+    assert!(refused.body.to_string().contains("Zerodha refused it"));
+    assert!(!refused.body.to_string().contains("ZR1234"));
+
+    let ended = json!({"status": "error", "error_type": "TokenException", "message": "x"});
+    live.upstox.will("/orders/regular", 403, &ended.to_string());
+    assert_eq!(
+        live.place(call(Side::Buy, 65)).await.code(),
+        "session_expired"
+    );
+    let answer = live.place(call(Side::Buy, 65)).await;
+    assert_eq!(answer.code(), "broker_not_connected");
     live.desk.stop().await;
 }
 

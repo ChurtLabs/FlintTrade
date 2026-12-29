@@ -66,6 +66,7 @@ const WAYS: &[Way] = &[Way {
 #[derive(Debug, Clone)]
 pub struct ZerodhaAccount {
     base: String,
+    limit: Duration,
     /// One client for each app's key, so its connections are used again.
     clients: Arc<Mutex<HashMap<String, KiteConnect>>>,
 }
@@ -115,7 +116,18 @@ impl ZerodhaAccount {
     pub fn new(base: &str) -> Self {
         Self {
             base: base.to_owned(),
+            limit: CALL_LIMIT,
             clients: Arc::default(),
+        }
+    }
+
+    /// The same, giving each call up after `limit`.
+    #[must_use]
+    pub fn within(self, limit: Duration) -> Self {
+        Self {
+            limit,
+            clients: Arc::default(),
+            ..self
         }
     }
 
@@ -127,7 +139,7 @@ impl ZerodhaAccount {
         }
         let client = KiteConnect::builder(api_key)
             .base_url(&self.base)
-            .timeout(CALL_LIMIT)
+            .timeout(self.limit)
             .build()?;
         clients.insert(api_key.to_owned(), client.clone());
         Ok(client)

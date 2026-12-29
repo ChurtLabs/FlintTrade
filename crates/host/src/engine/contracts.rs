@@ -14,22 +14,34 @@
 //! same times. Its heading says the day it is for. The shares Upstox takes
 //! intraday come from its `NSE_MIS.json.gz` and `BSE_MIS.json.gz`, read as the
 //! contract files are.
+//!
+//! Zerodha's contract file, for the names its orders carry, is one file for
+//! every exchange, also public. It is read only where there is an account at
+//! Zerodha, and says no day of its own: one read since the day's file was due
+//! counts as the day's, and it is read again once Zerodha has made the new
+//! one ([`KITE_FROM`]).
 
 use std::io::Read as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use flinttrade_core::codes::Exchange as Code;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractListing;
 use flinttrade_engine::contracts::{BanList, IntradayShares, LoadedListings, file_day};
 use flinttrade_engine::market::Exchange;
 use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
-use time::{Date, OffsetDateTime};
+use time::{Date, OffsetDateTime, Time};
 
 use crate::prices::hub::Clock;
 
 /// Where Upstox publishes the files.
 pub const UPSTOX_FILES: &str = "https://assets.upstox.com/market-quote/instruments/exchange";
+/// Where Zerodha publishes its file.
+pub const KITE_INSTRUMENTS: &str = "https://api.kite.trade/instruments";
+/// When the day's file is sure to be out: Zerodha asks for it to be read once
+/// a day, from half past eight.
+pub const KITE_FROM: Time = time::macros::time!(8:30);
 /// Where NSE publishes the stocks in the F&O ban.
 pub const NSE_BAN_LIST: &str = "https://nsearchives.nseindia.com/content/fo/fo_secban.csv";
 /// How often the day's file is checked for a correction.
@@ -85,6 +97,20 @@ fn unpack(packed: &[u8], limit: u64) -> Option<Vec<u8>> {
     (u64::try_from(file.len()).ok()? <= limit).then_some(file)
 }
 
+const UNREACHED: &str = "the server could not be reached";
+
+/// The answer's body, or why there is none: it broke off or is over `limit`.
+async fn whole(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, &'static str> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHED)? {
+        if body.len() + chunk.len() > limit {
+            return Err("the file is too large");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 impl ContractFiles {
     /// The files under `base`.
     ///
@@ -121,14 +147,13 @@ impl ContractFiles {
         held: Option<&HeaderValue>,
         read: impl FnOnce(&[u8]) -> Option<T> + Send + 'static,
     ) -> Result<Fetched<T>, String> {
-        const UNREACHED: &str = "the server could not be reached";
         const UNREAD: &str = "the file does not read";
         let url = format!("{}/{name}.json.gz", self.base);
         let mut request = self.http.get(url);
         if let Some(held) = held {
             request = request.header(IF_MODIFIED_SINCE, held);
         }
-        let mut response = request.send().await.map_err(|_| UNREACHED)?;
+        let response = request.send().await.map_err(|_| UNREACHED)?;
         match response.status() {
             reqwest::StatusCode::OK => {}
             reqwest::StatusCode::NOT_MODIFIED if held.is_some() => return Ok(Fetched::Unchanged),
@@ -138,13 +163,7 @@ impl ContractFiles {
         let (changed, day) = dated
             .and_then(|changed| changed_on(&changed).map(|day| (changed, day)))
             .ok_or("the file has no date")?;
-        let mut packed = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| UNREACHED)? {
-            if packed.len() + chunk.len() > PACKED_LIMIT {
-                return Err("the file is too large".to_owned());
-            }
-            packed.extend_from_slice(&chunk);
-        }
+        let packed = whole(response, PACKED_LIMIT).await?;
         let file = tokio::task::spawn_blocking(move || read(&unpack(&packed, FILE_LIMIT)?))
             .await
             .ok()
@@ -157,7 +176,7 @@ impl ContractFiles {
 impl ContractFiles {
     /// NSE's ban list at `url`; `None` when it cannot be read.
     pub async fn ban_list(&self, url: &str) -> Option<BanList> {
-        let mut response = self
+        let response = self
             .http
             .get(url)
             .header(
@@ -170,14 +189,74 @@ impl ContractFiles {
         if response.status() != reqwest::StatusCode::OK {
             return None;
         }
-        let mut file = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if file.len() + chunk.len() > BAN_LIMIT {
-                return None;
-            }
-            file.extend_from_slice(&chunk);
-        }
+        let file = whole(response, BAN_LIMIT).await.ok()?;
         BanList::from_nse(std::str::from_utf8(&file).ok()?)
+    }
+}
+
+impl ContractFiles {
+    /// NSE's and BSE's part of Zerodha's file at `url`; `None` when it cannot
+    /// be read.
+    pub async fn kite(&self, url: &str) -> Option<[(Exchange, ContractListing); 2]> {
+        let request = self.http.get(url).header("X-Kite-Version", "3");
+        let response = request.send().await.ok()?;
+        if response.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        let file = whole(response, PACKED_LIMIT).await.ok()?;
+        let read = move || {
+            // It may come packed, whether or not that was asked for.
+            let file = if file.starts_with(&[0x1f, 0x8b]) {
+                unpack(&file, FILE_LIMIT)?
+            } else {
+                file
+            };
+            let part = |code| ContractListing::from_zerodha(code, &file).ok();
+            Some([
+                (Exchange::Nse, part(Code::Nse)?),
+                (Exchange::Bse, part(Code::Bse)?),
+            ])
+        };
+        tokio::task::spawn_blocking(read).await.ok()?
+    }
+}
+
+/// Whether to ask for Zerodha's file at `now`: when none was read for the day
+/// or since [`KITE_FROM`], and not within [`RETRY`] of asking.
+fn kite_is_due(now: IstDateTime, read: Option<IstDateTime>, asked: Option<IstDateTime>) -> bool {
+    let current = read.is_some_and(|read| {
+        file_day(read) == file_day(now) && (now.time() < KITE_FROM || read.time() >= KITE_FROM)
+    });
+    let waiting = asked.is_some_and(|asked| {
+        let passed = now.as_offset() - asked.as_offset();
+        !passed.is_negative() && passed < RETRY
+    });
+    !current && !waiting
+}
+
+/// Loads Zerodha's names from the file at `url` into `names` while `wanted`,
+/// and keeps doing so, forever.
+pub async fn keep_kite_loaded<W: Future<Output = bool>>(
+    files: ContractFiles,
+    url: String,
+    names: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+    wanted: impl Fn() -> W,
+) {
+    let mut read = None;
+    let mut asked = None;
+    loop {
+        let now = clock.now();
+        if kite_is_due(now, read, asked) && wanted().await {
+            asked = Some(now);
+            if let Some(parts) = files.kite(&url).await {
+                for (exchange, listing) in parts {
+                    names.load(exchange, file_day(now), listing);
+                }
+                read = Some(now);
+            }
+        }
+        tokio::time::sleep(LOOK).await;
     }
 }
 
@@ -423,5 +502,27 @@ mod tests {
         assert!(due(datetime!(2026-12-22 9:10), Some(monday), late));
         // The clock was put back.
         assert!(due(datetime!(2026-12-21 7:00), Some(monday), asked));
+    }
+
+    #[test]
+    fn zerodhas_file_is_read_when_the_day_begins_and_once_it_is_new() {
+        let due = |now, read: Option<_>, asked: Option<_>| {
+            kite_is_due(at(now), read.map(at), asked.map(at))
+        };
+        let early = datetime!(2026-12-21 7:00);
+        let late = datetime!(2026-12-21 8:31);
+        assert!(due(early, None, None));
+        assert!(!due(datetime!(2026-12-21 8:29), Some(early), Some(early)));
+        assert!(due(datetime!(2026-12-21 8:30), Some(early), Some(early)));
+        assert!(!due(datetime!(2026-12-21 23:59), Some(late), Some(late)));
+        assert!(!due(datetime!(2026-12-22 6:29), Some(late), Some(late)));
+        assert!(due(datetime!(2026-12-22 6:30), Some(late), Some(late)));
+        // One read after midnight is the day before's.
+        let night = datetime!(2026-12-22 1:00);
+        assert!(!due(datetime!(2026-12-22 6:00), Some(night), Some(night)));
+        assert!(due(datetime!(2026-12-22 6:30), Some(night), Some(night)));
+        // One that did not come is asked for again soon, not at once.
+        assert!(!due(datetime!(2026-12-21 7:04), None, Some(early)));
+        assert!(due(datetime!(2026-12-21 7:05), None, Some(early)));
     }
 }

@@ -4,6 +4,7 @@ use std::future::Future;
 
 use flinttrade_core::brokers::zerodha::from_zerodha_order_status;
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
+use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
 use kiteconnect::{Error, KiteConnect, Request};
@@ -225,6 +226,22 @@ impl<W: KiteWire, R: InstrumentResolver> Broker for ZerodhaAdapter<W, R> {
             product.to_uppercase()
         };
         self.held(key.trim(), &product).await.map(|(net, _)| net)
+    }
+
+    async fn exiting_units(
+        &self,
+        symbol: &str,
+        exchange: &str,
+        product: &str,
+        side: Side,
+    ) -> Result<i64, WriteError> {
+        let key = self
+            .names
+            .instrument_key(symbol, exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        let product = if product.is_empty() { "MIS" } else { product };
+        let orders = self.read(ORDERS_PATH).await?;
+        flatten::waiting_units(&orders, key.trim(), product, side)
     }
 
     async fn order_status(&self, order_id: &str) -> Result<OrderStatus, WriteError> {

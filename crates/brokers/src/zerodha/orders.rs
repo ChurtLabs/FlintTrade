@@ -73,8 +73,11 @@ fn priced(kind: OrderType, price: &str, trigger: &str) -> Result<Form, WriteErro
     Ok(form)
 }
 
+/// The two fields that name a contract.
+type Named = [(&'static str, String); 2];
+
 /// `NFO:NIFTY26DECFUT` as Kite's exchange and trading symbol.
-fn contract(key: &str) -> Result<(Exchange, [(&'static str, String); 2]), WriteError> {
+fn contract(key: &str) -> Result<(Exchange, Named), WriteError> {
     let (exchange, symbol) = from_zerodha_key(key).map_err(|_| WriteError::InstrumentUnresolved)?;
     Ok((
         exchange,

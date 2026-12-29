@@ -10,6 +10,7 @@
 
 use flinttrade_core::brokers::OrderStatus;
 use flinttrade_core::brokers::zerodha::from_zerodha_order_status;
+use flinttrade_core::codes::Side;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::Value;
@@ -18,7 +19,7 @@ use super::orders::{GTT, MOST_SLICES};
 use crate::broker::InstrumentResolver;
 use crate::error::WriteError;
 use crate::flatten::{
-    BookOrder, Contract, Position, Snapshot, Style, add_position, ids_are_distinct,
+    BookOrder, Contract, Position, Snapshot, Style, add_position, ids_are_distinct, waiting,
 };
 use crate::gated::is_canonical_order_id;
 use crate::row::{Row, Stopped};
@@ -209,6 +210,27 @@ fn may_trigger(status: &str) -> bool {
     )
 }
 
+/// The day's orders, without the ones that cannot matter.
+fn orders_of(orders: &Value) -> Result<Vec<BookOrder>, WriteError> {
+    list(Some(orders))?
+        .iter()
+        .map(|row| (row, order(row)))
+        .filter(|(row, read)| read.is_ok() || !irrelevant(row))
+        .map(|(_, read)| read.map_err(|_| WriteError::ReadInvalid))
+        .collect()
+}
+
+/// The units that orders still waiting on `side` of one instrument and
+/// product may yet fill.
+pub(super) fn waiting_units(
+    orders: &Value,
+    key: &str,
+    product: &str,
+    side: Side,
+) -> Result<i64, WriteError> {
+    Ok(waiting(&orders_of(orders)?, key, product, side))
+}
+
 /// One read of the account. `holdings` is `None` when they could not be
 /// read.
 ///
@@ -222,12 +244,7 @@ pub(super) fn snapshot<R: InstrumentResolver>(
     holdings: Option<&Value>,
     names: &R,
 ) -> Result<Snapshot, WriteError> {
-    let orders = list(Some(orders))?
-        .iter()
-        .map(|row| (row, order(row)))
-        .filter(|(row, read)| read.is_ok() || !irrelevant(row))
-        .map(|(_, read)| read.map_err(|_| WriteError::ReadInvalid))
-        .collect::<Result<Vec<_>, _>>()?;
+    let orders = orders_of(orders)?;
     if !ids_are_distinct(&orders) {
         return Err(WriteError::ReadInvalid);
     }
