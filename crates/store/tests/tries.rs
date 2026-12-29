@@ -1,6 +1,6 @@
 //! The record of tries: it only grows, and it survives a restart.
 
-use flinttrade_core::tries::{RecordError, TryRecord};
+use flinttrade_core::tries::{RecordError, TryHistory, TryRecord};
 use flinttrade_store::tries::{DB_NAME, TriesDb};
 use time::macros::date;
 
@@ -74,4 +74,19 @@ fn a_newer_file_is_refused() {
         .expect("pragma");
     drop(db);
     assert!(TriesDb::open(&path).is_err());
+}
+
+#[test]
+fn the_first_try_of_each_version_keeps_its_time() {
+    let (_dir, path) = file();
+    let mut db = TriesDb::open(&path).expect("open");
+    db.at(10).record("orb", &["b", "a"]).expect("record");
+    db.at(20).record("orb", &["a", "c"]).expect("record");
+    db.at(30).record("trend", &["z"]).expect("record");
+    let first = |name: &str, ms| (name.to_owned(), ms);
+    assert_eq!(
+        db.at(40).first_tries("orb"),
+        Ok(vec![first("b", 10), first("a", 10), first("c", 20)])
+    );
+    assert_eq!(db.at(40).first_tries("none"), Ok(Vec::new()));
 }

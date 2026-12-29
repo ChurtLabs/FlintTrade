@@ -13,7 +13,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use flinttrade_core::tries::{RecordError, TryRecord};
+use flinttrade_core::tries::{RecordError, TryHistory, TryRecord};
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use time::Date;
 
@@ -170,5 +170,22 @@ impl TryRecord for TriesAt<'_> {
                 Some(ErrorCode::ConstraintViolation) => RecordError::AlreadyOpened,
                 _ => failed(error),
             })
+    }
+}
+
+impl TryHistory for TriesAt<'_> {
+    fn first_tries(&self, playbook: &str) -> Result<Vec<(String, i64)>, RecordError> {
+        let mut query = self
+            .db
+            .connection
+            .prepare(
+                "SELECT version, min(tried_ms) FROM tries WHERE playbook = ? \
+                 GROUP BY version ORDER BY min(id)",
+            )
+            .map_err(failed)?;
+        query
+            .query_map([playbook], |row| Ok((row.get(0)?, row.get(1)?)))
+            .and_then(Iterator::collect)
+            .map_err(failed)
     }
 }

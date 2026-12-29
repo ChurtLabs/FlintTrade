@@ -29,12 +29,14 @@ use crate::errors::EngineError;
 // ---------------------------------------------------------------------------
 
 /// A fast, seedable pseudo-random number generator (xoshiro256**).
-pub(crate) struct Xoshiro256 {
+pub struct Xoshiro256 {
     s: [u64; 4],
 }
 
 impl Xoshiro256 {
-    pub(crate) fn new(seed: u64) -> Self {
+    /// A generator that gives the same numbers for the same seed.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
         // SplitMix64 seed expansion
         let mut sm = seed;
         let s0 = splitmix64(&mut sm);
@@ -61,7 +63,7 @@ impl Xoshiro256 {
     }
 
     /// A whole number below `bound`, which must be above zero.
-    pub(crate) fn below(&mut self, bound: usize) -> usize {
+    pub fn below(&mut self, bound: usize) -> usize {
         // The top half of a 128-bit product; its bias is below 2^-40 for any
         // number of candles.
         ((u128::from(self.next_u64()) * bound as u128) >> 64) as usize

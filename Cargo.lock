@@ -1602,6 +1602,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-agent"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-backtest",
+ "flinttrade-core",
+ "flinttrade-models",
+ "flinttrade-store",
+ "flinttrade-strategy",
+ "proptest",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.24",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-automation"
 version = "0.0.0"
 dependencies = [

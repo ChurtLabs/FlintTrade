@@ -25,7 +25,7 @@
 use perpetual::booster::config::BoosterIO;
 use perpetual::booster::config::ImportanceMethod;
 use perpetual::objective::Objective;
-use perpetual::{Matrix, MultiOutputBooster};
+use perpetual::{Matrix, MultiOutputBooster, PerpetualBooster};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -513,7 +513,10 @@ fn scored(probabilities: &[f64]) -> Scored {
 
 /// The rows as one column-major buffer, Perpetual's layout, after checking
 /// each row's width and that every value is finite.
-fn column_major<R: AsRef<[f64]>>(rows: &[R], features: &[String]) -> Result<Vec<f64>, ModelError> {
+pub(crate) fn column_major<R: AsRef<[f64]>>(
+    rows: &[R],
+    features: &[String],
+) -> Result<Vec<f64>, ModelError> {
     let width = features.len();
     for (row_ix, row) in rows.iter().enumerate() {
         let row = row.as_ref();
@@ -554,37 +557,44 @@ fn check_booster(
     }
     let width = manifest.features.len();
     for (class, single) in booster.get_boosters().iter().enumerate() {
-        if single.cfg.categorical_features.is_some() {
-            return Err(ModelError::Model(format!(
-                "the booster for {:?} reads categorical features",
-                manifest.labels[class]
-            )));
-        }
-        for (tree_ix, tree) in single.get_prediction_trees().iter().enumerate() {
-            let count = tree.nodes.len();
-            for node in tree.nodes.iter().filter(|node| !node.is_leaf) {
-                let in_range = node.left_child < count
-                    && node.right_child < count
-                    && node.missing_node < count;
-                if node.split_feature >= width {
-                    return Err(ModelError::FeatureCount {
-                        expected: width,
-                        found: i64::try_from(node.split_feature).unwrap_or(i64::MAX),
-                    });
-                }
-                if !in_range || node.left_cats.is_some() {
-                    return Err(ModelError::Model(format!(
-                        "tree {tree_ix} of the booster for {:?} is malformed",
-                        manifest.labels[class]
-                    )));
-                }
+        check_trees(single, width, &manifest.labels[class])?;
+    }
+    Ok(())
+}
+
+/// One booster's part of [`check_booster`]; `what` names it in an error.
+pub(crate) fn check_trees(
+    booster: &PerpetualBooster,
+    width: usize,
+    what: &str,
+) -> Result<(), ModelError> {
+    if booster.cfg.categorical_features.is_some() {
+        return Err(ModelError::Model(format!(
+            "the booster for {what:?} reads categorical features"
+        )));
+    }
+    for (tree_ix, tree) in booster.get_prediction_trees().iter().enumerate() {
+        let count = tree.nodes.len();
+        for node in tree.nodes.iter().filter(|node| !node.is_leaf) {
+            let in_range =
+                node.left_child < count && node.right_child < count && node.missing_node < count;
+            if node.split_feature >= width {
+                return Err(ModelError::FeatureCount {
+                    expected: width,
+                    found: i64::try_from(node.split_feature).unwrap_or(i64::MAX),
+                });
+            }
+            if !in_range || node.left_cats.is_some() {
+                return Err(ModelError::Model(format!(
+                    "tree {tree_ix} of the booster for {what:?} is malformed"
+                )));
             }
         }
     }
     Ok(())
 }
 
-fn check_budget(budget: f32) -> Result<(), ModelError> {
+pub(crate) fn check_budget(budget: f32) -> Result<(), ModelError> {
     if budget.is_finite() && budget > 0.0 && budget <= MAX_BUDGET {
         Ok(())
     } else {
@@ -594,7 +604,7 @@ fn check_budget(budget: f32) -> Result<(), ModelError> {
     }
 }
 
-fn is_sha256(text: &str) -> bool {
+pub(crate) fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

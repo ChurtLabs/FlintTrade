@@ -1,0 +1,253 @@
+//! The overnight run: only while the markets are closed, only a few new
+//! versions a week, and never past the user.
+
+mod support;
+
+use std::cell::{Cell, RefCell};
+
+use flinttrade_agent::ProveError;
+use flinttrade_agent::forecast::{Hours, Method as _, Weighted, questions};
+use flinttrade_agent::night::{
+    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Report, Window, neighbours,
+    run,
+};
+use flinttrade_backtest::playbooks::opening_range;
+use flinttrade_backtest::proof::FoldPlan;
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::tries::{TryHistory, TryRecord};
+use flinttrade_strategy::file::{Setting, SettingKind};
+use support::{FIRST_DAY, Tries, at, market};
+use time::macros::{date, time};
+use time::{Date, Duration};
+
+const NEXT: Date = date!(2024 - 01 - 02);
+type Act = fn(&mut dyn TryRecord) -> Result<Finding, ProveError>;
+
+struct Made {
+    idea: &'static str,
+    versions: Vec<String>,
+    act: Act,
+}
+
+fn made(idea: &'static str, versions: &[&str], act: Act) -> Box<dyn Challenger> {
+    Box::new(Made {
+        idea,
+        versions: versions.iter().map(|v| (*v).to_owned()).collect(),
+        act,
+    })
+}
+
+impl Challenger for Made {
+    fn idea(&self) -> String {
+        self.idea.into()
+    }
+    fn versions(&self) -> Vec<String> {
+        self.versions.clone()
+    }
+    fn test(&self, record: &mut dyn TryRecord) -> Result<Finding, ProveError> {
+        let names: Vec<&str> = self.versions.iter().map(String::as_str).collect();
+        record.record(self.idea, &names)?;
+        (self.act)(record)
+    }
+}
+
+fn finding(passed: bool) -> Finding {
+    Finding {
+        version: "a".into(),
+        checks: vec![("made money".into(), passed)],
+    }
+}
+
+fn good(_: &mut dyn TryRecord) -> Result<Finding, ProveError> {
+    Ok(finding(true))
+}
+
+fn bad(_: &mut dyn TryRecord) -> Result<Finding, ProveError> {
+    Ok(finding(false))
+}
+
+fn window() -> Window {
+    Window::between(at(FIRST_DAY, time!(23:55)), at(NEXT, time!(09:00))).expect("a night")
+}
+
+/// Runs with a clock that moves on an hour each time a test ends.
+fn night(
+    challengers: &[Box<dyn Challenger>],
+    record: &mut dyn TryHistory,
+    start: IstDateTime,
+    stop_after: usize,
+) -> (Report, Vec<Report>) {
+    let saved = RefCell::new(Vec::new());
+    let done = Cell::new(0_usize);
+    let now = || {
+        let tested = saved.borrow().last().map_or(0, |r: &Report| r.tested.len());
+        let hours = i64::try_from(tested).expect("few");
+        IstDateTime::from_unix_millis(start.unix_millis() + hours * 3_600_000).expect("a time")
+    };
+    let report = run(
+        challengers,
+        record,
+        Night {
+            window: window(),
+            new_a_week: NEW_A_WEEK,
+            now: &now,
+            stopped: &|| done.get() >= stop_after,
+            save: &mut |report| {
+                done.set(report.tested.len());
+                saved.borrow_mut().push(report.clone());
+            },
+        },
+    )
+    .expect("a report");
+    (report, saved.into_inner())
+}
+
+#[test]
+fn the_window_ends_at_seven_or_at_the_first_open() {
+    let closed = at(FIRST_DAY, time!(23:55));
+    let window = window();
+    assert!(!window.holds(at(FIRST_DAY, time!(15:00))));
+    assert!(window.holds(closed));
+    assert!(window.holds(at(NEXT, time!(06:59))));
+    assert!(!window.holds(at(NEXT, time!(07:00))));
+    let early = Window::between(closed, at(NEXT, time!(06:00))).expect("a night");
+    assert!(!early.holds(at(NEXT, time!(06:00))));
+    // Closed at 08:00 for a 09:00 opening: the report was already due.
+    assert_eq!(
+        Window::between(at(NEXT, time!(08:00)), at(NEXT, time!(09:00))),
+        None
+    );
+}
+
+#[test]
+fn each_test_is_reported_and_saved_and_nothing_starts_late() {
+    let mut record = Tries::default();
+    let list = [
+        made("one", &["a"], good),
+        made("two", &["a"], bad),
+        made("three", &["a"], |_| Err(ProveError::NoVersions)),
+        made("four", &["a"], good),
+    ];
+    // The clock reads 04:30, 05:30, 06:30 and then 07:30.
+    let (report, saved) = night(&list, &mut record, at(NEXT, time!(04:30)), 99);
+    assert_eq!(report.tested[0].ending, Ending::Ready(finding(true)));
+    assert_eq!(report.tested[1].ending, Ending::Failed(finding(false)));
+    assert!(matches!(report.tested[2].ending, Ending::Broken(_)));
+    assert_eq!(report.left, [("four".to_owned(), Left::NoTime)]);
+    assert!(report.finished);
+    assert_eq!(saved.len(), 5);
+    assert!(!saved[0].finished);
+    assert!(!record.tried.contains_key("four"));
+    let text = serde_json::to_string(&report).expect("json");
+    assert_eq!(serde_json::from_str::<Report>(&text).expect("back"), report);
+}
+
+#[test]
+fn nothing_runs_while_a_market_is_open_or_after_stop() {
+    let mut record = Tries::default();
+    let list = [made("one", &["a"], good), made("two", &["a"], good)];
+    let (report, _) = night(&list, &mut record, at(FIRST_DAY, time!(14:00)), 99);
+    assert!(report.tested.is_empty() && record.tried.is_empty());
+    let (report, _) = night(&list, &mut record, at(NEXT, time!(01:00)), 1);
+    assert_eq!(report.tested.len(), 1);
+    assert_eq!(report.left, [("two".to_owned(), Left::Stopped)]);
+}
+
+#[test]
+fn an_idea_gets_five_new_versions_a_week() {
+    let start = at(NEXT, time!(01:00));
+    let day = 24 * 3_600_000;
+    let mut record = Tries {
+        now_ms: start.unix_millis() - 3 * day,
+        ..Tries::default()
+    };
+    record.record("one", &["a", "b", "c"]).expect("record");
+    record.now_ms = start.unix_millis() - 8 * day;
+    record.record("two", &["a", "b", "c"]).expect("record");
+    record.now_ms = start.unix_millis();
+    let new = ["d", "e", "f"];
+    let list = [
+        made("one", &new, good),
+        made("one", &["a", "d", "e"], good),
+        made("one", &["a", "b"], good),
+        made("two", &new, good),
+        made("three", &["a", "b", "c", "d", "e", "f"], good),
+    ];
+    let (report, _) = night(&list, &mut record, start, 99);
+    let left = |idea: &str| (idea.to_owned(), Left::WeekFull);
+    assert_eq!(report.left, [left("one"), left("three")]);
+    assert_eq!(report.tested.len(), 3);
+}
+
+#[test]
+fn a_test_cannot_open_the_sealed_dates_or_hide_a_try() {
+    let mut record = Tries::default();
+    let list = [
+        made("one", &["a"], |record| {
+            record.open_sealed("one", "a", NEXT)?;
+            Ok(finding(true))
+        }),
+        made("two", &["a"], |record| {
+            record.record("two", &["b"])?;
+            Ok(finding(true))
+        }),
+        made("three", &["a"], |record| {
+            record.record("one", &["a"])?;
+            Ok(finding(true))
+        }),
+    ];
+    let (report, _) = night(&list, &mut record, at(NEXT, time!(01:00)), 99);
+    assert_eq!(report.tested.len(), 3);
+    for tested in &report.tested {
+        assert!(matches!(tested.ending, Ending::Broken(_)), "{tested:?}");
+    }
+    assert!(record.opened.is_empty());
+    assert_eq!(record.tried["two"].len(), 1);
+}
+
+#[test]
+fn a_real_forecaster_can_be_a_challenger() {
+    let candles = market(260, 9, |day, _| if day % 30 < 15 { 0.0005 } else { 0.002 });
+    let list: [Box<dyn Challenger>; 1] = [Box::new(Forecasters {
+        name: "test".into(),
+        questions: questions("A", &candles, &Hours::nse_cash(), None),
+        versions: vec![Box::new(Weighted)],
+        plan: FoldPlan {
+            train_days: 150,
+            gap_days: 5,
+            test_days: 40,
+            anchored: true,
+        },
+        sealed: FIRST_DAY + Duration::days(400),
+    })];
+    let mut record = Tries::default();
+    let (report, _) = night(&list, &mut record, at(NEXT, time!(01:00)), 99);
+    // An average can't beat itself.
+    let Ending::Failed(found) = &report.tested[0].ending else {
+        panic!("{:?}", report.tested[0]);
+    };
+    assert_eq!(found.version, Weighted.name());
+    assert_eq!(record.tried["forecaster: test"].len(), 1);
+}
+
+#[test]
+fn neighbours_are_one_step_away_and_inside_the_range() {
+    let mut file = opening_range().simple;
+    file.settings = vec![Setting {
+        name: "length".into(),
+        label: None,
+        comment: None,
+        kind: SettingKind::Whole {
+            value: 10,
+            min: Some(10),
+            max: Some(20),
+            step: Some(5),
+        },
+    }];
+    let found = neighbours(&file);
+    assert_eq!(found.len(), 1, "5 is below the lowest");
+    let (name, changed) = &found[0];
+    assert!(name.starts_with("length 15 ("), "{name}");
+    assert_eq!(neighbours(&file), found, "the same rules keep their name");
+    assert_ne!(changed, &file);
+}
