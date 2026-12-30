@@ -219,6 +219,13 @@ fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
         answer.contains(r#""kill_switch":{"active":false"#),
         "{answer}"
     );
+    // No model is connected, so an order from an AI would be refused.
+    assert!(
+        answer.contains(
+            r#""decision_model":{"live_qualified":false,"reason_code":"not_connected","status":"down"}"#
+        ),
+        "{answer}"
+    );
     let (_, answer) = ask_as(&address, "GET /api/v1/health", session, "");
     assert!(answer.contains(r#""vantage":"core""#), "{answer}");
 

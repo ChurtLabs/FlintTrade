@@ -18,11 +18,17 @@
 //!   the address that passed the Studio crate's rules. `https` checks the
 //!   certificate, with no way to skip it.
 //!
-//! No answer carries the model file's digest and no Live qualification is
-//! kept yet, so the model always stands as unverified: it admits Practice
-//! orders and never a Live one.
+//! No answer carries the model file's digest, so FlintTrade hashes the files
+//! itself ([`super::model_files`]) when the desk also names the folder of the
+//! pinned checkpoint, in a Studio on this computer. They are hashed before
+//! the model is asked anything and compared again at each order. Files that
+//! are not the pinned ones, or that changed, take the model out of use until
+//! it is handed over again. Any other model stands as unverified and admits
+//! Practice orders only. No Live qualification is kept yet, so no model
+//! admits a Live one.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -41,9 +47,11 @@ use flinttrade_studio::decision::{
 use flinttrade_studio::key::DecisionKey;
 use http::{Method, StatusCode};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
+
+use super::model_files::{self, Checked, Fault, LAYA, Pin};
 
 /// Where the desk hands the connection over (`PUT`), reads how it stands
 /// (`GET`) and takes it back (`DELETE`).
@@ -68,6 +76,68 @@ struct Link {
     client: Client,
     key: DecisionKey,
     model: String,
+    files: Mutex<Files>,
+}
+
+/// What is known of a model's files.
+#[derive(Debug, Clone)]
+enum Files {
+    /// No folder was named: they can't be checked.
+    Unknown,
+    /// Still to be hashed.
+    Due(PathBuf),
+    /// The pinned ones, as they were when hashed.
+    Pinned(Checked),
+    /// Not the pinned ones.
+    Refused(Fault),
+}
+
+impl Link {
+    fn files(&self) -> MutexGuard<'_, Files> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Hashes files that are due; whether the model may be asked.
+    fn check(&self, pin: &Pin) -> bool {
+        let due = match &*self.files() {
+            Files::Due(folder) => Some(folder.clone()),
+            Files::Refused(_) => return false,
+            Files::Unknown | Files::Pinned(_) => None,
+        };
+        if let Some(folder) = due {
+            // Not under the lock: it takes seconds.
+            let found = model_files::check(&folder, pin);
+            *self.files() = found.map_or_else(Files::Refused, Files::Pinned);
+        }
+        self.digest(pin) != DigestCheck::Mismatch
+    }
+
+    /// Where the files stand now. A change stays one.
+    fn digest(&self, pin: &Pin) -> DigestCheck {
+        let mut files = self.files();
+        if let Files::Pinned(checked) = &*files
+            && !checked.holds()
+        {
+            eprintln!("flinttrade-host: the decision model's files changed; it is out of use");
+            *files = Files::Refused(Fault::Changed);
+        }
+        match &*files {
+            Files::Pinned(_) => DigestCheck::Verified {
+                sha256: pin.weights().to_owned(),
+            },
+            Files::Refused(_) => DigestCheck::Mismatch,
+            Files::Unknown | Files::Due(_) => DigestCheck::Unverifiable,
+        }
+    }
+
+    fn files_code(&self) -> &'static str {
+        match &*self.files() {
+            Files::Unknown => "unchecked",
+            Files::Due(_) => "checking",
+            Files::Pinned(_) => "pinned",
+            Files::Refused(fault) => fault.code(),
+        }
+    }
 }
 
 struct Slot {
@@ -81,6 +151,7 @@ struct Slot {
 pub struct StudioModel {
     http: reqwest::Client,
     runtime: Handle,
+    pin: Pin,
     slot: Mutex<Slot>,
     linked: Notify,
 }
@@ -155,6 +226,7 @@ impl StudioModel {
         Ok(Self {
             http,
             runtime,
+            pin: LAYA,
             slot: Mutex::new(Slot {
                 generation: 0,
                 link: None,
@@ -233,6 +305,12 @@ impl StudioModel {
                 _ => return,
             }
         };
+        // Asking may load the model, so its files are checked first.
+        let (pin, files) = (self.pin, Arc::clone(&link));
+        let fit = tokio::task::spawn_blocking(move || files.check(&pin)).await;
+        if !fit.unwrap_or(false) {
+            return;
+        }
         let asked = request_for(&link.model, Side::Buy, WARM_UP_NOTE);
         match self.ask(&link, &asked, WARM_UP_LIMIT).await {
             Ok(_) => self.settle(generation, ModelState::Ready),
@@ -257,13 +335,34 @@ impl StudioModel {
         let slot = self.slot();
         let state = slot.link.as_ref().map(|_| state_code(slot.state));
         let model = slot.link.as_ref().map(|link| link.model.as_str());
+        let files = slot.link.as_ref().map(|link| {
+            link.digest(&self.pin);
+            link.files_code()
+        });
         flinttrade_engine::Response::new(
             StatusCode::OK,
             json!({
                 "status": "success",
-                "data": {"connected": slot.link.is_some(), "model": model, "state": state},
+                "data": {"connected": slot.link.is_some(), "model": model, "state": state, "files": files},
             }),
         )
+    }
+
+    /// How the model stands, for the operator's status: `ready` when it can
+    /// decide on an order now, else `down` with why.
+    #[must_use]
+    pub fn told(&self) -> Value {
+        let reason = match self.standing() {
+            None => Some("not_connected"),
+            Some(standing) if standing.digest == DigestCheck::Mismatch => Some("wrong_files"),
+            Some(standing) if standing.state == ModelState::Ready => None,
+            Some(standing) => Some(state_code(standing.state)),
+        };
+        json!({
+            "status": if reason.is_none() { "ready" } else { "down" },
+            "reason_code": reason,
+            "live_qualified": false,
+        })
     }
 
     fn connect(&self, body: &[u8]) -> flinttrade_engine::Response {
@@ -295,7 +394,27 @@ impl StudioModel {
                 "Not connected. The order key must be an active inference-only key.",
             );
         };
+        let files = match handed.folder {
+            None => Files::Unknown,
+            Some(folder)
+                if address.is_this_computer()
+                    && handed.model == self.pin.model
+                    && folder.is_absolute()
+                    && folder
+                        .file_name()
+                        .is_some_and(|name| name == self.pin.folder) =>
+            {
+                Files::Due(folder)
+            }
+            Some(_) => {
+                return refused(
+                    "studio_folder_refused",
+                    "Not connected. FlintTrade can check only the files of its own Laya model, in Unsloth Studio on this computer.",
+                );
+            }
+        };
         self.replace(Some(Link {
+            files: Mutex::new(files),
             client: Client::new(address),
             key,
             model: handed.model,
@@ -341,6 +460,8 @@ struct HandOver {
     address: String,
     model: String,
     created_key: CreatedKey,
+    /// The pinned model's folder on this computer, to have its files checked.
+    folder: Option<PathBuf>,
 }
 
 /// Whether `method` on `path` is this module's.
@@ -355,7 +476,7 @@ impl DecisionHost for StudioModel {
         slot.link.as_ref().map(|link| Standing {
             model: link.model.clone(),
             state: slot.state,
-            digest: DigestCheck::Unverifiable,
+            digest: link.digest(&self.pin),
             note_limit: None,
             live_qualified: false,
         })
@@ -375,5 +496,153 @@ impl DecisionHost for StudioModel {
             self.settle(generation, state);
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
+    use super::super::model_files::tests::{SMALL, small};
+    use super::*;
+
+    /// A Studio that takes every decision and counts them.
+    async fn studio() -> (SocketAddr, Arc<Mutex<usize>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let asked = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut heard = vec![0; 65_536];
+                let _ = stream.read(&mut heard).await;
+                *count.lock().expect("count") += 1;
+                let choice = json!({"type": "choice", "choice": "B", "confidence": 0.9,
+                                    "probabilities": {"A": 0.1, "B": 0.9}});
+                let body = json!({
+                    "model": SMALL.model,
+                    "answers": {"rationale": choice, "tilt": choice, "side": choice},
+                    "usage": {"input_tokens": 90, "output_tokens": 0}
+                })
+                .to_string();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        (addr, asked)
+    }
+
+    fn model() -> StudioModel {
+        let mut model = StudioModel::new(Handle::current()).expect("model");
+        model.pin = SMALL;
+        model
+    }
+
+    fn hand_over(address: &str, name: &str, folder: Option<&Path>) -> Vec<u8> {
+        json!({
+            "address": address, "model": name, "folder": folder,
+            "created_key": {"key": "sk-unsloth-0123456789abcdef0123456789abcdef", "api_key": {
+                "id": 41, "name": "FlintTrade orders", "is_active": true, "access": "inference"}}
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn stands(model: &StudioModel) -> (Value, Value, Value) {
+        let mut data = model.status().body["data"].take();
+        let mut told = model.told();
+        (
+            data["files"].take(),
+            told["status"].take(),
+            told["reason_code"].take(),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_pinned_files_are_checked_before_the_model_is_asked_and_at_each_order() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = small(dir.path());
+        let ((addr, asked), model) = (studio().await, model());
+        assert_eq!(
+            stands(&model),
+            (Value::Null, json!("down"), json!("not_connected"))
+        );
+        let body = hand_over(&format!("http://{addr}"), SMALL.model, Some(&folder));
+        assert_eq!(model.connect(&body).status, StatusCode::OK);
+        assert_eq!(
+            stands(&model),
+            (json!("checking"), json!("down"), json!("not_ready"))
+        );
+        model.warm_up().await;
+        assert_eq!(*asked.lock().expect("asked"), 1);
+        assert_eq!(
+            stands(&model),
+            (json!("pinned"), json!("ready"), Value::Null)
+        );
+        let standing = model.standing().expect("connected");
+        let sha256 = SMALL.weights().to_owned();
+        assert_eq!(standing.digest, DigestCheck::Verified { sha256 });
+        assert!(!standing.live_qualified);
+
+        // A change takes it out of use at the next order, and putting the
+        // file back does not bring it in again.
+        std::fs::write(folder.join("rl_agent_config.json"), "another").expect("file");
+        let standing = model.standing().expect("connected");
+        assert_eq!(standing.digest, DigestCheck::Mismatch);
+        small(dir.path());
+        assert_eq!(
+            stands(&model),
+            (json!("changed"), json!("down"), json!("wrong_files"))
+        );
+        assert_eq!(model.connect(&body).status, StatusCode::OK);
+        model.warm_up().await;
+        assert_eq!(stands(&model).0, "pinned");
+    }
+
+    #[tokio::test]
+    async fn a_model_with_other_files_is_never_asked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = small(dir.path());
+        std::fs::write(folder.join("model.safetensors"), "WEIGHTS").expect("file");
+        let ((addr, asked), model) = (studio().await, model());
+        let body = hand_over(&format!("http://{addr}"), SMALL.model, Some(&folder));
+        assert_eq!(model.connect(&body).status, StatusCode::OK);
+        model.warm_up().await;
+        model.warm_up().await;
+        assert_eq!(*asked.lock().expect("asked"), 0);
+        assert_eq!(
+            stands(&model),
+            (json!("wrong"), json!("down"), json!("wrong_files"))
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_pinned_model_in_a_studio_here_can_have_its_files_checked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = small(dir.path());
+        let model = model();
+        let here = "http://127.0.0.1:8888";
+        for body in [
+            hand_over("https://studio.example.com", SMALL.model, Some(&folder)),
+            hand_over(here, "laya-english", Some(&folder)),
+            hand_over(here, SMALL.model, Some(dir.path())),
+            hand_over(here, SMALL.model, Some(Path::new(SMALL.folder))),
+        ] {
+            let refused = model.connect(&body);
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+            assert_eq!(refused.body["code"], "studio_folder_refused");
+        }
+        assert!(model.standing().is_none(), "nothing was connected");
+        let body = hand_over(here, SMALL.model, None);
+        assert_eq!(model.connect(&body).status, StatusCode::OK);
+        let standing = model.standing().expect("connected");
+        assert_eq!(standing.digest, DigestCheck::Unverifiable);
+        assert_eq!(stands(&model).0, "unchecked");
     }
 }
