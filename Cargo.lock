@@ -1819,6 +1819,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-lab"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-agent",
+ "flinttrade-backtest",
+ "flinttrade-core",
+ "flinttrade-store",
+ "tempfile",
+ "thiserror 2.0.24",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-learn"
 version = "0.0.0"
 dependencies = [
