@@ -75,6 +75,14 @@ fn recording() -> Recording {
     recording_with(|_| {})
 }
 
+impl Drop for Recording {
+    /// Ends the threads, as FlintTrade does when it closes: a test that ended
+    /// while DuckDB still packed a part took DuckDB down under it.
+    fn drop(&mut self) {
+        self.recorder.stop();
+    }
+}
+
 impl Recording {
     /// Opens a desk stream and the broker's connection behind it.
     async fn desk(&self, instruments: &[&str]) -> Stream {
