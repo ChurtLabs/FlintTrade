@@ -8,7 +8,8 @@
 //! - **Practice** (and no mode, which lays out the same): product MIS
 //!   (intraday), or CNC (delivery) for a share and NRML (carry forward) for
 //!   a contract; a future or a share at MARKET
-//!   at the live price; an option as a LIMIT at the live price, prefilled. These are exactly what the order
+//!   at the live price, or at a LIMIT the user sets; an option as a LIMIT at
+//!   the live price, prefilled, or at the user's own. These are exactly what the order
 //!   gate's [`order_gate::ticket_for`] builds, and the ticket shows the
 //!   [`crate::practice_order::Ticket`] it would build, so what the ticket shows is what the gate
 //!   sends. The gate's verdict is shown before sending, from
@@ -134,7 +135,7 @@ pub struct Form {
     pub side: Side,
     /// The lots, as typed.
     pub lots: String,
-    /// The Live layout's limit, as typed. Empty: the live price.
+    /// The limit, as typed. Empty: the live price.
     #[serde(default)]
     pub limit: String,
     /// Why the user places this order, as typed. Never saved: it belongs to
@@ -148,6 +149,10 @@ pub struct Form {
     /// to this order.
     #[serde(default)]
     pub at_market: bool,
+    /// At a limit, for a future or a share in Practice, which go at the
+    /// market otherwise. Never saved.
+    #[serde(default)]
+    pub at_limit: bool,
     /// It is kept past today: a share for delivery, a contract carried
     /// forward.
     #[serde(default)]
@@ -185,6 +190,7 @@ impl Default for Form {
             note: String::new(),
             note_reset: 0,
             at_market: false,
+            at_limit: false,
             delivery: false,
             stop: String::new(),
             target: String::new(),
@@ -255,6 +261,7 @@ impl Form {
         self.limit.clear();
         self.drop_exits();
         self.at_market = false;
+        self.at_limit = false;
         self.drop_note();
         true
     }
@@ -321,6 +328,7 @@ impl Form {
     /// order needs a reason of its own and goes at the live price again.
     pub fn sent(&mut self) {
         self.at_market = false;
+        self.at_limit = false;
         self.limit.clear();
         self.drop_exits();
         self.drop_note();
@@ -332,12 +340,31 @@ impl Form {
         let Some(&kind) = order_types(layout, self.instrument).get(index) else {
             return false;
         };
-        let at_market = layout != Layout::Live
-            && self.instrument.as_option().is_some()
-            && kind == OrderType::Market;
-        let changed = self.at_market != at_market;
-        self.at_market = at_market;
+        let usual = practice_order_type(self.instrument);
+        let other = layout != Layout::Live && kind != usual;
+        let now = (
+            other && kind == OrderType::Market,
+            other && kind == OrderType::Limit,
+        );
+        let changed = now != (self.at_market, self.at_limit);
+        (self.at_market, self.at_limit) = now;
+        if changed {
+            self.limit.clear();
+        }
         changed
+    }
+
+    /// The limit the user set for an order in `layout`, moved to `step`:
+    /// `None` when it goes at the live price or at the market.
+    fn own_limit(
+        &self,
+        layout: Layout,
+        step: Option<Decimal>,
+    ) -> Option<Result<Decimal, PriceProblem>> {
+        let option = self.instrument.as_option().is_some();
+        let takes = layout == Layout::Live || self.at_limit || (option && !self.at_market);
+        let set = self.at_limit || !self.limit.trim().is_empty();
+        (takes && set).then(|| read_price(&self.limit, step))
     }
 
     /// The product this order goes in.
@@ -392,7 +419,7 @@ impl Form {
         self.set_lots(&next.to_string())
     }
 
-    /// The Live limit as typed. Returns whether it changed.
+    /// The limit as typed. Returns whether it changed.
     pub fn set_limit(&mut self, text: &str) -> bool {
         let text = typed(text);
         let changed = self.limit != text;
@@ -498,9 +525,8 @@ pub const fn practice_order_type(instrument: Instrument) -> OrderType {
     }
 }
 
-/// The order types a layout offers for `instrument`: for an option in
-/// Practice a LIMIT at the live price or at the market, for a future or a
-/// share MARKET, and in Live a LIMIT only.
+/// The order types a layout offers for `instrument`, the usual one first: in
+/// Practice a LIMIT or at the market, and in Live a LIMIT only.
 #[must_use]
 pub fn order_types(layout: Layout, instrument: Instrument) -> Vec<OrderType> {
     match layout {
@@ -508,7 +534,7 @@ pub fn order_types(layout: Layout, instrument: Instrument) -> Vec<OrderType> {
         Layout::NoMode | Layout::Practice if instrument.as_option().is_some() => {
             vec![OrderType::Limit, OrderType::Market]
         }
-        Layout::NoMode | Layout::Practice => vec![practice_order_type(instrument)],
+        Layout::NoMode | Layout::Practice => vec![OrderType::Market, OrderType::Limit],
     }
 }
 
@@ -564,12 +590,11 @@ pub fn order(
 ) -> Result<DeskOrder, Block> {
     let live = mode == Some(Mode::Live);
     let intent = intent(form, mode, live_open)?;
-    let limit = if live && !form.limit.trim().is_empty() {
-        // The gate moves it to the contract's step.
-        Some(read_price(&form.limit, None).map_err(Block::Limit)?)
-    } else {
-        None
-    };
+    // The gate moves it to the contract's step.
+    let limit = form
+        .own_limit(Layout::of(mode), None)
+        .transpose()
+        .map_err(Block::Limit)?;
     let exits = if live {
         form.exits(whole).map_err(Block::Exits)?
     } else {
@@ -916,28 +941,40 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                 let order = DeskOrder::new(intent, Source::Button).at_market(form.at_market);
                 order_gate::ticket_of(cx.live, &order, cx.now)
             });
+            let own = form.own_limit(layout, step);
             let order_type = match &preview {
                 _ if form.at_market => OrderType::Market,
+                _ if form.at_limit => OrderType::Limit,
                 Some(Ok(t)) => order_type_of(t.pricing),
                 _ => practice_order_type(instrument),
             };
-            let price = match &preview {
-                Some(Ok(t)) => Some(t.price),
+            let price = match (own, &preview) {
+                (Some(limit), _) => limit.ok(),
+                (None, Some(Ok(t))) => Some(t.price),
                 _ => live_snapped,
             };
-            let note = match order_type {
+            let mut note = match order_type {
                 _ if form.at_market => w::LIMIT_PAST_BEST,
+                _ if own.is_some() => w::LIMIT_YOURS,
                 OrderType::Limit => w::LIMIT_AT_LIVE,
                 _ => w::MARKET_AT_LIVE,
+            }
+            .to_owned();
+            if let Some(Err(why)) = own {
+                problems.push(why.words().to_owned());
+            }
+            if let (Some(Ok(limit)), Some(step)) = (own, step)
+                && typed_price(&form.limit).is_ok_and(|typed| typed != limit)
+            {
+                note = format!("{note} {}", w::snapped(&rupees(limit), &rupees(step)));
+            }
+            let text = if own.is_some() {
+                form.limit.clone()
+            } else {
+                price.map(|p| p.to_string()).unwrap_or_default()
             };
-            (
-                order_type,
-                price.map(|p| p.to_string()).unwrap_or_default(),
-                false,
-                note.to_owned(),
-                price,
-                None,
-            )
+            let editable = order_type == OrderType::Limit;
+            (order_type, text, editable, note, price, None)
         }
         Layout::Live => {
             let text = if form.limit.trim().is_empty() {
@@ -1064,6 +1101,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                         Err(why) => (ready_words(why).to_owned(), false, send, true),
                     }
                 }
+                Err(Block::Limit(why)) => (why.words().to_owned(), false, send, false),
                 Err(_) => (not_read.to_owned(), false, send, false),
             }
         }

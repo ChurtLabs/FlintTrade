@@ -125,8 +125,10 @@ overrides:
   ip-address: 10.7.3
   # GHSA-2883-xcg3-v3hh / CVE-2026-84375: empty merge-source CPU bypass,
   # patched in 4.3.2 (and 3.15.2). The tree is already on the 4.x line.
+  # GHSA-2xrw-5p2q-h55j: aliases that fan out until memory runs out, patched in
+  # 4.3.3.
   # Preserve the security pin for 4.x consumers; permit resolver-owned 5.x.
-  'js-yaml@>=4.0.0 <5.0.0': 4.3.2
+  'js-yaml@>=4.0.0 <5.0.0': 4.3.3
   # GHSA-jrc7-96c5-q579 / CVE-2026-85061: XSS sanitizer bypass, patched in
   # 6.4.1. Keep the source dependency on the latest 6.x line. The terminal
   # renders through the matching plotly.js-dist-min bundle, whose embedded
@@ -195,7 +197,8 @@ overrides:
   # raised an uncaught error from the gzip reader.
   'tar@<8.0.2': 8.1.5
   # GHSA-37g9-w4hg-h9qr: patched in 8.23.0. Perspective still requests 8.22.0.
-  'ws@>=8.0.0 <8.23.1': 8.23.1
+  # GHSA-rx28-c24h-x234: still open in 8.23.1, so the latest 8.x.
+  'ws@>=8.0.0 <8.23.4': 8.23.4
 
 # Keep the upstream tarball/integrity and BSD-2-Clause licence. Fail installation
 # if this exact-version patch no longer applies. See patches/README.md.

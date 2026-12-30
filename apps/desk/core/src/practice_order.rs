@@ -63,6 +63,15 @@ pub enum Pricing {
     Limit,
 }
 
+/// What an order says about the larger one it is a part of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// The first part of an order for so many lots.
+    First(u32),
+    /// A later part of the order whose first part has this id.
+    Of(String),
+}
+
 /// One order, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
@@ -106,6 +115,8 @@ pub struct Ticket {
     pub account: Option<AccountId>,
     /// The stop-loss and target that go with a Live order.
     pub exits: Exits,
+    /// The larger Practice order it is a part of.
+    pub part: Option<Part>,
 }
 
 /// How far past the best price the Market button's limit goes: 1%, and no
@@ -123,6 +134,17 @@ const PAST_BEST_CASH: Decimal = Decimal::from_parts(5, 0, 0, false, 3);
 #[must_use]
 pub fn market_limit(side: Side, best: Decimal, step: Decimal) -> Option<Decimal> {
     limit_past(side, best, step, PAST_BEST)
+}
+
+/// `price` on the nearest whole `step`, and no less than one; as it came
+/// with no step known.
+fn on_step(price: Decimal, step: Option<Decimal>) -> Decimal {
+    step.and_then(|step| {
+        round_to_tick(price, step, TickRounding::Nearest)
+            .ok()
+            .map(|on| on.max(step))
+    })
+    .unwrap_or(price)
 }
 
 fn limit_past(side: Side, best: Decimal, step: Decimal, share: Decimal) -> Option<Decimal> {
@@ -155,6 +177,10 @@ struct Body<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     exit_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    parts_total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part_of: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     broker: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     account_id: Option<&'a str>,
@@ -182,15 +208,7 @@ impl Ticket {
     /// live price. A limit moves to the nearest whole price step.
     #[must_use]
     pub fn new(contract: &Contract, side: Side, lots: u32, price: Decimal) -> Self {
-        let price = contract
-            .price_step
-            .filter(|_| contract.option)
-            .and_then(|step| {
-                round_to_tick(price, step, TickRounding::Nearest)
-                    .ok()
-                    .map(|on| on.max(step))
-            })
-            .unwrap_or(price);
+        let price = on_step(price, contract.price_step.filter(|_| contract.option));
         Self {
             symbol: contract.symbol.clone(),
             instrument: contract.instrument.clone(),
@@ -212,6 +230,7 @@ impl Ticket {
             unpriced: false,
             account: None,
             exits: Exits::default(),
+            part: None,
         }
     }
 
@@ -233,16 +252,7 @@ impl Ticket {
         } else {
             PAST_BEST_CASH
         };
-        let on_step = |price: Decimal| {
-            contract
-                .price_step
-                .and_then(|step| {
-                    round_to_tick(price, step, TickRounding::Nearest)
-                        .ok()
-                        .map(|on| on.max(step))
-                })
-                .unwrap_or(price)
-        };
+        let on_step = |price: Decimal| on_step(price, contract.price_step);
         let price = match (limit, contract.price_step) {
             (Some(limit), _) => on_step(limit),
             (None, Some(step)) if at_market => limit_past(side, best, step, past).unwrap_or(best),
@@ -307,6 +317,22 @@ impl Ticket {
         self
     }
 
+    /// The ticket at `limit`, the user's own price, moved to the contract's
+    /// step. It waits in the Practice account until a price reaches it.
+    #[must_use]
+    pub fn at_limit(mut self, limit: Decimal) -> Self {
+        self.pricing = Pricing::Limit;
+        self.price = on_step(limit, self.price_step);
+        self
+    }
+
+    /// The same ticket as a part of a larger order.
+    #[must_use]
+    pub fn as_part(mut self, part: Option<Part>) -> Self {
+        self.part = part;
+        self
+    }
+
     /// The ticket, marked as one that only closes when `held`, the open
     /// Practice positions, has one on the other side at least as large as
     /// this and the `unread` lots already sent that `held` may not show.
@@ -356,6 +382,14 @@ impl Ticket {
             price_basis,
             note: &self.note,
             exit_only: self.exit_only,
+            parts_total: match &self.part {
+                Some(Part::First(lots)) => Some(u64::from(*lots) * u64::from(self.lot_size)),
+                _ => None,
+            },
+            part_of: match &self.part {
+                Some(Part::Of(first)) => Some(first),
+                _ => None,
+            },
             broker: self.account.as_ref().map(|a| a.adapter.as_str()),
             account_id: self.account.as_ref().map(|a| a.account.as_str()),
         };
@@ -938,6 +972,15 @@ mod tests {
         let future = Ticket::new(&future(), Side::Buy, 1, d("24000")).at_market(d("24001"));
         assert_eq!(future.price, d("24000"));
         assert!(!future.unpriced);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_typed_limit_goes_on_the_contracts_step() {
+        for contract in [call(), future()] {
+            let ticket = Ticket::new(&contract, Side::Buy, 1, d("117")).at_limit(d("110.03"));
+            assert_eq!(json(&ticket)["order_type"], "LIMIT");
+            assert_eq!(ticket.price, d("110.05"));
+        }
     }
 
     #[::core::prelude::v1::test]

@@ -348,6 +348,28 @@ impl OvertradingGuard {
         Ok(())
     }
 
+    /// Checks one more part of an entry already counted: only the pause after
+    /// losing trades can stop it, unless `trader` switched that off. Nothing
+    /// is counted.
+    ///
+    /// # Errors
+    ///
+    /// [`OvertradingRefusal::Paused`].
+    pub fn admit_part(
+        &mut self,
+        trader: Trader,
+        symbol: &str,
+        at: IstDateTime,
+    ) -> Result<(), OvertradingRefusal> {
+        let losses = trader == Trader::User && self.config.off_for_user.losses;
+        let off = OffForUser {
+            wait: true,
+            count: true,
+            losses,
+        };
+        self.may_trade(off, symbol, at)
+    }
+
     /// Records an order sent for `symbol` at `at`: the cooldown starts and
     /// the day's count goes up.
     pub fn record_order(&mut self, symbol: &str, at: IstDateTime) {

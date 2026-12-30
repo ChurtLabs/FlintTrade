@@ -221,9 +221,10 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
         agent, arbitrage, assistant, automation, basket, brief, calculator, chain, chart, coming,
-        commodities, company, covered_calls, crypto, dates, depth, group_stop, heatmap, news,
-        open_interest, orders, overnight_risk, payoff, pnl, pomodoro, portfolio, positions,
-        rebalance, safety, scalper, scanner, straddle, strategy, study, ticket, video, watchlists,
+        commodities, company, covered_calls, crypto, dates, depth, group_stop, heatmap, ladder,
+        news, open_interest, orders, overnight_risk, parts, payoff, pnl, pomodoro, portfolio,
+        positions, rebalance, safety, scalper, scanner, straddle, strategy, study, ticket, video,
+        watchlists,
     };
     macro_rules! first_of {
         ($view:expr; $($panel:ty),+ $(,)?) => {{
@@ -255,9 +256,11 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         dates::DatesPanel,
         depth::DepthPanel,
         heatmap::HeatmapPanel,
+        ladder::LadderPanel,
         news::NewsPanel,
         open_interest::OpenInterestPanel,
         orders::OrdersPanel,
+        parts::PartsPanel,
         overnight_risk::OvernightRiskPanel,
         payoff::PayoffPanel,
         pnl::PnlPanel,

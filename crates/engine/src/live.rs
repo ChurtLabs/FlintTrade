@@ -49,6 +49,7 @@ use time::Date;
 
 use crate::Body;
 use crate::http::Response;
+use crate::parts::Part;
 use crate::session::Mode;
 use crate::words;
 
@@ -305,6 +306,8 @@ pub struct OrderBody {
     /// How many times its margin the order is worth: a crypto perpetual's in
     /// Practice, once when it was not sent.
     pub leverage: Option<u32>,
+    /// The order it is a part of, where it is one (Practice only).
+    pub part: Option<Part>,
 }
 
 fn bad(message: &str) -> Response {
@@ -447,6 +450,7 @@ impl OrderBody {
                         .ok_or_else(|| bad("leverage must be a whole number above 0"))?,
                 ),
             },
+            part: Part::read(body)?,
         })
     }
 

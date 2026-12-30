@@ -133,6 +133,12 @@ is by default on Linux and macOS:
   overtrading guard counts them as one entry. A pair that closes goes on as any
   exit does. No broker takes two orders as one, so in Live it is refused
   (`pair_practice_only`).
+- **An order sent in parts counts once in Practice.** The first part says how
+  large the whole order is and the later ones name it (`engine::parts`), so the
+  overtrading guard's wait and daily count see one entry. Its pause after losing
+  trades still stops the next part, and every other check runs on each. Only a
+  person's own order can go this way, and never past the size it named. In Live
+  each part is an entry of its own.
 - **Practice trades crypto perpetual futures.** A `CRYPTO` quantity is whole
   contracts of Delta Exchange India, valued in rupees at the exchange's fixed
   85 to a dollar, at any hour. An order blocks its worth over its `leverage`, and

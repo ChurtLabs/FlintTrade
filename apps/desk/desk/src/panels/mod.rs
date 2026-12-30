@@ -19,10 +19,12 @@ pub mod dates;
 pub mod depth;
 pub mod group_stop;
 pub mod heatmap;
+pub mod ladder;
 pub mod news;
 pub mod open_interest;
 pub mod orders;
 pub mod overnight_risk;
+pub mod parts;
 pub mod payoff;
 pub mod pnl;
 pub mod pomodoro;
@@ -132,6 +134,10 @@ pub fn built_widget(
         WidgetKind::OrderTicket => {
             panel_handle(cx.new(|cx| ticket::TicketPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Ladder => {
+            panel_handle(cx.new(|cx| ladder::LadderPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Parts => panel_handle(cx.new(|cx| parts::PartsPanel::new(&h, saved, link, cx))),
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
         }
@@ -420,6 +426,35 @@ mod tests {
             };
             assert!(!source.contains("order_gate"), "{name} places orders");
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_ladder_places_and_cancels_only_through_the_gate() {
+        let source = include_str!("ladder.rs");
+        let (widget, _) = source.split_once("mod tests").expect("its tests");
+        for banned in [".fill(", "account.update", "Mode::", "set_mode", "http"] {
+            assert!(!widget.contains(banned), "the ladder uses {banned}");
+        }
+        // One place sends, one cancels, and no order skips the switch.
+        assert_eq!(widget.matches("order_gate::submit(").count(), 1);
+        assert!(widget.contains("if let Some(order) = order_of(&self.set, shown, side, &price)"));
+        assert_eq!(
+            widget
+                .matches("order_gate::cancel(&id, window, cx)")
+                .count(),
+            1
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_order_in_parts_goes_only_through_the_gate_and_only_once_asked() {
+        let source = include_str!("parts.rs");
+        let (widget, _) = source.split_once("mod tests").expect("its tests");
+        for banned in [".fill(", "account.update", "set_mode", "submit", "http"] {
+            assert!(!widget.contains(banned), "it uses {banned}");
+        }
+        assert_eq!(widget.matches("order_gate::send(").count(), 1);
+        assert!(widget.contains("self.sure.take().filter(|_| self.going().is_none())"));
     }
 
     #[::core::prelude::v1::test]

@@ -89,6 +89,7 @@ pub mod market;
 pub mod mode_switch;
 pub mod order_limits;
 pub mod orders;
+pub mod parts;
 pub mod pin;
 pub mod practice;
 pub mod session;
@@ -123,6 +124,7 @@ use crate::live_orders::{LiveLocked, LiveOrders, Turns};
 use crate::margins::{BrokerMargins, NoMargins};
 use crate::mode_switch::{NoModeSwitch, ScreenModeSwitch};
 use crate::order_limits::Remembered;
+use crate::parts::InParts;
 use crate::pin::{NoPin, PinCheck};
 use crate::practice::{PracticeDesk, Ticks};
 use crate::session::{NoSessions, TokenVerifier};
@@ -394,6 +396,7 @@ impl Engine {
                     rate: OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
                     ticks: Ticks::new(),
                     crypto_seen: None,
+                    in_parts: InParts::default(),
                 },
                 order_limiter: RouteLimiter::new(ORDER_ROUTES),
                 smart_limiter: RouteLimiter::new(SMART_ORDERS),

@@ -160,6 +160,45 @@ fn an_option_at_the_market_goes_just_past_the_best_price() {
 /// A commodity's ticket counts lots in goods, can be carried forward, says
 /// when it ends in goods, and never goes Live.
 #[test]
+fn a_practice_order_takes_the_users_own_limit() {
+    let practice = Some(Mode::Practice);
+    // An option goes at a limit already: typing one is enough.
+    let mut call = form(CALL, Side::Buy, "1");
+    assert!(call.set_limit("170.03"));
+    let v = view(&call, practice);
+    assert!(v.price_editable && v.problems.is_empty());
+    assert_eq!((v.price.as_str(), v.gate_ready), ("170.03", true));
+    assert!(v.price_note.starts_with(w::LIMIT_YOURS));
+    assert_eq!(
+        order(&call, practice, false, false).map(|o| o.limit),
+        Ok(Some(d("170.03")))
+    );
+    // At the market, it is not used.
+    assert!(call.set_order_type(Layout::Practice, 1));
+    assert_eq!(
+        order(&call, practice, false, false).map(|o| o.limit),
+        Ok(None)
+    );
+    // A future goes at the market until LIMIT is picked, and then needs one.
+    let mut future = form(Instrument::NIFTY_FUT, Side::Sell, "1");
+    assert!(!view(&future, practice).price_editable);
+    assert!(future.set_order_type(Layout::Practice, 1));
+    let v = view(&future, practice);
+    assert_eq!(v.order_type, OrderType::Limit);
+    assert_eq!(
+        (v.gate.as_str(), v.send_enabled),
+        (w::PRICE_NOT_READ, false)
+    );
+    future.set_limit("26150");
+    let sent = order(&future, practice, false, false).expect("an order");
+    let ticket = order_gate::ticket_of(&live(), &sent, now()).expect("a ticket");
+    assert_eq!((ticket.price, ticket.pricing), (d("26150"), Pricing::Limit));
+    // The next order starts at the market again.
+    future.sent();
+    assert_eq!(view(&future, practice).order_type, OrderType::Market);
+}
+
+#[test]
 fn a_commodity_is_ordered_in_lots_of_its_goods() {
     let future = |code: &str| Instrument::future(Underlying::new(code).expect("commodity"));
     let mut market = live();
@@ -207,7 +246,7 @@ fn practice_defaults_follow_the_instrument_type() {
     assert_eq!(future.mode, "Practice");
     assert_eq!(future.product, Product::Mis);
     assert_eq!(future.products, [Product::Mis, Product::Nrml]);
-    assert_eq!(future.order_types, vec![OrderType::Market]);
+    assert_eq!(future.order_types, [OrderType::Market, OrderType::Limit]);
     assert_eq!(future.order_type, OrderType::Market);
     assert_eq!(future.price, "26102.35");
     assert!(!future.price_editable);
@@ -229,7 +268,7 @@ fn practice_defaults_follow_the_instrument_type() {
     assert_eq!(call.order_types, [OrderType::Limit, OrderType::Market]);
     assert_eq!(call.order_type, OrderType::Limit);
     assert_eq!(call.price, "181.10");
-    assert!(!call.price_editable);
+    assert!(call.price_editable);
     assert_eq!(call.price_note, w::LIMIT_AT_LIVE);
     assert_eq!((call.product, call.shares), (Product::Mis, false));
     assert_eq!(call.contract, "NIFTY22DEC2626000CE · lot of 65");
@@ -263,7 +302,7 @@ fn practice_defaults_follow_the_instrument_type() {
     let none = view(&fresh, None);
     assert_eq!(none.layout, Layout::NoMode);
     assert_eq!(none.mode, top_bar::NO_MODE);
-    assert_eq!(none.order_types, vec![OrderType::Market]);
+    assert_eq!(none.order_types, [OrderType::Market, OrderType::Limit]);
     assert_eq!(none.send, "BUY");
     assert!(none.send_enabled);
     assert!(!none.gate_ready);
@@ -360,11 +399,11 @@ fn once_live_is_open_the_ticket_sends_a_limit_to_the_picked_account() {
         Err(Block::Limit(PriceProblem::NotRead))
     );
     assert!(!open(&f, Some(&to)).send_enabled);
-    // One that does goes with the order; Practice never takes it.
+    // One that does goes with the order.
     f.limit = "180.02".to_owned();
     let limit = |mode, open| order(&f, Some(mode), open, false).expect("order").limit;
     assert_eq!(limit(Mode::Live, true), Some(d("180.02")));
-    assert_eq!(limit(Mode::Practice, true), None);
+    assert_eq!(limit(Mode::Practice, true), Some(d("180.02")));
     // A sent order takes its limit with it.
     f.sent();
     assert!(f.limit.is_empty());
@@ -501,7 +540,7 @@ fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
         band(Instrument::NIFTY_FUT, d("26102.35"), now()),
         Some((d("25580.30"), d("26624.40")))
     );
-    // Practice never offers a typed price; only Live does.
+    // Practice offers both, the usual one first.
     for layout in [Layout::NoMode, Layout::Practice] {
         assert_eq!(
             order_types(layout, CALL),
@@ -509,7 +548,7 @@ fn the_live_layout_is_a_limit_within_the_band_and_never_market() {
         );
         assert_eq!(
             order_types(layout, Instrument::NIFTY_FUT),
-            vec![OrderType::Market]
+            [OrderType::Market, OrderType::Limit]
         );
     }
 }
@@ -902,7 +941,7 @@ fn a_share_is_ordered_in_shares_intraday_or_for_delivery() {
     assert_eq!(v.contract, "ITC on NSE · ITC Limited");
     assert_eq!(v.units, "40 shares");
     assert_eq!(v.value, "₹16,054.00");
-    assert_eq!(v.order_types, [OrderType::Market]);
+    assert_eq!(v.order_types, [OrderType::Market, OrderType::Limit]);
     assert_eq!(v.price, "401.35");
     assert_eq!(v.products, [Product::Mis, Product::Cnc]);
     assert_eq!(v.product, Product::Mis);

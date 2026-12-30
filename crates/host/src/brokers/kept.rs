@@ -136,6 +136,7 @@ impl Left {
             instrument: None,
             note: String::new(),
             leverage: None,
+            part: None,
         })
     }
 

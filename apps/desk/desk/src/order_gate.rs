@@ -403,6 +403,8 @@ pub fn send(
         Source::Hotkey => "hotkey",
         Source::Basket => "basket",
         Source::Pair => "pair",
+        Source::Ladder => "ladder",
+        Source::Parts => "part",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);
     let (id, ticket) = match decision {
@@ -435,7 +437,11 @@ pub fn send(
         ticket.quantity(),
         ticket.price
     ));
-    notices::announce(&sent_event(&ticket).of_order(id), window, cx);
+    // The widget says how an order in parts goes, once for all of them.
+    let quiet = order.source == Source::Parts;
+    if !quiet {
+        notices::announce(&sent_event(&ticket).of_order(id), window, cx);
+    }
     let Reader {
         client,
         session,
@@ -464,7 +470,11 @@ pub fn send(
                 "order: {mode_word} answer for {}: {outcome:?}",
                 ticket.symbol
             ));
-            if let Some(event) = answer_event(&ticket, &outcome) {
+            let placed = matches!(
+                outcome,
+                Outcome::Filled { .. } | Outcome::Resting { .. } | Outcome::Accepted { .. }
+            );
+            if let Some(event) = answer_event(&ticket, &outcome).filter(|_| !(quiet && placed)) {
                 crate::app::say_in_main(event.of_order(id), cx);
             }
             // A fill moves the account: read it now.

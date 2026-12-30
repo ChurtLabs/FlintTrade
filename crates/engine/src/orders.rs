@@ -1152,6 +1152,7 @@ fn practice_modify_check(
         instrument: None,
         note: String::new(),
         leverage: None,
+        part: None,
     };
     if quantity != held_quantity
         && let Some(refused) =
@@ -1837,6 +1838,7 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
         instrument: None,
         note: String::new(),
         leverage: None,
+        part: None,
     })
 }
 

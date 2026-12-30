@@ -50,6 +50,8 @@ fn source(source: Source) -> &'static str {
         Source::Hotkey => desk::FROM_HOTKEY,
         Source::Basket => desk::FROM_BASKET,
         Source::Pair => desk::FROM_PAIR,
+        Source::Ladder => desk::FROM_LADDER,
+        Source::Parts => desk::FROM_PARTS,
     }
 }
 
