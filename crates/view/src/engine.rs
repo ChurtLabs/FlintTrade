@@ -572,6 +572,21 @@ pub mod route {
         )
     }
 
+    /// [`price_instruments`] with the options of `expiry` in place of the
+    /// nearest one's. An engine that does not know the ask gives the
+    /// nearest, so look at the answer's expiry.
+    #[must_use]
+    pub fn price_instruments_on(
+        adapter: &str,
+        account: &str,
+        underlying: &str,
+        expiry: time::Date,
+    ) -> String {
+        let path = price_instruments(adapter, account, underlying);
+        let (year, month, day) = (expiry.year(), u8::from(expiry.month()), expiry.day());
+        format!("{path}&expiry={year:04}-{month:02}-{day:02}")
+    }
+
     /// [`PRICE_SHARES`] for the shares named, each `EXCHANGE:SYMBOL`
     /// (`NSE:RELIANCE`), at most [`PRICE_SHARES_MOST`]. One the exchanges do
     /// not list is left out of the answer.
@@ -1062,7 +1077,8 @@ pub struct PriceFuture {
     pub price_step: Option<String>,
 }
 
-/// The nearest option expiry's contracts.
+/// One option expiry's contracts: the nearest one's, unless another was
+/// asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriceOptions {
     /// The expiry, `2026-12-22`.
@@ -1071,10 +1087,19 @@ pub struct PriceOptions {
     /// Units in one lot of every contract on this expiry, as the broker
     /// lists them.
     pub lot_size: u32,
+    /// Every option expiry listed from today, nearest first. Empty from an
+    /// engine that names only the nearest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expiries: Vec<ListedDay>,
     /// One row a strike and kind, lowest strike first, the call before the
     /// put.
     pub contracts: Vec<PriceContract>,
 }
+
+/// A day in a list, `2026-12-22`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ListedDay(#[serde(with = "iso_day")] pub time::Date);
 
 /// One option contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

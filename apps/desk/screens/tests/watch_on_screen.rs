@@ -190,6 +190,7 @@ fn a_price_tick_keeps_the_table_and_where_it_was_scrolled() {
     app.wait_for("text:SYM30").expect("rows further down");
     app.wait_for_gone("text:SYM0", Duration::from_secs(5))
         .expect("the first row scrolled away");
+    let remove = app.screen().id("id:watch-remove-30").expect("its button");
     // A tick: every price moves.
     show(&host, watch(lists(40, "101.25")));
     app.wait_for("text:101.25").expect("the new prices");
@@ -200,6 +201,11 @@ fn a_price_tick_keeps_the_table_and_where_it_was_scrolled() {
         "a tick keeps the same table"
     );
     assert!(app.screen().shows("SYM30"), "a tick keeps the scroll");
+    assert_eq!(
+        app.screen().id("id:watch-remove-30"),
+        Ok(remove),
+        "a tick keeps a row's buttons"
+    );
     assert!(
         !app.screen().shows("SYM0"),
         "a tick does not scroll back up"

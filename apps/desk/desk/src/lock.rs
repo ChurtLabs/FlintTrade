@@ -256,6 +256,15 @@ enum Status {
     Failed,
 }
 
+impl Status {
+    /// Where a fresh lock stands, by whether there is a PIN to check. It is
+    /// asked at each lock: the screen is made when the desk starts, and on a
+    /// new FlintTrade the PIN comes later, from setup.
+    fn fresh(pin: bool) -> Self {
+        if pin { Self::Ready } else { Self::Unreadable }
+    }
+}
+
 /// The lock screen.
 pub struct LockScreen {
     desk_lock: Entity<DeskLock>,
@@ -269,11 +278,7 @@ pub struct LockScreen {
 impl LockScreen {
     /// A lock screen for `desk_lock`, reading the lockout at once.
     pub fn new(desk_lock: Entity<DeskLock>, cx: &mut Context<'_, Self>) -> Self {
-        let status = if desk_lock.read(cx).pin().is_some() {
-            Status::Ready
-        } else {
-            Status::Unreadable
-        };
+        let status = Status::fresh(desk_lock.read(cx).pin().is_some());
         let mut this = Self {
             desk_lock,
             entry: PinEntry::default(),
@@ -290,9 +295,7 @@ impl LockScreen {
     pub fn reset(&mut self, cx: &mut Context<'_, Self>) {
         self.entry.clear();
         self.check = None;
-        if self.status != Status::Unreadable {
-            self.status = Status::Ready;
-        }
+        self.status = Status::fresh(self.desk_lock.read(cx).pin().is_some());
         self.refresh_lockout(cx);
         cx.notify();
     }
@@ -628,6 +631,13 @@ mod tests {
         let line = locked_out_line(until);
         assert!(line.starts_with(desk::PIN_LOCKED_OUT));
         assert!(line.ends_with(" 10:42:07 IST."), "{line}");
+    }
+
+    #[::core::prelude::v1::test]
+    fn each_lock_asks_again_whether_there_is_a_pin() {
+        // Made at start on a new FlintTrade, locked after setup set the PIN.
+        assert_eq!(Status::fresh(false), Status::Unreadable);
+        assert_eq!(Status::fresh(true), Status::Ready);
     }
 
     #[::core::prelude::v1::test]

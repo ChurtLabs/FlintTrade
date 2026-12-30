@@ -126,13 +126,18 @@ pub(super) fn draw(key: String, safety: Memo<Safety>) -> AnyElement {
         view()
             .gap_2()
             .p_2()
-            .child(dynamic(move || {
-                cards
-                    .get()
-                    .into_iter()
-                    .map(|c| card(&k1, c))
-                    .collect::<Vec<_>>()
-            }))
+            // Each card on its own: a loss that moves with the prices leaves
+            // the kill switch's buttons where they are, or one replaced
+            // under a press would never hear it.
+            .child(each(
+                move || cards.with(|c| (0..c.len()).collect::<Vec<_>>()),
+                |i: &usize| *i,
+                move |i, _| {
+                    let key = k1.clone();
+                    let one = computed(move || cards.with(|c| c.get(i.get()).cloned()));
+                    dynamic(move || one.get().map(|c| card(&key, c)))
+                },
+            ))
             .child(
                 text(move || safety.with(|s| s.detail.clone()))
                     .text_xs()

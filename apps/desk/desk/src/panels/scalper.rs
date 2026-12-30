@@ -332,7 +332,7 @@ impl ScalperPanel {
         }
         // Its two options and the future they are written on.
         let strikes: BTreeSet<Strike> = self.legs.iter().filter_map(|leg| leg.strike).collect();
-        let (id, wanted) = (cx.entity_id().as_u64(), wanted(underlying, &strikes));
+        let (id, wanted) = (cx.entity_id().as_u64(), wanted(underlying, None, &strikes));
         let charts: BTreeSet<Instrument> = self
             .legs
             .iter()

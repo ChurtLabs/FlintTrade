@@ -82,13 +82,24 @@ pub struct Underlying {
 }
 
 impl Underlying {
-    /// The nearest future and option expiry on or after `today`; `None`
-    /// unless there are both.
+    /// The nearest future on or after `today`, and the options that expire
+    /// on `expiry`, or on the nearest day where none is named. `None` unless
+    /// there are both.
     #[must_use]
-    pub fn nearest(&self, today: Date) -> Option<(&Future, Date, &OptionExpiry)> {
+    pub fn contracts(
+        &self,
+        today: Date,
+        expiry: Option<Date>,
+    ) -> Option<(&Future, Date, &OptionExpiry)> {
         let future = self.futures.iter().find(|future| future.expiry >= today)?;
-        let (expiry, options) = self.options.range(today..).next()?;
-        Some((future, *expiry, options))
+        let mut listed = self.options.range(today..);
+        let (day, options) = listed.find(|(day, _)| expiry.is_none_or(|on| on == **day))?;
+        Some((future, *day, options))
+    }
+
+    /// The days its options expire on from `today`, nearest first.
+    pub fn expiries(&self, today: Date) -> impl Iterator<Item = Date> + '_ {
+        self.options.range(today..).map(|(day, _)| *day)
     }
 }
 

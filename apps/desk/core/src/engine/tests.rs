@@ -1432,7 +1432,7 @@ fn the_price_instruments_are_read_with_the_session() {
     let client = fake.client();
     let session = recorded_session();
     let BrokerRead::Read(read) = client
-        .price_instruments(&session, "upstox", "main", "NIFTY")
+        .price_instruments(&session, "upstox", "main", "NIFTY", None)
         .expect("read")
     else {
         panic!("no instruments");
@@ -1440,11 +1440,11 @@ fn the_price_instruments_are_read_with_the_session() {
     assert_eq!(read.future.instrument, "NFO:49229");
     assert_eq!(read.options.contracts.len(), 4);
     assert_eq!(
-        client.price_instruments(&session, "upstox", "main", "NIFTY"),
+        client.price_instruments(&session, "upstox", "main", "NIFTY", None),
         Ok(BrokerRead::Unavailable)
     );
     assert_eq!(
-        client.price_instruments(&session, "upstox", "main", "NIFTY"),
+        client.price_instruments(&session, "upstox", "main", "NIFTY", None),
         Err(LinkError::SessionEnded)
     );
     let (seen, _) = fake.finish();

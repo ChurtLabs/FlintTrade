@@ -8,9 +8,10 @@
 //! its preview with the same parts ([`body`]). The forward's mark moves
 //! with every tick and is drawn apart from the curves ([`Plot::live`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_screens::tracking::{
     Action, Dial, Figure, Key, Notice, Screen, Stepper, Swatch, Tone,
     payoff::{Payoff, PayoffBody},
@@ -25,11 +26,12 @@ use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelSt
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use time::Date;
 
 use super::WidgetHandles;
 use super::open_interest::{LIVE_EVERY, live_due};
 use crate::basket::BasketLeg;
-use crate::chain_view::{Greek, streamed_strikes, wanted};
+use crate::chain_view::{self, Greek, near_money};
 use crate::market::Market;
 use crate::payoff_view::{self, MAX_IV_CHANGE, PayoffView, Prices};
 use crate::plot_screen::{PlotSpec, finite};
@@ -258,7 +260,8 @@ pub fn prices(market: &Market, underlying: Underlying) -> Option<Prices<'_>> {
 pub struct Following {
     at: Option<Instant>,
     held: Option<Task<()>>,
-    streamed: BTreeSet<Strike>,
+    /// By expiry, `None` for the nearest.
+    streamed: BTreeMap<Option<Date>, BTreeSet<Strike>>,
 }
 
 /// Strikes either side of the money a widget that prices legs asks for, so
@@ -293,14 +296,15 @@ impl Following {
         }
     }
 
-    /// Asks the stream for `underlying`'s strikes near the money and for
-    /// `legs`', for widget `id`.
+    /// Asks the stream for widget `id`: `underlying`'s strikes near the
+    /// money of the nearest expiry and of each that `legs` name, and the
+    /// strikes of `legs`. A leg without a strike asks for its expiry.
     pub fn ask(
         &mut self,
         h: &WidgetHandles,
         id: EntityId,
         underlying: Underlying,
-        legs: impl IntoIterator<Item = Strike>,
+        legs: impl IntoIterator<Item = (IstDateTime, Option<Strike>)>,
         cx: &mut App,
     ) {
         let market = h.market.read(cx);
@@ -309,15 +313,21 @@ impl Following {
         }
         let live = &market.live;
         let chain = live.book().and_then(|book| book.chain(underlying));
-        self.streamed = match (chain, live.atm_strike(underlying)) {
-            (Some(chain), Some(centre)) => {
-                streamed_strikes(&chain.strikes(), centre, NEAR, &self.streamed)
-            }
-            _ => BTreeSet::new(),
-        };
-        let mut asked = self.streamed.clone();
-        asked.extend(legs);
-        let wanted = wanted(underlying, &asked);
+        let mut asked = BTreeMap::from([(None, BTreeSet::new())]);
+        for (expiry, strike) in legs {
+            let day = chain.and_then(|chain| chain.named(expiry.date()));
+            asked.entry(day).or_default().extend(strike);
+        }
+        let held = std::mem::take(&mut self.streamed);
+        let none = BTreeSet::new();
+        let mut wanted = BTreeSet::new();
+        for (day, mut strikes) in asked {
+            let held = held.get(&day).unwrap_or(&none);
+            let near = near_money(live, underlying, day, NEAR, held);
+            strikes.extend(&near);
+            wanted.extend(chain_view::wanted(underlying, day, &strikes));
+            self.streamed.insert(day, near);
+        }
         h.links
             .update(cx, |l, cx| l.chain_shows(id.as_u64(), Some(wanted), cx));
     }
@@ -333,12 +343,12 @@ impl Following {
     }
 }
 
-/// The strikes of the options among `legs`.
+/// The expiry and strike of each option among `legs`.
 #[must_use]
-pub fn option_strikes(legs: &[BasketLeg]) -> Vec<Strike> {
+pub fn option_strikes(legs: &[BasketLeg]) -> Vec<(IstDateTime, Option<Strike>)> {
     legs.iter()
         .filter(|l| l.kind.option_kind().is_some())
-        .map(|l| l.strike)
+        .map(|l| (l.expiry, Some(l.strike)))
         .collect()
 }
 

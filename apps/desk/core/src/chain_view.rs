@@ -42,7 +42,7 @@ use flinttrade_view::{
 use rust_decimal::prelude::ToPrimitive as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use time::Time;
+use time::{Date, Time};
 
 use crate::analytics::{self, Iv};
 use crate::basket::NewLeg;
@@ -660,7 +660,7 @@ pub const STREAM_MARGIN: usize = 2;
 
 /// The expiry's cut-off on `day`: the close, 15:30 IST.
 #[must_use]
-pub fn expiry_cutoff(day: time::Date) -> IstDateTime {
+pub fn expiry_cutoff(day: Date) -> IstDateTime {
     IstDateTime::new(day, Time::from_hms(15, 30, 0).unwrap_or(Time::MIDNIGHT))
 }
 
@@ -703,16 +703,42 @@ pub fn streamed_strikes(
         .collect()
 }
 
-/// `underlying`'s calls and puts at `strikes`, as the desk names them.
+/// [`streamed_strikes`] of `underlying`'s options of `expiry` (`None` for the
+/// nearest) around the money. Before the engine has named a later expiry's
+/// options, the nearest's strikes: asking for them has that expiry read.
+/// None before the money is known.
 #[must_use]
-pub fn options_at(underlying: Underlying, strikes: &BTreeSet<Strike>) -> BTreeSet<Instrument> {
+pub fn near_money(
+    live: &LivePrices,
+    underlying: Underlying,
+    expiry: Option<Date>,
+    each_side: usize,
+    held: &BTreeSet<Strike>,
+) -> BTreeSet<Strike> {
+    let chain = live.book().and_then(|book| book.chain(underlying));
+    let (Some(chain), Some(centre)) = (chain, live.atm_strike(underlying)) else {
+        return BTreeSet::new();
+    };
+    let mut listed = chain.strikes_on(expiry);
+    if listed.is_empty() {
+        listed = chain.strikes();
+    }
+    streamed_strikes(&listed, centre, each_side, held)
+}
+
+/// `underlying`'s calls and puts of `expiry` (`None` for the nearest) at
+/// `strikes`, as the desk names them.
+#[must_use]
+pub fn options_at(
+    underlying: Underlying,
+    expiry: Option<Date>,
+    strikes: &BTreeSet<Strike>,
+) -> BTreeSet<Instrument> {
+    let kinds = [OptionKind::Call, OptionKind::Put];
     strikes
         .iter()
         .flat_map(|&strike| {
-            [
-                Instrument::Call { underlying, strike },
-                Instrument::Put { underlying, strike },
-            ]
+            kinds.map(|kind| Instrument::option_on(underlying, kind, strike, expiry))
         })
         .collect()
 }
@@ -721,13 +747,18 @@ pub fn options_at(underlying: Underlying, strikes: &BTreeSet<Strike>) -> BTreeSe
 /// the calls and puts, and the future, so that the contracts are read
 /// before any strike is known.
 #[must_use]
-pub fn wanted(underlying: Underlying, strikes: &BTreeSet<Strike>) -> BTreeSet<Instrument> {
-    let mut wanted = options_at(underlying, strikes);
+pub fn wanted(
+    underlying: Underlying,
+    expiry: Option<Date>,
+    strikes: &BTreeSet<Strike>,
+) -> BTreeSet<Instrument> {
+    let mut wanted = options_at(underlying, expiry, strikes);
     wanted.insert(Instrument::future(underlying));
     wanted
 }
 
-/// `underlying`'s live chain at `now`: the nearest expiry's strikes the engine named,
+/// `underlying`'s live chain of `expiry` (`None` for the nearest) at `now`:
+/// that expiry's strikes the engine named,
 /// `each_side` either side of the strike nearest the future (or the index
 /// before the future has traded), each side as the stream last sent it.
 /// `None` until the engine has named the contracts and the future or the
@@ -736,25 +767,39 @@ pub fn wanted(underlying: Underlying, strikes: &BTreeSet<Strike>) -> BTreeSet<In
 pub fn build_live(
     live: &LivePrices,
     underlying: Underlying,
+    expiry: Option<Date>,
     each_side: usize,
     now: IstDateTime,
 ) -> Option<ChainView> {
     let book = live.book()?.chain(underlying)?;
-    let expiry = expiry_cutoff(book.option_expiry?);
+    let named = expiry;
+    let expiry = expiry_cutoff(named.or(book.option_expiry)?);
     let centre = live.atm_strike(underlying)?;
     let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
-    let strikes = window(&book.strikes(), centre, each_side);
+    let strikes = window(&book.strikes_on(named), centre, each_side);
     if strikes.is_empty() {
         return None;
     }
-    let lot = book.option_lot;
+    let lot = book.lot_on(named);
     let last = |instrument| live.live_quote(instrument).map(|q| q.last);
     let years = years_to_expiry(now, expiry);
     let parity: Vec<ParityQuote> = strikes
         .iter()
         .filter_map(|&strike| {
-            let call = last(Instrument::Call { underlying, strike })?.to_f64()?;
-            let put = last(Instrument::Put { underlying, strike })?.to_f64()?;
+            let call = last(Instrument::option_on(
+                underlying,
+                OptionKind::Call,
+                strike,
+                named,
+            ))?
+            .to_f64()?;
+            let put = last(Instrument::option_on(
+                underlying,
+                OptionKind::Put,
+                strike,
+                named,
+            ))?
+            .to_f64()?;
             Some(ParityQuote {
                 strike: f64::from(strike),
                 call,
@@ -777,7 +822,7 @@ pub fn build_live(
         })
         .map_or(f64::from(centre), f64::from);
     let cell = |kind: OptionKind, strike: Strike| {
-        let instrument = Instrument::option(underlying, kind, strike);
+        let instrument = Instrument::option_on(underlying, kind, strike, named);
         let quote = live.live_quote(instrument);
         let detail = live.detail(instrument);
         let strike = f64::from(strike);
@@ -1398,17 +1443,26 @@ mod tests {
         #[::core::prelude::v1::test]
         fn no_chain_until_the_contracts_and_a_price_arrive() {
             assert_eq!(
-                build_live(&LivePrices::default(), Underlying::NIFTY, 5, at(10, 0)),
+                build_live(
+                    &LivePrices::default(),
+                    Underlying::NIFTY,
+                    None,
+                    5,
+                    at(10, 0)
+                ),
                 None
             );
             let mut live = market();
             // The contracts, but no price for the future or the index.
-            assert_eq!(build_live(&live, Underlying::NIFTY, 5, at(10, 0)), None);
+            assert_eq!(
+                build_live(&live, Underlying::NIFTY, None, 5, at(10, 0)),
+                None
+            );
             live.apply(
                 &quote("NFO:49229", Some("25990.00"), "25900.00", "last"),
                 at(10, 0),
             );
-            let view = build_live(&live, Underlying::NIFTY, 5, at(10, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, None, 5, at(10, 0)).expect("chain");
             // The strikes the engine named, none priced yet: dashes, no IV.
             assert_eq!(
                 view.rows.iter().map(|r| r.strike).collect::<Vec<_>>(),
@@ -1440,7 +1494,7 @@ mod tests {
             ] {
                 live.apply(&q, at(10, 0));
             }
-            let view = build_live(&live, Underlying::NIFTY, 3, at(10, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, None, 3, at(10, 0)).expect("chain");
             assert_eq!(view.rows.len(), 2);
             let low = view.rows[0];
             // Prices exact, as sent.
@@ -1495,7 +1549,7 @@ mod tests {
                 &quote("NFO:50112", Some("93.00"), "80.00", "last"),
                 at(15, 29),
             );
-            let view = build_live(&live, Underlying::NIFTY, 3, at(16, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, None, 3, at(16, 0)).expect("chain");
             let call = view.rows[1].call;
             assert_eq!(call.last, Some(d("93.00")));
             assert_eq!(call.volume, Some(1_234_500));
@@ -1503,7 +1557,10 @@ mod tests {
             assert_eq!(call.bid, Some(d("92.10")));
             // Stopping the prices clears them: the empty state again.
             live = LivePrices::default();
-            assert_eq!(build_live(&live, Underlying::NIFTY, 3, at(16, 0)), None);
+            assert_eq!(
+                build_live(&live, Underlying::NIFTY, None, 3, at(16, 0)),
+                None
+            );
         }
 
         #[::core::prelude::v1::test]
@@ -1520,7 +1577,7 @@ mod tests {
                 &greeks("NFO:50112", "92.15", "80.00", 0.48, 1280),
                 at(10, 0),
             );
-            let view = build_live(&live, Underlying::NIFTY, 3, at(10, 0)).expect("chain");
+            let view = build_live(&live, Underlying::NIFTY, None, 3, at(10, 0)).expect("chain");
             assert_eq!(view.rows[1].call.oi, None);
             assert_eq!(view.rows[1].call.volume, Some(1_234_500));
         }
@@ -1553,7 +1610,7 @@ mod tests {
             let fewer = streamed_strikes(&listed, at(26_000), MIN_EACH_SIDE, &moved);
             assert_eq!(fewer.len(), 2 * (MIN_EACH_SIDE + STREAM_MARGIN) + 1);
             // Each strike's call and put.
-            let options = options_at(Underlying::NIFTY, &BTreeSet::from([at(26_000)]));
+            let options = options_at(Underlying::NIFTY, None, &BTreeSet::from([at(26_000)]));
             assert_eq!(
                 options,
                 BTreeSet::from([

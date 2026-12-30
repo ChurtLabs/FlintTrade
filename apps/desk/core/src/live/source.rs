@@ -61,6 +61,8 @@ use flinttrade_view::engine::{
 };
 
 use super::book::{IdBook, Shown};
+use time::Date;
+
 use crate::share::Share;
 use crate::underlying::Underlying;
 
@@ -184,7 +186,8 @@ pub trait EngineSide: Send {
     /// [`EngineFailure`].
     fn accounts(&mut self) -> Result<Accounts, EngineFailure>;
 
-    /// `underlying`'s spot, nearest future and nearest expiry's options.
+    /// `underlying`'s spot, nearest future and nearest expiry's options, or
+    /// those of the later `expiry` named.
     ///
     /// # Errors
     ///
@@ -193,6 +196,7 @@ pub trait EngineSide: Send {
         &mut self,
         account: &Account,
         underlying: Underlying,
+        expiry: Option<Date>,
     ) -> Result<PriceInstruments, EngineFailure>;
 
     /// The listed `shares`, at most [`PRICE_SHARES_MOST`]: each one's id and
@@ -338,6 +342,10 @@ struct Feed<E> {
     /// When an underlying may be asked for again, after a read that failed:
     /// one with no futures or options, say.
     chain_after: BTreeMap<Underlying, IstDateTime>,
+    /// The later expiries the engine has named the options of today.
+    dated: BTreeSet<(Underlying, Date)>,
+    /// When a later expiry may be asked for again, after a read that failed.
+    dated_after: BTreeMap<(Underlying, Date), IstDateTime>,
     backoff: Option<Duration>,
     halt: Option<Halt>,
     /// Until when the market is closed, as the engine last said.
@@ -370,6 +378,8 @@ pub fn run<E: EngineSide, P: Pilot>(engine: E, watch: Shown, pilot: &mut P) {
         chained: BTreeSet::new(),
         shares_after: None,
         chain_after: BTreeMap::new(),
+        dated: BTreeSet::new(),
+        dated_after: BTreeMap::new(),
         backoff: None,
         halt: None,
         closed_until: None,
@@ -534,6 +544,7 @@ impl<E: EngineSide> Feed<E> {
     /// Names what the desk shows that the engine has not named today.
     fn name_new<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> Option<Ended> {
         self.name_chains(account, pilot)
+            .or_else(|| self.name_later(account, pilot))
             .or_else(|| self.name_shares(pilot))
     }
 
@@ -555,7 +566,7 @@ impl<E: EngineSide> Feed<E> {
             {
                 continue;
             }
-            match self.engine.instruments(account, underlying) {
+            match self.engine.instruments(account, underlying, None) {
                 Ok(read) => {
                     book.take_contracts(&read);
                     self.chained.insert(underlying);
@@ -564,6 +575,52 @@ impl<E: EngineSide> Feed<E> {
                 Err(EngineFailure::Gone) => return Some(Ended::EngineGone),
                 Err(_) => {
                     self.chain_after.insert(underlying, later(now, NAMES_RETRY));
+                }
+            }
+        }
+        if named {
+            pilot.emit(Event::Book(book.clone()));
+        }
+        None
+    }
+
+    /// Asks the engine for the options of each later expiry the desk shows,
+    /// once a day, and tells the desk. One whose read failed goes without
+    /// prices until [`NAMES_RETRY`]. An expiry the engine does not list is
+    /// not asked for.
+    fn name_later<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> Option<Ended> {
+        let now = pilot.now();
+        let (book, _) = self.book.as_mut()?;
+        let shown: BTreeSet<(Underlying, Date)> = self
+            .watch
+            .all
+            .iter()
+            .filter_map(|&instrument| {
+                let day = book.named(instrument).expiry()?;
+                let on = instrument.written_on()?;
+                let listed = book.chain(on)?.expiries().contains(&day);
+                listed.then_some((on, day))
+            })
+            .collect();
+        let mut named = false;
+        for asked in shown {
+            if self.dated.contains(&asked)
+                || self
+                    .dated_after
+                    .get(&asked)
+                    .is_some_and(|after| now < *after)
+            {
+                continue;
+            }
+            let (underlying, expiry) = asked;
+            match self.engine.instruments(account, underlying, Some(expiry)) {
+                Ok(read) if book.take_later(&read, expiry) => {
+                    self.dated.insert(asked);
+                    named = true;
+                }
+                Err(EngineFailure::Gone) => return Some(Ended::EngineGone),
+                Ok(_) | Err(_) => {
+                    self.dated_after.insert(asked, later(now, NAMES_RETRY));
                 }
             }
         }
@@ -619,7 +676,7 @@ impl<E: EngineSide> Feed<E> {
     fn stream<P: Pilot>(&mut self, account: &Account, pilot: &mut P) -> After {
         let today = pilot.now().date();
         if self.book.as_ref().is_none_or(|(_, day)| *day != today) {
-            match self.engine.instruments(account, Underlying::NIFTY) {
+            match self.engine.instruments(account, Underlying::NIFTY, None) {
                 Ok(read) => {
                     let book = IdBook::from_engine(&read);
                     pilot.emit(Event::Book(book.clone()));
@@ -627,6 +684,8 @@ impl<E: EngineSide> Feed<E> {
                     self.asked.clear();
                     self.chained.clear();
                     self.chain_after.clear();
+                    self.dated.clear();
+                    self.dated_after.clear();
                 }
                 Err(failure) => return self.failed(failure, pilot).unwrap_or(After::Again),
             }

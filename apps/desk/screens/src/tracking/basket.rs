@@ -119,16 +119,6 @@ pub(super) fn draw(key: String, basket: Memo<Basket>) -> AnyElement {
     let legs = computed(move || basket.with(|b| b.legs.clone()));
     let head =
         computed(move || basket.with(|b| (b.name.clone(), b.multiplier.clone(), b.clear.clone())));
-    let foot = computed(move || {
-        basket.with(|b| {
-            (
-                (b.premium.clone(), b.charges.clone()),
-                b.blocked.clone(),
-                b.warning.clone(),
-                b.place.clone(),
-            )
-        })
-    });
     let room = signal(0.0_f32);
     let wide = computed(move || room.get() == 0.0 || room.get() >= COLUMNS_W);
     view()
@@ -162,10 +152,7 @@ pub(super) fn draw(key: String, basket: Memo<Basket>) -> AnyElement {
                 )),
         )
         .child(order_note::draw(k_note, note).flex_none().px_3().py_1())
-        .child(dynamic(move || {
-            let (figures, blocked, warning, place) = foot.get();
-            place_row(&k_place, figures, blocked, warning, place)
-        }))
+        .child(place_row(k_place, basket))
         .child(options::notes(computed(move || {
             basket.with(|b| vec![b.foot.clone()])
         })))
@@ -208,49 +195,58 @@ fn name_row(key: &str, name: String, multiplier: Stepper, clear: String) -> AnyE
 }
 
 /// The premium and the press that places the basket, under why it cannot
-/// be placed when it cannot, or what to know first.
-fn place_row(
-    key: &str,
-    (premium, charges): (Figure, Charges),
-    blocked: Option<String>,
-    warning: Option<String>,
-    place: String,
-) -> AnyElement {
-    let k = key.to_owned();
-    let enabled = blocked.is_none();
+/// be placed when it cannot, or what to know first. The press is drawn apart
+/// from the figures: they move with every price, and a button replaced
+/// under a press would never hear it.
+fn place_row(key: String, basket: Memo<Basket>) -> AnyElement {
+    let why = computed(move || basket.with(|b| b.blocked.clone().or_else(|| b.warning.clone())));
+    let figures = computed(move || basket.with(|b| (b.premium.clone(), b.charges.clone())));
+    let place = computed(move || basket.with(|b| (b.place.clone(), b.blocked.is_none())));
     view()
         .flex_none()
         .flex_col()
         .gap_2()
         .px_3()
         .py_2()
-        .children(blocked.or(warning).map(|why| {
-            text(why)
-                .test_id("basket-blocked")
-                .text_xs()
-                .text_center()
-                .text_color(move || ink(Tone::Warn))
-        }))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap_x_4()
-                .child(options::figure(premium))
-                .children(
-                    charges
-                        .figures
-                        .into_iter()
-                        .map(|(label, value)| options::figure(Figure::new(&label, value))),
-                ),
-        )
-        .children((!charges.notes.is_empty()).then(|| charges::notes(charges.notes)))
-        .child(
-            options::main_pill("basket-place", place, enabled, move || {
-                post(&k, Action::PlaceBasket);
+        .child(dynamic(move || {
+            why.get().map(|why| {
+                text(why)
+                    .test_id("basket-blocked")
+                    .text_xs()
+                    .text_center()
+                    .text_color(move || ink(Tone::Warn))
             })
-            .w_full(),
-        )
+        }))
+        .child(dynamic(move || {
+            let (premium, charges) = figures.get();
+            view()
+                .flex_col()
+                .gap_2()
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_x_4()
+                        .child(options::figure(premium))
+                        .children(
+                            charges
+                                .figures
+                                .into_iter()
+                                .map(|(label, value)| options::figure(Figure::new(&label, value))),
+                        ),
+                )
+                .children((!charges.notes.is_empty()).then(|| charges::notes(charges.notes)))
+                .into_element()
+        }))
+        .child(dynamic(move || {
+            let (words, enabled) = place.get();
+            let key = key.clone();
+            options::main_pill("basket-place", words, enabled, move || {
+                post(&key, Action::PlaceBasket);
+            })
+            .w_full()
+            .into_element()
+        }))
         .into_element()
 }
 

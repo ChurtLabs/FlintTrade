@@ -184,7 +184,7 @@ fn gives_the_nearest_future_and_expiry_of_an_index_or_a_share() {
     let index = listed.underlying("nifty").unwrap();
     assert_eq!(index.spot.to_string(), "NSE_INDEX:Nifty 50");
     // An expiry day still trades.
-    let (future, expiry, options) = index.nearest(week).unwrap();
+    let (future, expiry, options) = index.contracts(week, None).unwrap();
     assert_eq!(
         (future.instrument.to_string().as_str(), future.lot_size),
         ("NFO:1", 65)
@@ -196,12 +196,15 @@ fn gives_the_nearest_future_and_expiry_of_an_index_or_a_share() {
         .map(|c| c.instrument.token())
         .collect();
     assert_eq!(ids, ["12", "10", "11"]);
-    assert_eq!(index.nearest(date!(2026 - 12 - 23)).unwrap().1, month);
-    assert!(index.nearest(date!(2027 - 01 - 01)).is_none());
+    assert_eq!(
+        index.contracts(date!(2026 - 12 - 23), None).unwrap().1,
+        month
+    );
+    assert!(index.contracts(date!(2027 - 01 - 01), None).is_none());
 
     let share = listed.underlying("ITC").unwrap();
     assert_eq!(share.spot, listed.share("ITC").unwrap().instrument);
-    let (_, _, options) = share.nearest(week).unwrap();
+    let (_, _, options) = share.contracts(week, None).unwrap();
     assert_eq!(options.contracts.len(), 1);
     assert_eq!(options.contracts[0].strike.to_string(), "262.5");
     assert!(listed.underlying("RELIANCE").is_none());
@@ -249,7 +252,11 @@ fn reads_each_price_step_in_rupees_from_the_files_paise() {
         let read = text(listed.share(symbol).unwrap().price_step);
         assert_eq!(read.as_deref(), step, "{symbol}");
     }
-    let (future, _, options) = listed.underlying("ITC").unwrap().nearest(day).unwrap();
+    let (future, _, options) = listed
+        .underlying("ITC")
+        .unwrap()
+        .contracts(day, None)
+        .unwrap();
     assert_eq!(text(future.price_step).as_deref(), Some("0.1"));
     let steps: Vec<_> = options
         .contracts

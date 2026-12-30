@@ -415,6 +415,9 @@ pub mod desk {
     pub const ORDER_NOTE_HINT: &str = "Why you are placing it";
     /// The lock screen's heading.
     pub const LOCKED_TITLE: &str = "Desk locked";
+    /// What every other window shows while the desk is locked.
+    pub const LOCKED_ELSEWHERE: &str =
+        "Unlock the desk in its main window. What you left here is kept.";
     /// Asks for the PIN on the lock screen.
     pub const PIN_PROMPT: &str = "Enter your 6-digit PIN to unlock the desk.";
     /// The masked PIN boxes' name for screen readers.
@@ -1537,9 +1540,9 @@ pub mod desk {
         is kept for this run of the desk and is not saved.";
     /// A basket with nothing in it was not placed.
     pub const BASKET_EMPTY_REFUSED: &str = "The basket is empty, so nothing was placed.";
-    /// A basket with a leg on a later expiry was not placed.
-    pub const BASKET_LATER_EXPIRY: &str = "A leg is on a later expiry, which does not \
-        trade here, so nothing was placed.";
+    /// A basket with a leg on an expiry that does not trade was not placed.
+    pub const BASKET_LATER_EXPIRY: &str = "A leg is on an expiry that does not trade \
+        here, so nothing was placed.";
     /// A basket with a leg over the lots limit was not placed.
     pub const BASKET_TOO_MANY_LOTS: &str = "A leg's lots times the multiplier are more than \
         one order may carry, so nothing was placed.";
@@ -11052,6 +11055,7 @@ mod tests {
             desk::ORDERS_FOOTNOTE,
             desk::LOCKED_TITLE,
             desk::PIN_PROMPT,
+            desk::LOCKED_ELSEWHERE,
             desk::PIN,
             desk::UNLOCK,
             desk::LOCK,
@@ -11141,6 +11145,7 @@ mod tests {
         // by a time, so it does not.
         for sentence in [
             desk::PIN_PROMPT,
+            desk::LOCKED_ELSEWHERE,
             desk::LOCK_DETAIL,
             desk::PIN_WRONG,
             desk::PIN_SHARED_NOTE,

@@ -239,15 +239,15 @@ impl ChartPanel {
 }
 
 /// One lot of `shown` for the basket, bought or sold as `trade` says: an
-/// option, on the expiry that trades.
+/// option, on its own expiry.
 fn basket_leg(market: &Market, shown: Instrument, trade: TradeSide) -> Option<NewLeg> {
     let underlying = shown.written_on()?;
     let (kind, strike) = shown.as_option()?;
     let expiry = match market.feed.as_ref() {
-        Some(feed) => feed.expiry,
+        Some(feed) => feed.expiry_of(shown),
         None => {
             let chain = market.live.book()?.chain(underlying)?;
-            chain_view::expiry_cutoff(chain.option_expiry?)
+            chain_view::expiry_cutoff(shown.expiry().or(chain.option_expiry)?)
         }
     };
     Some(chain_view::leg_for(underlying, trade, kind, strike, expiry))

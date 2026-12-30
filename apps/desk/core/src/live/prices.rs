@@ -352,16 +352,22 @@ impl LivePrices {
         }
     }
 
+    /// What `instrument`'s prices are kept under.
+    fn target(&self, instrument: Instrument) -> Target {
+        let book = self.book.as_ref();
+        Target::Instrument(book.map_or(instrument, |book| book.named(instrument)))
+    }
+
     /// `instrument`'s prices.
     #[must_use]
     pub fn live_quote(&self, instrument: Instrument) -> Option<LiveQuote> {
-        self.quotes.get(&Target::Instrument(instrument)).copied()
+        self.quotes.get(&self.target(instrument)).copied()
     }
 
     /// What more than the last price the stream sent for `instrument`.
     #[must_use]
     pub fn detail(&self, instrument: Instrument) -> Option<&LiveDetail> {
-        self.details.get(&Target::Instrument(instrument))
+        self.details.get(&self.target(instrument))
     }
 
     /// `instrument`'s first open interest of the day, when the desk has
@@ -482,7 +488,7 @@ impl LivePrices {
     /// for drawing. `None` while it has no price.
     #[must_use]
     pub fn series(&self, instrument: Instrument) -> Option<Series> {
-        self.series_of(Target::Instrument(instrument))
+        self.series_of(self.target(instrument))
     }
 
     /// Takes past candles of the instrument `id`, oldest first, in place of
@@ -515,9 +521,7 @@ impl LivePrices {
     #[must_use]
     pub fn day_series(&self, instrument: Instrument) -> Option<Series> {
         let minutes = self.series(instrument)?;
-        let past = self
-            .past
-            .get(&(Target::Instrument(instrument), Length::Day));
+        let past = self.past.get(&(self.target(instrument), Length::Day));
         Some(minutes.days(past.map_or(&[], Vec::as_slice)))
     }
 

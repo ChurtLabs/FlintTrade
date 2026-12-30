@@ -9,18 +9,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::OptionKind;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_view::engine::{
-    FeedState, FeedStatus, MarketState, PriceEvent, PriceInstruments, PriceQuote, PriceShare,
-    PriceShares, StopReason, VaultAccounts,
+    FeedState, FeedStatus, ListedDay, MarketState, PriceEvent, PriceInstruments, PriceQuote,
+    PriceShare, PriceShares, StopReason, VaultAccounts,
 };
 use flinttrade_view::model::Feed as FeedWord;
 use time::{Date, Month, Time};
 
 use super::book::{
     IdBook, Shown,
-    testing::{answer_for, engine_answer},
+    testing::{answer_for, engine_answer, later_answer},
 };
 use super::pick_account;
 use super::prices::{CLOSE_GRACE, LivePrices, PriceRefusal, STALE_AFTER, feed_word};
@@ -629,6 +630,10 @@ struct Calls {
     chains: Vec<String>,
     /// How many of those fail before one is answered.
     chains_fail: usize,
+    /// Whether NIFTY's answer lists a later option expiry.
+    lists_later: bool,
+    /// The later expiries asked for.
+    later: Vec<time::Date>,
     /// Each stream opened, by its ids.
     opened: Vec<Vec<String>>,
     /// Each stream opened, by its ids and their detail.
@@ -689,10 +694,22 @@ impl EngineSide for FakeEngine {
         &mut self,
         _: &Account,
         underlying: Underlying,
+        expiry: Option<time::Date>,
     ) -> Result<PriceInstruments, EngineFailure> {
         let mut calls = self.calls.lock().expect("calls");
+        if let Some(day) = expiry {
+            calls.later.push(day);
+            return Ok(later_answer());
+        }
         if underlying == Underlying::NIFTY {
             calls.instruments += 1;
+            if calls.lists_later {
+                let near = engine_answer().options.expiry;
+                let days = [near, later_answer().options.expiry].map(ListedDay);
+                let mut answer = engine_answer();
+                answer.options.expiries = days.to_vec();
+                return Ok(answer);
+            }
             return Ok(engine_answer());
         }
         calls.chains.push(underlying.as_str().to_owned());
@@ -962,6 +979,32 @@ fn another_underlyings_contracts_are_read_once_before_the_stream_opens() {
     }
     let underlying = bank_future().written_on().expect("future");
     assert!(last_book(&pilot).chain(underlying).is_some());
+}
+
+#[test]
+fn a_later_expirys_options_are_read_once_when_shown_and_listed() {
+    let later = later_answer().options.expiry;
+    let option = |day| {
+        let strike = Strike::rupees(26_000);
+        Instrument::option_on(Underlying::NIFTY, OptionKind::Call, strike, day)
+    };
+    let unlisted = later.next_day();
+    for (lists, asked) in [(true, vec![later]), (false, Vec::new())] {
+        let (calls, engine) = feed(
+            vec![Ok(upstox("s1"))],
+            vec![Ok(vec![connected(), priced()])],
+        );
+        calls.lock().expect("calls").lists_later = lists;
+        let shown: Shown = [option(Some(later)), option(unlisted)]
+            .into_iter()
+            .collect();
+        let mut pilot = FakePilot::new(at(10, 0, 0)).stop_at(20);
+        run(engine, shown, &mut pilot);
+        let calls = calls.lock().expect("calls");
+        assert_eq!(calls.later, asked);
+        assert_eq!(calls.opened[0].contains(&"NFO:49230".to_owned()), lists);
+        assert_eq!(last_book(&pilot).id(option(Some(later))).is_some(), lists);
+    }
 }
 
 #[test]

@@ -88,7 +88,7 @@ fn candle_end(c: &Candle) -> IstDateTime {
 
 /// `instrument`'s price now and its previous close. An option's previous
 /// close is priced with the core's Black-76 from the future's previous
-/// close, at its last second, to the expiry that trades now.
+/// close, at its last second, to its own expiry.
 #[must_use]
 pub fn quote(feed: &Feed, instrument: Instrument) -> Quote {
     let last = decimal(feed.price(instrument));
@@ -97,8 +97,10 @@ pub fn quote(feed: &Feed, instrument: Instrument) -> Quote {
             .own_candles(instrument)
             .and_then(|candles| last_before(feed, candles.iter()))
             .map(|c| decimal(c.close)),
-        Some((kind, strike)) => last_before(feed, feed.candles.iter())
-            .map(|c| decimal(feed.option_at(kind, f64::from(strike), c.close, candle_end(c)))),
+        Some((kind, strike)) => last_before(feed, feed.candles.iter()).map(|c| {
+            let option = (kind, f64::from(strike), feed.expiry_of(instrument));
+            decimal(feed.option_then(option, c.close, candle_end(c)))
+        }),
     };
     Quote { last, prev_close }
 }

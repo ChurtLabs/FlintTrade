@@ -9,6 +9,7 @@
 use flinttrade_core::{
     Decimal,
     codes::{OptionKind, Product, Side},
+    instrument::expiry::{ExpiryFormat, parse_expiry},
     ist::IstDateTime,
     orders::symbol::{parse_future_symbol, parse_option_symbol},
 };
@@ -78,7 +79,7 @@ impl Held {
         format!("{}:{}:{}", self.exchange, self.symbol, self.product.code())
     }
 
-    /// The instrument its symbol names, whatever its expiry.
+    /// The instrument its symbol names: a future whatever its expiry.
     fn named(&self) -> Option<Instrument> {
         if let Some(on) = Listed::from_code(&self.exchange) {
             return Share::new(on, &self.symbol).map(Instrument::Share);
@@ -90,22 +91,29 @@ impl Held {
             let kind = OptionKind::from_code(&option.option_type).ok()?;
             let strike = Strike::new(option.strike.parse().ok()?)?;
             let on = Underlying::new(&option.underlying)?;
-            return Some(Instrument::option(on, kind, strike));
+            let expiry = parse_expiry(&option.expiry, &[ExpiryFormat::DayMonthYear]).ok()?;
+            return Some(Instrument::option_on(on, kind, strike, Some(expiry)));
         }
         let future = parse_future_symbol(&self.symbol)?;
         Underlying::new(&future.underlying).map(Instrument::future)
     }
 
     /// The instrument the live prices must stream to close it. `None` when
-    /// the engine has named the underlying's contracts and this one, of
-    /// another expiry, is not among them.
+    /// the engine has named the underlying's contracts and this one is not
+    /// among them, nor of a later expiry still to be read.
     #[must_use]
     pub fn watched(&self, book: Option<&IdBook>) -> Option<Instrument> {
         let named = self.named()?;
-        let read = named
-            .written_on()
-            .is_some_and(|on| book.is_some_and(|book| book.chain(on).is_some()));
-        (!read || self.order(book?).is_some()).then_some(named)
+        let Some(book) = book else {
+            return Some(named);
+        };
+        let Some(chain) = named.written_on().and_then(|on| book.chain(on)) else {
+            return Some(named);
+        };
+        let to_read = named.expiry().is_some_and(|day| {
+            chain.expiries().contains(&day) && chain.strikes_on(Some(day)).is_empty()
+        });
+        (to_read || self.order(book).is_some()).then(|| book.named(named))
     }
 
     /// The order that closes all of it, at the market in its own product.
@@ -113,7 +121,7 @@ impl Held {
     /// whole lots.
     #[must_use]
     pub fn order(&self, book: &IdBook) -> Option<DeskOrder> {
-        let instrument = self.named()?;
+        let instrument = book.named(self.named()?);
         let contract = book.contract(instrument)?;
         if contract.symbol != self.symbol || contract.exchange != self.exchange {
             return None;
@@ -180,7 +188,7 @@ impl Closer<'_> {
 mod tests {
     use super::*;
     use crate::{
-        live::book::testing::{answer_for, engine_answer},
+        live::book::testing::{answer_for, engine_answer, later_book},
         order_gate::{Decision, Outcome, order_gate},
         practice_order::Ticket,
     };
@@ -289,10 +297,25 @@ mod tests {
         let call = Instrument::nifty_call(26_000);
         assert_eq!(watched(CALL, Some(&book())), Some(call));
         assert_eq!(watched("NIFTY26JAN2726000CE", Some(&book())), None);
+        // One of a later expiry the engine lists is asked for, then known.
+        let mut later = later_book(false);
+        let symbol = "NIFTY29DEC2626000CE";
+        let whole = held(symbol, "NFO", "MIS", 75);
+        let shown = watched(symbol, Some(&later)).expect("asked for");
+        assert_eq!(shown.symbol(), "NIFTY 29 Dec 26,000 CE");
+        assert_eq!(held(symbol, "NFO", "MIS", 65).order(&later), None);
+        later = later_book(true);
+        assert_eq!(whole.watched(Some(&later)), Some(shown));
+        let order = whole.order(&later).expect("order");
+        assert!(matches!(order.intent, Intent::Trade { instrument, .. } if instrument == shown));
+        assert_eq!(later.contract(shown).expect("contract").symbol, symbol);
         // Asked for first: showing it is what has its contracts read.
         let bank = watched("BANKNIFTY29DEC26FUT", Some(&book()));
         assert_eq!(bank, Underlying::new("BANKNIFTY").map(Instrument::future));
-        assert_eq!(watched(CALL, None), Some(call));
+        // With nothing read yet, the day in its symbol is all there is.
+        let unread = watched(CALL, None).expect("asked for");
+        assert_eq!(unread.symbol(), "NIFTY 22 Dec 26,000 CE");
+        assert_eq!(book().named(unread), call);
     }
 
     #[test]
