@@ -48,6 +48,7 @@ use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::scan::ScanRoutes;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::status::StatusRoutes;
+use flinttrade_host::strategy_runs::StrategyRuns;
 use flinttrade_host::strategy_tests::{Python, StrategyTests, script_program};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::updates::{self, UpdateRoutes};
@@ -315,7 +316,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     );
     host = host.with_overnight(overnight.clone());
     tokio::spawn(overnight.keep());
-    host = host.with_history(HistoryRoutes::new(history, workspace.root()));
+    host = host.with_history(HistoryRoutes::new(Arc::clone(&history), workspace.root()));
     host = host.with_scan(ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
@@ -384,6 +385,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             accounts: signed_in,
         };
         let routes = engine::start(&wiring, host.upstream())?;
+        host = host.with_strategy_runs(StrategyRuns::new(
+            Arc::clone(routes.engine()),
+            history,
+            workspace.root(),
+            Arc::new(SystemClock),
+        ));
         host = host.with_engine(routes);
         println!("FLINTTRADE_HOST_RUST_ORDER_ROUTES on");
     }

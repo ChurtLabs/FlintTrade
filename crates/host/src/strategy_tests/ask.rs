@@ -93,15 +93,15 @@ struct List {
     zone_minutes: Option<i32>,
 }
 
-type Refused = Box<Answer>;
+pub type Refused = Box<Answer>;
 
-fn wrong(code: &str, message: impl Into<String>) -> Refused {
+pub fn wrong(code: &str, message: impl Into<String>) -> Refused {
     let mut answer = refuse(StatusCode::BAD_REQUEST, code);
     answer.body["message"] = Value::String(message.into());
     Box::new(answer)
 }
 
-fn mistakes(problems: &[Problem]) -> Refused {
+pub fn mistakes(problems: &[Problem]) -> Refused {
     let mut answer = wrong("strategy_mistakes", "The strategy has mistakes.");
     answer.body["problems"] = problems
         .iter()
@@ -230,13 +230,17 @@ impl Ask {
 
 /// The instrument as the rules' orders name it. Nothing looks that name up
 /// here, and an index's has spaces, which an order's can't have.
-fn name_for_rules(instrument: &InstrumentId) -> Result<RulesInstrument, Refused> {
+pub fn name_for_rules(instrument: &InstrumentId) -> Result<RulesInstrument, Refused> {
     let token = instrument.token().split_whitespace().collect::<Vec<_>>();
     RulesInstrument::new(instrument.exchange(), &token.join("_"))
         .map_err(|_| wrong("test_invalid", "The instrument is not known."))
 }
 
-fn saved(workspace: &Path, id: i64, version: Option<i64>) -> Result<Box<StrategyFile>, Refused> {
+pub fn saved(
+    workspace: &Path,
+    id: i64,
+    version: Option<i64>,
+) -> Result<Box<StrategyFile>, Refused> {
     StrategiesDb::open(&workspace.join(DB_NAME))
         .and_then(|db| db.load(id, version))
         .map(Box::new)
@@ -255,7 +259,7 @@ fn saved(workspace: &Path, id: i64, version: Option<i64>) -> Result<Box<Strategy
         })
 }
 
-fn with_settings(
+pub fn with_settings(
     mut file: StrategyFile,
     values: &BTreeMap<String, Value>,
 ) -> Result<StrategyFile, Refused> {

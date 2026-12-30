@@ -47,6 +47,7 @@ pub mod results;
 pub mod scan;
 pub mod signin;
 pub mod status;
+pub mod strategy_runs;
 pub mod strategy_tests;
 pub mod terminal;
 pub mod updates;
@@ -85,6 +86,7 @@ use crate::results::ResultsRoutes;
 use crate::scan::ScanRoutes;
 use crate::signin::SignInRoutes;
 use crate::status::StatusRoutes;
+use crate::strategy_runs::StrategyRuns;
 use crate::strategy_tests::StrategyTests;
 use crate::terminal::{Route, Terminal};
 use crate::updates::UpdateRoutes;
@@ -111,6 +113,7 @@ pub struct Host {
     scan: Option<ScanRoutes>,
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
+    strategy_runs: Option<StrategyRuns>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
     journal: Option<Arc<JournalRoutes>>,
@@ -149,6 +152,7 @@ impl Host {
             scan: None,
             brief: None,
             strategy_tests: None,
+            strategy_runs: None,
             overnight: None,
             status: None,
             journal: None,
@@ -295,6 +299,13 @@ impl Host {
         self
     }
 
+    /// Starts and stops strategies on the Practice account.
+    #[must_use]
+    pub fn with_strategy_runs(mut self, routes: StrategyRuns) -> Self {
+        self.strategy_runs = Some(routes);
+        self
+    }
+
     /// Tests versions of strategies and models while the markets are closed.
     #[must_use]
     pub fn with_overnight(mut self, routes: Overnight) -> Self {
@@ -416,6 +427,11 @@ impl Host {
             && StrategyTests::serves(request.uri().path())
         {
             return tests.handle(request, peer).await;
+        }
+        if let Some(runs) = &self.strategy_runs
+            && StrategyRuns::serves(request.uri().path())
+        {
+            return runs.handle(request, peer).await;
         }
         if let Some(overnight) = &self.overnight
             && Overnight::serves(request.uri().path())

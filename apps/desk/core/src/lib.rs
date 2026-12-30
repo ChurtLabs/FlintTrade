@@ -81,6 +81,7 @@ pub mod signals;
 pub mod sound;
 pub mod straddle_view;
 pub mod strategy_edit;
+pub mod strategy_run;
 pub mod strategy_test;
 pub mod strategy_view;
 pub mod studio;

@@ -63,6 +63,7 @@ mod signals;
 mod stats;
 mod strategies_window;
 mod strategy_editor;
+mod strategy_runner;
 mod strategy_tester;
 mod studio;
 mod studio_window;

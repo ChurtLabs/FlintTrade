@@ -8,7 +8,9 @@
 //! person sends it ([`crate::draft_ask`]). Saving one, and the list of saved ones, go through the engine
 //! link with the session the System section signs in with.
 //!
-//! Nothing here starts a strategy or sends an order. A save is sent once;
+//! A saved strategy is started and stopped on its Running page
+//! ([`crate::strategy_runner`]), on the Practice account only. Nothing here
+//! sends an order itself. A save is sent once;
 //! when its answer is lost the window says so and never sends it again by
 //! itself.
 
@@ -30,7 +32,8 @@ use flinttrade_strategy::{StrategyFile, file::CandleSize};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::SavedStrategy;
 use flinttrade_view::words::{
-    overnight as ow, strategies as w, strategy_editor as ew, strategy_test as tw,
+    overnight as ow, strategies as w, strategy_editor as ew, strategy_run as rw,
+    strategy_test as tw,
 };
 use gpui_kit::*;
 
@@ -47,6 +50,7 @@ use crate::{
     settings_panel::Section,
     shortcuts::{CloseStrategies, STRATEGIES_CONTEXT},
     strategy_editor::{self, Editor, Versions, Wants},
+    strategy_runner::{self, StrategyRunner},
     strategy_tester::{self, Tester},
 };
 
@@ -87,6 +91,8 @@ mod press {
     pub const NEW: &str = "new-strategy";
     pub const TESTER: &str = "part:test";
     pub const TEST_SAVED: &str = "try:";
+    pub const START_SAVED: &str = "begin:";
+    pub const RUNNING: &str = "part:running";
     pub const OVERNIGHT: &str = "part:overnight";
     pub const TEST_THIS: &str = "try-this";
     pub const TEST_SCRIPT: &str = "try-script";
@@ -99,6 +105,7 @@ mod press {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Saved,
+    Running,
     Import,
     Editor,
     Test,
@@ -668,9 +675,13 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
     Table {
         columns: vec![
             column(w::COL_NAME, 220.0, true),
-            column(w::COL_FROM, 200.0, false),
+            column(w::COL_FROM, 180.0, false),
             figures(w::COL_VERSION, 80.0),
-            figures(w::COL_SAVED, 200.0),
+            figures(w::COL_SAVED, 190.0),
+            Column {
+                end: true,
+                ..column("", 70.0, false)
+            },
             Column {
                 end: true,
                 ..column("", 70.0, false)
@@ -701,6 +712,11 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
                             .unwrap_or_default(),
                         Tone::Muted,
                     ),
+                    Cell {
+                        text: rw::START.to_owned(),
+                        press: Some(format!("{}{}", press::START_SAVED, saved.id)),
+                        ..Cell::default()
+                    },
                     Cell {
                         text: w::EDIT.to_owned(),
                         press: Some(format!("{}{}", press::CHANGE_SAVED, saved.id)),
@@ -760,6 +776,7 @@ fn menu(place: Place, editing: Option<&str>, testing: bool) -> Vec<MenuGroup> {
     let mut items = vec![
         item(press::IMPORT, w::IMPORT, Place::Import),
         item(press::SAVED, w::SAVED, Place::Saved),
+        item(press::RUNNING, rw::RUNNING, Place::Running),
     ];
     items.extend(editing.map(|name| item(press::EDITOR, name, Place::Editor)));
     items.extend(testing.then(|| item(press::TESTER, tw::TEST, Place::Test)));
@@ -832,6 +849,8 @@ pub struct StrategiesView {
     editor: Option<Editor>,
     /// The test page.
     tester: Entity<Tester>,
+    /// The page of those at work.
+    runner: Entity<StrategyRunner>,
     /// The page of the overnight run.
     overnight: Entity<OvernightPage>,
     /// Counts the strategies opened, so an answer for one never lands in
@@ -861,11 +880,13 @@ impl StrategiesView {
         let engine = desk.read(cx).engine.clone();
         let appearance = desk.read(cx).appearance.clone();
         let tester = cx.new(|_| Tester::new(desk.clone()));
+        let runner = cx.new(|_| StrategyRunner::new(desk.clone()));
         let overnight = cx.new(|_| OvernightPage::new(desk.clone()));
         let subs = vec![
             cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&tester, |_, _, cx| cx.notify()),
+            cx.observe(&runner, |_, _, cx| cx.notify()),
             cx.observe(&overnight, |_, _, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
@@ -885,6 +906,7 @@ impl StrategiesView {
             shelf: Shelf::default(),
             editor: None,
             tester,
+            runner,
             overnight,
             opened: 0,
             leaving: None,
@@ -915,6 +937,7 @@ impl StrategiesView {
             Some(reader) if self.read_with != Some(reader.generation) => {
                 self.read_with = Some(reader.generation);
                 self.read_list(cx);
+                self.runner.update(cx, StrategyRunner::session_changed);
                 self.overnight.update(cx, OvernightPage::session_changed);
             }
             Some(_) => {}
@@ -923,6 +946,7 @@ impl StrategiesView {
                     self.reading = None;
                     self.fetch = None;
                     self.shelf = Shelf::default();
+                    self.runner.update(cx, StrategyRunner::session_changed);
                     self.overnight.update(cx, OvernightPage::session_changed);
                     if let Some(editor) = &mut self.editor {
                         editor.versions = Versions::Closed;
@@ -1395,6 +1419,11 @@ impl StrategiesView {
                 b.place("test");
                 needs_engine(&mut b);
             }
+            (_, _, Place::Running, _) if signed_in => self.runner.read(cx).page(&mut b),
+            (_, _, Place::Running, _) => {
+                b.place("running");
+                needs_engine(&mut b);
+            }
             (_, _, Place::Overnight, _) if signed_in => self.overnight.read(cx).page(&mut b),
             (_, _, Place::Overnight, _) => {
                 b.place("overnight");
@@ -1457,6 +1486,15 @@ impl StrategiesView {
         } else if let Some(id) = id.strip_prefix(strategy_tester::PREFIX) {
             let action = Action::Press { id: id.to_owned() };
             self.tester.update(cx, |tester, cx| tester.act(action, cx));
+        } else if let Some(id) = id.strip_prefix(strategy_runner::PREFIX) {
+            let action = Action::Press { id: id.to_owned() };
+            self.runner.update(cx, |runner, cx| runner.act(action, cx));
+        } else if let Some(id) = id.strip_prefix(press::START_SAVED) {
+            if let Some((id, name)) = self.shelf.find(id) {
+                self.place = Place::Running;
+                self.runner
+                    .update(cx, |runner, cx| runner.open(id, name, cx));
+            }
         } else if let Some(id) = id.strip_prefix(overnight::PREFIX) {
             let action = Action::Press { id: id.to_owned() };
             self.overnight.update(cx, |page, cx| page.act(action, cx));
@@ -1501,6 +1539,10 @@ impl StrategiesView {
                 press::EDITOR | press::KEEP => self.place = Place::Editor,
                 press::NEW => self.open(None, cx),
                 press::TESTER => self.place = Place::Test,
+                press::RUNNING => {
+                    self.place = Place::Running;
+                    self.runner.update(cx, |runner, _| runner.home());
+                }
                 press::OVERNIGHT => {
                     self.place = Place::Overnight;
                     self.read_list(cx);
@@ -1546,6 +1588,10 @@ impl StrategiesView {
                 _ => {}
             }
         }
+        // The page of those at work reads the engine only while it shows.
+        let showing = self.place == Place::Running;
+        self.runner
+            .update(cx, |runner, cx| runner.show(showing, cx));
         // Its page reads the engine only while it shows.
         let showing = self.place == Place::Overnight;
         self.overnight.update(cx, |page, cx| page.show(showing, cx));
@@ -1572,6 +1618,11 @@ impl ScreenPanel for StrategiesView {
                     let id = id[strategy_tester::PREFIX.len()..].to_owned();
                     let action = Action::Field { id, text };
                     self.tester.update(cx, |tester, cx| tester.act(action, cx));
+                }
+                id if id.starts_with(strategy_runner::PREFIX) => {
+                    let id = id[strategy_runner::PREFIX.len()..].to_owned();
+                    let action = Action::Field { id, text };
+                    self.runner.update(cx, |runner, cx| runner.act(action, cx));
                 }
                 id if id.starts_with(overnight::PREFIX) => {
                     let id = id[overnight::PREFIX.len()..].to_owned();
@@ -1797,7 +1848,7 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn the_saved_list_says_where_each_came_from_and_offers_no_start() {
+    fn the_saved_list_says_where_each_came_from_and_offers_practice_only() {
         let saved = |id, platform: Option<&str>| SavedStrategy {
             id,
             name: format!("Strategy {id}"),
@@ -1821,10 +1872,12 @@ mod tests {
         assert_eq!(table.rows[0][1].text, w::PINE);
         assert_eq!(table.rows[1][1].text, w::MADE_HERE);
         assert_eq!(table.rows[2][1].text, w::drafted_from(w::EXCEL));
-        assert_eq!(table.rows[0][4].press.as_deref(), Some("change:7"));
-        assert_eq!(table.rows[0][5].press.as_deref(), Some("try:7"));
-        assert_eq!(table.rows[0][6].press.as_deref(), Some("remove:7"));
-        assert_eq!(table.rows[0].len(), 7);
+        assert_eq!(table.rows[0][4].press.as_deref(), Some("begin:7"));
+        assert_eq!(table.rows[0][5].press.as_deref(), Some("change:7"));
+        assert_eq!(table.rows[0][6].press.as_deref(), Some("try:7"));
+        assert_eq!(table.rows[0][7].press.as_deref(), Some("remove:7"));
+        assert_eq!(table.rows[0].len(), 8);
+        assert!(w::SAVED_DETAIL.contains("Practice"));
         assert_eq!(buttons(&shown), [press::NEW]);
     }
 

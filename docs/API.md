@@ -600,6 +600,43 @@ answer is not the JSON asked for or names something it was not given;
 `503 brief_unavailable` or `price_shares_unavailable`. The last 100 briefs are
 kept, in the workspace's `briefs` folder.
 
+### Strategy runs (`/api/v1/strategy-runs`)
+
+Source: `crates/host/src/strategy_runs.rs`. Starts and stops saved strategies on
+the Practice account, for a signed-in session. They can't reach a Live account.
+Up to ten work at once, and each keeps to one contract or share.
+
+| Endpoint | Purpose |
+|---|---|
+| `strategy-runs` (**POST**) | Start one. `202` with its `id` and `state`. The body is below. |
+| `strategy-runs` (**GET**) | `runs`, the newest first, without their orders. The last thirty are kept until the app closes. |
+| `strategy-runs/{id}` (**GET**) | One, with its `orders`. |
+| `strategy-runs/{id}/stop` (**POST**) | Stop it. It sends nothing more; with `{ "close": true }` it first closes what it holds. |
+
+The body: `{ "id": 3, "exchange": "NSE", "symbol": "ITC" }`, and if wanted its
+`version`, `settings` (`{ "fast": 12 }`), `product` and the `money` its sizes are
+counted from. Without a `product`, an intraday strategy trades MIS, and an
+overnight one CNC for shares and NRML for futures and options.
+
+`state` is `preparing` (reading the candles before its start), `running`,
+`stopped` or `failed`, the last two with a `reason` (`user`, `kill_switch` or
+what went wrong) and sometimes a `message`. A run also has its `last_candle`,
+`price`, `profit`, `position`, `waiting_entries` and, while its candles or prices
+can't be had, a `problem`. An order's `state` is `filled`, `refused`, `skipped`,
+`not_done` (tried again) or `closed_elsewhere`, with its `code` and `message`.
+
+- It acts on candles that finish after its start. A signal it learns of too late opens nothing (`too_late`).
+- Its stops, targets, trails and waiting entries are watched by the app, not left as orders, so they work only while the app runs.
+- Its entries pass every check on automation's Practice orders: the decision model, the wait between entries, the day's count and the AI order limit. One that turns round closes, and its new entry may be refused by the wait.
+- An option takes no market orders, so its orders are limits up to 3% past the last price, and are taken back if they don't fill at once.
+- It does not trade against a position it did not open (`other_position`), and lets go of one closed by someone else.
+- The kill switch stops it for good. After a restart none starts by itself, and what they held stays in the Practice account.
+
+Refused with `400 run_invalid`, `strategy_mistakes` or `bad_setting`;
+`404 strategy_not_found`, `contract_unknown` or `run_not_found`;
+`409 already_running`, `too_many_running`, `prices_unavailable` or
+`kill_switch_active`.
+
 ### Overnight run (`/api/v1/overnight`)
 
 Source: `crates/host/src/overnight.rs`. While the markets are closed, tests

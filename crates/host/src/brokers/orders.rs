@@ -47,9 +47,10 @@ use flinttrade_brokers::{AccessToken, Broker as Adapter, WriteError};
 use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::OrderRow;
 use flinttrade_core::ai_orders::{AiSource, is_bound};
+use flinttrade_core::brokers::dhan::{DhanRejection, dhan_rejection};
 use flinttrade_core::brokers::{Broker, BrokerErrorKind};
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::orders::rules::{RuleResult, blocking};
+use flinttrade_core::orders::rules::{RuleResult, blocking, contract_expiry};
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
 use flinttrade_core::safety::emergency::{
     DispatchResult, EMERGENCY_POLICY_VERBS, L5_EMERGENCY_POLICY, MTM_EMERGENCY_POLICY,
@@ -74,6 +75,7 @@ use flinttrade_store::emergency_journal::{
 };
 use http::StatusCode;
 use serde_json::{Value, json};
+use time::Date;
 use time::format_description::well_known::Rfc3339;
 use upstox_client::apis::configuration::Configuration;
 
@@ -376,12 +378,68 @@ fn rejected_words(kind: BrokerErrorKind, broker: &str) -> String {
 /// Zerodha's answer to a sale the depository has no approval for.
 const UNAPPROVED: u16 = 428;
 
+/// A refusal the broker's own pages explain, in FlintTrade's words. The
+/// broker's words are not shown, as they can name the account. Where each is
+/// from: `docs/BROKER_AND_EXCHANGE_RULES.md`.
+fn explained(broker: &str, code: &str, message: &str) -> Option<String> {
+    match (broker, code) {
+        ("Kotak Neo", "100008") => Some(address_words(broker)),
+        ("Kotak Neo", "1037") => Some(
+            "Kotak Neo refused it: your internet address changed since you signed in. Sign in again in Brokers."
+                .to_owned(),
+        ),
+        ("Dhan", _) => match dhan_rejection(code, message) {
+            Some(DhanRejection::StaticIp) => Some(address_words(broker)),
+            Some(DhanRejection::StaticIpOrSegment) => Some(
+                "Dhan refused it: this computer's internet address is not registered with Dhan, or this market is not switched on in your Dhan account."
+                    .to_owned(),
+            ),
+            None => message
+                .to_lowercase()
+                .contains("oi is below")
+                .then(|| {
+                    "Dhan refused it: the strike is outside the range Dhan allows, or the contract's open interest is below 10 lots."
+                        .to_owned()
+                }),
+        },
+        _ => None,
+    }
+}
+
+/// Adds Dhan's limit on far expiries to a refusal it gave no known reason for.
+fn with_far_expiry(mut refused: Response, broker: &str, symbol: &str, today: Date) -> Response {
+    let plain = rejected_words(BrokerErrorKind::OrderRejected, "Dhan");
+    let far = contract_expiry(symbol).is_some_and(|expiry| {
+        let month = |day: Date| {
+            (
+                day.year() * 12 + i32::from(u8::from(day.month())),
+                day.day(),
+            )
+        };
+        let (ends, now) = (month(expiry), month(today));
+        ends > (now.0 + 18, now.1)
+    });
+    if broker == "Dhan" && far && refused.body["message"] == json!(plain) {
+        refused.body["message"] = json!(
+            "Dhan refused it. Dhan takes orders only in contracts that expire within 18 months, and this one expires later."
+        );
+    }
+    refused
+}
+
+fn address_words(broker: &str) -> String {
+    format!(
+        "{broker} refused it: it takes orders only from an internet address registered with it. Check yours in Settings, under Brokers, then sign in again."
+    )
+}
+
 fn broker_answer(error: &WriteError, broker: &str) -> Response {
     match error {
         WriteError::Broker {
             kind,
             broker_code,
             status: said,
+            message,
             ..
         } if error.refused() => {
             let status = if error.too_fast() {
@@ -396,7 +454,9 @@ fn broker_answer(error: &WriteError, broker: &str) -> Response {
                 );
                 Response::coded(status, "sell_approval_needed", &words)
             } else {
-                Response::coded(status, kind.code(), &rejected_words(*kind, broker))
+                let words = explained(broker, broker_code, message)
+                    .unwrap_or_else(|| rejected_words(*kind, broker));
+                Response::coded(status, kind.code(), &words)
             };
             answer.body["order_outcome"] = json!("rejected");
             answer.body["retry_safe"] = json!(false);
@@ -1156,7 +1216,12 @@ impl LiveOrders for LiveWriter {
                 }
                 Response::new(StatusCode::OK, body)
             }
-            Err(failed) => answer(&failed, signed.action(), write.selector),
+            Err(failed) => with_far_expiry(
+                answer(&failed, signed.action(), write.selector),
+                broker_name(write.selector),
+                &order.symbol,
+                self.reads.now().date(),
+            ),
         }
     }
 

@@ -577,6 +577,47 @@ impl Engine {
         })
     }
 
+    /// Asks the feed for the live prices of the contract or share `symbol` on
+    /// `exchange`, which then arrive as ticks. Answers its id for prices and
+    /// the units in one lot; `None` when the day's file does not name it, or
+    /// it is not one that can be traded.
+    ///
+    /// # Errors
+    ///
+    /// The id, when the feed can't give its prices now.
+    pub fn watch_contract(
+        &self,
+        exchange: &str,
+        symbol: &str,
+    ) -> Result<Option<(String, u64)>, String> {
+        let now = self.services.clock.now();
+        let listings = self.services.contracts.as_ref();
+        let lot = match listings.terms(exchange, symbol, now) {
+            Some(terms) => terms.lot_size,
+            None if matches!(exchange, "NSE" | "BSE") => 1,
+            None => return Ok(None),
+        };
+        let Some(instrument) = priced_by(listings, exchange, symbol, None, now) else {
+            return Ok(None);
+        };
+        if self
+            .services
+            .feed
+            .subscribe(exchange, symbol, Some(&instrument))
+        {
+            Ok(Some((instrument, lot)))
+        } else {
+            Err(instrument)
+        }
+    }
+
+    /// The step in rupees that prices of `symbol` on `exchange` move in now;
+    /// `None` when the day's file does not say.
+    pub fn price_step(&self, exchange: &str, symbol: &str) -> Option<Decimal> {
+        let now = self.services.clock.now();
+        self.services.contracts.price_step(exchange, symbol, now)
+    }
+
     /// Asks the feed again for the prices of every open Practice position and
     /// resting order whose instrument is in the day's file or was kept. A restart ends every
     /// subscription, and a broker sign-in may come later, so the host calls

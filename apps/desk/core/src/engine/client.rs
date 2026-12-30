@@ -24,8 +24,9 @@ use flinttrade_view::engine::{
     OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders,
     PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
     Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn,
-    StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategySaved, StrategyTest,
-    StrategyVersions, TestRefusal, TickStatus, Trial, VaultAccount, VaultAccounts, route,
+    StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
+    StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Trial, VaultAccount,
+    VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use flinttrade_view::scanner::{ScanAsk, ScanList};
@@ -1628,6 +1629,84 @@ impl Client {
             self.broker_limits(),
         )?;
         tested_of(&answer, "brief answer")
+    }
+
+    /// The strategies at work on the Practice account, and those that were.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_runs(&self, session: &Session) -> Result<Tested<StrategyRuns>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, route::STRATEGY_RUNS, b"")
+    }
+
+    /// One of them, with its orders.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_run(
+        &self,
+        session: &Session,
+        id: u64,
+    ) -> Result<Tested<StrategyRun>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, &route::strategy_run(id), b"")
+    }
+
+    /// Starts the saved strategy `body` names on the Practice account, once
+    /// ([`crate::strategy_run::Asked::body`]). The engine has no way from
+    /// there to a Live account.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::NotRunning`] when nothing answered, so nothing was
+    /// started. After any other, it may be at work: only the list says so.
+    pub fn start_strategy_run(
+        &self,
+        session: &Session,
+        body: &[u8],
+    ) -> Result<Tested<StrategyRun>, LinkError> {
+        self.strategy_run_press(session, route::STRATEGY_RUNS, body)
+    }
+
+    /// Stops one at work. With `close`, what it holds is closed first.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_strategy_run`].
+    pub fn stop_strategy_run(
+        &self,
+        session: &Session,
+        id: u64,
+        close: bool,
+    ) -> Result<Tested<StrategyRun>, LinkError> {
+        let body = serde_json::json!({ "close": close }).to_string();
+        self.strategy_run_press(session, &route::strategy_run_stop(id), body.as_bytes())
+    }
+
+    /// Asks a strategy at work for `path`, marked Practice, once. A stop
+    /// waits for the order on its way.
+    fn strategy_run_press(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Tested<StrategyRun>, LinkError> {
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                practice_only: true,
+                once: None,
+            },
+            self.broker_limits(),
+        )
+        .map_err(link_failure)?;
+        tested_of(&answer, "strategy run")
     }
 
     /// Starts the test `body` describes

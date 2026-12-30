@@ -148,6 +148,44 @@ fn practice_limits_and_the_kill_switch_work_with_no_python() {
 }
 
 #[test]
+fn a_strategy_is_saved_and_asked_to_start_with_no_python() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut host = start(home.path());
+    let address = ready(&mut host);
+    let password = format!("{:x}-Aa!{}", std::process::id(), address);
+    let owner = json!({"username": "owner", "email": "owner@example.invalid",
+        "password": password, "pin": "483920"});
+    let (status, made) = told(&address, "", "POST /v1/auth/setup", &owner);
+    assert_eq!(status, 201, "{made}");
+    let session = made["data"]["token"].as_str().expect("a token").to_owned();
+    let as_owner = |line: &str, body: &Value| told(&address, &session, line, body);
+
+    let rules = "strategy(\"Up\", candle=\"5m\", holding=\"overnight\")\n\ndef on_candle():\n    if close > open:\n        buy(units=1)\n";
+    let strategy = flinttrade_strategy::code::read(rules).expect("the strategy");
+    let (status, saved) = as_owner(
+        "POST /api/v1/strategy-files",
+        &json!({"strategy": strategy}),
+    );
+    assert_eq!(status, 201, "{saved}");
+    let id = &saved["data"]["id"];
+
+    let (status, runs) = as_owner("GET /api/v1/strategy-runs", &Value::Null);
+    assert_eq!((status, &runs["data"]["runs"]), (200, &json!([])), "{runs}");
+    // The strategy is found and read. No broker is connected, so there is no
+    // price for the share, nor a name while the day's lists are not there.
+    let start = json!({"id": id, "exchange": "NSE", "symbol": "RELIANCE"});
+    let (status, answer) = as_owner("POST /api/v1/strategy-runs", &start);
+    assert!(
+        [(404, "contract_unknown"), (409, "prices_unavailable")]
+            .contains(&(status, answer["error"].as_str().expect("a code"))),
+        "{status} {answer}"
+    );
+
+    host.kill().expect("stop");
+    host.wait().expect("ended");
+}
+
+#[test]
 fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
     let home = tempfile::tempdir().expect("tempdir");
     let mut host = start(home.path());
