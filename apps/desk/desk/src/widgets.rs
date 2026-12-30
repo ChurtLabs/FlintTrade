@@ -33,6 +33,8 @@ pub enum WidgetKind {
     Depth,
     /// One order at a time, in the desk's mode; Live shows locked.
     OrderTicket,
+    /// What was bought and sold at each price.
+    Flow,
     /// Prices a row each, to place and cancel limit orders with one press.
     Ladder,
     /// One order sent a part at a time.
@@ -135,6 +137,7 @@ impl WidgetGroup {
                 WidgetKind::Straddle,
                 WidgetKind::Depth,
                 WidgetKind::OrderTicket,
+                WidgetKind::Flow,
                 WidgetKind::Ladder,
                 WidgetKind::Parts,
             ],
@@ -229,6 +232,7 @@ impl WidgetKind {
             Self::Straddle => desk::WIDGET_STRADDLE,
             Self::Depth => desk::WIDGET_DEPTH,
             Self::OrderTicket => desk::WIDGET_ORDER_TICKET,
+            Self::Flow => desk::WIDGET_FLOW,
             Self::Ladder => desk::WIDGET_LADDER,
             Self::Parts => desk::WIDGET_PARTS,
             Self::Positions => desk::WIDGET_POSITIONS,
@@ -290,6 +294,7 @@ impl WidgetKind {
                 | Self::Straddle
                 | Self::Depth
                 | Self::OrderTicket
+                | Self::Flow
                 | Self::Ladder
                 | Self::Parts
                 | Self::Positions
@@ -364,6 +369,7 @@ impl WidgetKind {
             Self::Straddle => crate::panels::straddle::NAME,
             Self::Depth => crate::panels::depth::NAME,
             Self::OrderTicket => crate::panels::ticket::NAME,
+            Self::Flow => crate::panels::flow::NAME,
             Self::Ladder => crate::panels::ladder::NAME,
             Self::Parts => crate::panels::parts::NAME,
             Self::Positions => crate::panels::positions::NAME,
@@ -417,7 +423,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 42);
+        assert_eq!(listed.len(), 43);
         assert!(
             listed
                 .iter()
@@ -443,7 +449,7 @@ mod tests {
                 "Tools"
             ]
         );
-        assert_eq!(WidgetGroup::ALL[0].1.len(), 9);
+        assert_eq!(WidgetGroup::ALL[0].1.len(), 10);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 15);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);

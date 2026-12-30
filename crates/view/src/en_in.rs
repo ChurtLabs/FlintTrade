@@ -165,6 +165,26 @@ pub fn lakh_crore(value: Decimal, places: u32) -> String {
     }
 }
 
+/// A count in the fewest characters, for a narrow cell: `850`, `1.2K`,
+/// `48K`, `3.1L`, `1.4Cr`.
+#[must_use]
+pub fn brief(count: u64) -> String {
+    let one = |size: u64, unit: &str| {
+        let tenths = count.saturating_mul(10) / size;
+        if tenths >= 100 || tenths % 10 == 0 {
+            format!("{}{unit}", tenths / 10)
+        } else {
+            format!("{}.{}{unit}", tenths / 10, tenths % 10)
+        }
+    };
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..100_000 => one(1_000, "K"),
+        100_000..10_000_000 => one(100_000, "L"),
+        _ => one(10_000_000, "Cr"),
+    }
+}
+
 /// The short month name, as exchange contract months are written.
 #[must_use]
 pub const fn month(month: Month) -> &'static str {
@@ -271,6 +291,12 @@ mod tests {
         assert_eq!(lakh_crore(d("456789"), 2), "4.57 L");
         assert_eq!(lakh_crore(d("-99999"), 0), "-99,999");
         assert_eq!(lakh_crore(d("100000"), 2), "1.00 L");
+    }
+
+    #[test]
+    fn a_count_in_a_narrow_cell() {
+        let told = [0, 999, 1_000, 1_250, 48_999, 310_000, 14_500_000].map(brief);
+        assert_eq!(told, ["0", "999", "1K", "1.2K", "48K", "3.1L", "1.4Cr"]);
     }
 
     #[test]

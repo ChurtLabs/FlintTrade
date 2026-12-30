@@ -1255,6 +1255,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Straddle,
         WidgetKind::Depth,
         WidgetKind::OrderTicket,
+        WidgetKind::Flow,
         WidgetKind::Ladder,
         WidgetKind::Parts,
         WidgetKind::Positions,

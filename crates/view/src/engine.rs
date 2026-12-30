@@ -209,6 +209,11 @@ pub mod route {
     /// fresh as [`PRICE_SCAN`]. Answers with
     /// [`ArbitrageTable`](crate::arbitrage::ArbitrageTable).
     pub const PRICE_ARBITRAGE: &str = "/api/v1/prices/arbitrage";
+    /// What was bought and sold at each price today ([`price_flow`]), counted
+    /// while the instrument's five levels stream: a full session; 404
+    /// `no_flow_yet` before that. Answers with
+    /// [`FlowRead`](crate::flow::FlowRead).
+    pub const PRICE_FLOW: &str = "/api/v1/prices/flow";
     /// Today's morning brief, or null: a full session. Answers with
     /// [`KeptBrief`](crate::brief::KeptBrief).
     pub const BRIEF: &str = "/api/v1/brief";
@@ -747,6 +752,17 @@ pub mod route {
         on.map_or_else(
             || PRICE_CRYPTO.to_owned(),
             |symbol| format!("{PRICE_CRYPTO}?on={}", query_text(symbol)),
+        )
+    }
+
+    /// [`PRICE_FLOW`] of `instrument`: one `part` of it, by price in
+    /// stretches of `every` minutes.
+    #[must_use]
+    pub fn price_flow(instrument: &str, part: crate::flow::Part, every: u8) -> String {
+        format!(
+            "{PRICE_FLOW}?instrument={}&part={}&every={every}",
+            query_text(instrument),
+            part.code()
         )
     }
 

@@ -28,6 +28,8 @@
 //!   company's events, its delivery and the exchange's measures on it.
 //! - [`scanner`]: the Scanner widget's view model: NSE's shares ranked by
 //!   their live prices, and what narrows the list.
+//! - [`flow`]: the Order flow widget's view model: what was bought and sold
+//!   at each price, the trades and the five levels over time.
 //! - [`practice`]: Practice on the desk: whether the engine's session is
 //!   Practice, and the Practice account's funds, positions and orders.
 //! - [`evaluation`]: the Evaluation window's view model: the decision
@@ -81,6 +83,7 @@ pub mod documents;
 pub mod en_in;
 pub mod engine;
 pub mod evaluation;
+pub mod flow;
 pub mod group_stops;
 pub mod journal;
 pub mod live_orders;

@@ -1279,7 +1279,7 @@ only one leaves an empty layout and the picker). Switching layouts plays the tab
 The **Widgets** menu adds a widget to the layout shown, in six groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
-  Order ticket, Order ladder, Order in parts
+  Order flow, Order ticket, Order ladder, Order in parts
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
   Dates, Overnight risk
@@ -1817,6 +1817,27 @@ the outer edges the user's own resting orders, in lots.
 - **A row can span** 1, 2, 5, 10 or 20 price steps; dear instruments start
   wider. Units bid between two rows count on the lower one and units offered on
   the higher one, so neither looks better than it is.
+
+## Order flow
+
+Order flow (Widgets > Trading) shows who was in the hurry: what was bought at
+the offer and sold at the bid. The engine counts it from the live prices
+(`prices/flow`) from the moment the instrument's five levels stream, which
+they do while Order flow, Depth or the Order ladder shows it, and keeps it for
+the day.
+
+- **By price:** the last four stretches of 1, 5 or 15 minutes, a column each,
+  with what was sold and bought at every price. The cell that traded the most
+  in its column is ringed. Under them stand each stretch's difference and the
+  difference since the count began.
+- **Trades:** what traded between one price and the next, newest first.
+- **Waiting orders:** the five best prices of each side over the last four
+  minutes, shaded by size.
+
+The broker sends prices and the day's volume, not each trade, so who bought
+and who sold is an estimate and the widget says so. What traded while no price
+came in is named and belongs to no price. Sizes are in lots for futures and
+options, in shares for shares.
 
 ## Order in parts
 
