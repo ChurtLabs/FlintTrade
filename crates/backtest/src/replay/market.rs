@@ -282,10 +282,17 @@ impl<'a> Market<'a> {
                 // The buyer pays tax when the option is exercised. Settling
                 // is not a trade, so nothing else is charged.
                 let charges = if position.side == Side::Buy && worth > Decimal::ZERO {
-                    let value = money::mul(worth, Decimal::from(position.units))
+                    let (exchange, segment) = self.charge;
+                    // On a commodity the tax is on the strike price, and
+                    // elsewhere on what the option is worth.
+                    let taxed = if segment == Segment::CommodityOptions {
+                        strike
+                    } else {
+                        worth
+                    };
+                    let value = money::mul(taxed, Decimal::from(position.units))
                         .and_then(|value| money::mul(value, self.per_unit(day).ok()?))
                         .ok_or(PlayError::Overflow)?;
-                    let (exchange, segment) = self.charge;
                     let tax = option_exercise_stt(exchange, segment, value, self.rules(day))
                         .map_err(PlayError::NoCharges)?;
                     self.times(tax)?

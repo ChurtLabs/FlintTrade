@@ -12,15 +12,16 @@
 mod prove;
 
 use flinttrade_backtest::money::to_f64;
-use flinttrade_backtest::replay::{Candle, Trade};
+use flinttrade_backtest::replay::{Candle, PlayError, Setup, StrategyReplay, Trade};
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_models::ModelError;
 use flinttrade_models::perpetual::{PerpetualModel, TrainConfig, train};
+use flinttrade_strategy::StrategyFile;
+use flinttrade_strategy::orders::OrderState;
 use time::Date;
 
-pub(crate) use prove::idea;
-pub use prove::{Proof, prove, sealed_check};
+pub use prove::{Proof, idea, prove, sealed_check};
 
 use crate::ask::{Ask, AskError};
 use crate::forms::{Candidate, Forecast, id};
@@ -173,6 +174,38 @@ pub fn cases(
             })
         })
         .collect()
+}
+
+/// The cases behind the trades a saved strategy would have made over
+/// `candles`, of its own size and shorter than a day. `forecasts` are those
+/// [`cases`] asks for, and are for the symbol of the setup's instrument.
+///
+/// # Errors
+///
+/// As [`StrategyReplay::run`].
+pub fn raised(
+    setup: &Setup,
+    candles: &[Candle],
+    file: &StrategyFile,
+    forecasts: &[Forecast],
+) -> Result<Vec<Case>, PlayError> {
+    let ran = StrategyReplay::run(setup, candles, file)?;
+    let trades = &ran.replay.trades;
+    let Some(first) = trades.first() else {
+        return Ok(Vec::new());
+    };
+    // Only a limit or stop order ever waits. A strategy that sent one may
+    // have entered inside a candle.
+    let waited = |state: &OrderState| matches!(state, OrderState::Waiting);
+    let entries = if ran.orders.iter().any(|order| waited(&order.state)) {
+        Entries::InsideCandle
+    } else {
+        Entries::AtOpen
+    };
+    // Known beforehand, since it depends on the price alone.
+    let cost = to_f64(first.charges) / (to_f64(first.entry) * first.units as f64);
+    let symbol = &setup.instrument.symbol;
+    Ok(cases(symbol, trades, candles, forecasts, entries, cost))
 }
 
 /// What a chooser says about one trade.

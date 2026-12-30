@@ -5,7 +5,7 @@
 //! everything as of one moment, so running it again as of that moment gives
 //! the same answer whatever was downloaded since.
 //!
-//! The prices need care in three places:
+//! The prices need care in four places:
 //!
 //! - **Splits.** After a split or bonus the source divides a share's older
 //!   prices, and the host downloads those days again. The new prices are the
@@ -15,10 +15,15 @@
 //!   later. A trader saw the first one, so that is the one used.
 //! - **Falls that are not losses.** The source does not adjust for dividends,
 //!   rights or demergers. [`Lab::breaks`] names those days.
+//! - **The closing auction.** Since August 2026 a share's day can end with a
+//!   minute that holds the auction's one price, after minutes of nothing. No
+//!   trade at the market or stop could have been filled there, and older days
+//!   have no such minute, so candles shorter than a day leave it out.
 
 mod rescale;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::Path;
 
 use flinttrade_backtest::replay::{Candle, KnownSeries, PlayError};
@@ -47,6 +52,10 @@ const MINUTE: BarInterval = match BarInterval::from_seconds(60) {
 /// The grid larger candles start on. MCX opens at 09:00, which is on it for
 /// every length that divides 15 minutes.
 const SESSION_OPEN: Time = time!(09:15);
+/// When shares have stopped trading continuously on every date, and when the
+/// auction and the session after it are over. A special evening session is
+/// later than both.
+const AFTER_CLOSE: Range<Time> = time!(15:30)..time!(16:00);
 
 /// Why the prices could not be used.
 #[derive(Debug, Error)]
@@ -274,12 +283,24 @@ pub fn history(candles: &Candles, ask: Ask<'_>) -> Result<History, LabError> {
         IstDateTime::new(from, Time::MIDNIGHT),
         IstDateTime::new(end, Time::MIDNIGHT),
     );
-    let versions = candles.versions(series, range, ask.as_of)?;
+    let mut versions = candles.versions(series, range, ask.as_of)?;
+    if kept == MINUTE && is_share(ask.contract) {
+        versions.retain(|minute| !AFTER_CLOSE.contains(&minute.open_at.time()));
+    }
     let mut history = rescale::on_one_scale(&versions);
     if ask.interval != kept {
         history.candles = merge(&history.candles, ask.interval, ask.as_of);
     }
     Ok(history)
+}
+
+/// Whether a contract, by its lasting name, trades in the cash market.
+fn is_share(contract: &str) -> bool {
+    [Exchange::Nse, Exchange::Bse].iter().any(|exchange| {
+        contract
+            .strip_prefix(exchange.code())
+            .is_some_and(|rest| rest.starts_with(':'))
+    })
 }
 
 /// The days in `events` on which the price of `symbol` moves for no trader's

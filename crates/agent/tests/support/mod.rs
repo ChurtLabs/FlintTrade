@@ -4,9 +4,13 @@
 use std::collections::BTreeMap;
 
 use flinttrade_backtest::monte_carlo::Xoshiro256;
-use flinttrade_backtest::replay::Candle;
+use flinttrade_backtest::replay::{Brokerage, Candle, Margin, Setup, Slippage};
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::{Exchange, Product};
 use flinttrade_core::data::bar::Bar;
+use flinttrade_core::instrument::{
+    Instrument, InstrumentId, InstrumentKind, LotSchedule, LotTerms, SettlementKind,
+};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::tries::{RecordError, TryHistory, TryRecord};
 use time::macros::{date, offset};
@@ -89,5 +93,36 @@ impl TryRecord for Tries {
 impl TryHistory for Tries {
     fn first_tries(&self, playbook: &str) -> Result<Vec<(String, i64)>, RecordError> {
         Ok(self.tried.get(playbook).cloned().unwrap_or_default())
+    }
+}
+
+/// An intraday share with ₹1,00,000 and no broker's charges.
+pub fn share(symbol: &str) -> Setup {
+    Setup {
+        instrument: Instrument {
+            id: InstrumentId::new(Exchange::Nse, symbol).expect("an id"),
+            symbol: symbol.into(),
+            underlying: symbol.into(),
+            kind: InstrumentKind::Equity,
+            expiry: None,
+            strike: None,
+            tick_size: Decimal::new(5, 2),
+            settlement: Some(SettlementKind::Delivery),
+            lots: LotSchedule::fixed(date!(2020 - 01 - 01), LotTerms::per_unit(1)),
+            broker_quantities: Vec::new(),
+        },
+        product: Product::Mis,
+        fund: None,
+        capital: Decimal::from(100_000),
+        margin: Margin::Full,
+        brokerage: Brokerage::LeftOut,
+        slippage: Slippage::NONE,
+        square_off: Some(time::macros::time!(15:15)),
+        settlement_price: None,
+        cost_multiple: 1,
+        late_candles: 0,
+        trade_from: None,
+        rules_on: None,
+        facts: BTreeMap::new(),
     }
 }

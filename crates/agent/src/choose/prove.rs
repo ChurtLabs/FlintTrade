@@ -86,7 +86,9 @@ struct Asked {
     gain: f64,
 }
 
-pub(crate) fn idea(name: &str) -> String {
+/// The name choosers are counted under in the record of tries.
+#[must_use]
+pub fn idea(name: &str) -> String {
     format!("chooser: {name}")
 }
 

@@ -152,6 +152,39 @@ pub fn prove(
     Ok(proof(picks, all, tries))
 }
 
+/// What the two simple averages would have forecast for days they had not
+/// seen, round by round, the better one so far making each round's. They are
+/// honest inputs for a later model while no forecaster has passed. No result
+/// is told, so it counts as no try. Days from `sealed` on are left alone.
+///
+/// # Errors
+///
+/// When there are too few days.
+pub fn averages(
+    questions: &[Question],
+    plan: &FoldPlan,
+    sealed: Date,
+) -> Result<Vec<Forecast>, ProveError> {
+    let open = finished(questions, |day| day < sealed);
+    let mut days: Vec<Date> = open.iter().map(|question| question.day).collect();
+    days.dedup();
+    let rounds = folds(&days, plan)?
+        .par_iter()
+        .map(|round| {
+            let past = between(&open, round.train);
+            let weighted = Forecaster::learn(&Weighted, past)?;
+            let har = Forecaster::learn(&DayWeekMonth, past)?;
+            let better = if har.loss < weighted.loss {
+                har
+            } else {
+                weighted
+            };
+            better.forecast(between(&open, round.test))
+        })
+        .collect::<Result<Vec<_>, ForecastError>>()?;
+    Ok(rounds.into_iter().flatten().flatten().collect())
+}
+
 /// Tests one version on the sealed days, once. The look is used up before
 /// anything runs.
 ///

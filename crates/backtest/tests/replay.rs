@@ -1160,6 +1160,30 @@ fn an_option_in_the_money_settles_and_the_buyer_pays_the_tax() {
 }
 
 #[test]
+fn the_tax_on_an_exercised_commodity_option_is_on_its_strike() {
+    let day = date!(2026 - 06 - 02);
+    let mut gold = option(InstrumentKind::Call, day);
+    gold.id = InstrumentId::new(Exchange::Mcx, "500001").expect("id");
+    gold.symbol = "GOLD02JUN26150000CE".into();
+    gold.underlying = "GOLD".into();
+    gold.strike = Some(d("150000"));
+    gold.lots = LotSchedule::fixed(date!(2026 - 01 - 01), LotTerms::per_unit(100));
+    let mut setup = setup(gold, Product::Nrml);
+    setup.capital = d("100000000");
+    setup.settlement_price = Some(d("151000"));
+    let long = Replay::run(
+        &setup,
+        &flat(day, "100", 3),
+        &mut script(vec![(0, vec![place(market("a", Side::Buy, 100))])]),
+    )
+    .expect("replay");
+    let last = long.fills.last().expect("settled");
+    assert_eq!(last.price, d("1000"));
+    // 0.0001% of the strike, 1,50,000 × 100, and not of the 1,000 gained.
+    assert_eq!(last.charges, d("15"));
+}
+
+#[test]
 fn an_option_out_of_the_money_expires_worthless() {
     let long = expiring(InstrumentKind::Put, Side::Buy, Some("25150")).expect("replay");
     assert_eq!(long.trades[0].gross, d("-6500"));

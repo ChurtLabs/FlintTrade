@@ -5,10 +5,12 @@ mod support;
 
 use flinttrade_agent::ProveError;
 use flinttrade_agent::forecast::{
-    DayWeekMonth, ForecastError, Hours, Inputs, Learned, Method, Question, Rule, Weighted, miss,
-    prove, question_now, questions, sealed_check,
+    DayWeekMonth, ForecastError, Hours, Inputs, Learned, Method, Question, Rule, Weighted,
+    averages, miss, prove, question_now, questions, sealed_check,
 };
+use flinttrade_agent::forms::Forecast;
 use flinttrade_backtest::proof::{FoldPlan, RecordError};
+use flinttrade_backtest::replay::Candle;
 use flinttrade_core::Decimal;
 use support::{FIRST_DAY, Tries, market};
 use time::macros::time;
@@ -201,4 +203,59 @@ fn two_versions_cannot_share_a_name() {
     let proof = prove("test", &asked, &twins, &plan(), FAR, &mut record);
     assert!(matches!(proof, Err(ProveError::RepeatedVersion(_))));
     assert!(record.tried.is_empty());
+}
+
+#[test]
+fn the_averages_forecast_only_days_they_had_not_seen() {
+    let plan = FoldPlan {
+        train_days: 60,
+        gap_days: 5,
+        test_days: 40,
+        anchored: true,
+    };
+    let candles = market(260, 3, |day, _| if day % 30 < 15 { 0.0005 } else { 0.002 });
+    let sealed = FIRST_DAY + Duration::days(250);
+    let made = |candles: &[Candle]| {
+        let asked = questions("A", candles, &Hours::nse_cash(), None);
+        averages(&asked, &plan, sealed).expect("forecasts")
+    };
+    let all = made(&candles);
+    let first = all.first().expect("some").day;
+    assert!(first >= FIRST_DAY + Duration::days(65), "{first}");
+    assert!(all.last().expect("some").day < sealed);
+    assert!(
+        all.iter()
+            .all(|f| ["EWMA", "HAR"].contains(&f.version.as_str()))
+    );
+
+    // Whatever prices do from a later day on, the forecasts before stay.
+    let turn = FIRST_DAY + Duration::days(150);
+    let mut changed = candles;
+    for candle in changed.iter_mut().filter(|c| c.open_at.date() >= turn) {
+        candle.bar.high *= Decimal::from(2);
+        candle.bar.close = candle.bar.high;
+    }
+    let before = |all: Vec<Forecast>| -> Vec<Forecast> {
+        all.into_iter().filter(|f| f.day < turn).collect()
+    };
+    let (old, new) = (before(all), before(made(&changed)));
+    assert!(!old.is_empty());
+    assert_eq!(old, new);
+}
+
+#[test]
+fn a_forecast_writes_its_day_as_people_do() {
+    let candles = market(120, 3, |_, _| 0.001);
+    let asked = questions("A", &candles, &Hours::nse_cash(), None);
+    let plan = FoldPlan {
+        train_days: 60,
+        gap_days: 1,
+        test_days: 20,
+        anchored: true,
+    };
+    let made = averages(&asked, &plan, FAR).expect("forecasts");
+    let json = serde_json::to_value(&made[0]).expect("JSON");
+    assert_eq!(json["day"], made[0].day.to_string());
+    let read: Forecast = serde_json::from_value(json).expect("read back");
+    assert_eq!(read, made[0]);
 }

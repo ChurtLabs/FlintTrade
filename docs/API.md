@@ -599,10 +599,11 @@ kept, in the workspace's `briefs` folder.
 ### Overnight run (`/api/v1/overnight`)
 
 Source: `crates/host/src/overnight.rs`. While the markets are closed, tests
-versions of the user's saved strategies, and new forecasters, on past candles,
-and keeps a report for the morning. It is off until the user turns it on. It
-never puts a version to use: it changes no saved strategy and reaches no order.
-A full signed-in session is needed.
+versions of the user's saved strategies, new forecasters, and models that pick
+which of a strategy's trades to take, on past candles, and keeps a report for
+the morning. It is off until the user turns it on. It never puts a version to
+use: it changes no saved strategy and reaches no order. A
+full signed-in session is needed.
 
 | Endpoint | Purpose |
 |---|---|
@@ -616,6 +617,8 @@ The settings: `{ "on": true, "start": "18:00", "shares": ["NSE:INE154A01025"],
 `start` is in India and 16:00 at the earliest. `shares` are at most 20 shares or
 funds on NSE or BSE, `strategies` at most 10 saved ones by id. The trades pay
 the published price of `broker`, and start with `money` rupees for each share.
+`forecaster` also tests two models that pick trades (`chooser: saved strategy 3`)
+for each strategy with candles shorter than a day.
 
 A run starts no test after 07:00. One that was cut short, as when the computer
 was turned off, starts again that night. The newest six to nine months are
