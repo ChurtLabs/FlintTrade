@@ -41,6 +41,7 @@ pub mod recorder;
 pub mod reports;
 pub mod results;
 pub mod signin;
+pub mod status;
 pub mod strategy_tests;
 pub mod terminal;
 pub mod updates;
@@ -72,6 +73,7 @@ use crate::recorder::RecorderRoutes;
 use crate::reports::ReportRoutes;
 use crate::results::ResultsRoutes;
 use crate::signin::SignInRoutes;
+use crate::status::StatusRoutes;
 use crate::strategy_tests::StrategyTests;
 use crate::terminal::{Route, Terminal};
 use crate::updates::UpdateRoutes;
@@ -95,6 +97,7 @@ pub struct Host {
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
     strategy_tests: Option<StrategyTests>,
+    status: Option<Arc<StatusRoutes>>,
 }
 
 impl Host {
@@ -127,6 +130,7 @@ impl Host {
             daily: None,
             results: None,
             strategy_tests: None,
+            status: None,
         }
     }
 
@@ -182,6 +186,13 @@ impl Host {
     #[must_use]
     pub fn with_updates(mut self, routes: UpdateRoutes) -> Self {
         self.updates = Some(Arc::new(routes));
+        self
+    }
+
+    /// Answers how the engine stands with `routes` instead of Flask.
+    #[must_use]
+    pub fn with_status(mut self, routes: StatusRoutes) -> Self {
+        self.status = Some(Arc::new(routes));
         self
     }
 
@@ -293,6 +304,11 @@ impl Host {
             && AddressRoutes::serves(request.uri().path())
         {
             return address.handle(request, peer).await;
+        }
+        if let Some(status) = &self.status
+            && StatusRoutes::serves(request.uri().path())
+        {
+            return status.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())

@@ -42,6 +42,7 @@ use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
 use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::signin::SignInRoutes;
+use flinttrade_host::status::StatusRoutes;
 use flinttrade_host::strategy_tests::{Python, StrategyTests, script_program};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::updates::{self, UpdateRoutes};
@@ -320,6 +321,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?);
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
+    if alone {
+        host = host.with_status(StatusRoutes::new(&workspace, signed_in.clone()));
+    }
     if rust_sign_in {
         let mut routes = SignInRoutes::open(workspace.root())?;
         if alone {

@@ -122,6 +122,18 @@ fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
     let (status, answer) = ask_as(&address, "GET /api/v1/native/accounts", session, "");
     assert_eq!(status, 200, "{answer}");
 
+    // The desk reads these two before Practice can be chosen.
+    let (status, answer) = ask(&address, "GET /api/v1/operator/status", "");
+    assert_eq!(status, 401, "{answer}");
+    let (status, answer) = ask_as(&address, "GET /api/v1/operator/status", session, "");
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        answer.contains(r#""kill_switch":{"active":false"#),
+        "{answer}"
+    );
+    let (_, answer) = ask_as(&address, "GET /api/v1/health", session, "");
+    assert!(answer.contains(r#""vantage":"core""#), "{answer}");
+
     // The broker accounts open the vault with it, without a restart.
     let account = r#"{"adapter_id":"upstox","account_id":"main","label":"Main","api_key":"some-key","api_secret":"some-secret"}"#;
     let (status, answer) = ask_as(
