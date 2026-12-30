@@ -64,8 +64,8 @@ const DAILY_DAYS: i64 = 3_660;
 /// The days a check of a share's daily candles covers at the least, as the
 /// last one or two do not count as downloaded yet.
 const CHECKED: Days = Days::days(7);
-/// What a share's past prices were divided for. Its other falls, as after a
-/// demerger, rights or a dividend, are in them.
+/// What a share's past prices were divided for. Its other falls, as after
+/// rights, a dividend or most demergers, are in them.
 const ADJUSTED_FOR: [&str; 2] = ["split", "bonus"];
 
 /// Why there are no candles to give.

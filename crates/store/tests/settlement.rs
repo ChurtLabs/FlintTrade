@@ -16,6 +16,7 @@ fn call(price: &str) -> Settlement {
     Settlement {
         contract: CALL.to_owned(),
         price: price.parse().unwrap(),
+        lot: 65,
         final_level: Some("25919.5".parse().unwrap()),
         underlying: Some("25390.65".parse().unwrap()),
     }
@@ -40,10 +41,18 @@ fn a_price_is_known_from_midnight_and_its_correction_from_its_download() {
     let first = store.read(CALL, days, midnight).unwrap();
     assert_eq!((first.len(), first[0].day), (1, DAY));
     assert_eq!(first[0].price.to_string(), "0.05");
+    assert_eq!(first[0].lot, 65);
     assert_eq!(first[0].underlying.unwrap().to_string(), "25390.65");
     assert_eq!(first[0].final_level.unwrap().to_string(), "25919.5");
     assert_eq!(first[0].known_at, midnight);
     let corrected = store.read(CALL, days, noon).unwrap();
     assert_eq!(corrected[0].price.to_string(), "0.1");
     assert_eq!(corrected[0].known_at, noon);
+    let later = IstDateTime::new(NEXT, time!(13:00));
+    let lot = Settlement {
+        lot: 75,
+        ..call("0.1")
+    };
+    store.save(DAY, later, &[lot]).unwrap();
+    assert_eq!(store.read(CALL, days, later).unwrap()[0].lot, 75);
 }

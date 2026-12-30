@@ -223,8 +223,8 @@ async fn an_ask_that_does_not_read_is_refused() {
 /// NSE's futures and options file of 28 December, `count` times in a zip.
 fn settlements(count: usize) -> Vec<u8> {
     use std::io::Write as _;
-    let text = "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\n\
-        NSE,2026-12-28,IDO,NIFTY,2026-12-29,26000.00,CE,25390.65,0.05\n";
+    let text = "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric,NewBrdLotQty\n\
+        NSE,2026-12-28,IDO,NIFTY,2026-12-29,26000.00,CE,25390.65,0.05,65\n";
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for n in 0..count {
         let options = zip::write::SimpleFileOptions::default();
@@ -253,7 +253,7 @@ async fn an_option_has_its_settlement_price_under_its_lasting_name() {
         answer["data"],
         json!({
             "contract": "NFO:NIFTY:2026-12-29:26000:CE",
-            "days": [{"day": "2026-12-28", "price": "0.05", "final_level": null, "underlying": "25390.65"}],
+            "days": [{"day": "2026-12-28", "price": "0.05", "lot": 65, "final_level": null, "underlying": "25390.65"}],
             "missing": [],
         })
     );
@@ -274,8 +274,8 @@ async fn a_sensex_option_is_settled_from_bses_own_file() {
     host.archive.put(
         FILE,
         200,
-        "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\n\
-         BSE,2026-12-24,IDO,SENSEX,2026-12-24,85000.00,CE,85100.10,85229.35\n",
+        "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric,NewBrdLotQty\n\
+         BSE,2026-12-24,IDO,SENSEX,2026-12-24,85000.00,CE,85100.10,85229.35,20\n",
     );
     let ask = "settlement?contract=BFO:SENSEX:2026-12-24:85000:CE&from=2026-12-24&to=2026-12-24";
     for _ in 0..2 {
@@ -283,7 +283,7 @@ async fn a_sensex_option_is_settled_from_bses_own_file() {
         assert_eq!(status, 200, "{answer}");
         assert_eq!(
             answer["data"]["days"],
-            json!([{"day": "2026-12-24", "price": "229.35", "final_level": "85229.35", "underlying": "85100.1"}])
+            json!([{"day": "2026-12-24", "price": "229.35", "lot": 20, "final_level": "85229.35", "underlying": "85100.1"}])
         );
     }
     // Asked of BSE alone, and once.
@@ -308,8 +308,8 @@ async fn a_web_page_from_bse_leaves_a_weekday_missing_and_the_later_days_read() 
     host.archive.put(
         &named("20261228"),
         200,
-        "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric\r\n\
-         BSE,2026-12-28,IDF,SENSEX,2026-12-31,,,85100.10,85300.00\r\n",
+        "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric,NewBrdLotQty\r\n\
+         BSE,2026-12-28,IDF,SENSEX,2026-12-31,,,85100.10,85300.00,20\r\n",
     );
     let ask = "settlement?contract=BFO:SENSEX:2026-12-31:FUT&from=2026-12-25&to=2026-12-28";
     let (_, answer) = host.ask(ask).await;
