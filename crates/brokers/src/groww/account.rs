@@ -389,6 +389,7 @@ impl MarketReads for GrowwAccount {
 impl crate::approval::SellApproval for GrowwAccount {}
 
 impl crate::kept::KeptReads for GrowwAccount {}
+impl crate::loss_exit::LossExits for GrowwAccount {}
 
 impl crate::news::OrderNews for GrowwAccount {}
 

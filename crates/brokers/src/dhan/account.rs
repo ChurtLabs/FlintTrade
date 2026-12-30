@@ -22,8 +22,9 @@ use crate::account::{
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::kept::{self, Kept, KeptReads};
+use crate::loss_exit::{LossExit, LossExits};
 use crate::news::{Bell, OrderNews, hear, socket_of};
-use crate::number::json_number;
+use crate::number::{json_number, parse_decimal};
 use crate::row;
 use crate::secret::AccessToken;
 use crate::signin::{BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required};
@@ -42,6 +43,7 @@ const TRADES_PATH: &str = "/v2/trades";
 const PIN_PATH: &str = "/v2/edis/tpin";
 const APPROVAL_PATH: &str = "/v2/edis/bulkform";
 const APPROVED_PATH: &str = "/v2/edis/inquire/ALL";
+const LOSS_EXIT_PATH: &str = "/v2/pnlExit";
 const PRICE_PATH: &str = "/v2/marketfeed/ltp";
 const MARGIN_PATH: &str = "/v2/margincalculator";
 
@@ -441,6 +443,75 @@ impl KeptReads for DhanAccount {
         Box::pin(async move {
             let rows = self.list(session, FOREVER_PATH).await?;
             Ok(kept::one_each(kept::flat(row::book(&rows, reads::kept))))
+        })
+    }
+}
+
+/// An amount in what Dhan has set; `None` for none, or for a zero.
+fn amount(answer: &Value, name: &str) -> Result<Option<Decimal>, ReadError> {
+    let amount = match answer.get(name) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => parse_decimal(text),
+        Some(Value::Number(number)) => parse_decimal(&number.to_string()),
+        Some(_) => None,
+    };
+    let amount = amount.ok_or(ReadError::Unreadable)?;
+    Ok(Some(amount.abs()).filter(|amount| !amount.is_zero()))
+}
+
+impl LossExits for DhanAccount {
+    fn loss_exit<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+    ) -> Call<'a, Option<LossExit>, ReadError> {
+        Box::pin(async move {
+            let answer = match self.read(session, LOSS_EXIT_PATH).await? {
+                Value::Null => return Ok(None),
+                answer @ Value::Object(_) => answer,
+                _ => return Err(ReadError::Unreadable),
+            };
+            let set = LossExit {
+                loss: amount(&answer, "loss")?,
+                profit: amount(&answer, "profit")?,
+            };
+            match text(&answer, "pnlExitStatus").as_deref() {
+                Some("ACTIVE") => Ok(Some(set)),
+                Some("INACTIVE" | "DISABLED") => Ok(None),
+                None if set.loss.is_none() && set.profit.is_none() => Ok(None),
+                _ => Err(ReadError::Unreadable),
+            }
+        })
+    }
+
+    fn set_loss_exit<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        loss: Decimal,
+    ) -> Call<'a, (), ReadError> {
+        Box::pin(async move {
+            // What Dhan does with a profit of zero is not documented, so none
+            // is named. `INTRADAY` is what its app covers: intraday and
+            // derivatives, not delivery.
+            let number: Result<Number, _> = json_number(loss).parse();
+            let body = json!({
+                "dhanClientId": session.user_id,
+                "lossValue": number.map_err(|_| ReadError::Unsupported)?,
+                "productType": ["INTRADAY"],
+                "enableKillSwitch": false,
+            });
+            let answer = self.ask(session, LOSS_EXIT_PATH, &body).await?;
+            match text(&answer, "pnlExitStatus").as_deref() {
+                Some("ACTIVE") => Ok(()),
+                _ => Err(ReadError::Unreadable),
+            }
+        })
+    }
+
+    fn end_loss_exit<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, (), ReadError> {
+        Box::pin(async move {
+            let wire = self.wire(session);
+            let ended = wire.call(Method::DELETE, LOSS_EXIT_PATH, None).await;
+            ended.map(|_| ()).map_err(|failed| failed.read_error())
         })
     }
 }

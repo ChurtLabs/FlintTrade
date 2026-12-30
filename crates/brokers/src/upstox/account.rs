@@ -351,6 +351,8 @@ impl SellApproval for UpstoxAccount {
     }
 }
 
+impl crate::loss_exit::LossExits for UpstoxAccount {}
+
 impl KeptReads for UpstoxAccount {
     fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
         Box::pin(async move {

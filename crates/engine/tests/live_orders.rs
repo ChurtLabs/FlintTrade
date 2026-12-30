@@ -807,3 +807,36 @@ fn nothing_is_kept_that_could_open_a_position_or_never_fire() {
     assert_eq!(engine.handle(&locked).code(), "live_locked");
     assert_eq!(world.with(|w| w.sent.len()), 1);
 }
+
+#[test]
+fn a_person_asks_for_the_brokers_own_loss_exit_and_an_ai_cannot() {
+    const LOSS_EXIT: &str = "/api/v1/orders/loss-exit";
+    let (engine, world) = engine_sending();
+    let body = |on: Option<Value>| {
+        let mut body = json!({"broker": "dhan", "account_id": "A1"});
+        if let Some(on) = on {
+            body["on"] = on;
+        }
+        body
+    };
+    for (on, what) in [
+        (None, "loss_exit"),
+        (Some(json!(true)), "loss_exit_on"),
+        (Some(json!(false)), "loss_exit_off"),
+    ] {
+        let answer = ask(&engine, &world, LOSS_EXIT, &body(on));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        let sent = world.with(|w| w.sent.remove(0));
+        assert_eq!((sent.what, sent.selector.as_str()), (what, "dhan:A1"));
+    }
+    let answer = ask(&engine, &world, LOSS_EXIT, &body(Some(json!("yes"))));
+    assert_eq!(answer.code(), "on_invalid");
+    let mut by_ai = post(LOSS_EXIT, Some(&live_token()), &body(Some(json!(false))));
+    by_ai.in_process = Some(InProcess::Ai(AiSource::Codex));
+    assert_eq!(engine.handle(&by_ai).code(), "ai_route_closed");
+    by_ai.in_process = Some(InProcess::ExecutionBinding);
+    assert_eq!(engine.handle(&by_ai).code(), "person_only");
+    let practice = engine.handle(&post(LOSS_EXIT, Some(&practice_token()), &body(None)));
+    assert_eq!(practice.code(), "practice_unsupported");
+    assert!(world.with(|w| w.sent.is_empty()));
+}

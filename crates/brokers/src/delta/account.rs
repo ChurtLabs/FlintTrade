@@ -507,6 +507,7 @@ impl MarketReads for DeltaAccount {
 impl crate::approval::SellApproval for DeltaAccount {}
 
 impl crate::kept::KeptReads for DeltaAccount {}
+impl crate::loss_exit::LossExits for DeltaAccount {}
 
 impl crate::news::OrderNews for DeltaAccount {}
 

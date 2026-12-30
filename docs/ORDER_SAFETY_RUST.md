@@ -248,6 +248,20 @@ is by default on Linux and macOS:
   two are not connected this way yet. None of it has been tried with a real
   account.
 
+  FlintTrade's daily loss limit works only while FlintTrade runs. Dhan can
+  close positions by itself at a loss it was given that day, and a person can
+  ask for that on an account (`host::brokers::loss_exit`, `POST
+  /api/v1/orders/loss-exit`); it is off until they do. It is set a quarter
+  beyond FlintTrade's limit, so that the two do not both close one position,
+  and never at a loss that Dhan counts already. One the person set in Dhan's
+  app is neither replaced nor ended. Dhan's help pages say that it counts and
+  closes intraday and derivative positions, not delivery and MTF, at the
+  market price, and that it lasts for the day. So it is a second line and not
+  the same limit: with a profit on delivery shares Dhan can reach its loss
+  while FlintTrade's figure is still inside. Not tried with a real account:
+  whether `INTRADAY` in the API covers derivatives carried overnight as the
+  app does, and what Dhan answers when none is set.
+
   A broker lists shares bought on earlier days apart from its positions. An
   order that sells them is cut to the shares the account still owns, today's
   sales counted, less what other orders wait to sell.

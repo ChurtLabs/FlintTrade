@@ -129,6 +129,11 @@ pub trait LiveOrders: Send + Sync {
     fn cancel_kept(&self, _write: &LiveWrite<'_>, _id: &str) -> Response {
         live_path_locked()
     }
+    /// The broker's own daily loss exit: as it is, or asked for (`on`) or
+    /// ended.
+    fn loss_exit(&self, _write: &LiveWrite<'_>, _on: Option<bool>) -> Response {
+        live_path_locked()
+    }
 }
 
 /// What a person says became of an order that got no clear answer.
@@ -201,6 +206,10 @@ impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
 
     fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
         (**self).cancel_kept(write, id)
+    }
+
+    fn loss_exit(&self, write: &LiveWrite<'_>, on: Option<bool>) -> Response {
+        (**self).loss_exit(write, on)
     }
 }
 

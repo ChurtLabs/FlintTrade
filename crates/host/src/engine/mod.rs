@@ -132,6 +132,7 @@ use crate::brokers::Accounts;
 use crate::brokers::brackets::{self, Brackets};
 use crate::brokers::kept::{self, KeptExits};
 use crate::brokers::live::LiveReads;
+use crate::brokers::loss_exit::LossExits;
 use crate::brokers::loss_watch::{self, LiveDesk, LossWatch};
 use crate::brokers::names::Names;
 use crate::brokers::news::{self, OrderListener};
@@ -575,11 +576,16 @@ pub fn services(
             let early = [Arc::new(Notify::new()), Arc::new(Notify::new())];
             let [to_brackets, to_kept] = early.clone();
             runtime.spawn(watch_brackets(Arc::clone(&brackets), to_brackets));
+            let loss_exits = Arc::new(LossExits::new(
+                Arc::clone(&reads),
+                root.join(live_attempts::DB_NAME),
+            ));
             let kept = Arc::new(KeptExits::new(
                 brackets,
                 Arc::clone(&reads),
                 EmergencyJournal::new(root),
                 root.join(live_attempts::DB_NAME),
+                Arc::clone(&loss_exits),
             ));
             runtime.spawn(watch_kept(Arc::clone(&kept), to_kept));
             runtime.spawn(news::run(
@@ -598,6 +604,7 @@ pub fn services(
                 Arc::clone(&reads),
                 writer,
                 root,
+                loss_exits,
                 Box::new(move |selector, pnl, limit, result| {
                     keep_one(&log, loss_close(selector, pnl, limit, result));
                 }),

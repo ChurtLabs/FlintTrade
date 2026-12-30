@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::live::{Desk, LiveReads, closing};
+use super::loss_exit::LossExits;
 use super::seen::Row;
 
 /// How often [`KeptExits::round`] is called.
@@ -148,6 +149,7 @@ pub struct KeptExits<T> {
     reads: Arc<LiveReads>,
     journal: EmergencyJournal,
     kept: PathBuf,
+    loss_exits: Arc<LossExits>,
     watch: Mutex<Watch>,
 }
 
@@ -195,14 +197,22 @@ fn sum(units: impl Iterator<Item = i64>) -> i64 {
 
 impl<T: LiveOrders> KeptExits<T> {
     /// Exits left with brokers through `orders`, read with `reads` and kept
-    /// in the database at `kept`. `journal` says whether trading is stopped.
+    /// in the database at `kept`. `journal` says whether trading is stopped,
+    /// and `loss_exits` are the brokers' own daily loss exits.
     #[must_use]
-    pub fn new(orders: T, reads: Arc<LiveReads>, journal: EmergencyJournal, kept: PathBuf) -> Self {
+    pub fn new(
+        orders: T,
+        reads: Arc<LiveReads>,
+        journal: EmergencyJournal,
+        kept: PathBuf,
+        loss_exits: Arc<LossExits>,
+    ) -> Self {
         Self {
             orders,
             reads,
             journal,
             kept,
+            loss_exits,
             watch: Mutex::default(),
         }
     }
@@ -828,5 +838,9 @@ impl<T: LiveOrders> LiveOrders for KeptExits<T> {
             }
         }
         answer
+    }
+
+    fn loss_exit(&self, write: &LiveWrite<'_>, on: Option<bool>) -> Response {
+        self.loss_exits.answer(write.selector, on)
     }
 }

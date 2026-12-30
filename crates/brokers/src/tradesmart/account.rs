@@ -375,6 +375,8 @@ impl MarketReads for TradeSmartAccount {
 /// Its API has no way to approve a sale.
 impl crate::approval::SellApproval for TradeSmartAccount {}
 
+impl crate::loss_exit::LossExits for TradeSmartAccount {}
+
 impl KeptReads for TradeSmartAccount {
     fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
         Box::pin(async move {

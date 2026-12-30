@@ -29,6 +29,7 @@
 //!   (row 28).
 //! - [`kept`]: a stop, a target or both, left at the broker for days, for a
 //!   position that is open; what is kept, and cancelling one.
+//! - [`loss_exit`]: the broker's own daily loss exit, asked for or ended.
 //! - [`kill`]: latch and reset Layer 5, and close everything (row 74).
 //! - [`decision`]: the decision model: what is asked about an order's note
 //!   and what each answer means (row 36). It is asked with the state let go
@@ -80,6 +81,7 @@ pub mod ledger;
 pub mod limits;
 pub mod live;
 pub mod live_orders;
+pub mod loss_exit;
 pub mod margins;
 pub mod market;
 pub mod mode_switch;
@@ -455,8 +457,8 @@ impl Engine {
         };
         match rest {
             "place" | "modify" | "cancel" | "cancel-all" | "unclear" | "settle" | "bracket"
-            | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel" | "smart-route"
-            | "options-strategy" => true,
+            | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel" | "loss-exit"
+            | "smart-route" | "options-strategy" => true,
             _ => rest.split_once('/').is_some_and(|(broker, action)| {
                 !broker.is_empty()
                     && broker

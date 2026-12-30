@@ -45,6 +45,7 @@ use flinttrade_engine::{Engine, Response as EngineResponse, Services};
 use flinttrade_host::brokers::brackets::Brackets;
 use flinttrade_host::brokers::kept::KeptExits;
 use flinttrade_host::brokers::live::LiveReads;
+use flinttrade_host::brokers::loss_exit::LossExits;
 use flinttrade_host::brokers::loss_watch::{LiveDesk, LossWatch};
 use flinttrade_host::brokers::names::Names;
 use flinttrade_host::brokers::news::{self, OrderListener};
@@ -165,6 +166,7 @@ impl Upstox {
         request: Request<Incoming>,
     ) -> Result<Response<flinttrade_host::proxy::Body>, std::io::Error> {
         let path = request.uri().path().to_owned();
+        let method = request.method().clone();
         let query = request.uri().query().unwrap_or_default().to_owned();
         self.queries
             .lock()
@@ -188,7 +190,7 @@ impl Upstox {
             to == path
                 || to
                     .split_once(' ')
-                    .is_some_and(|(to, word)| to == path && body.contains(word))
+                    .is_some_and(|(to, word)| to == path && (body.contains(word) || method == word))
         };
         // One made for a word in what was asked comes first.
         let found = {
@@ -213,7 +215,7 @@ impl Upstox {
     }
 
     /// What `path` answers from now on; after a space, only when asked with
-    /// that word.
+    /// that word or by that method.
     fn will(&self, path: &'static str, status: u16, body: &str) {
         self.will_send(path, status, body.as_bytes().to_vec());
     }
@@ -2278,8 +2280,15 @@ impl Writing {
             Arc::clone(&self.reads),
             Arc::clone(&self.writer),
             self.dir.path(),
+            self.loss_exits(),
             Box::new(record),
         ))
+    }
+
+    /// The brokers' own daily loss exits on the account.
+    fn loss_exits(&self) -> Arc<LossExits> {
+        let kept = self.dir.path().join(live_attempts::DB_NAME);
+        Arc::new(LossExits::new(Arc::clone(&self.reads), kept))
     }
 
     /// Saves a daily loss limit of `rupees`.
@@ -4162,6 +4171,7 @@ fn keeping(live: &Writing) -> Keeping {
         Arc::clone(&live.reads),
         EmergencyJournal::new(live.dir.path()),
         live.dir.path().join(live_attempts::DB_NAME),
+        live.loss_exits(),
     ))
 }
 
@@ -5904,5 +5914,235 @@ async fn a_session_that_ended_is_listened_to_no_longer_and_the_next_one_is() {
     follow().await.expect("followed");
     let _socket = listened_to(&upstox).await;
     assert_eq!(live.upstox.sent(NEWS_PATH).len(), 2);
+    live.desk.stop().await;
+}
+
+// ------------------------------------------- the broker's own daily loss exit
+
+const LOSS_EXIT: &str = "/v2/pnlExit";
+
+/// What Dhan has set: this loss and profit, or nothing.
+fn dhan_has(loss: Option<&str>, profit: &str) -> String {
+    match loss {
+        Some(loss) => json!({"pnlExitStatus": "ACTIVE", "loss": loss, "profit": profit}),
+        None => json!({"pnlExitStatus": "INACTIVE"}),
+    }
+    .to_string()
+}
+
+impl Writing {
+    async fn loss_exit(&self, kept: &Keeping, on: Option<bool>) -> EngineResponse {
+        self.through(kept, move |kept, write| kept.loss_exit(write, on))
+            .await
+    }
+
+    /// The losses Dhan was sent.
+    fn losses(&self) -> Vec<Value> {
+        self.upstox
+            .sent(LOSS_EXIT)
+            .iter()
+            .filter(|(_, body)| !body.is_empty())
+            .map(|(_, body)| {
+                serde_json::from_str::<Value>(body).expect("json")["lossValue"].clone()
+            })
+            .collect()
+    }
+}
+
+/// Dhan with nothing set, taking a loss of 12,500 and showing it from then on.
+async fn dhan_with_a_limit() -> (Writing, Keeping, Arc<LiveDesk>, Arc<Mutex<LossWatch>>) {
+    let live = dhan_writing().await;
+    let kept = keeping(&live);
+    let desk = live.watched().await;
+    live.limit(10_000);
+    live.upstox.will(LOSS_EXIT, 200, &dhan_has(None, "0"));
+    live.upstox.will(
+        "/v2/pnlExit lossValue",
+        200,
+        r#"{"pnlExitStatus":"ACTIVE","message":"set"}"#,
+    );
+    live.upstox.will_after(
+        "/v2/pnlExit lossValue",
+        LOSS_EXIT,
+        &dhan_has(Some("12500.0"), "0.0"),
+    );
+    (live, kept, desk, Arc::default())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhans_own_loss_exit_is_set_once_a_quarter_beyond_the_limit_and_ended() {
+    let (live, kept, desk, watch) = dhan_with_a_limit().await;
+    // Nobody asked for it.
+    assert!(round(&watch, &desk, 0).await.is_empty());
+    assert!(live.upstox.sent(LOSS_EXIT).is_empty());
+
+    let answer = live.loss_exit(&kept, Some(true)).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["asked_for"], true);
+    assert_eq!(answer.body["at_broker"], Value::Null);
+    round(&watch, &desk, 30).await;
+    round(&watch, &desk, 60).await;
+    assert_eq!(live.losses(), [json!(12_500)]);
+    let told = live.loss_exit(&kept, None).await.body;
+    assert_eq!(
+        told["at_broker"],
+        json!({"loss": "12500.0", "profit": null, "set_here": true}),
+        "{told}"
+    );
+    assert_eq!(told["waiting_for"], Value::Null);
+
+    // It fired, or the person ended it there: not set again today.
+    live.upstox.will(LOSS_EXIT, 200, &dhan_has(None, "0"));
+    round(&watch, &desk, 90).await;
+    assert_eq!(live.losses().len(), 1);
+
+    // A changed limit is sent, and what is ended is seen to be off.
+    live.upstox
+        .will(LOSS_EXIT, 200, &dhan_has(Some("12500"), "0"));
+    live.upstox.will_after(
+        "/v2/pnlExit lossValue",
+        LOSS_EXIT,
+        &dhan_has(Some("25000"), "0"),
+    );
+    live.limit(20_000);
+    round(&watch, &desk, 120).await;
+    assert_eq!(live.losses(), [json!(12_500), json!(25_000)]);
+    live.upstox.will("/v2/pnlExit DELETE", 500, "{}");
+    let answer = live.loss_exit(&kept, Some(false)).await;
+    assert_eq!(answer.code(), "loss_exit_not_ended", "{:?}", answer.body);
+    assert_eq!(
+        live.loss_exit(&kept, None).await.body["at_broker"]["set_here"],
+        true
+    );
+    live.upstox
+        .will("/v2/pnlExit DELETE", 200, r#"{"pnlExitStatus":"DISABLED"}"#);
+    live.upstox
+        .will_after("/v2/pnlExit DELETE", LOSS_EXIT, &dhan_has(None, "0"));
+    let answer = live.loss_exit(&kept, Some(false)).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["asked_for"], false);
+    round(&watch, &desk, 150).await;
+    assert_eq!(live.losses().len(), 2);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loss_exit_the_person_set_at_dhan_is_never_replaced_or_ended() {
+    let (live, kept, desk, watch) = dhan_with_a_limit().await;
+    // Theirs, though the loss is what FlintTrade would set.
+    for (loss, profit) in [("5000", "0"), ("12500", "3000")] {
+        live.upstox
+            .will(LOSS_EXIT, 200, &dhan_has(Some(loss), profit));
+        assert_eq!(live.loss_exit(&kept, Some(true)).await.status, 200);
+        round(&watch, &desk, 30).await;
+        let told = live.loss_exit(&kept, None).await.body;
+        assert_eq!(told["waiting_for"], "set_elsewhere", "{told}");
+        assert_eq!(told["at_broker"]["set_here"], false);
+        assert_eq!(live.loss_exit(&kept, Some(false)).await.status, 200);
+    }
+    // What cannot be read is not guessed.
+    live.upstox.will(LOSS_EXIT, 500, "{}");
+    live.loss_exit(&kept, Some(true)).await;
+    round(&watch, &desk, 60).await;
+    let told = live.loss_exit(&kept, None).await.body;
+    assert_eq!(
+        (&told["read"], &told["waiting_for"]),
+        (&json!(false), &json!("not_read"))
+    );
+    assert!(live.losses().is_empty());
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_does_not_make_it_the_persons_and_a_limit_switched_off_ends_it() {
+    let (live, kept, desk, watch) = dhan_with_a_limit().await;
+    // It arrives, but its answer does not.
+    live.upstox.will("/v2/pnlExit lossValue", 500, "{}");
+    live.upstox.will_after(
+        "/v2/pnlExit lossValue",
+        LOSS_EXIT,
+        &dhan_has(Some("12500"), "0"),
+    );
+    live.loss_exit(&kept, Some(true)).await;
+    round(&watch, &desk, 30).await;
+    round(&watch, &desk, 60).await;
+    assert_eq!(live.losses(), [json!(12_500)]);
+    let told = live.loss_exit(&kept, None).await.body;
+    assert_eq!(told["at_broker"]["set_here"], true, "{told}");
+
+    live.upstox
+        .will("/v2/pnlExit DELETE", 200, r#"{"pnlExitStatus":"DISABLED"}"#);
+    live.upstox
+        .will_after("/v2/pnlExit DELETE", LOSS_EXIT, &dhan_has(None, "0"));
+    live.limit(0);
+    round(&watch, &desk, 90).await;
+    let told = live.loss_exit(&kept, None).await.body;
+    assert_eq!(told["waiting_for"], "limit_off", "{told}");
+    assert_eq!(told["at_broker"], Value::Null);
+    assert_eq!(told["asked_for"], true);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broker_with_no_loss_exit_says_so() {
+    let live = writing().await;
+    let kept = keeping(&live);
+    let answer = live.loss_exit(&kept, Some(true)).await;
+    assert_eq!(answer.code(), "loss_exit_unsupported");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhans_loss_exit_is_not_set_at_a_loss_it_counts_already() {
+    let (live, kept, desk, watch) = dhan_with_a_limit().await;
+    live.loss_exit(&kept, Some(true)).await;
+    let row = |id: &str, segment: &str, product: &str, more: Value| {
+        let mut row = json!({"dhanClientId": "1000000001", "tradingSymbol": id,
+            "securityId": id, "exchangeSegment": segment, "productType": product,
+            "costPrice": 0, "realizedProfit": 0, "unrealizedProfit": 0,
+            "rbiReferenceRate": 1, "multiplier": 1, "carryForwardBuyQty": 0,
+            "carryForwardSellQty": 0, "crossCurrency": false});
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    // Down 13,000 on the call and up 10,000 on shares bought today: inside
+    // FlintTrade's limit, but Dhan does not count the shares.
+    let short = json!({"positionType": "SHORT", "buyAvg": 0, "buyQty": 0, "sellAvg": 100,
+        "sellQty": 65, "netQty": -65, "dayBuyQty": 0, "daySellQty": 65});
+    let shares = json!({"positionType": "LONG", "buyAvg": 2400, "buyQty": 100, "sellAvg": 0,
+        "sellQty": 0, "netQty": 100, "dayBuyQty": 100, "daySellQty": 0});
+    let rows = json!([
+        row("43210", "NSE_FNO", "INTRADAY", short),
+        row("2885", "NSE_EQ", "CNC", shares),
+    ]);
+    live.upstox.will("/v2/positions", 200, &rows.to_string());
+    let fill = |id: &str, segment: &str, product: &str, side: &str, units: i64, price: i64| {
+        json!({"dhanClientId": "1000000001", "tradingSymbol": id, "securityId": id,
+            "exchangeSegment": segment, "productType": product, "orderId": id,
+            "exchangeTradeId": id, "transactionType": side, "tradedQuantity": units,
+            "tradedPrice": price, "exchangeTime": "2026-12-29 09:31:03"})
+    };
+    let fills = json!([
+        fill("43210", "NSE_FNO", "INTRADAY", "SELL", 65, 100),
+        fill("2885", "NSE_EQ", "CNC", "BUY", 100, 2400),
+    ]);
+    live.upstox.will("/v2/trades", 200, &fills.to_string());
+    let prices = |call: i64| {
+        json!({"status": "success", "data": {"NSE_FNO": {"43210": {"last_price": call}},
+            "NSE_EQ": {"2885": {"last_price": 2500}},
+            "IDX_I": {"13": {"last_price": 24500}}}})
+        .to_string()
+    };
+    live.upstox.will("/v2/marketfeed/ltp", 200, &prices(300));
+    assert!(round(&watch, &desk, 0).await.is_empty());
+    let told = live.loss_exit(&kept, None).await.body;
+    assert_eq!(told["waiting_for"], "loss_beyond", "{told}");
+    assert!(live.losses().is_empty());
+
+    // Down 3,900 on the call.
+    live.upstox.will("/v2/marketfeed/ltp", 200, &prices(160));
+    round(&watch, &desk, 30).await;
+    assert_eq!(live.losses(), [json!(12_500)]);
     live.desk.stop().await;
 }

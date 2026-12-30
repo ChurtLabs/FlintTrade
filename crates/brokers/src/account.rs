@@ -190,6 +190,7 @@ pub trait BrokerAccount:
     + crate::approval::SellApproval
     + crate::kept::KeptReads
     + crate::news::OrderNews
+    + crate::loss_exit::LossExits
 {
 }
 
@@ -201,5 +202,6 @@ impl<T> BrokerAccount for T where
         + crate::approval::SellApproval
         + crate::kept::KeptReads
         + crate::news::OrderNews
+        + crate::loss_exit::LossExits
 {
 }

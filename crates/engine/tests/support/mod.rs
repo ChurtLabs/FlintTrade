@@ -383,6 +383,15 @@ impl LiveOrders for Shared {
         };
         self.send(write, "cancel_kept", sent)
     }
+
+    fn loss_exit(&self, write: &LiveWrite<'_>, on: Option<bool>) -> Response {
+        let what = match on {
+            None => "loss_exit",
+            Some(true) => "loss_exit_on",
+            Some(false) => "loss_exit_off",
+        };
+        self.send(write, what, nothing_sent())
+    }
 }
 
 impl Market for Shared {

@@ -18,8 +18,11 @@
 //! And what each account was last seen to hold, so that the next start can
 //! say what changed while FlintTrade was not looking.
 //!
+//! And which accounts have the broker's own daily loss exit asked for.
+//!
 //! Anything unreadable is an error, never an empty list. Rust owns the schema
-//! from the start (`user_version` 1; 2 added what was seen, 3 what brokers keep), and a commit waits for the disk.
+//! from the start (`user_version` 1; 2 added what was seen, 3 what brokers
+//! keep, 4 their own loss exits), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -35,7 +38,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "live_attempts.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 3;
+pub const USER_VERSION: i64 = 4;
 
 /// How long a statement waits for a lock. An order waits with it.
 const BUSY: Duration = Duration::from_millis(200);
@@ -63,6 +66,10 @@ CREATE TABLE IF NOT EXISTS live_kept (
     kept_id  TEXT PRIMARY KEY,
     selector TEXT NOT NULL,
     kept     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_loss_exits (
+    selector TEXT PRIMARY KEY,
+    asked    TEXT NOT NULL
 );
 ";
 
@@ -298,6 +305,46 @@ impl LiveAttemptsDb {
     pub fn forget_kept_exits(&self, selector: &str) -> Result<(), LiveAttemptsError> {
         self.connection
             .execute("DELETE FROM live_kept WHERE selector = ?1", [selector])?;
+        Ok(())
+    }
+
+    /// What was asked for of the broker's own daily loss exit on the account
+    /// `selector`, as it was kept; `None` when it was not asked for.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn loss_exit(&self, selector: &str) -> Result<Option<String>, LiveAttemptsError> {
+        let asked = self.connection.query_row(
+            "SELECT asked FROM live_loss_exits WHERE selector = ?1",
+            [selector],
+            |row| row.get(0),
+        );
+        Ok(asked.optional()?)
+    }
+
+    /// Keeps `text` as what was asked for on the account `selector`; `None`
+    /// forgets it.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn keep_loss_exit(
+        &self,
+        selector: &str,
+        text: Option<&str>,
+    ) -> Result<(), LiveAttemptsError> {
+        match text {
+            Some(text) => self.connection.execute(
+                "INSERT INTO live_loss_exits (selector, asked) VALUES (?1, ?2)
+                 ON CONFLICT (selector) DO UPDATE SET asked = excluded.asked",
+                [selector, text],
+            )?,
+            None => self.connection.execute(
+                "DELETE FROM live_loss_exits WHERE selector = ?1",
+                [selector],
+            )?,
+        };
         Ok(())
     }
 

@@ -36,6 +36,7 @@ mod catalogue;
 pub mod kept;
 pub mod link;
 pub mod live;
+pub mod loss_exit;
 pub mod loss_watch;
 pub mod names;
 pub mod news;
