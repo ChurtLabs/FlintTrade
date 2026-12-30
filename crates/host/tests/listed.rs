@@ -77,6 +77,27 @@ fn bse_file() -> Vec<u8> {
     ]))
 }
 
+/// Gold with options on its second future, and zinc with futures only.
+fn mcx_file() -> Vec<u8> {
+    let row = |kind: &str, token: u32, name: &str, expiry: time::Date, strike: f64| {
+        let mut row = contract("MCX_FO", kind, token, (name, "MCX_COM|9"), strike);
+        row["expiry"] = json!(
+            expiry
+                .with_time(time!(18:29:59))
+                .assume_utc()
+                .unix_timestamp()
+                * 1000
+        );
+        row
+    };
+    packed(&json!([
+        row("FUT", 81, "GOLD", date!(2026 - 12 - 24), 0.0),
+        row("FUT", 82, "GOLD", date!(2027 - 02 - 05), 0.0),
+        row("CE", 83, "GOLD", date!(2027 - 01 - 28), 140_000.0),
+        row("FUT", 84, "ZINC", date!(2026 - 12 - 31), 0.0),
+    ]))
+}
+
 /// The surveillance file with one share on it, in the layout's 63 columns.
 fn surveillance(symbol: &str, series: &str, long_term_asm: &str) -> Vec<u8> {
     let mut head = vec!["Filler"; 63];
@@ -124,6 +145,7 @@ async fn file_server(up: Arc<AtomicBool>) -> SocketAddr {
             let file = match ask.split(' ').nth(1) {
                 Some("/files/NSE.json.gz") => Some(nse_file()),
                 Some("/files/BSE.json.gz") => Some(bse_file()),
+                Some("/files/MCX.json.gz") => Some(mcx_file()),
                 _ => None,
             }
             .or_else(|| nse_list(ask.split(' ').nth(1)?))
@@ -433,4 +455,43 @@ async fn kept_lists_serve_a_start_without_internet_for_a_week() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let answer = late.loaded(&format!("{SHARES}?symbols=NSE:ITC")).await;
     assert_eq!(answer["shares"][0]["band"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_commodities_with_what_a_lot_holds_and_the_last_day_in_them() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), true, trading()).await;
+    let answer = host.loaded("/api/v1/prices/commodities").await;
+    // No holiday list is held here.
+    assert_eq!(answer["session"], Value::Null);
+    let rows = answer["commodities"].as_array().expect("rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0],
+        json!({
+            "code": "GOLD", "name": "Gold", "lot": "1 kg", "per": "10 grams", "price_units": 100, "margin_pct": 12,
+            "delivers": true, "options": "2027-01-28",
+            "futures": [
+                {"instrument": "MCX:81", "expiry": "2026-12-24", "last_day": "2026-12-17"},
+                {"instrument": "MCX:82", "expiry": "2027-02-05", "last_day": "2027-01-29"},
+            ],
+        })
+    );
+    assert_eq!(rows[1]["options"], Value::Null);
+
+    // The nearest future is in its delivery days, so the next one stands
+    // for it.
+    let gold = host.loaded(&format!("{INSTRUMENTS}?underlying=GOLD")).await;
+    assert_eq!(gold["index"]["instrument"], "MCX:82");
+    assert_eq!(gold["future"]["instrument"], "MCX:82");
+    assert_eq!(gold["future"]["lot_size"], 100);
+    assert_eq!(gold["options"]["contracts"][0]["instrument"], "MCX:83");
+    let zinc = host.loaded(&format!("{INSTRUMENTS}?underlying=ZINC")).await;
+    assert_eq!(zinc["index"]["instrument"], "MCX:84");
+    assert_eq!(zinc["future"]["price_step"], "0.05");
+    assert_eq!(zinc["options"]["contracts"], json!([]));
+    let (status, _) = host
+        .get(&format!("{INSTRUMENTS}?underlying=ZINC&expiry=2027-01-28"))
+        .await;
+    assert_eq!(status, 404);
 }

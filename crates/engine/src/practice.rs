@@ -470,6 +470,7 @@ impl PracticeDesk {
             return IntradaySquareOff::default();
         }
         let marks = self.latest_marks();
+        let commodities = self.leave_commodities(&marks, market, now);
         let intraday = self
             .book
             .positions
@@ -481,10 +482,38 @@ impl PracticeDesk {
                 .iter()
                 .any(|o| o.status == PracticeStatus::Pending && o.product == Product::Mis);
         if !intraday {
+            return commodities;
+        }
+        let mut done = work(&mut self.store, &mut self.book, now, None, |book, _| {
+            book.square_off_intraday(&marks, |exchange, on| market.trading_day(exchange, on), now)
+        })
+        .unwrap_or_default();
+        done.add(commodities);
+        done
+    }
+
+    /// Closes MCX positions whose contract is about to end.
+    fn leave_commodities(
+        &mut self,
+        marks: &Marks,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let held = self
+            .book
+            .positions
+            .iter()
+            .any(|p| p.net_qty != 0 && p.exchange == "MCX")
+            || self
+                .book
+                .orders
+                .iter()
+                .any(|o| o.status == PracticeStatus::Pending && o.exchange == "MCX");
+        if !held {
             return IntradaySquareOff::default();
         }
         work(&mut self.store, &mut self.book, now, None, |book, _| {
-            book.square_off_intraday(&marks, |exchange, on| market.trading_day(exchange, on), now)
+            book.leave_commodities(marks, |on| market.trading_day("MCX", on), now)
         })
         .unwrap_or_default()
     }

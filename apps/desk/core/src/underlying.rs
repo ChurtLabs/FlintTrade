@@ -1,20 +1,21 @@
 //! What a future or an option is written on, and the strikes options have.
 //!
-//! An [`Underlying`] is an index (`NIFTY`, `SENSEX`) or a share with
-//! futures and options, by the code its contracts carry. A [`Strike`] is
+//! An [`Underlying`] is an index (`NIFTY`, `SENSEX`), a share with futures
+//! and options, or a commodity (`CRUDEOIL`), by the code its contracts carry. A [`Strike`] is
 //! kept in whole paise, since a share's strikes are not always whole rupees
 //! (`262.50`).
 
 use std::fmt;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::instrument::commodity::{Commodity, commodity};
 use flinttrade_view::en_in;
 use rust_decimal::prelude::ToPrimitive as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::share::{Code, Listed, Share};
 
-/// An index or a share that futures and options are written on.
+/// An index, a share or a commodity that futures and options are written on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Underlying(Code);
@@ -59,20 +60,29 @@ impl Underlying {
         *self == Self::NIFTY
     }
 
-    /// The share itself, on NSE; `None` for an index.
+    /// The commodity, when MCX lists it. An NSE fund coded like one
+    /// (`SILVER`) has no futures or options, so the code is the commodity's.
+    #[must_use]
+    pub fn commodity(self) -> Option<&'static Commodity> {
+        commodity(self.as_str())
+    }
+
+    /// The share itself, on NSE; `None` for an index and a commodity.
     #[must_use]
     pub fn share(self) -> Option<Share> {
-        (!self.is_index()).then_some(Share {
+        (!self.is_index() && self.commodity().is_none()).then_some(Share {
             exchange: Listed::Nse,
             symbol: self.0,
         })
     }
 
     /// The underlying `share`'s futures and options are written on: its
-    /// code on NSE. A BSE share has none here.
+    /// code on NSE. A BSE share has none here, nor has a fund coded like a
+    /// commodity.
     #[must_use]
     pub fn of_share(share: Share) -> Option<Self> {
-        (share.exchange == Listed::Nse).then_some(Self(share.symbol))
+        Some(Self(share.symbol))
+            .filter(|on| share.exchange == Listed::Nse && on.commodity().is_none())
     }
 }
 
@@ -215,7 +225,7 @@ pub fn strike_label(strike: f64) -> String {
 }
 
 /// The underlyings a widget showing `shown` offers: the indices, after the
-/// share it shows when it shows one.
+/// share or the commodity it shows when it shows one.
 #[must_use]
 pub fn offered(shown: Underlying) -> Vec<Underlying> {
     let share = (!shown.is_index()).then_some(shown);
@@ -253,6 +263,12 @@ mod tests {
         assert_eq!(Underlying::of_share(share), Some(reliance));
         let on_bse = Share::new(Listed::Bse, "RELIANCE").expect("share");
         assert_eq!(Underlying::of_share(on_bse), None);
+        // MCX's crude oil, and an NSE fund with a commodity's code.
+        let crude = Underlying::new("crudeoil").expect("commodity");
+        assert_eq!(crude.commodity().map(|one| one.name), Some("Crude Oil"));
+        assert_eq!(crude.share(), None);
+        let fund = Share::new(Listed::Nse, "SILVER").expect("share");
+        assert_eq!(Underlying::of_share(fund), None);
         assert_eq!(Underlying::default().as_str(), "NIFTY");
         assert_eq!(Underlying::new("NIFTY 50"), None);
     }

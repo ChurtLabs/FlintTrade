@@ -686,6 +686,8 @@ pub mod desk {
     pub const WIDGET_SCANNER: &str = "Scanner";
     /// The heatmap widget.
     pub const WIDGET_HEATMAP: &str = "Heatmap";
+    /// The commodities widget.
+    pub const WIDGET_COMMODITIES: &str = "Commodities";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -6997,6 +6999,113 @@ pub mod overnight {
     }
 }
 
+/// The Commodities widget: MCX's futures, what a lot holds and is worth, and
+/// how long one can be held.
+pub mod commodities {
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see commodities";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// The list is being read.
+    pub const READING: &str = "Reading MCX's contracts";
+    /// Not now.
+    pub const LATER: &str = "MCX's contracts can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "They come from Upstox's daily file, which needs no sign-in. \
+        Check the internet connection, then try again.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// None listed.
+    pub const NONE: &str = "No contracts listed";
+    /// Where they would come from.
+    pub const NONE_DETAIL: &str = "Today's file has none of the commodities FlintTrade knows.";
+    /// The commodity's column.
+    pub const COMMODITY: &str = "Commodity";
+    /// The price's column.
+    pub const PRICE: &str = "Price";
+    /// The change since the last close.
+    pub const CHANGE: &str = "Change";
+    /// Back to the list.
+    pub const BACK: &str = "All commodities";
+    /// What one lot holds.
+    pub const LOT: &str = "One lot";
+    /// What one lot is worth now.
+    pub const LOT_VALUE: &str = "Worth now";
+    /// What a broker blocks for one lot, about.
+    pub const MARGIN: &str = "Margin, about";
+    /// One rupee's move of the price, on a lot.
+    pub const RUPEE: &str = "₹1 move";
+    /// The day it expires.
+    pub const EXPIRES: &str = "Expires";
+    /// The last day Practice holds it.
+    pub const LAST_DAY: &str = "Last day to hold";
+    /// The day options expire.
+    pub const OPTIONS: &str = "Options until";
+    /// It has no options.
+    pub const NO_OPTIONS: &str = "None listed";
+    /// How it ends.
+    pub const ENDS: &str = "Ends in";
+    /// The goods change hands.
+    pub const IN_GOODS: &str = "Goods";
+    /// In money.
+    pub const IN_CASH: &str = "Money";
+    /// The last day is over.
+    pub const OVER: &str = "Over";
+    /// The futures after this one.
+    pub const LATER_ONES: &str = "All its futures";
+    /// What delivery means.
+    pub const GOODS_NOTE: &str = "Held into its delivery days, you can be made to give or take \
+        the goods. Practice closes a position the evening before they start, and takes no new one \
+        after that.";
+    /// What a money end means.
+    pub const CASH_NOTE: &str = "It ends in money at the final price. Practice closes a position \
+        on its last evening.";
+    /// What the desk does with one.
+    pub const LINKED_NOTE: &str = "The chart, the option chain and the order ticket on this \
+        widget's link colour now show it. Practice trades commodities. FlintTrade sends no \
+        commodity orders to a broker yet.";
+    /// The widget has no link colour to show it on.
+    pub const UNLINKED_NOTE: &str = "To trade it in Practice, give this widget and the order \
+        ticket the same link colour in their menus. FlintTrade sends no commodity orders to a \
+        broker yet.";
+    /// Where the margin comes from.
+    pub const MARGIN_NOTE: &str = "The margin is FlintTrade's estimate, and what Practice blocks. \
+        MCX changes the real one daily.";
+    /// The list's foot.
+    pub const LIST_NOTE: &str = "Each row is the nearest future you can still hold. Press one to \
+        see what a lot holds and to show it on the link colour.";
+    /// MCX's day is not known.
+    pub const HOURS_UNKNOWN: &str = "MCX's hours today are not known yet.";
+    /// A holiday or a weekend.
+    pub const SHUT: &str = "MCX does not trade today.";
+
+    /// It opens later.
+    #[must_use]
+    pub fn opens(at: &str) -> String {
+        format!("MCX opens at {at}.")
+    }
+    /// It trades.
+    #[must_use]
+    pub fn until(at: &str) -> String {
+        format!("MCX is open until {at}.")
+    }
+    /// It has closed.
+    #[must_use]
+    pub fn closed(at: &str) -> String {
+        format!("MCX closed at {at}.")
+    }
+    /// What the price is for: `per 10 grams`.
+    #[must_use]
+    pub fn per(amount: &str) -> String {
+        format!("per {amount}")
+    }
+}
+
 /// Words for the Dates widget: ex-days, results days and IPOs.
 pub mod dates {
     use flinttrade_core::Decimal;
@@ -9881,6 +9990,18 @@ pub mod ticket {
             format!("{count} lots")
         }
     }
+    /// Lots and what each holds: `2 lots of 100 barrels`.
+    #[must_use]
+    pub fn lots_of(lots: &str, lot: &str) -> String {
+        format!("{lots} of {lot}")
+    }
+    /// What happens to a commodity that ends in goods.
+    pub const DELIVERY: &str = "Delivery";
+    /// Practice never holds one into it.
+    pub const BEFORE_DELIVERY: &str = "Closed before it starts";
+    /// No broker's documents say whether a commodity's quantity is lots.
+    pub const NO_LIVE_COMMODITY: &str = "FlintTrade sends no commodity orders to a broker yet. \
+        Try it in Practice.";
     /// Lots and units: `2 lots · 130 units`.
     #[must_use]
     pub fn units(lots: &str, units: &str) -> String {
@@ -12907,6 +13028,7 @@ mod tests {
             desk::WIDGET_HEATMAP,
             desk::WIDGET_OVERNIGHT,
             desk::WIDGET_DATES,
+            desk::WIDGET_COMMODITIES,
             desk::WIDGET_COVERED,
             desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,
@@ -14564,6 +14686,7 @@ mod tests {
         let sentences = [
             t::MODE_NOTE,
             t::LIVE_LOCKED_REASON,
+            t::NO_LIVE_COMMODITY,
             t::CONTRACT_NOT_NAMED,
             t::PRICE_NO_CONTRACT,
             t::PRICE_NONE,

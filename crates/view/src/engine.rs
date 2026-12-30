@@ -159,6 +159,9 @@ pub mod route {
     /// session as [`PRICE_STREAM`], and no broker account: the list is the
     /// same for every one. Answers with [`super::PriceShares`].
     pub const PRICE_SHARES: &str = "/api/v1/prices/shares";
+    /// The contracts MCX lists: answers [`super::PriceCommodities`] with no
+    /// broker account.
+    pub const PRICE_COMMODITIES: &str = "/api/v1/prices/commodities";
     /// The most shares one [`price_shares`] names.
     pub const PRICE_SHARES_MOST: usize = 100;
     /// An instrument's past candles ([`price_history`]): at most 31 days of
@@ -1218,6 +1221,64 @@ pub struct PriceOptions {
     /// One row a strike and kind, lowest strike first, the call before the
     /// put.
     pub contracts: Vec<PriceContract>,
+}
+
+/// [`route::PRICE_COMMODITIES`]'s answer, inside an [`Answer`] whose status is
+/// `ok`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PriceCommodities {
+    /// Today, `2026-12-30`.
+    pub day: ListedDay,
+    /// MCX's hours today; `None` while its holidays are not known.
+    pub session: Option<CommoditySession>,
+    /// The commodities, the most traded kinds first.
+    pub commodities: Vec<ListedCommodity>,
+}
+
+/// MCX's hours on one day, `09:00`; both `None` on a day it does not trade.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommoditySession {
+    /// When it opens.
+    pub opens: Option<String>,
+    /// When it closes.
+    pub closes: Option<String>,
+}
+
+/// One commodity and its futures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedCommodity {
+    /// Its code: `GOLDM`.
+    pub code: String,
+    /// Its name: `Gold Mini`.
+    pub name: String,
+    /// What one lot holds: `100 grams`.
+    pub lot: String,
+    /// What its price is for: `10 grams`.
+    pub per: String,
+    /// The price units in one lot: a lot is worth this many times the price.
+    pub price_units: u32,
+    /// About how much of a future's worth a broker blocks as margin, in
+    /// percent.
+    #[serde(default)]
+    pub margin_pct: u32,
+    /// Whether its futures end with the goods changing hands.
+    pub delivers: bool,
+    /// Its futures from today, nearest first.
+    pub futures: Vec<CommodityFuture>,
+    /// The nearest day its options expire; `None` when it has none.
+    pub options: Option<ListedDay>,
+}
+
+/// One commodity future.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommodityFuture {
+    /// `MCX:437994`.
+    pub instrument: String,
+    /// Its expiry.
+    pub expiry: ListedDay,
+    /// The last day to be in it: the trading day before its delivery days, or
+    /// its expiry when it ends in money.
+    pub last_day: ListedDay,
 }
 
 /// A day in a list, `2026-12-22`.

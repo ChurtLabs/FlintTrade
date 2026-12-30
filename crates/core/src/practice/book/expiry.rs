@@ -106,6 +106,10 @@ impl Contract {
     /// future is read on the exchanges whose final price is known to be the
     /// underlying's close.
     fn read(symbol: &str, exchange: &str) -> Option<Self> {
+        // Closed before they end: `PracticeBook::leave_commodities`.
+        if exchange == "MCX" {
+            return None;
+        }
         let (underlying, code, kind) = if let Some(option) = parse_option_symbol(symbol) {
             let strike = option.strike.parse().ok()?;
             let kind = if option.option_type == "CE" {

@@ -145,8 +145,16 @@ pub fn form_of(view: &TicketView) -> TicketForm {
         price_note: view.price_note.clone(),
         live_price_label: w::LIVE_PRICE.to_owned(),
         live_price: view.live_price.clone(),
-        band_label: w::PRICE_BAND.to_owned(),
-        band: view.band.clone(),
+        band_label: if view.delivery.is_some() {
+            w::DELIVERY
+        } else {
+            w::PRICE_BAND
+        }
+        .to_owned(),
+        band: view
+            .delivery
+            .map(ToOwned::to_owned)
+            .or_else(|| view.band.clone()),
         exits: view.exits.as_ref().map(|exits| Exits {
             stop_label: w::STOP_LOSS.to_owned(),
             stop: exits.stop.clone(),

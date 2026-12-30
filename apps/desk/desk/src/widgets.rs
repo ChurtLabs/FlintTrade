@@ -51,6 +51,8 @@ pub enum WidgetKind {
     Scanner,
     /// A heatmap of the market.
     Heatmap,
+    /// MCX's futures and what a lot is worth.
+    Commodities,
     /// Ex-days, results days and IPOs to come.
     Dates,
     /// How far a share can jump overnight, and the size that bears it.
@@ -127,6 +129,7 @@ impl WidgetGroup {
                 WidgetKind::Brief,
                 WidgetKind::Scanner,
                 WidgetKind::Heatmap,
+                WidgetKind::Commodities,
                 WidgetKind::Dates,
                 WidgetKind::OvernightRisk,
             ],
@@ -200,6 +203,7 @@ impl WidgetKind {
             Self::Brief => desk::WIDGET_BRIEF,
             Self::Scanner => desk::WIDGET_SCANNER,
             Self::Heatmap => desk::WIDGET_HEATMAP,
+            Self::Commodities => desk::WIDGET_COMMODITIES,
             Self::Dates => desk::WIDGET_DATES,
             Self::OvernightRisk => desk::WIDGET_OVERNIGHT,
             Self::CoveredCalls => desk::WIDGET_COVERED,
@@ -251,6 +255,7 @@ impl WidgetKind {
                 | Self::Brief
                 | Self::Scanner
                 | Self::Heatmap
+                | Self::Commodities
                 | Self::Dates
                 | Self::OvernightRisk
                 | Self::CoveredCalls
@@ -313,6 +318,7 @@ impl WidgetKind {
             Self::Brief => crate::panels::brief::NAME,
             Self::Scanner => crate::panels::scanner::NAME,
             Self::Heatmap => crate::panels::heatmap::NAME,
+            Self::Commodities => crate::panels::commodities::NAME,
             Self::Dates => crate::panels::dates::NAME,
             Self::OvernightRisk => crate::panels::overnight_risk::NAME,
             Self::CoveredCalls => crate::panels::covered_calls::NAME,
@@ -347,7 +353,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 32);
+        assert_eq!(listed.len(), 33);
         assert!(
             listed
                 .iter()
@@ -367,7 +373,7 @@ mod tests {
             vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
-        assert_eq!(WidgetGroup::ALL[1].1.len(), 11);
+        assert_eq!(WidgetGroup::ALL[1].1.len(), 12);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 6);

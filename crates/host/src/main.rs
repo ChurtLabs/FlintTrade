@@ -340,17 +340,18 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     )?);
     let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);
     nse_lists.keep_loaded(recorder.as_ref());
-    host = host.with_listed(ListedRoutes::new(
-        listed,
-        Arc::clone(&nse_lists),
-        Arc::new(SystemClock),
-        workspace.root(),
-    ));
     let holidays = Arc::new(Holidays::new(
         UPSTOX_API,
         Arc::new(SystemClock),
         workspace.root(),
     )?);
+    let listed_routes = ListedRoutes::new(
+        listed,
+        Arc::clone(&nse_lists),
+        Arc::new(SystemClock),
+        workspace.root(),
+    );
+    host = host.with_listed(listed_routes.with_holidays(Arc::clone(&holidays)));
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
     host = host.with_coming(ComingRoutes::new(
         UPSTOX_API,

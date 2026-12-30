@@ -12,12 +12,14 @@
 //! - [`index`]: the one table of index codes and their aliases.
 //! - [`symbol`]: reading and writing contract symbols, canonical and
 //!   exchange spellings.
+//! - [`commodity`]: what each MCX contract is made of and how it ends.
 //! - [`expiry`]: reading expiry dates.
 //! - [`contracts`]: lookups over an in-memory table that the caller loads,
 //!   and lot sizes reconciled from instrument-master rows.
 //!
 //! Nothing here downloads or stores a master: callers pass rows in.
 
+pub mod commodity;
 pub mod contracts;
 pub mod expiry;
 pub mod index;

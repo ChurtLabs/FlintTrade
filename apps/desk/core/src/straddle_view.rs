@@ -192,9 +192,9 @@ impl Now {
         let price = |instrument| live.live_quote(instrument)?.last.to_f64();
         Some(Self {
             at,
-            cutoff: expiry_cutoff(chain.option_expiry?),
+            cutoff: expiry_cutoff(underlying, chain.option_expiry?),
             rate: RiskFreeRate::new(LIVE_PARITY_RATE, at.date()).ok()?,
-            future: price(Instrument::future(underlying))?,
+            future: live.options_follow(underlying)?.last.to_f64()?,
             lot: chain.option_lot.filter(|&lot| lot > 0)?,
             underlying,
             listed: chain.strikes(),

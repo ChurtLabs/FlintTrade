@@ -89,10 +89,10 @@ impl<'a> Prices<'a> {
             expiries: Some(book.expiries())
                 .filter(|days| !days.is_empty())?
                 .into_iter()
-                .map(chain_view::expiry_cutoff)
+                .map(|day| chain_view::expiry_cutoff(underlying, day))
                 .collect(),
             future: live
-                .live_quote(Instrument::future(underlying))?
+                .options_follow(underlying)?
                 .last
                 .to_f64()
                 .filter(|p| *p > 0.0)?,

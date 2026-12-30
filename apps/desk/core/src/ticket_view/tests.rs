@@ -1,7 +1,7 @@
 use super::*;
 use crate::live::book::{
     IdBook,
-    testing::{answer_for, engine_answer},
+    testing::{answer_for, crude_answer, engine_answer},
 };
 use crate::live::source::Stage;
 use crate::order_gate::{Account, Decision, Outcome, order_gate, set_kill_switch, ticket_for};
@@ -157,6 +157,43 @@ fn an_option_at_the_market_goes_just_past_the_best_price() {
     assert!(!f.at_market && !f.set_order_type(Layout::Practice, 0));
 }
 
+/// A commodity's ticket counts lots in goods, can be carried forward, says
+/// when it ends in goods, and never goes Live.
+#[test]
+fn a_commodity_is_ordered_in_lots_of_its_goods() {
+    let future = |code: &str| Instrument::future(Underlying::new(code).expect("commodity"));
+    let mut market = live();
+    let mut book = IdBook::from_engine(&engine_answer());
+    book.take_contracts(&crude_answer());
+    market.set_book(book);
+    let mut f = form(future("CRUDEOIL"), Side::Buy, "2");
+    assert!(f.set_product(1));
+    let v = build(&f, &context(Some(Mode::Practice), &market, None));
+    assert_eq!(v.product, Product::Nrml);
+    let sent = order(&f, Some(Mode::Practice), false, false).expect("order");
+    assert_eq!(sent.product, Product::Nrml);
+    assert_eq!(v.contract, "CRUDEOIL18DEC26FUT · lot of 100 barrels");
+    assert_eq!(v.units, "2 lots of 100 barrels");
+    assert_eq!((v.band, v.delivery), (None, None));
+
+    let gold = build(
+        &form(future("GOLD"), Side::Buy, "1"),
+        &context(Some(Mode::Practice), &market, None),
+    );
+    assert_eq!(gold.delivery, Some(w::BEFORE_DELIVERY));
+
+    let mut open = context(Some(Mode::Live), &market, None);
+    open.live_open = true;
+    let real = build(&f, &open);
+    assert!(!real.gate_ready);
+    assert_eq!(real.gate, w::NO_LIVE_COMMODITY);
+    // Another kind of instrument starts intraday again.
+    f.pick(Instrument::Share(
+        Share::new(Listed::Nse, "ITC").expect("share"),
+    ));
+    assert_eq!(f.product(), Product::Mis);
+}
+
 #[test]
 fn practice_defaults_follow_the_instrument_type() {
     // A new ticket: the future, a buy of one lot.
@@ -169,7 +206,7 @@ fn practice_defaults_follow_the_instrument_type() {
     assert_eq!(future.layout, Layout::Practice);
     assert_eq!(future.mode, "Practice");
     assert_eq!(future.product, Product::Mis);
-    assert_eq!(future.products, [Product::Mis]);
+    assert_eq!(future.products, [Product::Mis, Product::Nrml]);
     assert_eq!(future.order_types, vec![OrderType::Market]);
     assert_eq!(future.order_type, OrderType::Market);
     assert_eq!(future.price, "26102.35");

@@ -6,7 +6,8 @@
 //! ([`Layout`]):
 //!
 //! - **Practice** (and no mode, which lays out the same): product MIS
-//!   (intraday), or CNC (delivery) for a share; a future or a share at MARKET
+//!   (intraday), or CNC (delivery) for a share and NRML (carry forward) for
+//!   a contract; a future or a share at MARKET
 //!   at the live price; an option as a LIMIT at the live price, prefilled. These are exactly what the order
 //!   gate's [`order_gate::ticket_for`] builds, and the ticket shows the
 //!   [`crate::practice_order::Ticket`] it would build, so what the ticket shows is what the gate
@@ -34,6 +35,7 @@ use std::str::FromStr as _;
 use flinttrade_core::{
     Decimal,
     codes::{Mode, OptionKind, OrderType, Product, Side},
+    instrument::commodity::Ending,
     ist::IstDateTime,
     orders::{
         rules::{PriceBand, price_band, rule_by_id},
@@ -63,23 +65,28 @@ use crate::{
     },
     orders_view::{self, Tone},
     practice_order::{PRODUCT, Pricing},
+    underlying::Underlying,
 };
 
-/// The products a ticket offers for `instrument`: intraday, and delivery
-/// for a share.
+/// The products a ticket offers for `instrument`: intraday, and the one it
+/// is kept in past today: delivery for a share, carry forward for a contract.
 #[must_use]
 pub fn products(instrument: Instrument) -> Vec<Product> {
     if instrument.as_share().is_some() {
         vec![Product::Mis, Product::Cnc]
     } else {
-        vec![PRODUCT]
+        vec![PRODUCT, Product::Nrml]
     }
 }
 
 /// The order-rules row that gives the exchange's price range for a limit on
-/// `instrument`; `None` for a share, whose range is its day's circuit.
+/// `instrument`; `None` for a share, whose range is its day's circuit, and
+/// for a commodity, whose range MCX sets.
 fn band_rule(instrument: Instrument) -> Option<&'static str> {
     let on = instrument.written_on()?;
+    if on.commodity().is_some() {
+        return None;
+    }
     let bse = matches!(on.as_str(), "SENSEX" | "BANKEX");
     Some(match (instrument.as_option().is_some(), bse) {
         (true, false) => "nse-limit-price-protection-options",
@@ -141,7 +148,8 @@ pub struct Form {
     /// to this order.
     #[serde(default)]
     pub at_market: bool,
-    /// A share's order is for delivery rather than intraday.
+    /// It is kept past today: a share for delivery, a contract carried
+    /// forward.
     #[serde(default)]
     pub delivery: bool,
     /// The Live layout's stop-loss, as typed. Never saved, as the target and
@@ -241,6 +249,7 @@ impl Form {
         }
         if self.instrument.as_share().is_some() != instrument.as_share().is_some() {
             self.lots = MIN_LOTS.to_string();
+            self.delivery = false;
         }
         self.instrument = instrument;
         self.limit.clear();
@@ -334,10 +343,10 @@ impl Form {
     /// The product this order goes in.
     #[must_use]
     pub const fn product(&self) -> Product {
-        if self.delivery && self.instrument.as_share().is_some() {
-            Product::Cnc
-        } else {
-            PRODUCT
+        match (self.delivery, self.instrument) {
+            (false, _) => PRODUCT,
+            (true, Instrument::Share(_)) => Product::Cnc,
+            (true, _) => Product::Nrml,
         }
     }
 
@@ -348,7 +357,7 @@ impl Form {
             return false;
         };
         let changed = self.product() != product;
-        self.delivery = product == Product::Cnc;
+        self.delivery = product != PRODUCT;
         changed
     }
 
@@ -685,6 +694,8 @@ pub struct TicketView {
     pub price_note: String,
     /// The live price and when it came, or why there is none.
     pub live_price: String,
+    /// What becomes of a commodity that ends in goods.
+    pub delivery: Option<&'static str>,
     /// The Live layout's price band, when known.
     pub band: Option<String>,
     /// The stop-loss and target to send with a Live order.
@@ -836,6 +847,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     let lot = contract.as_ref().map(|c| c.lot_size);
     let step = contract.as_ref().and_then(|c| c.price_step);
     let shares = instrument.as_share().is_some();
+    let commodity = instrument.written_on().and_then(Underlying::commodity);
     let live = cx.live.order_price(instrument, cx.now);
     let live_snapped = live
         .ok()
@@ -862,6 +874,8 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     let units_count = lots.zip(lot).map(|(l, lot)| u64::from(l) * u64::from(lot));
     let units = match lots {
         Some(l) if shares => count(instrument, l),
+        // Its units are what the price is for, not goods.
+        Some(l) if let Some(one) = commodity => w::lots_of(&count(instrument, l), one.lot),
         Some(l) => w::units(
             &count(instrument, l),
             &units_count.map_or_else(
@@ -964,7 +978,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                 // A share's range is its day's circuit, which the engine
                 // checks.
                 None => {
-                    if !shares && live.is_ok() {
+                    if !shares && commodity.is_none() && live.is_ok() {
                         problems.push(w::BAND_UNKNOWN.to_owned());
                     }
                     None
@@ -1006,6 +1020,12 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             w::LIVE_LOCKED_REASON.to_owned(),
             false,
             w::LIVE_LOCKED.to_owned(),
+            false,
+        ),
+        Layout::Live if commodity.is_some() => (
+            w::NO_LIVE_COMMODITY.to_owned(),
+            false,
+            live_words::send(side_word),
             false,
         ),
         Layout::Live => {
@@ -1066,6 +1086,8 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                     let named = w::share(&c.symbol, c.exchange);
                     let company = instrument.as_share().and_then(|s| book?.company(s));
                     company.map_or(named.clone(), |company| format!("{named} · {company}"))
+                } else if let Some(one) = commodity {
+                    w::contract(&c.symbol, one.lot)
                 } else {
                     w::contract(&c.symbol, &en_in::quantity(i64::from(c.lot_size)))
                 }
@@ -1084,6 +1106,11 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         price_editable,
         price_note,
         live_price,
+        delivery: commodity
+            .is_some_and(|one| {
+                instrument.is_future() && matches!(one.ending, Ending::Delivery { .. })
+            })
+            .then_some(w::BEFORE_DELIVERY),
         band: band_line,
         exits,
         value,

@@ -651,7 +651,10 @@ impl ChainPanel {
         // The strikes to stream with their Greeks: kept while the shown
         // ones stay among them.
         let streamed = chain_view::near_money(live, underlying, expiry, each_side, &self.streamed);
-        let days: Vec<IstDateTime> = days.into_iter().map(chain_view::expiry_cutoff).collect();
+        let days: Vec<IstDateTime> = days
+            .into_iter()
+            .map(|day| chain_view::expiry_cutoff(self.underlying, day))
+            .collect();
         let changed_view = self.expiries != days
             || self.shown != view.is_some()
             || view.as_ref().is_some_and(|v| *v != self.view);

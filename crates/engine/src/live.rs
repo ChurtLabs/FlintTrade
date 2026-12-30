@@ -541,8 +541,8 @@ pub fn rule_refusal(order: &OrderBody, broker: &str, on: Date, minutes: u32) -> 
 }
 
 /// Segments with no exchange freeze limit to look up.
-const NO_FREEZE_SEGMENTS: [&str; 8] = [
-    "", "NSE", "BSE", "NSE_EQ", "BSE_EQ", "NSE_CM", "BSE_CM", "CRYPTO",
+const NO_FREEZE_SEGMENTS: [&str; 9] = [
+    "", "NSE", "BSE", "NSE_EQ", "BSE_EQ", "NSE_CM", "BSE_CM", "MCX", "CRYPTO",
 ];
 
 /// Exchanges whose instruments have no lot, unless the symbol is a contract.

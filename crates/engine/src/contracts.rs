@@ -256,6 +256,7 @@ struct Held {
     ban: Option<BanList>,
     nse: Option<(Date, ContractListing)>,
     bse: Option<(Date, ContractListing)>,
+    mcx: Option<(Date, ContractListing)>,
 }
 
 /// The files read so far, one per exchange, each with the day it is for.
@@ -277,6 +278,7 @@ impl LoadedListings {
         let slot = match exchange {
             Exchange::Nse => &mut held.nse,
             Exchange::Bse => &mut held.bse,
+            Exchange::Mcx => &mut held.mcx,
         };
         *slot = Some((day, listing));
     }
@@ -288,6 +290,8 @@ impl LoadedListings {
         let slot = match exchange {
             Exchange::Nse => &mut held.nse_intraday,
             Exchange::Bse => &mut held.bse_intraday,
+            // It lists no shares.
+            Exchange::Mcx => return,
         };
         *slot = Some((day, shares));
     }
@@ -323,6 +327,7 @@ fn current<'a>(held: &'a Held, code: &str, at: IstDateTime) -> Option<&'a Contra
     let (day, listing) = match code {
         "NSE" | "NFO" => held.nse.as_ref(),
         "BSE" | "BFO" => held.bse.as_ref(),
+        "MCX" => held.mcx.as_ref(),
         _ => None,
     }?;
     (*day == file_day(at)).then_some(listing)
@@ -366,6 +371,7 @@ impl ContractListings for LoadedListings {
         let (day, listing) = match exchange {
             "NFO" => held.nse.as_ref(),
             "BFO" => held.bse.as_ref(),
+            "MCX" => held.mcx.as_ref(),
             _ => None,
         }?;
         (*day == file_day(at)).then(|| listing.terms(exchange, symbol))?

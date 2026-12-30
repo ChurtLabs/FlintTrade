@@ -1281,7 +1281,8 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
-  Morning brief, Scanner, Heatmap, Dates, Overnight risk
+  Morning brief, Scanner, Heatmap, Commodities, Dates,
+  Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
@@ -1471,6 +1472,13 @@ its link colour and its own settings in the saved layout.
   minutes while the market is closed. It says how many shares were not ranked
   and why, a price at its day's limit, and what could not be read. This is
   not the watchlists' scan view, which looks for a candle pattern in a list.
+- **Commodities.** MCX's futures FlintTrade knows the size of, with live
+  prices, each as the nearest one that can still be held. A press on one says
+  what a lot holds and is worth, what a move of ₹1 comes to, whether it ends
+  in goods or in money, and the last day to hold each future; it also shows it
+  on the widget's link colour, so the chart, the option chain and the order
+  ticket follow. It says when MCX is open today, evening session included.
+  Practice trades commodities; no commodity order goes to a broker yet.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or
@@ -1691,8 +1699,8 @@ screen runs headless in the tests, and later on the other platforms.
   share the widget shows. The ticket asks the live
   prices to stream it, as a chart does, and shows the contract the engine
   named and its lot.
-- **Practice defaults:** product MIS (intraday), or CNC (delivery) when
-  picked for a share; a share or a future at MARKET at the live price; an option as a LIMIT at the live price, prefilled, or at
+- **Practice defaults:** product MIS (intraday), or, when picked, CNC
+  (delivery) for a share and NRML (carry forward) for a contract; a share or a future at MARKET at the live price; an option as a LIMIT at the live price, prefilled, or at
   MARKET when picked for that order, which goes as a LIMIT just past the best
   price. These are what the order gate's `ticket_of` builds, and the ticket shows that
   order, so what it shows is what is sent. The price follows the live
@@ -1703,7 +1711,10 @@ screen runs headless in the tests, and later on the other platforms.
   50,000, with no limit in rupees on one order placed by hand; anything that is not a whole number
   stops the button. Units, the live price with the time it came (IST), and
   the estimated value (units times the price, exact to the paisa) are
-  shown beside them.
+  shown beside them. A commodity's lot is said in its goods ("2 lots of 100
+  barrels"), and one that ends in goods says that FlintTrade closes it before
+  its delivery days. Commodities go in Practice only: in Live the ticket says
+  that no broker has proved how it counts their quantity.
 - **Note for the decision model:** why the user places the order, in their
   own words. It goes to the engine with the order (see
   [Practice](#practice)). The desk never writes one: the field starts empty,

@@ -3,7 +3,8 @@
 //!
 //! The engine resolves the ids (`GET /api/v1/prices/instruments`, see
 //! [`flinttrade_view::engine::PriceInstruments`]) for one underlying at a
-//! time: the index or the share itself, its nearest future, and every
+//! time: the index or the share itself (for a commodity, the future its
+//! options turn into), its nearest future, and every
 //! strike's call and put on the nearest option expiry, each as FlintTrade
 //! names it (`NFO:49229`). The desk's [`Instrument::Future`] is that future, and [`Instrument::Call`] and
 //! [`Instrument::Put`] at a strike are that expiry's contracts. A share's id
@@ -36,7 +37,9 @@ use crate::underlying::{Strike, Underlying};
 /// What an id stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Target {
-    /// An index itself (NIFTY 50), which the desk has no instrument for.
+    /// An index itself (NIFTY 50), which the desk has no instrument for, or
+    /// the future a commodity's options turn into when that is not its
+    /// nearest.
     Index(Underlying),
     /// One of the desk's instruments.
     Instrument(Instrument),
@@ -246,7 +249,8 @@ impl IdBook {
             spot: id(&read.index.instrument),
             future: id(&read.future.instrument),
             future_expiry: Some(read.future.expiry),
-            option_expiry: Some(read.options.expiry),
+            // A commodity can have futures and no options.
+            option_expiry: (!read.options.contracts.is_empty()).then_some(read.options.expiry),
             future_lot: Some(read.future.lot_size).filter(|&lot| lot > 0),
             option_lot: Some(read.options.lot_size).filter(|&lot| lot > 0),
             future_step: step_of(read.future.price_step.as_deref()),
@@ -349,6 +353,12 @@ impl IdBook {
     #[must_use]
     pub fn chain(&self, underlying: Underlying) -> Option<&Chain> {
         self.chains.get(&underlying)
+    }
+
+    /// Whether it has a commodity's contracts, which trade into the night.
+    #[must_use]
+    pub fn has_commodity(&self) -> bool {
+        self.chains.keys().any(|on| on.commodity().is_some())
     }
 
     /// Takes the shares the engine named. One whose exchange, code or id
@@ -574,6 +584,20 @@ pub mod testing {
         let mut later = answer_for("NIFTY", "NSE_INDEX:Nifty 50", 49_229, &["26000"], 75);
         later.options.expiry = Date::from_calendar_date(2026, Month::December, 29).expect("day");
         later
+    }
+
+    /// The engine's answer for crude oil: its nearest future, and options
+    /// that turn into the one after.
+    #[must_use]
+    pub fn crude_answer() -> PriceInstruments {
+        let mut answer = answer_for("CRUDEOIL", "MCX:71", 70, &["6000"], 100);
+        answer.future.instrument = "MCX:70".to_owned();
+        answer.future.expiry = Date::from_calendar_date(2026, Month::December, 18).expect("day");
+        answer.future.price_step = Some("1".to_owned());
+        for contract in &mut answer.options.contracts {
+            contract.instrument = contract.instrument.replace("NFO:", "MCX:1");
+        }
+        answer
     }
 
     /// The engine's answer in

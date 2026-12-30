@@ -2,7 +2,7 @@
 //! find, and each underlying's futures and options.
 //!
 //! Read from Upstox's daily instrument file for one exchange (`NSE.json`,
-//! `BSE.json`), which needs no sign-in. A token names a contract only while
+//! `BSE.json`, `MCX.json`), which needs no sign-in. A token names a contract only while
 //! it lives and is used again after its expiry, so a day's tokens are read
 //! with that day's file.
 
@@ -11,6 +11,7 @@ use std::str::FromStr as _;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
+use flinttrade_core::instrument::commodity::commodity;
 use flinttrade_core::ist::IstDateTime;
 use serde::Deserialize;
 use serde_json::Value;
@@ -73,7 +74,8 @@ pub struct OptionExpiry {
 /// An index or share with futures or options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Underlying {
-    /// The index's or share's own id.
+    /// The index's or share's own id. A commodity has no price of its own, so
+    /// it is the nearest future's.
     pub spot: InstrumentId,
     /// The futures, nearest expiry first.
     pub futures: Vec<Future>,
@@ -91,10 +93,16 @@ impl Underlying {
         today: Date,
         expiry: Option<Date>,
     ) -> Option<(&Future, Date, &OptionExpiry)> {
-        let future = self.futures.iter().find(|future| future.expiry >= today)?;
+        let future = self.future(today)?;
         let mut listed = self.options.range(today..);
         let (day, options) = listed.find(|(day, _)| expiry.is_none_or(|on| on == **day))?;
         Some((future, *day, options))
+    }
+
+    /// The nearest future that expires on or after `day`.
+    #[must_use]
+    pub fn future(&self, day: Date) -> Option<&Future> {
+        self.futures.iter().find(|future| future.expiry >= day)
     }
 
     /// The days its options expire on from `today`, nearest first.
@@ -212,17 +220,24 @@ impl Listed {
                         listed.shares.push(share);
                     }
                 }
-                Some("NSE_FO" | "BSE_FO") => {
+                Some("NSE_FO" | "BSE_FO" | "MCX_FO") => {
                     let _ = listed.contract(row);
                 }
                 _ => {}
             }
         }
-        if listed.shares.is_empty() {
+        // MCX lists no shares.
+        let commodities = |underlying: &Underlying| underlying.spot.exchange() == Exchange::Mcx;
+        if listed.shares.is_empty() && !listed.underlyings.values().any(commodities) {
             return None;
         }
         for underlying in listed.underlyings.values_mut() {
             underlying.futures.sort_by_key(|future| future.expiry);
+            if commodities(underlying)
+                && let Some(nearest) = underlying.futures.first()
+            {
+                underlying.spot = nearest.instrument.clone();
+            }
             for expiry in underlying.options.values_mut() {
                 expiry.contracts.sort_by_key(|c| (c.strike, !c.call));
             }
@@ -233,15 +248,26 @@ impl Listed {
     fn contract(&mut self, row: &Row) -> Option<()> {
         let instrument = row.id()?;
         let symbol = row.underlying_symbol.as_str()?.trim().to_uppercase();
-        let spot = instrument_for(row.underlying_key.as_str()?).ok()?;
+        let size = commodity(&symbol).filter(|_| instrument.exchange() == Exchange::Mcx);
+        let (spot, lot_size) = match size {
+            Some(size) => (instrument.clone(), size.price_units),
+            // One whose size is not known has no money to work out.
+            None if instrument.exchange() == Exchange::Mcx => return None,
+            None => (
+                instrument_for(row.underlying_key.as_str()?).ok()?,
+                row.lot(),
+            ),
+        };
         let expiry = row.expiry()?;
-        let lot_size = row.lot();
-        let price_step = row.step();
         let call = match row.instrument_type.as_str()? {
             "FUT" => None,
             "CE" => Some(true),
             "PE" => Some(false),
             _ => return None,
+        };
+        let price_step = match size {
+            Some(size) => call.is_none().then(|| size.price_step()),
+            None => row.step(),
         };
         let strike = match call {
             Some(_) => number(&row.strike_price)

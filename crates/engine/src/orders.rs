@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::{AI_ACTOR_ID, AiSource};
 use flinttrade_core::codes::{OrderType, Side};
+use flinttrade_core::instrument::commodity::Dated;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::nse_daily::Measures;
+use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::PlaceRequest;
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::closed::{Net, closed_results};
@@ -29,7 +31,7 @@ use http::StatusCode;
 use serde_json::Value;
 
 use crate::contracts::priced_by;
-use crate::day_limits::{delivery_warning, range_warning, surveillance_warning};
+use crate::day_limits::{commodity_refusal, delivery_warning, range_warning, surveillance_warning};
 use crate::http::{InProcess, Request, Response};
 use crate::live::{
     Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Unread, Warnings,
@@ -496,10 +498,25 @@ pub fn practice_place(
     if let Some(refused) = price_step_refusal(&order, step(services, &order), || order.exit_only) {
         return refused;
     }
+    let closing = state
+        .practice
+        .book
+        .config
+        .square_off_due(&order.exchange, now);
+    if !state.practice.book.is_exit(&request)
+        && let Some(refused) =
+            commodity_refusal(&order, services.market.as_ref(), now.date(), closing)
+    {
+        return refused;
+    }
     // Asked for first, so the price is waited for while the rest goes on.
     let waited = first_price(state, services, &order);
     let units = state.practice.book.margin_units(&request);
-    let unit_margin = if units == 0 {
+    // No broker says whether it counts a commodity in lots or in units, so
+    // none is asked: a future blocks FlintTrade's own estimate, below, once
+    // it has a price.
+    let commodity = order.exchange == "MCX";
+    let unit_margin = if units == 0 || commodity {
         None
     } else {
         let opening = order.instrument.clone().map(|instrument| Opening {
@@ -514,7 +531,18 @@ pub fn practice_place(
             state.unlocked(|| margins::per_unit(services.margins.as_ref(), &opening))
         })
     };
-    if units > 0 && unit_margin.is_none() && order.side == Side::Sell {
+    if units > 0
+        && commodity
+        && order.side == Side::Sell
+        && parse_option_symbol(&order.symbol).is_some()
+    {
+        return Response::coded(
+            StatusCode::BAD_REQUEST,
+            "practice_commodity_option_sale",
+            "Not placed. FlintTrade can't work out the margin for selling a commodity option first. You can buy one, or trade the future.",
+        );
+    }
+    if units > 0 && unit_margin.is_none() && order.side == Side::Sell && !commodity {
         return Response::coded(
             StatusCode::SERVICE_UNAVAILABLE,
             "practice_margin_unavailable",
@@ -545,6 +573,11 @@ pub fn practice_place(
         return refused;
     }
     let exit = state.practice.book.is_exit(&request);
+    let unit_margin = if commodity && units > 0 {
+        commodity_margin(state, &order)
+    } else {
+        unit_margin
+    };
     if admitted && !exit {
         let mut request = PlaceRequest {
             unit_margin,
@@ -582,6 +615,25 @@ pub fn practice_place(
         add_day_limits(state, services, &order, &mut warnings);
     }
     with_warnings(answer, warnings)
+}
+
+/// What each price unit of a commodity future blocks: FlintTrade's estimate
+/// of a broker's margin, on the order's price or the latest one. `None` with
+/// neither, and for an option, which is bought at its whole price.
+fn commodity_margin(state: &State, order: &OrderBody) -> Option<Decimal> {
+    let contract = Dated::read(&order.symbol)?;
+    if parse_option_symbol(&order.symbol).is_some() {
+        return None;
+    }
+    let latest = || state.practice.ticks.last(&order.exchange, &order.symbol);
+    let price = match order.order_type {
+        OrderType::Market => latest(),
+        _ => [order.price, order.trigger_price]
+            .into_iter()
+            .find(|price| *price > Decimal::ZERO)
+            .or_else(latest),
+    }?;
+    contract.commodity.unit_margin(price)
 }
 
 /// The five layers on a Practice order that is not an exit, with `used`

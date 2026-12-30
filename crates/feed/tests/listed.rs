@@ -291,3 +291,35 @@ fn a_file_that_says_nothing_is_refused() {
     assert!(Listed::from_upstox(b"[]").is_none());
     assert!(read(&[json!({"segment": "MCX_FO"})]).is_none());
 }
+
+#[test]
+fn a_commoditys_own_price_is_its_nearest_future() {
+    let mcx = |kind: &str, token: u32, name: &str, expiry: Date, strike: f64| {
+        let mut row = contract(kind, token, (name, "MCX_COM|1"), expiry, strike);
+        row["segment"] = json!("MCX_FO");
+        row["instrument_key"] = json!(format!("MCX_FO|{token}"));
+        // The file's own count, whose unit is not known.
+        row["lot_size"] = json!(1);
+        row
+    };
+    let listed = read(&[
+        mcx("FUT", 2, "GOLD", date!(2027 - 04 - 05), 0.0),
+        mcx("FUT", 1, "GOLD", date!(2027 - 02 - 05), 0.0),
+        mcx("CE", 3, "GOLD", date!(2027 - 01 - 28), 140_000.0),
+        mcx("FUT", 4, "CARDAMOM", date!(2027 - 01 - 15), 0.0),
+    ])
+    .unwrap();
+    let gold = listed.underlying("GOLD").unwrap();
+    assert_eq!(gold.spot.to_string(), "MCX:1");
+    assert_eq!(gold.futures[0].lot_size, 100);
+    let (future, day, options) = gold.contracts(date!(2026 - 12 - 30), None).unwrap();
+    assert_eq!(future.instrument.to_string(), "MCX:1");
+    assert_eq!(day, date!(2027 - 01 - 28));
+    assert_eq!(options.lot_size, 100);
+    // Its size is not known here.
+    assert!(listed.underlying("CARDAMOM").is_none());
+    assert_eq!(
+        read(&[mcx("FUT", 4, "CARDAMOM", date!(2027 - 01 - 15), 0.0)]),
+        None
+    );
+}

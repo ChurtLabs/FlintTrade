@@ -1,4 +1,4 @@
-//! What NSE and BSE list today, for the desk and the engine: shares by code
+//! What NSE, BSE and MCX list today, for the desk and the engine: shares by code
 //! or company, and each index's and share's futures and options.
 //!
 //! - `GET /api/v1/prices/shares?symbols=NSE:RELIANCE,BSE:INFY`: those shares,
@@ -9,6 +9,9 @@
 //! - `GET /api/v1/prices/instruments?underlying=RELIANCE`: the index or
 //!   share itself, its nearest future and its nearest option expiry, or the
 //!   one `&expiry=2026-12-29` names.
+//! - `GET /api/v1/prices/commodities`: MCX's futures FlintTrade knows the
+//!   size of, with what a lot holds, the last day to be in each, and MCX's
+//!   hours today.
 //!
 //! The lists are Upstox's daily instrument files, which need no sign-in, so
 //! no route here takes a broker account. They are downloaded when the host
@@ -21,22 +24,26 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange as VenueCode;
+use flinttrade_core::instrument::commodity::{COMMODITIES, Commodity, Ending, commodity, last_day};
+use flinttrade_core::session::{Calendar, Instrument, Venue};
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
 use flinttrade_engine::market::Exchange;
 use flinttrade_engine::session::{Session, session};
-use flinttrade_feed::listed::{Listed, Share, Underlying, find};
+use flinttrade_feed::listed::{Future, Listed, Share, Underlying, find};
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{
-    ListedDay, PriceContract, PriceFuture, PriceInstrument, PriceInstruments, PriceOptions,
+    CommodityFuture, CommoditySession, ListedCommodity, ListedDay, PriceCommodities, PriceContract,
+    PriceFuture, PriceInstrument, PriceInstruments, PriceOptions,
 };
 use http::{Method, Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
-use time::Date;
+use time::{Date, Time};
 
 use crate::engine;
 use crate::engine::contracts::{ContractFiles, keep, unpacked};
+use crate::holidays::Holidays;
 use crate::link::decode;
 use crate::nse_lists::NseLists;
 use crate::prices::hub::Clock;
@@ -46,6 +53,8 @@ use crate::recorder::Recorder;
 
 /// The shares' path.
 pub const SHARES_PATH: &str = "/api/v1/prices/shares";
+/// The commodities' path.
+pub const COMMODITIES_PATH: &str = "/api/v1/prices/commodities";
 /// The most shares one ask names.
 pub const SHARES_MOST: usize = 100;
 /// The longest text looked for, in characters.
@@ -62,6 +71,7 @@ type Held = Option<(Date, Arc<Listed>)>;
 pub struct ListedBook {
     nse: RwLock<Held>,
     bse: RwLock<Held>,
+    mcx: RwLock<Held>,
 }
 
 /// What looking for an underlying's contracts gave.
@@ -76,6 +86,7 @@ impl ListedBook {
         match exchange {
             Exchange::Nse => &self.nse,
             Exchange::Bse => &self.bse,
+            Exchange::Mcx => &self.mcx,
         }
     }
 
@@ -167,6 +178,7 @@ impl ListedBook {
             }
             VenueCode::Nfo => Exchange::Nse,
             VenueCode::Bfo => Exchange::Bse,
+            VenueCode::Mcx => Exchange::Mcx,
             _ => return None,
         };
         self.contracts_list(exchange, today)?
@@ -179,6 +191,7 @@ impl ListedBook {
         let exchange = match instrument.exchange() {
             VenueCode::Nse | VenueCode::Nfo => Exchange::Nse,
             VenueCode::Bse | VenueCode::Bfo => Exchange::Bse,
+            VenueCode::Mcx => Exchange::Mcx,
             _ => return None,
         };
         self.list(exchange)?.price_step(instrument)
@@ -197,18 +210,30 @@ impl ListedBook {
         }
     }
 
-    /// The nearest contracts on `symbol`, or its options of `expiry`: NSE's,
-    /// or BSE's where NSE has none.
-    fn contracts(&self, symbol: &str, today: Date, expiry: Option<Date>) -> Contracts {
+    /// The nearest contracts on `symbol`, or its options of `expiry`: MCX's
+    /// for a commodity, else NSE's, or BSE's where NSE has none.
+    /// `trades` says whether MCX trades on a day, `None` when it is not known.
+    fn contracts(
+        &self,
+        symbol: &str,
+        today: Date,
+        expiry: Option<Date>,
+        trades: impl Fn(Date) -> Option<bool>,
+    ) -> Contracts {
         let mut missing = false;
-        for exchange in Exchange::ALL {
+        let exchanges: &[Exchange] = if commodity(symbol).is_some() {
+            &[Exchange::Mcx]
+        } else {
+            &Exchange::SHARES
+        };
+        for &exchange in exchanges {
             let Some(listed) = self.contracts_list(exchange, today) else {
                 missing = true;
                 continue;
             };
             if let Some(found) = listed
                 .underlying(symbol)
-                .and_then(|underlying| instruments(symbol, underlying, today, expiry))
+                .and_then(|underlying| instruments(symbol, underlying, today, expiry, &trades))
             {
                 return Contracts::Found(Box::new(found));
             }
@@ -230,12 +255,31 @@ fn instruments(
     underlying: &Underlying,
     today: Date,
     expiry: Option<Date>,
+    trades: impl Fn(Date) -> Option<bool>,
 ) -> Option<PriceInstruments> {
-    let (future, expiry, options) = underlying.contracts(today, expiry)?;
+    // The nearest future one can still be in, so not in its delivery days.
+    let front = commodity(symbol).and_then(|one| {
+        let mut futures = underlying.futures.iter();
+        futures.find(|future| last_day(one.ending, future.expiry, &trades) >= today)
+    });
+    if commodity(symbol).is_some() && underlying.expiries(today).next().is_none() {
+        // Many commodities have futures only.
+        return expiry
+            .is_none()
+            .then(|| futures_only(symbol, front.or_else(|| underlying.future(today))?))?;
+    }
+    let (nearest, expiry, options) = underlying.contracts(today, expiry)?;
+    let spot = if commodity(symbol).is_some() {
+        // A commodity option is on the future that ends next after it.
+        &underlying.future(expiry)?.instrument
+    } else {
+        &underlying.spot
+    };
+    let future = front.unwrap_or(nearest);
     Some(PriceInstruments {
         underlying: symbol.to_owned(),
         index: PriceInstrument {
-            instrument: underlying.spot.to_string(),
+            instrument: spot.to_string(),
         },
         future: PriceFuture {
             instrument: future.instrument.to_string(),
@@ -261,11 +305,87 @@ fn instruments(
     })
 }
 
+/// The nearest future of a commodity with no options.
+fn futures_only(symbol: &str, future: &Future) -> Option<PriceInstruments> {
+    let instrument = future.instrument.to_string();
+    Some(PriceInstruments {
+        underlying: symbol.to_owned(),
+        index: PriceInstrument {
+            instrument: instrument.clone(),
+        },
+        future: PriceFuture {
+            instrument,
+            expiry: future.expiry,
+            lot_size: future.lot_size,
+            price_step: text(future.price_step),
+        },
+        options: PriceOptions {
+            expiry: future.expiry,
+            lot_size: 0,
+            expiries: Vec::new(),
+            contracts: Vec::new(),
+        },
+    })
+}
+
+/// MCX's calendars FlintTrade holds, each with its year.
+struct McxDays([Option<(i32, Calendar)>; 2]);
+
+impl McxDays {
+    /// Its hours on `on`, `Some(None)` on a day it does not trade; `None`
+    /// when that year's holidays are not known.
+    fn hours(&self, on: Date) -> Option<Option<(Time, Time)>> {
+        let (_, year) = self
+            .0
+            .iter()
+            .flatten()
+            .find(|(year, _)| *year == on.year())?;
+        Some(year.market_session(Venue::Mcx, on, &Instrument::SEGMENT))
+    }
+
+    fn trades(&self, on: Date) -> Option<bool> {
+        self.hours(on).map(|session| session.is_some())
+    }
+}
+
+/// `one`'s contracts of `listed` from `today` on; `None` when it has none.
+/// `trades` says whether MCX trades on a day.
+fn commodity_row(
+    one: &Commodity,
+    listed: &Listed,
+    today: Date,
+    trades: impl Fn(Date) -> Option<bool>,
+) -> Option<ListedCommodity> {
+    let underlying = listed.underlying(one.code)?;
+    let futures: Vec<_> = underlying
+        .futures
+        .iter()
+        .filter(|future| future.expiry >= today)
+        .map(|future| CommodityFuture {
+            instrument: future.instrument.to_string(),
+            expiry: ListedDay(future.expiry),
+            last_day: ListedDay(last_day(one.ending, future.expiry, &trades)),
+        })
+        .collect();
+    (!futures.is_empty()).then(|| ListedCommodity {
+        code: one.code.to_owned(),
+        name: one.name.to_owned(),
+        lot: one.lot.to_owned(),
+        per: one.per.to_owned(),
+        price_units: one.price_units,
+        margin_pct: one.margin_pct.into(),
+        delivers: matches!(one.ending, Ending::Delivery { .. }),
+        futures,
+        options: underlying.expiries(today).next().map(ListedDay),
+    })
+}
+
 /// The lists' routes.
 #[derive(Clone)]
 pub struct ListedRoutes {
     book: Arc<ListedBook>,
     nse: Arc<NseLists>,
+    holidays: Option<Arc<Holidays>>,
     clock: Arc<dyn Clock>,
     verifier: Arc<JwtVerifier>,
 }
@@ -317,9 +437,17 @@ impl ListedRoutes {
         Self {
             book,
             nse,
+            holidays: None,
             clock,
             verifier: Arc::new(engine::verifier(root)),
         }
+    }
+
+    /// These routes, naming MCX's hours by `holidays`.
+    #[must_use]
+    pub fn with_holidays(mut self, holidays: Arc<Holidays>) -> Self {
+        self.holidays = Some(holidays);
+        self
     }
 
     /// Whether `method` on `uri` is answered here. NIFTY's contracts come
@@ -328,7 +456,7 @@ impl ListedRoutes {
     pub fn serves(&self, method: &Method, uri: &Uri) -> bool {
         let today = self.clock.now().date();
         method == Method::GET
-            && (uri.path() == SHARES_PATH
+            && (matches!(uri.path(), SHARES_PATH | COMMODITIES_PATH)
                 || (uri.path() == INSTRUMENTS_PATH
                     && (underlying(uri.query()).as_deref() != Some("NIFTY")
                         || self.book.contracts_list(Exchange::Nse, today).is_some())))
@@ -357,11 +485,46 @@ impl ListedRoutes {
         {
             return refuse(StatusCode::UNAUTHORIZED, "Unauthorized");
         }
-        if request.path == SHARES_PATH {
-            self.shares(query)
-        } else {
-            self.instruments(query)
+        match request.path.as_str() {
+            SHARES_PATH => self.shares(query),
+            COMMODITIES_PATH => self.commodities(),
+            _ => self.instruments(query),
         }
+    }
+
+    /// MCX's days of this year and the next.
+    fn mcx_days(&self, today: Date) -> McxDays {
+        let year = today.year();
+        McxDays([year, year + 1].map(|year| {
+            let holidays = self.holidays.as_ref()?;
+            Some((
+                year,
+                holidays.calendar(Exchange::Mcx.code(), Venue::Mcx, year)?,
+            ))
+        }))
+    }
+
+    fn commodities(&self) -> Answer {
+        let today = self.clock.now().date();
+        let Some(listed) = self.book.contracts_list(Exchange::Mcx, today) else {
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "price_commodities_unavailable",
+            );
+        };
+        let days = self.mcx_days(today);
+        let clock = |time: Time| format!("{:02}:{:02}", time.hour(), time.minute());
+        success(&json!(PriceCommodities {
+            day: ListedDay(today),
+            session: days.hours(today).map(|session| CommoditySession {
+                opens: session.map(|(opens, _)| clock(opens)),
+                closes: session.map(|(_, closes)| clock(closes)),
+            }),
+            commodities: COMMODITIES
+                .iter()
+                .filter_map(|one| { commodity_row(one, &listed, today, |on| days.trades(on)) })
+                .collect(),
+        }))
     }
 
     fn instruments(&self, query: Option<&str>) -> Answer {
@@ -372,7 +535,9 @@ impl ListedRoutes {
             return refuse(StatusCode::BAD_REQUEST, "price_instruments_invalid");
         };
         let today = self.clock.now().date();
-        match self.book.contracts(&symbol, today, expiry) {
+        let days = commodity(&symbol).map(|_| self.mcx_days(today));
+        let trades = |on| days.as_ref()?.trades(on);
+        match self.book.contracts(&symbol, today, expiry, trades) {
             Contracts::Found(found) => success(&json!(found)),
             Contracts::None => refuse(StatusCode::NOT_FOUND, "no_contracts"),
             Contracts::NotLoaded => refuse(
@@ -407,7 +572,7 @@ impl ListedRoutes {
                 else {
                     return invalid();
                 };
-                let lists: Vec<_> = Exchange::ALL
+                let lists: Vec<_> = Exchange::SHARES
                     .into_iter()
                     .filter_map(|exchange| self.book.list(exchange))
                     .collect();
@@ -455,7 +620,9 @@ pub(crate) fn named(list: &str) -> Option<Vec<(Exchange, String)>> {
         .map(|raw| {
             let text = decode(raw, true)?;
             let (exchange, symbol) = text.split_once(':')?;
-            let exchange = Exchange::ALL.into_iter().find(|e| e.code() == exchange)?;
+            let exchange = Exchange::SHARES
+                .into_iter()
+                .find(|e| e.code() == exchange)?;
             (!symbol.trim().is_empty()).then(|| (exchange, symbol.to_owned()))
         })
         .collect::<Option<Vec<_>>>()?;
