@@ -16,7 +16,7 @@
 //! The net Greeks are per position (every leg's lots and lot size
 //! included): theta per calendar day, vega per IV point.
 
-use std::cell::OnceCell;
+use std::cell::RefCell;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
@@ -51,8 +51,7 @@ pub const MAX_IV_CHANGE: i32 = 20;
 pub enum Prices<'a> {
     /// The test market's.
     Test(&'a Feed),
-    /// The live prices of the nearest expiry, the only one the engine
-    /// streams.
+    /// The live prices.
     Live(Box<LivePrice<'a>>),
 }
 
@@ -62,11 +61,12 @@ pub struct LivePrice<'a> {
     live: &'a LivePrices,
     at: IstDateTime,
     rate: RiskFreeRate,
-    lot: u32,
     future: f64,
-    expiry: IstDateTime,
-    /// Worked out when it is first asked for: a basket's prices need none.
-    chain: OnceCell<Option<ChainView>>,
+    /// The option expiries listed, nearest first; never empty.
+    expiries: Vec<IstDateTime>,
+    /// Each worked out when it is first asked for: a basket's prices need
+    /// none.
+    chains: RefCell<Vec<(IstDateTime, Option<ChainView>)>>,
 }
 
 impl<'a> From<&'a Feed> for Prices<'a> {
@@ -86,14 +86,17 @@ impl<'a> Prices<'a> {
             live,
             at,
             rate: RiskFreeRate::new(chain_view::LIVE_PARITY_RATE, at.date()).ok()?,
-            lot: book.option_lot.filter(|&lot| lot > 0)?,
-            expiry: chain_view::expiry_cutoff(book.option_expiry?),
+            expiries: Some(book.expiries())
+                .filter(|days| !days.is_empty())?
+                .into_iter()
+                .map(chain_view::expiry_cutoff)
+                .collect(),
             future: live
                 .live_quote(Instrument::future(underlying))?
                 .last
                 .to_f64()
                 .filter(|p| *p > 0.0)?,
-            chain: OnceCell::new(),
+            chains: RefCell::default(),
         })))
     }
 
@@ -111,7 +114,7 @@ impl<'a> Prices<'a> {
     pub fn expiry(&self) -> IstDateTime {
         match self {
             Self::Test(feed) => feed.expiry,
-            Self::Live(l) => l.expiry,
+            Self::Live(l) => l.expiries[0],
         }
     }
 
@@ -120,7 +123,16 @@ impl<'a> Prices<'a> {
     pub fn expiries(&self) -> Vec<IstDateTime> {
         match self {
             Self::Test(feed) => feed.expiries(),
-            Self::Live(l) => vec![l.expiry],
+            Self::Live(l) => l.expiries.clone(),
+        }
+    }
+
+    /// The expiries an option may be ordered on, nearest first.
+    #[must_use]
+    pub fn tradable(&self) -> Vec<IstDateTime> {
+        match self {
+            Self::Test(feed) => vec![feed.expiry],
+            Self::Live(l) => l.expiries.clone(),
         }
     }
 
@@ -133,26 +145,33 @@ impl<'a> Prices<'a> {
         }
     }
 
-    /// The strikes listed, lowest first.
+    /// The strikes listed on `expiry`, lowest first.
     #[must_use]
-    pub fn listed(&self) -> Vec<Strike> {
+    pub fn listed(&self, expiry: IstDateTime) -> Vec<Strike> {
         match self {
             Self::Test(feed) => feed.listed(),
             Self::Live(l) => l
                 .live
                 .book()
                 .and_then(|book| book.chain(l.underlying))
-                .map(|chain| chain.strikes())
+                .map(|chain| chain.strikes_on(Some(expiry.date())))
                 .unwrap_or_default(),
         }
     }
 
-    /// Units in a lot.
+    /// Units in a lot of `leg`; `None` until the engine has named it.
     #[must_use]
-    pub fn lot(&self) -> u32 {
+    pub fn lot(&self, leg: &BasketLeg) -> Option<u32> {
         match self {
-            Self::Test(_) => LOT,
-            Self::Live(l) => l.lot,
+            Self::Test(_) => Some(LOT),
+            Self::Live(l) => {
+                let chain = l.live.book()?.chain(l.underlying)?;
+                match leg.kind.option_kind() {
+                    None => chain.future_lot,
+                    Some(_) => chain.lot_on(Some(leg.expiry.date())),
+                }
+                .filter(|&lot| lot > 0)
+            }
         }
     }
 
@@ -168,18 +187,21 @@ impl<'a> Prices<'a> {
     pub fn chain(&self, expiry: IstDateTime) -> Option<ChainView> {
         match self {
             Self::Test(feed) => Some(chain_view::build(feed, expiry, chain_view::MAX_EACH_SIDE)),
-            Self::Live(l) => (l.expiry == expiry).then(|| {
-                l.chain
-                    .get_or_init(|| {
-                        chain_view::build_live(
-                            l.live,
-                            l.underlying,
-                            chain_view::MAX_EACH_SIDE,
-                            l.at,
-                        )
-                    })
-                    .clone()
-            })?,
+            Self::Live(l) => {
+                let mut chains = l.chains.borrow_mut();
+                if let Some((_, chain)) = chains.iter().find(|(day, _)| *day == expiry) {
+                    return chain.clone();
+                }
+                let chain = chain_view::build_live(
+                    l.live,
+                    l.underlying,
+                    l.live.book()?.chain(l.underlying)?.named(expiry.date()),
+                    chain_view::MAX_EACH_SIDE,
+                    l.at,
+                );
+                chains.push((expiry, chain.clone()));
+                chain
+            }
         }
     }
 
@@ -198,15 +220,18 @@ impl<'a> Prices<'a> {
         match self {
             Self::Test(feed) => Some(match option {
                 None => feed.price(Instrument::NIFTY_FUT),
-                Some(_) if leg.expiry == feed.expiry => feed.price(leg.instrument()),
+                Some(_) if leg.expiry == feed.expiry => feed.price(leg.instrument(feed.expiry)),
                 Some(kind) => feed.option_price_at(kind, f64::from(leg.strike), leg.expiry),
             }),
             Self::Live(l) => {
-                let later = option.is_some() && leg.expiry != l.expiry;
-                if later || leg.underlying != l.underlying {
+                let unlisted = option.is_some() && !l.expiries.contains(&leg.expiry);
+                if unlisted || leg.underlying != l.underlying {
                     return None;
                 }
-                l.live.live_quote(leg.instrument())?.last.to_f64()
+                l.live
+                    .live_quote(leg.instrument(l.expiries[0]))?
+                    .last
+                    .to_f64()
             }
         }
     }
@@ -329,7 +354,7 @@ pub fn timed_legs(
         .map(|leg| {
             let expiry = leg_expiry(prices, leg);
             let years = years_to_expiry(now, expiry);
-            let units = u64::from(basket.order_lots(leg)) * u64::from(prices.lot());
+            let units = u64::from(basket.order_lots(leg)) * u64::from(prices.lot(leg)?);
             let core = Leg::new(
                 leg.kind,
                 leg.side,

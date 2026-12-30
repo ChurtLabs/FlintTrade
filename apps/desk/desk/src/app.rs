@@ -36,6 +36,7 @@ use crate::{
     account_changes::ChangesRead,
     automation_window::AutomationView,
     basket::BasketStore,
+    behind_lock::BehindLock,
     engine::{
         EngineLink,
         http::Address,
@@ -1357,7 +1358,10 @@ fn open_settings(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| SettingsView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| SettingsView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1385,7 +1389,10 @@ fn open_first_run(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| FirstRunView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| FirstRunView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1413,7 +1420,10 @@ fn open_journal(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| JournalView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| JournalView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1441,7 +1451,10 @@ fn open_strategies(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| StrategiesView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| StrategiesView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1469,7 +1482,10 @@ fn open_learn(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| LearnView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| LearnView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1497,7 +1513,10 @@ fn open_live_check(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| LiveOrdersView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| LiveOrdersView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1525,7 +1544,10 @@ fn open_sign_in(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| SignInView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| SignInView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1553,7 +1575,10 @@ fn open_go_live(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| GoLiveView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| GoLiveView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1581,7 +1606,10 @@ fn open_automation(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| AutomationView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| AutomationView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1609,7 +1637,10 @@ fn open_evaluation(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| EvaluationView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| EvaluationView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -1637,7 +1668,10 @@ fn open_studio(desk: Entity<Desk>, cx: &mut App) {
     };
     let opened = gpui_kit::open_window(window_options, cx, {
         let desk = desk.clone();
-        move |window, cx| cx.new(|cx| StudioView::new(desk, window, cx))
+        move |window, cx| {
+            let view = cx.new(|cx| StudioView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
     });
     cx.spawn(async move |cx| {
         let result = opened.await;

@@ -36,7 +36,7 @@ use crate::instrument::Instrument;
 use crate::payoff_view::{self, PayoffView};
 use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::strategy_view::{Around, Outlook, StrategySettings};
-use crate::underlying::{Strike, Underlying, nearest, offered};
+use crate::underlying::{Underlying, nearest, offered};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "StrategyBuilder";
@@ -121,7 +121,13 @@ impl StrategyPanel {
 
     /// Asks the stream for the legs' strikes.
     fn ask(&mut self, cx: &mut Context<'_, Self>) {
-        let strikes: Vec<Strike> = self.legs.iter().map(|l| l.strike).collect();
+        // The expiry chosen too: a later one's strikes are read once asked.
+        let chosen = self.expiries.get(self.settings.expiry);
+        let strikes: Vec<_> = chosen
+            .map(|expiry| (*expiry, None))
+            .into_iter()
+            .chain(self.legs.iter().map(|l| (l.expiry, Some(l.strike))))
+            .collect();
         self.follows
             .ask(&self.h, cx.entity_id(), self.underlying, strikes, cx);
     }
@@ -134,7 +140,7 @@ impl StrategyPanel {
             let expiries = prices.expiries();
             let expiry = *expiries.get(s.expiry).or_else(|| expiries.first())?;
             let chain = prices.chain(expiry)?;
-            let listed = prices.listed();
+            let listed = prices.listed(expiry);
             let on = Around {
                 underlying: prices.underlying(),
                 atm: nearest(&listed, flinttrade_desk_core::candles::decimal(chain.atm))?,
@@ -432,6 +438,7 @@ impl Render for StrategyPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::underlying::Strike;
     use flinttrade_core::options::payoff::LegKind;
     use time::{Date, Month, Time};
 

@@ -119,6 +119,36 @@ fn a_board_shows_its_heading_columns_and_rows() {
     app.wait_for("text:-310.50").expect("the new figure");
 }
 
+/// The board in one shape: a `Close` press at the end of the row.
+fn closable(profit: &str, wide: f32) -> Screen {
+    let mut board = positions();
+    if let Body::Table(t) = &mut board.body {
+        t.columns[0].width = wide;
+        t.columns.push(column("Close", 72.0, false));
+        t.rows[0][2] = Cell::toned(profit, Tone::Good);
+        t.rows[0].push(Cell {
+            press: Some("close-1".into()),
+            ..Cell::plain("Close")
+        });
+    }
+    Screen::Board(board)
+}
+
+/// A press is a button going down and up again: a button replaced between
+/// the two hears nothing, so what a price moves must leave it alone.
+#[test]
+fn a_moving_profit_leaves_the_close_button_where_it_is() {
+    // As a table, and, wider than the surface, as rows of two lines.
+    for wide in [140.0, 900.0] {
+        let (mut app, host, _) = start(closable("+1,250.00", wide));
+        app.wait_for("id:press-close-1").expect("the button");
+        let before = app.screen().id("id:press-close-1").expect("the button");
+        show(&host, closable("+1,300.00", wide));
+        app.wait_for("text:+1,300.00").expect("the new figure");
+        assert_eq!(app.screen().id("id:press-close-1"), Ok(before), "{wide}");
+    }
+}
+
 #[test]
 fn a_board_picks_its_view_and_its_account() {
     let choices = |group, labels: &[&str]| {
@@ -274,6 +304,20 @@ fn the_safety_widget_asks_the_host_to_turn_the_kill_switch() {
     // The screen shows what the host says, not what was pressed.
     show(&host, Screen::Safety(safety(true)));
     app.wait_for("text:Turn off").expect("the host's word");
+}
+
+#[test]
+fn a_moving_loss_leaves_the_kill_switch_where_it_is() {
+    let (mut app, host, _) = start(Screen::Safety(safety(false)));
+    app.wait_for("text:-10,625.00").expect("the loss");
+    let before = app.screen().id("label:Stop new orders").expect("stop");
+    let mut next = safety(false);
+    if let Line::Figure { value, .. } = &mut next.cards[1].lines[0] {
+        "-10,700.00".clone_into(value);
+    }
+    show(&host, Screen::Safety(next));
+    app.wait_for("text:-10,700.00").expect("the new loss");
+    assert_eq!(app.screen().id("label:Stop new orders"), Ok(before));
 }
 
 fn news(linked_only: bool) -> News {

@@ -14,10 +14,10 @@
 //! sends each to the engine's Practice account, an option at a limit just
 //! past the best price. The legs sold wait until every leg bought has
 //! filled ([`sells_wait`]), and a leg not sent stays in the basket until the
-//! person places it again. Only the expiry that trades now trades (the
-//! desk's options carry no expiry of their own), so a basket with a leg on a
-//! later expiry, or a leg that would carry more lots than one order may, is
-//! refused whole before any leg is sent.
+//! person places it again. A leg may be on any expiry the
+//! engine lists: a basket with one on an expiry that does not trade here, or
+//! that would carry more lots than one order may, is refused whole before
+//! any leg is sent.
 
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
@@ -85,11 +85,13 @@ pub struct BasketLeg {
 }
 
 impl BasketLeg {
-    /// The instrument this leg trades.
+    /// The instrument this leg trades while options expire next at
+    /// `nearest`.
     #[must_use]
-    pub const fn instrument(&self) -> Instrument {
+    pub fn instrument(&self, nearest: IstDateTime) -> Instrument {
+        let later = Some(self.expiry.date()).filter(|day| *day != nearest.date());
         match self.kind.option_kind() {
-            Some(kind) => Instrument::option(self.underlying, kind, self.strike),
+            Some(kind) => Instrument::option_on(self.underlying, kind, self.strike, later),
             None => Instrument::future(self.underlying),
         }
     }
@@ -387,26 +389,25 @@ impl Basket {
         leg.lots.saturating_mul(self.multiplier)
     }
 
-    /// The orders that place the basket, one per leg, when `tradable` is the
-    /// expiry that trades now. The legs bought go first, then the legs sold,
+    /// The orders that place the basket, one per leg, when options trade on
+    /// the `tradable` expiries, nearest first. The legs bought go first, then the legs sold,
     /// each in the order they were added, so a hedge is sent before the leg
     /// it covers. The whole basket is refused
-    /// when a leg is on another expiry or would carry more lots than one
+    /// when a leg is on any other expiry or would carry more lots than one
     /// order may.
     ///
     /// # Errors
     ///
     /// The [`BasketRefusal`] that says why nothing is sent.
-    pub fn orders(&self, tradable: IstDateTime) -> Result<Vec<LegOrder>, BasketRefusal> {
+    pub fn orders(&self, tradable: &[IstDateTime]) -> Result<Vec<LegOrder>, BasketRefusal> {
         if self.legs.is_empty() {
             return Err(BasketRefusal::Empty);
         }
-        // The future trades at whatever expiry it rolls to; options only on
-        // the one that trades now.
+        // The future trades at whatever expiry it rolls to.
         if self
             .legs
             .iter()
-            .any(|l| l.kind != LegKind::Future && l.expiry != tradable)
+            .any(|l| l.kind != LegKind::Future && !tradable.contains(&l.expiry))
         {
             return Err(BasketRefusal::LaterExpiry);
         }
@@ -417,6 +418,8 @@ impl Basket {
         {
             return Err(BasketRefusal::TooManyLots);
         }
+        // With none, no option got this far.
+        let nearest = tradable.first().copied();
         let side = |side| self.legs.iter().filter(move |l| l.side == side);
         Ok(side(Side::Buy)
             .chain(side(Side::Sell))
@@ -424,7 +427,7 @@ impl Basket {
                 leg: l.id,
                 order: DeskOrder::new(
                     Intent::Trade {
-                        instrument: l.instrument(),
+                        instrument: l.instrument(nearest.unwrap_or(l.expiry)),
                         side: l.side,
                         lots: self.order_lots(l),
                     },
@@ -470,7 +473,7 @@ mod tests {
         b.add(call(Side::Sell, 24_000, 1)).expect("added");
         b.add(call(Side::Buy, 24_200, 1)).expect("added");
         b.set_note("Credit spread: range day expected.");
-        let orders = b.orders(expiry(15)).expect("orders");
+        let orders = b.orders(&[expiry(15)]).expect("orders");
         assert_eq!(orders.len(), 2);
         for order in &orders {
             assert_eq!(order.order.note, "Credit spread: range day expected.");
@@ -519,7 +522,7 @@ mod tests {
             })
             .expect("future");
         let future = b.legs().iter().find(|l| l.id == f).expect("leg");
-        assert_eq!(future.instrument(), Instrument::NIFTY_FUT);
+        assert_eq!(future.instrument(future.expiry), Instrument::NIFTY_FUT);
         let twin = b.add(NewLeg {
             kind: LegKind::Future,
             expiry: expiry(18),
@@ -550,7 +553,7 @@ mod tests {
             (leg.side, leg.kind, leg.strike, leg.lots, leg.expiry),
             (Side::Sell, LegKind::Put, at(24_100), 1, expiry(18))
         );
-        assert_eq!(leg.instrument(), Instrument::nifty_put(24_100));
+        assert_eq!(leg.instrument(leg.expiry), Instrument::nifty_put(24_100));
         // Lots never drop below 1; strikes never leave the listed ones.
         b.add_lots(id, -5);
         b.step_strike(id, -10_000, &listed);
@@ -567,7 +570,7 @@ mod tests {
         b.step_strike(f, 3, &listed);
         let future = b.legs()[1];
         assert_eq!(
-            (future.kind, future.instrument()),
+            (future.kind, future.instrument(future.expiry)),
             (LegKind::Future, Instrument::NIFTY_FUT)
         );
         b.next_kind(f);
@@ -601,7 +604,7 @@ mod tests {
         let id = b.add(leg).expect("added");
         assert_eq!(b.underlying(), itc);
         assert_eq!(
-            b.legs()[0].instrument(),
+            b.legs()[0].instrument(b.legs()[0].expiry),
             Instrument::option(itc, flinttrade_core::codes::OptionKind::Call, half)
         );
         assert_eq!(
@@ -611,7 +614,10 @@ mod tests {
         assert_eq!(b.legs().len(), 1);
         b.next_kind(id);
         b.next_kind(id);
-        assert_eq!(b.legs()[0].instrument(), Instrument::future(itc));
+        assert_eq!(
+            b.legs()[0].instrument(b.legs()[0].expiry),
+            Instrument::future(itc)
+        );
         // Empty again, it takes any.
         b.clear();
         assert!(b.add(call(Side::Buy, 24_000, 1)).is_ok());
@@ -645,7 +651,7 @@ mod tests {
     fn placing_sends_one_order_per_leg_or_refuses_the_whole_basket() {
         let now = expiry(15);
         let mut b = Basket::default();
-        assert_eq!(b.orders(now), Err(BasketRefusal::Empty));
+        assert_eq!(b.orders(&[now]), Err(BasketRefusal::Empty));
         b.add(call(Side::Sell, 24_000, 2)).expect("added");
         b.add(NewLeg {
             kind: LegKind::Put,
@@ -659,7 +665,7 @@ mod tests {
         })
         .expect("added");
         b.add_multiplier(1);
-        let orders = b.orders(now).expect("orders");
+        let orders = b.orders(&[now]).expect("orders");
         let intents: Vec<Intent> = orders.iter().map(|o| o.order.intent).collect();
         assert_eq!(
             intents,
@@ -688,7 +694,7 @@ mod tests {
                 .iter()
                 .all(|o| o.order.source == Source::Basket && o.order.at_market)
         );
-        // A leg on a later expiry refuses the whole basket.
+        // A leg on an expiry that does not trade refuses the whole basket.
         let mut later = b.clone();
         later
             .add(NewLeg {
@@ -696,11 +702,21 @@ mod tests {
                 ..call(Side::Buy, 24_200, 1)
             })
             .expect("added");
-        assert_eq!(later.orders(now), Err(BasketRefusal::LaterExpiry));
+        assert_eq!(later.orders(&[now]), Err(BasketRefusal::LaterExpiry));
+        // Where that expiry trades too, its leg names it.
+        let orders = later.orders(&[now, expiry(18)]).expect("orders");
+        let named: Vec<String> = orders
+            .iter()
+            .map(|o| {
+                let Intent::Trade { instrument, .. } = o.order.intent;
+                instrument.short()
+            })
+            .collect();
+        assert_eq!(named, ["FUT", "18 Dec 24,200 CE", "24,000 CE", "24,000 PE"]);
         // So do lots past one order's limit after the multiplier.
         b.add_multiplier(max_lots().into());
         b.add_lots(b.legs()[0].id, 4);
-        assert_eq!(b.orders(now), Err(BasketRefusal::TooManyLots));
+        assert_eq!(b.orders(&[now]), Err(BasketRefusal::TooManyLots));
         for refusal in [
             BasketRefusal::Empty,
             BasketRefusal::LaterExpiry,

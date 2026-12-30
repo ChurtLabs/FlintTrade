@@ -11,10 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flinttrade_core::codes::OptionKind;
 use flinttrade_view::{
+    en_in,
     theme::LinkColour,
     words::{self, desk},
 };
 use serde::{Deserialize, Serialize};
+use time::Date;
 
 use crate::share::Share;
 use crate::underlying::{Strike, Underlying};
@@ -30,24 +32,46 @@ pub enum Instrument {
         #[serde(default, skip_serializing_if = "Underlying::is_nifty")]
         underlying: Underlying,
     },
-    /// A call of the nearest expiry.
+    /// A call of the nearest expiry, or of a later one.
     Call {
         /// What it is written on. An older desk saved none: NIFTY.
         #[serde(default, skip_serializing_if = "Underlying::is_nifty")]
         underlying: Underlying,
         /// The strike.
         strike: Strike,
+        /// The day it expires; `None` for whichever expiry is the nearest.
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "iso_day")]
+        expiry: Option<Date>,
     },
-    /// A put of the nearest expiry.
+    /// A put of the nearest expiry, or of a later one.
     Put {
         /// What it is written on. An older desk saved none: NIFTY.
         #[serde(default, skip_serializing_if = "Underlying::is_nifty")]
         underlying: Underlying,
         /// The strike.
         strike: Strike,
+        /// The day it expires; `None` for whichever expiry is the nearest.
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "iso_day")]
+        expiry: Option<Date>,
     },
     /// A share on NSE or BSE.
     Share(Share),
+}
+
+/// An expiry as a saved layout writes it: `2026-12-29`.
+mod iso_day {
+    use flinttrade_view::engine::ListedDay;
+    use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer};
+    use time::Date;
+
+    #[expect(clippy::ref_option, reason = "serde passes the field by reference")]
+    pub(super) fn serialize<S: Serializer>(day: &Option<Date>, s: S) -> Result<S::Ok, S::Error> {
+        day.map(ListedDay).serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Date>, D::Error> {
+        Ok(Option::<ListedDay>::deserialize(d)?.map(|day| day.0))
+    }
 }
 
 impl Default for Instrument {
@@ -66,12 +90,57 @@ impl Instrument {
         Self::Future { underlying }
     }
 
-    /// An option of `kind` on `underlying` at `strike`.
+    /// An option of `kind` on `underlying` at `strike`, of the nearest
+    /// expiry.
     #[must_use]
     pub const fn option(underlying: Underlying, kind: OptionKind, strike: Strike) -> Self {
+        Self::option_on(underlying, kind, strike, None)
+    }
+
+    /// An option of `kind` on `underlying` at `strike` that expires on
+    /// `expiry`, or on the nearest one's day where that is `None`.
+    #[must_use]
+    pub const fn option_on(
+        underlying: Underlying,
+        kind: OptionKind,
+        strike: Strike,
+        expiry: Option<Date>,
+    ) -> Self {
         match kind {
-            OptionKind::Call => Self::Call { underlying, strike },
-            OptionKind::Put => Self::Put { underlying, strike },
+            OptionKind::Call => Self::Call {
+                underlying,
+                strike,
+                expiry,
+            },
+            OptionKind::Put => Self::Put {
+                underlying,
+                strike,
+                expiry,
+            },
+        }
+    }
+
+    /// The day an option names as its expiry; `None` for one of the nearest
+    /// and for a future and a share.
+    #[must_use]
+    pub const fn expiry(self) -> Option<Date> {
+        match self {
+            Self::Call { expiry, .. } | Self::Put { expiry, .. } => expiry,
+            Self::Future { .. } | Self::Share(_) => None,
+        }
+    }
+
+    /// The same option of the nearest expiry; any other instrument as it is.
+    #[must_use]
+    pub const fn nearest(self) -> Self {
+        match self {
+            Self::Call {
+                underlying, strike, ..
+            } => Self::option(underlying, OptionKind::Call, strike),
+            Self::Put {
+                underlying, strike, ..
+            } => Self::option(underlying, OptionKind::Put, strike),
+            Self::Future { .. } | Self::Share(_) => self,
         }
     }
 
@@ -153,7 +222,12 @@ impl Instrument {
     #[must_use]
     pub fn known(self) -> bool {
         match self {
-            Self::Call { underlying, strike } | Self::Put { underlying, strike } => {
+            Self::Call {
+                underlying, strike, ..
+            }
+            | Self::Put {
+                underlying, strike, ..
+            } => {
                 strike.is_set()
                     && (!underlying.is_nifty()
                         || f64::from(strike) % crate::feed::STRIKE_STEP == 0.0)
@@ -185,12 +259,16 @@ impl Instrument {
     }
 
     /// A future's or an option's name without its underlying: `FUT`,
-    /// `24,000 CE`.
+    /// `24,000 CE`, `29 Dec 24,000 CE` for an expiry it names.
     fn leg(self) -> String {
-        self.as_option().map_or_else(
-            || desk::FUTURE.to_owned(),
-            |(kind, strike)| format!("{} {}", strike.label(), words::option_kind(kind)),
-        )
+        let Some((kind, strike)) = self.as_option() else {
+            return desk::FUTURE.to_owned();
+        };
+        let name = format!("{} {}", strike.label(), words::option_kind(kind));
+        match self.expiry() {
+            Some(day) => format!("{} {name}", en_in::day_month(day)),
+            None => name,
+        }
     }
 }
 
@@ -305,6 +383,27 @@ mod tests {
             Instrument::nifty_put(100).as_option(),
             Some((OptionKind::Put, Strike::rupees(100)))
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_later_expiry_is_another_contract_and_is_saved() {
+        let near = Instrument::nifty_call(24_000);
+        let day = time::macros::date!(2026 - 12 - 29);
+        let (kind, strike) = near.as_option().expect("option");
+        let later = Instrument::option_on(Underlying::NIFTY, kind, strike, Some(day));
+        assert_ne!(later, near);
+        assert_eq!((later.nearest(), later.expiry()), (near, Some(day)));
+        assert_eq!(later.symbol(), "NIFTY 29 Dec 24,000 CE");
+        let saved = serde_json::to_value(later).expect("saved");
+        assert_eq!(saved["expiry"], "2026-12-29");
+        assert_eq!(
+            serde_json::from_value::<Instrument>(saved).ok(),
+            Some(later)
+        );
+        // An older desk saved no expiry.
+        let saved = serde_json::to_value(near).expect("saved");
+        assert_eq!(saved.get("expiry"), None);
+        assert_eq!(serde_json::from_value::<Instrument>(saved).ok(), Some(near));
     }
 
     #[::core::prelude::v1::test]

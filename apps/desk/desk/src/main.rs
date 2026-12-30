@@ -27,6 +27,7 @@ mod ask_model;
 mod automation_view;
 mod automation_window;
 mod basket;
+mod behind_lock;
 mod charges;
 mod chart_screen;
 mod draft_ask;

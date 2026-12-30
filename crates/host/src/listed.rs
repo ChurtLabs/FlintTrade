@@ -7,7 +7,8 @@
 //!   best first. A share carries the step its prices move in, and an NSE
 //!   share its price band and surveillance measures ([`crate::nse_lists`]).
 //! - `GET /api/v1/prices/instruments?underlying=RELIANCE`: the index or
-//!   share itself, its nearest future and its nearest option expiry.
+//!   share itself, its nearest future and its nearest option expiry, or the
+//!   one `&expiry=2026-12-29` names.
 //!
 //! The lists are Upstox's daily instrument files, which need no sign-in, so
 //! no route here takes a broker account. They are downloaded when the host
@@ -27,7 +28,7 @@ use flinttrade_engine::session::{Session, session};
 use flinttrade_feed::listed::{Listed, Share, Underlying, find};
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{
-    PriceContract, PriceFuture, PriceInstrument, PriceInstruments, PriceOptions,
+    ListedDay, PriceContract, PriceFuture, PriceInstrument, PriceInstruments, PriceOptions,
 };
 use http::{Method, Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
@@ -185,8 +186,9 @@ impl ListedBook {
         }
     }
 
-    /// The nearest contracts on `symbol`: NSE's, or BSE's where NSE has none.
-    fn contracts(&self, symbol: &str, today: Date) -> Contracts {
+    /// The nearest contracts on `symbol`, or its options of `expiry`: NSE's,
+    /// or BSE's where NSE has none.
+    fn contracts(&self, symbol: &str, today: Date, expiry: Option<Date>) -> Contracts {
         let mut missing = false;
         for exchange in Exchange::ALL {
             let Some(listed) = self.contracts_list(exchange, today) else {
@@ -195,7 +197,7 @@ impl ListedBook {
             };
             if let Some(found) = listed
                 .underlying(symbol)
-                .and_then(|underlying| instruments(symbol, underlying, today))
+                .and_then(|underlying| instruments(symbol, underlying, today, expiry))
             {
                 return Contracts::Found(Box::new(found));
             }
@@ -212,8 +214,13 @@ fn text(step: Option<Decimal>) -> Option<String> {
     step.map(|step| step.to_string())
 }
 
-fn instruments(symbol: &str, underlying: &Underlying, today: Date) -> Option<PriceInstruments> {
-    let (future, expiry, options) = underlying.nearest(today)?;
+fn instruments(
+    symbol: &str,
+    underlying: &Underlying,
+    today: Date,
+    expiry: Option<Date>,
+) -> Option<PriceInstruments> {
+    let (future, expiry, options) = underlying.contracts(today, expiry)?;
     Some(PriceInstruments {
         underlying: symbol.to_owned(),
         index: PriceInstrument {
@@ -228,6 +235,7 @@ fn instruments(symbol: &str, underlying: &Underlying, today: Date) -> Option<Pri
         options: PriceOptions {
             expiry,
             lot_size: options.lot_size,
+            expiries: underlying.expiries(today).map(ListedDay).collect(),
             contracts: options
                 .contracts
                 .iter()
@@ -272,6 +280,17 @@ fn underlying(query_text: Option<&str>) -> Option<String> {
         .get("underlying")
         .map_or_else(|| Some("NIFTY".to_owned()), |text| decode(text, true))
         .map(|name| name.trim().to_uppercase())
+}
+
+/// The option expiry a query names, if it names one; `Err` when it does not
+/// read as `2026-12-29`.
+fn expiry(query_text: Option<&str>) -> Result<Option<Date>, ()> {
+    let named = query(query_text).ok_or(())?;
+    let Some(text) = named.get("expiry") else {
+        return Ok(None);
+    };
+    let day = serde_json::from_value(Value::from(text.as_str())).map(|ListedDay(day)| Some(day));
+    day.map_err(|_| ())
 }
 
 impl ListedRoutes {
@@ -338,7 +357,11 @@ impl ListedRoutes {
         let Some(symbol) = underlying(query).filter(|name| !name.is_empty()) else {
             return refuse(StatusCode::BAD_REQUEST, "price_instruments_invalid");
         };
-        match self.book.contracts(&symbol, self.clock.now().date()) {
+        let Ok(expiry) = expiry(query) else {
+            return refuse(StatusCode::BAD_REQUEST, "price_instruments_invalid");
+        };
+        let today = self.clock.now().date();
+        match self.book.contracts(&symbol, today, expiry) {
             Contracts::Found(found) => success(&json!(found)),
             Contracts::None => refuse(StatusCode::NOT_FOUND, "no_contracts"),
             Contracts::NotLoaded => refuse(

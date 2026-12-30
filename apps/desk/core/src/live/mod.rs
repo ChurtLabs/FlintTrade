@@ -151,6 +151,7 @@ impl EngineSide for EngineReads {
         &mut self,
         account: &Account,
         underlying: Underlying,
+        expiry: Option<time::Date>,
     ) -> Result<PriceInstruments, EngineFailure> {
         let Reader {
             client, session, ..
@@ -161,6 +162,7 @@ impl EngineSide for EngineReads {
                 &account.adapter,
                 &account.account,
                 underlying.as_str(),
+                expiry,
             )
             .map_err(|e| link_failure(&e))?
         {

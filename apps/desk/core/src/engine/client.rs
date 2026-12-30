@@ -2107,7 +2107,8 @@ impl Client {
     }
 
     /// `underlying`'s instruments for live prices (the index, its nearest
-    /// future, its nearest option expiry's contracts) by FlintTrade's ids,
+    /// future, its nearest option expiry's contracts, or those of the
+    /// `expiry` named) by FlintTrade's ids,
     /// through one broker account. The engine asks the broker, so this
     /// waits longer than other reads.
     pub fn price_instruments(
@@ -2116,8 +2117,12 @@ impl Client {
         adapter: &str,
         account: &str,
         underlying: &str,
+        expiry: Option<time::Date>,
     ) -> Result<BrokerRead<PriceInstruments>, LinkError> {
-        let path = route::price_instruments(adapter, account, underlying);
+        let path = expiry.map_or_else(
+            || route::price_instruments(adapter, account, underlying),
+            |day| route::price_instruments_on(adapter, account, underlying, day),
+        );
         let answer = self.broker_get(&path, session)?;
         broker_read_of(&answer, "price instruments")
     }

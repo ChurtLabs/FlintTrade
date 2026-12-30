@@ -529,6 +529,7 @@ pub fn by_id(book: &FeedInstruments) -> Option<PriceInstruments> {
         options: PriceOptions {
             expiry: book.options.expiry,
             lot_size: book.options.lot_size,
+            expiries: Vec::new(),
             contracts: book
                 .options
                 .contracts

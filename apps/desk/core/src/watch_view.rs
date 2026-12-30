@@ -3,6 +3,7 @@
 //! choices, and what a widget saved. Nothing here draws, and no price is
 //! made up: a symbol without a quote shows dashes.
 
+use flinttrade_core::codes::OptionKind;
 use flinttrade_view::words::desk;
 use serde_json::Value;
 
@@ -32,8 +33,8 @@ pub fn option_choices(underlying: Underlying, strikes: &[Strike]) -> Vec<Instrum
         .iter()
         .flat_map(|&strike| {
             [
-                Instrument::Call { underlying, strike },
-                Instrument::Put { underlying, strike },
+                Instrument::option(underlying, OptionKind::Call, strike),
+                Instrument::option(underlying, OptionKind::Put, strike),
             ]
         })
         .collect()

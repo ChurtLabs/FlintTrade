@@ -187,12 +187,6 @@ pub struct WatchRow {
     pub priced: bool,
 }
 
-/// The fields of a row the table compares, in the table's columns: the
-/// four shown, then what the cells drawn here read past their text.
-const FIELDS: [&str; 9] = [
-    "c0", "c1", "c2", "c3", "name", "tone", "priced", "key", "place",
-];
-
 /// The edit column's index, after the four figures.
 const EDIT: u32 = 2;
 
@@ -633,34 +627,6 @@ fn add_or_scan(key: String, add: Option<AddMenu>, scan: Option<String>) -> AnyEl
         .into_element()
 }
 
-/// Where a row stands in the list, which its move buttons read.
-fn place(row: usize, len: usize) -> &'static str {
-    match (row == 0, row + 1 == len) {
-        (true, true) => "only",
-        (true, false) => "first",
-        (false, true) => "last",
-        (false, false) => "",
-    }
-}
-
-/// The table's rows as the table compares them: a change to any field
-/// draws that row's cells again, and no other row's.
-fn table_rows(t: &WatchTable) -> DataTableRows {
-    let len = t.rows.len();
-    let tone = |r: &WatchRow| format!("{:?}", r.tone);
-    let priced = |r: &WatchRow| if r.priced { "1" } else { "0" };
-    DataTableRows::new(len)
-        .texts(FIELDS[0], t.rows.iter().map(|r| r.symbol.as_str()))
-        .texts(FIELDS[1], t.rows.iter().map(|r| r.last.as_str()))
-        .texts(FIELDS[2], t.rows.iter().map(|r| r.change.as_str()))
-        .texts(FIELDS[3], t.rows.iter().map(|r| r.change_pct.as_str()))
-        .texts(FIELDS[4], t.rows.iter().map(|r| r.name.as_str()))
-        .texts(FIELDS[5], t.rows.iter().map(tone))
-        .texts(FIELDS[6], t.rows.iter().map(priced))
-        .texts(FIELDS[7], t.rows.iter().map(|r| r.key.as_str()))
-        .texts(FIELDS[8], (0..len).map(|i| place(i, len)))
-}
-
 /// The rows: NSH's `DataTable`, kept as the figures change.
 fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
     let columns = computed(move || {
@@ -671,7 +637,7 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
                 .enumerate()
                 .map(|(i, title)| {
                     let mut c = DataTableColumn::default();
-                    c.key = FIELDS[i.min(3)].into();
+                    c.key = format!("c{i}").into();
                     c.title = Some(title.clone().into());
                     // Wide enough for a change of +1,300.00 (+1.00%).
                     let width = [96.0, 136.0][i.min(1)];
@@ -700,7 +666,9 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
             out
         })
     });
-    let data = computed(move || table.with(table_rows));
+    // Only how many rows there are: the table draws a whole row again when
+    // its text here changes, and each cell below follows its own.
+    let data = computed(move || DataTableRows::new(table.with(|t| t.rows.len())));
     let chosen_classes = computed(move || {
         table.with(|t| {
             t.rows
@@ -750,67 +718,78 @@ fn rows(key: String, table: Memo<WatchTable>) -> AnyElement {
         .into_element()
 }
 
-/// One cell, read from the rows the host sent last. It is drawn again only
-/// when its row's fields change, so it reads them untracked.
+/// One cell, following its own part of the rows the host sent last: a
+/// price that moves leaves the row's buttons where they are, or one replaced
+/// under a press would never hear it.
 fn cell(key: &str, table: Memo<WatchTable>, at: &DataTableCell) -> AnyElement {
     let (row, column) = (at.row as usize, at.column);
-    let (found, len, buttons) = table.with_untracked(|t| {
-        (
-            t.rows.get(row).cloned().unwrap_or_default(),
-            t.rows.len(),
-            t.buttons.clone(),
-        )
-    });
+    let found = computed(move || table.with(|t| t.rows.get(row).cloned().unwrap_or_default()));
     match column {
-        0 => view()
-            .size_full()
-            .justify_center()
-            .child(
-                text(found.symbol)
-                    .text_sm()
-                    .number_of_lines(1)
-                    .text_color(move || theme().foreground),
-            )
-            .child(
-                text(found.name)
-                    .text_xs()
-                    .number_of_lines(1)
-                    .text_color(move || theme().muted_foreground),
-            )
-            .into_element(),
-        1 => {
-            let last = if found.priced {
-                Tone::Plain
-            } else {
-                Tone::Muted
-            };
-            let (change, tone) = (
-                format!("{} ({})", found.change, found.change_pct),
-                found.tone,
-            );
-            view()
-                .size_full()
-                .justify_center()
-                .items_end()
-                .child(
-                    text(found.last)
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .font_family(numbers)
-                        .tabular_nums()
-                        .text_color(move || ink(last)),
-                )
-                .children(found.priced.then(|| {
-                    text(change)
-                        .text_xs()
-                        .font_family(numbers)
-                        .tabular_nums()
-                        .text_color(move || ink(tone))
-                }))
-                .into_element()
+        0 => {
+            let names = computed(move || found.with(|r| (r.symbol.clone(), r.name.clone())));
+            dynamic(move || {
+                let (symbol, name) = names.get();
+                view()
+                    .size_full()
+                    .justify_center()
+                    .child(
+                        text(symbol)
+                            .text_sm()
+                            .number_of_lines(1)
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text(name)
+                            .text_xs()
+                            .number_of_lines(1)
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .into_element()
+            })
+            .into_element()
         }
-        _ => edit_buttons(key, &found.key, row, len, buttons),
+        1 => dynamic(move || price_cell(found.get())).into_element(),
+        _ => {
+            let key = key.to_owned();
+            let held = computed(move || {
+                (
+                    found.with(|r| r.key.clone()),
+                    table.with(|t| (t.rows.len(), t.buttons.clone())),
+                )
+            });
+            dynamic(move || {
+                let (symbol, (len, buttons)) = held.get();
+                edit_buttons(&key, &symbol, row, len, buttons)
+            })
+            .into_element()
+        }
     }
+}
+
+/// A row's last price over its change.
+fn price_cell(row: WatchRow) -> AnyElement {
+    let last = if row.priced { Tone::Plain } else { Tone::Muted };
+    let (change, tone) = (format!("{} ({})", row.change, row.change_pct), row.tone);
+    view()
+        .size_full()
+        .justify_center()
+        .items_end()
+        .child(
+            text(row.last)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(last)),
+        )
+        .children(row.priced.then(|| {
+            text(change)
+                .text_xs()
+                .font_family(numbers)
+                .tabular_nums()
+                .text_color(move || ink(tone))
+        }))
+        .into_element()
 }
 
 /// A row's move up, move down and remove buttons.
@@ -907,25 +886,5 @@ mod tests {
         let json = serde_json::to_value(&screen).unwrap();
         assert_eq!(json["shows"], "lists");
         assert_eq!(serde_json::from_value::<Watchlists>(json).unwrap(), screen);
-    }
-
-    #[test]
-    fn a_tick_changes_only_its_rows_fields() {
-        let before = table(3);
-        let mut after = before.clone();
-        after.rows[1].last = "101.50".into();
-        let (a, b) = (table_rows(&before), table_rows(&after));
-        assert_eq!(a.len(), b.len());
-        assert_ne!(a, b);
-        // The same rows give the same fields, so the table keeps them.
-        assert_eq!(table_rows(&before), a);
-    }
-
-    #[test]
-    fn a_rows_place_names_its_ends() {
-        assert_eq!(place(0, 1), "only");
-        assert_eq!(place(0, 3), "first");
-        assert_eq!(place(1, 3), "");
-        assert_eq!(place(2, 3), "last");
     }
 }

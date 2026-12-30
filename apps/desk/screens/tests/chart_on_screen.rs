@@ -318,6 +318,21 @@ fn the_corner_prices_ask_the_host_only_where_they_can_be_pressed() {
     );
     show(&host, quoted(true));
     app.wait_for("label:Add a buy leg").expect("a button");
+    // A price that moves leaves both where they are: one replaced under a
+    // press would never hear it.
+    let sides = |app: &Headless| {
+        ["id:chart-sell", "id:chart-buy"].map(|id| app.screen().id(id).expect("a button"))
+    };
+    let before = sides(&app);
+    let mut moved = chart(0, 24_006.0);
+    moved.quotes = Some(Quotes {
+        sell: ("112.80".into(), "Sell".into()),
+        buy: ("112.95".into(), "Buy".into()),
+        ..quotes(true)
+    });
+    show(&host, widget(Some(moved)));
+    app.wait_for("text:112.80").expect("the new bid");
+    assert_eq!(sides(&app), before);
     app.press("id:chart-buy").expect("the ask");
     let seen = acts_until(&mut app, &acts, |a| {
         inputs(a, 0).contains(&ChartInput::Quote { sell: false })
