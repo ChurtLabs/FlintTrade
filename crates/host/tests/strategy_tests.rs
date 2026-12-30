@@ -14,14 +14,18 @@ use std::time::Duration;
 
 use feed::*;
 use flinttrade_core::data::bar::Bar;
+use flinttrade_core::data::nse_events::{Event, EventKind};
 use flinttrade_core::data::time::BarInterval;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_feed::listed::Listed;
 use flinttrade_host::history::History;
 use flinttrade_host::listed::ListedBook;
+use flinttrade_host::nse_days::DailyRoutes;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::strategy_tests::{Download, StrategyTests};
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_store::candles::{Candles, Downloaded, Series};
+use flinttrade_store::events::Events;
 use flinttrade_store::strategies::StrategiesDb;
 use flinttrade_strategy::code;
 use serde_json::{Value, json};
@@ -169,14 +173,30 @@ async fn host(workspace: &Path, program: PathBuf, expected: &[u8]) -> Running {
     let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
     let (server, silent) = server(wheel()).await;
     let base = format!("http://{server}");
-    let history =
-        History::new(&base, Arc::new(ListedBook::default()), clock, workspace).expect("history");
+    let files = DailyRoutes::new(&base, &base, Arc::clone(&clock), workspace).expect("files");
+    let book = Arc::new(ListedBook::default());
+    let listed = json!([{"segment": "NSE_EQ", "name": "ITC", "isin": "INE154A01025",
+        "instrument_key": "NSE_EQ|INE154A01025", "trading_symbol": "ITC", "instrument_type": "EQ"}]);
+    let listed = Listed::from_upstox(listed.to_string().as_bytes()).expect("a list");
+    book.load(
+        flinttrade_engine::market::Exchange::Nse,
+        date!(2026 - 12 - 18),
+        listed,
+    );
+    let history = History::new(&base, Arc::clone(&book), clock, workspace).expect("history");
     let download = Download {
         url: Box::leak(format!("{base}/python").into_boxed_str()),
         bytes: expected.len() as u64,
         sha256: Sha256::digest(expected).into(),
     };
-    let tests = StrategyTests::new(Arc::new(history), workspace, program, download).expect("tests");
+    let tests = StrategyTests::new(
+        Arc::new(history),
+        (book, files),
+        workspace,
+        program,
+        download,
+    )
+    .expect("tests");
     let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .expect("bind");
@@ -279,7 +299,77 @@ async fn a_corrected_candle_is_used_as_first_known() {
     assert_eq!(result["open_units"], "1", "a rising candle: {shown}");
     assert_eq!(
         result["prices"],
-        json!({"as_of": "2026-12-18T10:30:00+05:30", "rescaled": 0, "corrected": 11, "stretched": 0})
+        json!({"as_of": "2026-12-18T10:30:00+05:30", "rescaled": 0, "corrected": 11, "stretched": 0,
+            "breaks": {"found": [], "not_checked": []}})
+    );
+}
+
+/// A share held into its demerger shows a loss no holder had, so the day is
+/// named. A far opening whose file can't be had is named as not looked up,
+/// and one with nothing held into it is not mentioned.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fall_that_is_no_loss_is_named() {
+    let dir = signed_in_workspace();
+    let days = [
+        (date!(2026 - 12 - 08), 100, 101),
+        (date!(2026 - 12 - 09), 120, 121),
+        (date!(2026 - 12 - 10), 121, 122),
+        (date!(2026 - 12 - 11), 90, 91),
+        (date!(2026 - 12 - 14), 70, 71),
+    ];
+    let rows: Vec<_> = days
+        .iter()
+        .map(|&(day, open, close)| Downloaded {
+            open_at: IstDateTime::new(day, Time::MIDNIGHT),
+            end_at: IstDateTime::new(day.next_day().expect("day"), Time::MIDNIGHT),
+            bar: Bar {
+                open: open.into(),
+                high: close.into(),
+                low: open.into(),
+                close: close.into(),
+                volume: None,
+                oi: None,
+            },
+        })
+        .collect();
+    let at = IstDateTime::new(
+        date!(2026 - 12 - 18),
+        Time::from_hms(8, 0, 0).expect("time"),
+    );
+    let series = Series {
+        contract: "NSE:INE154A01025",
+        interval: BarInterval::DAY,
+        source: "upstox",
+    };
+    let covered = (date!(2026 - 12 - 01), date!(2026 - 12 - 17));
+    Candles::open(dir.path())
+        .and_then(|mut store| store.save(series, covered, at, &rows))
+        .expect("saved");
+    let told = Event {
+        symbol: "ITC".to_owned(),
+        kind: EventKind::Action,
+        day: Some(date!(2026 - 12 - 11)),
+        record_day: None,
+        moved_from: None,
+        purpose: "DEMERGER".to_owned(),
+    };
+    Events::open(dir.path())
+        .and_then(|mut events| events.save(date!(2026 - 12 - 11), at, &[told]))
+        .expect("saved");
+
+    let host = host(dir.path(), PathBuf::from("none"), b"").await;
+    let buys = r#"strategy("Hold", candle="1d", holding="overnight")
+
+def on_candle():
+    if close > open and position == 0:
+        buy(units=1)
+"#;
+    let ask = json!({"strategy": code::read(buys).expect("the strategy"), "from": "2026-12-08"});
+    let shown = host.test(&body(&ask)).await;
+    assert_eq!(
+        shown["result"]["prices"]["breaks"],
+        json!({"found": [{"day": "2026-12-11", "causes": ["DEMERGER"]}], "not_checked": ["2026-12-14"]}),
+        "{shown}"
     );
 }
 

@@ -117,7 +117,7 @@ impl Lab {
     /// Opens the prices of the workspace at `workspace`.
     ///
     /// Not in a program that has one of its files open already: the two would
-    /// not see each other's changes. Read with [`history`] there.
+    /// not see each other's changes. Read with [`history`] and [`breaks`] there.
     ///
     /// # Errors
     ///
@@ -236,17 +236,7 @@ impl Lab {
         days: (Date, Date),
         as_of: IstDateTime,
     ) -> Result<BTreeMap<Date, Vec<String>>, LabError> {
-        let mut breaks: BTreeMap<Date, Vec<String>> = BTreeMap::new();
-        for told in self.events.read(symbol, days, as_of)? {
-            let event = told.event;
-            let Some(day) = event.day.filter(|day| *day >= days.0 && *day <= days.1) else {
-                continue;
-            };
-            if event.kind == EventKind::Action && !told.replaced && moves_price(&event.purpose) {
-                breaks.entry(day).or_default().push(event.purpose);
-            }
-        }
-        Ok(breaks)
+        breaks(&self.events, symbol, days, as_of)
     }
 }
 
@@ -290,6 +280,31 @@ pub fn history(candles: &Candles, ask: Ask<'_>) -> Result<History, LabError> {
         history.candles = merge(&history.candles, ask.interval, ask.as_of);
     }
     Ok(history)
+}
+
+/// The days in `events` on which the price of `symbol` moves for no trader's
+/// loss or gain, as [`Lab::breaks`] gives them.
+///
+/// # Errors
+///
+/// As [`Lab::breaks`].
+pub fn breaks(
+    events: &Events,
+    symbol: &str,
+    days: (Date, Date),
+    as_of: IstDateTime,
+) -> Result<BTreeMap<Date, Vec<String>>, LabError> {
+    let mut breaks: BTreeMap<Date, Vec<String>> = BTreeMap::new();
+    for told in events.read(symbol, days, as_of)? {
+        let event = told.event;
+        let Some(day) = event.day.filter(|day| *day >= days.0 && *day <= days.1) else {
+            continue;
+        };
+        if event.kind == EventKind::Action && !told.replaced && moves_price(&event.purpose) {
+            breaks.entry(day).or_default().push(event.purpose);
+        }
+    }
+    Ok(breaks)
 }
 
 /// Whether an action moves the price in a way the source leaves in. A text
