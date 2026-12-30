@@ -1,4 +1,4 @@
-//! MCX contracts in Practice: a lot is counted in price units, a sale first
+//! MCX and currency contracts in Practice: a lot is counted in price units, a sale first
 //! needs no broker's margin, and nobody is left holding one when it ends.
 
 mod support;
@@ -18,16 +18,26 @@ use time::{Date, Time};
 const ZINC: &str = "ZINCMINI31DEC26FUT";
 /// Ends in money on 18 January.
 const CRUDE: &str = "CRUDEOILM18JAN27FUT";
+/// Its lot of 5,000 kg is more units than MCX's old cap on one order.
+const LEAD: &str = "LEAD29JAN27FUT";
+/// Trades until 12:30 on Tuesday 29 December.
+const DOLLAR: &str = "USDINR29DEC26FUT";
 const CRUDE_CALL: &str = "CRUDEOILM14JAN276000CE";
 
-fn ready(on: Date, at: Time) -> (Engine, Shared) {
+fn ready(day: Date, at: Time) -> (Engine, Shared) {
     let (engine, world) = support::engine();
     world.with(|w| {
-        w.now = Some(IstDateTime::new(on, at));
+        w.now = Some(IstDateTime::new(day, at));
         w.unit_margin = None;
-        for (symbol, lot_size) in [(ZINC, 1_000), (CRUDE, 10), (CRUDE_CALL, 10)] {
+        for (symbol, lot_size) in [
+            (ZINC, 1_000),
+            (CRUDE, 10),
+            (CRUDE_CALL, 10),
+            (LEAD, 5_000),
+            (DOLLAR, 1_000),
+        ] {
             w.terms.insert(
-                format!("MCX:{symbol}"),
+                format!("{}:{symbol}", on(symbol)),
                 ContractTerms {
                     lot_size,
                     freeze: None,
@@ -38,9 +48,13 @@ fn ready(on: Date, at: Time) -> (Engine, Shared) {
     (engine, world)
 }
 
+fn on(symbol: &str) -> &'static str {
+    if symbol == DOLLAR { "CDS" } else { "MCX" }
+}
+
 fn tick(engine: &Engine, world: &Shared, symbol: &str, price: &str) {
     let now = world.with(|w| w.now).expect("now");
-    engine.on_tick("MCX", symbol, d(price), now);
+    engine.on_tick(on(symbol), symbol, d(price), now);
 }
 
 fn send(engine: &Engine, world: &Shared, symbol: &str, action: &str, quantity: u32) -> Response {
@@ -48,7 +62,7 @@ fn send(engine: &Engine, world: &Shared, symbol: &str, action: &str, quantity: u
     // No market order goes on an option.
     let option = symbol == CRUDE_CALL;
     let body: Value = json!({
-        "symbol": symbol, "exchange": "MCX", "action": action, "quantity": quantity,
+        "symbol": symbol, "exchange": on(symbol), "action": action, "quantity": quantity,
         "product": "NRML", "order_type": if option { "LIMIT" } else { "MARKET" },
         "price": if option { 150 } else { 0 },
         "broker": "upstox", "account_id": "A1"
@@ -78,6 +92,15 @@ fn a_future_is_bought_and_sold_first_in_whole_lots() {
     assert!((d("41500")..d("42500")).contains(&blocked), "{blocked}");
     let part = send(&engine, &world, CRUDE, "SELL", 15);
     assert_eq!(part.status, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn a_large_contracts_lots_fit_in_one_order() {
+    let (engine, world) = ready(date!(2026 - 12 - 22), time!(21:00));
+    tick(&engine, &world, LEAD, "190");
+    let answer = send(&engine, &world, LEAD, "BUY", 5_000);
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(net(&engine, LEAD), 5_000);
 }
 
 #[test]
@@ -133,4 +156,32 @@ fn one_kept_past_its_expiry_closes_at_its_last_price() {
     let done = engine.practice_square_off();
     assert_eq!((done.closed.len(), done.needs_price.len()), (1, 0));
     assert_eq!(net(&engine, ZINC), 0);
+}
+
+#[test]
+fn a_currency_future_is_closed_before_midday_on_its_last_day() {
+    let day = date!(2026 - 12 - 29);
+    let (engine, world) = ready(day, time!(11:00));
+    tick(&engine, &world, DOLLAR, "93.8625");
+    let answer = send(&engine, &world, DOLLAR, "SELL", 2_000);
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(
+        answer.body["delivery"]["warning"],
+        "This US Dollar contract is about to expire. \
+         Practice closes your position at 12:15 on 29 December."
+    );
+    // 3% of ₹1,87,725.
+    let blocked = engine.with_state(|state| state.practice.book.capital.used_margin);
+    assert!((d("5600")..d("5700")).contains(&blocked), "{blocked}");
+
+    world.with(|w| w.now = Some(IstDateTime::new(day, time!(12:14))));
+    tick(&engine, &world, DOLLAR, "93.8600");
+    assert!(engine.practice_square_off().closed.is_empty(), "too early");
+    world.with(|w| w.now = Some(IstDateTime::new(day, time!(12:15))));
+    tick(&engine, &world, DOLLAR, "93.8600");
+    assert_eq!(engine.practice_square_off().closed.len(), 1);
+    assert_eq!(net(&engine, DOLLAR), 0);
+
+    let late = send(&engine, &world, DOLLAR, "BUY", 1_000);
+    assert_eq!(late.body["code"], "commodity_ending");
 }

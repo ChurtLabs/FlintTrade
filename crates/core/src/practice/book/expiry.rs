@@ -21,6 +21,7 @@ use time::Date;
 
 use super::{Charging, clean, estimate_margin, price_in_range};
 use crate::codes::{Product, Side};
+use crate::instrument::commodity::in_tables;
 use crate::ist::IstDateTime;
 use crate::orders::charges::{ChargeBreakdown, classify_fill, option_exercise_stt};
 use crate::orders::expiry::contract_expiry_date;
@@ -107,7 +108,7 @@ impl Contract {
     /// underlying's close.
     fn read(symbol: &str, exchange: &str) -> Option<Self> {
         // Closed before they end: `PracticeBook::leave_commodities`.
-        if exchange == "MCX" {
+        if in_tables(exchange) {
             return None;
         }
         let (underlying, code, kind) = if let Some(option) = parse_option_symbol(symbol) {

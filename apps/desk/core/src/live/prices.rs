@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::Side;
+use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{self, Calendar, Venue, is_market_open};
 use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
@@ -600,18 +600,20 @@ impl LivePrices {
     ///
     /// The broker's own word that NFO has closed (a holiday the desk's
     /// calendar does not know, say) counts as closed too. While the desk
-    /// follows a commodity, MCX's evening counts as open.
+    /// follows a commodity or a currency, that market's own hours count as
+    /// open too.
     #[must_use]
     pub fn feed_word(&self, now: IstDateTime, open: bool) -> Feed {
-        let evening = || {
-            self.book.as_ref().is_some_and(IdBook::has_commodity)
+        let trades = |exchange, venue| {
+            self.book.as_ref().is_some_and(|book| book.has_of(exchange))
                 && is_market_open(
                     &Calendar::default(),
-                    Venue::Mcx,
+                    venue,
                     now,
                     &session::Instrument::SEGMENT,
                 )
         };
+        let evening = || trades(Exchange::Mcx, Venue::Mcx) || trades(Exchange::Cds, Venue::Cds);
         feed_word(
             self.stage,
             self.last_price_at,

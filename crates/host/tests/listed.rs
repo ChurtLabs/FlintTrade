@@ -65,6 +65,7 @@ fn nse_file() -> Vec<u8> {
         contract("NSE_FO", "CE", 2, itc, 262.5),
         contract("NSE_FO", "FUT", 3, nifty, 0.0),
         contract("NSE_FO", "PE", 4, nifty, 26000.0),
+        contract("NCD_FO", "FUT", 5, ("USDINR", "NSE_COM|1"), 0.0),
     ]))
 }
 
@@ -494,4 +495,25 @@ async fn lists_commodities_with_what_a_lot_holds_and_the_last_day_in_them() {
         .get(&format!("{INSTRUMENTS}?underlying=ZINC&expiry=2027-01-28"))
         .await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_currencies_from_nses_file() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), true, trading()).await;
+    let answer = host.loaded("/api/v1/prices/currencies").await;
+    assert_eq!(
+        answer["commodities"],
+        json!([{
+            "code": "USDINR", "name": "US Dollar", "lot": "1,000 dollars", "per": "dollar",
+            "price_units": 1000, "margin_pct": 3, "delivers": false, "options": null,
+            "futures": [{"instrument": "CDS:5", "expiry": "2026-12-24", "last_day": "2026-12-24"}],
+        }])
+    );
+    let dollar = host
+        .loaded(&format!("{INSTRUMENTS}?underlying=USDINR"))
+        .await;
+    assert_eq!(dollar["index"]["instrument"], "CDS:5");
+    assert_eq!(dollar["future"]["lot_size"], 1_000);
+    assert_eq!(dollar["future"]["price_step"], "0.0025");
 }

@@ -16,6 +16,8 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::{en_in, words::desk};
 
+use crate::live_check;
+
 use crate::candles::{Series, decimal};
 use crate::depth::{self, Depth, LEVELS};
 use crate::feed::Feed;
@@ -109,7 +111,7 @@ fn in_day(last: Option<f64>, low: Option<f64>, high: Option<f64>) -> Option<f32>
 }
 
 fn price(value: Decimal) -> String {
-    en_in::number(value, 2)
+    en_in::price(value)
 }
 
 /// Works out the widget's figures for `instrument` from `feed`, with
@@ -313,7 +315,7 @@ pub fn build_live(
                 ),
                 _ => desk::NOT_AVAILABLE.to_owned(),
             };
-            (en_in::rupees(q.last, 2), change, q.up())
+            (live_check::price_words(q.last), change, q.up())
         }
         None => (
             desk::NOT_AVAILABLE.to_owned(),

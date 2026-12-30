@@ -2,7 +2,7 @@
 //! find, and each underlying's futures and options.
 //!
 //! Read from Upstox's daily instrument file for one exchange (`NSE.json`,
-//! `BSE.json`, `MCX.json`), which needs no sign-in. A token names a contract only while
+//! `BSE.json`, `MCX.json`; NSE's has the currency contracts), which needs no sign-in. A token names a contract only while
 //! it lives and is used again after its expiry, so a day's tokens are read
 //! with that day's file.
 
@@ -11,7 +11,7 @@ use std::str::FromStr as _;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
-use flinttrade_core::instrument::commodity::commodity;
+use flinttrade_core::instrument::commodity::{commodity, in_tables};
 use flinttrade_core::ist::IstDateTime;
 use serde::Deserialize;
 use serde_json::Value;
@@ -220,14 +220,15 @@ impl Listed {
                         listed.shares.push(share);
                     }
                 }
-                Some("NSE_FO" | "BSE_FO" | "MCX_FO") => {
+                Some("NSE_FO" | "BSE_FO" | "MCX_FO" | "NCD_FO") => {
                     let _ = listed.contract(row);
                 }
                 _ => {}
             }
         }
-        // MCX lists no shares.
-        let commodities = |underlying: &Underlying| underlying.spot.exchange() == Exchange::Mcx;
+        // MCX lists no shares, and what its and the currency contracts are on
+        // has no price of its own: the nearest future's stands for it.
+        let commodities = |underlying: &Underlying| in_tables(underlying.spot.exchange().code());
         if listed.shares.is_empty() && !listed.underlyings.values().any(commodities) {
             return None;
         }
@@ -248,11 +249,12 @@ impl Listed {
     fn contract(&mut self, row: &Row) -> Option<()> {
         let instrument = row.id()?;
         let symbol = row.underlying_symbol.as_str()?.trim().to_uppercase();
-        let size = commodity(&symbol).filter(|_| instrument.exchange() == Exchange::Mcx);
+        let sized = in_tables(instrument.exchange().code());
+        let size = commodity(&symbol).filter(|one| instrument.exchange() == one.exchange);
         let (spot, lot_size) = match size {
             Some(size) => (instrument.clone(), size.price_units),
             // One whose size is not known has no money to work out.
-            None if instrument.exchange() == Exchange::Mcx => return None,
+            None if sized => return None,
             None => (
                 instrument_for(row.underlying_key.as_str()?).ok()?,
                 row.lot(),
@@ -266,7 +268,10 @@ impl Listed {
             _ => return None,
         };
         let price_step = match size {
-            Some(size) => call.is_none().then(|| size.price_step()),
+            // The file's step for a commodity option is not proven.
+            Some(size) => {
+                (call.is_none() || size.exchange == Exchange::Cds).then(|| size.price_step())
+            }
             None => row.step(),
         };
         let strike = match call {

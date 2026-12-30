@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_view::en_in;
 
 /// Decimals on the price axis and the price tags.
 pub const PRICE_PLACES: u32 = 2;
@@ -48,7 +49,23 @@ pub struct Series {
     pub bar_seconds: i64,
 }
 
+/// How many of the newest candles say what decimals the prices have.
+const LOOKED_AT: usize = 20;
+
 impl Series {
+    /// The decimals its prices are written with: two, or four where the
+    /// newest have them, as a currency's do.
+    #[must_use]
+    pub fn price_places(&self) -> u32 {
+        let newest = self.candles.iter().rev().take(LOOKED_AT);
+        newest
+            .flat_map(|c| [c.open, c.high, c.low, c.close])
+            .chain([self.last])
+            .map(|price| en_in::price_places(decimal_at(price, 4)))
+            .max()
+            .unwrap_or(PRICE_PLACES)
+    }
+
     /// One past the newest candle's index.
     #[must_use]
     pub fn end(&self) -> f64 {
@@ -185,12 +202,18 @@ impl Series {
     }
 }
 
+/// A float price as a decimal at `places` places.
+#[must_use]
+pub fn decimal_at(value: f64, places: u32) -> Decimal {
+    Decimal::try_from(value)
+        .unwrap_or_default()
+        .round_dp(places)
+}
+
 /// A float price as a decimal at two places, for drawings and labels.
 #[must_use]
 pub fn decimal(value: f64) -> Decimal {
-    Decimal::try_from(value)
-        .unwrap_or_default()
-        .round_dp(PRICE_PLACES)
+    decimal_at(value, PRICE_PLACES)
 }
 
 #[cfg(test)]
@@ -289,5 +312,17 @@ mod tests {
         let index = s.index_of(night).expect("index");
         assert!(index > 12.0 && index < 13.0, "{index}");
         assert_eq!(Series::default().time_at(1.0), None);
+    }
+
+    #[test]
+    fn a_currencys_candles_have_four_decimals_and_a_shares_two() {
+        assert_eq!(series().price_places(), 2);
+        let mut dollar = series();
+        dollar.last = 93.8625;
+        assert_eq!(dollar.price_places(), 4);
+        // A float's own error is not a decimal.
+        let mut share = series();
+        share.last = 0.1 + 0.2;
+        assert_eq!(share.price_places(), 2);
     }
 }

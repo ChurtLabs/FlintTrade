@@ -9,11 +9,12 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Product, Side};
-use flinttrade_core::instrument::commodity::{Dated, Ending};
+use flinttrade_core::instrument::commodity::{Dated, Ending, in_tables};
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::expiry::DeliveredContract;
 use flinttrade_core::orders::nse_daily::Measures;
 use http::StatusCode;
-use time::Date;
+use time::{Date, Time};
 
 use crate::live::OrderBody;
 use crate::{Market, Response, words};
@@ -95,26 +96,28 @@ pub fn surveillance_warning(order: &OrderBody, measures: &Measures) -> Option<St
     ))
 }
 
-/// Why a Practice entry in the MCX contract `order` names is refused at `now`:
+/// Why a Practice entry in the MCX or currency contract `order` names is refused at `now`:
 /// its last day is over, or its positions are already being closed
-/// ([`PracticeBook::leave_commodities`]). `closing` is whether the day's
-/// closing time has come.
+/// ([`PracticeBook::leave_commodities`]). `usual` is the exchange's closing
+/// time on other days.
 ///
 /// [`PracticeBook::leave_commodities`]: flinttrade_core::practice::PracticeBook::leave_commodities
 #[must_use]
 pub fn commodity_refusal(
     order: &OrderBody,
     market: &dyn Market,
-    today: Date,
-    closing: bool,
+    now: IstDateTime,
+    usual: Time,
 ) -> Option<Response> {
     let (contract, last) = commodity_ends(order, market)?;
-    if today < last || today == last && !closing {
+    let today = now.date();
+    if today < last || today == last && now.time() < contract.ending.closes_at(usual) {
         return None;
     }
     let why = match contract.ending {
         Ending::Delivery { .. } => "is too close to its delivery days",
         Ending::Cash => "has reached its expiry",
+        Ending::Midday => "stops trading at 12:30 on its last day",
     };
     Some(Response::coded(
         StatusCode::BAD_REQUEST,
@@ -126,16 +129,14 @@ pub fn commodity_refusal(
     ))
 }
 
-/// The MCX contract `order` names and the last day to be in it.
+/// The MCX or currency contract `order` names and the last day to be in it.
 fn commodity_ends(order: &OrderBody, market: &dyn Market) -> Option<(Dated, Date)> {
-    let contract = (order.exchange == "MCX")
-        .then(|| Dated::read(&order.symbol))
-        .flatten()?;
-    let last = contract.last_day(|on| market.trading_day("MCX", on));
+    let contract = Dated::read(&order.exchange, &order.symbol)?;
+    let last = contract.last_day(|on| market.trading_day(&order.exchange, on));
     Some((contract, last))
 }
 
-/// The warning for an entry on `today` in an MCX contract that has at most
+/// The warning for an entry on `today` in an MCX or currency contract that has at most
 /// [`DELIVERY_DAYS`] days left before Practice closes it.
 fn commodity_warning(order: &OrderBody, market: &dyn Market, today: Date) -> Option<String> {
     if order.product == Product::Mis {
@@ -150,16 +151,16 @@ fn commodity_warning(order: &OrderBody, market: &dyn Market, today: Date) -> Opt
             "This {} contract ends with the goods changing hands. Practice closes your position",
             contract.commodity.name
         ),
-        Ending::Cash => format!(
+        Ending::Cash | Ending::Midday => format!(
             "This {} contract is about to expire. Practice closes your position",
             contract.commodity.name
         ),
     };
-    Some(format!(
-        "{why} on the evening of {} {}.",
-        last.day(),
-        last.month()
-    ))
+    let when = match contract.ending {
+        Ending::Midday => "at 12:15 on",
+        Ending::Delivery { .. } | Ending::Cash => "on the evening of",
+    };
+    Some(format!("{why} {when} {} {}.", last.day(), last.month()))
 }
 
 /// The warning for an entry on `today` in a stock's future or option that
@@ -168,7 +169,7 @@ fn commodity_warning(order: &OrderBody, market: &dyn Market, today: Date) -> Opt
 /// day unless it is a weekend, so the warning can only come late by a holiday.
 #[must_use]
 pub fn delivery_warning(order: &OrderBody, market: &dyn Market, today: Date) -> Option<String> {
-    if order.exchange == "MCX" {
+    if in_tables(&order.exchange) {
         return commodity_warning(order, market, today);
     }
     if order.product == Product::Mis {

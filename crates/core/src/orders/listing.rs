@@ -37,7 +37,7 @@ use crate::brokers::dhan::{from_dhan_master_exchange, to_dhan_exchange};
 use crate::brokers::indmoney::{to_indmoney_exchange, to_indmoney_scrip_code};
 use crate::brokers::kotakneo::{to_kotakneo_exchange, to_kotakneo_token};
 use crate::codes::Exchange;
-use crate::instrument::commodity::{Commodity, commodity};
+use crate::instrument::commodity::{Commodity, commodity, in_tables};
 use crate::instrument::symbol::{
     ContractExpiry, ContractSymbol, format_contract, normalise_symbol,
     parse_contract as parse_symbol,
@@ -184,6 +184,7 @@ impl Row {
             "NSE_FO" => Exchange::Nfo,
             "BSE_FO" => Exchange::Bfo,
             "MCX_FO" => Exchange::Mcx,
+            "NCD_FO" => Exchange::Cds,
             _ => return None,
         };
         let kind = match self.instrument_type.as_str()? {
@@ -201,9 +202,10 @@ impl Row {
         if underlying.is_empty() {
             return None;
         }
-        let terms = if exchange == Exchange::Mcx {
+        let terms = if in_tables(exchange.code()) {
+            let one = commodity(&underlying).filter(|one| one.exchange == exchange)?;
             ContractTerms {
-                lot_size: commodity(&underlying)?.price_units.into(),
+                lot_size: one.price_units.into(),
                 freeze: None,
             }
         } else {
@@ -841,8 +843,10 @@ impl ContractListing {
             };
             let step = match &contract {
                 // The file's unit is not proven here.
-                Some((key, _)) if key.exchange == Exchange::Mcx => commodity(&key.underlying)
-                    .filter(|_| key.kind == InstrumentKind::Future)
+                Some((key, _)) if in_tables(key.exchange.code()) => commodity(&key.underlying)
+                    .filter(|one| {
+                        key.kind == InstrumentKind::Future || one.exchange == Exchange::Cds
+                    })
                     .map(Commodity::price_step),
                 // The file gives it in paise.
                 _ => positive(&row.tick_size).map(|paise| paise / Decimal::ONE_HUNDRED),
@@ -1573,7 +1577,7 @@ mod tests {
     }
 
     #[test]
-    fn a_commoditys_lot_is_our_own_and_a_currency_row_gives_no_terms() {
+    fn a_commoditys_and_a_currencys_lot_is_our_own() {
         let listing = listing(&[
             row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
             // Whatever the file counts its lot in.
@@ -1581,8 +1585,9 @@ mod tests {
             row("MCX_FO", "CE", "GOLD", DEC_29, 1),
             row("MCX_FO", "FUT", "CARDAMOM", DEC_29, 1),
             row("NCD_FO", "FUT", "USDINR", DEC_29, 1),
+            row("NCD_FO", "FUT", "EURUSD", DEC_29, 1),
         ]);
-        assert_eq!(listing.len(), 3);
+        assert_eq!(listing.len(), 4);
         let gold = Some(ContractTerms {
             lot_size: 100,
             freeze: None,
@@ -1595,7 +1600,16 @@ mod tests {
         );
         assert_eq!(listing.price_step("MCX", "GOLD29DEC2626000CE"), None);
         assert_eq!(listing.terms("MCX", "CARDAMOM29DEC26FUT"), None);
-        assert_eq!(listing.terms("CDS", "USDINR29DEC26FUT"), None);
+        let dollar = Some(ContractTerms {
+            lot_size: 1_000,
+            freeze: None,
+        });
+        assert_eq!(listing.terms("CDS", "USDINR29DEC26FUT"), dollar);
+        assert_eq!(
+            listing.price_step("CDS", "USDINR29DEC26FUT"),
+            Some(Decimal::new(25, 4))
+        );
+        assert_eq!(listing.terms("CDS", "EURUSD29DEC26FUT"), None);
     }
 
     #[test]

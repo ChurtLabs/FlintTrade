@@ -1,6 +1,7 @@
 //! Each exchange's holidays for the engine's market calendar, from the
-//! host's list ([`crate::holidays`]). MCX gets its announced sessions too: on
-//! most of the shares' holidays it trades in the evening only.
+//! host's list ([`crate::holidays`]). MCX and NSE's currency contracts get
+//! their announced sessions too: on most of the shares' holidays MCX trades in
+//! the evening only.
 //!
 //! While no list for the year is held, the exchange reads as closed
 //! ([`flinttrade_engine::market::LoadedMarket`]).
@@ -26,10 +27,10 @@ pub async fn keep_loaded(
             // A list it refuses drops the one held.
             match holidays.days(exchange.code(), year) {
                 Some(days) => {
-                    let announced = if exchange == Exchange::Mcx {
-                        holidays.announced_for(Venue::Mcx)
-                    } else {
-                        Vec::new()
+                    let announced = match exchange {
+                        Exchange::Mcx => holidays.announced_for(Venue::Mcx),
+                        Exchange::Cds => holidays.announced_for(Venue::Cds),
+                        Exchange::Nse | Exchange::Bse => Vec::new(),
                     };
                     let _ = market.load_with(exchange, year, &days, &announced);
                 }

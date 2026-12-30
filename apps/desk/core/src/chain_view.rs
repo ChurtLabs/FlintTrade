@@ -29,7 +29,7 @@
 use std::collections::BTreeSet;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::{OptionKind, Side as TradeSide};
+use flinttrade_core::codes::{Exchange, OptionKind, Side as TradeSide};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::expiry::years_to_expiry;
 use flinttrade_core::options::forward::{self, ParityQuote};
@@ -410,9 +410,9 @@ impl SideCell {
     }
 }
 
-/// A price to two places, or a dash.
+/// A price, or a dash.
 fn price_text(price: Option<Decimal>) -> String {
-    price.map_or_else(|| desk::NO_VALUE.to_owned(), |p| en_in::number(p, 2))
+    price.map_or_else(|| desk::NO_VALUE.to_owned(), en_in::price)
 }
 
 /// IV in percent to one place (`13.3%`), or No IV.
@@ -659,10 +659,14 @@ pub const LIVE_PARITY_RATE: f64 = 0.0;
 pub const STREAM_MARGIN: usize = 2;
 
 /// The expiry's cut-off for what is written on `on`, on `day`: the close,
-/// 15:30 IST, or 23:30 for a commodity.
+/// 15:30 IST, 23:30 for a commodity, or 12:30 for a currency.
 #[must_use]
 pub fn expiry_cutoff(on: Underlying, day: Date) -> IstDateTime {
-    let hour = if on.commodity().is_some() { 23 } else { 15 };
+    let hour = match on.commodity().map(|one| one.exchange) {
+        None => 15,
+        Some(Exchange::Cds) => 12,
+        Some(_) => 23,
+    };
     IstDateTime::new(day, Time::from_hms(hour, 30, 0).unwrap_or(Time::MIDNIGHT))
 }
 
@@ -1485,6 +1489,19 @@ mod tests {
                     Date::from_calendar_date(2026, Month::December, 22).expect("day")
                 )
             );
+        }
+
+        #[::core::prelude::v1::test]
+        fn a_currencys_options_end_at_half_past_twelve() {
+            let day = Date::from_calendar_date(2027, Month::January, 27).expect("day");
+            let ends = |code: &str| {
+                let on = Underlying::new(code).expect("underlying");
+                let at = expiry_cutoff(on, day).time();
+                (at.hour(), at.minute())
+            };
+            assert_eq!(ends("USDINR"), (12, 30));
+            assert_eq!(ends("CRUDEOIL"), (23, 30));
+            assert_eq!(ends("BANKNIFTY"), (15, 30));
         }
 
         #[::core::prelude::v1::test]

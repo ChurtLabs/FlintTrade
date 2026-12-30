@@ -34,7 +34,7 @@ use std::str::FromStr as _;
 
 use flinttrade_core::{
     Decimal,
-    codes::{Mode, OptionKind, OrderType, Product, Side},
+    codes::{Exchange, Mode, OptionKind, OrderType, Product, Side},
     instrument::commodity::Ending,
     ist::IstDateTime,
     orders::{
@@ -59,6 +59,7 @@ use crate::{
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
     live_account::LiveAccount,
+    live_check,
     order_gate::{
         self, DeskOrder, Entry, Halt, Intent, MIN_LOTS, Refusal, Source, clamp_of, most_of,
         read_note, read_of,
@@ -81,7 +82,7 @@ pub fn products(instrument: Instrument) -> Vec<Product> {
 
 /// The order-rules row that gives the exchange's price range for a limit on
 /// `instrument`; `None` for a share, whose range is its day's circuit, and
-/// for a commodity, whose range MCX sets.
+/// for a commodity or a currency, whose range is not known here.
 fn band_rule(instrument: Instrument) -> Option<&'static str> {
     let on = instrument.written_on()?;
     if on.commodity().is_some() {
@@ -833,7 +834,7 @@ pub fn band(
 }
 
 fn rupees(price: Decimal) -> String {
-    en_in::rupees(price, 2)
+    live_check::price_words(price)
 }
 
 /// The ticket for `form` in `cx`.
@@ -1009,7 +1010,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     });
 
     let value = match (units_count, priced_at) {
-        (Some(units), Some(price)) => rupees(Decimal::from(units) * price),
+        (Some(units), Some(price)) => en_in::rupees(Decimal::from(units) * price, 2),
         _ => desk::NO_VALUE.to_owned(),
     };
 
@@ -1022,8 +1023,13 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             w::LIVE_LOCKED.to_owned(),
             false,
         ),
-        Layout::Live if commodity.is_some() => (
-            w::NO_LIVE_COMMODITY.to_owned(),
+        Layout::Live if let Some(one) = commodity => (
+            if one.exchange == Exchange::Cds {
+                w::NO_LIVE_CURRENCY
+            } else {
+                w::NO_LIVE_COMMODITY
+            }
+            .to_owned(),
             false,
             live_words::send(side_word),
             false,

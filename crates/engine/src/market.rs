@@ -9,11 +9,11 @@
 //! answers only what it can answer for sure, and reads as closed otherwise:
 //!
 //! - Only the NSE venues (NSE, NFO, the NSE indices), the BSE venues (BSE,
-//!   BFO, the BSE indices) and MCX are answered, each from its own exchange's
-//!   holiday list. MCX also needs the sessions the list announces: on most
-//!   NSE holidays it trades from 17:00 only. Every other venue reads as closed and as no trading day,
-//!   so an option market order there is refused and the MIS square-off
-//!   waits.
+//!   BFO, the BSE indices), MCX and NSE's currency contracts (CDS) are
+//!   answered, each from its own holiday list. MCX and CDS also need the
+//!   sessions the list announces: on most NSE holidays MCX trades from 17:00
+//!   only. Every other venue reads as closed and as no trading day, so an
+//!   option market order there is refused and the MIS square-off waits.
 //! - A venue whose exchange has no holiday list for the year asked about
 //!   reads the same way, as the Python's scheduler does before its calendar
 //!   loads and after the year turns.
@@ -75,11 +75,16 @@ pub enum Exchange {
     Bse,
     /// MCX: commodities.
     Mcx,
+    /// NSE's currency contracts: their holidays are the banks' too.
+    Cds,
 }
 
 impl Exchange {
     /// All of them, in the order they are loaded.
-    pub const ALL: [Self; 3] = [Self::Nse, Self::Bse, Self::Mcx];
+    pub const ALL: [Self; 4] = [Self::Nse, Self::Bse, Self::Mcx, Self::Cds];
+    /// The ones with a contract file of their own: NSE's has the currency
+    /// contracts too.
+    pub const FILES: [Self; 3] = [Self::Nse, Self::Bse, Self::Mcx];
     /// The two that list shares.
     pub const SHARES: [Self; 2] = [Self::Nse, Self::Bse];
 
@@ -90,6 +95,7 @@ impl Exchange {
             Self::Nse => "NSE",
             Self::Bse => "BSE",
             Self::Mcx => "MCX",
+            Self::Cds => "CDS",
         }
     }
 
@@ -101,6 +107,7 @@ impl Exchange {
             Venue::Nse | Venue::Nfo | Venue::NseIndex => Some(Self::Nse),
             Venue::Bse | Venue::Bfo | Venue::BseIndex => Some(Self::Bse),
             Venue::Mcx | Venue::McxIndex => Some(Self::Mcx),
+            Venue::Cds => Some(Self::Cds),
             _ => None,
         }
     }
@@ -120,6 +127,7 @@ struct Held {
     nse: Option<(i32, Calendar)>,
     bse: Option<(i32, Calendar)>,
     mcx: Option<(i32, Calendar)>,
+    cds: Option<(i32, Calendar)>,
 }
 
 impl Held {
@@ -128,6 +136,7 @@ impl Held {
             Exchange::Nse => &mut self.nse,
             Exchange::Bse => &mut self.bse,
             Exchange::Mcx => &mut self.mcx,
+            Exchange::Cds => &mut self.cds,
         }
     }
 
@@ -136,6 +145,7 @@ impl Held {
             Exchange::Nse => self.nse.as_ref(),
             Exchange::Bse => self.bse.as_ref(),
             Exchange::Mcx => self.mcx.as_ref(),
+            Exchange::Cds => self.cds.as_ref(),
         }
     }
 }
@@ -342,7 +352,7 @@ mod tests {
             at(datetime!(2026-12-22 12:00))
         ));
         assert_eq!(market.trading_day("BSE", date!(2026 - 12 - 22)), None);
-        for venue in ["CDS", "NCO", "DELTA", "NOPE", ""] {
+        for venue in ["BCD", "NCO", "DELTA", "NOPE", ""] {
             assert!(
                 !market.session_open(venue, "X", at(datetime!(2026-12-22 12:00))),
                 "{venue}"

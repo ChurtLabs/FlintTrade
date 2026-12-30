@@ -193,8 +193,7 @@ pub fn asked(order: &UnclearOrder) -> String {
 /// A price as the exchange writes it: two places, or four where it has them.
 #[must_use]
 pub fn price_words(price: Decimal) -> String {
-    let places = if price.normalize().scale() > 2 { 4 } else { 2 };
-    en_in::rupees(price, places)
+    en_in::rupees(price, en_in::price_places(price))
 }
 
 /// The person's word on one order, made from what was shown.

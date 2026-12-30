@@ -1,4 +1,5 @@
-//! What the Commodities widget works out: MCX's hours today, what a lot is
+//! What the Commodities and the Currency widget work out: the market's hours
+//! today, what a lot is
 //! worth now, and how long a future can still be held.
 
 use flinttrade_core::Decimal;
@@ -8,7 +9,7 @@ use flinttrade_view::engine::{
 };
 use time::{Date, Time, macros::format_description};
 
-/// Where MCX's day stands.
+/// Where the market's day stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hours {
     /// The engine does not know, or its answer was for another day.
@@ -36,7 +37,7 @@ fn hour(text: Option<&String>) -> Option<Time> {
     Time::parse(text?, format_description!("[hour]:[minute]")).ok()
 }
 
-/// MCX's day at `now`, from the engine's answer.
+/// The market's day at `now`, from the engine's answer.
 #[must_use]
 pub fn hours(answer: &PriceCommodities, now: IstDateTime) -> Hours {
     let Some(CommoditySession { opens, closes }) = answer

@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product};
+use flinttrade_core::instrument::commodity::in_tables;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::symbol::parse_option_symbol;
@@ -492,7 +493,7 @@ impl PracticeDesk {
         done
     }
 
-    /// Closes MCX positions whose contract is about to end.
+    /// Closes MCX and currency positions whose contract is about to end.
     fn leave_commodities(
         &mut self,
         marks: &Marks,
@@ -503,17 +504,17 @@ impl PracticeDesk {
             .book
             .positions
             .iter()
-            .any(|p| p.net_qty != 0 && p.exchange == "MCX")
+            .any(|p| p.net_qty != 0 && in_tables(&p.exchange))
             || self
                 .book
                 .orders
                 .iter()
-                .any(|o| o.status == PracticeStatus::Pending && o.exchange == "MCX");
+                .any(|o| o.status == PracticeStatus::Pending && in_tables(&o.exchange));
         if !held {
             return IntradaySquareOff::default();
         }
         work(&mut self.store, &mut self.book, now, None, |book, _| {
-            book.leave_commodities(marks, |on| market.trading_day("MCX", on), now)
+            book.leave_commodities(marks, |exchange, on| market.trading_day(exchange, on), now)
         })
         .unwrap_or_default()
     }

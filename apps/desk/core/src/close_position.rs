@@ -84,7 +84,7 @@ impl Held {
         if let Some(on) = Listed::from_code(&self.exchange) {
             return Share::new(on, &self.symbol).map(Instrument::Share);
         }
-        if !matches!(self.exchange.as_str(), "NFO" | "BFO" | "MCX") {
+        if !matches!(self.exchange.as_str(), "NFO" | "BFO" | "MCX" | "CDS") {
             return None;
         }
         if let Some(option) = parse_option_symbol(&self.symbol) {

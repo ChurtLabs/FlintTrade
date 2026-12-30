@@ -1125,10 +1125,11 @@ impl PracticeBook {
         result
     }
 
-    /// Closes every MCX position, whatever its product, before its contract
-    /// ends: nobody gives or takes goods in Practice. That is at the MCX
-    /// square-off time on [`Dated::last_day`], and at any later time the
-    /// exchange trades. It cancels the orders resting on such a contract and
+    /// Closes every MCX and currency position, whatever its product, before its
+    /// contract ends: nobody gives or takes goods in Practice, and the rate a
+    /// currency contract settles at is not known here. That is on
+    /// [`Dated::last_day`], at the exchange's square-off time or the earlier
+    /// one of [`Ending::closes_at`], and at any later time the exchange trades. It cancels the orders resting on such a contract and
     /// closes the position on the terms of [`Self::square_off_intraday`].
     ///
     /// A contract whose expiry has passed has no more prices, so what is left
@@ -1136,16 +1137,18 @@ impl PracticeBook {
     pub fn leave_commodities(
         &mut self,
         marks: &BTreeMap<String, (Decimal, IstDateTime)>,
-        trading_day: impl Fn(Date) -> Option<bool>,
+        trading_day: impl Fn(&str, Date) -> Option<bool>,
         now: IstDateTime,
     ) -> IntradaySquareOff {
         let today = now.date();
-        let trades_today = trading_day(today) == Some(true);
-        let at_the_time = self.config.square_off_due("MCX", now);
+        let config = self.config.clone();
         // Whether its expiry has passed, for a contract that has to go now.
         let ends = |exchange: &str, symbol: &str| {
-            let contract = (exchange == "MCX").then(|| Dated::read(symbol)).flatten()?;
-            let last = contract.last_day(&trading_day);
+            let contract = Dated::read(exchange, symbol)?;
+            let last = contract.last_day(|on| trading_day(exchange, on));
+            let trades_today = trading_day(exchange, today) == Some(true);
+            let usual = config.square_off_time(exchange);
+            let at_the_time = now.time() >= contract.ending.closes_at(usual);
             let over = contract.expiry < today;
             (over || trades_today && (last < today || last == today && at_the_time)).then_some(over)
         };

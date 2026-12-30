@@ -623,7 +623,7 @@ fn an_exit_goes_on_when_only_the_freeze_is_not_known() {
     let symbol = "USDINR29DEC2685CE";
     world.with(|w| {
         w.terms.insert(
-            format!("CDS:{symbol}"),
+            format!("BCD:{symbol}"),
             ContractTerms {
                 lot_size: 65,
                 freeze: None,
@@ -633,11 +633,11 @@ fn an_exit_goes_on_when_only_the_freeze_is_not_known() {
     hold(&world, "65");
     world.with(|w| {
         w.positions[0].symbol = symbol.to_owned();
-        w.positions[0].exchange = "CDS".to_owned();
+        w.positions[0].exchange = "BCD".to_owned();
     });
     let mut order = call_buy(65);
     order["symbol"] = json!(symbol);
-    order["exchange"] = json!("CDS");
+    order["exchange"] = json!("BCD");
     let entry = send(&engine, &world, PLACE, &live_token(), &order);
     assert_eq!(entry.code(), "quantity_admission", "{:?}", entry.body);
     order["action"] = json!("SELL");

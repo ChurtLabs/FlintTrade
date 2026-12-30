@@ -75,6 +75,22 @@ fn the_evening_is_open_while_a_commodity_is_followed() {
     assert_eq!(word(&crude_answer(), on(13, 20, 0, 0)), FeedWord::Closed);
 }
 
+/// The currency market closes at 17:00, after the shares and before MCX.
+#[test]
+fn a_followed_currency_is_open_until_five() {
+    let mut dollar = crude_answer();
+    dollar.underlying = "USDINR".into();
+    let mut live = LivePrices::default();
+    live.set_book(IdBook::from_engine(&dollar));
+    live.set_stage(Stage::Streaming);
+    let id = dollar.future.instrument.as_str();
+    for (hour, word) in [(16, FeedWord::Live), (18, FeedWord::Closed)] {
+        let now = at(hour, 0, 0);
+        live.apply(&quote(id, "93.8625", now, "93.8575", true), now);
+        assert_eq!(live.feed_word(now, false), word, "{hour}");
+    }
+}
+
 const INDEX: &str = "NSE_INDEX:Nifty 50";
 const FUTURE: &str = "NFO:49229";
 const CALL_26000: &str = "NFO:50112";
