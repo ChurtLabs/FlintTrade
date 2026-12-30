@@ -36,7 +36,7 @@ use flinttrade_brokers::emergency::{
 };
 use flinttrade_brokers::groww::{GrowwAccount, GrowwAdapter};
 use flinttrade_brokers::indmoney::{IndMoneyAccount, IndMoneyAdapter};
-use flinttrade_brokers::kept::{CANCEL_VARIETY, Kept, VARIETY, keeps};
+use flinttrade_brokers::kept::{CANCEL_VARIETY, Kept, VARIETY, WHOLE_VARIETY, keeps};
 use flinttrade_brokers::kotakneo::{KotakNeoAccount, KotakNeoAdapter};
 use flinttrade_brokers::live::{LiveBand, LiveRefusal};
 use flinttrade_brokers::router::{
@@ -68,7 +68,7 @@ use flinttrade_core::safety::lifecycle::{
 };
 use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
-use flinttrade_engine::kept::KeptOrder;
+use flinttrade_engine::kept::{KeptOrder, WithEntry};
 use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_engine::practice::rate_refusal;
@@ -302,7 +302,7 @@ fn random<const N: usize>() -> std::io::Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn place_payload(order: &OrderBody) -> Payload {
+fn place_payload(order: &OrderBody) -> GateOrder {
     let mut signed = GateOrder::new(order.symbol.clone(), order.side.code());
     order.exchange.clone_into(&mut signed.exchange);
     order.product.code().clone_into(&mut signed.product);
@@ -315,7 +315,7 @@ fn place_payload(order: &OrderBody) -> Payload {
     if !order.strategy.is_empty() {
         signed.strategy.clone_from(&order.strategy);
     }
-    signed.payload()
+    signed
 }
 
 /// An exit the broker keeps, with a stop, a target or both.
@@ -342,6 +342,15 @@ fn kept_payload(exit: &KeptOrder) -> Payload {
         signed.price = target;
     }
     signed.payload()
+}
+
+/// What the person must know of a sale of shares on a later day: the
+/// depository's approval ends with the day it is given on.
+fn approval(exit: &KeptOrder) -> Option<&'static str> {
+    let shares = matches!(exit.product, Product::Cnc | Product::Mtf);
+    (shares && exit.side == Side::Sell).then_some(
+        "When its price comes, the broker can sell these shares only with that day's approval at the depository, unless you signed a DDPI or a power of attorney.",
+    )
 }
 
 /// The whole order as it is to be: a broker may take a price or trigger left
@@ -1340,12 +1349,16 @@ impl LiveWriter {
     }
 }
 
-impl LiveOrders for LiveWriter {
-    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
-        let mut order = order.clone();
-        // The door then cuts it to what is open.
-        order.exit_only |= write.reduces;
-        let signed = Order::Place(place_payload(&order));
+impl LiveWriter {
+    /// Sends `signed`, which places `order`.
+    fn sent(
+        &self,
+        write: &LiveWrite<'_>,
+        order: &OrderBody,
+        signed: Payload,
+        last: Option<Decimal>,
+    ) -> Response {
+        let signed = Order::Place(signed);
         let priced = Priced {
             exchange: &order.exchange,
             symbol: &order.symbol,
@@ -1373,6 +1386,57 @@ impl LiveOrders for LiveWriter {
                 self.reads.now().date(),
             ),
         }
+    }
+}
+
+impl LiveOrders for LiveWriter {
+    fn place(&self, write: &LiveWrite<'_>, order: &OrderBody, last: Option<Decimal>) -> Response {
+        let mut order = order.clone();
+        // The door then cuts it to what is open.
+        order.exit_only |= write.reduces;
+        self.sent(write, &order, place_payload(&order).payload(), last)
+    }
+
+    fn takes_whole(&self, selector: &str) -> bool {
+        let broker = selector.split(':').next().unwrap_or_default();
+        Broker::from_code(broker).is_some_and(|broker| keeps(broker).with_entry)
+    }
+
+    fn whole_bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        with: &WithEntry,
+    ) -> Response {
+        let broker = broker_name(write.selector);
+        let (true, Some(stop), Some(target)) = (
+            self.takes_whole(write.selector),
+            with.exit.stop,
+            with.exit.target,
+        ) else {
+            return not_sent(
+                StatusCode::NOT_IMPLEMENTED,
+                "broker_held_unsupported",
+                &format!(
+                    "Not sent. FlintTrade can't leave a stop and a target at {broker} together with an entry yet."
+                ),
+            );
+        };
+        let text = |price: Decimal| price.normalize().to_string();
+        let mut signed = place_payload(entry);
+        WHOLE_VARIETY.clone_into(&mut signed.variety);
+        signed.stop_loss_price = text(stop.trigger);
+        signed.target_price = text(target);
+        signed.trailing_jump = text(with.trail.unwrap_or_default());
+        let mut answer = self.sent(write, entry, signed.payload(), last);
+        if answer.status.is_success() {
+            answer.body["message"] = json!(format!(
+                "Order sent to {broker}, which holds its stop and target, also when FlintTrade is closed."
+            ));
+            answer.body["approval"] = json!(approval(&with.exit));
+        }
+        answer
     }
 
     fn modify(
@@ -1638,18 +1702,13 @@ impl LiveOrders for LiveWriter {
             last: None,
             sells_shares: false,
         };
-        // The depository's approval ends with the day it is given on.
-        let shares = matches!(exit.product, Product::Cnc | Product::Mtf);
-        let approval = (shares && exit.side == Side::Sell).then_some(
-            "When its price comes, the broker can sell these shares only with that day's approval at the depository, unless you signed a DDPI or a power of attorney.",
-        );
         let sent = self.send(write, &order, Some(&priced));
         match sent {
             Ok(ids) => Response::new(
                 StatusCode::OK,
                 json!({
                     "status": "success",
-                    "approval": approval,
+                    "approval": approval(&exit),
                     "order_id": ids.first(),
                     "quantity": exit.quantity.min(order.room()),
                     "stoploss": exit.stop.map(|stop| stop.trigger),

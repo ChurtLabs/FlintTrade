@@ -235,6 +235,24 @@ is by default on Linux and macOS:
   leaves these, as they protect positions, and says how many; closing the
   whole account cancels them first.
 
+  Dhan also takes an entry with its stop and target in one order, a super
+  order, whose stop can follow the price. A bracket with both goes there that
+  way, through the same layers and gate as any entry, and one over the freeze
+  quantity is refused, since each part would need exits of its own. Dhan's
+  documents say that the exits act on what filled of the entry and that one
+  cancels the other. They also say that a position closed by another order may
+  leave them waiting, so FlintTrade watches them as it does a kept exit
+  (`KeptExits`). Dhan can't make the pair smaller, and it goes when its entry
+  is cancelled. So when only a part of the position is left, or the rest of a
+  part-filled entry is cancelled from FlintTrade, a pair of its own is placed
+  for what is open, or a stop of the day for an intraday position, from where
+  the stop had followed the price to; that one no longer follows, and for some
+  seconds there is none. An entry cancelled in Dhan's own app takes its exits
+  along and nothing takes their place. Not tried with a real account: whether
+  an entry that is in can still be cancelled by its own leg to end the pair,
+  whether the stop's price in Dhan's list is the one it has followed to, and
+  how long the pair of a delivery position lasts.
+
   Upstox, Zerodha, Dhan, INDmoney and Kotak Neo say over a WebSocket when an
   order changed (`flinttrade_brokers::news`, `host::brokers::news`), and the
   brackets and kept exits are then looked at about a third of a second later
@@ -247,6 +265,20 @@ is by default on Linux and macOS:
   TradeSmart's SDK can write its token to a log when it listens, and the other
   two are not connected this way yet. None of it has been tried with a real
   account.
+
+  FlintTrade's daily loss limit works only while FlintTrade runs. Dhan can
+  close positions by itself at a loss it was given that day, and a person can
+  ask for that on an account (`host::brokers::loss_exit`, `POST
+  /api/v1/orders/loss-exit`); it is off until they do. It is set a quarter
+  beyond FlintTrade's limit, so that the two do not both close one position,
+  and never at a loss that Dhan counts already. One the person set in Dhan's
+  app is neither replaced nor ended. Dhan's help pages say that it counts and
+  closes intraday and derivative positions, not delivery and MTF, at the
+  market price, and that it lasts for the day. So it is a second line and not
+  the same limit: with a profit on delivery shares Dhan can reach its loss
+  while FlintTrade's figure is still inside. Not tried with a real account:
+  whether `INTRADAY` in the API covers derivatives carried overnight as the
+  app does, and what Dhan answers when none is set.
 
   A broker lists shares bought on earlier days apart from its positions. An
   order that sells them is cut to the shares the account still owns, today's

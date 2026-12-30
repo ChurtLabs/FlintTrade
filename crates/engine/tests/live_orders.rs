@@ -667,6 +667,60 @@ fn a_bracket_hands_its_entry_and_its_one_exit_over_together() {
 }
 
 #[test]
+fn an_entry_goes_with_its_stop_target_and_trail_where_the_broker_holds_them() {
+    let (engine, world) = engine_sending();
+    let place = |extra: &Value| ask(&engine, &world, BRACKET, &bracket_body(extra));
+    let both = json!({"stoploss": "2450", "target": "2600", "trailing_sl": "5"});
+    assert_eq!(place(&both).code(), "trailing_unsupported");
+    world.with(|w| w.takes_whole = true);
+    for (wrong, code) in [
+        (
+            json!({"stoploss": "2450", "trailing_sl": "5"}),
+            "trailing_needs_both",
+        ),
+        (
+            json!({"target": "2600", "trailing_sl": "5"}),
+            "trailing_needs_both",
+        ),
+        (
+            json!({"stoploss": "2510", "target": "2600"}),
+            "exit_wrong_side",
+        ),
+        (
+            json!({"stoploss": "2450", "target": "2490"}),
+            "exit_wrong_side",
+        ),
+        (
+            json!({"stoploss": "2450", "target": "2600", "trailing_sl": "50.05"}),
+            "trail_too_wide",
+        ),
+    ] {
+        let answer = place(&wrong);
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{wrong}");
+        assert_eq!(answer.code(), code, "{wrong} {:?}", answer.body);
+    }
+    assert!(world.with(|w| w.sent.is_empty()));
+
+    let answer = place(&both);
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(answer.body["legs"], json!(["entry", "stop_loss", "target"]));
+    let sent = world.with(|w| w.sent.remove(0));
+    assert_eq!((sent.what, sent.trail), ("whole_bracket", Some(d("5"))));
+    let exit = sent.kept.expect("exits");
+    assert_eq!((exit.side, exit.quantity), (Side::Sell, 1));
+    let stop = exit.stop.expect("stop");
+    assert_eq!((stop.trigger, exit.target), (d("2450"), Some(d("2600"))));
+    assert!(stop.limit < stop.trigger);
+
+    // One of them alone is still sent as the entry fills.
+    let (engine, world) = engine_sending();
+    world.with(|w| w.takes_whole = true);
+    let one = bracket_body(&json!({"stoploss": "2450"}));
+    assert_eq!(ask(&engine, &world, BRACKET, &one).status, StatusCode::OK);
+    assert_eq!(world.with(|w| w.sent.remove(0)).what, "bracket");
+}
+
+#[test]
 fn a_brackets_exit_sits_on_the_contracts_own_price_step() {
     let (engine, world) = engine_sending();
     world.with(|w| w.price_steps.insert("NSE:RELIANCE".to_owned(), d("2.5")));
@@ -806,4 +860,37 @@ fn nothing_is_kept_that_could_open_a_position_or_never_fire() {
     let locked = post(KEPT_EXIT, Some(&locked_live_token()), &stop(6));
     assert_eq!(engine.handle(&locked).code(), "live_locked");
     assert_eq!(world.with(|w| w.sent.len()), 1);
+}
+
+#[test]
+fn a_person_asks_for_the_brokers_own_loss_exit_and_an_ai_cannot() {
+    const LOSS_EXIT: &str = "/api/v1/orders/loss-exit";
+    let (engine, world) = engine_sending();
+    let body = |on: Option<Value>| {
+        let mut body = json!({"broker": "dhan", "account_id": "A1"});
+        if let Some(on) = on {
+            body["on"] = on;
+        }
+        body
+    };
+    for (on, what) in [
+        (None, "loss_exit"),
+        (Some(json!(true)), "loss_exit_on"),
+        (Some(json!(false)), "loss_exit_off"),
+    ] {
+        let answer = ask(&engine, &world, LOSS_EXIT, &body(on));
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        let sent = world.with(|w| w.sent.remove(0));
+        assert_eq!((sent.what, sent.selector.as_str()), (what, "dhan:A1"));
+    }
+    let answer = ask(&engine, &world, LOSS_EXIT, &body(Some(json!("yes"))));
+    assert_eq!(answer.code(), "on_invalid");
+    let mut by_ai = post(LOSS_EXIT, Some(&live_token()), &body(Some(json!(false))));
+    by_ai.in_process = Some(InProcess::Ai(AiSource::Codex));
+    assert_eq!(engine.handle(&by_ai).code(), "ai_route_closed");
+    by_ai.in_process = Some(InProcess::ExecutionBinding);
+    assert_eq!(engine.handle(&by_ai).code(), "person_only");
+    let practice = engine.handle(&post(LOSS_EXIT, Some(&practice_token()), &body(None)));
+    assert_eq!(practice.code(), "practice_unsupported");
+    assert!(world.with(|w| w.sent.is_empty()));
 }

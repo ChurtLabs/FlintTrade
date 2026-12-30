@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use flinttrade_brokers::account::MarginFor;
 use flinttrade_brokers::kept::Kept as KeptAtBroker;
+use flinttrade_brokers::loss_exit::LossExit;
 use flinttrade_brokers::{BrokerAccount, BrokerSession, ReadError};
 use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
@@ -717,8 +718,11 @@ impl LiveReads {
         let funds = books.funds.as_ref()?;
         let pnl = today::profit(&added.nets, &prices).ok()?;
         let rupees = |currency: &Option<String>| money(currency.as_ref()) == RUPEES;
+        let mut traded = added.nets.clone();
+        traded.retain(|net| !matches!(net.product, Product::Cnc | Product::Mtf));
         Some(AccountDay {
             pnl,
+            traded: today::profit(&traded, &prices).ok()?,
             opening: opening(desk.at, funds, Some(pnl)),
             rupees: rupees(&funds.currency)
                 && books.positions.iter().all(|row| rupees(&row.currency)),
@@ -757,6 +761,28 @@ impl LiveReads {
     pub(super) fn kept_at_broker(&self, desk: &Desk) -> Option<Vec<KeptAtBroker>> {
         let kept = self.wait(desk.broker.kept(&desk.session))?;
         whole_book(Ok(self.heard(desk, kept)?))
+    }
+
+    /// The broker's own daily loss exit; `None` when it did not say.
+    pub(super) fn loss_exit(&self, desk: &Desk) -> Option<Option<LossExit>> {
+        let on = self.wait(desk.broker.loss_exit(&desk.session))?;
+        self.heard(desk, on)
+    }
+
+    /// Asks the broker to close positions at `loss` today. Read what it has
+    /// to know whether it does.
+    pub(super) fn set_loss_exit(&self, desk: &Desk, loss: Decimal) {
+        if let Some(set) = self.wait(desk.broker.set_loss_exit(&desk.session, loss)) {
+            self.heard(desk, set);
+        }
+    }
+
+    /// Asks the broker to end its daily loss exit. Read what it has to know
+    /// whether it did.
+    pub(super) fn end_loss_exit(&self, desk: &Desk) {
+        if let Some(ended) = self.wait(desk.broker.end_loss_exit(&desk.session)) {
+            self.heard(desk, ended);
+        }
     }
 
     /// FlintTrade's symbol for the contract of an exit the broker keeps.

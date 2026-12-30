@@ -17,12 +17,12 @@ use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, is_canonical_order_id};
-use crate::kept::{CANCEL_VARIETY, KeptExit};
+use crate::kept::{CANCEL_VARIETY, KeptExit, entry_of};
 use crate::request::Exit;
 use crate::split::one_by_one;
 use crate::transport::encode;
 
-const SUPER_PATH: &str = "/v2/super/orders";
+pub(super) const SUPER_PATH: &str = "/v2/super/orders";
 pub(super) const FOREVER_PATH: &str = "/v2/forever/orders";
 const ALERTS_PATH: &str = "/v2/alerts/orders";
 
@@ -156,6 +156,12 @@ impl<R: InstrumentResolver> Broker for DhanAdapter<R> {
             .instrument_key(&fields.symbol, &fields.exchange)
             .ok_or(WriteError::InstrumentUnresolved)?;
         let most = self.names.most_per_order(&key);
+        if orders::is_whole(fields) {
+            let entry = orders::with_exits(&self.wire.user_id, fields, &key, most, tag)?;
+            return Ok(PlaceAck {
+                order_ids: vec![self.send(SUPER_PATH, entry).await?],
+            });
+        }
         let pieces = orders::place(&self.wire.user_id, fields, &key, most, tag)?;
         one_by_one(pieces, async |piece| self.send(ORDERS_PATH, piece).await).await
     }
@@ -192,9 +198,14 @@ impl<R: InstrumentResolver> Broker for DhanAdapter<R> {
 
     async fn cancel(&self, order: GatedCancel) -> Result<(), WriteError> {
         self.may_write()?;
-        let id = order.order_id();
+        let mut id = order.order_id();
         let named = match order.extras().get("variety") {
-            Some(GateValue::Text(family)) if family == CANCEL_VARIETY => Some(Family::Forever),
+            Some(GateValue::Text(family)) if family == CANCEL_VARIETY => {
+                Some(entry_of(id).map_or(Family::Forever, |entry| {
+                    id = entry;
+                    Family::Super
+                }))
+            }
             Some(GateValue::Text(family)) => Family::from_code(family),
             _ => None,
         };

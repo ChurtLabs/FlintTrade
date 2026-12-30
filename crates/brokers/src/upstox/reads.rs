@@ -164,6 +164,7 @@ pub(super) fn kept(row: Row<'_>) -> Result<Vec<Kept>, Stopped> {
             quantity,
             triggers: vec![trigger],
             expires_at: expires_at.clone(),
+            entry_left: None,
         });
     }
     if kept.is_empty() {

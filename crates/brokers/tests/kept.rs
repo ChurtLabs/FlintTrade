@@ -9,7 +9,7 @@ use std::cell::RefCell;
 
 use flinttrade_brokers::broker::InstrumentResolver;
 use flinttrade_brokers::dhan::{DhanAccount, DhanAdapter};
-use flinttrade_brokers::kept::{CANCEL_VARIETY, Kept, KeptReads};
+use flinttrade_brokers::kept::{CANCEL_VARIETY, Kept, KeptReads, with_entry_id};
 use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
     AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
@@ -153,7 +153,15 @@ impl Desk {
     }
 
     fn keep(&mut self, broker: &impl Broker, order: &GateOrder) -> Result<PlaceAck, RouterRefusal> {
-        self.write(broker, order.payload(), false)
+        self.write(broker, order.payload(), "keep")
+    }
+
+    fn enter(
+        &mut self,
+        broker: &impl Broker,
+        order: &GateOrder,
+    ) -> Result<PlaceAck, RouterRefusal> {
+        self.write(broker, order.payload(), "place")
     }
 
     fn cancel(&mut self, broker: &impl Broker, id: &str) -> Result<(), RouterRefusal> {
@@ -166,14 +174,14 @@ impl Desk {
             ]
             .into(),
         );
-        self.write(broker, payload, true).map(|_| ())
+        self.write(broker, payload, "cancel").map(|_| ())
     }
 
     fn write(
         &mut self,
         broker: &impl Broker,
         payload: Payload,
-        cancels: bool,
+        what: &str,
     ) -> Result<PlaceAck, RouterRefusal> {
         self.seed += 1;
         let secret = GateSecret::new(&[7; 32]).unwrap();
@@ -219,7 +227,10 @@ impl Desk {
             last_price: self.last,
             shares: 0,
         };
-        if cancels {
+        if what == "place" {
+            return run(self.router.place(broker, context, payload, &call));
+        }
+        if what == "cancel" {
             run(self.router.cancel(broker, context, payload, &call))?;
             return Ok(PlaceAck {
                 order_ids: Vec::new(),
@@ -370,6 +381,193 @@ fn dhan_keeps_a_stop_a_target_and_the_two_as_a_pair() {
         assert_eq!(json_in(&sent[0]), body);
         assert!(sent[1].starts_with("DELETE /v2/forever/orders/5132208051112 "));
     }
+}
+
+/// Buys ten shares at 700 with a stop at 690 that follows the price in steps
+/// of 2, and a target at 760.
+fn whole() -> GateOrder {
+    let mut order = GateOrder::new("SBIN", "BUY");
+    order.exchange = "NSE".into();
+    order.product = "MIS".into();
+    order.pricetype = "LIMIT".into();
+    order.price = "700".into();
+    order.quantity = "10".into();
+    order.variety = "super".into();
+    order.stop_loss_price = "690".into();
+    order.target_price = "760".into();
+    order.trailing_jump = "2".into();
+    order
+}
+
+#[test]
+fn an_entry_goes_to_dhan_in_one_order_with_its_stop_target_and_trail() {
+    let placed = r#"{"orderId": "5132208051112", "orderStatus": "PENDING"}"#;
+    let server = stand_in(&[(200, placed), (202, placed)]);
+    let account = DhanAccount::new(&server.base).expect("client");
+    let wire = account.wire(&session("made-up-token"));
+    let broker = DhanAdapter::new(wire, Names("NSE_EQ|3045"), false);
+    let mut desk = Desk::new();
+    let ack = desk.enter(&broker, &whole()).expect("placed");
+    assert_eq!(ack.order_ids, ["5132208051112"]);
+    desk.cancel(&broker, &with_entry_id("5132208051112"))
+        .expect("cancelled");
+    let sent = server.sent();
+    assert!(sent[0].starts_with("POST /v2/super/orders "));
+    let mut body = json_in(&sent[0]);
+    body.as_object_mut()
+        .expect("object")
+        .remove("correlationId");
+    assert_eq!(
+        body,
+        json!({"dhanClientId": "AB1234", "transactionType": "BUY",
+            "exchangeSegment": "NSE_EQ", "productType": "INTRADAY", "orderType": "LIMIT",
+            "securityId": "3045", "quantity": 10, "price": 700, "targetPrice": 760,
+            "stopLossPrice": 690, "trailingJump": 2})
+    );
+    // Its stop and target go with it.
+    assert!(sent[1].starts_with("DELETE /v2/super/orders/5132208051112/ENTRY_LEG "));
+}
+
+type Change = fn(&mut GateOrder);
+
+#[test]
+fn an_entry_whose_exits_do_not_fit_it_is_not_sent() {
+    let server = stand_in(&[]);
+    let account = DhanAccount::new(&server.base).expect("client");
+    let wire = account.wire(&session("made-up-token"));
+    let broker = DhanAdapter::new(wire, Names("NSE_EQ|3045"), false);
+    let with = |change: Change| {
+        let mut order = whole();
+        change(&mut order);
+        Desk::new().enter(&broker, &order).unwrap_err()
+    };
+    let bad: [(Change, WriteError); 8] = [
+        (
+            |order| order.stop_loss_price = "705".into(),
+            WriteError::BadPrice,
+        ),
+        (
+            |order| order.target_price = "695".into(),
+            WriteError::BadPrice,
+        ),
+        (
+            |order| order.target_price = "0".into(),
+            WriteError::BadPrice,
+        ),
+        // Dhan lets a stop follow by no more than it lies from the entry.
+        (
+            |order| order.trailing_jump = "11".into(),
+            WriteError::BadPrice,
+        ),
+        (
+            |order| order.trailing_jump = "-1".into(),
+            WriteError::BadPrice,
+        ),
+        // Two orders would each have a stop and target of their own.
+        (
+            |order| order.quantity = "5001".into(),
+            WriteError::BadQuantity,
+        ),
+        (
+            |order| order.validity = Some("IOC".into()),
+            WriteError::UnsupportedValidity,
+        ),
+        (
+            |order| order.disclosed_quantity = "5".into(),
+            WriteError::BadDisclosedQuantity,
+        ),
+    ];
+    for (change, error) in bad {
+        assert_eq!(with(change), RouterRefusal::Broker(error));
+    }
+    // A broker that has no such order takes none of it.
+    let wire = Wire::new(json!({"order_id": "1"}));
+    let refused = Desk::new().enter(&zerodha(&wire), &whole()).unwrap_err();
+    assert_eq!(refused, RouterRefusal::Broker(WriteError::VarietyRefused));
+    assert!(wire.sent.borrow().is_empty());
+}
+
+#[test]
+fn what_a_dhan_entry_brought_along_is_listed_for_the_units_that_filled() {
+    let row = |id: &str, status: &str, filled: u32, legs: Value| {
+        json!({"dhanClientId": "AB1234", "orderId": id, "orderStatus": status,
+            "transactionType": "BUY", "exchangeSegment": "NSE_EQ", "productType": "INTRADAY",
+            "orderType": "LIMIT", "tradingSymbol": "SBIN", "securityId": "3045", "quantity": 10,
+            "remainingQuantity": 10 - filled, "filledQty": filled, "price": 700,
+            "targetPrice": 760, "stopLossPrice": 690, "trailingJump": 2, "legName": "ENTRY_LEG",
+            "legDetails": legs})
+    };
+    let leg = |name: &str, status: &str, price: u32, filled: u32| {
+        json!({"orderId": "1", "legName": name, "orderStatus": status, "price": price,
+            "filledQty": filled})
+    };
+    let resting = json!([
+        leg("STOP_LOSS_LEG", "PENDING", 694, 0),
+        leg("TARGET_LEG", "PENDING", 760, 0)
+    ]);
+    let part = json!([
+        leg("STOP_LOSS_LEG", "CANCELLED", 694, 0),
+        leg("TARGET_LEG", "PART_TRADED", 760, 3)
+    ]);
+    let done = json!([
+        leg("STOP_LOSS_LEG", "CANCELLED", 694, 0),
+        leg("TARGET_LEG", "TRADED", 760, 10)
+    ]);
+    let mut unread = row("9", "PART_TRADED", 4, resting.clone());
+    unread["filledQty"] = Value::Null;
+    let body = json!([
+        row("1", "PENDING", 0, json!([])),
+        row("2", "PART_TRADED", 4, resting.clone()),
+        row("3", "TRADED", 10, resting.clone()),
+        row("4", "TRADED", 10, part),
+        row("5", "TRADED", 10, done),
+        row("6", "CANCELLED", 0, json!([])),
+        // The rest of the entry was cancelled; what filled still has them.
+        row("7", "CANCELLED", 4, resting),
+        // No word of its exits: they may still wait.
+        row("8", "TRADED", 10, json!([])),
+        unread,
+    ]);
+    let server = stand_in(&[(200, "[]"), (200, &body.to_string())]);
+    let account = DhanAccount::new(&server.base).expect("client");
+    let book = run(account.kept(&session("made-up-token"))).expect("read");
+    let told: Vec<_> = (book.rows.iter())
+        .map(|kept| {
+            let low = kept.triggers[0].to_string();
+            let quantity = kept.quantity.to_string();
+            (
+                kept.id.clone(),
+                quantity,
+                kept.entry_left.map(|left| left.to_string()),
+                low,
+            )
+        })
+        .collect();
+    let is = |id: &str, quantity: &str, left: &str, low: &str| {
+        (
+            format!("super-{id}"),
+            quantity.to_owned(),
+            Some(left.to_owned()),
+            low.to_owned(),
+        )
+    };
+    assert_eq!(
+        told,
+        [
+            is("1", "0", "10", "690"),
+            is("2", "4", "6", "694"),
+            is("3", "10", "0", "694"),
+            is("4", "7", "0", "694"),
+            is("7", "4", "0", "694"),
+            is("8", "10", "0", "690"),
+        ]
+    );
+    assert!(
+        book.rows
+            .iter()
+            .all(|kept| kept.side == Side::Sell && kept.product == Product::Mis)
+    );
+    assert_eq!(book.unread.len(), 1);
 }
 
 fn unescape(text: &str) -> String {
@@ -561,6 +759,7 @@ fn zerodhas_waiting_exits_are_listed_and_its_finished_ones_are_not() {
         quantity: number("10"),
         triggers: vec![number("695.05"), number("760")],
         expires_at: Some("2027-12-30 00:00:00".to_owned()),
+        entry_left: None,
     };
     assert_eq!(book.rows, [kept]);
     assert_eq!(book.unread.len(), 1, "one without a leg is not passed over");
@@ -625,10 +824,11 @@ fn a_pair_at_dhan_is_one_and_what_is_over_is_not_listed() {
         row("3", "PENDING", 700.0, "ENTRY_LEG"),
         unread,
     ]);
-    let server = stand_in(&[(200, &body.to_string())]);
+    let server = stand_in(&[(200, &body.to_string()), (200, "[]")]);
     let account = DhanAccount::new(&server.base).expect("client");
     let book = run(account.kept(&session("made-up-token"))).expect("read");
     assert!(server.sent()[0].starts_with("GET /v2/forever/orders "));
+    assert!(server.sent()[1].starts_with("GET /v2/super/orders "));
     let told: Vec<_> = (book.rows.iter())
         .map(|kept| (kept.id.as_str(), kept.quantity, kept.triggers.clone()))
         .collect();

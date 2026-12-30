@@ -30,7 +30,7 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IST;
 use flinttrade_core::safety::emergency::DispatchResult;
 use flinttrade_engine::Response;
-use flinttrade_engine::kept::KeptOrder;
+use flinttrade_engine::kept::{KeptOrder, WithEntry};
 use flinttrade_engine::kill::{AuditAction, AuditEntry, KillAudit};
 use flinttrade_engine::live::{OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
@@ -357,6 +357,31 @@ impl<T: LiveOrders> LiveOrders for AuditedOrders<T> {
             ];
             self.record(write, "settle", fields, &answer);
         }
+        answer
+    }
+
+    fn takes_whole(&self, selector: &str) -> bool {
+        self.orders.takes_whole(selector)
+    }
+
+    fn whole_bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        with: &WithEntry,
+    ) -> Response {
+        let answer = self.orders.whole_bracket(write, entry, last, with);
+        let price = |price: Option<Decimal>| {
+            price.map_or_else(String::new, |price| price.normalize().to_string())
+        };
+        let mut fields = order_fields(entry);
+        fields.push(("stoploss", price(with.exit.stop.map(|stop| stop.trigger))));
+        fields.push(("target", price(with.exit.target)));
+        fields.push(("trail", price(with.trail)));
+        let id = answer.body["order_id"].as_str().unwrap_or_default();
+        fields.push(("orderid", id.to_owned()));
+        self.record(write, "place", fields, &answer);
         answer
     }
 

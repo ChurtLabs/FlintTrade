@@ -1,5 +1,5 @@
-//! Row 28: `POST /api/v1/orders/bracket`, an entry with exactly one
-//! protective exit leg.
+//! Row 28: `POST /api/v1/orders/bracket`, an entry with its stop, its target
+//! or, where the broker holds them, both.
 //!
 //! In order, as the engine's route:
 //!
@@ -11,17 +11,22 @@
 //! 2. The bracket budget (10 a second per user).
 //! 3. An `entry` object; `stoploss`, `target` and `trailing_sl` as positive
 //!    numbers when given.
-//! 4. A trailing stop is 422 `trailing_unsupported`; a stop-loss and a
-//!    target together 422 `oco_unsupported`; neither is 400.
+//! 4. Where the broker takes no entry with its stop and target in one order
+//!    ([`LiveOrders::takes_whole`](crate::live_orders::LiveOrders)), a
+//!    trailing stop is 422 `trailing_unsupported` and both exits together 422
+//!    `oco_unsupported`. Where it does, a trailing stop without both is 400
+//!    `trailing_needs_both`. No exit is 400.
 //! 5. A GTT variety is 422 `gtt_unsupported`; a broker-held `super` or
 //!    `forever` variety 422 `broker_held_unsupported`.
-//! 6. Each leg is admitted: the protective exit leg through the five layers
+//! 6. Each leg is admitted: a protective exit leg through the five layers
 //!    only, as it never reaches the overtrading guard, nor the decision
 //!    model (the note is about the entry). Then a stop or target on the wrong
-//!    side of the entry's price is 400 `exit_wrong_side`, and the entry is
+//!    side of the entry's price is 400 `exit_wrong_side`, a trailing step
+//!    wider than the stop's distance 400 `trail_too_wide`, and the entry is
 //!    admitted as a new entry.
 //!
-//! Then both go to [`LiveOrders::bracket`](crate::live_orders::LiveOrders):
+//! Both exits go with their entry in one order, and the broker holds them for
+//! what fills. An entry with one exit goes to [`LiveOrders::bracket`](crate::live_orders::LiveOrders):
 //! the entry is sent, and its exit only as the entry fills, so an exit never
 //! opens a position of its own.
 
@@ -33,7 +38,8 @@ use serde_json::{Map, Value, json};
 
 use crate::gtt;
 use crate::http::{Request, Response};
-use crate::live::{Check, OrderBody, live_target, price_of, with_warnings};
+use crate::kept::{KeptOrder, Stop, WithEntry};
+use crate::live::{Check, OrderBody, live_path_locked, live_target, price_of, with_warnings};
 use crate::mode_switch::trader;
 use crate::orders::{add_day_limits, admit_live, identity, rate_identity, send, step};
 use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
@@ -114,6 +120,39 @@ pub(crate) fn optional_price(
     }
 }
 
+/// The refusal for an `exit` that does not fit an entry at the price `from`:
+/// one on its wrong side, or a stop that would follow by steps wider than it
+/// lies from the entry, which its broker would turn down.
+fn misplaced(exit: &OrderBody, from: Decimal, trail: Option<Decimal>) -> Option<Response> {
+    let stop = exit.order_type == OrderType::StopLimit;
+    let price = if stop { exit.trigger_price } else { exit.price };
+    let below = stop == (exit.side == Side::Sell);
+    if price == from || (price < from) != below {
+        let what = if stop { "stop-loss" } else { "target" };
+        let place = if below { "below" } else { "above" };
+        return Some(Response::coded(
+            StatusCode::BAD_REQUEST,
+            "exit_wrong_side",
+            &format!(
+                "Not sent. A {what} for this order must be {place} {}.",
+                from.normalize()
+            ),
+        ));
+    }
+    let widest = (from - price).abs().max(Decimal::ONE);
+    let wide = stop && trail.is_some_and(|trail| trail > widest);
+    wide.then(|| {
+        Response::coded(
+            StatusCode::BAD_REQUEST,
+            "trail_too_wide",
+            &format!(
+                "Not sent. This stop can follow the price in steps of {} at most.",
+                widest.normalize()
+            ),
+        )
+    })
+}
+
 /// `POST /api/v1/orders/bracket`.
 pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     let session = match advanced_guard(services, request) {
@@ -139,29 +178,47 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         (Ok(stoploss), Ok(target), Ok(trailing)) => (stoploss, target, trailing),
         (Err(refused), _, _) | (_, Err(refused), _) | (_, _, Err(refused)) => return refused,
     };
-    if trailing.is_some() {
+    let routing = {
+        let mut routing = body.clone();
+        if let Some(Value::String(broker)) = entry.get("broker") {
+            routing
+                .entry("broker")
+                .or_insert_with(|| Value::String(broker.clone()));
+        }
+        routing
+    };
+    let takes_whole = || {
+        live_target(&routing, None)
+            .is_ok_and(|selector| services.live_orders.takes_whole(&selector))
+    };
+    let both = stoploss.is_some() && target.is_some();
+    if trailing.is_some() && !takes_whole() {
         return Response::coded(
             StatusCode::UNPROCESSABLE_ENTITY,
             "trailing_unsupported",
-            "trailing_sl is not supported yet: nothing trails the stop. Omit trailing_sl and manage the stop manually.",
+            "Not sent. A stop that follows the price isn't available at this broker. Leave out trailing_sl and move the stop yourself.",
         );
     }
-    let exit_price = match (stoploss, target) {
-        (Some(_), Some(_)) => {
-            return Response::coded(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "oco_unsupported",
-                "stoploss and target together (an OCO pair) are not supported yet: without a fill monitor the sibling leg cannot be cancelled when one leg fills, which would leave both exit legs live. Provide exactly one of stoploss or target.",
-            );
-        }
-        (None, None) => {
-            return Response::error(
-                StatusCode::BAD_REQUEST,
-                "Provide exactly one of 'stoploss' or 'target' \u{2014} a bracket needs one protective exit leg.",
-            );
-        }
-        (Some(price), None) | (None, Some(price)) => price,
-    };
+    if both && !takes_whole() {
+        return Response::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oco_unsupported",
+            "Not sent. This broker doesn't take a stop-loss and a target together with an entry. Give one of them.",
+        );
+    }
+    if trailing.is_some() && !both {
+        return Response::coded(
+            StatusCode::BAD_REQUEST,
+            "trailing_needs_both",
+            "Not sent. A stop that follows the price needs both a stop-loss and a target.",
+        );
+    }
+    if stoploss.is_none() && target.is_none() {
+        return Response::error(
+            StatusCode::BAD_REQUEST,
+            "Provide 'stoploss' or 'target' \u{2014} a bracket needs a protective exit leg.",
+        );
+    }
     let variety = body
         .get("variety")
         .filter(|value| !value.is_null())
@@ -196,93 +253,72 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
             OrderType::Limit
         };
     }
-    let routing = {
-        let mut routing = body.clone();
-        if let Some(Value::String(broker)) = entry.get("broker") {
-            routing
-                .entry("broker")
-                .or_insert_with(|| Value::String(broker.clone()));
-        }
-        routing
-    };
     let selector = match live_target(&routing, None) {
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    let stop = stoploss.is_some();
     // A stop's limit lies past its trigger, or a quick fall would leave the
     // position open. One that cannot be priced is refused before the entry.
-    let limit = if stop {
-        let priced = stop_loss_limit_price(
-            &entry_order.symbol,
-            &entry_order.exchange,
-            entry_order.side.opposite(),
-            exit_price,
-            &rules_broker(selector.split(':').next().unwrap_or_default()),
-            entry_order.product.code(),
-            step(services, &entry_order).unwrap_or(STEP),
-            services.clock.now().date(),
-        );
-        match priced {
-            Ok(limit) => limit,
-            Err(_) => {
+    let stop = match stoploss {
+        None => None,
+        Some(trigger) => {
+            let priced = stop_loss_limit_price(
+                &entry_order.symbol,
+                &entry_order.exchange,
+                entry_order.side.opposite(),
+                trigger,
+                &rules_broker(selector.split(':').next().unwrap_or_default()),
+                entry_order.product.code(),
+                step(services, &entry_order).unwrap_or(STEP),
+                services.clock.now().date(),
+            );
+            let Ok(limit) = priced else {
                 return Response::coded(
                     StatusCode::BAD_REQUEST,
                     "stop_not_priced",
                     "Not sent. A stop-loss for this contract can't be priced. Check its symbol.",
                 );
-            }
+            };
+            Some(Stop { trigger, limit })
         }
-    } else {
-        exit_price
     };
-    let exit_order = OrderBody {
+    let exit = |order_type, price, trigger_price| OrderBody {
         side: entry_order.side.opposite(),
-        order_type: if stop {
-            OrderType::StopLimit
-        } else {
-            OrderType::Limit
-        },
-        price: limit,
-        trigger_price: if stop { exit_price } else { Decimal::ZERO },
+        order_type,
+        price,
+        trigger_price,
         exit_only: false,
         instrument: None,
         ..entry_order.clone()
     };
+    let exits: Vec<OrderBody> = stop
+        .map(|stop| exit(OrderType::StopLimit, stop.limit, stop.trigger))
+        .into_iter()
+        .chain(target.map(|target| exit(OrderType::Limit, target, Decimal::ZERO)))
+        .collect();
     let trader = trader(request);
-    let last = match admit_live(
-        state,
-        services,
-        &selector,
-        &exit_order,
-        Check::BracketExit,
-        trader,
-        None,
-    ) {
-        Ok(admitted) => admitted.last,
-        Err(refused) => return refused,
-    };
-    // Before the entry's own checks, which count it as a trade.
-    let from = Some(entry_order.price)
-        .filter(|price| !price.is_zero())
-        .or(last);
-    if let Some(from) = from
-        && ((exit_price < from) != (stop == (entry_order.side == Side::Buy)) || exit_price == from)
-    {
-        return Response::coded(
-            StatusCode::BAD_REQUEST,
-            "exit_wrong_side",
-            &format!(
-                "Not sent. A {} for this order must be {} {}.",
-                if stop { "stop-loss" } else { "target" },
-                if stop == (entry_order.side == Side::Buy) {
-                    "below"
-                } else {
-                    "above"
-                },
-                from.normalize()
-            ),
-        );
+    for exit in &exits {
+        let last = match admit_live(
+            state,
+            services,
+            &selector,
+            exit,
+            Check::BracketExit,
+            trader,
+            None,
+        ) {
+            Ok(admitted) => admitted.last,
+            Err(refused) => return refused,
+        };
+        // Before the entry's own checks, which count it as a trade.
+        let from = Some(entry_order.price)
+            .filter(|price| !price.is_zero())
+            .or(last);
+        if let Some(from) = from
+            && let Some(refused) = misplaced(exit, from, trailing)
+        {
+            return refused;
+        }
     }
     // Last, so that its turn on the account lasts until it has gone.
     let admitted = match admit_live(
@@ -299,9 +335,31 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     };
     let by = identity(&session, trader);
     let mut answer = send(state, services, &selector, &by, false, |orders, write| {
-        orders.bracket(write, &entry_order, admitted.last, &exit_order)
+        if both {
+            let with = WithEntry {
+                exit: KeptOrder {
+                    symbol: entry_order.symbol.clone(),
+                    exchange: entry_order.exchange.clone(),
+                    side: entry_order.side.opposite(),
+                    product: entry_order.product,
+                    quantity: entry_order.quantity,
+                    stop,
+                    target,
+                },
+                trail: trailing,
+            };
+            return orders.whole_bracket(write, &entry_order, admitted.last, &with);
+        }
+        exits.first().map_or_else(live_path_locked, |exit| {
+            orders.bracket(write, &entry_order, admitted.last, exit)
+        })
     });
-    answer.body["legs"] = json!(["entry", if stop { "stop_loss" } else { "target" }]);
+    let legs = [
+        Some("entry"),
+        stop.map(|_| "stop_loss"),
+        target.map(|_| "target"),
+    ];
+    answer.body["legs"] = json!(legs.into_iter().flatten().collect::<Vec<_>>());
     // The account's next order needn't wait for the range.
     let mut warnings = admitted.finish();
     if answer.status.is_success() {

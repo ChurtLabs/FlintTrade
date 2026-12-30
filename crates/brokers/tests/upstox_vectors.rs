@@ -47,6 +47,7 @@ fn place_fields(order: &Value) -> PlaceFields {
         market_protection: order["market_protection"].as_bool(),
         stop_loss_price: text(order, "stop_loss_price"),
         target_price: text(order, "target_price"),
+        trailing_jump: text(order, "trailing_jump"),
         exit_only: order["exit_only"].as_bool().unwrap_or(false),
     }
 }

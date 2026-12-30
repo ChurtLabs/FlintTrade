@@ -31,6 +31,7 @@ use flinttrade_store::live_attempts::{self, LiveAttemptsDb};
 use flinttrade_store::order_limits::{self, OrderLimitsDb};
 
 use super::live::LiveReads;
+use super::loss_exit::LossExits;
 use super::orders::LiveWriter;
 
 /// How often the accounts are measured.
@@ -43,6 +44,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(600);
 pub struct AccountDay {
     /// The day's profit or loss.
     pub pnl: Decimal,
+    /// The part of it made outside delivery and MTF, which is what a broker's
+    /// own daily loss exit counts.
+    pub traded: Decimal,
     /// The money the day began with, when the broker says.
     pub opening: Option<Decimal>,
     /// Whether both are in rupees.
@@ -72,6 +76,16 @@ pub trait WatchedAccounts {
     fn unfinished(&self, selector: &str) -> bool;
     /// Latches the account, cancels its orders and closes its positions.
     fn close(&self, selector: &str, pnl: Decimal, limit: Decimal);
+    /// The account's day was measured and is inside its limit, `limit`, a
+    /// negative amount; `None` when there is none.
+    fn inside(
+        &self,
+        _selector: &str,
+        _day: &AccountDay,
+        _limits: &OrderLimits,
+        _limit: Option<Decimal>,
+    ) {
+    }
 }
 
 /// The Live accounts signed in here, as the watch reads and closes them.
@@ -80,6 +94,7 @@ pub struct LiveDesk {
     writer: Arc<LiveWriter>,
     limits: PathBuf,
     attempts: PathBuf,
+    exits: Arc<LossExits>,
     record: Record,
 }
 
@@ -95,12 +110,14 @@ impl std::fmt::Debug for LiveDesk {
 
 impl LiveDesk {
     /// The accounts `writer` sends orders to, under the limits saved in
-    /// `workspace`. Each close is given to `record`.
+    /// `workspace`. `exits` are the brokers' own, and each close is given to
+    /// `record`.
     #[must_use]
     pub fn new(
         reads: Arc<LiveReads>,
         writer: Arc<LiveWriter>,
         workspace: &Path,
+        exits: Arc<LossExits>,
         record: Record,
     ) -> Self {
         Self {
@@ -108,6 +125,7 @@ impl LiveDesk {
             writer,
             limits: workspace.join(order_limits::DB_NAME),
             attempts: workspace.join(live_attempts::DB_NAME),
+            exits,
             record,
         }
     }
@@ -148,6 +166,16 @@ impl WatchedAccounts for LiveDesk {
     fn close(&self, selector: &str, pnl: Decimal, limit: Decimal) {
         let result = self.writer.close_for_loss(selector, pnl, limit);
         (self.record)(selector, pnl, limit, &result);
+    }
+
+    fn inside(
+        &self,
+        selector: &str,
+        day: &AccountDay,
+        limits: &OrderLimits,
+        limit: Option<Decimal>,
+    ) {
+        self.exits.hold(selector, day, limits, limit);
     }
 }
 
@@ -213,8 +241,10 @@ impl LossWatch {
             return false;
         };
         let unfinished = desk.unfinished(selector);
-        let reached = limit(limits, &day).filter(|limit| unfinished || breached(day.pnl, *limit));
+        let loss = limit(limits, &day);
+        let reached = loss.filter(|limit| unfinished || breached(day.pnl, *limit));
         let Some(limit) = reached else {
+            desk.inside(selector, &day, limits, loss);
             self.asked.remove(selector);
             return false;
         };
@@ -270,6 +300,7 @@ mod tests {
     fn day(pnl: i64) -> AccountDay {
         AccountDay {
             pnl: pnl.into(),
+            traded: pnl.into(),
             opening: Some(200_000.into()),
             rupees: true,
             held: vec![("NFO".to_owned(), "NIFTY05JAN2726000CE".to_owned())],

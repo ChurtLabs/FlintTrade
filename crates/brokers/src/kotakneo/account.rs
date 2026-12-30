@@ -486,6 +486,7 @@ impl MarketReads for KotakNeoAccount {
 impl crate::approval::SellApproval for KotakNeoAccount {}
 
 impl crate::kept::KeptReads for KotakNeoAccount {}
+impl crate::loss_exit::LossExits for KotakNeoAccount {}
 
 impl OrderNews for KotakNeoAccount {
     fn listen<'a>(&'a self, session: &'a BrokerSession, bell: Bell) -> Call<'a, (), ReadError> {

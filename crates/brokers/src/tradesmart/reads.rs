@@ -243,6 +243,7 @@ pub(super) fn kept(row: Row<'_>) -> Result<Kept, Stopped> {
         quantity: quantity.max(leg.needed("qty")?),
         triggers,
         expires_at: None,
+        entry_left: None,
     })
 }
 

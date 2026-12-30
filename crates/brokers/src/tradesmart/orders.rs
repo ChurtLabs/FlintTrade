@@ -504,6 +504,7 @@ mod tests {
             market_protection: protection,
             stop_loss_price: zero(),
             target_price: zero(),
+            trailing_jump: zero(),
             exit_only: false,
         }
     }

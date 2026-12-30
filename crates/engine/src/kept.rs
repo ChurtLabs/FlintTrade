@@ -57,6 +57,15 @@ pub struct KeptOrder {
     pub target: Option<Decimal>,
 }
 
+/// The stop and target that go to the broker in one order with their entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithEntry {
+    /// Both of them, for the whole of the entry.
+    pub exit: KeptOrder,
+    /// The steps in which the stop follows the price.
+    pub trail: Option<Decimal>,
+}
+
 impl KeptOrder {
     /// The day's orders its stop and its target would be.
     fn orders(&self, from: &OrderBody) -> Vec<OrderBody> {

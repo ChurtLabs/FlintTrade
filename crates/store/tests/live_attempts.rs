@@ -88,12 +88,12 @@ fn what_does_not_read_is_an_error() {
         .expect("written");
     assert!(matches!(db.kept(), Err(LiveAttemptsError::Unreadable)));
     db.connection()
-        .execute_batch("PRAGMA user_version = 4")
+        .execute_batch("PRAGMA user_version = 5")
         .expect("newer");
     drop(db);
     assert!(matches!(
         LiveAttemptsDb::open(&path),
-        Err(LiveAttemptsError::Newer(4))
+        Err(LiveAttemptsError::Newer(5))
     ));
 }
 
@@ -149,4 +149,21 @@ fn what_an_account_was_last_seen_to_hold_is_kept_until_it_is_removed() {
     db.keep_seen("upstox:main", None).expect("forgotten");
     assert_eq!(db.seen("upstox:main").expect("read"), None);
     assert!(db.seen("dhan:main").expect("read").is_some());
+}
+
+#[test]
+fn what_was_asked_of_a_brokers_loss_exit_is_kept_by_account() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("live_attempts.sqlite");
+    let db = LiveAttemptsDb::open(&path).expect("opens");
+    assert_eq!(db.loss_exit("dhan:main").expect("reads"), None);
+    db.keep_loss_exit("dhan:main", Some("one")).expect("kept");
+    db.keep_loss_exit("dhan:main", Some("two")).expect("kept");
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("opens");
+    let asked = db.loss_exit("dhan:main").expect("reads");
+    assert_eq!(asked.as_deref(), Some("two"));
+    assert_eq!(db.loss_exit("dhan:other").expect("reads"), None);
+    db.keep_loss_exit("dhan:main", None).expect("forgotten");
+    assert_eq!(db.loss_exit("dhan:main").expect("reads"), None);
 }

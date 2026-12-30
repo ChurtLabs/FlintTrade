@@ -25,7 +25,7 @@ use flinttrade_core::safety::gate::RequestIdentity;
 use flinttrade_core::safety::kill::KillSwitch;
 
 use crate::http::Response;
-use crate::kept::KeptOrder;
+use crate::kept::{KeptOrder, WithEntry};
 use crate::live::{OpenOrder, OrderBody, live_path_locked};
 
 /// Who a write is for and where it goes.
@@ -111,6 +111,22 @@ pub trait LiveOrders: Send + Sync {
     ) -> Response {
         live_path_locked()
     }
+    /// Whether the broker of `selector` takes an entry with its stop and
+    /// target in one order, and holds them from then on.
+    fn takes_whole(&self, _selector: &str) -> bool {
+        false
+    }
+    /// Places `entry` with the stop and target the broker is to hold for it.
+    /// Only asked where it [`takes_whole`](Self::takes_whole).
+    fn whole_bracket(
+        &self,
+        _write: &LiveWrite<'_>,
+        _entry: &OrderBody,
+        _last: Option<Decimal>,
+        _with: &WithEntry,
+    ) -> Response {
+        live_path_locked()
+    }
     /// The account's brackets not done yet, and what each still waits for.
     /// Sends nothing.
     fn brackets(&self, _write: &LiveWrite<'_>) -> Response {
@@ -127,6 +143,11 @@ pub trait LiveOrders: Send + Sync {
     }
     /// Cancels the kept exit `id`.
     fn cancel_kept(&self, _write: &LiveWrite<'_>, _id: &str) -> Response {
+        live_path_locked()
+    }
+    /// The broker's own daily loss exit: as it is, or asked for (`on`) or
+    /// ended.
+    fn loss_exit(&self, _write: &LiveWrite<'_>, _on: Option<bool>) -> Response {
         live_path_locked()
     }
 }
@@ -187,6 +208,20 @@ impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
         (**self).bracket(write, entry, last, exit)
     }
 
+    fn takes_whole(&self, selector: &str) -> bool {
+        (**self).takes_whole(selector)
+    }
+
+    fn whole_bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        with: &WithEntry,
+    ) -> Response {
+        (**self).whole_bracket(write, entry, last, with)
+    }
+
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {
         (**self).brackets(write)
     }
@@ -201,6 +236,10 @@ impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
 
     fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
         (**self).cancel_kept(write, id)
+    }
+
+    fn loss_exit(&self, write: &LiveWrite<'_>, on: Option<bool>) -> Response {
+        (**self).loss_exit(write, on)
     }
 }
 

@@ -43,7 +43,7 @@ use crate::mode_switch::trader;
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
 use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
-use crate::{Body, Held, Services, State, ai_permission, bracket, gtt, kept, words};
+use crate::{Body, Held, Services, State, ai_permission, bracket, gtt, kept, loss_exit, words};
 
 /// Every order route starts with this.
 pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
@@ -111,6 +111,7 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         "kept-exit" | "kept-exits" | "kept-exit-cancel" => {
             kept::route(state, services, request, rest)
         }
+        "loss-exit" => loss_exit::route(state, services, request),
         "bracket" => bracket::place(state, services, request),
         "smart-route" => smart_route(state, services, request),
         "options-strategy" => options_strategy(state, services, request),

@@ -2,6 +2,7 @@
 
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
 use flinttrade_core::accounts::today::Price;
+use flinttrade_core::brokers::OrderStatus;
 use flinttrade_core::brokers::dhan::{
     from_dhan_exchange, from_dhan_order_status, from_dhan_order_type, from_dhan_product,
     from_dhan_side, from_dhan_validity,
@@ -11,7 +12,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 
 use crate::approval::Approved;
-use crate::kept::Kept;
+use crate::kept::{Kept, with_entry_id};
 use crate::row::{self, Row, Stopped, is_over};
 
 struct Named {
@@ -255,6 +256,67 @@ pub(super) fn kept(row: Row<'_>) -> Result<Option<Kept>, Stopped> {
         quantity: row.needed("quantity")?,
         triggers: vec![row.needed("triggerPrice")?],
         expires_at: None,
+        entry_left: None,
+    }))
+}
+
+/// The stop and target of a super order, for the units of its entry that have
+/// filled and that neither has closed; `None` once nothing of it can trade any
+/// more. Of the two only one ever fills.
+pub(super) fn with_entry(row: Row<'_>) -> Result<Option<Kept>, Stopped> {
+    let quantity: Decimal = row.needed("quantity")?;
+    let status = |row: Row<'_>| -> Result<Option<OrderStatus>, Stopped> {
+        let text = row.text("orderStatus")?;
+        // One Dhan does not document may still trade.
+        Ok(from_dhan_order_status(&text, Decimal::ZERO, Decimal::ZERO).ok())
+    };
+    let entry = status(row)?;
+    let filled = match (entry, row.number("filledQty")?) {
+        (_, Some(filled)) => filled,
+        (Some(OrderStatus::Complete), None) => quantity,
+        _ => return Err("filledQty"),
+    };
+    let entry_left = if is_over(entry) {
+        Decimal::ZERO
+    } else {
+        (quantity - filled).max(Decimal::ZERO)
+    };
+    let mut prices = [row.number("stopLossPrice")?, row.number("targetPrice")?];
+    let (mut closed, mut waits, mut exits) = (Decimal::ZERO, false, 0);
+    for leg in row.parts("legDetails")? {
+        let place = match leg.text("legName")?.as_str() {
+            "STOP_LOSS_LEG" => 0,
+            "TARGET_LEG" => 1,
+            _ => continue,
+        };
+        exits += 1;
+        waits |= !is_over(status(leg)?);
+        closed += leg.number("filledQty")?.unwrap_or_default();
+        // The stop's own price is where it follows to.
+        if let Some(price) = leg.number("price")?.filter(|price| !price.is_zero()) {
+            prices[place] = Some(price);
+        }
+    }
+    let quantity = (filled - closed).max(Decimal::ZERO);
+    // One that says nothing of its exits may still have them.
+    let waits = (waits || exits == 0) && !quantity.is_zero();
+    if !waits && entry_left.is_zero() {
+        return Ok(None);
+    }
+    let segment = row.text("exchangeSegment")?;
+    let mut triggers: Vec<Decimal> = prices.into_iter().flatten().collect();
+    triggers.sort_unstable();
+    Ok(Some(Kept {
+        id: with_entry_id(&row.id("orderId")?),
+        symbol: row.maybe("tradingSymbol").unwrap_or_default(),
+        exchange: from_dhan_exchange(&segment).map_err(|_| "exchangeSegment")?,
+        instrument: format!("{segment}|{}", row.id("securityId")?),
+        side: side(row)?.opposite(),
+        product: product(row)?,
+        quantity,
+        triggers,
+        expires_at: None,
+        entry_left: Some(entry_left),
     }))
 }
 
