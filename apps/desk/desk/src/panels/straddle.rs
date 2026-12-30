@@ -347,9 +347,9 @@ impl StraddlePanel {
                 streamed.extend([legs.call, legs.put]);
                 past.extend([legs.call, legs.put]);
             }
-            let mut past = wanted(underlying, &past);
+            let mut past = wanted(underlying, None, &past);
             past.insert(Instrument::future(underlying));
-            let wanted = wanted(underlying, &streamed);
+            let wanted = wanted(underlying, None, &streamed);
             let id = cx.entity_id().as_u64();
             self.links.update(cx, |l, cx| {
                 l.chain_shows(id, Some(wanted), cx);

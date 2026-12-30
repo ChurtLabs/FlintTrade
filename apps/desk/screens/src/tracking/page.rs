@@ -1825,19 +1825,24 @@ fn table(key: String, block: String, table: Memo<Table>) -> AnyElement {
                                 .role(AccessibilityRole::Row)
                                 .h(move || px(each.get()))
                                 .child(dynamic(move || {
-                                    let mut cells = row.get().into_iter();
                                     view()
                                         .size_full()
                                         .flex_row()
                                         .children(columns.get().into_iter().enumerate().map(
                                             |(i, look)| {
-                                                let cell = cells.next().unwrap_or_default();
-                                                wide(&look).child(drawn(
-                                                    &key,
-                                                    (i == 0).then_some(block.as_str()),
-                                                    &look,
-                                                    cell,
-                                                ))
+                                                // Each cell follows its own: a
+                                                // button replaced under a press
+                                                // would never hear it.
+                                                let cell = computed(move || {
+                                                    row.with(|r| {
+                                                        r.get(i).cloned().unwrap_or_default()
+                                                    })
+                                                });
+                                                let first = (i == 0).then(|| block.clone());
+                                                let key = key.clone();
+                                                wide(&look).child(dynamic(move || {
+                                                    drawn(&key, first.as_deref(), &look, cell.get())
+                                                }))
                                             },
                                         ))
                                         .into_element()

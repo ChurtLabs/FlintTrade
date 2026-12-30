@@ -389,36 +389,75 @@ fn stack(key: String, rows: Memo<Table>) -> AnyElement {
             move || rows.with(|t| (0..t.rows.len()).collect::<Vec<_>>()),
             |i: &usize| *i,
             move |i, _| {
-                let key = key.clone();
-                dynamic(move || {
-                    let (names, cells) = rows.with(|t| {
-                        let names: Vec<String> =
-                            t.columns.iter().map(|c| c.title.clone()).collect();
-                        (names, t.rows.get(i.get()).cloned().unwrap_or_default())
-                    });
-                    stacked_row(&key, names, cells)
-                })
+                let cells = computed(move || {
+                    rows.with(|t| t.rows.get(i.get()).cloned().unwrap_or_default())
+                });
+                let names = computed(move || {
+                    rows.with(|t| t.columns.iter().map(|c| c.title.clone()).collect())
+                });
+                stacked_row(key.clone(), names, cells)
             },
         ))
         .into_element()
 }
 
-/// One row as two lines.
-fn stacked_row(key: &str, names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
-    let figure = |cell: &Cell| {
-        let tone = cell.tone;
-        text(cell.text.clone())
-            .text_xs()
-            .font_family(numbers)
-            .tabular_nums()
-            .text_color(move || ink(tone))
-    };
-    let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
-        return view().into_element();
-    };
+/// One row as two lines. Its press is drawn apart from its figures: they
+/// move with the prices, and a button replaced under a press would never
+/// hear it.
+fn stacked_row(key: String, names: Memo<Vec<String>>, cells: Memo<Vec<Cell>>) -> AnyElement {
+    let first = computed(move || cells.with(|c| c.first().cloned().unwrap_or_default()));
+    let last = computed(move || cells.with(|c| c.last().cloned().unwrap_or_default()));
+    view()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .gap_1()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(
+            view()
+                .flex_row()
+                .items_baseline()
+                .gap_2()
+                .child(dynamic(move || {
+                    small_figure(&first.get())
+                        .flex_1()
+                        .min_w_0()
+                        .number_of_lines(1)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .into_element()
+                }))
+                .child(dynamic(move || {
+                    let last = last.get();
+                    match last.press.clone() {
+                        Some(id) => super::page::pill(&key, id, last.text),
+                        None => small_figure(&last)
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .into_element(),
+                    }
+                })),
+        )
+        .child(dynamic(move || second_line(&names.get(), &cells.get())))
+        .into_element()
+}
+
+/// A cell's figure, small, in its colour.
+fn small_figure(cell: &Cell) -> nsh_core::prelude::Text {
+    let tone = cell.tone;
+    text(cell.text.clone())
+        .text_xs()
+        .font_family(numbers)
+        .tabular_nums()
+        .text_color(move || ink(tone))
+}
+
+/// The cells between a row's first and last, each after its column's name,
+/// and the quiet lines under those two.
+fn second_line(names: &[String], cells: &[Cell]) -> AnyElement {
     let between = names
         .iter()
-        .zip(&cells)
+        .zip(cells)
         .skip(1)
         .take(cells.len().saturating_sub(2))
         .filter(|(_, c)| !c.text.is_empty())
@@ -432,52 +471,24 @@ fn stacked_row(key: &str, names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
                 )
-                .child(figure(cell))
+                .child(small_figure(cell))
         });
+    let last = cells.get(1..).and_then(<[Cell]>::last);
     view()
-        .flex_none()
-        .px_3()
-        .py_2()
-        .gap_1()
-        .border_b_1()
-        .border_color(move || theme().border)
-        .child(
-            view()
-                .flex_row()
-                .items_baseline()
-                .gap_2()
-                .child(
-                    figure(first)
-                        .flex_1()
-                        .min_w_0()
-                        .number_of_lines(1)
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(match last.press.clone() {
-                    Some(id) => super::page::pill(key, id, last.text.clone()),
-                    None => figure(last)
-                        .flex_none()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .into_element(),
+        .flex_row()
+        .flex_wrap()
+        .gap_x_3()
+        .gap_y_0p5()
+        .children(between)
+        .children(
+            [last, cells.first()]
+                .into_iter()
+                .filter_map(|cell| cell?.note.clone())
+                .map(|note| {
+                    text(note)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground)
                 }),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap_x_3()
-                .gap_y_0p5()
-                .children(between)
-                .children(
-                    [last, first]
-                        .into_iter()
-                        .filter_map(|cell| cell.note.clone())
-                        .map(|note| {
-                            text(note)
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground)
-                        }),
-                ),
         )
         .into_element()
 }
@@ -508,18 +519,9 @@ fn table(key: String, table: Memo<Table>) -> AnyElement {
                 .collect::<Vec<_>>()
         })
     });
-    let data = computed(move || {
-        table.with(|t| {
-            (0..t.columns.len()).fold(DataTableRows::new(t.rows.len()), |rows, i| {
-                rows.texts(
-                    &format!("c{i}"),
-                    t.rows
-                        .iter()
-                        .map(|r| r.get(i).map(|c| c.text.as_str()).unwrap_or_default()),
-                )
-            })
-        })
-    });
+    // Only how many rows there are: the table draws a whole row again when
+    // its text here changes, and each cell below follows its own.
+    let data = computed(move || DataTableRows::new(table.with(|t| t.rows.len())));
     let mut classes = DataTableClasses::default();
     classes.header = Some("border-b border-border".into());
     classes.header_cell = Some("px-2 text-xs text-muted-foreground".into());
@@ -539,41 +541,46 @@ fn table(key: String, table: Memo<Table>) -> AnyElement {
         .classes(classes)
         .render_cell(move |at: &DataTableCell| {
             let (row, column) = (at.row as usize, at.column as usize);
-            let found = move || {
+            // Drawn again only when this cell changes: figures move with the
+            // prices, and a button replaced under a press would never hear
+            // it.
+            let found = computed(move || {
                 table.with(|t| {
                     let cell = t.rows.get(row).and_then(|r| r.get(column)).cloned();
                     let look = t.columns.get(column).cloned().unwrap_or_default();
-                    (cell.unwrap_or_default(), look)
+                    (cell.unwrap_or_default(), look, row_height(t) > ONE_LINE)
                 })
-            };
-            let (cell, look) = found();
-            let pressed = cell
-                .press
-                .clone()
-                .map(|id| super::page::pill(&key, id, cell.text.clone()));
-            let tone = cell.tone;
-            // In a table of two lines every figure sits on the first.
-            let note = cell
-                .note
-                .or_else(|| (table.with(row_height) > ONE_LINE).then(|| " ".to_owned()));
-            let figure = text(cell.text)
-                .number_of_lines(1)
-                .when(look.small, |t| t.text_xs())
-                .when(!look.small, |t| t.text_sm())
-                .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
-                .when(look.end, |t| t.text_right())
-                .text_color(move || ink(tone));
-            view()
-                .size_full()
-                .justify_center()
-                .when(look.end, |v| v.items_end())
-                .child(pressed.unwrap_or_else(|| figure.into_element()))
-                .children(note.map(|note| {
-                    text(note)
-                        .number_of_lines(1)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground)
-                }))
+            });
+            let key = key.clone();
+            dynamic(move || {
+                let (cell, look, tall) = found.get();
+                let pressed = cell
+                    .press
+                    .clone()
+                    .map(|id| super::page::pill(&key, id, cell.text.clone()));
+                let tone = cell.tone;
+                // In a table of two lines every figure sits on the first.
+                let note = cell.note.or_else(|| tall.then(|| " ".to_owned()));
+                let figure = text(cell.text)
+                    .number_of_lines(1)
+                    .when(look.small, |t| t.text_xs())
+                    .when(!look.small, |t| t.text_sm())
+                    .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
+                    .when(look.end, |t| t.text_right())
+                    .text_color(move || ink(tone));
+                view()
+                    .size_full()
+                    .justify_center()
+                    .when(look.end, |v| v.items_end())
+                    .child(pressed.unwrap_or_else(|| figure.into_element()))
+                    .children(note.map(|note| {
+                        text(note)
+                            .number_of_lines(1)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground)
+                    }))
+                    .into_element()
+            })
         })
         .into_element()
 }

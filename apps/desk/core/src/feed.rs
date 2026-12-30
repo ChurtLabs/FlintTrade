@@ -538,18 +538,46 @@ impl Feed {
         quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
     }
 
+    /// When the option `instrument` expires: on the day it names while that
+    /// is listed, else on the expiry that trades now.
+    #[must_use]
+    pub fn expiry_of(&self, instrument: Instrument) -> IstDateTime {
+        let listed = |day| self.expiries().into_iter().find(|e| e.date() == day);
+        instrument.expiry().and_then(listed).unwrap_or(self.expiry)
+    }
+
+    /// The price of an option of `kind` at `strike` on `expiry` at the
+    /// moment `at`, with the future at `future` then.
+    #[must_use]
+    pub fn option_then(
+        &self,
+        (kind, strike, expiry): (OptionKind, f64, IstDateTime),
+        future: f64,
+        at: IstDateTime,
+    ) -> f64 {
+        let years = years_to_expiry(at, expiry);
+        let carry = years - years_to_expiry(at, self.expiry);
+        let forward = future * (self.rate.rate() * carry).exp();
+        let iv = smile(forward, strike);
+        quote(kind, (forward, strike, years, iv), self.rate, 0).ltp
+    }
+
     /// The price of `instrument` now, on the 0.05 step.
     #[must_use]
     pub fn price(&self, instrument: Instrument) -> f64 {
         match instrument {
             Instrument::Future { .. } => self.ltp,
             Instrument::Share(share) => self.stock(share).map_or(0.0, |s| s.ltp),
-            Instrument::Call { strike, .. } => {
-                self.option_at(OptionKind::Call, f64::from(strike), self.ltp, self.now())
-            }
-            Instrument::Put { strike, .. } => {
-                self.option_at(OptionKind::Put, f64::from(strike), self.ltp, self.now())
-            }
+            Instrument::Call { strike, .. } => self.option_price_at(
+                OptionKind::Call,
+                f64::from(strike),
+                self.expiry_of(instrument),
+            ),
+            Instrument::Put { strike, .. } => self.option_price_at(
+                OptionKind::Put,
+                f64::from(strike),
+                self.expiry_of(instrument),
+            ),
         }
     }
 
@@ -572,7 +600,8 @@ impl Feed {
                 _ => self.series(),
             };
         };
-        let key = (kind, strike, self.expiry);
+        let expiry = self.expiry_of(instrument);
+        let key = (kind, strike, expiry);
         let now = self.now();
         let last_time = |c: &Candle| {
             let end = IstDateTime::from_offset(
@@ -587,7 +616,7 @@ impl Feed {
         let reprice = |c: &Candle| {
             let at = last_time(c);
             let k = f64::from(strike);
-            let p = |forward| self.option_at(kind, k, forward, at);
+            let p = |future| self.option_then((kind, k, expiry), future, at);
             let (open, high, low, close) = (p(c.open), p(c.high), p(c.low), p(c.close));
             Candle {
                 time: c.time,

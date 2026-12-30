@@ -21,6 +21,7 @@
 //! from when it counts ([`OiView::counted_from`]).
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::OptionKind;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::options::RiskFreeRate;
 use flinttrade_core::options::chain::ChainRow;
@@ -158,8 +159,8 @@ impl Inputs {
         let mut quotes = Vec::new();
         let mut taken = Vec::new();
         for strike in strikes {
-            let call = Instrument::Call { underlying, strike };
-            let put = Instrument::Put { underlying, strike };
+            let call = Instrument::option(underlying, OptionKind::Call, strike);
+            let put = Instrument::option(underlying, OptionKind::Put, strike);
             let (Some(call_oi), Some(put_oi)) = (oi_of(call), oi_of(put)) else {
                 continue;
             };
@@ -870,6 +871,7 @@ mod tests {
                 options: PriceOptions {
                     expiry,
                     lot_size: 65,
+                    expiries: Vec::new(),
                     contracts,
                 },
             })

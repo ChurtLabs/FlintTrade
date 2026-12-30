@@ -76,11 +76,11 @@ pub fn added_notice<T>(added: Result<T, NotAdded>) -> Notification {
 
 /// The premium of every leg at market, positive for a credit: what selling
 /// brings in less what buying pays, in rupees, with the multiplier and
-/// `lot` units in a lot. `None` while a leg has no price.
+/// `lot` units in a lot of each. `None` while a leg has no price or lot.
 #[must_use]
 pub fn net_premium(
     basket: &Basket,
-    lot: u32,
+    lot: impl Fn(&BasketLeg) -> Option<u32>,
     price: impl Fn(&BasketLeg) -> Option<f64>,
 ) -> Option<Decimal> {
     basket
@@ -88,7 +88,7 @@ pub fn net_premium(
         .iter()
         .filter(|l| l.kind != LegKind::Future)
         .map(|l| {
-            let units = Decimal::from(basket.order_lots(l)) * Decimal::from(lot);
+            let units = Decimal::from(basket.order_lots(l)) * Decimal::from(lot(l)?);
             let value = decimal(price(l)?) * units;
             Some(match l.side {
                 Side::Buy => -value,
@@ -181,7 +181,7 @@ impl BasketPanel {
         let basket = &self.h.basket.read(cx).basket;
         let orders: Vec<DeskOrder> =
             super::payoff::prices(self.h.market.read(cx), basket.underlying())
-                .and_then(|prices| basket.orders(prices.expiry()).ok())
+                .and_then(|prices| basket.orders(&prices.tradable()).ok())
                 .unwrap_or_default()
                 .into_iter()
                 .map(|leg| leg.order)
@@ -233,10 +233,10 @@ impl BasketPanel {
     fn orders(&self, cx: &App) -> Result<Vec<LegOrder>, String> {
         let basket = &self.h.basket.read(cx).basket;
         let tradable = super::payoff::prices(self.h.market.read(cx), basket.underlying())
-            .map(|prices| prices.expiry())
+            .map(|prices| prices.tradable())
             .ok_or_else(|| desk::NO_LEG_PRICES_DETAIL.to_owned())?;
         let orders = basket
-            .orders(tradable)
+            .orders(&tradable)
             .map_err(|why| why.words().to_owned())?;
         for LegOrder { order, .. } in &orders {
             if let Err(why) = order_gate::would_take(order, cx) {
@@ -286,7 +286,7 @@ impl BasketPanel {
                 orders.into_iter().partition(|leg| buys(&leg.order));
             let mut legs = send_all(bought, shown, cx).await;
             let mut why = legs.stopped();
-            if why.is_none() {
+            if why.is_none() && !sold.is_empty() {
                 why = basket::sells_wait(
                     legs.answers.iter().map(|a| (a.symbol.as_str(), &a.outcome)),
                 );
@@ -434,7 +434,7 @@ pub fn screen(
             foot: Some(desk::BASKET_DETAIL.to_owned()),
         });
     }
-    let premium = net_premium(basket, prices.lot(), |l| prices.price(l)).map_or_else(
+    let premium = net_premium(basket, |l| prices.lot(l), |l| prices.price(l)).map_or_else(
         || desk::NO_VALUE.to_owned(),
         |premium| {
             let word = if premium.is_sign_negative() {
@@ -450,7 +450,7 @@ pub fn screen(
         .iter()
         .map(|leg| {
             let option = leg.kind != LegKind::Future;
-            let tradable = !option || leg.expiry == prices.expiry();
+            let tradable = !option || prices.tradable().contains(&leg.expiry);
             let buy = leg.side == Side::Buy;
             LegRow {
                 id: leg.id,
@@ -694,7 +694,7 @@ mod tests {
             n.price,
             en_in::number(decimal(prices.price(&b.legs()[0]).expect("a price")), 2)
         );
-        let premium = net_premium(&b, prices.lot(), |l| prices.price(l)).expect("priced");
+        let premium = net_premium(&b, |l| prices.lot(l), |l| prices.price(l)).expect("priced");
         assert!(
             shown
                 .premium
@@ -739,12 +739,12 @@ mod tests {
             })
         };
         // (120.50 - 40.25) x 75 = 6,018.75; the future pays no premium.
-        assert_eq!(net_premium(&b, 75, price), "6018.75".parse().ok());
+        assert_eq!(net_premium(&b, |_| Some(75), price), "6018.75".parse().ok());
         // One leg without a price, and there is no figure.
         let gap = |l: &BasketLeg| price(l).filter(|p| *p > 100.0);
-        assert_eq!(net_premium(&b, 75, gap), None);
+        assert_eq!(net_premium(&b, |_| Some(75), gap), None);
         b.add_multiplier(1);
-        assert_eq!(net_premium(&b, 75, price), "12037.5".parse().ok());
+        assert_eq!(net_premium(&b, |_| Some(75), price), "12037.5".parse().ok());
         assert_eq!(kind_text(LegKind::Put), "PE");
         assert_eq!(kind_text(LegKind::Future), desk::FUT);
         assert_eq!(side_text(Side::Sell), desk::SELL);

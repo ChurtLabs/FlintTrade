@@ -57,6 +57,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use serde_json::{Value, json};
+use time::Date;
 
 use super::WidgetHandles;
 use super::open_interest::{shown_underlying, underlying_choices};
@@ -510,6 +511,8 @@ pub struct ChainPanel {
     link: LinkColour,
     settings: ChainSettings,
     expiries: Vec<IstDateTime>,
+    /// The expiry shown as an instrument names it: `None` for the nearest.
+    expiry: Option<Date>,
     view: ChainView,
     /// Whether there is a chain to show: the test market's, or the live
     /// prices' once the contracts and a price have arrived.
@@ -554,6 +557,7 @@ impl ChainPanel {
             link: super::saved_link(saved, default_link),
             settings,
             expiries: Vec::new(),
+            expiry: None,
             view: ChainView::empty(crate::top_bar::now()),
             shown: false,
             streamed: BTreeSet::new(),
@@ -628,6 +632,7 @@ impl ChainPanel {
                 .settings
                 .expiry
                 .min(self.expiries.len().saturating_sub(1));
+            self.expiry = (i > 0).then(|| self.expiries[i].date());
             self.view = chain_view::build(feed, self.expiries[i], self.settings.each_side);
             self.shown = true;
             cx.notify();
@@ -635,35 +640,35 @@ impl ChainPanel {
         }
         let live = &market.live;
         let now = crate::top_bar::now();
-        let view = chain_view::build_live(live, underlying, self.settings.each_side, now);
+        let chain = live.book().and_then(|book| book.chain(underlying));
+        let days = chain.map(|chain| chain.expiries()).unwrap_or_default();
+        let i = self.settings.expiry.min(days.len().saturating_sub(1));
+        let expiry = days
+            .get(i)
+            .and_then(|day| chain.and_then(|c| c.named(*day)));
+        let each_side = self.settings.each_side;
+        let view = chain_view::build_live(live, underlying, expiry, each_side, now);
         // The strikes to stream with their Greeks: kept while the shown
         // ones stay among them.
-        let chain = live.book().and_then(|book| book.chain(underlying));
-        let streamed = match (chain, live.atm_strike(underlying)) {
-            (Some(chain), Some(centre)) => chain_view::streamed_strikes(
-                &chain.strikes(),
-                centre,
-                self.settings.each_side,
-                &self.streamed,
-            ),
-            _ => BTreeSet::new(),
-        };
-        let changed_view =
-            self.shown != view.is_some() || view.as_ref().is_some_and(|v| *v != self.view);
+        let streamed = chain_view::near_money(live, underlying, expiry, each_side, &self.streamed);
+        let days: Vec<IstDateTime> = days.into_iter().map(chain_view::expiry_cutoff).collect();
+        let changed_view = self.expiries != days
+            || self.shown != view.is_some()
+            || view.as_ref().is_some_and(|v| *v != self.view);
+        self.expiries = days;
+        self.expiry = expiry;
         match view {
             Some(view) => {
-                self.expiries = vec![view.expiry];
                 self.view = view;
                 self.shown = true;
             }
             None => {
-                self.expiries.clear();
                 self.view = ChainView::empty(now);
                 self.shown = false;
             }
         }
         self.streamed = streamed;
-        let wanted = chain_view::wanted(underlying, &self.streamed);
+        let wanted = chain_view::wanted(underlying, expiry, &self.streamed);
         let id = cx.entity_id().as_u64();
         self.h
             .links
@@ -697,7 +702,7 @@ impl ChainPanel {
             window.push_notification(Notification::info(desk::LINK_TO_CHART), cx);
             return;
         }
-        let option = Instrument::option(self.underlying, kind, strike);
+        let option = Instrument::option_on(self.underlying, kind, strike, self.expiry);
         self.h.links.update(cx, |l, cx| l.set(link, option, cx));
     }
 

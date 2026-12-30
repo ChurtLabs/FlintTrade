@@ -819,7 +819,8 @@ live prices. Nothing reaches a broker.
   own product, through the same gate, marked `exit_only`: the engine cuts it
   to what is open and refuses it when nothing is, so no halt holds it and a
   second press never opens the other side. There is no button for a contract
-  the desk has not listed, such as one of a later expiry.
+  the engine does not list. An option of a later expiry gets its button once
+  that expiry's contracts have been read, which the open position asks for.
 - **Charges.** The ticket and the basket show what the order should cost in
   brokerage, taxes and exchange charges, and the ticket the price at which it
   breaks even once it is closed (`POST /api/v1/charges/estimate`, asked at most
@@ -1093,10 +1094,11 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   and lot. One with no contracts now says "No options to show." On any but
   NIFTY, **B** and **S** add to the basket and a press on the price itself
   shows that option on the chart and the depth of the chain's colour. The Model signal figure is NIFTY's too.
-- **Option chain.** The nearest expiry the engine names (the only one it
-  lists for now), the strikes either side of the one nearest the future (or
-  the index before the future has traded), as many as the widget's
-  strikes-each-side setting. Each side shows the last price and its change
+- **Option chain.** Any expiry the engine lists, the nearest first: a later
+  one's contracts are asked for when it is chosen (`&expiry=2026-12-29`), so
+  only the expiries in use are streamed. It shows the strikes either side of
+  the one nearest the future (or the index before the future has traded), as
+  many as the widget's strikes-each-side setting. Each side shows the last price and its change
   on the day, the best bid and ask, volume in units, open interest in lots
   of the contract (Upstox counts it in units; the lot is the one the engine
   gives), and the IV and Greeks as Upstox sends them, per unit (theta per
@@ -1333,8 +1335,8 @@ the strategy builder per position (lots × lot size), each labelled.
   **Greeks** is on, time value, intrinsic value, volume, OI and its change),
   **IV smile** and **Greeks heatmap**. On the test market, four expiries,
   each priced by Black-76 on its own synthetic future from put-call parity,
-  with IVs from the core's solver; on the live prices, the nearest expiry
-  with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
+  with IVs from the core's solver; on the live prices, every listed
+  expiry with Upstox's own IV and Greeks. A strike with no IV says **No IV**,
   never a made-up figure. Clicking a NIFTY price adds a
   leg to the basket. The whole widget (its controls, its figures and its
   views) is an NSH screen (`flinttrade-screens`' `tracking::chain`),
@@ -1357,8 +1359,8 @@ the strategy builder per position (lots × lot size), each labelled.
   **Place basket**, and pressing that again sends what is left. While the legs
   are on their way, the basket holds still. It is kept in memory only, so
   closing the desk meanwhile drops the legs not sent; what was bought stays in
-  the Practice account. A basket with a later-expiry option or a
-  leg over 5 lots is refused whole. Every leg's order carries the basket's
+  the Practice account. A leg may be on any listed expiry; one on an
+  expiry that does not trade here, or over 5 lots, has the basket refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, their ratio, the

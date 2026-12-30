@@ -204,8 +204,8 @@ impl Now {
                 .filter_map(|strike| {
                     Some((
                         f64::from(strike),
-                        price(Instrument::Call { underlying, strike })?,
-                        price(Instrument::Put { underlying, strike })?,
+                        price(Instrument::option(underlying, OptionKind::Call, strike))?,
+                        price(Instrument::option(underlying, OptionKind::Put, strike))?,
                     ))
                 })
                 .collect(),
@@ -473,9 +473,9 @@ impl Session {
                     .entry((call, strike))
                     .or_insert_with(|| {
                         of(if call {
-                            Instrument::Call { underlying, strike }
+                            Instrument::option(underlying, OptionKind::Call, strike)
                         } else {
-                            Instrument::Put { underlying, strike }
+                            Instrument::option(underlying, OptionKind::Put, strike)
                         })
                     })
                     .at(candle.time)

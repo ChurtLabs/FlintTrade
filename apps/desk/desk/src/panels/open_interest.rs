@@ -324,7 +324,7 @@ impl OpenInterestPanel {
         };
         self.live_at = Some(Instant::now());
         self.streamed = streamed;
-        let wanted = chain_view::wanted(underlying, &self.streamed);
+        let wanted = chain_view::wanted(underlying, None, &self.streamed);
         let id = cx.entity_id().as_u64();
         self.links
             .update(cx, |l, cx| l.chain_shows(id, Some(wanted), cx));

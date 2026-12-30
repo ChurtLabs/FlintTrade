@@ -276,7 +276,7 @@ async fn gives_the_contracts_of_any_index_or_share() {
             "underlying": "ITC",
             "index": {"instrument": "NSE:INE154A01025"},
             "future": {"instrument": "NFO:1", "expiry": "2026-12-24", "lot_size": 20, "price_step": "0.05"},
-            "options": {"expiry": "2026-12-24", "lot_size": 20, "contracts": [
+            "options": {"expiry": "2026-12-24", "lot_size": 20, "expiries": ["2026-12-24"], "contracts": [
                 {"strike": "262.5", "kind": "CE", "instrument": "NFO:2", "price_step": "0.05"},
             ]},
         })
@@ -296,6 +296,22 @@ async fn gives_the_contracts_of_any_index_or_share() {
     assert_eq!(nifty["index"]["instrument"], "NSE_INDEX:Nifty 50");
     let (status, answer) = host.get(&format!("{INSTRUMENTS}?underlying=M%26M")).await;
     assert_eq!((status, &answer["error"]), (404, &json!("no_contracts")));
+    // One expiry by its day.
+    let ask = |day: &str| format!("{INSTRUMENTS}?underlying=ITC&expiry={day}");
+    let same = host.loaded(&ask("2026-12-24")).await;
+    assert_eq!(same, itc);
+    for (day, status, code) in [
+        ("2026-12-25", 404, "no_contracts"),
+        ("25-12-2026", 400, "price_instruments_invalid"),
+        ("", 400, "price_instruments_invalid"),
+    ] {
+        let answer = host.get(&ask(day)).await;
+        assert_eq!(
+            (answer.0, &answer.1["error"]),
+            (status, &json!(code)),
+            "{day}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

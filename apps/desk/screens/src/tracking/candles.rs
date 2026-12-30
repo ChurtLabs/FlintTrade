@@ -1057,6 +1057,14 @@ fn signal_switch(key: &str, s: SignalSwitch) -> AnyElement {
 fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement {
     let legend = computed(move || chart.with(|c| c.legend.clone()));
     let quotes = computed(move || chart.with(|c| c.quotes.clone()));
+    // What stays as the prices move: the two buttons are drawn again only
+    // when this changes, as one replaced under a press would never hear it.
+    let named = computed(move || {
+        quotes.with(|q| {
+            q.as_ref()
+                .map(|q| (q.press.clone(), q.sell.1.clone(), q.buy.1.clone()))
+        })
+    });
     let wide = computed(move || chart.with(|c| (c.frame.w - 16.0).max(40.0)));
     view()
         .absolute()
@@ -1126,11 +1134,14 @@ fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement 
                 .into_element()
         }))
         .child(dynamic(move || {
-            let Some(q) = quotes.get() else {
+            let Some((names, for_sell, for_buy)) = named.get() else {
                 return view().into_element();
             };
-            let names = q.press.clone();
-            let side = |sell: bool, (price, word): (String, String)| {
+            let priced = |of: fn(&Quotes) -> &String| {
+                move || quotes.with(|q| q.as_ref().map(|q| of(q).clone()).unwrap_or_default())
+            };
+            let side = |sell: bool, word: String| {
+                let price = priced(if sell { |q| &q.sell.0 } else { |q| &q.buy.0 });
                 let ink = move || {
                     if sell {
                         white()
@@ -1205,15 +1216,15 @@ fn corner(key: String, chart: Memo<CandleChart>, id: Memo<usize>) -> AnyElement 
                 .items_center()
                 .gap_2()
                 .pointer_events(PointerEvents::BoxNone)
-                .child(side(true, q.sell))
+                .child(side(true, for_sell))
                 .child(
-                    text(q.gap)
+                    text(priced(|q| &q.gap))
                         .text_size(px(11.0))
                         .font_family(numbers)
                         .tabular_nums()
                         .text_color(|| token(CHART_TOKENS.ink, theme().foreground)),
                 )
-                .child(side(false, q.buy))
+                .child(side(false, for_buy))
                 .into_element()
         }))
         .into_element()

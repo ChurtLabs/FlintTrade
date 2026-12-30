@@ -687,8 +687,19 @@ fn the_basket_posts_each_legs_edits_and_keeps_its_rows_on_a_tick() {
         app.screen().id("id:basket-leg-1").expect("leg 1"),
         app.screen().id("id:basket-leg-2").expect("leg 2"),
     ];
-    show(&host, basket(["121.00", "40.25"]));
+    // A button replaced between going down and up again hears no press, so
+    // what a price moves must leave the one that places the basket alone.
+    let place = app.screen().id("id:basket-place").expect("place");
+    let Screen::Basket(mut moved) = basket(["121.00", "40.25"]) else {
+        unreachable!("a basket")
+    };
+    moved.premium = Figure::new("Net premium", "Credit ₹6,056.25");
+    moved.charges.figures[0].1 = "₹52.40".into();
+    show(&host, Screen::Basket(moved));
     app.wait_for("text:121.00").expect("the new price");
+    app.wait_for("text:Credit ₹6,056.25")
+        .expect("the new premium");
+    assert_eq!(app.screen().id("id:basket-place"), Ok(place));
     assert_eq!(app.screen().id("id:basket-leg-1").unwrap(), rows[0]);
     assert_eq!(app.screen().id("id:basket-leg-2").unwrap(), rows[1]);
     app.press("id:basket-side-2").expect("flip the side");
