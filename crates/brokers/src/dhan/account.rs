@@ -14,7 +14,7 @@ use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime};
 
-use super::adapter::FOREVER_PATH;
+use super::adapter::{FOREVER_PATH, SUPER_PATH};
 use super::client::{AppAsk, CALL_LIMIT, Client, DhanWire, Failed};
 use super::reads;
 use crate::account::{
@@ -442,7 +442,12 @@ impl KeptReads for DhanAccount {
     fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
         Box::pin(async move {
             let rows = self.list(session, FOREVER_PATH).await?;
-            Ok(kept::one_each(kept::flat(row::book(&rows, reads::kept))))
+            let mut book = kept::one_each(kept::flat(row::book(&rows, reads::kept)));
+            let rows = self.list(session, SUPER_PATH).await?;
+            let with_entry = kept::flat(row::book(&rows, reads::with_entry));
+            book.rows.extend(with_entry.rows);
+            book.unread.extend(with_entry.unread);
+            Ok(book)
         })
     }
 }

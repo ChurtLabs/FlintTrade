@@ -52,7 +52,7 @@ own square-off would; it calls no order route and no broker.
 | `POST /api/v1/orders/kept-exits` | Rust engine only. Live, PIN-unlocked, for a person only. What the broker keeps for `broker` and `account_id`: `can` (what it takes), `kept` (each with `placed_here`), `waiting` (those with no clear answer, or still to be placed again) and `positions`, each with `stop_at_broker`, `stop_for_the_day`, `not_known` and `without_stop` in units. HTTP 503 `kept_exits_unavailable` when it cannot be read whole. |
 | `POST /api/v1/orders/kept-exit-cancel` | Rust engine only. Live, PIN-unlocked, for a person only. Cancels the one named by `order_id`. |
 | `POST /api/v1/orders/loss-exit` | Rust engine only. Live, PIN-unlocked, for a person only. The broker's own daily loss exit for `broker` and `account_id`, which closes positions when the computer has stopped. With `on: true` FlintTrade keeps it set each day, a quarter beyond its own daily loss limit; `on: false` ends it; without `on` nothing changes. Answers `asked_for`, `read` (whether the broker said what it has), `at_broker` (null, or `loss`, `profit` and `set_here`) and `waiting_for`: null, or why it is not on: `limit_off`, `limit_unknown`, `loss_beyond`, `set_elsewhere` (one set in the broker's app, which is left alone), `not_read`, `not_confirmed` or `not_saved`. It is set within 30 seconds, while a market is open, on an account FlintTrade has sent a Live order to. Only Dhan has one; others answer HTTP 501 `loss_exit_unsupported`. HTTP 503 `loss_exit_not_ended` when the broker did not confirm that it is off. |
-| `POST /api/v1/orders/bracket` | Live, PIN-unlocked. Entry plus exactly one of a stop-loss or a target. Each leg is admitted through the decision model, then placed through SafetySystem, `gate_order`, and `BrokerRouter`. Success is HTTP 201. Practice is HTTP 403 `practice_unsupported`. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before that admission. A broker-held variety is HTTP 422 `broker_held_unsupported` (`Not placed. Broker-held bracket legs aren't supported. Use one stop-loss or one target.`). A stop-loss and a target together are HTTP 422 `oco_unsupported`. A trailing stop is HTTP 422 `trailing_unsupported`. |
+| `POST /api/v1/orders/bracket` | Live, PIN-unlocked. Entry plus exactly one of a stop-loss or a target. Each leg is admitted through the decision model, then placed through SafetySystem, `gate_order`, and `BrokerRouter`. Success is HTTP 201. Practice is HTTP 403 `practice_unsupported`. `"variety": "gtt"` is HTTP 422 `gtt_unsupported` before that admission. A broker-held variety is HTTP 422 `broker_held_unsupported` (`Not placed. Broker-held bracket legs aren't supported. Use one stop-loss or one target.`). A stop-loss and a target together are HTTP 422 `oco_unsupported`. A trailing stop is HTTP 422 `trailing_unsupported`. The Rust engine takes both, and a trailing stop with them, at a broker that holds them with the entry (Dhan): see [6.2](#62-place-a-bracket-order). |
 
 `POST /api/v1/orders/cancel-all` cancels open orders. Practice cancels
 pending sandbox orders. Live uses the gated `cancel_all_orders` verb and
@@ -1365,6 +1365,23 @@ Errors:
 | 503 | none | `Bracket service not configured` or `Native execution account not configured`. |
 
 A refusal by the decision model uses the codes under [Order submission](#order-submission).
+
+The Rust engine sends `stoploss` and `target` together, with or without
+`trailing_sl`, where the broker takes them in one order with the entry: today
+that is Dhan (`can.with_entry` in the answer of `POST
+/api/v1/orders/kept-exits`). `trailing_sl` is the step in rupees in which the
+stop follows the price. The broker then holds both for what fills of the entry
+and cancels one when the other fills, also while FlintTrade is closed. The
+answer has the entry's `order_id` and `legs` `["entry", "stop_loss", "target"]`;
+the pair is listed by `kept-exits` under `super-<order_id>`, with `entry_left`
+for the units still to fill, and `kept-exit-cancel` ends it. It has these codes
+of its own, all HTTP 400 and before anything is sent:
+
+| `code` | Meaning |
+|---|---|
+| `trailing_needs_both` | `trailing_sl` without both a stop-loss and a target. |
+| `exit_wrong_side` | The stop-loss or the target is on the wrong side of the entry's price. |
+| `trail_too_wide` | The step is wider than the stop lies from the entry (or 1, if that is more). |
 
 ### 6.3 Validate an options strategy
 

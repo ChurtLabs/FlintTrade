@@ -12,6 +12,11 @@
 //!   broker's own app is counted and listed, never cancelled.
 //! - One with no clear answer is never sent again. It is found by what it
 //!   waits for in the broker's list, or forgotten once it is not there.
+//! - The stop and target that went to the broker with their entry are followed
+//!   as it fills. They end with that entry, so where only a part of the
+//!   position is left, or the rest of the entry is cancelled, a pair of its
+//!   own takes their place, or a stop of the day for an intraday position.
+//!   Neither follows the price any more.
 //! - While FlintTrade is closed nobody does this. The list says so to the
 //!   screens by naming what the broker keeps.
 //!
@@ -25,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use flinttrade_brokers::kept::{Kept, keeps};
+use flinttrade_brokers::kept::{Kept, keeps, with_entry_id};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
@@ -33,7 +38,7 @@ use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_core::safety::lifecycle::SETTLE_AFTER;
 use flinttrade_engine::Response;
-use flinttrade_engine::kept::{KeptOrder, Stop};
+use flinttrade_engine::kept::{KeptOrder, Stop, WithEntry};
 use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_store::emergency_journal::EmergencyJournal;
@@ -42,6 +47,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::brackets::go_at_once;
 use super::live::{Desk, LiveReads, closing};
 use super::loss_exit::LossExits;
 use super::seen::Row;
@@ -80,6 +86,14 @@ struct Left {
     unclear: bool,
     /// Why it could not be placed again.
     trouble: Option<String>,
+    /// It went in one order with an entry for this many units, and `quantity`
+    /// is what filled of that and is still open.
+    #[serde(default)]
+    entry: Option<i64>,
+    /// That entry is being cancelled, which takes the exits of what filled
+    /// along. They are then placed again by themselves.
+    #[serde(default)]
+    let_go: bool,
 }
 
 /// The contract, product and side a kept exit closes.
@@ -102,18 +116,70 @@ impl Left {
         }
     }
 
+    /// The order of the day its stop would be. Intraday positions have no
+    /// kept exits of their own.
+    fn of_the_day(&self) -> Option<OrderBody> {
+        let (trigger_price, price) = self.stop?;
+        Some(OrderBody {
+            symbol: self.symbol.clone(),
+            exchange: self.exchange.clone(),
+            side: self.side,
+            quantity: self.quantity,
+            product: self.product,
+            order_type: OrderType::StopLimit,
+            price,
+            trigger_price,
+            validity: None,
+            last_price: None,
+            strategy: String::new(),
+            exit_only: true,
+            instrument: None,
+            note: String::new(),
+        })
+    }
+
+    /// Takes over what the broker says of the exits of an entry: what filled
+    /// of it, and where its stop has followed the price to.
+    fn follow(&mut self, kept: &Kept) {
+        self.quantity = units(kept.quantity);
+        let (stop, _) = both(kept);
+        if let (Some(stop), Some((trigger, limit))) = (stop, self.stop.as_mut()) {
+            *limit += stop - *trigger;
+            *trigger = stop;
+        }
+    }
+
     /// Whether `kept` is what this one asked for.
     fn is(&self, kept: &Kept, key: &str) -> bool {
+        if let Some(entry) = self.entry {
+            // Its stop may have moved already.
+            let whole = kept.entry_left.map(|left| left + kept.quantity);
+            return kept.instrument == key
+                && kept.side == self.side
+                && kept.product == self.product
+                && whole == Some(Decimal::from(entry))
+                && both(kept).1 == self.target;
+        }
         let mut triggers: Vec<Decimal> = (self.stop.map(|(trigger, _)| trigger))
             .into_iter()
             .chain(self.target)
             .collect();
         triggers.sort_unstable();
-        kept.instrument == key
+        kept.entry_left.is_none()
+            && kept.instrument == key
             && kept.side == self.side
             && kept.product == self.product
             && kept.quantity == Decimal::from(self.quantity)
             && kept.triggers == triggers
+    }
+}
+
+/// The stop and the target of a pair: the worse price is the stop.
+fn both(pair: &Kept) -> (Option<Decimal>, Option<Decimal>) {
+    match (pair.triggers.as_slice(), pair.side) {
+        ([low, high], Side::Sell) => (Some(*low), Some(*high)),
+        ([low, high], Side::Buy) => (Some(*high), Some(*low)),
+        _ => (None, None),
     }
 }
 
@@ -177,6 +243,8 @@ fn not_saved() -> Response {
         "Not sent. FlintTrade could not save which stop or target it leaves at the broker. Try again in a moment.",
     )
 }
+
+const NOT_WATCHED: &str = "FlintTrade could not save this stop or target, so it may not cancel it when the position is closed. Cancel it yourself then.";
 
 fn not_read() -> Response {
     Response::coded(
@@ -283,10 +351,12 @@ impl<T: LiveOrders> KeptExits<T> {
 
     /// Looks at one account; whether it is to be looked at again at once.
     fn look(&self, desk: &Desk, selector: &str, mut all: Vec<Left>, now: Duration) -> bool {
-        if all.iter().any(|left| left.unclear)
-            && let Some(rows) = self.reads.kept_at_broker(desk)
-        {
+        if all.iter().any(|left| left.unclear || left.entry.is_some()) {
+            let Some(rows) = self.reads.kept_at_broker(desk) else {
+                return true;
+            };
             self.find(desk, &rows, &mut all);
+            self.follow(&rows, &mut all);
         }
         self.reads.written(desk, false);
         let Some((_, open)) = self.reads.whole(selector) else {
@@ -375,6 +445,57 @@ impl<T: LiveOrders> KeptExits<T> {
         });
     }
 
+    /// Brings the exits that went with an entry up to `rows`, what the broker
+    /// keeps. Those that are gone fired or were cancelled there; those that
+    /// went because the entry was cancelled here are to be placed again.
+    fn follow(&self, rows: &[Kept], all: &mut Vec<Left>) {
+        let at = self.reads.now().as_offset();
+        all.retain_mut(|left| {
+            let (Some(_), Some(id)) = (left.entry, &left.order_id) else {
+                return true;
+            };
+            let before = left.clone();
+            if let Some(kept) = rows.iter().find(|kept| kept.id == *id) {
+                left.follow(kept);
+                left.let_go &= kept.entry_left.is_some_and(|units| !units.is_zero());
+            } else if left.let_go && left.quantity > 0 {
+                left.order_id = None;
+                left.entry = None;
+                left.let_go = false;
+            } else if left.let_go || at - left.sent_at.as_offset() >= SETTLE_AFTER {
+                self.forget(&left.id);
+                return false;
+            }
+            *left == before || self.change(left)
+        });
+    }
+
+    /// Marks the exits of the entries on `selector` that `named` names, which
+    /// are about to be cancelled.
+    fn letting_go(&self, selector: &str, named: impl Fn(&str) -> bool) {
+        let mut ours = self.on(selector).unwrap_or_default();
+        ours.retain(|left| {
+            let id = left.order_id.as_deref();
+            left.entry.is_some() && id.is_some_and(&named)
+        });
+        if ours.is_empty() {
+            return;
+        }
+        let rows = (self.reads.desk(selector)).and_then(|desk| self.reads.kept_at_broker(&desk));
+        for left in &mut ours {
+            let row = (rows.iter().flatten()).find(|kept| left.order_id.as_ref() == Some(&kept.id));
+            if let Some(kept) = row {
+                left.follow(kept);
+                // An entry that is in is no longer cancelled.
+                if kept.entry_left.is_none_or(|units| units.is_zero()) {
+                    continue;
+                }
+            }
+            left.let_go = true;
+            self.change(left);
+        }
+    }
+
     /// Cancels of `ours`, all on one position, what is more than `open`; the
     /// newest go first. Whether nothing more is kept than that.
     fn shrink(&self, desk: &Desk, mut ours: Vec<Left>, open: i64, now: Duration) -> bool {
@@ -383,10 +504,11 @@ impl<T: LiveOrders> KeptExits<T> {
         };
         // Those that fired, ran out or were cancelled there are done.
         ours.retain(|left| {
-            let there = left
-                .order_id
-                .as_ref()
-                .is_none_or(|id| rows.iter().any(|kept| kept.id == *id));
+            let there = left.entry.is_some()
+                || left
+                    .order_id
+                    .as_ref()
+                    .is_none_or(|id| rows.iter().any(|kept| kept.id == *id));
             if !there {
                 self.forget(&left.id);
             }
@@ -396,6 +518,10 @@ impl<T: LiveOrders> KeptExits<T> {
         for mut left in ours.into_iter().rev() {
             if excess <= 0 {
                 return true;
+            }
+            // Nothing filled of its entry yet.
+            if left.quantity == 0 {
+                continue;
             }
             let stays = left.quantity.saturating_sub(excess).max(0);
             if left.unclear || held(&self.watch).waits(&left.id, now) {
@@ -414,6 +540,7 @@ impl<T: LiveOrders> KeptExits<T> {
             } else {
                 left.quantity = stays;
                 left.order_id = None;
+                left.entry = None;
                 self.change(&left);
                 // The broker needs a moment to let go of the cancelled one.
                 held(&self.watch).failed(&left.id, now);
@@ -433,11 +560,28 @@ impl<T: LiveOrders> KeptExits<T> {
         if !self.change(&left) {
             return;
         }
-        let answer = self.sending(&left, |write| self.orders.keep(write, &left.order()));
+        let answer = self.sending(&left, |write| {
+            if left.product != Product::Mis {
+                return self.orders.keep(write, &left.order());
+            }
+            let Some(mut order) = left.of_the_day() else {
+                return refused(StatusCode::BAD_REQUEST, "exit_missing", "Not sent.");
+            };
+            let desk = self.reads.desk(&left.selector);
+            let last =
+                desk.and_then(|desk| self.reads.last_price(&desk, &order.exchange, &order.symbol));
+            go_at_once(&mut order, last);
+            self.orders.place(write, &order, last)
+        });
         if answer.body["order_outcome"] == "unknown" {
             return;
         }
         left.unclear = false;
+        if answer.status.is_success() && left.product == Product::Mis {
+            // An order of the day, listed with the others.
+            self.forget(&left.id);
+            return;
+        }
         if answer.status.is_success() {
             left.took(&answer);
             held(&self.watch).tries.remove(&left.id);
@@ -450,6 +594,38 @@ impl<T: LiveOrders> KeptExits<T> {
             held(&self.watch).failed(&left.id, now);
         }
         self.change(&left);
+    }
+
+    /// Saves `exit` before it goes, so that a crash leaves none nobody
+    /// watches; `None` when it could not be. `entry` is the units of the entry
+    /// it goes with.
+    fn leaving(&self, write: &LiveWrite<'_>, exit: &KeptOrder, entry: Option<i64>) -> Option<Left> {
+        let mut id = [0_u8; 16];
+        getrandom::fill(&mut id).ok()?;
+        let left = Left {
+            id: format!("{:032x}", u128::from_be_bytes(id)),
+            selector: write.selector.to_owned(),
+            by: write.by.actor_id.clone(),
+            session: write.by.jti.clone(),
+            symbol: exit.symbol.clone(),
+            exchange: exit.exchange.clone(),
+            side: exit.side,
+            product: exit.product,
+            // Nothing is in yet.
+            quantity: if entry.is_some() { 0 } else { exit.quantity },
+            stop: exit.stop.map(|stop| (stop.trigger, stop.limit)),
+            target: exit.target,
+            sent_at: self.reads.now(),
+            order_id: None,
+            unclear: true,
+            trouble: None,
+            entry,
+            let_go: false,
+        };
+        let text = serde_json::to_string(&left).ok()?;
+        let db = self.db().ok()?;
+        db.add_kept_exit(&left.id, &left.selector, &text).ok()?;
+        Some(left)
     }
 
     /// One write in the name of whoever placed `left`. A stop does not hold
@@ -531,6 +707,7 @@ impl<T: LiveOrders> KeptExits<T> {
         let mut ours = self.on(selector).ok()?;
         if let Some(rows) = &rows {
             self.find(&desk, rows, &mut ours);
+            self.follow(rows, &mut ours);
             // Those that fired, ran out or were cancelled there are done.
             let at = self.reads.now().as_offset();
             ours.retain(|left| {
@@ -658,15 +835,10 @@ impl Seen {
         let left = ours
             .iter()
             .find(|left| left.order_id.as_ref() == Some(&row.id));
-        let (stop, target) = match (left, row.triggers.as_slice()) {
-            (Some(left), _) => (left.stop.map(|(trigger, _)| trigger), left.target),
-            // Of a pair the worse price is the stop.
-            (None, [low, high]) => match row.side {
-                Side::Sell => (Some(*low), Some(*high)),
-                Side::Buy => (Some(*high), Some(*low)),
-            },
-            (None, _) => (None, None),
-        };
+        let (stop, target) = left.map_or_else(
+            || both(&row),
+            |left| (left.stop.map(|(trigger, _)| trigger), left.target),
+        );
         Self {
             ours: left.is_some(),
             row,
@@ -696,6 +868,7 @@ impl Seen {
             "stoploss": self.stop,
             "target": self.target,
             "expires_at": self.row.expires_at,
+            "entry_left": self.row.entry_left,
             "placed_here": self.ours,
         })
     }
@@ -722,11 +895,18 @@ impl<T: LiveOrders> LiveOrders for KeptExits<T> {
     }
 
     fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response {
-        self.orders.cancel(write, order_id)
+        // The broker lists an entry by its own number.
+        let exits = with_entry_id(order_id);
+        self.letting_go(write.selector, |id| id == exits);
+        let answer = self.orders.cancel(write, order_id);
+        self.soon(write.selector);
+        answer
     }
 
     fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
+        self.letting_go(write.selector, |_| true);
         let mut answer = self.orders.cancel_all(write);
+        self.soon(write.selector);
         // They protect positions, so they stay; the person is told.
         let left = self.on(write.selector).map_or(0, |ours| ours.len());
         if left > 0 {
@@ -759,47 +939,46 @@ impl<T: LiveOrders> LiveOrders for KeptExits<T> {
         self.orders.bracket(write, entry, last, exit)
     }
 
+    fn takes_whole(&self, selector: &str) -> bool {
+        self.orders.takes_whole(selector)
+    }
+
+    fn whole_bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        with: &WithEntry,
+    ) -> Response {
+        let Some(mut left) = self.leaving(write, &with.exit, Some(entry.quantity)) else {
+            return not_saved();
+        };
+        let mut answer = self.orders.whole_bracket(write, entry, last, with);
+        if answer.status.is_success() {
+            left.order_id = answer.body["order_id"].as_str().map(with_entry_id);
+            left.unclear = false;
+            if !self.change(&left) {
+                answer.body["warning"] = json!(NOT_WATCHED);
+            }
+        } else if answer.body["order_outcome"] != "unknown" {
+            self.forget(&left.id);
+        }
+        answer
+    }
+
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {
         self.orders.brackets(write)
     }
 
     fn keep(&self, write: &LiveWrite<'_>, exit: &KeptOrder) -> Response {
-        let mut id = [0_u8; 16];
-        if getrandom::fill(&mut id).is_err() {
+        let Some(mut left) = self.leaving(write, exit, None) else {
             return not_saved();
-        }
-        let mut left = Left {
-            id: format!("{:032x}", u128::from_be_bytes(id)),
-            selector: write.selector.to_owned(),
-            by: write.by.actor_id.clone(),
-            session: write.by.jti.clone(),
-            symbol: exit.symbol.clone(),
-            exchange: exit.exchange.clone(),
-            side: exit.side,
-            product: exit.product,
-            quantity: exit.quantity,
-            stop: exit.stop.map(|stop| (stop.trigger, stop.limit)),
-            target: exit.target,
-            sent_at: self.reads.now(),
-            order_id: None,
-            unclear: true,
-            trouble: None,
         };
-        // Before it goes, so that a crash leaves none nobody watches.
-        let kept = serde_json::to_string(&left).ok().and_then(|text| {
-            let db = self.db().ok()?;
-            db.add_kept_exit(&left.id, &left.selector, &text).ok()
-        });
-        if kept.is_none() {
-            return not_saved();
-        }
         let mut answer = self.orders.keep(write, exit);
         if answer.status.is_success() {
             left.took(&answer);
             if !self.change(&left) {
-                answer.body["warning"] = json!(
-                    "FlintTrade could not save this stop or target, so it may not cancel it when the position is closed. Cancel it yourself then."
-                );
+                answer.body["warning"] = json!(NOT_WATCHED);
             }
         } else if answer.body["order_outcome"] != "unknown" {
             self.forget(&left.id);

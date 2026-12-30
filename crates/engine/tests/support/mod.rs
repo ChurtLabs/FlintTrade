@@ -22,7 +22,7 @@ use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
 use flinttrade_engine::day_limits::DayLimits;
 use flinttrade_engine::http::{InProcess, Request, Response};
-use flinttrade_engine::kept::KeptOrder;
+use flinttrade_engine::kept::{KeptOrder, WithEntry};
 use flinttrade_engine::kill::{
     AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
 };
@@ -98,6 +98,8 @@ pub struct World {
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
     /// The step prices move in, by `EXCHANGE:SYMBOL`.
+    /// Whether the broker holds a stop and target with their entry.
+    pub takes_whole: bool,
     pub price_steps: BTreeMap<String, Decimal>,
     /// The closing prices by broker key, and what was asked for.
     pub closes: BTreeMap<String, Decimal>,
@@ -139,6 +141,8 @@ pub struct Sent {
     pub order: Option<OrderBody>,
     pub exit: Option<OrderBody>,
     pub kept: Option<KeptOrder>,
+    /// How a stop that went with its entry follows the price.
+    pub trail: Option<Decimal>,
     pub current: Option<OpenOrder>,
     pub order_id: String,
     pub last: Option<Decimal>,
@@ -281,6 +285,7 @@ fn nothing_sent() -> Sent {
         order: None,
         exit: None,
         kept: None,
+        trail: None,
         current: None,
         order_id: String::new(),
         last: None,
@@ -358,6 +363,27 @@ impl LiveOrders for Shared {
             ..nothing_sent()
         };
         self.send(write, "bracket", sent)
+    }
+
+    fn takes_whole(&self, _: &str) -> bool {
+        self.with(|w| w.takes_whole)
+    }
+
+    fn whole_bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        with: &WithEntry,
+    ) -> Response {
+        let sent = Sent {
+            order: Some(entry.clone()),
+            kept: Some(with.exit.clone()),
+            trail: with.trail,
+            last,
+            ..nothing_sent()
+        };
+        self.send(write, "whole_bracket", sent)
     }
 
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {

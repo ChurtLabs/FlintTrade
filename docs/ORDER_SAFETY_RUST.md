@@ -235,6 +235,24 @@ is by default on Linux and macOS:
   leaves these, as they protect positions, and says how many; closing the
   whole account cancels them first.
 
+  Dhan also takes an entry with its stop and target in one order, a super
+  order, whose stop can follow the price. A bracket with both goes there that
+  way, through the same layers and gate as any entry, and one over the freeze
+  quantity is refused, since each part would need exits of its own. Dhan's
+  documents say that the exits act on what filled of the entry and that one
+  cancels the other. They also say that a position closed by another order may
+  leave them waiting, so FlintTrade watches them as it does a kept exit
+  (`KeptExits`). Dhan can't make the pair smaller, and it goes when its entry
+  is cancelled. So when only a part of the position is left, or the rest of a
+  part-filled entry is cancelled from FlintTrade, a pair of its own is placed
+  for what is open, or a stop of the day for an intraday position, from where
+  the stop had followed the price to; that one no longer follows, and for some
+  seconds there is none. An entry cancelled in Dhan's own app takes its exits
+  along and nothing takes their place. Not tried with a real account: whether
+  an entry that is in can still be cancelled by its own leg to end the pair,
+  whether the stop's price in Dhan's list is the one it has followed to, and
+  how long the pair of a delivery position lasts.
+
   Upstox, Zerodha, Dhan, INDmoney and Kotak Neo say over a WebSocket when an
   order changed (`flinttrade_brokers::news`, `host::brokers::news`), and the
   brackets and kept exits are then looked at about a third of a second later

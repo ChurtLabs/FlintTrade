@@ -205,6 +205,7 @@ pub(super) fn kept(row: Row<'_>) -> Result<Option<Kept>, Stopped> {
         quantity,
         triggers,
         expires_at: row.maybe("expires_at"),
+        entry_left: None,
     }))
 }
 

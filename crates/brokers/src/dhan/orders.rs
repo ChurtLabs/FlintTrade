@@ -25,8 +25,8 @@ use serde_json::{Number, Value, json};
 use super::client::Failed;
 use crate::error::WriteError;
 use crate::gated::PlaceFields;
-use crate::kept::KeptExit;
-use crate::number::{json_number, whole};
+use crate::kept::{KeptExit, WHOLE_VARIETY};
+use crate::number::{json_number, parse_decimal, whole};
 use crate::request::{Exit, order_type, priced};
 use crate::split::pieces;
 use crate::transport::TransportError;
@@ -177,6 +177,88 @@ pub(super) fn place(
         .collect())
 }
 
+/// Whether `order` is an entry that goes with its stop and target.
+pub(super) fn is_whole(order: &PlaceFields) -> bool {
+    order.variety.trim().eq_ignore_ascii_case(WHOLE_VARIETY)
+}
+
+/// The super order that enters on the instrument Dhan names `key` and leaves
+/// a stop and a target there for what fills of it, the stop following the
+/// price in steps of the trailing jump, if there is one.
+///
+/// # Errors
+///
+/// [`WriteError`] for what Dhan could not take. A quantity over `most` is
+/// refused: each order of a split would have a stop and target of its own.
+pub(super) fn with_exits(
+    client_id: &str,
+    order: &PlaceFields,
+    key: &str,
+    most: Option<u64>,
+    tagged: &str,
+) -> Result<Value, WriteError> {
+    if order.exit_only {
+        return Err(WriteError::VarietyRefused);
+    }
+    if whole(&order.quantity, 1).is_none_or(|units| most.is_some_and(|most| units > most)) {
+        return Err(WriteError::BadQuantity);
+    }
+    if whole(&order.disclosed_quantity, 0) != Some(0) {
+        return Err(WriteError::BadDisclosedQuantity);
+    }
+    if validity(order.validity.as_deref())? == Some("IOC") {
+        return Err(WriteError::UnsupportedValidity);
+    }
+    let kind = order_type(&order.pricetype)?;
+    if !matches!(kind, OrderType::Market | OrderType::Limit) {
+        return Err(WriteError::UnknownOrderType);
+    }
+    let price = |text: &str| parse_decimal(text).ok_or(WriteError::BadPrice);
+    let (stop, target) = (price(&order.stop_loss_price)?, price(&order.target_price)?);
+    let trail = price(&order.trailing_jump)?;
+    let buys = order.action.trim().eq_ignore_ascii_case(Side::Buy.code());
+    let (low, high) = if buys { (stop, target) } else { (target, stop) };
+    let mut fits = low > Decimal::ZERO && low < high && trail >= Decimal::ZERO;
+    if kind == OrderType::Limit {
+        let entry = price(&order.price)?;
+        let away = (entry - stop).abs();
+        // The furthest Dhan lets a stop follow.
+        fits &= low < entry && entry < high && trail <= away.max(Decimal::ONE);
+    }
+    if !fits {
+        return Err(WriteError::BadPrice);
+    }
+    let plain = PlaceFields {
+        variety: String::new(),
+        ..order.clone()
+    };
+    let mut entry = place(client_id, &plain, key, None, tagged)?;
+    let mut entry = entry.pop().ok_or(WriteError::BadQuantity)?;
+    if let Some(fields) = entry.as_object_mut() {
+        for unknown in [
+            "validity",
+            "triggerPrice",
+            "afterMarketOrder",
+            "disclosedQuantity",
+        ] {
+            fields.remove(unknown);
+        }
+    }
+    for (name, value) in [
+        ("targetPrice", target),
+        ("stopLossPrice", stop),
+        ("trailingJump", trail),
+    ] {
+        entry[name] = number(value)?;
+    }
+    Ok(entry)
+}
+
+fn number(price: Decimal) -> Result<Value, WriteError> {
+    let number: Result<Number, _> = json_number(price).parse();
+    number.map(Value::Number).map_err(|_| WriteError::BadPrice)
+}
+
 /// The forever order that leaves `exit` with Dhan, on the instrument it names
 /// `key`. The trigger of a pair's stop is its second one.
 ///
@@ -200,10 +282,6 @@ pub(super) fn kept(client_id: &str, exit: &KeptExit, key: &str) -> Result<Value,
         (Some(target), stop) => (target, stop),
         (None, Some(stop)) => (stop, None),
         (None, None) => return Err(WriteError::UnknownOrderType),
-    };
-    let number = |price: Decimal| {
-        let number: Result<Number, _> = json_number(price).parse();
-        number.map(Value::Number).map_err(|_| WriteError::BadPrice)
     };
     let mut order = json!({
         "dhanClientId": client_id,

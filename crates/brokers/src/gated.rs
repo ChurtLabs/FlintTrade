@@ -47,6 +47,8 @@ pub struct PlaceFields {
     pub stop_loss_price: String,
     /// A target price riding with the order.
     pub target_price: String,
+    /// The steps in which that stop follows the price.
+    pub trailing_jump: String,
     /// An exit ticket, which only reduces a position.
     pub exit_only: bool,
 }
@@ -127,6 +129,7 @@ impl GatedPlace {
             market_protection,
             stop_loss_price: text(payload, "stop_loss_price")?,
             target_price: text(payload, "target_price")?,
+            trailing_jump: text(payload, "trailing_jump")?,
             exit_only,
         };
         Ok(Self { gated, fields })

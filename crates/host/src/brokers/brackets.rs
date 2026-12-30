@@ -39,7 +39,7 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_engine::Response;
-use flinttrade_engine::kept::KeptOrder;
+use flinttrade_engine::kept::{KeptOrder, WithEntry};
 use flinttrade_engine::live::{LiveAccounts as _, LivePosition, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_store::emergency_journal::EmergencyJournal;
@@ -294,6 +294,19 @@ fn closable(bracket: &Bracket, positions: &[LivePosition], resting: &[OpenOrder]
     open.saturating_sub(waiting).max(0)
 }
 
+/// Makes a stop whose price has come already the limit order it would have
+/// become, as an exchange turns such a stop down.
+pub(super) fn go_at_once(order: &mut OrderBody, last: Option<Decimal>) {
+    let reached = last.is_some_and(|last| match order.side {
+        Side::Sell => last <= order.trigger_price,
+        Side::Buy => last >= order.trigger_price,
+    });
+    if order.order_type == OrderType::StopLimit && reached {
+        order.order_type = OrderType::Limit;
+        order.trigger_price = Decimal::ZERO;
+    }
+}
+
 impl<T: LiveOrders> Brackets<T> {
     /// Brackets sent through `orders`, read with `reads` and kept in the
     /// database at `kept`. `journal` says whether trading is stopped.
@@ -504,14 +517,7 @@ impl<T: LiveOrders> Brackets<T> {
         let mut order = bracket.exit(quantity);
         let last = (self.reads.desk(write.selector))
             .and_then(|desk| self.reads.last_price(&desk, &order.exchange, &order.symbol));
-        let reached = last.is_some_and(|last| match order.side {
-            Side::Sell => last <= order.trigger_price,
-            Side::Buy => last >= order.trigger_price,
-        });
-        if order.order_type == OrderType::StopLimit && reached {
-            order.order_type = OrderType::Limit;
-            order.trigger_price = Decimal::ZERO;
-        }
+        go_at_once(&mut order, last);
         bracket.sending = Some(Sending::Exit(quantity));
         self.keep(&bracket)?;
         let answer = self.orders.place(write, &order, last);
@@ -663,6 +669,20 @@ impl<T: LiveOrders> LiveOrders for Brackets<T> {
 
     fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
         self.orders.cancel_kept(write, id)
+    }
+
+    fn takes_whole(&self, selector: &str) -> bool {
+        self.orders.takes_whole(selector)
+    }
+
+    fn whole_bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        with: &WithEntry,
+    ) -> Response {
+        self.orders.whole_bracket(write, entry, last, with)
     }
 
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {

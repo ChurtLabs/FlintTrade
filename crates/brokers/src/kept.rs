@@ -33,6 +33,24 @@ pub const VARIETY: &str = "gtt";
 /// them, so its adapter says which that is.
 pub const CANCEL_VARIETY: &str = "kept";
 
+/// The variety of an entry that goes with its stop and target in one order.
+pub const WHOLE_VARIETY: &str = "super";
+
+/// What the id of a stop and target that came with an entry starts with. The
+/// broker knows them by their entry's id, in a book of their own.
+const WITH_ENTRY: &str = "super-";
+
+/// The id [`KeptReads::kept`] lists the stop and target of the entry `id` by.
+#[must_use]
+pub fn with_entry_id(id: &str) -> String {
+    format!("{WITH_ENTRY}{id}")
+}
+
+/// The entry whose stop and target `id` names, if it names such a pair.
+pub(crate) fn entry_of(id: &str) -> Option<&str> {
+    id.strip_prefix(WITH_ENTRY)
+}
+
 /// A stop: the price that wakes it, and the worst price it takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Stop {
@@ -162,27 +180,39 @@ pub struct Keeps {
     /// Whether a stop's limit price can be other than its trigger. Where it
     /// cannot, a price that falls through the stop leaves the order waiting.
     pub own_limit: bool,
+    /// An entry with its stop and target in one order, and a stop that then
+    /// follows the price ([`WHOLE_VARIETY`]).
+    pub with_entry: bool,
 }
 
 /// What `broker` keeps through its API, as far as FlintTrade has it.
 #[must_use]
 pub const fn keeps(broker: BrokerId) -> Keeps {
     match broker {
-        BrokerId::Zerodha | BrokerId::Dhan | BrokerId::TradeSmart => Keeps {
+        BrokerId::Dhan => Keeps {
             one: true,
             pair: true,
             own_limit: true,
+            with_entry: true,
+        },
+        BrokerId::Zerodha | BrokerId::TradeSmart => Keeps {
+            one: true,
+            pair: true,
+            own_limit: true,
+            with_entry: false,
         },
         // Upstox takes a pair only together with the entry it closes.
         BrokerId::Upstox => Keeps {
             one: true,
             pair: false,
             own_limit: false,
+            with_entry: false,
         },
         _ => Keeps {
             one: false,
             pair: false,
             own_limit: false,
+            with_entry: false,
         },
     }
 }
@@ -208,6 +238,9 @@ pub struct Kept {
     pub triggers: Vec<Decimal>,
     /// When it ends, in Indian time: `2027-12-30 00:00:00`.
     pub expires_at: Option<String>,
+    /// For the stop and target an entry brought along: the units that entry
+    /// may still fill. `quantity` is what filled of it and is not closed yet.
+    pub entry_left: Option<Decimal>,
 }
 
 /// Reading what a broker keeps for an account.
@@ -270,6 +303,7 @@ mod tests {
             market_protection: None,
             stop_loss_price: "0".to_owned(),
             target_price: "0".to_owned(),
+            trailing_jump: "0".to_owned(),
             exit_only: true,
         }
     }

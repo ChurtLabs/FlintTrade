@@ -35,7 +35,7 @@ use flinttrade_core::safety::kill::{Authorisation, KillSwitch};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::http::Request as EngineRequest;
-use flinttrade_engine::kept::{KeptOrder, Stop};
+use flinttrade_engine::kept::{KeptOrder, Stop, WithEntry};
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
 use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody, Unread, reduces};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
@@ -4426,6 +4426,189 @@ async fn zerodha_keeps_a_stop_and_a_target_together() {
     hold(&kept, &[9]).await;
     assert_eq!(live.upstox.queries("/gtt/triggers/112127").len(), 1);
     live.desk.stop().await;
+}
+
+const DHAN_SUPERS: &str = "/v2/super/orders";
+const DHAN_SUPER_61: &str = "/v2/super/orders/61/ENTRY_LEG";
+
+/// Dhan holding `held` calls, with an entry of 130 of which `filled` are in
+/// and whose stop has followed the price to 82; `None` once that is over.
+fn dhan_entered(live: &Writing, held: i64, filled: Option<i64>) {
+    let call = json!({"dhanClientId": "1000000001", "securityId": "43210",
+        "tradingSymbol": "NIFTY-Dec2026-24500-CE", "exchangeSegment": "NSE_FNO",
+        "productType": "INTRADAY"});
+    let with = |more: Value| {
+        let mut row = call.clone();
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    let position = with(json!({"positionType": "LONG", "buyAvg": 90, "buyQty": 130,
+        "costPrice": 90, "sellAvg": 0, "sellQty": 130 - held, "netQty": held,
+        "realizedProfit": 0, "unrealizedProfit": 0, "rbiReferenceRate": 1, "multiplier": 1,
+        "carryForwardBuyQty": 0, "carryForwardSellQty": 0, "dayBuyQty": 130,
+        "daySellQty": 130 - held, "crossCurrency": false}));
+    let will = |path, answer: Value| live.upstox.will(path, 200, &answer.to_string());
+    will("/v2/positions", json!([position]));
+    will(DHAN_ORDERS, json!([]));
+    let leg = |name: &str, price: i64| {
+        json!({"orderId": "61", "legName": name, "orderStatus": "PENDING", "price": price,
+            "filledQty": 0})
+    };
+    let rows = filled.map(|filled| {
+        with(
+            json!({"orderId": "61", "transactionType": "BUY", "orderType": "LIMIT",
+            "orderStatus": if filled == 130 { "TRADED" } else { "PART_TRADED" },
+            "quantity": 130, "filledQty": filled, "remainingQuantity": 130 - filled,
+            "price": 90, "stopLossPrice": 80, "targetPrice": 120, "trailingJump": 2,
+            "legName": "ENTRY_LEG",
+            "legDetails": [leg("STOP_LOSS_LEG", 82), leg("TARGET_LEG", 120)]}),
+        )
+    });
+    will(DHAN_SUPERS, json!(rows.into_iter().collect::<Vec<_>>()));
+    will(
+        DHAN_SUPER_61,
+        json!({"orderId": "61", "orderStatus": "CANCELLED"}),
+    );
+}
+
+/// Buys 130 calls at Dhan with a stop at 80 that follows in steps of 2, and a
+/// target at 120.
+async fn enter_whole(live: &Writing, kept: &Keeping) -> EngineResponse {
+    live.upstox.will(
+        "/v2/super/orders transactionType",
+        200,
+        &json!({"orderId": "61", "orderStatus": "PENDING"}).to_string(),
+    );
+    live.through(kept, |kept, write| {
+        let entry = call(Side::Buy, 130);
+        let with = WithEntry {
+            exit: KeptOrder {
+                symbol: CALL.to_owned(),
+                exchange: "NFO".to_owned(),
+                side: Side::Sell,
+                product: Product::Mis,
+                quantity: 130,
+                stop: Some(Stop {
+                    trigger: number("80"),
+                    limit: number("78"),
+                }),
+                target: Some(number("120")),
+            },
+            trail: Some(number("2")),
+        };
+        assert!(kept.takes_whole(write.selector));
+        kept.whole_bracket(&write.reducing(false), &entry, Some(number("90")), &with)
+    })
+    .await
+}
+
+/// The bodies of the orders of the day Dhan was sent.
+fn dhan_day_orders(live: &Writing) -> Vec<Value> {
+    let sent = live.upstox.sent(DHAN_ORDERS);
+    let read = |(_, body): (_, String)| serde_json::from_str(&body).ok();
+    sent.into_iter().filter_map(read).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhan_holds_an_entrys_stop_and_target_and_they_go_with_the_position() {
+    let live = dhan_writing().await;
+    let kept = keeping(&live);
+    let answer = enter_whole(&live, &kept).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "61");
+    let sent = live.upstox.sent(DHAN_SUPERS);
+    let body: Value = (sent.iter())
+        .find_map(|(_, body)| serde_json::from_str(body).ok())
+        .expect("sent");
+    assert_eq!(
+        (
+            &body["quantity"],
+            &body["stopLossPrice"],
+            &body["targetPrice"],
+            &body["trailingJump"]
+        ),
+        (&json!(130), &json!(80), &json!(120), &json!(2))
+    );
+
+    dhan_entered(&live, 65, Some(65));
+    let told = live.told(&kept).await;
+    let row = &told["kept"][0];
+    assert_eq!(row["order_id"], "super-61", "{told}");
+    assert_eq!(
+        (&row["quantity"], &row["entry_left"]),
+        (&json!("65"), &json!("65"))
+    );
+    assert_eq!(
+        (&row["stoploss"], &row["target"]),
+        (&json!("82"), &json!("120"))
+    );
+    assert_eq!(row["placed_here"], true);
+    let row = &told["positions"][0];
+    assert_eq!(
+        (&row["stop_at_broker"], &row["without_stop"]),
+        (&json!(65), &json!(0))
+    );
+
+    // While it is open they stay; once it is closed by hand they go.
+    dhan_entered(&live, 130, Some(130));
+    hold(&kept, &[0, 15, 30]).await;
+    assert!(live.upstox.sent(DHAN_SUPER_61).is_empty());
+    dhan_entered(&live, 0, Some(130));
+    hold(&kept, &[45, 48]).await;
+    assert!(
+        live.upstox.sent(DHAN_SUPER_61).is_empty(),
+        "one look is not enough"
+    );
+    hold(&kept, &[54]).await;
+    assert_eq!(live.upstox.sent(DHAN_SUPER_61).len(), 1);
+    dhan_entered(&live, 0, None);
+    hold(&kept, &[57, 72, 90]).await;
+    assert_eq!(live.upstox.sent(DHAN_SUPER_61).len(), 1);
+    assert!(dhan_day_orders(&live).is_empty());
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_left_of_a_dhan_entry_keeps_a_stop() {
+    // Half of the position is closed by hand; or the rest of an entry that
+    // came in halfway is cancelled, which takes its stop and target along.
+    for cancelled in [false, true] {
+        let live = dhan_writing().await;
+        let kept = keeping(&live);
+        assert_eq!(enter_whole(&live, &kept).await.status, 200);
+        if cancelled {
+            dhan_entered(&live, 65, Some(65));
+            let answer = live.through(&kept, |kept, write| kept.cancel(write, "61"));
+            assert_eq!(answer.await.status, 200);
+        } else {
+            dhan_entered(&live, 130, Some(130));
+            hold(&kept, &[0]).await;
+            dhan_entered(&live, 65, Some(130));
+            hold(&kept, &[15, 24]).await;
+        }
+        assert_eq!(live.upstox.sent(DHAN_SUPER_61).len(), 1, "{cancelled}");
+        dhan_entered(&live, 65, None);
+        hold(&kept, &[30, 33, 36]).await;
+        let sent = dhan_day_orders(&live);
+        assert_eq!(sent.len(), 1, "{cancelled} {sent:?}");
+        assert_eq!(
+            (
+                &sent[0]["orderType"],
+                &sent[0]["transactionType"],
+                &sent[0]["quantity"]
+            ),
+            (&json!("STOP_LOSS"), &json!("SELL"), &json!(65))
+        );
+        // From where it had followed the price to.
+        assert_eq!(
+            (&sent[0]["triggerPrice"], &sent[0]["price"]),
+            (&json!(82), &json!(80))
+        );
+        hold(&kept, &[60, 90]).await;
+        assert_eq!(dhan_day_orders(&live).len(), 1);
+        live.desk.stop().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
