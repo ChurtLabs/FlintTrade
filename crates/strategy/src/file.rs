@@ -573,6 +573,20 @@ pub struct Exits {
     /// The most entries in one day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries_per_day: Option<u32>,
+    /// Once the strategy's money has fallen this far from its highest of the
+    /// day, close everything and take no more entries that day. A day starts
+    /// from what the last one ended with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_loss: Option<Loss>,
+    /// Once the strategy's money has fallen this far from its highest, close
+    /// everything and take no more entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawdown: Option<Loss>,
+    /// Once this many orders have filled in one day, close everything and
+    /// take no more entries that day. An entry that turns a position round is
+    /// one order, and closing at a limit counts too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orders_per_day: Option<Expr>,
     /// The most entries open at once in one direction.
     pub open_entries: u32,
 }
@@ -585,6 +599,9 @@ impl Default for Exits {
             square_off: None,
             last_entry: None,
             entries_per_day: None,
+            day_loss: None,
+            drawdown: None,
+            orders_per_day: None,
             open_entries: 1,
         }
     }
@@ -987,6 +1004,16 @@ impl Protection {
     pub const fn is_empty(&self) -> bool {
         self.stop.is_none() && self.target.is_none() && self.trail.is_none()
     }
+}
+
+/// How much of the strategy's money may be lost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Loss {
+    /// This many rupees.
+    Money(Expr),
+    /// This percentage of its highest.
+    Percent(Expr),
 }
 
 /// Where an exit sits.

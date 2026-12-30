@@ -157,9 +157,7 @@ impl Live {
 
     /// Adds what a statement of a needed function reads, needed or not.
     fn follow_all(&mut self, statement: &Stmt) {
-        statement.for_each_read_ident(&mut |word| {
-            self.names.insert(head(&word.name).to_owned());
-        });
+        statement.for_each_read_ident(&mut |word| self.add(&word.name));
     }
 
     fn read_headers(&mut self, statement: &Stmt) {
@@ -195,9 +193,16 @@ impl Live {
             }
             return;
         }
-        expr.for_each_ident(&mut |word| {
-            self.names.insert(head(&word.name).to_owned());
-        });
+        expr.for_each_ident(&mut |word| self.add(&word.name));
+    }
+
+    /// Adds a name an order depends on. `array.get` names no list: the list
+    /// is its input.
+    fn add(&mut self, name: &str) {
+        let name = head(name);
+        if !matches!(name, "array" | "map" | "matrix") {
+            self.names.insert(name.to_owned());
+        }
     }
 }
 

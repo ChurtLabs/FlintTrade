@@ -43,6 +43,15 @@ pub fn candle(code: &str, own: CandleSize) -> Read<CandleSize> {
     }
 }
 
+/// Whether a calculation is given what it reads. Others, such as `atr(14)`,
+/// read the candle.
+fn says_its_prices(name: &str) -> bool {
+    words::find_call(name).is_some_and(|word| {
+        let mut inputs = word.inputs.iter();
+        inputs.any(|input| !matches!(input.takes, Takes::Period | Takes::Fixed))
+    })
+}
+
 impl Reader<'_> {
     /// Reads a value on larger candles.
     ///
@@ -81,6 +90,52 @@ impl Reader<'_> {
             previous: ahead,
         };
         Ok(self.larger_helper(larger, value).into())
+    }
+
+    /// The value with Heikin Ashi prices in the place of the candle's own.
+    pub fn on_heikin_ashi(&mut self, value: Val) -> Read<Val> {
+        if let Val::Tuple(values) = value {
+            let values = values.into_iter().map(|value| self.on_heikin_ashi(value));
+            return Ok(Val::Tuple(values.collect::<Read<_>>()?));
+        }
+        let value = self.expr(value)?;
+        let value = self.written_out(&value)?;
+        if !self.is_prices(&value) {
+            return Err("it reads on Heikin Ashi candles what the rules change".to_owned());
+        }
+        let price = value::name;
+        let two = value::add(price("open"), price("high"));
+        let all = value::add(value::add(two, price("low")), price("close"));
+        let close = self.helper("ha_close", value::div(all, value::num(4.0)));
+        // Each open is halfway between the open and close before it, which is
+        // an average that forgets by half.
+        let average = value::call("rma", [close.clone(), value::num(2.0)]);
+        let open = self.helper("ha_open", value::before(average));
+        let beyond = |word: &str| {
+            let ends = value::call(word, [open.clone(), close.clone()]);
+            value::call(
+                word,
+                [price(if word == "max" { "high" } else { "low" }), ends],
+            )
+        };
+        let (high, low) = (beyond("max"), beyond("min"));
+        self.note(
+            "the first Heikin Ashi candles differ a little, as each is made from the one before",
+        );
+        value::rewrite(&value, &mut |part| match part {
+            Expr::Name(name) => Ok(match name.as_str() {
+                "open" => Some(open.clone()),
+                "high" => Some(high.clone()),
+                "low" => Some(low.clone()),
+                "close" => Some(close.clone()),
+                _ => None,
+            }),
+            Expr::Call { name, .. } if !says_its_prices(name) => {
+                Err(format!("FlintTrade has no {name} on Heikin Ashi candles"))
+            }
+            _ => Ok(None),
+        })
+        .map(Val::Expr)
     }
 
     /// The value with every calculation it names written out, as it has to be
@@ -126,12 +181,11 @@ impl Reader<'_> {
             },
             Expr::Call { name, .. } => {
                 // Some read the candle without saying so, such as atr(14).
-                let says = words::find_call(name).is_some_and(|word| {
-                    word.inputs
-                        .iter()
-                        .any(|input| !matches!(input.takes, Takes::Period | Takes::Fixed))
-                });
-                if says { Ok(None) } else { Err(String::new()) }
+                if says_its_prices(name) {
+                    Ok(None)
+                } else {
+                    Err(String::new())
+                }
             }
             _ => Ok(None),
         });

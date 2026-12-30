@@ -1,17 +1,24 @@
 //! Values: words, operators and the shapes a value can take.
 
-use flinttrade_strategy::file::{CompareOp, Expr, MathOp, SettingKind, Side};
+use flinttrade_strategy::file::{
+    CandleSize, Clock, CompareOp, Expr, MathOp, Setting, SettingKind, Side,
+};
 use flinttrade_strategy::words::Kind;
 use pinewasm_syntax::ast::{BinaryOp, Expr as Pine, ForStmt, IfExpr, Stmt, SwitchStmt, UnaryOp};
 
 use super::calls::NO_LISTS;
 use super::value::{self, Moment, Unit, Val, name, num};
-use super::{Bound, MOST_PARTS, Read, Reader, names, steps};
+use super::{Bound, MOST_PARTS, Read, Reader, dates, names, steps};
 
 /// The most turns of a function's loop that are written out.
-const MOST_TURNS: i64 = 200;
+pub const MOST_TURNS: i64 = 200;
 /// How long a value may grow inside such a loop before it gets a name.
 const MOST_IN_TURNS: usize = 1_000;
+
+/// The sides entries may take.
+fn sides(buys: bool, sells: bool) -> Val {
+    Val::Sides(Box::new(Expr::Truth(buys)), Box::new(Expr::Truth(sells)))
+}
 
 impl Reader<'_> {
     /// Converts a value.
@@ -117,11 +124,11 @@ impl Reader<'_> {
             Val::Moment(_) | Val::Session(_) | Val::Hours(..) => {
                 return Err("it uses a date or a session as a number".to_owned());
             }
-            Val::Side(_) | Val::SideIf(..) => {
+            Val::Side(_) | Val::SideIf(..) | Val::Sides(..) => {
                 return Err("it uses a direction as a number".to_owned());
             }
             Val::Tuple(_) => return Err("it uses several values as one".to_owned()),
-            Val::ChartCandle | Val::ChartInstrument => {
+            Val::ChartCandle | Val::ChartInstrument | Val::HeikinAshi => {
                 return Err("it uses the chart's own candle or name as a value".to_owned());
             }
             Val::Style => return Err("it uses a drawing or a style as a value".to_owned()),
@@ -282,13 +289,28 @@ impl Reader<'_> {
             "barstate.isconfirmed" | "barstate.isnew" | "session.ismarket" => Expr::Truth(true),
             "barstate.isfirst" => value::equal(name("candle_number"), num(0.0)),
             "session.isfirstbar" | "session.isfirstbar_regular" => name("new_day"),
+            "session.islastbar" | "session.islastbar_regular"
+                if !matches!(self.options.candle, CandleSize::Minutes(_)) =>
+            {
+                Expr::Truth(true)
+            }
+            "session.islastbar" | "session.islastbar_regular" => {
+                let closes = self.market_closes()?;
+                value::compare(CompareOp::AtLeast, name("close_time"), closes)
+            }
             "syminfo.mintick" => self.tick()?,
             "strategy.long" => return Ok(Val::Side(Side::Buy)),
             "strategy.short" => return Ok(Val::Side(Side::Sell)),
+            "strategy.direction.all" => return Ok(sides(true, true)),
+            "strategy.direction.long" => return Ok(sides(true, false)),
+            "strategy.direction.short" => return Ok(sides(false, true)),
             "strategy.position_size" => name("position"),
             "strategy.position_avg_price" => name("entry_price"),
             "strategy.equity" => name("equity"),
             "strategy.closedtrades" => name("closed_trades"),
+            "strategy.wintrades" => name("won_trades"),
+            "strategy.losstrades" => name("lost_trades"),
+            "strategy.netprofit" => name("closed_profit"),
             "strategy.initial_capital" => {
                 self.note(
                     "it stays the script's own starting money, whatever the strategy is given",
@@ -299,9 +321,7 @@ impl Reader<'_> {
             "strategy.openprofit" => value::call("or_else", [name("open_profit"), num(0.0)]),
             "strategy.opentrades" => {
                 if self.file.exits.open_entries > 1 {
-                    return Err(
-                        "it counts open entries, and this strategy may hold several".to_owned()
-                    );
+                    return Ok(name("open_trades").into());
                 }
                 let holds = value::compare(CompareOp::NotEqual, name("position"), num(0.0));
                 value::choose(holds, num(1.0), num(0.0))
@@ -309,6 +329,19 @@ impl Reader<'_> {
             _ => return Err(self.unknown(word)),
         };
         Ok(expr.into())
+    }
+
+    /// The setting for when the day's last candle ends.
+    fn market_closes(&mut self) -> Read<Expr> {
+        const LABEL: &str = "Market closes";
+        self.note("the day's last candle is the one that ends at 15:30, or at the time you set");
+        let made = |s: &&Setting| s.label.as_deref() == Some(LABEL);
+        if let Some(setting) = self.file.settings.iter().find(made) {
+            return Ok(name(&setting.name));
+        }
+        let value = Clock::from_minutes(15 * 60 + 30).ok_or("no such time")?;
+        self.naming = Some(("market_closes".to_owned(), None));
+        Ok(self.setting(SettingKind::Clock { value }, Some(LABEL.to_owned())))
     }
 
     /// Why a word can't be used.
@@ -351,6 +384,11 @@ impl Reader<'_> {
         let whole = |expr: &Pine| matches!(expr, Pine::Int { .. });
         let whole_division = op == BinaryOp::Div && self.version < 6 && whole(left) && whole(right);
         let (left, right) = (self.value(left)?, self.value(right)?);
+        // The hours of a session with its days written after them.
+        if let (BinaryOp::Add, Val::Hours(..), Val::Expr(Expr::Text(days))) = (op, &left, &right) {
+            dates::read_session(&format!("0000-0000{days}"))?;
+            return Ok(left);
+        }
         let math = match op {
             BinaryOp::Add => MathOp::Add,
             BinaryOp::Sub => MathOp::Subtract,
@@ -467,6 +505,10 @@ impl Reader<'_> {
             (Val::Side(then), Val::Side(otherwise)) => {
                 Val::SideIf(Box::new(when.clone()), then, otherwise)
             }
+            (Val::Sides(buys, sells), Val::Sides(or_buys, or_sells)) => Val::Sides(
+                Box::new(value::choose_truth(when, *buys, *or_buys)),
+                Box::new(value::choose_truth(when, *sells, *or_sells)),
+            ),
             (then, otherwise) => {
                 let (then, otherwise) = (self.expr(then)?, self.expr(otherwise)?);
                 value::choose(when.clone(), then, otherwise).into()
@@ -476,7 +518,7 @@ impl Reader<'_> {
 
     /// Keeps the one of two ways that could be converted, where the settings
     /// as they stand take it, and takes away the choice of the other.
-    fn keep(&mut self, when: &Expr, goes: bool, kept: Val, reason: String) -> Read<Val> {
+    pub fn keep<T>(&mut self, when: &Expr, goes: bool, kept: T, reason: String) -> Read<T> {
         if self.as_it_stands(when) != Some(goes) {
             return Err(reason);
         }
@@ -800,7 +842,7 @@ impl Reader<'_> {
     }
 
     /// A whole number made of settings, with the settings as they are now.
-    fn whole_as_it_stands(&mut self, expr: &Expr) -> Read<i64> {
+    pub fn whole_as_it_stands(&mut self, expr: &Expr) -> Read<i64> {
         const CHANGES: &str = "how often its loop goes round changes from candle to candle";
         if !self.is_fixed(expr) {
             return Err(CHANGES.to_owned());

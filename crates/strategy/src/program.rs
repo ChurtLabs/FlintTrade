@@ -16,8 +16,8 @@ use std::collections::HashMap;
 
 use crate::file::{
     Action, Calculation, CandleSize, CompareOp, EmaStart, Entry, Exits, Expr, FORMAT, Holding,
-    Level, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile, Trail,
-    VERSION,
+    Level, Loss, MathOp, Part, Problem, Protection, SettingKind, Side, Size, Step, StrategyFile,
+    Trail, VERSION,
 };
 use crate::series::{self, Engine, OUTPUTS};
 use crate::words::{self, ACCOUNT_WORDS, CANDLE_WORDS, Kind, Takes};
@@ -529,8 +529,18 @@ pub struct Program {
     pub kept: Vec<usize>,
     pub rules: Vec<Do>,
     pub exits: Exits,
+    pub limits: Limits,
     /// Lines of an import that must be dealt with before it can run.
     pub not_converted: Vec<Problem>,
+}
+
+/// The limits that end a day or a strategy, with every name resolved. For a
+/// loss, `true` counts a percentage.
+#[derive(Debug, Clone, Default)]
+pub struct Limits {
+    pub day_loss: Option<(bool, Code)>,
+    pub drawdown: Option<(bool, Code)>,
+    pub orders_per_day: Option<Code>,
 }
 
 /// The first of the account's columns.
@@ -570,6 +580,7 @@ impl Program {
             kept,
             rules: c.rules,
             exits: file.exits.clone(),
+            limits: c.limits,
             not_converted: c.not_converted,
         })
     }
@@ -644,6 +655,7 @@ struct Compiler {
     entry_ids: Vec<String>,
     all_converted: bool,
     default_exits: Protect,
+    limits: Limits,
     ema_start: EmaStart,
 }
 
@@ -669,6 +681,7 @@ impl Compiler {
             entry_ids: Vec::new(),
             all_converted: true,
             default_exits: Protect::default(),
+            limits: Limits::default(),
             ema_start,
         }
     }
@@ -939,6 +952,22 @@ impl Compiler {
         let exits = &file.exits;
         self.comment(exits.comment.as_ref());
         self.default_exits = self.within(&"protection", 1, |c| c.protection(&exits.protection));
+        let loss = |c: &mut Self, part: &str, loss: &Loss| {
+            let (is_percent, kind, most) = match loss {
+                Loss::Money(most) => (false, "money", most),
+                Loss::Percent(most) => (true, "percent", most),
+            };
+            let code = c.within(&part, 1, |c| Some(c.wanted(kind, most, Kind::Number)));
+            (is_percent, code.unwrap_or(NOTHING.0))
+        };
+        self.limits = Limits {
+            day_loss: exits.day_loss.as_ref().map(|l| loss(self, "day_loss", l)),
+            drawdown: exits.drawdown.as_ref().map(|l| loss(self, "drawdown", l)),
+            orders_per_day: exits
+                .orders_per_day
+                .as_ref()
+                .map(|most| self.wanted("orders_per_day", most, Kind::Number)),
+        };
         if exits.open_entries == 0 {
             self.problem("allow at least one open entry");
         }

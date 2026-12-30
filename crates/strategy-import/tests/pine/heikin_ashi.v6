@@ -1,0 +1,12 @@
+//@version=6
+strategy("Heikin Ashi", overlay=true, initial_capital=1000000)
+c = ohlc4
+var float o = na
+o := na(o[1]) ? (open + close) / 2 : (o[1] + c[1]) / 2
+h = math.max(high, math.max(o, c))
+l = math.min(low, math.min(o, c))
+fast = ta.ema(c, 5)
+if c > o and l == o and close > fast
+    strategy.entry("L", strategy.long)
+if c < o and h == o
+    strategy.close("L")

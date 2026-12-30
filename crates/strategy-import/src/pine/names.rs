@@ -102,6 +102,7 @@ pub fn modern(word: &str, version: u32) -> String {
         "period" => "timeframe.period",
         "isintraday" => "timeframe.isintraday",
         "study" => "indicator",
+        "heikinashi" => "ticker.heikinashi",
         "tostring" => "str.tostring",
         _ if TA.contains(&word) => return format!("ta.{word}"),
         _ if MATH.contains(&word) => return format!("math.{word}"),

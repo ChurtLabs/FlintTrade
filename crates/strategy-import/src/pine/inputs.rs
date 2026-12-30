@@ -1,10 +1,10 @@
 //! `input(...)`: the values a script lets its user change.
 
-use flinttrade_strategy::file::{Expr, SettingKind};
+use flinttrade_strategy::file::{CompareOp, Expr, SettingKind};
 use pinewasm_syntax::ast::{CallArg, Expr as Pine, UnaryOp};
 
 use super::calls::by_name;
-use super::value::{Moment, Val};
+use super::value::{self, Moment, Val};
 use super::{Read, Reader, dates};
 
 type Inputs<'p> = Vec<(&'static str, Option<&'p Pine>)>;
@@ -137,6 +137,10 @@ impl Reader<'_> {
         }
         let naming = self.naming.take();
         let value = self.value(default)?;
+        if let Val::Sides(..) = value {
+            self.naming = naming;
+            return self.sides_setting(default, input(&given, "options"), label);
+        }
         let value = self.expr(value)?;
         let mut bound = |name: &str| -> Read<Option<f64>> {
             let Some(bound) = input(&given, name) else {
@@ -198,6 +202,36 @@ impl Reader<'_> {
         };
         self.naming = naming;
         Ok(self.setting(kind, label).into())
+    }
+
+    /// A setting for the sides entries may take, in Pine's own words.
+    fn sides_setting(
+        &mut self,
+        default: &Pine,
+        options: Option<&Pine>,
+        label: Option<String>,
+    ) -> Read<Val> {
+        let word = |of: &Pine| {
+            match of {
+                Pine::Ident(word) => word.name.strip_prefix("strategy.direction."),
+                _ => None,
+            }
+            .map(str::to_owned)
+            .ok_or_else(|| "one of its choices is not a direction".to_owned())
+        };
+        let value = word(default)?;
+        let options = match options {
+            Some(Pine::Tuple { elements, .. }) => {
+                elements.iter().map(word).collect::<Read<Vec<_>>>()?
+            }
+            _ => ["long", "short", "all"].map(str::to_owned).to_vec(),
+        };
+        let setting = self.setting(SettingKind::Choice { value, options }, label);
+        let is_not = |word: &str| {
+            let word = Expr::Text(word.to_owned());
+            Box::new(value::compare(CompareOp::NotEqual, setting.clone(), word))
+        };
+        Ok(Val::Sides(is_not("short"), is_not("long")))
     }
 
     fn members_of(&self, default: &Pine) -> Vec<String> {

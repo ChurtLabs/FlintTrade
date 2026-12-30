@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::{
-    Action, Calculation, CandleSize, Expr, FillTime, Larger, PricePath, Problem, SettingKind, Side,
+    Action, Calculation, CandleSize, Expr, FillTime, Larger, Loss, PricePath, Problem, SettingKind,
     Step,
 };
 use flinttrade_strategy::words::Kind;
@@ -263,8 +263,8 @@ struct Reader<'a> {
     standing: u32,
     /// Loops being written out turn by turn.
     turns: u32,
-    /// The only side the script lets entries take.
-    only: Option<Side>,
+    /// Whether the script lets entries buy, and sell.
+    allowed: [Expr; 2],
     /// Whether an entry was read already.
     entered: bool,
 }
@@ -340,7 +340,7 @@ impl<'a> Reader<'a> {
             before: Block::default(),
             standing: 0,
             turns: 0,
-            only: None,
+            allowed: [Expr::Truth(true), Expr::Truth(true)],
             entered: false,
         }
     }
@@ -379,7 +379,13 @@ impl<'a> Reader<'a> {
                     self.notes = vec![calls::NO_LISTS.to_owned()];
                     Mark::NotConverted
                 }
-                Item::Import(import) if self.live.has(&import.alias.name) => {
+                // Pine's own calculations are read by the same first word as a
+                // library's; one that is not Pine's own is refused where it
+                // is used.
+                Item::Import(import)
+                    if self.live.has(&import.alias.name)
+                        && !matches!(import.alias.name.as_str(), "ta" | "math") =>
+                {
                     let reason = "it uses a library, and only the script itself was imported";
                     self.notes = vec![reason.to_owned()];
                     Mark::NotConverted
@@ -575,6 +581,12 @@ impl<'a> Reader<'a> {
             });
         };
         steps::each_expr(&self.file.rules, &mut see);
+        let exits = &self.file.exits;
+        for loss in [&exits.day_loss, &exits.drawdown].into_iter().flatten() {
+            let (Loss::Money(most) | Loss::Percent(most)) = loss;
+            see(most);
+        }
+        exits.orders_per_day.iter().for_each(&mut see);
         // A calculation only reads those above it.
         let mut kept = Vec::new();
         for calculation in std::mem::take(&mut self.file.calculations)
