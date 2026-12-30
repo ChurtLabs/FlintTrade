@@ -117,7 +117,7 @@ impl PortfolioPanel {
         let job = cx.background_executor().spawn(async move {
             reader
                 .client
-                .portfolio(&reader.session, picked.as_ref(), now)
+                .portfolio_and_loans(&reader.session, picked.as_ref(), now)
         });
         self.reading = Some(cx.spawn(async move |this, cx| {
             let result = job.await;

@@ -2048,7 +2048,9 @@ fn the_brokers_loans_are_asked_for_only_with_margin_funded_shares() {
         time::macros::time!(10:41),
     );
     let read = || {
-        let read = client.portfolio(&session, None, now).expect("read");
+        let read = client
+            .portfolio_and_loans(&session, None, now)
+            .expect("read");
         read.held.expect("the account").loans
     };
     let Some(Held::Read(told)) = read() else {

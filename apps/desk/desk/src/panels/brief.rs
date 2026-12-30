@@ -34,7 +34,7 @@ use crate::{
     },
     instrument::Instrument,
     page::{Builder, button, tab},
-    screen_host::{self, Mount, ScreenPanel},
+    screen_host::{self, Mount, OnShow, ScreenPanel},
     share::Listed,
     shortcuts::OpenStudio,
     studio::{StudioRunner, chat::Conversation},
@@ -125,7 +125,7 @@ pub struct BriefPanel {
     /// The engine session all this was read in.
     generation: Option<u64>,
     asked: Option<Instant>,
-    drawn: bool,
+    on_show: OnShow,
     reading: Option<Task<()>>,
     work: Option<Task<()>>,
     mount: Option<Mount>,
@@ -183,8 +183,8 @@ impl BriefPanel {
             loop {
                 cx.background_executor().timer(BEAT).await;
                 let beaten = this.update(cx, |this, cx| {
-                    // Drawing marks it as seen; a hidden one is not drawn.
-                    if std::mem::take(&mut this.drawn) {
+                    // A hidden one does not read.
+                    if this.on_show.seen() {
                         this.read(cx);
                         cx.notify();
                     }
@@ -207,7 +207,7 @@ impl BriefPanel {
             stop: None,
             generation: None,
             asked: None,
-            drawn: false,
+            on_show: OnShow::default(),
             reading: None,
             work: None,
             mount: None,
@@ -699,6 +699,10 @@ fn from(b: &mut Builder, sources: &Sources, missing: &[String]) {
 }
 
 impl ScreenPanel for BriefPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let (watch, runner) = (self.h.watch.read(cx), self.runner.read(cx));
         let conversation = self.conversation.read(cx);
@@ -770,7 +774,7 @@ impl Panel for BriefPanel {
 impl Render for BriefPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         // The first time it shows, and when it comes back after a while.
-        self.drawn = true;
+        self.on_show.drawn();
         self.read(cx);
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(

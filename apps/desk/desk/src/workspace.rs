@@ -354,7 +354,7 @@ impl Workspace {
         match post {
             Post::Layout(changed) => {
                 if let Shell::Nsh(shell) = &mut self.shell
-                    && shell.changed(changed)
+                    && shell.changed(changed, cx)
                 {
                     self.schedule_save(cx);
                     cx.notify();

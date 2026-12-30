@@ -37,7 +37,7 @@ use crate::chain_view;
 use crate::instrument::Instrument;
 use crate::margins::Needed;
 use crate::payoff_view::{self, PayoffView};
-use crate::screen_host::{self, Mount, ScreenPanel};
+use crate::screen_host::{self, Mount, OnShow, ScreenPanel};
 use crate::strategy_view::{Around, Outlook, StrategySettings};
 use crate::underlying::{Underlying, nearest, offered};
 
@@ -71,7 +71,7 @@ pub struct StrategyPanel {
     /// What the broker would block for the legs.
     needed: Entity<Needed>,
     /// Whether it was drawn since the broker was last asked about them.
-    drawn: bool,
+    on_show: OnShow,
     follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -111,7 +111,7 @@ impl StrategyPanel {
             legs: Vec::new(),
             view: None,
             needed,
-            drawn: false,
+            on_show: OnShow::default(),
             follows: Following::default(),
             mount: None,
             focus: cx.focus_handle(),
@@ -169,7 +169,7 @@ impl StrategyPanel {
         let orders;
         (self.expiries, self.widest, self.legs, self.view, orders) = built.unwrap_or_default();
         // One that is not on the screen does not ask the broker.
-        if std::mem::take(&mut self.drawn) {
+        if self.on_show.seen() {
             self.needed
                 .update(cx, |needed, cx| needed.follow_legs(&self.h, orders, cx));
         }
@@ -305,6 +305,10 @@ fn with_margin(mut screen: Strategy, margin: Option<Shown>) -> Strategy {
 }
 
 impl ScreenPanel for StrategyPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         if !self.h.market.read(cx).has_prices() {
             return super::payoff::no_market_data();
@@ -452,7 +456,7 @@ impl Panel for StrategyPanel {
 }
 impl Render for StrategyPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.drawn = true;
+        self.on_show.drawn();
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

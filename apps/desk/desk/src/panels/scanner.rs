@@ -38,7 +38,7 @@ use crate::{
     engine::{EngineLink, client::ScanRead, now_ist},
     instrument::Instrument,
     page::{Builder, button, column, note, noted, tab},
-    screen_host::{self, Mount, ScreenPanel},
+    screen_host::{self, Mount, OnShow, ScreenPanel},
     share::{Listed, Share},
 };
 
@@ -123,7 +123,7 @@ pub struct ScannerPanel {
     /// When it was last asked for; `None` once something new is wanted.
     asked: Option<Instant>,
     /// It was drawn since the last beat.
-    drawn: bool,
+    on_show: OnShow,
     reading: Option<Task<()>>,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -168,8 +168,8 @@ impl ScannerPanel {
             loop {
                 cx.background_executor().timer(BEAT).await;
                 let beaten = this.update(cx, |this, cx| {
-                    // Drawing marks it as seen; a hidden one is not drawn.
-                    if std::mem::take(&mut this.drawn) {
+                    // A hidden one does not read.
+                    if this.on_show.seen() {
                         this.ask(cx);
                     }
                     cx.notify();
@@ -193,7 +193,7 @@ impl ScannerPanel {
             refused: None,
             generation: None,
             asked: None,
-            drawn: false,
+            on_show: OnShow::default(),
             reading: None,
             mount: None,
             focus: cx.focus_handle(),
@@ -631,6 +631,10 @@ fn table(list: &ScanList, chosen: &Chosen) -> Table {
 }
 
 impl ScreenPanel for ScannerPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(page(
             &self.sight(cx),
@@ -696,7 +700,7 @@ impl Panel for ScannerPanel {
 impl Render for ScannerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         // The first time it shows, and when it comes back after a while.
-        self.drawn = true;
+        self.on_show.drawn();
         self.ask(cx);
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(

@@ -41,7 +41,7 @@ use crate::{
     instrument::Instrument,
     overnight_gap::{Nights, nights, shares_for},
     page::{Builder, tab},
-    screen_host::{self, Mount, ScreenPanel},
+    screen_host::{self, Mount, OnShow, ScreenPanel},
     share::Share,
     underlying::{Strike, Underlying},
 };
@@ -191,7 +191,7 @@ pub struct OvernightRiskPanel {
     asked: Option<Instant>,
     reading: Option<Task<()>>,
     streamed: BTreeSet<Strike>,
-    drawn: bool,
+    on_show: OnShow,
     mount: Option<Mount>,
     focus: FocusHandle,
     _beat: Task<()>,
@@ -212,8 +212,8 @@ impl OvernightRiskPanel {
             loop {
                 cx.background_executor().timer(BEAT).await;
                 let beaten = this.update(cx, |this, cx| {
-                    // Drawing marks it as seen; a hidden one is not drawn.
-                    if std::mem::take(&mut this.drawn) {
+                    // A hidden one does not read.
+                    if this.on_show.seen() {
                         this.ask(cx);
                         cx.notify();
                     }
@@ -237,7 +237,7 @@ impl OvernightRiskPanel {
             asked: None,
             reading: None,
             streamed: BTreeSet::new(),
-            drawn: false,
+            on_show: OnShow::default(),
             mount: None,
             focus: cx.focus_handle(),
             _beat: beat,
@@ -567,6 +567,10 @@ fn tiles(b: &mut Builder, read: &Nights, price: Decimal, known: &Known, last: Da
 }
 
 impl ScreenPanel for OvernightRiskPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(page(
             &self.sight(cx),
@@ -637,7 +641,7 @@ impl Panel for OvernightRiskPanel {
 
 impl Render for OvernightRiskPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.drawn = true;
+        self.on_show.drawn();
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

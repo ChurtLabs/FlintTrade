@@ -41,7 +41,7 @@ use crate::margins::Needed;
 use crate::notices::{self, Event, Tone as NoticeTone};
 use crate::order_gate::{self, DeskOrder, Intent, Outcome};
 use crate::payoff_view::Prices;
-use crate::screen_host::{self, Mount, ScreenPanel};
+use crate::screen_host::{self, Mount, OnShow, ScreenPanel};
 use crate::widgets::WidgetKind;
 use flinttrade_desk_core::basket_margin::Shown;
 use flinttrade_desk_core::candles::decimal;
@@ -137,7 +137,7 @@ pub struct BasketPanel {
     /// What the broker would block for it.
     needed: Entity<Needed>,
     /// Whether it was drawn since the broker was last asked about it.
-    drawn: bool,
+    on_show: OnShow,
     follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -183,7 +183,7 @@ impl BasketPanel {
             ],
             costs,
             needed,
-            drawn: false,
+            on_show: OnShow::default(),
         }
     }
 
@@ -200,7 +200,7 @@ impl BasketPanel {
         self.costs
             .update(cx, |costs, cx| costs.follow(&self.h, &orders, cx));
         // One that is not on the screen does not ask the broker.
-        if std::mem::take(&mut self.drawn) {
+        if self.on_show.seen() {
             self.needed
                 .update(cx, |needed, cx| needed.follow(&self.h, &orders, cx));
         }
@@ -548,6 +548,10 @@ pub fn screen(
 }
 
 impl ScreenPanel for BasketPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let market = self.h.market.read(cx);
         let basket = &self.h.basket.read(cx).basket;
@@ -630,7 +634,7 @@ impl Panel for BasketPanel {
 }
 impl Render for BasketPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.drawn = true;
+        self.on_show.drawn();
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

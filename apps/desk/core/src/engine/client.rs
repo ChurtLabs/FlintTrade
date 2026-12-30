@@ -2827,13 +2827,35 @@ impl Client {
         .map_err(link_failure)
     }
 
-    /// The Portfolio widget's reads: the accounts, then what the one shown
-    /// holds ([`account_shown`]) when it is signed in. Nothing is written.
+    /// The accounts, then what the one shown holds ([`account_shown`]) when
+    /// it is signed in. Nothing is written.
     pub fn portfolio(
         &self,
         session: &Session,
         picked: Option<&AccountId>,
         now: IstDateTime,
+    ) -> Result<PortfolioSnapshot, LinkError> {
+        self.portfolio_of(session, picked, now, false)
+    }
+
+    /// [`Self::portfolio`] with what the broker has lent on shares, for the
+    /// Portfolio widget. The engine asks the broker once for each such
+    /// share, so nothing else reads it.
+    pub fn portfolio_and_loans(
+        &self,
+        session: &Session,
+        picked: Option<&AccountId>,
+        now: IstDateTime,
+    ) -> Result<PortfolioSnapshot, LinkError> {
+        self.portfolio_of(session, picked, now, true)
+    }
+
+    fn portfolio_of(
+        &self,
+        session: &Session,
+        picked: Option<&AccountId>,
+        now: IstDateTime,
+        loans: bool,
     ) -> Result<PortfolioSnapshot, LinkError> {
         let catalogue = self.broker_catalogue(session)?;
         let accounts = self.broker_accounts(session)?;
@@ -2851,11 +2873,10 @@ impl Client {
                 let holdings = self.held(session, &id, "holdings")?;
                 let positions: Held<AccountList<AccountPosition>> =
                     self.held(session, &id, "positions")?;
-                // The engine asks the broker once for each such share, so
-                // only where there is one.
-                let funded = positions
-                    .read()
-                    .is_some_and(|list| list.rows.iter().any(AccountPosition::is_funded));
+                let funded = loans
+                    && positions
+                        .read()
+                        .is_some_and(|list| list.rows.iter().any(AccountPosition::is_funded));
                 let loans = if funded {
                     Some(self.held(session, &id, route::MTF_LOANS)?)
                 } else {
