@@ -16,7 +16,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::orders::nse_daily::{Band, DailyFileError, PriceBands, Surveillance};
+use flinttrade_core::orders::nse_daily::{
+    Band, DailyFileError, Measures, PriceBands, Surveillance,
+};
 use flinttrade_recordings::NseList;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -195,6 +197,13 @@ impl NseLists {
             };
             json!({ "day": made.to_string(), "percent": percent })
         })
+    }
+
+    /// The measures the NSE share `symbol` is under today; `None` when no list
+    /// says.
+    #[must_use]
+    pub fn measures(&self, symbol: &str) -> Option<Measures> {
+        self.held(SURVEILLANCE)?.1.share(symbol).cloned()
     }
 
     /// The measures the NSE share `symbol` is under today and the day of the

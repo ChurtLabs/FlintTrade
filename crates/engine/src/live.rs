@@ -169,6 +169,10 @@ pub struct Warnings {
     pub model: Option<String>,
     /// That a 1% move could lose more than the day's first loss step.
     pub one_percent: Option<String>,
+    /// That a price is outside today's range.
+    pub price_range: Option<String>,
+    /// That the share is under surveillance.
+    pub surveillance: Option<String>,
 }
 
 /// `answer` with `warnings` on it, when there are any.
@@ -179,6 +183,12 @@ pub fn with_warnings(mut answer: Response, warnings: Warnings) -> Response {
     }
     if let Some(warning) = warnings.one_percent {
         answer.body["one_percent_move"] = json!({"warning": warning});
+    }
+    if let Some(warning) = warnings.price_range {
+        answer.body["price_range"] = json!({"warning": warning});
+    }
+    if let Some(warning) = warnings.surveillance {
+        answer.body["surveillance"] = json!({"warning": warning});
     }
     answer
 }
@@ -403,6 +413,22 @@ impl OrderBody {
 
     /// The order as the safety layers read it, with its `quantity`, `price`
     /// and `trigger` as text.
+    /// The prices the order waits at, each with whether it is the trigger: a
+    /// limit's, and a stop's trigger. A market order has none.
+    pub(crate) fn prices(&self) -> impl Iterator<Item = (Decimal, bool)> {
+        let limit = matches!(self.order_type, OrderType::Limit | OrderType::StopLimit);
+        let stop = matches!(
+            self.order_type,
+            OrderType::StopLimit | OrderType::StopMarket
+        );
+        [
+            limit.then_some((self.price, false)),
+            stop.then_some((self.trigger_price, true)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     fn fields<'a>(
         &'a self,
         quantity: &'a str,
@@ -524,11 +550,14 @@ pub struct Sizing {
     /// Whether this is an intraday order in a share the broker does not take
     /// intraday today.
     pub no_intraday: bool,
+    /// Whether this is an intraday order in a share that settles by delivery.
+    pub delivery_only: bool,
 }
 
 /// The quantity admission: an order that adds risk in a stock in the F&O
 /// ban, HTTP 400 `fno_ban`, or intraday in a share Upstox does not take
-/// intraday, HTTP 400 `intraday_blocked`; then a derivative whose lot is not known, then over
+/// intraday, HTTP 400 `intraday_blocked`, or one that settles by delivery,
+/// HTTP 400 `delivery_only`; then a derivative whose lot is not known, then over
 /// the freeze's cap, then not a lot multiple, then no known freeze on a
 /// segment that has one, each HTTP 400 `quantity_admission`; then
 /// FlintTrade's own limit in lots, HTTP 400 `order_lots_limit`, unless the
@@ -559,6 +588,16 @@ pub fn quantity_refusal(
             &format!(
                 "Not placed. {} is in the F&O ban today. \
                  Only orders that reduce your position can go through.",
+                label()
+            ),
+        ));
+    }
+    if sizing.adds && sizing.delivery_only && !exit() {
+        return Some(Response::coded(
+            StatusCode::BAD_REQUEST,
+            "delivery_only",
+            &format!(
+                "Not placed. {} trades for delivery only. Use delivery (CNC) instead.",
                 label()
             ),
         ));
@@ -672,18 +711,9 @@ pub fn price_step_refusal(
     exit: impl FnOnce() -> bool,
 ) -> Option<Response> {
     let step = step?;
-    let limit = matches!(order.order_type, OrderType::Limit | OrderType::StopLimit);
-    let stop = matches!(
-        order.order_type,
-        OrderType::StopLimit | OrderType::StopMarket
-    );
-    let (price, trigger) = [
-        (order.price, false, limit),
-        (order.trigger_price, true, stop),
-    ]
-    .into_iter()
-    .find(|(price, _, read)| *read && is_on_tick(*price, step) == Ok(false))
-    .map(|(price, trigger, _)| (price, trigger))?;
+    let (price, trigger) = order
+        .prices()
+        .find(|(price, _)| is_on_tick(*price, step) == Ok(false))?;
     if exit() {
         return None;
     }

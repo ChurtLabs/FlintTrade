@@ -76,6 +76,17 @@ is by default on Linux and macOS:
   trader. A changed order is checked when a price changes. An order that only
   reduces a position goes on, and so does any order whose step is not known:
   the exchange still refuses it when its price is wrong.
+- **Today's price range and surveillance are warned about, not refused.** Once
+  an entry has gone, in Practice or Live, its answer carries `price_range`
+  when a limit price or a trigger is outside the instrument's circuit limits
+  (from Upstox's full quote, kept for a minute) and `surveillance` when an NSE
+  share is under GSM, ASM, ESM or insolvency (NSE's daily list). The range is
+  asked for after the order, so it never delays one. The exchange can widen a
+  range in the day and has the last word. An exit is not warned, and nothing
+  is said when no range or list is known (`engine::day_limits`).
+- **A share that settles by delivery takes no intraday entry.** Those are
+  NSE's series BE, BZ, ST and SZ in the same list. The entry is refused with
+  400 `delivery_only`, in Practice too; delivery orders and exits go on.
 - **A stock in the F&O ban takes only orders that reduce a position.** The
   list is NSE's own, read each day and used for its trade date only
   (`engine::contracts::BanList`). Any other order on that stock's futures and
