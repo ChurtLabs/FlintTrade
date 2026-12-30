@@ -81,6 +81,7 @@ pub fn convert(source: &str) -> Import {
                 .collect(),
             notes: vec![note.to_owned()],
             is_strategy: false,
+            is_draft: false,
         },
         start_money: None,
     };
@@ -203,6 +204,7 @@ pub fn convert(source: &str) -> Import {
             lines,
             notes: vec![ALONE.to_owned(), UNCHECKED.to_owned()],
             is_strategy: true,
+            is_draft: false,
         },
         start_money: None,
     }
