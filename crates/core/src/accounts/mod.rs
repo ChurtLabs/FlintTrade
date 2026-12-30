@@ -13,6 +13,8 @@
 //!   broker: funds, holdings, positions, orders and trades;
 //! - [`today`]: what those books add up to for the checks on an order: what
 //!   is open, the day's profit or loss, and the options' Greeks;
+//! - [`loan`]: what a broker lends on margin-funded shares and what a day of
+//!   it costs, both estimates;
 //! - [`mirror`]: how a source order is sized for each target account
 //!   (equal, weighted, by free margin, in whole lots, or by a multiplier),
 //!   which accounts are skipped and why, which trading mode may mirror, and
@@ -48,6 +50,7 @@
 //! `docs/RUST.md`.
 
 pub mod book;
+pub mod loan;
 pub mod mirror;
 pub mod positions;
 pub mod risk;
