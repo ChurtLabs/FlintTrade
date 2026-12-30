@@ -2417,6 +2417,74 @@ fn a_strategy_not_saved_says_why_and_a_lost_answer_is_not_a_refusal() {
 }
 
 #[test]
+fn a_saved_strategy_is_started_and_stopped_in_practice_only() {
+    use super::client::Tested;
+    use flinttrade_view::engine::AtWork;
+
+    let ok = |status: u16, data: &str| {
+        Reply::Sized(status, format!(r#"{{"status":"ok","data":{data}}}"#))
+    };
+    let run = |state: &str, more: &str| {
+        format!(
+            r#"{{"id":2,"strategy":3,"version":null,"name":"Cross","exchange":"NSE","symbol":"ITC","product":"MIS","candle":"5m","started":"2026-12-30T10:00:00.123+05:30","state":"{state}","reason":null,"message":null,"problem":null,"position":{{"side":"buy","units":"3","average_price":"410.5","since":"2026-12-30T10:05:02+05:30"}},"waiting_entries":0,"last_candle":"2026-12-30T10:00:00+05:30","price":"411","profit":"1.5"{more}}}"#
+        )
+    };
+    let fake = Fake::start(vec![
+        ok(202, &run("preparing", "")),
+        ok(200, &format!(r#"{{"runs":[{}]}}"#, run("running", ""))),
+        ok(
+            200,
+            &run(
+                "running",
+                r#","orders":[{"state":"filled","side":"buy","units":"3","price":"410.5","reason":"entry","at":"2026-12-30T10:05:02+05:30"},{"state":"skipped","id":"long","code":"no_size","at":"2026-12-30T10:00:02+05:30"}]"#,
+            ),
+        ),
+        ok(200, &run("stopped", "")),
+        Reply::Sized(409, r#"{"error":"already_running"}"#.to_owned()),
+        Reply::Sized(404, r#"{"error":"Not found"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let body = br#"{"id":3,"exchange":"NSE","symbol":"ITC"}"#;
+    assert!(matches!(
+        client.start_strategy_run(&session, body),
+        Ok(Tested::Told(run)) if run.state == AtWork::Preparing
+    ));
+    assert!(matches!(
+        client.strategy_runs(&session),
+        Ok(Tested::Told(list)) if list.runs[0].orders.is_empty()
+    ));
+    let Ok(Tested::Told(one)) = client.strategy_run(&session, 2) else {
+        panic!("one at work");
+    };
+    assert_eq!(one.orders.len(), 2);
+    assert!(one.position.is_some());
+    assert!(matches!(
+        client.stop_strategy_run(&session, 2, true),
+        Ok(Tested::Told(run)) if run.state == AtWork::Stopped
+    ));
+    assert!(matches!(
+        client.start_strategy_run(&session, body),
+        Ok(Tested::Refused(refusal)) if refusal.error == "already_running"
+    ));
+    assert_eq!(client.strategy_runs(&session), Ok(Tested::NotThere));
+    let (seen, _) = fake.finish();
+    for (request, line, practice) in [
+        (&seen[0], "POST /api/v1/strategy-runs HTTP", true),
+        (&seen[1], "GET /api/v1/strategy-runs HTTP", false),
+        (&seen[2], "GET /api/v1/strategy-runs/2 HTTP", false),
+        (&seen[3], "POST /api/v1/strategy-runs/2/stop HTTP", true),
+    ] {
+        assert!(request.starts_with(line), "{request}");
+        let marked = request
+            .to_ascii_lowercase()
+            .contains("x-flinttrade-mode: practice");
+        assert_eq!(marked, practice, "{request}");
+    }
+    assert!(seen[3].ends_with(r#"{"close":true}"#));
+}
+
+#[test]
 fn the_overnight_run_is_read_set_and_stopped() {
     use super::client::Tested;
     use flinttrade_view::engine::OvernightState;

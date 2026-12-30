@@ -60,6 +60,9 @@ const PRICE_LOOK: Duration = Duration::from_millis(50);
 /// The answer to a route this engine does not start yet.
 const NOT_STARTED: &str = "Not placed. This order type isn't started by the Rust engine yet.";
 
+/// The order budget every strategy at work shares.
+const STRATEGY_BUDGET: &str = "practice_strategies";
+
 fn minutes_of(at: IstDateTime) -> u32 {
     let time = at.time();
     u32::from(time.hour()) * 60 + u32::from(time.minute())
@@ -83,6 +86,7 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     let path = request.path.as_str();
     match request.in_process {
         Some(InProcess::Ai(ai)) => return by_ai(state, services, request, ai),
+        Some(InProcess::PracticeStrategy) => return by_strategy(state, services, request),
         Some(InProcess::PracticeAgent) if live_claim(services, request) => {
             return ai_permission::not_permitted();
         }
@@ -250,6 +254,33 @@ fn by_ai(state: &mut Held<'_>, services: &Services, request: &Request, ai: AiSou
             }
         }
     }
+}
+
+/// An order one of the user's strategies sends: placed or cancelled on the
+/// Practice account, with the checks of any other automation. Nothing here
+/// leads to Live, whatever the request or a session on it says.
+fn by_strategy(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
+    let action = request.path.strip_prefix(ORDERS_PREFIX).unwrap_or_default();
+    let mode = request.header("X-FlintTrade-Mode").to_lowercase();
+    if !matches!(action, "place" | "cancel") || mode != "practice" || live_claim(services, request)
+    {
+        return Response::coded(
+            StatusCode::FORBIDDEN,
+            "strategy_practice_only",
+            "Not sent. A strategy can place and cancel single Practice orders only.",
+        );
+    }
+    if let Err(refused) = state
+        .order_limiter
+        .check(STRATEGY_BUDGET, services.clock.monotonic())
+    {
+        return refused;
+    }
+    let body = request.json_object();
+    if action == "cancel" {
+        return practice_change(state, services, &body, action, Trader::Ai);
+    }
+    gtt::body_refusal(&body).unwrap_or_else(|| practice_place(state, services, &body, Trader::Ai))
 }
 
 /// Why `ai` may not send for `selector` now. After its permission's last day

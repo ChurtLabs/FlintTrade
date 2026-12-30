@@ -605,8 +605,8 @@ engine, no broker and no internet.
 ## Strategies
 
 A window of its own, opened from the Tools menu, the profile menu or
-Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
-**Import** and **Saved**.
+Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has three sections,
+**Import**, **Saved** and **Running**.
 
 - **Import.** Paste a script or open its file, and choose **Convert**. The
   platform is worked out from the text and can be picked by hand. The candle
@@ -649,14 +649,26 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   match, the likely reason, and every trade that differs, side by side. The
   trades have no charges and no slippage, so the page never adds them up to
   a profit. A script needs a one-time download, which is asked for first.
+- **Running.** **Start** beside a saved strategy asks what it trades (a share,
+  an index future, or a contract a chart or ticket shows) and with how much
+  Practice money, then sends one `POST /api/v1/strategy-runs`
+  (`desk/src/strategy_runner.rs`, `core/src/strategy_run.rs`). The section
+  lists those at work and those that ended, read every second while it shows.
+  **Show** opens one: what it holds, its profit, everything it did, and why an
+  order was refused. **Stop** leaves its position open in Practice, and
+  **Stop and close position** closes it first. A start or stop is sent once;
+  when the answer is lost, the page says so and the list tells what happened.
+- **What a running strategy can't do.** It trades the Practice account only:
+  the engine has no way from it to a Live account. Its stops and targets work
+  only while FlintTrade is open, none starts again after a restart, and what
+  it held then stays in Practice without a stop. The form says all this
+  before the start.
 - **Overnight.** Turns on the engine's overnight run (`/api/v1/overnight`):
   which saved strategies and shares it tests, whose charges count, the money
   and the start time. The page says what the run does now, can stop it, and
   shows its reports. A version that passed is said not to be in use, and the
   page only opens the strategy. A test that could not be done is told apart
   from one that did not pass.
-- **What it never does.** It starts no strategy and sends, changes or cancels
-  no order. A saved strategy cannot be started from the desk yet.
 - **Without the engine.** Signed out, a script can still be read, but not
   saved. The window says so and offers **Open System**. When this engine has
   no routes for saved strategies, it says that too.

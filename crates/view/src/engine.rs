@@ -230,6 +230,9 @@ pub mod route {
     pub const OVERNIGHT_REPORTS: &str = "/api/v1/overnight/reports";
     /// The optional download that testing a script unchanged needs.
     pub const STRATEGY_TESTS_PYTHON: &str = "/api/v1/strategy-tests/python";
+    /// Saved strategies at work on the Practice account: one is posted here,
+    /// and all are read here. None can reach a Live account.
+    pub const STRATEGY_RUNS: &str = "/api/v1/strategy-runs";
     /// The encrypted backups of the workspace. Each act on them is posted to
     /// a path under this one and answers as a read does.
     pub const BACKUPS: &str = "/v1/backups";
@@ -434,6 +437,18 @@ pub mod route {
     #[must_use]
     pub fn strategy_test(id: u64) -> String {
         format!("{STRATEGY_TESTS}/{id}")
+    }
+
+    /// One strategy at work, with its orders.
+    #[must_use]
+    pub fn strategy_run(id: u64) -> String {
+        format!("{STRATEGY_RUNS}/{id}")
+    }
+
+    /// Stops one.
+    #[must_use]
+    pub fn strategy_run_stop(id: u64) -> String {
+        format!("{STRATEGY_RUNS}/{id}/stop")
     }
 
     /// Brings a removed strategy back.
@@ -2634,6 +2649,113 @@ pub struct TestRefusal {
 pub struct TestProblem {
     /// What is wrong.
     pub message: String,
+}
+
+/// [`route::STRATEGY_RUNS`]'s data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct StrategyRuns {
+    /// The newest first, without their orders.
+    pub runs: Vec<StrategyRun>,
+}
+
+/// A saved strategy at work on the Practice account, or one that was.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StrategyRun {
+    /// Its number, until the engine ends.
+    pub id: u64,
+    /// The saved strategy's number.
+    pub strategy: i64,
+    /// Its name.
+    pub name: String,
+    /// The exchange's code of what it trades: `NSE`.
+    pub exchange: String,
+    /// The code of it: `ITC`, `NIFTY29DEC26FUT`.
+    pub symbol: String,
+    /// `MIS`, `CNC` or `NRML`.
+    pub product: String,
+    /// When it was started.
+    pub started: flinttrade_core::ist::IstDateTime,
+    /// Where it is.
+    pub state: AtWork,
+    /// Why it is over: a stable code.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// More about that, in words.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Why its last candles or prices could not be had: a stable code.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// What it holds.
+    #[serde(default)]
+    pub position: Option<RunPosition>,
+    /// Its entries that wait for their price.
+    #[serde(default)]
+    pub waiting_entries: u64,
+    /// When the last candle it saw opened.
+    #[serde(default)]
+    pub last_candle: Option<flinttrade_core::ist::IstDateTime>,
+    /// The live price, when there is one.
+    #[serde(default)]
+    pub price: Option<Decimal>,
+    /// What it made or lost since its start, in rupees.
+    #[serde(default)]
+    pub profit: Option<Decimal>,
+    /// What it did, the newest first; none in the list of runs.
+    #[serde(default)]
+    pub orders: Vec<RunOrder>,
+}
+
+/// Where a strategy at work is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AtWork {
+    /// The candles before its start are being read.
+    Preparing,
+    /// It works.
+    Running,
+    /// The user or the kill switch ended it.
+    Stopped,
+    /// It could not go on.
+    Failed,
+}
+
+/// What a strategy at work holds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunPosition {
+    /// `buy` for long, `sell` for short.
+    pub side: TestSide,
+    /// Units.
+    pub units: Decimal,
+    /// At what price, on average.
+    pub average_price: Decimal,
+}
+
+/// One thing a strategy at work did, or did not do.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunOrder {
+    /// When.
+    pub at: flinttrade_core::ist::IstDateTime,
+    /// `filled`, `refused`, `skipped`, `not_done` or `closed_elsewhere`.
+    pub state: String,
+    /// Bought or sold, once filled.
+    #[serde(default)]
+    pub side: Option<TestSide>,
+    /// Units.
+    #[serde(default)]
+    pub units: Option<Decimal>,
+    /// At what price.
+    #[serde(default)]
+    pub price: Option<Decimal>,
+    /// What set a filled order off: `entry`, `close`, `stop` and so on.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Why it was not done: a stable code.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The same in the engine's words.
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 /// [`route::OVERNIGHT`]'s data.

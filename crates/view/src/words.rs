@@ -5156,8 +5156,8 @@ pub mod strategies {
     /// It could not be opened.
     pub const NOT_OPENED: &str = "The strategy could not be opened. Try again.";
     /// Under the list.
-    pub const SAVED_DETAIL: &str = "None of these is running. FlintTrade can't start a saved \
-        strategy yet.";
+    pub const SAVED_DETAIL: &str = "Start runs one on your Practice account. A saved strategy \
+        can't trade real money.";
     /// While they are read.
     pub const READING: &str = "Reading your strategies";
     /// They could not be read.
@@ -5697,6 +5697,257 @@ pub mod upkeep {
         ("upstox", "Upstox"),
         ("zerodha", "Zerodha"),
     ];
+}
+
+/// Words for a saved strategy at work on the Practice account.
+pub mod strategy_run {
+    use crate::engine::{AtWork, RunOrder, StrategyRun, TestSide};
+    use crate::words::strategy_test;
+
+    /// The menu's part.
+    pub const RUNNING: &str = "Running";
+    /// Its title.
+    pub const TITLE: &str = "Strategies running in Practice";
+    /// Starts one: in the list of saved ones, and at the end of the form.
+    pub const START: &str = "Start";
+    /// While it is started.
+    pub const STARTING: &str = "Starting";
+
+    // The form.
+    /// Its title.
+    #[must_use]
+    pub fn start(name: &str) -> String {
+        format!("Start {name} in Practice")
+    }
+    /// What it can reach.
+    pub const PRACTICE_ONLY: &str = "It trades your Practice account by itself, with pretend \
+        money. It can't place a real order.";
+    /// What ends with the app.
+    pub const WHILE_OPEN: &str = "FlintTrade watches its stops and targets, so they only work \
+        while FlintTrade is open. If you close it or it restarts, the strategy stops and does \
+        not start again. What it held stays in Practice, without a stop.";
+    /// What each entry passes first.
+    pub const CHECKED: &str = "Each entry goes through the checks for automatic orders: the \
+        decision model in Unsloth Studio, the wait between entries and the day's number of \
+        entries. When one refuses, you see why here.";
+    /// The share's box.
+    pub const FIND: &str = "Find a share by its code or company";
+    /// Under the box.
+    pub const CONTRACT_DETAIL: &str = "For a future or an option, open it in a chart or the \
+        order ticket first.";
+    /// The money's box.
+    pub const MONEY: &str = "Money it works with, in rupees";
+    /// Under it.
+    pub const MONEY_DETAIL: &str = "Leave it empty to use all of the Practice money.";
+    /// Back from the form.
+    pub const CANCEL: &str = "Don't start";
+
+    // The list.
+    /// None was started.
+    pub const NONE: &str = "No strategy is running";
+    /// Under it.
+    pub const NONE_DETAIL: &str = "Open Saved and press Start beside one. It trades in Practice.";
+    /// Goes to the saved ones.
+    pub const OPEN_SAVED: &str = "Open Saved";
+    /// Under the list.
+    pub const LIST_DETAIL: &str = "This list is kept until FlintTrade closes.";
+    /// A column.
+    pub const COL_NAME: &str = "Strategy";
+    /// A column.
+    pub const COL_TRADES: &str = "Trades";
+    /// A column.
+    pub const COL_STATE: &str = "Now";
+    /// A column.
+    pub const COL_HOLDS: &str = "Holds";
+    /// A column.
+    pub const COL_PROFIT: &str = "Profit, before charges";
+    /// Opens one.
+    pub const SHOW: &str = "Show";
+    /// It holds nothing.
+    pub const NOTHING: &str = "Nothing";
+    /// The engine did not say.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// The engine did not answer.
+    pub const LOST: &str = "The engine did not answer, so this may be out of date.";
+
+    /// Where one is.
+    #[must_use]
+    pub fn state(run: &StrategyRun) -> &'static str {
+        match (run.state, run.reason.as_deref()) {
+            (AtWork::Preparing, _) => "Getting ready",
+            (AtWork::Running, _) if run.problem.is_some() => "Has a problem",
+            (AtWork::Running, _) => "Running",
+            (AtWork::Stopped, Some("kill_switch")) => "Stopped by the kill switch",
+            (AtWork::Stopped, _) => "Stopped",
+            (AtWork::Failed, _) => "Ended by a fault",
+        }
+    }
+
+    // One of them.
+    /// Back to the list.
+    pub const BACK: &str = "All running strategies";
+    /// A figure.
+    pub const PRICE: &str = "Live price";
+    /// There is none.
+    pub const NO_PRICE: &str = "None now";
+    /// A figure.
+    pub const LAST_CANDLE: &str = "Last candle it saw";
+    /// Entries that wait for their price, when there are any.
+    #[must_use]
+    pub fn waiting(entries: u64) -> Option<String> {
+        match entries {
+            0 => None,
+            1 => Some("1 entry waits for its price".to_owned()),
+            n => Some(format!("{n} entries wait for their price")),
+        }
+    }
+    /// Before its first candle.
+    pub const NO_CANDLE: &str = "None yet";
+    /// A side, its units and their price.
+    #[must_use]
+    pub fn holds(side: TestSide, units: &str) -> String {
+        match side {
+            TestSide::Buy => format!("{units} bought"),
+            TestSide::Sell => format!("{units} sold"),
+        }
+    }
+    /// At what price it was entered.
+    #[must_use]
+    pub fn at(price: &str) -> String {
+        format!("at {price}")
+    }
+    /// Ends it.
+    pub const STOP: &str = "Stop";
+    /// Ends it and closes what it holds.
+    pub const STOP_CLOSE: &str = "Stop and close position";
+    /// Beside them, when it holds something.
+    pub const STOP_DETAIL: &str = "Stop alone leaves the position open in Practice, without \
+        a stop.";
+    /// While it is stopped.
+    pub const STOPPING: &str = "Stopping";
+    /// It ended with something in hand.
+    pub const LEFT_OPEN: &str = "It ended with this position open in Practice. No stop watches \
+        it now, so close it yourself when you want to.";
+    /// Over what it did.
+    pub const ORDERS: &str = "What it did";
+    /// Nothing yet.
+    pub const NO_ORDERS: &str = "Nothing yet. It acts when a candle finishes.";
+    /// A column.
+    pub const COL_TIME: &str = "Time";
+    /// A column.
+    pub const COL_WHAT: &str = "What";
+    /// A column.
+    pub const COL_WHY: &str = "Why";
+
+    /// Why its candles or prices can't be had now, by the engine's code.
+    #[must_use]
+    pub fn problem(code: &str) -> &'static str {
+        match code {
+            "contract_unknown" => {
+                "This contract is no longer listed. It may have expired. Stop the strategy."
+            }
+            "prices_unavailable" => {
+                "There are no live prices now, so its stops and targets can't work. Sign in to \
+                 Upstox."
+            }
+            "history_sign_in_needed" => {
+                "Its candles come from Upstox. Sign in to Upstox, or it can't act."
+            }
+            _ => "Its last candles could not be read. It tries again by itself.",
+        }
+    }
+
+    /// Why one is over, when it ended by itself.
+    #[must_use]
+    pub fn ended(code: &str) -> &'static str {
+        match code {
+            "kill_switch" => "You pressed the kill switch, so it was stopped.",
+            "order_unclear" => {
+                "It stopped because it is not clear what became of its last order. Look at your \
+                 Practice orders."
+            }
+            "strategy_stopped" => "One of its own rules can't go on.",
+            "history_sign_in_needed" => {
+                "The candles before its start come from Upstox. Sign in to Upstox and start it \
+                 again."
+            }
+            "history_busy" => "Upstox asked us to slow down. Wait a minute and start it again.",
+            "history_unavailable" => "Upstox did not answer. Try again in a while.",
+            _ => "Something went wrong, so it was ended.",
+        }
+    }
+
+    /// Why one was not started or stopped, by the engine's code.
+    #[must_use]
+    pub fn refused(code: &str) -> &'static str {
+        match code {
+            "strategy_not_found" => "The strategy is no longer there.",
+            "strategy_mistakes" => "The strategy has mistakes. Correct them in the editor first.",
+            "contract_unknown" => "This can't be traded today.",
+            "already_running" => "A strategy already trades this. Stop that one first.",
+            "too_many_running" => "Ten strategies are running, which is the most. Stop one first.",
+            "prices_unavailable" => "There are no live prices for this. Sign in to Upstox first.",
+            "kill_switch_active" => "The kill switch is on. Turn it off first.",
+            "run_not_found" => "It is no longer there. The engine was restarted.",
+            _ => "It was not done.",
+        }
+    }
+    /// The engine can't.
+    pub const NOT_THERE: &str = "This engine can't run a saved strategy. It is an older one.";
+    /// No answer to a start.
+    pub const START_UNKNOWN: &str = "The engine did not answer, so it may have started. Look in \
+        the list before you try again.";
+    /// No answer to a stop.
+    pub const STOP_UNKNOWN: &str = "The engine did not answer, so it may still be running. Look \
+        at it here again in a moment.";
+
+    /// What was done, or was not.
+    #[must_use]
+    pub fn did(order: &RunOrder, units: &str, price: &str) -> String {
+        match (order.state.as_str(), order.side) {
+            ("filled", Some(TestSide::Buy)) => format!("Bought {units} at {price}"),
+            ("filled", Some(TestSide::Sell)) => format!("Sold {units} at {price}"),
+            ("refused", _) => "Order refused".to_owned(),
+            ("skipped", _) => "Entry left out".to_owned(),
+            ("not_done", _) => "Not closed yet".to_owned(),
+            ("closed_elsewhere", _) => format!("{units} closed outside the strategy"),
+            _ => "Order".to_owned(),
+        }
+    }
+    /// Why.
+    #[must_use]
+    pub fn because(order: &RunOrder) -> String {
+        if order.state == "filled" {
+            let reason = order.reason.as_deref().unwrap_or_default();
+            return match reason {
+                "entry" => "Entry",
+                other => strategy_test::closed_by(other),
+            }
+            .to_owned();
+        }
+        if order.state == "closed_elsewhere" {
+            return "By you, the kill switch, the day's end or an expiry.".to_owned();
+        }
+        // The engine's own words say most, where there are any.
+        if let Some(words) = order.message.as_deref().filter(|m| !m.trim().is_empty()) {
+            return words.to_owned();
+        }
+        match order.code.as_deref().unwrap_or_default() {
+            "no_size" | "part_lot" | "part_too_small" => "Its size came to less than one lot.",
+            "too_large" => "Its size was too large.",
+            "no_price" => "A price it needs was missing.",
+            "no_equity" => "Its size needs the money it works with.",
+            "too_many_open" | "too_many_entries" => "As many were open as the strategy allows.",
+            "too_many_today" => "The day's entries or orders were used up.",
+            "lost_too_much" => "It has lost as much as its own limit allows.",
+            "too_late" if order.state == "skipped" => "It was past the time for new entries.",
+            "too_late" => "The signal was too old by the time it came.",
+            "nothing_to_close" => "Nothing was open.",
+            "stopped" => "The strategy was being stopped.",
+            _ => "The checks refused it.",
+        }
+        .to_owned()
+    }
 }
 
 /// Words for the Strategies window's Overnight page.
@@ -6829,7 +7080,8 @@ pub mod strategy_test {
             "no_price" => "a price it needs was missing",
             "no_equity" => "its size needs the starting money",
             "too_many_open" => "as many were open as the strategy allows",
-            "too_many_today" => "the day's entries were used up",
+            "too_many_today" => "the day's entries or orders were used up",
+            "lost_too_much" => "it had lost as much as its own limit allows",
             "too_late" => "it was past the time for new entries",
             _ => "the test's rules refused it",
         }

@@ -15,7 +15,7 @@
 //! minute. A test runs in the background, one at a time, and
 //! nothing here reaches an order.
 
-mod ask;
+pub(crate) mod ask;
 mod falls;
 mod python;
 mod result;
@@ -513,7 +513,7 @@ async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'
     Ok(Prices { candles, far, told })
 }
 
-fn candle(kept: &flinttrade_backtest::replay::Candle, length: Length) -> Candle {
+pub(crate) fn candle(kept: &flinttrade_backtest::replay::Candle, length: Length) -> Candle {
     let close_time = match length {
         Length::Minute => kept.end_at,
         // It ends at the next midnight, which a strategy would take for the
@@ -534,7 +534,7 @@ fn candle(kept: &flinttrade_backtest::replay::Candle, length: Length) -> Candle 
 const LAST_SECOND: Time = time::macros::time!(23:59:59);
 
 /// The first day there are candles of `length`.
-const fn first_day(length: Length) -> Date {
+pub(crate) const fn first_day(length: Length) -> Date {
     match length {
         Length::Minute => flinttrade_feed::history::FIRST_INTRADAY,
         Length::Day => flinttrade_feed::history::FIRST_DAILY,

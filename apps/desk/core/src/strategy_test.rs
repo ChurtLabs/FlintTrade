@@ -86,6 +86,23 @@ pub struct Asked {
     pub list: Option<(String, i32)>,
 }
 
+/// Money as written; `None` when the box is empty.
+///
+/// # Errors
+///
+/// What to say when it does not read.
+pub fn money(text: &str) -> Result<Option<Decimal>, &'static str> {
+    let text = text.trim().replace([',', '\u{20b9}', ' '], "");
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.parse::<Decimal>()
+        .ok()
+        .filter(|money| *money > Decimal::ZERO)
+        .map(Some)
+        .ok_or(w::NEEDS_MONEY)
+}
+
 impl Asked {
     /// The request that starts the test of `target`.
     ///
@@ -115,13 +132,7 @@ impl Asked {
                 });
             }
         }
-        let money = self.money.trim().replace([',', '\u{20b9}', ' '], "");
-        if !money.is_empty() {
-            let money = money
-                .parse::<Decimal>()
-                .ok()
-                .filter(|money| *money > Decimal::ZERO)
-                .ok_or(w::NEEDS_MONEY)?;
+        if let Some(money) = money(&self.money)? {
             body["money"] = serde_json::json!(money);
         }
         if let Some((text, zone)) = &self.list {

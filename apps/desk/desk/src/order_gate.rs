@@ -812,7 +812,7 @@ mod tests {
     fn the_desk_sends_only_practice_orders_to_one_route() {
         // The client sends one order, to the one place route. It carries
         // the Practice mode header, and so do the Practice agent's start
-        // and stop; no other request does.
+        // and stop and a saved strategy's; no other request does.
         let client = include_str!("../../core/src/engine/client.rs");
         // Besides that order: the engine's sign-in and sign-out, the kill
         // switch, a broker account signed in, by its page or without, the
@@ -822,7 +822,7 @@ mod tests {
         // test, and the download a script's test needs, reach no order.
         // Backups, updates and problem reports share the last one, and the
         // engine has only those three parts to name to it.
-        assert_eq!(client.matches("Method::Post").count(), 16);
+        assert_eq!(client.matches("Method::Post").count(), 17);
         assert_eq!(
             client
                 .matches("body.map_or(Method::Get, |_| Method::Post)")
@@ -868,7 +868,10 @@ mod tests {
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
-        assert_eq!(client.matches("practice_only: true").count(), 2);
+        assert_eq!(client.matches("practice_only: true").count(), 3);
+        // A saved strategy's start and stop share one sender, marked
+        // Practice too.
+        assert_eq!(client.matches("self.strategy_run_press(").count(), 2);
         assert_eq!(
             client
                 .matches("self.agent_press(session, route::AGENT_")
