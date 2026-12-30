@@ -42,7 +42,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::file::StrategyFile;
 use thiserror::Error;
 
-pub use chance::trades_needed;
+pub use chance::{luck_of, trades_needed};
 pub use checks::{Check, CheckKind, Marks, Report, SealedResult, examine, sealed_check};
 pub use flinttrade_core::tries::{RecordError, TryRecord};
 pub use folds::{Dates, Fold, FoldPlan, SplitError, folds};

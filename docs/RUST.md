@@ -9,6 +9,7 @@ Cargo.toml          the workspace
 rust-toolchain.toml Rust 1.101.0, pinned
 deny.toml           cargo-deny policy: licences, advisories, sources
 crates/
+  agent/            flinttrade-agent: the parts of the trading agent that decide: the forecaster, the chooser, the reader and the overnight run that tests new versions, with no clock, files, network or keys
   automation/       flinttrade-automation: the maintenance scheduler's rules, the post-market report, the notification texts and the scan alerts' rules
   brokers/          flinttrade-brokers: broker writes (place, modify, cancel) behind the order gate and the router's guards; Upstox first, every other broker locked; the order tools an AI agent calls
   core/             flinttrade-core: the trading model and its rules, with no input or output
@@ -323,7 +324,26 @@ Still to come in Phase 8: trading datasets, Laya and decision training, evaluati
 - **Signal features and labels.** `flinttrade_models::features` ports `engineer_features`, `generate_labels` (with the separate buy and sell thresholds) and `walk_forward_split_bounds` from `flinttrade_ai/signals.py`. The port matches Python bit for bit, not only within a tolerance: Python's `sum()` of floats is compensated (Neumaier) since 3.12, and `py_sum` does the same, so means and standard deviations round the same way. A zero close, which raises `ZeroDivisionError` in Python, is `FeatureError::ZeroClose` with its index, and the threshold checks refuse the same values in the same order with the same messages. The put-call ratio, max-pain and IV-percentile inputs are optional series, read as 0 where missing or short, as in Python. `scripts/record_models_vectors/features.py` runs the Python functions on 11 bar series (a daily walk, intraday bars with gaps, market data with a short PCR series, flat prices, zero volume, exactly 30 bars, 29 bars, very large and very small prices, and a zero close), 12 label rules and 10 split cases, and writes `crates/models/tests/vectors/features.json` (about 310 KB). `crates/models/tests/features.rs` checks 8,910 feature values within 1e-9; the largest gap recorded is 0.
 - **Who does each AI job.** `flinttrade_models::jobs` holds the user's choice for the forecaster, the chooser and the reader: a provider, a way in (none, key or subscription) and a model name, never a key. A provider opens only after its rules on this use have been read, so Grok and GitHub Copilot are closed. OpenAI, Claude and Gemini open with a key. Changing any choice gives another `version`. A chooser on the user's own computer may trade alone in Live. A cloud one may too, after the app shows that provider's own rule and the user accepts it; another provider, or rules read again, asks again. Nothing in the app calls it yet.
 
+- **Numbers.** `flinttrade_models::regress` trains and loads Perpetual models that answer with a number instead of a class, for the forecaster.
+
 **Next step.** The crate has no caller yet. Signals reach the desk in a later pull request: the host or the desk loads an adopted model (only after adoption with qualification evidence, as `artifact_activation.py` requires today), computes the 18 signal features from the same bars the chart draws (`features::engineer_features`), and scores each new bar. The chart then draws the SELL, HOLD and BUY probabilities as a strip under the price, and the option chain shows the latest signal for its underlying beside the expiry. A signal is advice only: it places no order, and the order path stays as Phase 9 leaves it. Saving a signal or advisor model now also writes its ONNX copy and manifest beside the joblib file, checked against the model before it is kept.
+
+### The trading agent
+
+`flinttrade-agent` holds the three models that work together and the overnight run that tests new versions of them. It has no clock, files, network or keys, and it can't place an order. Nothing in the app calls it yet.
+
+- **The forecaster** (`forecast`) says how much a price will move until the close, never which way: the expected range, how sure it is, and the odds of a big move. It is asked the evening before and once an hour in the day. The two simple averages it must beat are the exponentially weighted one and the average of the last day, week and month (HAR). A learned version is trained with Perpetual, through `flinttrade_models::regress`.
+- **The chooser** (`choose`) takes or skips each trade a playbook raises. It never raises one. It must take enough trades, make money after costs, beat taking every trade and taking as many at random, and give odds that say more than the usual share of winners. A trade teaches it nothing until the day after it ended.
+- **The reader** (`read`) turns news and planned events into a day brief. News is untrusted text, so the reader has no tools, and its answer can only add a pause, switch a playbook off or raise the risk. An answer that names a source, a playbook or a time it was not given is no brief at all. FlintTrade adds the pauses of its own event calendar, so nothing in the news can take them away. A reader is judged only on days after its training ended, and only on trouble the calendar did not foresee.
+- **Questions for an LLM** (`ask`). The reader, and a chooser that is an LLM, get one question and answer in JSON of a fixed shape. This crate writes the question and checks the answer; the caller sends it.
+- **The gate** (`gate`). A trade is skipped when any answer is missing, late or makes no sense, when there is a pause, or when it has no stop. Each decision names the exact versions and forms behind it, and skipped trades are kept too. An `OrderRequest` is always one lot, and its note is filled from the recorded facts, never by a model. It still has to pass the user's limits, the order gate and the stop button.
+- **The overnight run** (`night`) tests ideas one at a time while the markets are closed, starts none after 07:00, and saves its report after each. An idea gets five new versions in seven days. It never puts a version to use: one that passed waits in the report for the user, and the sealed dates stay shut.
+
+**First results.** On five-minute candles of the NIFTYBEES and BANKBEES funds, tested up to December 2025, neither learned model passed, so neither is to be used. The forecaster missed by less than both averages, in both halves of 709 days, but by no more than luck could explain. The chooser took 31 of 877 opening range breakouts and lost money on those too. To test them on your own candles, saved as described at the top of `crates/agent/examples/models.rs`:
+
+```sh
+cargo run --release -p flinttrade-agent --example models -- FOLDER NIFTYBEES BANKBEES
+```
 
 ### Trading datasets
 
