@@ -7516,7 +7516,10 @@ pub mod parts {
     #[must_use]
     pub fn plan(count: u32, each: &str, rest: Option<&str>) -> String {
         match rest {
-            Some(rest) => format!("{count} parts: {} of {each} and a last one of {rest}.", count - 1),
+            Some(rest) => format!(
+                "{count} parts: {} of {each} and a last one of {rest}.",
+                count - 1
+            ),
             None => format!("{count} parts of {each}."),
         }
     }
