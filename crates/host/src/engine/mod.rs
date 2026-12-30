@@ -132,6 +132,7 @@ use crate::brokers::live::LiveReads;
 use crate::brokers::loss_watch::{self, LiveDesk, LossWatch};
 use crate::brokers::names::Names;
 use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
+use crate::brokers::trades::{self, TradeKeeper};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
 use crate::prices::PriceService;
@@ -419,6 +420,25 @@ async fn watch_losses(desk: LiveDesk) {
     }
 }
 
+/// Keeps what was traded at the brokers for the journal, for as long as the
+/// app runs.
+async fn keep_trades(keeper: TradeKeeper) {
+    let keeper = Arc::new(Mutex::new(keeper));
+    let started = Instant::now();
+    let mut every = tokio::time::interval(trades::EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let keeper = Arc::clone(&keeper);
+        let round = move || {
+            let mut keeper = keeper.lock().unwrap_or_else(PoisonError::into_inner);
+            keeper.round(started.elapsed())
+        };
+        // A round that panicked must not end the keeper.
+        let _ = tokio::task::spawn_blocking(round).await;
+    }
+}
+
 /// Sends the brackets' exits as their entries fill.
 async fn watch_brackets<T: LiveOrders + 'static>(brackets: Arc<Brackets<T>>) {
     let started = Instant::now();
@@ -469,6 +489,8 @@ pub fn services(
             runtime.clone(),
         ));
         if flask.is_none() {
+            // Flask keeps a journal of its own.
+            runtime.spawn(keep_trades(TradeKeeper::new(Arc::clone(&reads), root)));
             services.emergency = Box::new(EveryAccount::new(None, Arc::clone(&reads), None));
         }
         if LIVE_ORDERS_OPEN {

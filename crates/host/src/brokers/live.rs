@@ -24,10 +24,12 @@ use flinttrade_core::instrument::{InstrumentKind, SymbolStyle};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::closed::{Carried, Fill};
 use flinttrade_core::session::{Contract, Instrument, Venue};
+use flinttrade_engine::contracts::ContractListings as _;
 use flinttrade_engine::live::{
     LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Unread, reduces,
 };
 use flinttrade_engine::market::LoadedMarket;
+use flinttrade_store::broker_trades::{AccountDay as TradedDay, BrokerFill, Opening};
 use time::format_description::well_known::Rfc3339;
 use time::macros::{format_description, offset};
 use time::{OffsetDateTime, PrimitiveDateTime};
@@ -597,6 +599,55 @@ impl LiveReads {
                 .map(|held| (held.exchange, held.symbol))
                 .collect(),
             waiting: books.orders.as_ref()?.iter().any(today::is_working),
+        })
+    }
+
+    /// The account's fills today and what its contracts began the day with;
+    /// `None` unless every book was read and agrees. `ended` says the day's
+    /// trade is over.
+    pub(super) fn trades(&self, selector: &str, ended: bool) -> Option<TradedDay> {
+        let desk = self.desk(selector)?;
+        let books = self.books(&desk)?;
+        let added = books.add_up();
+        if !books.all_positions || books.holdings.is_none() || !added.odd.is_empty() {
+            return None;
+        }
+        let now = self.clock.now();
+        let contract = |exchange: Exchange, key: &str, theirs: &str, product: Product| {
+            [
+                exchange.code().to_owned(),
+                Self::symbol(&desk.names, exchange, key, theirs, now),
+                product.code().to_owned(),
+            ]
+        };
+        let fills = books.trades.as_ref()?.iter().map(|trade| {
+            let (key, theirs) = (&trade.instrument, &trade.symbol);
+            let contract = contract(trade.exchange, key, theirs, trade.product);
+            let terms = self.names.upstox.terms(&contract[0], &contract[1], now);
+            Some(BrokerFill {
+                trade_id: trade.trade_id.clone(),
+                order_id: trade.order_id.clone(),
+                contract,
+                side: trade.side,
+                quantity: whole(trade.quantity).filter(|units| *units > 0)?,
+                price: trade.price,
+                // Yesterday's list still there: the broker's day has not begun.
+                at: filled_at(trade.traded_at.as_deref()?).filter(|at| at.date() == now.date())?,
+                lot: terms.map(|terms| terms.lot_size),
+            })
+        });
+        let openings = added.nets.iter().map(|net| {
+            Some(Opening {
+                contract: contract(net.exchange, &net.instrument, &net.symbol, net.product),
+                quantity: whole(net.opening)?,
+                average: net.opening_average,
+            })
+        });
+        Some(TradedDay {
+            day: now.date(),
+            fills: fills.collect::<Option<_>>()?,
+            openings: openings.collect::<Option<_>>()?,
+            ended,
         })
     }
 

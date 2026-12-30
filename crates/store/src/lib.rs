@@ -26,6 +26,8 @@
 //! and the original of each import.
 //! [`backup`] makes the user's one encrypted backup file and restores it.
 //! [`live_attempts`] is the sixth: the Live orders whose outcome is not known.
+//! [`broker_trades`] is the seventh: what was traded at the brokers, for the
+//! journal.
 //! [`calendars`] keeps the exchanges' holiday lists as they were published.
 //! `candles` keeps downloaded price history with when each candle was known.
 //!
@@ -38,6 +40,7 @@ pub mod auth_state;
 #[cfg(feature = "backup")]
 pub mod backup;
 pub mod broker_accounts;
+pub mod broker_trades;
 pub mod calendars;
 #[cfg(feature = "duckdb")]
 pub mod candles;
@@ -75,6 +78,7 @@ pub use account::{AccountError, AccountStore};
 pub use audit_chain::{AuditChain, AuditError};
 pub use auth_state::{AuthState, AuthStateError};
 pub use broker_accounts::{BrokerAccounts, BrokerAccountsError};
+pub use broker_trades::{BrokerTradesDb, BrokerTradesError};
 pub use databases::{Database, DatabaseError};
 #[cfg(feature = "duckdb")]
 pub use duck::{DuckDatabase, DuckdbRow, ParquetFilter};
