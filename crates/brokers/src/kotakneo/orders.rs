@@ -59,20 +59,21 @@ pub(super) fn traded(key: &str) -> Result<(&str, Exchange), WriteError> {
     }
 }
 
-/// Shares are bought for delivery or for the day, contracts on margin or for
-/// the day. Kotak does not say which shares and accounts may be funded, so
-/// margin-funded ones are only sold.
+/// Shares are bought for delivery, for the day or with Kotak's money, and
+/// contracts on margin or for the day. Funded shares are not sold first:
+/// `allowed` is for a purchase or an exit. Kotak does not say which shares and
+/// accounts it funds, so it is Kotak that refuses one it does not.
 fn product_on(
     exchange: Exchange,
     product: Product,
-    closes: bool,
+    allowed: bool,
 ) -> Result<&'static str, WriteError> {
     let share = matches!(exchange, Exchange::Nse | Exchange::Bse);
     let goes = match product {
         Product::Mis => true,
         Product::Cnc => share,
         Product::Nrml => !share,
-        Product::Mtf => share && closes,
+        Product::Mtf => share && allowed,
     };
     if goes {
         Ok(to_kotakneo_product(product))
@@ -124,7 +125,7 @@ pub(super) fn place(
         "es": segment,
         "mp": "0",
         "os": SOURCE,
-        "pc": product_on(exchange, product, order.exit_only)?,
+        "pc": product_on(exchange, product, side == Side::Buy || order.exit_only)?,
         "pr": text(price),
         "pt": to_kotakneo_order_type(kind),
         "rt": validity(order.validity.as_deref())?.unwrap_or("DAY"),

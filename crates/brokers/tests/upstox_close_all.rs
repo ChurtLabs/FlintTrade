@@ -10,7 +10,6 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use flinttrade_brokers::AccessToken;
 use flinttrade_brokers::emergency::{
     EmergencyDispatcher, EmergencyEnv, EmergencyTarget, Readiness, activate_kill_switch,
 };
@@ -18,6 +17,7 @@ use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{AccountAcls, WriteLatches, WriteRouter};
 use flinttrade_brokers::transport::{Method, Request, Response, Transport, TransportError};
 use flinttrade_brokers::upstox::{InstrumentResolver, UpstoxAdapter, UpstoxSession};
+use flinttrade_brokers::{AccessToken, Broker as _};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
 use flinttrade_core::safety::emergency::{DispatchResult, MTM_EMERGENCY_POLICY};
@@ -926,6 +926,30 @@ fn margin_trading_positions_are_closed_and_their_sales_are_not_bought_back() {
     account.mtf_unread.set(true);
     assert!(!close_everything(&account).complete());
     assert_eq!(account.net(NIFTY_CALL), 0);
+}
+
+/// Names every share [`SHARE`].
+struct OneKey;
+
+impl InstrumentResolver for OneKey {
+    fn instrument_key(&self, _symbol: &str, _exchange: &str) -> Option<String> {
+        Some(SHARE.to_owned())
+    }
+}
+
+#[test]
+fn an_exit_of_funded_shares_finds_them() {
+    let account = Account::default()
+        .holding(SHARE, "MTF", 10)
+        .holding(SHARE, "D", 3);
+    let session = UpstoxSession::new(AccessToken::new("made-up-token".to_owned()), false);
+    let adapter = UpstoxAdapter::new(&account, OneKey, session);
+    let net = |product| run(adapter.net_position("RELIANCE", "NSE", product));
+    assert_eq!(net("MTF"), Ok(10));
+    assert_eq!(net("mtf"), Ok(10));
+    assert_eq!(net("CNC"), Ok(3));
+    account.mtf_unread.set(true);
+    assert!(net("MTF").is_err(), "not nothing");
 }
 
 #[test]

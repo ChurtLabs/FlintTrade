@@ -62,6 +62,16 @@ pub struct UpstoxAdapter<T, R> {
     session: UpstoxSession,
 }
 
+/// The request for the positions of `product`: Upstox lists the
+/// margin-trading ones apart.
+fn positions_request(product: &str) -> Request {
+    if product.eq_ignore_ascii_case("MTF") {
+        mapping::mtf_positions_request()
+    } else {
+        mapping::positions_request()
+    }
+}
+
 impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
     /// An adapter sending through `transport` for `session`.
     pub const fn new(transport: T, resolver: R, session: UpstoxSession) -> Self {
@@ -92,13 +102,8 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
     /// may have been closed by hand since the plan was made.
     async fn reduce(&self, order: &mapping::ReducingOrder) -> Result<WriteSummary, WriteError> {
         let request = mapping::reducing_request(order)?;
-        let request_positions = if order.product == "MTF" {
-            mapping::mtf_positions_request()
-        } else {
-            mapping::positions_request()
-        };
         let positions = self
-            .read(&request_positions)
+            .read(&positions_request(&order.product))
             .await
             .map_err(|_| WriteError::PositionUnconfirmed)?;
         let open = flatten::open_units(&positions, &order.token, &order.product)
@@ -276,7 +281,8 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
             .resolver
             .instrument_key(symbol, exchange)
             .ok_or(WriteError::InstrumentUnresolved)?;
-        let response = self.send(&mapping::positions_request()).await?;
+        let request = positions_request(product);
+        let response = self.send(&request).await?;
         let answer = mapping::answer(&response, WriteError::ReadInvalid)?;
         mapping::net_position(&answer, key.trim(), product)
     }

@@ -5,7 +5,9 @@
 
 mod support;
 
-use flinttrade_brokers::account::{AccountReads, MarginFor, MarketReads, OrderReads, ReadError};
+use flinttrade_brokers::account::{
+    AccountReads, BasketMargin, MarginFor, MarketReads, OrderReads, ReadError,
+};
 use flinttrade_brokers::signin::{BrokerSignIn, Given, Secret, SignInError, Step};
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_brokers::{AccessToken, BrokerSession};
@@ -419,4 +421,50 @@ fn what_kite_does_not_give_is_said_not_guessed() {
     );
     let index = run(account.index_contracts(&session(), "NIFTY", date!(2026 - 12 - 29)));
     assert_eq!(index.err(), Some(ReadError::Unsupported));
+}
+
+#[test]
+fn a_baskets_margin_is_kites_after_the_hedge() {
+    let order = |instrument: &str, side| MarginFor {
+        instrument: instrument.to_owned(),
+        side,
+        product: Product::Nrml,
+        units: 65,
+        price: None,
+    };
+    let server = stand_in(&[
+        (
+            200,
+            &ok(r#"{"initial":{"total":160000.5},"final":{"total":42000.25},"orders":[]}"#),
+        ),
+        (200, &ok(r#"{"initial":{"total":160000.5}}"#)),
+    ]);
+    let account = server.zerodha();
+    let basket = [
+        order("NFO:NIFTY26DEC24500CE", Side::Sell),
+        order("NFO:NIFTY26DEC25000CE", Side::Buy),
+    ];
+    assert_eq!(
+        run(account.basket_margin(&session(), &basket)),
+        Ok(BasketMargin {
+            together: number("42000.25"),
+            apart: Some(number("160000.5")),
+        })
+    );
+    assert_eq!(
+        run(account.basket_margin(&session(), &basket)),
+        Err(ReadError::Unreadable)
+    );
+    let sent = &server.sent()[0];
+    // Kite counts the positions held unless it is told not to.
+    assert!(
+        sent.starts_with("POST /margins/basket?consider_positions=false "),
+        "{sent}"
+    );
+    let body = sent.split("\r\n\r\n").nth(1).expect("body");
+    let body: serde_json::Value = serde_json::from_str(body).expect("json");
+    assert_eq!(body.as_array().map(Vec::len), Some(2));
+    assert_eq!(body[1]["tradingsymbol"], "NIFTY26DEC25000CE");
+    assert_eq!(body[1]["order_type"], "MARKET");
+    assert_eq!(account.most_in_basket(), 20);
 }

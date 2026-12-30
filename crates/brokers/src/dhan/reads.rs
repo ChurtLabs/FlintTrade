@@ -351,3 +351,13 @@ pub(super) fn price(quote: &Value) -> Result<Option<Price>, Stopped> {
 pub(super) fn margin(answer: &Value) -> Result<Decimal, Stopped> {
     whole(answer)?.needed("totalMargin")
 }
+
+/// The margin of several orders together: `totalMargin` in Dhan's pages and
+/// `total_margin` in its SDK. Both at once is not an answer.
+pub(super) fn basket_margin(answer: &Value) -> Result<Decimal, Stopped> {
+    let row = whole(answer)?;
+    match (row.number("totalMargin")?, row.number("total_margin")?) {
+        (Some(margin), None) | (None, Some(margin)) if margin >= Decimal::ZERO => Ok(margin),
+        _ => Err("total margin"),
+    }
+}

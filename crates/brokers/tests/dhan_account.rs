@@ -5,7 +5,9 @@
 
 mod support;
 
-use flinttrade_brokers::account::{AccountReads, MarginFor, MarketReads, OrderReads, ReadError};
+use flinttrade_brokers::account::{
+    AccountReads, BasketMargin, MarginFor, MarketReads, OrderReads, ReadError,
+};
 use flinttrade_brokers::dhan::DhanAccount;
 use flinttrade_brokers::signin::{BrokerSignIn, Given, Secret, SignInError, Step};
 use flinttrade_brokers::{AccessToken, BrokerSession};
@@ -570,4 +572,51 @@ fn what_dhan_does_not_say_is_said_not_guessed() {
     );
     let index = run(account.index_contracts(&session(), "NIFTY", date!(2026 - 12 - 29)));
     assert_eq!(index.err(), Some(ReadError::Unsupported));
+}
+
+#[test]
+fn a_baskets_margin_is_asked_of_dhan_in_one_question() {
+    let server = stand_in(&[
+        (200, r#"{"clientId":"1000000001","totalMargin":42000.25}"#),
+        (200, r#"{"total_margin":"42000.25","hedge_benefit":"9"}"#),
+        (200, r#"{"clientId":"1000000001"}"#),
+        (200, r#"{"totalMargin":1,"total_margin":2}"#),
+    ]);
+    let account = server.dhan();
+    let basket = [
+        asked("NSE_FNO|43225", Some("120.05")),
+        asked("NSE_FNO|43226", None),
+    ];
+    let found = Ok(BasketMargin {
+        together: number("42000.25"),
+        apart: None,
+    });
+    // As Dhan's pages write the answer, and as its own SDK reads it.
+    assert_eq!(run(account.basket_margin(&session(), &basket)), found);
+    assert_eq!(run(account.basket_margin(&session(), &basket)), found);
+    for why in ["neither figure", "two that differ"] {
+        let answer = run(account.basket_margin(&session(), &basket));
+        assert_eq!(answer, Err(ReadError::Unreadable), "{why}");
+    }
+    let sent = &server.sent()[0];
+    assert!(
+        sent.starts_with("POST /v2/margincalculator/multi "),
+        "{sent}"
+    );
+    let body: serde_json::Value =
+        serde_json::from_str(sent.split_once("\r\n\r\n").expect("body").1).expect("json");
+    assert_eq!(
+        body,
+        serde_json::json!({"dhanClientId": "1000000001", "includePosition": false,
+        "includeOrder": false, "scripList": [
+            {"exchangeSegment": "NSE_FNO", "transactionType": "SELL", "quantity": 65,
+                "productType": "MARGIN", "securityId": "43225", "price": 120.05},
+            {"exchangeSegment": "NSE_FNO", "transactionType": "SELL", "quantity": 65,
+                "productType": "MARGIN", "securityId": "43226"},
+        ]})
+    );
+    let gold = [asked("MCX_COMM|443", None)];
+    let refused = run(nobody().basket_margin(&session(), &gold));
+    assert_eq!(refused, Err(ReadError::Unsupported));
+    assert_eq!(account.most_in_basket(), 10);
 }

@@ -140,8 +140,8 @@ pub fn from_upstox_side(value: &str) -> MapResult<Side> {
 ///
 /// # Errors
 ///
-/// `unsupported_product` for MTF: FlintTrade does not place margin-trading
-/// orders through Upstox.
+/// `unsupported_product` for MTF, which Upstox takes for shares only: the
+/// caller knows the instrument.
 pub fn to_upstox_product(product: Product) -> MapResult<&'static str> {
     match product {
         Product::Mis => Ok("I"),
