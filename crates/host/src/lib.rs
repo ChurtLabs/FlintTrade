@@ -41,6 +41,7 @@ pub mod recorder;
 pub mod reports;
 pub mod results;
 pub mod signin;
+pub mod strategy_tests;
 pub mod terminal;
 
 use std::convert::Infallible;
@@ -70,6 +71,7 @@ use crate::recorder::RecorderRoutes;
 use crate::reports::ReportRoutes;
 use crate::results::ResultsRoutes;
 use crate::signin::SignInRoutes;
+use crate::strategy_tests::StrategyTests;
 use crate::terminal::{Route, Terminal};
 
 /// What the host answers with.
@@ -89,6 +91,7 @@ pub struct Host {
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
+    strategy_tests: Option<StrategyTests>,
 }
 
 impl Host {
@@ -119,6 +122,7 @@ impl Host {
             history: None,
             daily: None,
             results: None,
+            strategy_tests: None,
         }
     }
 
@@ -212,6 +216,13 @@ impl Host {
         self
     }
 
+    /// Tests strategies on past candles.
+    #[must_use]
+    pub fn with_strategy_tests(mut self, routes: StrategyTests) -> Self {
+        self.strategy_tests = Some(routes);
+        self
+    }
+
     /// Answers one request from a loopback client.
     pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
         self.handle_from(request, SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -291,6 +302,11 @@ impl Host {
             && ResultsRoutes::serves(request.method(), request.uri().path())
         {
             return results.handle(request, peer).await;
+        }
+        if let Some(tests) = &self.strategy_tests
+            && StrategyTests::serves(request.uri().path())
+        {
+            return tests.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

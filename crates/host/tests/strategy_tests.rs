@@ -1,0 +1,394 @@
+//! Tests of a strategy through the running host: a local server stands in
+//! for Upstox and for the place of the optional download.
+
+#[path = "support/feed.rs"]
+mod feed;
+mod support;
+
+use std::io::Write as _;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use feed::*;
+use flinttrade_host::history::History;
+use flinttrade_host::listed::ListedBook;
+use flinttrade_host::prices::hub::Clock;
+use flinttrade_host::strategy_tests::{Download, StrategyTests};
+use flinttrade_host::{Host, bind_loopback};
+use flinttrade_store::strategies::StrategiesDb;
+use flinttrade_strategy::code;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use support::send;
+use support::session::{session, signed_in_workspace};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::watch;
+
+/// Buys when a five-minute candle closes above its opening, and sells when
+/// one closes below.
+const RULES: &str = r#"strategy("Up", candle="5m", holding="overnight")
+units = setting(1, min=1, max=100)
+
+def on_candle():
+    if close > open:
+        buy(units=units)
+    if close < open:
+        close_position()
+"#;
+
+/// A minute's candles on 17 December 2026 from 09:15, five by five: up,
+/// down, up, down, then a last one that is not finished.
+fn minutes() -> Value {
+    let mut rows = Vec::new();
+    for (group, minute) in (0..4)
+        .flat_map(|g| (0..5).map(move |m| (g, m)))
+        .chain([(4, 0)])
+    {
+        let at = 15 + group * 5 + minute;
+        let step = if group % 2 == 0 { minute } else { 4 - minute };
+        let price = 100 + step;
+        let close = if group % 2 == 0 { price + 1 } else { price };
+        let open = if group % 2 == 0 { price } else { price + 1 };
+        rows.push(json!([
+            format!("2026-12-17T09:{at:02}:00+05:30"),
+            open,
+            price + 1,
+            price,
+            close,
+            10,
+            0
+        ]));
+    }
+    rows.reverse();
+    json!({"status": "success", "data": {"candles": rows}})
+}
+
+/// The stand-in. It answers nothing while `silent`.
+async fn server(file: Vec<u8>) -> (SocketAddr, Arc<AtomicBool>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let silent = Arc::new(AtomicBool::new(false));
+    let quiet = Arc::clone(&silent);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut ask = [0; 4096];
+            let count = stream.read(&mut ask).await.unwrap_or(0);
+            let ask = String::from_utf8_lossy(&ask[..count]).into_owned();
+            while quiet.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let body = if ask.contains("/python") {
+                file.clone()
+            } else if ask.contains("2026-12-17") {
+                minutes().to_string().into_bytes()
+            } else {
+                br#"{"status":"success","data":{"candles":[]}}"#.to_vec()
+            };
+            let head = format!(
+                "HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+        }
+    });
+    (addr, silent)
+}
+
+fn wheel() -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in ["python.wasm", "python-stdlib.zip"] {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(format!("wasi_python/artifacts/{name}"), options)
+            .expect("member");
+        zip.write_all(name.as_bytes()).expect("written");
+    }
+    zip.finish().expect("zip").into_inner()
+}
+
+struct Running {
+    addr: SocketAddr,
+    silent: Arc<AtomicBool>,
+    _rig: Rig,
+    _shutdown: watch::Sender<bool>,
+}
+
+impl Running {
+    async fn ask(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let bearer = format!("Bearer {}", session("practice", false, "desk"));
+        let path = format!("/api/v1/strategy-tests{path}");
+        send(
+            self.addr,
+            method,
+            &path,
+            &[("Authorization", &bearer)],
+            body,
+        )
+        .await
+    }
+
+    /// Reads `path` until it is in one of `states`.
+    async fn until(&self, path: &str, states: &[&str]) -> Value {
+        for _ in 0..500 {
+            let (status, answer) = self.ask("GET", path, &json!({})).await;
+            assert_eq!(status, 200, "{answer}");
+            if states.contains(&answer["data"]["state"].as_str().expect("state")) {
+                return answer["data"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{path} never came to {states:?}");
+    }
+
+    /// Runs a test to its end.
+    async fn test(&self, body: &Value) -> Value {
+        let (status, answer) = self.ask("POST", "", body).await;
+        assert_eq!(status, 202, "{answer}");
+        let id = answer["data"]["id"].as_u64().expect("id");
+        self.until(&format!("/{id}"), &["done", "failed", "stopped"])
+            .await
+    }
+}
+
+/// The host at 10:30 on Friday 18 December 2026. The download it expects is
+/// `expected`, and the one it is offered is [`wheel`].
+async fn host(workspace: &Path, program: PathBuf, expected: &[u8]) -> Running {
+    let rig = rig();
+    rig.clock.set(trading());
+    let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
+    let (server, silent) = server(wheel()).await;
+    let base = format!("http://{server}");
+    let history =
+        History::new(&base, Arc::new(ListedBook::default()), clock, workspace).expect("history");
+    let download = Download {
+        url: Box::leak(format!("{base}/python").into_boxed_str()),
+        bytes: expected.len() as u64,
+        sha256: Sha256::digest(expected).into(),
+    };
+    let tests = StrategyTests::new(Arc::new(history), workspace, program, download).expect("tests");
+    let listener = bind_loopback(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (shutdown, receiver) = watch::channel(false);
+    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_strategy_tests(tests);
+    tokio::spawn(host.serve(listener, receiver));
+    Running {
+        addr,
+        silent,
+        _rig: rig,
+        _shutdown: shutdown,
+    }
+}
+
+fn body(more: &Value) -> Value {
+    let mut body = json!({
+        "instrument": "NSE:INE154A01025", "from": "2026-12-16", "to": "2026-12-17",
+    });
+    let into = body.as_object_mut().expect("object");
+    into.extend(more.as_object().expect("object").clone());
+    body
+}
+
+fn rules() -> Value {
+    json!(code::read(RULES).expect("the strategy"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_strategy_trades_the_stored_candles_and_is_compared() {
+    let dir = signed_in_workspace();
+    let id = StrategiesDb::open(&dir.path().join("strategies.db"))
+        .and_then(|mut db| db.create(&code::read(RULES).expect("the strategy"), None, 1))
+        .expect("saved");
+    let host = host(dir.path(), PathBuf::from("none"), b"").await;
+    // Bought at the opening after the first candle, sold at the one after
+    // the second; the entry after the third stays open.
+    let list = "Trade #,Type,Signal,Date/Time,Price INR,Contracts\n\
+        1,Exit long,x,2026-12-17 09:25,100,3\n1,Entry long,x,2026-12-17 09:20,105,3\n";
+    let ask = body(&json!({"id": id, "settings": {"units": 3}, "list": {"text": list}}));
+    let shown = host.test(&ask).await;
+    let result = &shown["result"];
+    assert_eq!(shown["state"], "done", "{shown}");
+    assert_eq!(
+        result["trades"],
+        json!([
+            {"side": "buy", "units": "3", "exit_reason": "close",
+             "entry_time": "2026-12-17T09:20:00+05:30", "entry_price": "105",
+             "exit_time": "2026-12-17T09:25:00+05:30", "exit_price": "100"},
+        ])
+    );
+    // Four candles of five minutes; the fifth is not finished.
+    assert_eq!(
+        (&result["candles"], &result["candle"]),
+        (&json!(4), &json!("5m"))
+    );
+    assert_eq!(result["comparison"]["label"], "matches", "{result}");
+    assert_eq!(result["refused"], json!({}));
+    let (_, all) = host.ask("GET", "", &json!({})).await;
+    assert_eq!(all["data"]["tests"], json!([{"id": 1, "state": "done"}]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_test_runs_at_a_time_and_can_be_stopped() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), PathBuf::from("none"), b"").await;
+    let ask = body(&json!({"strategy": rules(), "from": "2026-10-01"}));
+    host.silent.store(true, Ordering::Relaxed);
+    let (status, answer) = host.ask("POST", "", &ask).await;
+    assert_eq!((status, &answer["data"]["state"]), (202, &json!("prices")));
+    let (status, answer) = host.ask("POST", "", &ask).await;
+    assert_eq!((status, &answer["error"]), (409, &json!("test_running")));
+    assert_eq!(host.ask("DELETE", "/1", &json!({})).await.0, 200);
+    host.silent.store(false, Ordering::Relaxed);
+    let shown = host.until("/1", &["done", "failed", "stopped"]).await;
+    assert_eq!(shown, json!({"id": 1, "state": "stopped"}));
+    assert_eq!(host.test(&ask).await["state"], "done");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn says_what_is_wrong_before_anything_runs() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), PathBuf::from("none"), b"").await;
+    let script = json!({"text": "x = 1", "symbol": "ITC", "exchange": "NSE", "candle": "5m"});
+    for (status, code, more) in [
+        (400, "test_invalid", json!({})),
+        (
+            400,
+            "test_invalid",
+            json!({"strategy": rules(), "script": script}),
+        ),
+        (
+            400,
+            "test_invalid",
+            json!({"strategy": rules(), "lot_size": "0"}),
+        ),
+        (400, "test_invalid", json!({"strategy": rules(), "lots": 1})),
+        (400, "strategy_mistakes", json!({"strategy": {}})),
+        (
+            400,
+            "bad_setting",
+            json!({"strategy": rules(), "settings": {"units": 0}}),
+        ),
+        (
+            400,
+            "bad_setting",
+            json!({"strategy": rules(), "settings": {"none": 1}}),
+        ),
+        (
+            400,
+            "bad_days",
+            json!({"strategy": rules(), "to": "2026-12-19"}),
+        ),
+        (
+            400,
+            "bad_days",
+            json!({"strategy": rules(), "from": "2021-12-01"}),
+        ),
+        (
+            400,
+            "bad_list",
+            json!({"strategy": rules(), "list": {"text": "nothing"}}),
+        ),
+        (
+            400,
+            "lot_size_needed",
+            json!({"strategy": rules(), "instrument": "NFO:1"}),
+        ),
+        (404, "strategy_not_found", json!({"id": 7})),
+        (409, "python_not_installed", json!({"script": script})),
+    ] {
+        let (got, answer) = host.ask("POST", "", &body(&more)).await;
+        assert_eq!(
+            (got, &answer["error"]),
+            (status, &json!(code)),
+            "{more} {answer}"
+        );
+    }
+    let nothing = body(&json!({"strategy": rules(), "to": "2026-12-16"}));
+    assert_eq!(host.test(&nothing).await["error"], "no_history");
+    assert_eq!(host.ask("GET", "/9", &json!({})).await.0, 404);
+    assert_eq!(host.ask("PUT", "/1", &json!({})).await.0, 405);
+    let path = "/api/v1/strategy-tests";
+    assert_eq!(send(host.addr, "GET", path, &[], &json!({})).await.0, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_is_another_file_is_not_kept() {
+    let dir = signed_in_workspace();
+    let mut other = wheel();
+    other[40] ^= 1;
+    let host = host(dir.path(), PathBuf::from("none"), &other).await;
+    assert_eq!(host.ask("POST", "/python", &json!({})).await.0, 202);
+    let shown = host.until("/python", &["absent", "installed"]).await;
+    assert_eq!(
+        (&shown["state"], &shown["error"]),
+        (&json!("absent"), &json!("python_different"))
+    );
+    assert!(!dir.path().join("python-box").exists());
+}
+
+/// A small program stands in for the one that runs scripts. It keeps what it
+/// is told, and says that one share was bought and sold.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_is_tested_in_its_own_program_once_python_is_there() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = signed_in_workspace();
+    let bin = tempfile::tempdir().expect("dir");
+    let told = bin.path().join("told");
+    let fill = |time: &str, side: &str, price: &str, reason: &str| {
+        json!({"number": 1, "state": {"filled": {
+            "time": time, "side": side, "price": price, "units": "1", "reason": reason,
+            "entry": 1, "slippage": "0", "charges": "0"}}})
+    };
+    let answer = json!({"Ok": {
+    "how": "finished", "orders": [], "notes": ["a note"], "said": "hello", "errors": "",
+    "updates": [
+        fill("2026-12-17T09:20:00+05:30", "buy", "105", "entry"),
+        fill("2026-12-17T09:25:00+05:30", "sell", "100", "close"),
+    ]}});
+    let program = bin.path().join("program");
+    let text = format!(
+        "#!/bin/sh\n/bin/cat > '{}'\n/bin/cat <<'E'\n{answer}\nE\n",
+        told.display()
+    );
+    std::fs::write(&program, text).expect("program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+
+    let host = host(dir.path(), program, &wheel()).await;
+    let (_, before) = host.ask("GET", "/python", &json!({})).await;
+    assert_eq!(
+        before["data"],
+        json!({"state": "absent", "bytes": wheel().len()})
+    );
+    assert_eq!(host.ask("POST", "/python", &json!({})).await.0, 202);
+    host.until("/python", &["installed"]).await;
+
+    let script =
+        json!({"text": "print('hello')", "symbol": "ITC", "exchange": "NSE", "candle": "5m"});
+    let shown = host
+        .test(&body(&json!({"script": script, "from": "2026-12-17"})))
+        .await;
+    let result = &shown["result"];
+    assert_eq!(shown["state"], "done", "{shown}");
+    assert_eq!(
+        (&result["ended"], &result["printed"]),
+        (&json!("finished"), &json!("hello"))
+    );
+    assert_eq!(result["trades"][0]["exit_price"], "100");
+    let told: Value = serde_json::from_slice(&std::fs::read(told).expect("told")).expect("a job");
+    assert_eq!(
+        (&told["symbol"], &told["minutes"], &told["from"]),
+        (&json!("ITC"), &json!(5), &json!(0))
+    );
+    assert_eq!(told["candles"].as_array().map(Vec::len), Some(4));
+
+    assert_eq!(host.ask("DELETE", "/python", &json!({})).await.0, 200);
+    assert!(!dir.path().join("python-box").exists());
+}

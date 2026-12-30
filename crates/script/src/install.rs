@@ -6,7 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use flinttrade_sandbox::Sandbox;
 use sha2::{Digest as _, Sha256};
 use zip::ZipArchive;
 
@@ -134,14 +133,5 @@ impl Python {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
-    }
-
-    /// Loads it. The first time takes most of a minute, because it is
-    /// compiled for this computer; the result is kept.
-    pub(crate) fn open(folder: &Path) -> Result<Sandbox, String> {
-        let program = fs::read(folder.join("python.wasm")).map_err(|error| error.to_string())?;
-        let python = Sandbox::new(&program, Some(&folder.join("compiled")))
-            .map_err(|error| error.to_string())?;
-        Ok(python.with_library(&folder.join("library")))
     }
 }

@@ -501,6 +501,55 @@ version is kept, and so is the original of an import.
 `404 strategy_not_found` when a strategy or version is not there, or was
 removed; `503 strategies_unavailable` when they cannot be read or saved.
 
+### Strategy tests (`/api/v1/strategy-tests`)
+
+Source: `crates/host/src/strategy_tests.rs`. Tests a strategy on past candles,
+for a signed-in session. One test runs at a time, in the background. The trades
+have no charges and no slippage, so that they can be compared with another
+platform's list; they are not a result anyone could have traded. Nothing here
+reaches an order.
+
+| Endpoint | Purpose |
+|---|---|
+| `strategy-tests` (**POST**) | Start a test. `202` with its `id` and `state`. The body is below. |
+| `strategy-tests` (**GET**) | `tests`, the newest first, without their results. The last ten are kept until the app closes. |
+| `strategy-tests/{id}` (**GET**) | `state`: `prices` (reading or downloading candles) or `running`, with `done` of `of` where that is known; `done` with the `result`; `stopped`; or `failed` with an `error` and sometimes a `message`. |
+| `strategy-tests/{id}` (**DELETE**) | Stop it. |
+| `strategy-tests/python` (**GET**) | The optional download that a script's test needs: `state` (`absent`, `downloading`, `installed`), its size in `bytes`, how many are `done`, and the `error` of the last try (`python_unavailable`, `python_different`, `python_not_saved`). |
+| `strategy-tests/python` (**POST**) | Download it, 129 MB from PyPI. `202`. |
+| `strategy-tests/python` (**DELETE**) | Stop the download, or delete what is there. `409 test_running`. |
+
+A test's body: `{ "instrument": "NSE:INE154A01025", "from": "2026-01-01", "to": "2026-12-24", … }` with one of
+
+- `"id": 3`, a saved strategy, and its `version` if not the latest;
+- `"strategy": {…}`, one that is not saved;
+- `"script": { "text": "…", "symbol": "ITC", "exchange": "NSE", "candle": "5m" }`, an OpenAlgo Python script, run unchanged. `symbol` is the only one it can ask about, by the name it uses.
+
+For a strategy, `settings` tries other values (`{ "fast": 12 }`) without saving
+them, `lot_size` is the units in one lot (needed for anything but a share or an
+index), and `money` is what the account starts with. With
+`"list": { "text": "…", "zone_minutes": 330 }`, a trade list exported from
+another platform as text, the result has a `comparison`; prices up to
+`price_step` apart count as the same. Days go back to January 2022 for candles
+shorter than a day, at most 1,100 at a time, and to January 2000 for longer ones.
+
+The `result` has `trades` (`side`, `units`, `entry_time`, `entry_price`,
+`exit_time`, `exit_price`, `exit_reason`; each time is the opening of the
+candle it happened in), the units still open at the end in `open_units`, how
+often an order was `refused` or an entry `skipped` and why, and the
+`comparison`: `label` (`matches`, `matches_except`, `does_not_match`,
+`not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
+`differences`, and the likely `reason`. A script's result also has how it
+`ended` (`finished`, `failed`, `too_slow`, or `not_possible` with what it asked
+for that a test can't give), what it `printed`, its `errors`, and `notes` on
+what the result depends on.
+
+Refused with `400 test_invalid`, `strategy_mistakes`, `bad_setting`,
+`bad_days`, `bad_list` or `lot_size_needed`; `404 strategy_not_found`;
+`409 test_running`, `python_not_installed` or `script_program_missing`. A test
+fails with a price history error (see `prices/history`), `strategy_stopped`,
+`test_too_slow` or `test_failed`.
+
 ### Cron / Schedules (`/api/v1/cron/*`)
 
 Source: `packages/core/core/src/flinttrade_core/operations_routes.py`.

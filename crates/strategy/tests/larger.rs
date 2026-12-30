@@ -7,10 +7,10 @@ use common::{OPEN, candle, instrument, run, strategy};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::instrument::InstrumentId;
-use flinttrade_strategy::file::StrategyFile;
+use flinttrade_strategy::file::{CandleSize, StrategyFile};
 use flinttrade_strategy::orders::{Account, Ask, Candle, Quantity};
 use flinttrade_strategy::runner::{Runner, SavedRun};
-use flinttrade_strategy::{Problem, code};
+use flinttrade_strategy::{Problem, candles_of, code};
 
 const DAY: i64 = 86_400_000;
 const QUARTER: i64 = 900_000;
@@ -278,4 +278,49 @@ fn mistakes_with_larger_candles_are_named() {
         let found = problems(before)[0].to_string();
         assert!(found.contains(expected), "{before}: {found}");
     }
+}
+
+#[test]
+fn larger_candles_hold_what_traded_in_the_session_and_only_finished_ones() {
+    // Prices rise by one each quarter of an hour.
+    let mut candles: Vec<Candle> = (0..25)
+        .map(|index| at(0, index, &(100 + index).to_string()))
+        .collect();
+    // The closing auction, after the close, and the next day's first quarter.
+    candles.push(at(0, 25, "500"));
+    candles.push(at(1, 0, "200"));
+    let hours = candles_of(CandleSize::Minutes(60), Exchange::Nse, &candles);
+    let shown: Vec<_> = hours
+        .iter()
+        .map(|c| {
+            let quarter = (c.open_time.unix_millis() - OPEN) / QUARTER;
+            (
+                quarter,
+                c.open.to_string(),
+                c.close.to_string(),
+                c.volume.to_string(),
+            )
+        })
+        .collect();
+    let row = |quarter, open: &str, close: &str, volume: &str| {
+        (
+            quarter,
+            open.to_owned(),
+            close.to_owned(),
+            volume.to_owned(),
+        )
+    };
+    assert_eq!(
+        shown,
+        [
+            row(0, "100", "103", "40"),
+            row(4, "104", "107", "40"),
+            row(8, "108", "111", "40"),
+            row(12, "112", "115", "40"),
+            row(16, "116", "119", "40"),
+            row(20, "120", "123", "40"),
+            // Cut short by the close.
+            row(24, "124", "124", "10"),
+        ]
+    );
 }

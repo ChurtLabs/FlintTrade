@@ -2,8 +2,8 @@
 
 use std::{
     io::{self, Read as _, Write as _},
-    path::{Path, PathBuf},
-    process::{Child, Command, ExitCode, Stdio},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc,
@@ -12,11 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use flinttrade_sandbox::Limits;
 use flinttrade_strategy::orders::Candle;
 use serde::{Deserialize, Serialize};
 
-use crate::{Python, Setup, Tested, test};
+use crate::{Python, Setup, Tested};
 
 /// How long a test may take.
 #[derive(Debug, Clone, Copy)]
@@ -52,16 +51,16 @@ pub enum ApartError {
 
 /// What the other process is told.
 #[derive(Serialize, Deserialize)]
-struct Job {
-    python: PathBuf,
-    script: String,
-    symbol: String,
-    exchange: String,
-    minutes: u16,
-    candles: Vec<Candle>,
-    from: usize,
-    candle_ms: u64,
-    whole_ms: u64,
+pub(crate) struct Job {
+    pub(crate) python: PathBuf,
+    pub(crate) script: String,
+    pub(crate) symbol: String,
+    pub(crate) exchange: String,
+    pub(crate) minutes: u16,
+    pub(crate) candles: Vec<Candle>,
+    pub(crate) from: usize,
+    pub(crate) candle_ms: u64,
+    pub(crate) whole_ms: u64,
 }
 
 /// Runs a test in another process and waits for it. `program` is the command
@@ -143,47 +142,4 @@ impl Drop for Ending {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-/// What the other process does: one job from its input, one answer to its
-/// output.
-pub fn serve() -> ExitCode {
-    let mut text = Vec::new();
-    let job = io::stdin()
-        .lock()
-        .read_to_end(&mut text)
-        .map_err(|error| error.to_string())
-        .and_then(|_| serde_json::from_slice(&text).map_err(|error| error.to_string()));
-    let answer = job.and_then(|job: Job| work(&job));
-    let written = serde_json::to_vec(&answer)
-        .map_err(io::Error::from)
-        .and_then(|bytes| io::stdout().lock().write_all(&bytes));
-    if written.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
-}
-
-fn work(job: &Job) -> Result<Tested, String> {
-    // The app ends this process when the time is up. This is for when the
-    // app is gone.
-    let whole = Duration::from_millis(job.whole_ms).saturating_add(Duration::from_secs(5));
-    thread::spawn(move || {
-        thread::sleep(whole);
-        std::process::exit(1);
-    });
-    let python = Python::open(Path::new(&job.python))?;
-    let setup = Setup {
-        symbol: &job.symbol,
-        exchange: &job.exchange,
-        minutes: job.minutes,
-        candles: &job.candles,
-        from: job.from,
-    };
-    let limits = Limits {
-        time: Duration::from_millis(job.candle_ms),
-        ..Limits::default()
-    };
-    Ok(test(&python, &job.script, &setup, limits))
 }
