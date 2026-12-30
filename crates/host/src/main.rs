@@ -255,7 +255,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_brokers(accounts);
     }
     if rust_sign_in {
-        host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
+        let mut routes = SignInRoutes::open(workspace.root())?;
+        if alone {
+            routes = routes.without_flask();
+        }
+        host = host.with_sign_in(routes);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
     if let (true, Some(flask)) = (rust_order_routes, flask) {

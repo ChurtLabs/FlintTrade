@@ -23,11 +23,27 @@ fn start(home: &Path) -> Child {
         .expect("start")
 }
 
+/// Where `host` listens, once it does.
+fn ready(host: &mut Child) -> String {
+    BufReader::new(host.stdout.take().expect("stdout"))
+        .lines()
+        .map(|line| line.expect("line"))
+        .find_map(|line| {
+            line.strip_prefix("FLINTTRADE_HOST_READY listen=")
+                .map(str::to_owned)
+        })
+        .expect("ready before the end")
+}
+
 fn ask(address: &str, line: &str, body: &str) -> (u16, String) {
+    ask_as(address, line, "", body)
+}
+
+fn ask_as(address: &str, line: &str, session: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(address).expect("connect");
     write!(
         stream,
-        "{line} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{line} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {session}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
     .expect("send");
@@ -45,13 +61,7 @@ fn ask(address: &str, line: &str, body: &str) -> (u16, String) {
 fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
     let home = tempfile::tempdir().expect("tempdir");
     let mut host = start(home.path());
-    let mut lines = BufReader::new(host.stdout.take().expect("stdout")).lines();
-    let address = loop {
-        let line = lines.next().expect("ready before the end").expect("line");
-        if let Some(address) = line.strip_prefix("FLINTTRADE_HOST_READY listen=") {
-            break address.to_owned();
-        }
-    };
+    let address = ready(&mut host);
 
     let (status, answer) = ask(&address, "GET /healthz", "");
     assert_eq!(status, 200, "{answer}");
@@ -85,4 +95,39 @@ fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
     // The desk is gone: so is the host, in order.
     drop(again.stdin.take());
     assert!(again.wait().expect("ended").success());
+}
+
+#[test]
+fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut host = start(home.path());
+    let address = ready(&mut host);
+
+    let new = r#"{"username":"owner","email":"owner@example.invalid","password":"A-long-enough-one-7","pin":""}"#;
+    let (status, answer) = ask(&address, "POST /v1/auth/setup", new);
+    assert_eq!(status, 201, "{answer}");
+    let (_, rest) = answer.split_once("\"token\":\"").expect("a session");
+    let session = rest.split('"').next().expect("a session");
+
+    let (status, answer) = ask_as(&address, "POST /v1/auth/setup/complete", session, "{}");
+    assert_eq!(status, 409, "{answer}");
+    let vault = r#"{"master_password":"0123456789abcdef0123456789abcdef"}"#;
+    let (status, answer) = ask_as(&address, "POST /v1/auth/setup/vault", session, vault);
+    assert_eq!(status, 200, "{answer}");
+    let (status, answer) = ask_as(&address, "POST /v1/auth/setup/complete", session, "{}");
+    assert_eq!(status, 200, "{answer}");
+
+    // The broker accounts open the vault with it, without a restart.
+    let account = r#"{"adapter_id":"upstox","account_id":"main","label":"Main","api_key":"some-key","api_secret":"some-secret"}"#;
+    let (status, answer) = ask_as(
+        &address,
+        "POST /api/v1/native/oauth/start",
+        session,
+        account,
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("\"auth_url\":\"https://"), "{answer}");
+
+    drop(host.stdin.take());
+    assert!(host.wait().expect("ended").success());
 }

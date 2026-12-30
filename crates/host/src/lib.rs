@@ -197,7 +197,7 @@ impl Host {
         request.headers_mut().remove(LINK_HEADER);
         // Before the engine, which would hand a mode change on to Flask.
         if let Some(sign_in) = &self.sign_in
-            && SignInRoutes::serves(request.method(), request.uri().path())
+            && sign_in.serves(request.method(), request.uri().path())
         {
             return sign_in.handle(request, peer).await;
         }
