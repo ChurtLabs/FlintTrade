@@ -71,7 +71,7 @@ It does not check exchange price bands or freeze quantities, and it handles one 
 
 ### Prices for tests
 
-`flinttrade_lab::Lab` reads the workspace's downloaded prices for backtests and model tests. Nothing in the app calls it yet. A whole run reads as of one moment, so it gives the same answer when it is repeated as of that moment.
+`flinttrade_lab::Lab` reads the workspace's downloaded prices for backtests and model tests. In the app, `/api/v1/strategy-tests` and the overnight run read through `flinttrade_lab::history` on the connection the host already has open: a second one to the same DuckDB file in the same process would read stale rows. A whole run reads as of one moment, so it gives the same answer when it is repeated as of that moment.
 
 - **Candles.** `Lab::history` gives one contract's daily candles, or its minutes made into longer ones, each marked with the time it became known. A day that was never downloaded stops the run.
 - **Splits and bonuses.** Upstox divides a share's older prices afterwards. When every price of a day moved by the same factor, the new prices are used as if known at the time, and `rescaled` counts them. The factor comes from the prices, never from the announcement.
@@ -85,7 +85,7 @@ The tests prove that reading ahead is caught: a strategy that works out its trad
 
 ### Proof
 
-`flinttrade_backtest::proof` asks whether a backtest result is more than luck. Nothing in the app calls it yet.
+`flinttrade_backtest::proof` asks whether a backtest result is more than luck. In the app, the overnight run uses it.
 
 - **Later dates.** `walk_forward` picks a version of a playbook on earlier dates and trades it on later ones, again and again, with a gap of at least a day between. Picking never sees a later price.
 - **Every try counts.** Each version is written to a `TryRecord` before it runs. `flinttrade_store::tries` keeps the record in `backtest_tries.db`, whose rows cannot be changed or removed. A version counts once however often it runs, and each playbook has its own count.
@@ -365,14 +365,14 @@ Still to come in Phase 8: trading datasets, Laya and decision training, evaluati
 
 ### The trading agent
 
-`flinttrade-agent` holds the three models that work together and the overnight run that tests new versions of them. It has no clock, files, network or keys, and it can't place an order. Nothing in the app calls it yet.
+`flinttrade-agent` holds the three models that work together and the overnight run that tests new versions of them. It has no clock, files, network or keys, and it can't place an order. The host runs the overnight run (`/api/v1/overnight`, `docs/API.md`); nothing in the app calls the rest yet.
 
 - **The forecaster** (`forecast`) says how much a price will move until the close, never which way: the expected range, how sure it is, and the odds of a big move. It is asked the evening before and once an hour in the day. The two simple averages it must beat are the exponentially weighted one and the average of the last day, week and month (HAR). A learned version is trained with Perpetual, through `flinttrade_models::regress`.
 - **The chooser** (`choose`) takes or skips each trade a playbook raises. It never raises one. It must take enough trades, make money after costs, beat taking every trade and taking as many at random, and give odds that say more than the usual share of winners. A trade teaches it nothing until the day after it ended.
 - **The reader** (`read`) turns news and planned events into a day brief. News is untrusted text, so the reader has no tools, and its answer can only add a pause, switch a playbook off or raise the risk. An answer that names a source, a playbook or a time it was not given is no brief at all. FlintTrade adds the pauses of its own event calendar, so nothing in the news can take them away. A reader is judged only on days after its training ended, and only on trouble the calendar did not foresee.
 - **Questions for an LLM** (`ask`). The reader, and a chooser that is an LLM, get one question and answer in JSON of a fixed shape. This crate writes the question and checks the answer; the caller sends it.
 - **The gate** (`gate`). A trade is skipped when any answer is missing, late or makes no sense, when there is a pause, or when it has no stop. Each decision names the exact versions and forms behind it, and skipped trades are kept too. An `OrderRequest` is always one lot, and its note is filled from the recorded facts, never by a model. It still has to pass the user's limits, the order gate and the stop button.
-- **The overnight run** (`night`) tests ideas one at a time while the markets are closed, starts none after 07:00, and saves its report after each. An idea gets five new versions in seven days. It never puts a version to use: one that passed waits in the report for the user, and the sealed dates stay shut.
+- **The overnight run** (`night`) tests ideas one at a time while the markets are closed, starts none after 07:00, and saves its report after each. An idea gets five new versions in seven days, and is left alone when nothing about it is new. It never puts a version to use: one that passed waits in the report for the user, and the sealed dates stay shut.
 
 **First results.** On five-minute candles of the NIFTYBEES and BANKBEES funds, tested up to December 2025, neither learned model passed, so neither is to be used. The forecaster missed by less than both averages, in both halves of 709 days, but by no more than luck could explain. The chooser took 31 of 877 opening range breakouts and lost money on those too. The same versions were then tested on 15 large NSE shares and failed again. The forecaster's lead was still within luck. The chooser took none of 6,512 breakouts, which lost money on average. To test them on your own candles, saved as described at the top of `crates/agent/examples/models.rs`:
 

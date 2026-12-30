@@ -93,7 +93,8 @@ impl Proof {
 }
 
 /// The name forecasters are counted under in the record of tries.
-pub(crate) fn idea(name: &str) -> String {
+#[must_use]
+pub fn idea(name: &str) -> String {
     format!("forecaster: {name}")
 }
 

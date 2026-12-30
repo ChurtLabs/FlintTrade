@@ -36,6 +36,7 @@ use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
 use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
+use flinttrade_host::overnight::Overnight;
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
@@ -295,6 +296,13 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         script_program()?,
         Python::DOWNLOAD,
     )?);
+    let overnight = Overnight::new(
+        Arc::clone(&history),
+        Arc::new(SystemClock),
+        workspace.root(),
+    );
+    host = host.with_overnight(overnight.clone());
+    tokio::spawn(overnight.keep());
     host = host.with_history(HistoryRoutes::new(history, workspace.root()));
     host = host.with_daily(DailyRoutes::new(
         NSE_ARCHIVES,
