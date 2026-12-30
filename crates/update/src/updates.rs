@@ -143,6 +143,9 @@ impl Updates {
     #[must_use]
     pub fn found(&self) -> Option<Found> {
         state::read::<Found>(&self.dir, state::FOUND)
+            // Without a page it is only the time of a look that found nothing,
+            // written by a version that the user has gone back from.
+            .filter(|found| !found.page.is_empty())
             .filter(|found| release::is_newer(&found.version, &self.version))
     }
 
@@ -522,5 +525,28 @@ mod tests {
         ] {
             assert_eq!(is_github(&Url::parse(url).expect("url")), wanted, "{url}");
         }
+    }
+
+    #[test]
+    fn a_look_that_found_nothing_is_not_an_offer_after_going_back() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::at(dir.path()).expect("workspace");
+        let found = |version: &str, page: &str, running: &str| {
+            let updates = Updates::new(&workspace, running, 1);
+            updates.make_dir().expect("folder");
+            let seen = Found {
+                version: version.to_owned(),
+                page: page.to_owned(),
+                size: 0,
+                seen: OffsetDateTime::now_utc(),
+            };
+            state::write(updates.dir(), state::FOUND, &seen).expect("found");
+            updates.found().map(|found| found.version)
+        };
+        // 0.2.0 looked and was the newest; the user then went back to 0.1.0.
+        assert_eq!(found("0.2.0", "", "0.1.0"), None);
+        let page = "https://github.com/example/app/releases/tag/v0.2.0";
+        assert_eq!(found("0.2.0", page, "0.1.0").as_deref(), Some("0.2.0"));
+        assert_eq!(found("0.2.0", page, "0.2.0"), None);
     }
 }
