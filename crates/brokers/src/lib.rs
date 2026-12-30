@@ -37,6 +37,7 @@
 //! - [`account`] is [`AccountReads`]: funds, holdings, positions, orders and
 //!   trades as [`flinttrade_core::accounts::book`] shapes them.
 //!   [`upstox::UpstoxAccount`] is the first broker with both.
+//! - [`approval`] is how a person approves selling the shares they hold.
 //!
 //! Money stays exact: request bodies are written from decimals, never through
 //! a float. The access token is an [`AccessToken`], which never prints.
@@ -45,6 +46,7 @@
 
 pub mod account;
 pub mod ai_tools;
+pub mod approval;
 pub mod broker;
 pub mod delta;
 pub mod dhan;

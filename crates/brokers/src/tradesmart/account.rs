@@ -371,6 +371,9 @@ impl MarketReads for TradeSmartAccount {
     }
 }
 
+/// Its API has no way to approve a sale.
+impl crate::approval::SellApproval for TradeSmartAccount {}
+
 impl OrderReads for TradeSmartAccount {
     /// One question for each instrument: TradeSmart documents no way to ask
     /// for several together, and lets a hundred through a second.

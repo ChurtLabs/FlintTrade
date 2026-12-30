@@ -13,6 +13,9 @@
 //! - `DELETE …/<broker>/<account>` removes the account;
 //! - `GET …/<broker>/<account>/{funds,holdings,positions,orders,trades}`
 //!   reads it;
+//! - `GET …/<broker>/<account>/approval` says which shares held may be sold,
+//!   `POST …/approval/pin` has the depository send the person their TPIN and
+//!   `POST …/approval/page` gives the page to approve sales on ([`approval`]);
 //! - `GET /api/v1/native/accounts/changes` says what changed at the brokers
 //!   while FlintTrade was not looking ([`seen`]).
 //!
@@ -27,6 +30,7 @@
 //! broker message never leaves in an answer.
 
 pub mod accounts;
+mod approval;
 pub mod brackets;
 mod catalogue;
 pub mod link;
@@ -114,6 +118,12 @@ enum Route {
     List,
     Catalogue,
     Changes,
+    /// Which shares may be sold.
+    Approvals(AccountRef),
+    ApprovalPin(AccountRef),
+    ApprovalPage(AccountRef),
+    /// The depository's form, by its key.
+    ApprovalForm(String),
 }
 
 fn plain(path: &str) -> &str {
@@ -145,6 +155,7 @@ pub struct BrokerRoutes {
     accounts: Arc<Accounts>,
     verifier: Arc<dyn TokenVerifier>,
     clock: Arc<dyn Clock>,
+    forms: approval::Forms,
 }
 
 impl std::fmt::Debug for BrokerRoutes {
@@ -375,6 +386,7 @@ impl BrokerRoutes {
             accounts,
             verifier,
             clock,
+            forms: approval::Forms::default(),
         }
     }
 
@@ -402,6 +414,11 @@ impl BrokerRoutes {
             (&Method::GET, CATALOGUE | TOOLS) => return Some(Route::Catalogue),
             _ => {}
         }
+        if method == Method::GET
+            && let Some(key) = path.strip_prefix(approval::FORMS)
+        {
+            return Some(Route::ApprovalForm(key.to_owned()));
+        }
         let rest = path.strip_prefix(ACCOUNTS)?.strip_prefix('/')?;
         let mut parts = rest.split('/');
         let account = AccountRef::parse(&format!(
@@ -409,8 +426,19 @@ impl BrokerRoutes {
             decode(parts.next()?, false)?,
             decode(parts.next()?, false)?
         ))?;
-        let last = parts.next();
+        let (last, more) = (parts.next(), parts.next());
         if parts.next().is_some() || self.accounts.broker(&account.adapter).is_none() {
+            return None;
+        }
+        if last == Some("approval") {
+            return match (method, more) {
+                (&Method::GET, None) => Some(Route::Approvals(account)),
+                (&Method::POST, Some("pin")) => Some(Route::ApprovalPin(account)),
+                (&Method::POST, Some("page")) => Some(Route::ApprovalPage(account)),
+                _ => None,
+            };
+        }
+        if more.is_some() {
             return None;
         }
         match (method, last) {
@@ -454,6 +482,7 @@ impl BrokerRoutes {
                 .await;
             }
             Route::Callback => return self.callback(request.uri().query()).await,
+            Route::ApprovalForm(key) => return self.forms.show(&key),
             _ => {}
         }
         let (parts, body) = request.into_parts();
@@ -478,7 +507,12 @@ impl BrokerRoutes {
             Route::Remove(account) => self.remove(&read, account).await,
             Route::Read(account, reading) => self.read(&read, &account, reading).await,
             Route::Changes => self.changes(&read).await,
-            Route::Callback | Route::List | Route::Catalogue => return flask_only(),
+            Route::Approvals(account) => self.approvals(&read, &account).await,
+            Route::ApprovalPin(account) => self.approval_pin(&read, &account).await,
+            Route::ApprovalPage(account) => self.approval_page(&read, &account, &body).await,
+            Route::ApprovalForm(_) | Route::Callback | Route::List | Route::Catalogue => {
+                return flask_only();
+            }
         };
         done.unwrap_or_else(|refused| *refused)
     }

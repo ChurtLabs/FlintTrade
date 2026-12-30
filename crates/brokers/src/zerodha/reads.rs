@@ -9,8 +9,10 @@ use flinttrade_core::brokers::zerodha::{
 use flinttrade_core::codes::{Exchange, Product, Side};
 use rust_decimal::Decimal;
 use serde_json::Value;
+use time::Date;
 
 use crate::account::ReadError;
+use crate::approval::Approved;
 use crate::row::{self, Row, Stopped};
 
 struct Named {
@@ -45,6 +47,22 @@ pub(super) fn book<T>(
         .and_then(Value::as_array)
         .ok_or(ReadError::Unreadable)?;
     Ok(row::book(rows, read))
+}
+
+/// How many of a holding may be sold on `today`. Kite keeps an approval's
+/// date beside it, and one of another day is over.
+pub(super) fn approved(row: Row<'_>, today: Date) -> Result<Approved, Stopped> {
+    let on = row.maybe("authorised_date");
+    let over = on.is_some_and(|on| on.get(..10) != Some(today.to_string().as_str()));
+    Ok(Approved {
+        isin: row.text("isin")?,
+        held: row.needed("quantity")?,
+        approved: if over {
+            Decimal::ZERO
+        } else {
+            row.needed("authorised_quantity")?
+        },
+    })
 }
 
 /// A holding. Kite's `quantity` is only what has reached the demat account;

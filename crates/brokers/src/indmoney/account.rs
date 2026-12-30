@@ -16,6 +16,7 @@ use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
+use crate::approval::{self, Approvals, SellApproval};
 use crate::number::json_number;
 use crate::row;
 use crate::secret::AccessToken;
@@ -369,6 +370,25 @@ impl MarketReads for IndMoneyAccount {
         _today: Date,
     ) -> Call<'a, IndexContracts, ReadError> {
         Box::pin(async { Err(ReadError::Unsupported) })
+    }
+}
+
+/// Approving a sale is for INDmoney's own app; its API says whether a DDPI
+/// makes it needless.
+impl SellApproval for IndMoneyAccount {
+    fn approvals<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        _today: Date,
+    ) -> Call<'a, Approvals, ReadError> {
+        Box::pin(async move {
+            let user = self.read(session, USER_PATH, &[], None).await?;
+            let ddpi = user.get("is_ddpi_active").and_then(Value::as_bool);
+            Ok(Approvals {
+                needed: approval::needed(&[ddpi]),
+                ..Approvals::default()
+            })
+        })
     }
 }
 

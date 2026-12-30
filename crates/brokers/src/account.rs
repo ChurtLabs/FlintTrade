@@ -183,8 +183,19 @@ pub trait OrderReads: Send + Sync {
 
 /// A broker whose accounts sign in and are read here.
 pub trait BrokerAccount:
-    crate::signin::BrokerSignIn + AccountReads + MarketReads + OrderReads
+    crate::signin::BrokerSignIn
+    + AccountReads
+    + MarketReads
+    + OrderReads
+    + crate::approval::SellApproval
 {
 }
 
-impl<T: crate::signin::BrokerSignIn + AccountReads + MarketReads + OrderReads> BrokerAccount for T {}
+impl<T> BrokerAccount for T where
+    T: crate::signin::BrokerSignIn
+        + AccountReads
+        + MarketReads
+        + OrderReads
+        + crate::approval::SellApproval
+{
+}

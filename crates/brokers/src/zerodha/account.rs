@@ -17,6 +17,7 @@ use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
+use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::number::json_number;
 use crate::secret::AccessToken;
 use crate::signin::{
@@ -29,8 +30,12 @@ const HOLDINGS_PATH: &str = "/portfolio/holdings";
 const POSITIONS_PATH: &str = "/portfolio/positions";
 const ORDERS_PATH: &str = "/orders";
 const TRADES_PATH: &str = "/trades";
+const APPROVAL_PATH: &str = "/portfolio/holdings/authorise";
 const PRICE_PATH: &str = "/quote/ohlc";
 const MARGIN_PATH: &str = "/margins/orders";
+
+/// Where a person approves a sale: then the app's key and the request's id.
+const APPROVAL_PAGE: &str = "https://kite.zerodha.com/connect/portfolio/authorise/holdings";
 
 /// How long one call may take.
 const CALL_LIMIT: Duration = Duration::from_secs(20);
@@ -307,6 +312,52 @@ impl AccountReads for ZerodhaAccount {
         Box::pin(async move {
             let data = self.ask(session, Request::get(TRADES_PATH)).await?;
             reads::book(Some(&data), reads::trade)
+        })
+    }
+}
+
+impl SellApproval for ZerodhaAccount {
+    fn approvals<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        today: Date,
+    ) -> Call<'a, Approvals, ReadError> {
+        Box::pin(async move {
+            let data = self.ask(session, Request::get(HOLDINGS_PATH)).await?;
+            Ok(Approvals {
+                // Kite does not say when a DDPI makes it needless.
+                needed: None,
+                way: ApprovalWay::Page,
+                pin: false,
+                shares: Some(reads::book(Some(&data), |row| reads::approved(row, today))?),
+            })
+        })
+    }
+
+    fn approval_page<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        shares: &'a [ToApprove],
+    ) -> Call<'a, ApprovalPage, ReadError> {
+        Box::pin(async move {
+            let form = shares.iter().flat_map(|share| {
+                [
+                    ("isin", share.isin.clone()),
+                    ("quantity", share.units.to_string()),
+                ]
+            });
+            let data = self
+                .ask(session, Request::post(APPROVAL_PATH).form(form))
+                .await?;
+            let (api_key, _) =
+                (session.token.expose_secret().split_once(':')).ok_or(ReadError::SignInNeeded)?;
+            let id = data.get("request_id").and_then(Value::as_str);
+            let plain = |text: &str| {
+                !text.is_empty()
+                    && (text.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            };
+            let id = id.filter(|id| plain(id)).ok_or(ReadError::Unreadable)?;
+            Ok(ApprovalPage::Url(format!("{APPROVAL_PAGE}/{api_key}/{id}")))
         })
     }
 }

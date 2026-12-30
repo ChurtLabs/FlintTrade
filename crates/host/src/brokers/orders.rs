@@ -373,17 +373,31 @@ fn rejected_words(kind: BrokerErrorKind, broker: &str) -> String {
     }
 }
 
+/// Zerodha's answer to a sale the depository has no approval for.
+const UNAPPROVED: u16 = 428;
+
 fn broker_answer(error: &WriteError, broker: &str) -> Response {
     match error {
         WriteError::Broker {
-            kind, broker_code, ..
+            kind,
+            broker_code,
+            status: said,
+            ..
         } if error.refused() => {
             let status = if error.too_fast() {
                 StatusCode::TOO_MANY_REQUESTS
             } else {
                 StatusCode::BAD_REQUEST
             };
-            let mut answer = Response::coded(status, kind.code(), &rejected_words(*kind, broker));
+            let mut answer = if *said == UNAPPROVED {
+                let words = format!(
+                    "{broker} needs your approval to sell these shares. Approve the sale, \
+                     then send the order again."
+                );
+                Response::coded(status, "sell_approval_needed", &words)
+            } else {
+                Response::coded(status, kind.code(), &rejected_words(*kind, broker))
+            };
             answer.body["order_outcome"] = json!("rejected");
             answer.body["retry_safe"] = json!(false);
             let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte);

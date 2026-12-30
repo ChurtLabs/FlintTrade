@@ -370,6 +370,9 @@ impl MarketReads for DeltaAccount {
     }
 }
 
+/// Delta Exchange holds no shares.
+impl crate::approval::SellApproval for DeltaAccount {}
+
 impl OrderReads for DeltaAccount {
     fn prices<'a>(
         &'a self,

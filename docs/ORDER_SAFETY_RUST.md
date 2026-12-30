@@ -193,6 +193,16 @@ is by default on Linux and macOS:
   lists a Live account's brackets not done yet and how many units are
   unprotected.
 
+  Shares held can be sold only with the depository's approval, unless the
+  person signed a DDPI or power of attorney. Dhan and Zerodha have a way in
+  their APIs (`flinttrade_brokers::approval`): the person opens the page from
+  FlintTrade and approves there, and FlintTrade reads what was approved. At
+  the other brokers they approve in the broker's own app. Zerodha refuses a
+  sale with no approval with HTTP 428, which is told as
+  `sell_approval_needed`; what the others answer is not documented. Closing
+  an account with the kill switch cannot give the approval: such a sale is
+  refused and the account reads as not closed.
+
   At a start, and at each new sign-in, what an account holds is compared with
   what it held when FlintTrade last looked (`flinttrade_host::brokers::seen`),
   and `GET /api/v1/native/accounts/changes` lists what differs. What it holds
