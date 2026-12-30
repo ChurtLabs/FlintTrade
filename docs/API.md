@@ -456,7 +456,7 @@ Monitor widget from real positions.
 
 | Endpoint | Purpose |
 |---|---|
-| `trades/journal` (**GET**) | Recorded trades. No params → today; `start_date`+`end_date` → history window across all strategies; `+strategy` → that strategy only. `limit` defaults to 100 and caps at 1000 (oldest-first). `data.total` is the untruncated match count. Rows are keyed `timestamp` (ISO, IST), with `symbol`, `action`, `quantity`, `price`, `pnl`, `strategy`, `orderid`. |
+| `trades/journal` (**GET**) | Recorded trades. No params → today; `start_date`+`end_date` → history window across all strategies; `+strategy` → that strategy only. `limit` defaults to 100 and caps at 1000 (oldest-first). `data.total` is the untruncated match count. Rows are keyed `timestamp` (ISO, IST), with `symbol`, `action`, `quantity`, `price`, `pnl`, `strategy`, `orderid`. Where no Python runs, the engine host answers this from the Practice account and refuses it (`503`) to a session with Live unlocked, as live trades are not kept there yet; it answers `GET` and `PUT journal/notes/<date>` too, and nothing else of the journal. |
 
 ### Safety (`/api/v1/safety/*`)
 
@@ -756,7 +756,7 @@ The terminal has two development proxy namespaces:
 | `GET /api/v1/ping` | Process liveness. The body includes Live-facing `decision_model`, sidecar `decision_model_practice`, and `decision_model_live_qualified`. |
 | `GET /api/v1/operator/status` | Authenticated, read-only status for the signed-in operator. `Cache-Control: no-store`. Query `exchange` selects the session (NSE when omitted). Optional `symbol` is passed to that same session decision. Connected (read) is a broker status, not a mode. The document reports `mode` and `live_unlocked` from the session, `connected_read` from broker read status, the decision model (`decision_model.status`, `decision_model.reason_code`, `decision_model.live_qualified`), the kill switch (`active`, `reason`), the session (`exchange`, `phase`, `order_entry`, `order_close`, `square_off`, `reason`), broker account status per selector, dispatch counts (`outcome_unknown`, `non_terminal`), strategy rows (`kind`, `id`, `status`, `reason`, `lifecycle`, `ownership_retained`), and `migration_blocked`. A section whose source cannot be read is `unknown` with reason `unavailable` or `unscoped`. The other sections are still returned. Unknown is never filled in as Ready, unlocked, connected, or an empty healthy count. Account rows and dispatch counts include only that operator's selectors. An API key with no session does not receive account or dispatch detail. The route does not place or cancel an order, latch or reset the kill switch, start or stop a strategy, write the order ledger, or refresh a broker token. Where no Python runs, the host answers with `mode`, `live_unlocked` and the kill switch, and says `unknown` to the rest. |
 | `/v1/admin/system` | CPU, memory, disk, network, uptime, and process metrics for the Admin system panel. |
-| `/v1/audit/*` | Scoped audit trail (`admin.audit.read` where required). |
+| `/v1/audit/*` | Scoped audit trail (`admin.audit.read` where required). Where no Python runs, the engine host answers `events` only; a day that cannot be read is `503`, never an empty list. |
 | `/api/v1/admin/activity` | Operator activity feed. |
 | `/api/v1/audit/logs` | Audit-log read on the operations blueprint (not `/v1/operations/…`). |
 

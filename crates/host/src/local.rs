@@ -41,6 +41,16 @@ impl SignedIn {
         request: Request<Incoming>,
         peer: SocketAddr,
     ) -> Result<(flinttrade_engine::Request, Session), Box<Response<Body>>> {
+        self.read_change(request, peer, &Method::POST).await
+    }
+
+    /// The same for a route changed with `change` instead of a POST.
+    pub(crate) async fn read_change(
+        &self,
+        request: Request<Incoming>,
+        peer: SocketAddr,
+        change: &Method,
+    ) -> Result<(flinttrade_engine::Request, Session), Box<Response<Body>>> {
         let request = engine::read(request, &peer.ip().to_string()).await?;
         let refused = |status, message| Err(Box::new(engine::answer(refuse(status, message))));
         let Some(session) = session(&self.0, &request).filter(Session::is_full_session) else {
@@ -49,7 +59,7 @@ impl SignedIn {
         if request.method == Method::GET {
             return Ok((request, session));
         }
-        if request.method != Method::POST {
+        if request.method != *change {
             return refused(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
         }
         // A page elsewhere can post a form or plain text without asking.

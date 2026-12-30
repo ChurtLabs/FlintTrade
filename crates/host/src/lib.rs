@@ -30,6 +30,7 @@ pub mod daily_backup;
 pub mod engine;
 pub mod history;
 pub mod holidays;
+pub mod journal;
 pub mod link;
 pub mod listed;
 mod local;
@@ -64,6 +65,7 @@ use crate::backups::BackupRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
+use crate::journal::JournalRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
 use crate::nse_days::DailyRoutes;
@@ -98,6 +100,7 @@ pub struct Host {
     results: Option<ResultsRoutes>,
     strategy_tests: Option<StrategyTests>,
     status: Option<Arc<StatusRoutes>>,
+    journal: Option<Arc<JournalRoutes>>,
 }
 
 impl Host {
@@ -131,6 +134,7 @@ impl Host {
             results: None,
             strategy_tests: None,
             status: None,
+            journal: None,
         }
     }
 
@@ -193,6 +197,14 @@ impl Host {
     #[must_use]
     pub fn with_status(mut self, routes: StatusRoutes) -> Self {
         self.status = Some(Arc::new(routes));
+        self
+    }
+
+    /// Answers the trade journal and the audit log with `routes` instead of
+    /// Flask.
+    #[must_use]
+    pub fn with_journal(mut self, routes: JournalRoutes) -> Self {
+        self.journal = Some(Arc::new(routes));
         self
     }
 
@@ -309,6 +321,11 @@ impl Host {
             && StatusRoutes::serves(request.uri().path())
         {
             return status.handle(request, peer).await;
+        }
+        if let Some(journal) = &self.journal
+            && JournalRoutes::serves(request.uri().path())
+        {
+            return journal.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())

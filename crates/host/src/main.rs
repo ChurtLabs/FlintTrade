@@ -31,6 +31,7 @@ use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
+use flinttrade_host::journal::JournalRoutes;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
@@ -322,7 +323,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     )?);
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
     if alone {
-        host = host.with_status(StatusRoutes::new(&workspace, signed_in.clone()));
+        host = host
+            .with_status(StatusRoutes::new(&workspace, signed_in.clone()))
+            .with_journal(JournalRoutes::new(&workspace));
     }
     if rust_sign_in {
         let mut routes = SignInRoutes::open(workspace.root())?;

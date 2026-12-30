@@ -134,6 +134,26 @@ fn a_new_user_finishes_setup_and_can_start_on_a_broker() {
     let (_, answer) = ask_as(&address, "GET /api/v1/health", session, "");
     assert!(answer.contains(r#""vantage":"core""#), "{answer}");
 
+    // The journal and the safety log are there, and empty.
+    let (status, answer) = ask(&address, "GET /api/v1/trades/journal", "");
+    assert_eq!(status, 401, "{answer}");
+    let (status, answer) = ask_as(&address, "GET /api/v1/trades/journal", session, "");
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains(r#""trades":[]"#), "{answer}");
+    let (status, answer) = ask_as(&address, "GET /v1/audit/events?limit=10", session, "");
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains(r#""logs":[]"#), "{answer}");
+    let note = "/api/v1/journal/notes/2026-12-30";
+    let (status, answer) = ask_as(
+        &address,
+        &format!("PUT {note}"),
+        session,
+        r#"{"content":"First day."}"#,
+    );
+    assert_eq!(status, 200, "{answer}");
+    let (_, answer) = ask_as(&address, &format!("GET {note}"), session, "");
+    assert!(answer.contains(r#""content":"First day.""#), "{answer}");
+
     // The broker accounts open the vault with it, without a restart.
     let account = r#"{"adapter_id":"upstox","account_id":"main","label":"Main","api_key":"some-key","api_secret":"some-secret"}"#;
     let (status, answer) = ask_as(
