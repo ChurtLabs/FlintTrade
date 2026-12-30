@@ -22,12 +22,11 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use super::OrderError;
 use super::symbol::{parse_future_symbol, parse_option_symbol};
+use super::{OrderError, rule_files};
 use crate::instrument::symbol::{SymbolClass, classify_symbol};
 
 const TABLE_NAME: &str = "freeze_quantities.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/freeze_quantities.json");
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,7 +103,7 @@ fn invalid(detail: String) -> OrderError {
     }
 }
 
-fn parse_table(json: &str) -> Result<FreezeTables, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<FreezeTables, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     if raw.version != 1 {
         return Err(invalid(format!("version {}", raw.version)));
@@ -122,10 +121,10 @@ static TABLE: OnceLock<Result<FreezeTables, OrderError>> = OnceLock::new();
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn tables() -> Result<&'static FreezeTables, OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -139,7 +138,7 @@ fn compact(symbol: &str) -> String {
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn index_underlying(symbol: &str) -> Result<Option<&'static str>, OrderError> {
     let compact = compact(symbol);
     if compact.is_empty() {
@@ -157,7 +156,7 @@ pub fn index_underlying(symbol: &str) -> Result<Option<&'static str>, OrderError
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn resolve_freeze_quantity(
     symbol: &str,
     broker_freeze_qty: Option<u64>,
@@ -223,7 +222,7 @@ pub fn underlying_name(symbol: &str) -> Option<String> {
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn contract_underlying(symbol: &str) -> Result<ContractUnderlying, OrderError> {
     if index_underlying(symbol)?.is_some() {
         return Ok(ContractUnderlying::Index);
@@ -259,7 +258,7 @@ pub fn placeable_cap(freeze: u64, lot_size: u64) -> Result<u64, OrderError> {
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn max_placeable_quantity(
     symbol: &str,
     lot_size: Option<u64>,

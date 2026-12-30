@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use super::OrderError;
+use super::{OrderError, rule_files};
 
 /// Who an order comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +68,6 @@ impl Default for LotLimits {
 }
 
 const TABLE_NAME: &str = "lot_sizes.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/lot_sizes.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,7 +85,7 @@ fn invalid(detail: String) -> OrderError {
     }
 }
 
-fn parse_table(json: &str) -> Result<BTreeMap<String, u64>, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<BTreeMap<String, u64>, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     if raw.version != 1 {
         return Err(invalid(format!("version {}", raw.version)));
@@ -107,10 +106,10 @@ static TABLE: OnceLock<Result<BTreeMap<String, u64>, OrderError>> = OnceLock::ne
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn table() -> Result<&'static BTreeMap<String, u64>, OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -120,7 +119,7 @@ pub fn table() -> Result<&'static BTreeMap<String, u64>, OrderError> {
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn fallback_lot_size(underlying: &str) -> Result<Option<u64>, OrderError> {
     let key = underlying.to_uppercase();
     Ok(table()?.get(key.trim()).copied())

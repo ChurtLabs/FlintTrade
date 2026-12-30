@@ -12,11 +12,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
-use flinttrade_engine::market::Exchange;
 use flinttrade_feed::subscribe::Mode;
-use flinttrade_host::engine::calendar::HolidayLink;
 use flinttrade_host::engine::emergency::FlaskEmergency;
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{
     AccessToken, AccountRef, DeskSession, EngineLink, FeedCredential, FlaskLink, KeptSessions,
     LinkFuture, LinkRefusal, LinkSecret,
@@ -50,7 +49,6 @@ fn workspace() -> tempfile::TempDir {
 
 struct Running {
     addr: SocketAddr,
-    flask: SocketAddr,
     seen: Seen,
     dir: tempfile::TempDir,
     _shutdown: watch::Sender<bool>,
@@ -183,6 +181,14 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
             workspace: dir.path().to_path_buf(),
             flask: flask_addr,
             prices,
+            holidays: Arc::new(
+                Holidays::new(
+                    &format!("http://{flask_addr}"),
+                    Arc::new(SystemClock),
+                    dir.path(),
+                )
+                .expect("holidays"),
+            ),
             contract_files: format!("http://{flask_addr}/files"),
             ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
             margins: format!("http://{flask_addr}/margin"),
@@ -197,7 +203,6 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
-        flask: flask_addr,
         seen,
         dir,
         _shutdown: shutdown,
@@ -577,10 +582,6 @@ async fn no_link_to_flask_keeps_its_stop_waiting() {
         (addr, tokio::spawn(let_go(listener)))
     };
 
-    let (addr, holidays) = bind().await;
-    let link = HolidayLink::new(addr);
-    let _ = link.fetch(Exchange::Nse, 2026).await;
-
     let (addr, prices) = bind().await;
     let flask = FlaskLink::new(addr, LinkSecret::generate().expect("secret"));
     let account = AccountRef::parse("upstox/main").expect("account");
@@ -599,7 +600,6 @@ async fn no_link_to_flask_keeps_its_stop_waiting() {
     let pressed = tokio::task::spawn_blocking(move || runner.run(&owner, &press)).await;
     assert!(pressed.is_ok());
 
-    assert!(holidays.await.expect("holidays"), "the holiday list");
     assert!(prices.await.expect("prices"), "the price link");
     assert!(emergency.await.expect("emergency"), "the kill switch");
 }
@@ -743,20 +743,6 @@ async fn the_kill_switch_latches_here_presses_flasks_and_is_audited() {
     let journal = EmergencyJournal::new(running.dir.path());
     assert!(journal.all_active().expect("journal").is_empty());
     assert!(!audit.contains(&locked), "no token in the audit");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn only_the_brokers_own_holiday_list_is_taken() {
-    let running = host(false).await;
-    let link = HolidayLink::new(running.flask);
-    let nse = link.fetch(Exchange::Nse, 2026).await.expect("nse");
-    assert_eq!(nse.len(), 1);
-    assert_eq!(
-        link.fetch(Exchange::Bse, 2026).await,
-        None,
-        "a fallback list"
-    );
-    assert_eq!(link.fetch(Exchange::Nse, 2027).await, None, "another year");
 }
 
 #[tokio::test(flavor = "multi_thread")]

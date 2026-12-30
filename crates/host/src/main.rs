@@ -23,17 +23,24 @@ use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
+use flinttrade_host::address::{self, AddressRoutes};
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
+use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
+use flinttrade_host::listed::{ListedBook, ListedRoutes};
+use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
+use flinttrade_host::nse_lists::{NSE_ARCHIVES, NseLists};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
 use flinttrade_host::prices::{PriceService, ServiceConfig};
 use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
+use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::updates::{self, UpdateRoutes};
@@ -256,6 +263,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             Arc::clone(&prices),
             workspace.root(),
         ));
+        tokio::spawn(Arc::clone(&prices).keep_recording());
         println!("FLINTTRADE_HOST_RECORDER on");
     }
     let mut signed_in = None;
@@ -263,6 +271,42 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         signed_in = Some(Arc::clone(accounts.accounts()));
         host = host.with_brokers(accounts);
     }
+    let listed = Arc::new(ListedBook::default());
+    let files = engine::contracts::ContractFiles::new(engine::contracts::UPSTOX_FILES)?;
+    listed.keep_loaded(&files, recorder.as_ref(), &(Arc::new(SystemClock) as _));
+    let history = History::new(
+        UPSTOX_API,
+        Arc::clone(&listed),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?;
+    host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
+    host = host.with_daily(DailyRoutes::new(
+        NSE_ARCHIVES,
+        BSE_FILES,
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    host = host.with_results(ResultsRoutes::new(
+        UPSTOX_API,
+        Arc::clone(&listed),
+        Arc::clone(&prices),
+        workspace.root(),
+    )?);
+    let nse_lists = Arc::new(NseLists::new(NSE_ARCHIVES, Arc::new(SystemClock))?);
+    nse_lists.keep_loaded(recorder.as_ref());
+    host = host.with_listed(ListedRoutes::new(
+        listed,
+        nse_lists,
+        Arc::new(SystemClock),
+        workspace.root(),
+    ));
+    let holidays = Arc::new(Holidays::new(
+        UPSTOX_API,
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
     if rust_sign_in {
         let mut routes = SignInRoutes::open(workspace.root())?;
         if alone {
@@ -276,6 +320,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             workspace: workspace.root().to_path_buf(),
             flask,
             prices,
+            holidays,
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),
@@ -296,6 +341,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if alone {
         host = host.with_updates(UpdateRoutes::new(&workspace));
     }
+    host = host.with_address(AddressRoutes::new(&workspace, address::SERVICE));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
     let mut gateways = Vec::new();
     if let Some(dir) = remote_dir {

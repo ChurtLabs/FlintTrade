@@ -22,17 +22,24 @@
 //! to Flask. A second switch, also off by default, serves setup, sign-in,
 //! the PIN and sign-out ([`signin`]).
 
+pub mod address;
 pub mod backups;
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
 pub mod engine;
+pub mod history;
+pub mod holidays;
 pub mod link;
+pub mod listed;
 mod local;
+pub mod nse_days;
+pub mod nse_lists;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
 pub mod reports;
+pub mod results;
 pub mod signin;
 pub mod terminal;
 pub mod updates;
@@ -50,14 +57,19 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::address::AddressRoutes;
 use crate::backups::BackupRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
+use crate::history::HistoryRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
+use crate::listed::ListedRoutes;
+use crate::nse_days::DailyRoutes;
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
 use crate::reports::ReportRoutes;
+use crate::results::ResultsRoutes;
 use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
 use crate::updates::UpdateRoutes;
@@ -71,10 +83,15 @@ pub struct Host {
     engine: Option<Arc<EngineRoutes>>,
     backups: Option<Arc<BackupRoutes>>,
     reports: Option<Arc<ReportRoutes>>,
+    address: Option<Arc<AddressRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
     updates: Option<Arc<UpdateRoutes>>,
+    listed: Option<ListedRoutes>,
+    history: Option<HistoryRoutes>,
+    daily: Option<DailyRoutes>,
+    results: Option<ResultsRoutes>,
 }
 
 impl Host {
@@ -97,10 +114,15 @@ impl Host {
             engine: None,
             backups: None,
             reports: None,
+            address: None,
             sign_in: None,
             recorder: None,
             brokers: None,
             updates: None,
+            listed: None,
+            history: None,
+            daily: None,
+            results: None,
         }
     }
 
@@ -139,6 +161,13 @@ impl Host {
         self
     }
 
+    /// Serves the check of this computer's internet address too.
+    #[must_use]
+    pub fn with_address(mut self, routes: AddressRoutes) -> Self {
+        self.address = Some(Arc::new(routes));
+        self
+    }
+
     /// The upstream Flask client, to hand on what the engine does not answer.
     #[must_use]
     pub fn upstream(&self) -> Upstream {
@@ -163,6 +192,34 @@ impl Host {
     #[must_use]
     pub fn with_recorder(mut self, routes: RecorderRoutes) -> Self {
         self.recorder = Some(routes);
+        self
+    }
+
+    /// Names shares and contracts from the exchanges' own lists.
+    #[must_use]
+    pub fn with_listed(mut self, routes: ListedRoutes) -> Self {
+        self.listed = Some(routes);
+        self
+    }
+
+    /// Serves past candles.
+    #[must_use]
+    pub fn with_history(mut self, routes: HistoryRoutes) -> Self {
+        self.history = Some(routes);
+        self
+    }
+
+    /// Serves what NSE's daily files say of past days.
+    #[must_use]
+    pub fn with_daily(mut self, routes: DailyRoutes) -> Self {
+        self.daily = Some(routes);
+        self
+    }
+
+    /// Serves companies' result figures.
+    #[must_use]
+    pub fn with_results(mut self, routes: ResultsRoutes) -> Self {
+        self.results = Some(routes);
         self
     }
 
@@ -221,6 +278,11 @@ impl Host {
         {
             return updates.handle(request, peer).await;
         }
+        if let Some(address) = &self.address
+            && AddressRoutes::serves(request.uri().path())
+        {
+            return address.handle(request, peer).await;
+        }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
         {
@@ -230,6 +292,26 @@ impl Host {
             && RecorderRoutes::serves(request.method(), request.uri().path())
         {
             return recorder.handle(request, peer).await;
+        }
+        if let Some(history) = &self.history
+            && HistoryRoutes::serves(request.method(), request.uri().path())
+        {
+            return history.handle(request, peer).await;
+        }
+        if let Some(daily) = &self.daily
+            && DailyRoutes::serves(request.method(), request.uri().path())
+        {
+            return daily.handle(request, peer).await;
+        }
+        if let Some(results) = &self.results
+            && ResultsRoutes::serves(request.method(), request.uri().path())
+        {
+            return results.handle(request, peer).await;
+        }
+        if let Some(listed) = &self.listed
+            && listed.serves(request.method(), request.uri())
+        {
+            return listed.handle(request, peer).await;
         }
         if let Some(prices) = &self.prices
             && PriceService::serves(request.uri().path())

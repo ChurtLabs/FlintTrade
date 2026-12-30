@@ -24,6 +24,8 @@ flinttrade-brokers = { path = "crates/brokers" }
 flinttrade-engine = { path = "crates/engine" }
 flinttrade-studio = { path = "crates/studio" }
 flinttrade-strategy = { path = "crates/strategy" }
+# Without the ONNX scorer: these crates use only its Perpetual models.
+flinttrade-models = { path = "crates/models", default-features = false }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
 flinttrade-update = { path = "crates/update" }
