@@ -59,7 +59,6 @@ use crate::{
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
     live_account::LiveAccount,
-    live_check,
     order_gate::{
         self, DeskOrder, Entry, Halt, Intent, MIN_LOTS, Refusal, Source, clamp_of, most_of,
         read_note, read_of,
@@ -833,10 +832,6 @@ pub fn band(
     price_band(reference, &params).ok()
 }
 
-fn rupees(price: Decimal) -> String {
-    live_check::price_words(price)
-}
-
 /// The ticket for `form` in `cx`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -847,6 +842,10 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     let contract = book.and_then(|b| b.contract(instrument));
     let lot = contract.as_ref().map(|c| c.lot_size);
     let step = contract.as_ref().and_then(|c| c.price_step);
+    let places = contract
+        .as_ref()
+        .map_or(2, |c| en_in::places_on(c.exchange));
+    let rupees = |price: Decimal| en_in::rupees(price, places.max(en_in::price_places(price)));
     let shares = instrument.as_share().is_some();
     let commodity = instrument.written_on().and_then(Underlying::commodity);
     let live = cx.live.order_price(instrument, cx.now);
