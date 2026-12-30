@@ -572,17 +572,17 @@ fn upstoxs_waiting_orders_are_listed_side_by_side() {
         json!({"strategy": strategy, "status": "SCHEDULED", "trigger_type": "ABOVE",
             "trigger_price": price, "transaction_type": side, "order_id": null})
     };
-    let row = |id: &str, rules: Value| {
+    let row = |id: &str, ends: u64, rules: Value| {
         json!({"type": "MULTIPLE", "exchange": "NSE_EQ", "quantity": 10, "product": "D",
             "rules": rules, "trading_symbol": "SBIN", "gtt_order_id": id,
             "instrument_token": "NSE_EQ|INE062A01020",
-            "expires_at": 1_798_569_000_000_u64, "created_at": 1_767_033_000_000_u64})
+            "expires_at": ends, "created_at": 1_767_033_000_000_u64})
     };
     let body = json!({"status": "success", "data": [
-        row("GTT-1", json!([rule("ENTRY", "SELL", 695.0)])),
-        row("GTT-2", json!([rule("ENTRY", "BUY", 700.0), rule("TARGET", "SELL", 760.0),
+        row("GTT-1", 1_798_569_000_000, json!([rule("ENTRY", "SELL", 695.0)])),
+        row("GTT-2", 1_798_569_000_000_000, json!([rule("ENTRY", "BUY", 700.0), rule("TARGET", "SELL", 760.0),
             rule("STOPLOSS", "SELL", 690.0)])),
-        row("GTT-3", json!([])),
+        row("GTT-3", 1_798_569_000_000, json!([])),
     ]});
     let server = stand_in(&[(200, &body.to_string())]);
     let mut configuration = Configuration::new();
@@ -601,6 +601,10 @@ fn upstoxs_waiting_orders_are_listed_side_by_side() {
             ("GTT-2", Side::Sell, vec![number("690"), number("760")]),
         ]
     );
+    // Written in milliseconds, or in microseconds.
+    for kept in &book.rows {
+        assert_eq!(kept.expires_at.as_deref(), Some("2026-12-30 00:00:00"));
+    }
     assert_eq!(book.unread.len(), 1);
 }
 

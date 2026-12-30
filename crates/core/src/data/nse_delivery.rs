@@ -4,11 +4,17 @@
 //! The rest was bought and sold the same day. A `-` means NSE gives no
 //! figure, which is not zero. On a holiday NSE can send the last session's
 //! file under the holiday's name, so the day is read from inside.
+//!
+//! The same file has each share's closing price ([`ShareCloses`]).
+
+use std::collections::BTreeMap;
 
 use time::Date;
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 
+use crate::Decimal;
+use crate::instrument::symbol::normalise_symbol;
 use crate::orders::nse_daily::{DailyFault, DailyFileError, fields, lines, refuse};
 
 const DAY: &[BorrowedFormatItem<'_>] = format_description!("[day]-[month repr:short]-[year]");
@@ -50,6 +56,29 @@ pub struct Delivery {
 /// A [`DailyFileError`] naming the first line that does not fit. A file with
 /// two days in it, or more delivered than traded, does not.
 pub fn from_nse(text: &str) -> Result<(Date, Vec<Delivery>), DailyFileError> {
+    each(text, |fields| {
+        let traded = fields[10].parse().ok()?;
+        let delivered = match fields[13] {
+            "-" => None,
+            quantity => Some(quantity.parse().ok()?),
+        };
+        delivered
+            .is_none_or(|delivered| delivered <= traded)
+            .then(|| Delivery {
+                symbol: fields[0].to_ascii_uppercase(),
+                series: fields[1].to_ascii_uppercase(),
+                traded,
+                delivered,
+            })
+    })
+}
+
+/// Reads every row with `read`: the day the file is of, and what it made of
+/// each. A row it makes nothing of does not fit.
+fn each<T>(
+    text: &str,
+    read: impl Fn(&[&str]) -> Option<T>,
+) -> Result<(Date, Vec<T>), DailyFileError> {
     let mut rows = lines(text);
     let (mut last, header) = rows.next().ok_or(refuse(DailyFault::BadHeader, 1))?;
     if fields(header) != HEADER {
@@ -68,23 +97,54 @@ pub fn from_nse(text: &str) -> Result<(Date, Vec<Delivery>), DailyFileError> {
         if *day.get_or_insert(on) != on {
             return Err(bad);
         }
-        let traded = fields[10].parse().map_err(|_| bad)?;
-        let delivered = match fields[13] {
-            "-" => None,
-            quantity => Some(quantity.parse().map_err(|_| bad)?),
-        };
-        if delivered.is_some_and(|delivered| delivered > traded) {
-            return Err(bad);
-        }
-        found.push(Delivery {
-            symbol: fields[0].to_ascii_uppercase(),
-            series: fields[1].to_ascii_uppercase(),
-            traded,
-            delivered,
-        });
+        found.push(read(&fields).ok_or(bad)?);
     }
     let day = day.ok_or(refuse(DailyFault::NoRows, last))?;
     Ok((day, found))
+}
+
+/// The series ordinary shares trade in, the main one first. The rest of the
+/// file is bonds and other things under a company's symbol.
+const SHARES: [&str; 6] = ["EQ", "BE", "BZ", "SM", "ST", "SZ"];
+
+/// What each share closed at on a day, by FlintTrade's symbols.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShareCloses(BTreeMap<String, BTreeMap<String, Decimal>>);
+
+impl ShareCloses {
+    /// Reads the file: the day it is of, and each share's close.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_nse`].
+    pub fn from_nse(text: &str) -> Result<(Date, Self), DailyFileError> {
+        let (day, rows) = each(text, |fields| {
+            let close = fields[8].parse().ok()?;
+            (close > Decimal::ZERO).then(|| {
+                let symbol = normalise_symbol(fields[0]);
+                (symbol, fields[1].to_ascii_uppercase(), close)
+            })
+        })?;
+        let mut closes = Self::default();
+        for (symbol, series, close) in rows {
+            if SHARES.contains(&series.as_str()) {
+                closes.0.entry(symbol).or_default().insert(series, close);
+            }
+        }
+        Ok((day, closes))
+    }
+
+    /// The close of `symbol`: of the series it names (`IDEA-BE`), else of
+    /// the main one, else of the only one it traded in.
+    #[must_use]
+    pub fn of(&self, symbol: &str) -> Option<Decimal> {
+        if let Some(series) = self.0.get(symbol) {
+            let only = || series.values().next().filter(|_| series.len() == 1);
+            return series.get(SHARES[0]).or_else(only).copied();
+        }
+        let (plain, series) = symbol.rsplit_once('-')?;
+        self.0.get(plain)?.get(series).copied()
+    }
 }
 
 #[cfg(test)]
@@ -107,6 +167,48 @@ mod tests {
         assert_eq!(rows[0].symbol, "20MICRONS");
         assert_eq!((rows[0].traded, rows[0].delivered), (51394, Some(32209)));
         assert_eq!((rows[1].series.as_str(), rows[1].delivered), ("BE", None));
+    }
+
+    #[test]
+    fn a_shares_close_is_of_its_own_series_and_never_a_bonds() {
+        let row = |symbol: &str, series: &str, close: &str| {
+            EQ.replace("20MICRONS, EQ", &format!("{symbol}, {series}"))
+                .replace("160.79", close)
+        };
+        let rows = [
+            row("ITC", "EQ", "400.5"),
+            row("ITC", "N1", "1000"),
+            row("BAJAJ-AUTO", "EQ", "9000"),
+            row("IDEA", "BE", "7.1"),
+            row("TWO", "EQ", "10"),
+            row("TWO", "BE", "11"),
+            row("ODD", "BE", "12"),
+            row("ODD", "BZ", "13"),
+            row("BOND", "GS", "100"),
+        ];
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let (day, closes) = ShareCloses::from_nse(&file(&rows)).expect("reads");
+        assert_eq!(day, date!(2026 - 12 - 28));
+        let of = |symbol: &str| closes.of(symbol).map(|close| close.to_string());
+        for (symbol, close) in [
+            ("ITC", Some("400.5")),
+            ("BAJAJ-AUTO", Some("9000")),
+            ("IDEA", Some("7.1")),
+            ("IDEA-BE", Some("7.1")),
+            ("TWO", Some("10")),
+            ("TWO-BE", Some("11")),
+            ("ODD", None),
+            ("ODD-BZ", Some("13")),
+            ("BOND", None),
+            ("ITC-N1", None),
+            ("NONE", None),
+        ] {
+            assert_eq!(of(symbol).as_deref(), close, "{symbol}");
+        }
+        for bad in ["-", "0", ""] {
+            let error = ShareCloses::from_nse(&file(&[&row("ITC", "EQ", bad)]));
+            assert_eq!(error.map_err(|e| e.fault), Err(DailyFault::BadRow));
+        }
     }
 
     #[test]

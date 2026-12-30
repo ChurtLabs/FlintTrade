@@ -118,6 +118,7 @@ use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use tokio::runtime::Handle;
+use tokio::sync::Notify;
 
 use self::audit::{AuditedOrders, ChainAudit, keep_one, loss_close};
 use self::closes::UpstoxCloses;
@@ -133,11 +134,13 @@ use crate::brokers::kept::{self, KeptExits};
 use crate::brokers::live::LiveReads;
 use crate::brokers::loss_watch::{self, LiveDesk, LossWatch};
 use crate::brokers::names::Names;
+use crate::brokers::news::{self, OrderListener};
 use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
 use crate::brokers::seen::{self, Seen};
 use crate::brokers::trades::{self, TradeKeeper};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
+use crate::previous_close::PreviousCloses;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -461,13 +464,21 @@ async fn keep_trades(keeper: TradeKeeper) {
     }
 }
 
+/// Waits for the next round: `every`'s, or an earlier one.
+async fn due(every: &mut tokio::time::Interval, early: &Notify) {
+    tokio::select! {
+        _ = every.tick() => {}
+        () = early.notified() => every.reset(),
+    }
+}
+
 /// Sends the brackets' exits as their entries fill.
-async fn watch_brackets<T: LiveOrders + 'static>(brackets: Arc<Brackets<T>>) {
+async fn watch_brackets<T: LiveOrders + 'static>(brackets: Arc<Brackets<T>>, early: Arc<Notify>) {
     let started = Instant::now();
     let mut every = tokio::time::interval(brackets::EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        every.tick().await;
+        due(&mut every, &early).await;
         let brackets = Arc::clone(&brackets);
         // A round that panicked must not end the watch.
         let _ = tokio::task::spawn_blocking(move || brackets.round(started.elapsed())).await;
@@ -475,12 +486,12 @@ async fn watch_brackets<T: LiveOrders + 'static>(brackets: Arc<Brackets<T>>) {
 }
 
 /// Holds what brokers keep to the positions that are open.
-async fn watch_kept<T: LiveOrders + 'static>(exits: Arc<KeptExits<T>>) {
+async fn watch_kept<T: LiveOrders + 'static>(exits: Arc<KeptExits<T>>, early: Arc<Notify>) {
     let started = Instant::now();
     let mut every = tokio::time::interval(kept::EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        every.tick().await;
+        due(&mut every, &early).await;
         let exits = Arc::clone(&exits);
         // A round that panicked must not end the watch.
         let _ = tokio::task::spawn_blocking(move || exits.round(started.elapsed())).await;
@@ -519,13 +530,18 @@ pub fn services(
         services.emergency = Box::new(flask.clone());
     }
     if let Some(accounts) = &wiring.accounts {
-        let reads = Arc::new(LiveReads::new(
+        let mut reads = LiveReads::new(
             Arc::clone(accounts),
             names.clone(),
             Arc::clone(&market),
             Arc::new(HostClock),
             runtime.clone(),
-        ));
+        );
+        if let Some(daily) = wiring.daily.clone() {
+            let closes = PreviousCloses::new(daily, Arc::clone(&market), Arc::new(HostClock));
+            reads = reads.with_closes(Arc::new(closes));
+        }
+        let reads = Arc::new(reads);
         if flask.is_none() {
             // Flask keeps a journal of its own.
             runtime.spawn(keep_trades(TradeKeeper::new(Arc::clone(&reads), root)));
@@ -556,14 +572,21 @@ pub fn services(
                 EmergencyJournal::new(root),
                 root.join(live_attempts::DB_NAME),
             ));
-            runtime.spawn(watch_brackets(Arc::clone(&brackets)));
+            let early = [Arc::new(Notify::new()), Arc::new(Notify::new())];
+            let [to_brackets, to_kept] = early.clone();
+            runtime.spawn(watch_brackets(Arc::clone(&brackets), to_brackets));
             let kept = Arc::new(KeptExits::new(
                 brackets,
                 Arc::clone(&reads),
                 EmergencyJournal::new(root),
                 root.join(live_attempts::DB_NAME),
             ));
-            runtime.spawn(watch_kept(Arc::clone(&kept)));
+            runtime.spawn(watch_kept(Arc::clone(&kept), to_kept));
+            runtime.spawn(news::run(
+                OrderListener::new(Arc::clone(&reads)),
+                Arc::clone(&kept),
+                move || early.iter().for_each(|round| round.notify_one()),
+            ));
             services.live_orders = Box::new(kept);
             services.emergency = Box::new(EveryAccount::new(
                 flask,

@@ -90,7 +90,7 @@ pub fn live_configuration(limit: Duration) -> Result<Configuration, reqwest::Err
 /// token may only read.
 #[derive(Debug, Clone)]
 pub struct UpstoxAccount {
-    configuration: Configuration,
+    pub(super) configuration: Configuration,
     transport: SdkTransport,
 }
 

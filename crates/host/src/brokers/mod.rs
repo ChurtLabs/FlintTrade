@@ -38,6 +38,7 @@ pub mod link;
 pub mod live;
 pub mod loss_watch;
 pub mod names;
+pub mod news;
 pub mod orders;
 pub mod seen;
 pub mod trades;

@@ -239,7 +239,7 @@ impl<T: LiveOrders> KeptExits<T> {
     }
 
     /// Has the account looked at in the next round.
-    fn soon(&self, selector: &str) {
+    pub(super) fn soon(&self, selector: &str) {
         held(&self.watch).looked.remove(selector);
     }
 
@@ -273,8 +273,10 @@ impl<T: LiveOrders> KeptExits<T> {
 
     /// Looks at one account; whether it is to be looked at again at once.
     fn look(&self, desk: &Desk, selector: &str, mut all: Vec<Left>, now: Duration) -> bool {
-        if all.iter().any(|left| left.unclear) {
-            self.find(desk, &mut all);
+        if all.iter().any(|left| left.unclear)
+            && let Some(rows) = self.reads.kept_at_broker(desk)
+        {
+            self.find(desk, &rows, &mut all);
         }
         self.reads.written(desk, false);
         let Some((_, open)) = self.reads.whole(selector) else {
@@ -332,16 +334,15 @@ impl<T: LiveOrders> KeptExits<T> {
         again
     }
 
-    /// Finds those with no clear answer in what the broker keeps.
-    fn find(&self, desk: &Desk, all: &mut Vec<Left>) {
+    /// Finds those with no clear answer in `rows`, what the broker keeps. One
+    /// that is there arrived; one that is not may still be on its way, and
+    /// only after [`SETTLE_AFTER`] is it taken not to have.
+    fn find(&self, desk: &Desk, rows: &[Kept], all: &mut Vec<Left>) {
         let at = self.reads.now().as_offset();
-        let Some(rows) = self.reads.kept_at_broker(desk) else {
-            return;
-        };
         let mut known: HashSet<String> =
             (all.iter().filter_map(|left| left.order_id.clone())).collect();
         all.retain_mut(|left| {
-            if !left.unclear || at - left.sent_at.as_offset() < SETTLE_AFTER {
+            if !left.unclear {
                 return true;
             }
             let Some(key) = self.reads.key(desk, &left.exchange, &left.symbol) else {
@@ -351,6 +352,9 @@ impl<T: LiveOrders> KeptExits<T> {
                 .iter()
                 .find(|kept| !known.contains(&kept.id) && left.is(kept, &key));
             let Some(found) = found else {
+                if at - left.sent_at.as_offset() < SETTLE_AFTER {
+                    return true;
+                }
                 self.forget(&left.id);
                 return false;
             };
@@ -516,6 +520,7 @@ impl<T: LiveOrders> KeptExits<T> {
         };
         let mut ours = self.on(selector).ok()?;
         if let Some(rows) = &rows {
+            self.find(&desk, rows, &mut ours);
             // Those that fired, ran out or were cancelled there are done.
             let at = self.reads.now().as_offset();
             ours.retain(|left| {

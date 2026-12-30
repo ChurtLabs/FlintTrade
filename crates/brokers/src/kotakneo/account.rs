@@ -22,6 +22,7 @@ use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
+use crate::news::{Bell, OrderNews, hear, socket_of};
 use crate::number::json_number;
 use crate::row::{self, Row};
 use crate::secret::AccessToken;
@@ -485,6 +486,26 @@ impl MarketReads for KotakNeoAccount {
 impl crate::approval::SellApproval for KotakNeoAccount {}
 
 impl crate::kept::KeptReads for KotakNeoAccount {}
+
+impl OrderNews for KotakNeoAccount {
+    fn listen<'a>(&'a self, session: &'a BrokerSession, bell: Bell) -> Call<'a, (), ReadError> {
+        Box::pin(async move {
+            let Session {
+                base, sid, token, ..
+            } = self.open(session)?;
+            let at = format!("{}/realtime", socket_of(base));
+            // Not JSON: Kotak wants the names and values bare.
+            let hello = format!("{{type:cn,Authorization:{token},Sid:{sid},src:WEB}}");
+            hear(at, hello, about_an_order, bell).await
+        })
+    }
+}
+
+/// Kotak tells of positions on the same connection.
+fn about_an_order(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .is_ok_and(|said| said.get("type").and_then(Value::as_str) == Some("order"))
+}
 
 impl OrderReads for KotakNeoAccount {
     fn prices<'a>(

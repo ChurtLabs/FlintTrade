@@ -39,6 +39,7 @@ mod local;
 pub mod nse_days;
 pub mod nse_lists;
 pub mod overnight;
+pub mod previous_close;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;

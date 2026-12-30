@@ -508,6 +508,8 @@ impl crate::approval::SellApproval for DeltaAccount {}
 
 impl crate::kept::KeptReads for DeltaAccount {}
 
+impl crate::news::OrderNews for DeltaAccount {}
+
 impl OrderReads for DeltaAccount {
     fn prices<'a>(
         &'a self,

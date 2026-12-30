@@ -390,6 +390,8 @@ impl crate::approval::SellApproval for GrowwAccount {}
 
 impl crate::kept::KeptReads for GrowwAccount {}
 
+impl crate::news::OrderNews for GrowwAccount {}
+
 impl OrderReads for GrowwAccount {
     /// Groww's day prices have a `close`, but it does not say of which day,
     /// so there is no previous close.

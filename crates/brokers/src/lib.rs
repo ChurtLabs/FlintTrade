@@ -60,6 +60,7 @@ pub mod indmoney;
 pub mod kept;
 pub mod kotakneo;
 pub mod live;
+pub mod news;
 mod request;
 pub mod router;
 mod row;

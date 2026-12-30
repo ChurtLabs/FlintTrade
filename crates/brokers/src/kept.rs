@@ -206,7 +206,7 @@ pub struct Kept {
     pub quantity: Decimal,
     /// The prices that wake it, the lower first.
     pub triggers: Vec<Decimal>,
-    /// When it ends, as the broker writes it.
+    /// When it ends, in Indian time: `2027-12-30 00:00:00`.
     pub expires_at: Option<String>,
 }
 

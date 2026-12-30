@@ -44,7 +44,7 @@ pub fn stand_in(answers: &[(u16, &str)]) -> StandIn {
             kept.lock().expect("seen").push(head);
             write!(
                 stream,
-                "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             )
             .expect("answer");
@@ -67,6 +67,7 @@ pub fn run<T>(work: impl Future<Output = T>) -> T {
         .block_on(work)
 }
 
+#[allow(dead_code, reason = "each test file uses a part")]
 pub fn number(text: &str) -> Decimal {
     text.parse().expect("number")
 }
