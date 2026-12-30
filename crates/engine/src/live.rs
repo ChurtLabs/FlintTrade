@@ -302,6 +302,9 @@ pub struct OrderBody {
     /// Why the order is placed, for the decision model: `rationale`, else
     /// `note`; empty when neither was sent.
     pub note: String,
+    /// How many times its margin the order is worth: a crypto perpetual's in
+    /// Practice, once when it was not sent.
+    pub leverage: Option<u32>,
 }
 
 fn bad(message: &str) -> Response {
@@ -434,6 +437,16 @@ impl OrderBody {
                 .find(|text| !text.is_empty())
                 .unwrap_or_default()
                 .to_owned(),
+            leverage: match body.get("leverage") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_u64()
+                        .and_then(|times| u32::try_from(times).ok())
+                        .filter(|times| *times > 0)
+                        .ok_or_else(|| bad("leverage must be a whole number above 0"))?,
+                ),
+            },
         })
     }
 

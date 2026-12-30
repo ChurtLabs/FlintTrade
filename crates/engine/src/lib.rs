@@ -70,6 +70,7 @@
 pub mod ai_permission;
 pub mod bracket;
 pub mod contracts;
+pub mod crypto;
 pub mod day_limits;
 pub mod decision;
 pub mod group_stops;
@@ -227,6 +228,8 @@ pub struct Services {
     pub day_limits: Box<dyn day_limits::DayLimits>,
     /// The broker's margin for a contract sold first, or a future.
     pub margins: Box<dyn BrokerMargins>,
+    /// The crypto exchange's perpetual contracts.
+    pub crypto: Box<dyn crypto::CryptoPrices>,
     /// The closing prices expired contracts settle at.
     pub closes: Box<dyn settlement::ClosingPrices>,
     /// The saved Practice account. `None` keeps the book in memory.
@@ -259,6 +262,7 @@ impl Services {
             contracts: Box::new(NoListings),
             day_limits: Box::new(day_limits::NoDayLimits),
             margins: Box::new(NoMargins),
+            crypto: Box::new(crypto::NoCryptoPrices),
             closes: Box::new(settlement::NoCloses),
             practice: None,
             limits: None,
@@ -389,6 +393,7 @@ impl Engine {
                     store,
                     rate: OrderRateLimiter::new(Vec::<(String, Option<Decimal>)>::new()),
                     ticks: Ticks::new(),
+                    crypto_seen: None,
                 },
                 order_limiter: RouteLimiter::new(ORDER_ROUTES),
                 smart_limiter: RouteLimiter::new(SMART_ORDERS),

@@ -13,7 +13,8 @@
 //!   answered, each from its own holiday list. MCX and CDS also need the
 //!   sessions the list announces: on most NSE holidays MCX trades from 17:00
 //!   only. Every other venue reads as closed and as no trading day, so an
-//!   option market order there is refused and the MIS square-off waits.
+//!   option market order there is refused and the MIS square-off waits. The
+//!   crypto exchange (CRYPTO) has no list and never closes.
 //! - A venue whose exchange has no holiday list for the year asked about
 //!   reads the same way, as the Python's scheduler does before its calendar
 //!   loads and after the year turns.
@@ -232,8 +233,7 @@ impl LoadedMarket {
 
     /// The calendar of the venue `code` for the day `on`; `None` while its
     /// holidays for that year are not held. Delta Exchange has none to hold:
-    /// it never closes. [`Market`] leaves it unanswered, as Practice has no
-    /// money but rupees.
+    /// it never closes.
     #[must_use]
     pub fn calendar(&self, code: &str, on: Date) -> Option<Calendar> {
         if Venue::parse(venue_code(code.trim())) == Some(Venue::Delta) {
@@ -243,7 +243,10 @@ impl LoadedMarket {
     }
 
     fn with<T>(&self, code: &str, on: Date, ask: impl FnOnce(&Calendar, Venue) -> T) -> Option<T> {
-        let venue = Venue::parse(code)?;
+        let venue = Venue::parse(venue_code(code.trim()))?;
+        if venue == Venue::Delta {
+            return Some(ask(&Calendar::default(), venue));
+        }
         let exchange = Exchange::of(venue)?;
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
         let (year, calendar) = held.get(exchange)?;
@@ -335,6 +338,8 @@ mod tests {
             assert_eq!(calendar, Some(Calendar::default()), "{code}");
         }
         assert_eq!(market.calendar("NSE", sunday), None);
+        assert!(market.session_open("CRYPTO", "BTCUSD", at(datetime!(2026-12-27 03:00))));
+        assert_eq!(market.trading_day("CRYPTO", sunday), Some(true));
     }
 
     #[test]
@@ -352,7 +357,7 @@ mod tests {
             at(datetime!(2026-12-22 12:00))
         ));
         assert_eq!(market.trading_day("BSE", date!(2026 - 12 - 22)), None);
-        for venue in ["BCD", "NCO", "DELTA", "NOPE", ""] {
+        for venue in ["BCD", "NCO", "NOPE", ""] {
             assert!(
                 !market.session_open(venue, "X", at(datetime!(2026-12-22 12:00))),
                 "{venue}"

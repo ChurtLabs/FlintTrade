@@ -30,6 +30,7 @@ pub mod brokers;
 pub mod charges;
 pub mod child;
 pub mod coming;
+pub mod crypto;
 pub mod daily_backup;
 pub mod engine;
 pub mod history;
@@ -76,6 +77,7 @@ use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::charges::ChargeRoutes;
 use crate::coming::ComingRoutes;
+use crate::crypto::CryptoRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
@@ -118,6 +120,7 @@ pub struct Host {
     coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
+    crypto: Option<CryptoRoutes>,
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
     strategy_runs: Option<StrategyRuns>,
@@ -159,6 +162,7 @@ impl Host {
             coming: None,
             scan: None,
             arbitrage: None,
+            crypto: None,
             brief: None,
             strategy_tests: None,
             strategy_runs: None,
@@ -298,6 +302,13 @@ impl Host {
     #[must_use]
     pub fn with_arbitrage(mut self, routes: ArbitrageRoutes) -> Self {
         self.arbitrage = Some(routes);
+        self
+    }
+
+    /// Gives the crypto exchange's perpetual futures.
+    #[must_use]
+    pub fn with_crypto(mut self, routes: CryptoRoutes) -> Self {
+        self.crypto = Some(routes);
         self
     }
 
@@ -455,6 +466,11 @@ impl Host {
             && ArbitrageRoutes::serves(request.method(), request.uri().path())
         {
             return arbitrage.handle(request, peer).await;
+        }
+        if let Some(crypto) = &self.crypto
+            && CryptoRoutes::serves(request.method(), request.uri().path())
+        {
+            return crypto.handle(request, peer).await;
         }
         if let Some(tests) = &self.strategy_tests
             && StrategyTests::serves(request.uri().path())

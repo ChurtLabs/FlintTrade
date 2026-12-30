@@ -60,6 +60,9 @@
 //!   [`PracticeBook::settle_expired`] closes options and futures after their
 //!   expiry day at the underlying's closing price: an option exercised pays
 //!   the exercise tax, and a stock's contracts end in shares.
+//! - **Crypto.** A perpetual counts in contracts, each priced at what it is
+//!   worth in rupees ([`crypto`]): leverage by the order, liquidation and
+//!   funding as Delta Exchange India has them.
 //! - **Overtrading.** Each book has its own overtrading guard
 //!   ([`PracticeBook::admit_entry`]): a new entry is checked and counted; an
 //!   exit (an exit ticket, or an order the book proves only reduces its
@@ -72,6 +75,7 @@
 
 mod book;
 pub mod config;
+pub mod crypto;
 pub mod margin;
 
 use rust_decimal::Decimal;
@@ -225,9 +229,11 @@ pub enum FillCharges {
     Estimated(ChargeBreakdown),
     /// The table cannot price this fill; the refusal's code.
     Unavailable(&'static str),
-    /// None: a contract that expired without being exercised.
+    /// None: a contract that expired without being exercised, or a perpetual
+    /// that was liquidated.
     NotEstimated,
-    /// The total only, of a fill read back from the saved account.
+    /// The total only: of a fill read back from the saved account, or Delta
+    /// Exchange's fee with its GST.
     Recorded(Decimal),
 }
 
