@@ -17,7 +17,7 @@ use time::{Date, OffsetDateTime, Time};
 use super::adapter::TRIGGERS_PATH;
 use super::reads;
 use crate::account::{
-    AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
+    AccountReads, BasketMargin, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::kept::{self, Kept, KeptReads};
@@ -37,6 +37,9 @@ const TRADES_PATH: &str = "/trades";
 const APPROVAL_PATH: &str = "/portfolio/holdings/authorise";
 const PRICE_PATH: &str = "/quote/ohlc";
 const MARGIN_PATH: &str = "/margins/orders";
+const BASKET_MARGIN_PATH: &str = "/margins/basket";
+/// Orders in one question of the second. Kite names no most.
+const MOST_LEGS: usize = 20;
 
 /// Where a person approves a sale: then the app's key and the request's id.
 const APPROVAL_PAGE: &str = "https://kite.zerodha.com/connect/portfolio/authorise/holdings";
@@ -423,6 +426,28 @@ impl OrderNews for ZerodhaAccount {
     }
 }
 
+/// `order` as Kite's margin calculators take it.
+fn margin_order(order: &MarginFor) -> Result<Value, ReadError> {
+    let (exchange, symbol) =
+        from_zerodha_key(&order.instrument).map_err(|_| ReadError::Unsupported)?;
+    let mut asked = json!({
+        "exchange": exchange.code(),
+        "tradingsymbol": symbol,
+        "transaction_type": order.side.code(),
+        "variety": "regular",
+        "product": order.product.code(),
+        "order_type": if order.price.is_some() { "LIMIT" } else { "MARKET" },
+        "quantity": order.units,
+    });
+    if let Some(price) = order.price {
+        let price: Number = json_number(price)
+            .parse()
+            .map_err(|_| ReadError::Unsupported)?;
+        asked["price"] = Value::Number(price);
+    }
+    Ok(asked)
+}
+
 impl OrderReads for ZerodhaAccount {
     fn prices<'a>(
         &'a self,
@@ -470,27 +495,31 @@ impl OrderReads for ZerodhaAccount {
         order: &'a MarginFor,
     ) -> Call<'a, Decimal, ReadError> {
         Box::pin(async move {
-            let (exchange, symbol) =
-                from_zerodha_key(&order.instrument).map_err(|_| ReadError::Unsupported)?;
-            let mut asked = json!({
-                "exchange": exchange.code(),
-                "tradingsymbol": symbol,
-                "transaction_type": order.side.code(),
-                "variety": "regular",
-                "product": order.product.code(),
-                "order_type": if order.price.is_some() { "LIMIT" } else { "MARKET" },
-                "quantity": order.units,
-            });
-            if let Some(price) = order.price {
-                let price: Number = json_number(price)
-                    .parse()
-                    .map_err(|_| ReadError::Unsupported)?;
-                asked["price"] = Value::Number(price);
-            }
+            let asked = margin_order(order)?;
             let data = self
                 .ask(session, Request::post(MARGIN_PATH).json(json!([asked])))
                 .await?;
             reads::margin(&data).ok_or(ReadError::Unreadable)
+        })
+    }
+
+    fn most_in_basket(&self) -> usize {
+        MOST_LEGS
+    }
+
+    fn basket_margin<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        orders: &'a [MarginFor],
+    ) -> Call<'a, BasketMargin, ReadError> {
+        Box::pin(async move {
+            let asked: Vec<Value> = orders.iter().map(margin_order).collect::<Result<_, _>>()?;
+            // Kite counts what the account holds unless it is told not to.
+            let request = Request::post(BASKET_MARGIN_PATH)
+                .query([("consider_positions", "false")])
+                .json(json!(asked));
+            let data = self.ask(session, request).await?;
+            reads::basket_margin(&data).ok_or(ReadError::Unreadable)
         })
     }
 }

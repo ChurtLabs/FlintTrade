@@ -6329,3 +6329,74 @@ async fn dhans_loss_exit_is_not_set_at_a_loss_it_counts_already() {
     assert_eq!(live.losses(), [json!(12_500)]);
     live.desk.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_baskets_margin_is_read_with_its_hedge_counted() {
+    const AT: &str = "/api/v1/native/accounts/dhan/main/basket-margin";
+    const ASKED: &str = "/v2/margincalculator/multi";
+    let mut live = dhan_writing().await;
+    let answer = json!({"clientId": "1000000001", "totalMargin": 42000.25});
+    live.upstox.will(ASKED, 200, &answer.to_string());
+    let order = |exchange: &str, symbol: &str, quantity: i64| {
+        json!({"exchange": exchange, "symbol": symbol, "action": "SELL", "product": "NRML",
+            "order_type": "LIMIT", "price": "120.05", "quantity": quantity})
+    };
+    let call = || order("NFO", CALL, 65);
+    let mut share = order("NSE", "RELIANCE", 1);
+    share["product"] = json!("CNC");
+    share["order_type"] = json!("MARKET");
+    let basket = json!({"orders": [call(), share]});
+    let (status, told) = live.desk.send("POST", AT, &[], &basket).await;
+    assert_eq!(status, 200, "{told}");
+    assert_eq!(told["data"], json!({"together": "42000.25", "apart": null}));
+    let sent: Value = serde_json::from_str(&live.upstox.sent(ASKED)[0].1).expect("json");
+    let legs = sent["scripList"].as_array().expect("legs");
+    assert_eq!(legs.len(), 2);
+    assert_eq!(legs[0]["securityId"], "43210");
+    assert_eq!(legs[0]["price"], json!(120.05));
+    assert!(legs[1].get("price").is_none(), "at the market");
+
+    let many = vec![call(); 11];
+    for (body, status, code, reason) in [
+        (json!({}), 400, "basket_invalid", None),
+        (json!({"orders": []}), 400, "basket_invalid", None),
+        (json!({"orders": [7]}), 400, "basket_invalid", None),
+        (
+            json!({"orders": [order("NFO", CALL, 0)]}),
+            400,
+            "basket_invalid",
+            None,
+        ),
+        (
+            json!({"orders": many}),
+            409,
+            "basket_margin_unavailable",
+            Some("too_many_orders"),
+        ),
+        (
+            json!({"orders": [order("NFO", "NIFTY29DEC2699999CE", 65)]}),
+            409,
+            "basket_margin_unavailable",
+            Some("contract_unknown"),
+        ),
+        (
+            json!({"orders": [order("MCX", "GOLD05FEB27FUT", 1)]}),
+            409,
+            "basket_margin_unavailable",
+            Some("quantity_unit_unproven"),
+        ),
+    ] {
+        let (answered, told) = live.desk.send("POST", AT, &[], &body).await;
+        assert_eq!((answered, &told["error"]), (status, &json!(code)), "{told}");
+        assert_eq!(told["reason"].as_str(), reason, "{told}");
+    }
+    assert_eq!(live.upstox.sent(ASKED).len(), 1, "none of those was asked");
+
+    live.upstox.will(ASKED, 200, "{}");
+    let (status, told) = live.desk.send("POST", AT, &[], &basket).await;
+    assert_eq!((status, &told["reason"]), (409, &json!("unreadable")));
+
+    live.desk.session = "nobody".to_owned();
+    let (status, _) = live.desk.send("POST", AT, &[], &basket).await;
+    assert_eq!(status, 401);
+}

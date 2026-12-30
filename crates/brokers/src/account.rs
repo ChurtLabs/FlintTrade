@@ -157,6 +157,17 @@ pub struct MarginFor {
     pub price: Option<Decimal>,
 }
 
+/// What a broker would block for several orders placed together, apart from
+/// what the account holds already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasketMargin {
+    /// What it blocks for all of them, with what each saves the others taken
+    /// off.
+    pub together: Decimal,
+    /// The same before that is taken off, where the broker says.
+    pub apart: Option<Decimal>,
+}
+
 /// What the checks before an order read, besides the account's books. An
 /// instrument the broker gives no figure for is left out of the answer.
 pub trait OrderReads: Send + Sync {
@@ -179,6 +190,19 @@ pub trait OrderReads: Send + Sync {
         session: &'a BrokerSession,
         order: &'a MarginFor,
     ) -> Call<'a, Decimal, ReadError>;
+    /// The most orders [`basket_margin`](Self::basket_margin) takes; 0 where
+    /// the broker works out one order at a time.
+    fn most_in_basket(&self) -> usize {
+        0
+    }
+    /// The money `orders` would block together.
+    fn basket_margin<'a>(
+        &'a self,
+        _session: &'a BrokerSession,
+        _orders: &'a [MarginFor],
+    ) -> Call<'a, BasketMargin, ReadError> {
+        Box::pin(async { Err(ReadError::Unsupported) })
+    }
 }
 
 /// A broker whose accounts sign in and are read here.

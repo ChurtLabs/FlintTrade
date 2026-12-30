@@ -5,7 +5,9 @@
 mod support;
 
 use base64::Engine as _;
-use flinttrade_brokers::account::{AccountReads, MarginFor, MarketReads, OrderReads, ReadError};
+use flinttrade_brokers::account::{
+    AccountReads, BasketMargin, MarginFor, MarketReads, OrderReads, ReadError,
+};
 use flinttrade_brokers::signin::{BrokerSignIn, Given, Secret, SignInError, Step};
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::{AccessToken, BrokerSession};
@@ -653,4 +655,45 @@ fn a_margin_that_is_missing_is_never_zero() {
     let server = stand_in(&[(200, r#"{"status":"success","data":{"required_margin":10}}"#)]);
     let margin = run(server.account().margin(&session(), &margin_for()));
     assert_eq!(margin, Err(ReadError::Unreadable));
+}
+
+#[test]
+fn a_baskets_margin_has_the_hedge_taken_off() {
+    let server = stand_in(&[
+        (
+            200,
+            r#"{"status":"success","data":{"required_margin":160000.5,"final_margin":42000.25}}"#,
+        ),
+        (
+            200,
+            r#"{"status":"success","data":{"required_margin":160000.5}}"#,
+        ),
+    ]);
+    let account = server.account();
+    let mut hedge = margin_for();
+    hedge.side = Side::Buy;
+    hedge.instrument = "NSE_FO|50120".to_owned();
+    hedge.price = None;
+    let basket = [margin_for(), hedge];
+    assert_eq!(
+        run(account.basket_margin(&session(), &basket)),
+        Ok(BasketMargin {
+            together: number("42000.25"),
+            apart: Some(number("160000.5")),
+        })
+    );
+    assert_eq!(
+        run(account.basket_margin(&session(), &basket)),
+        Err(ReadError::Unreadable),
+        "a missing figure is never the other one"
+    );
+    let sent = &server.sent()[0];
+    assert!(sent.starts_with("POST /v2/charges/margin "), "{sent}");
+    assert!(
+        sent.ends_with(
+            r#"{"instruments":[{"instrument_key":"NSE_FO|50110","price":118.05,"product":"D","quantity":65,"transaction_type":"SELL"},{"instrument_key":"NSE_FO|50120","product":"D","quantity":65,"transaction_type":"BUY"}]}"#
+        ),
+        "{sent}"
+    );
+    assert_eq!(account.most_in_basket(), 20);
 }

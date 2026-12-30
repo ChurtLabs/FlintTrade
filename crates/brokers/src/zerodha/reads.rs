@@ -12,7 +12,7 @@ use serde_json::Value;
 use time::Date;
 
 use super::flatten::may_trigger;
-use crate::account::ReadError;
+use crate::account::{BasketMargin, ReadError};
 use crate::approval::Approved;
 use crate::kept::Kept;
 use crate::row::{self, Row, Stopped};
@@ -274,4 +274,17 @@ pub(super) fn margin(data: &Value) -> Option<Decimal> {
         return None;
     };
     Row::new(row.as_object()?).needed("total").ok()
+}
+
+/// What Kite blocks for a basket, before and after its hedge.
+pub(super) fn basket_margin(data: &Value) -> Option<BasketMargin> {
+    let total = |name| {
+        let row = Row::new(data.get(name)?.as_object()?);
+        let total = row.needed("total").ok()?;
+        (total >= Decimal::ZERO).then_some(total)
+    };
+    Some(BasketMargin {
+        together: total("final")?,
+        apart: Some(total("initial")?),
+    })
 }

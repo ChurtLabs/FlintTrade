@@ -16,7 +16,7 @@ use time::{Date, OffsetDateTime, Time};
 use super::client::{CALL_LIMIT, Client, Failed, GrowwWire, SEGMENTS};
 use super::reads;
 use crate::account::{
-    AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
+    AccountReads, BasketMargin, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::number::json_number;
 use crate::row;
@@ -35,6 +35,8 @@ const HOLDINGS_PATH: &str = "/v1/holdings/user";
 const TRADES_PATH: &str = "/v1/order/trades/";
 const PRICE_PATH: &str = "/v1/live-data/ltp";
 const MARGIN_PATH: &str = "/v1/margins/detail/orders";
+/// Orders in one question of it. Groww names no most.
+const MOST_LEGS: usize = 20;
 
 /// Every token of Groww's ends at this time in India.
 const TOKENS_END: Time = time!(06:00);
@@ -393,6 +395,43 @@ impl crate::loss_exit::LossExits for GrowwAccount {}
 
 impl crate::news::OrderNews for GrowwAccount {}
 
+/// `order` as Groww's margin calculator takes it.
+fn margin_order(order: &MarginFor) -> Result<Value, ReadError> {
+    let (exchange, _, symbol) = instrument(&order.instrument)?;
+    let price: Number = json_number(order.price.unwrap_or_default())
+        .parse()
+        .map_err(|_| ReadError::Unsupported)?;
+    Ok(json!({
+        "trading_symbol": symbol,
+        "transaction_type": to_groww_side(order.side),
+        "quantity": order.units,
+        "price": price,
+        "order_type": if order.price.is_some() { "LIMIT" } else { "MARKET" },
+        "product": to_groww_product(order.product).map_err(|_| ReadError::Unsupported)?,
+        "exchange": exchange,
+    }))
+}
+
+impl GrowwAccount {
+    /// The margin of `orders`, all in the segment of the first.
+    async fn margin_of(
+        &self,
+        session: &BrokerSession,
+        orders: &[MarginFor],
+    ) -> Result<Decimal, ReadError> {
+        let first = orders.first().ok_or(ReadError::Unsupported)?;
+        let (_, segment, _) = instrument(&first.instrument)?;
+        let asked: Vec<Value> = orders.iter().map(margin_order).collect::<Result<_, _>>()?;
+        let query = [("segment", segment.to_owned())];
+        let answer = self
+            .read(session, MARGIN_PATH, &query, Some(&json!(asked)))
+            .await?;
+        reads::whole(&answer)
+            .and_then(|answer| answer.needed("total_requirement"))
+            .map_err(|_| ReadError::Unreadable)
+    }
+}
+
 impl OrderReads for GrowwAccount {
     /// Groww's day prices have a `close`, but it does not say of which day,
     /// so there is no previous close.
@@ -458,27 +497,30 @@ impl OrderReads for GrowwAccount {
         session: &'a BrokerSession,
         order: &'a MarginFor,
     ) -> Call<'a, Decimal, ReadError> {
+        Box::pin(async move { self.margin_of(session, std::slice::from_ref(order)).await })
+    }
+
+    fn most_in_basket(&self) -> usize {
+        MOST_LEGS
+    }
+
+    /// Groww takes more than one order for futures and options only, and does
+    /// not say what the hedge saves.
+    fn basket_margin<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        orders: &'a [MarginFor],
+    ) -> Call<'a, BasketMargin, ReadError> {
         Box::pin(async move {
-            let (exchange, segment, symbol) = instrument(&order.instrument)?;
-            let price: Number = json_number(order.price.unwrap_or_default())
-                .parse()
-                .map_err(|_| ReadError::Unsupported)?;
-            let asked = json!([{
-                "trading_symbol": symbol,
-                "transaction_type": to_groww_side(order.side),
-                "quantity": order.units,
-                "price": price,
-                "order_type": if order.price.is_some() { "LIMIT" } else { "MARKET" },
-                "product": to_groww_product(order.product).map_err(|_| ReadError::Unsupported)?,
-                "exchange": exchange,
-            }]);
-            let query = [("segment", segment.to_owned())];
-            let answer = self
-                .read(session, MARGIN_PATH, &query, Some(&asked))
-                .await?;
-            reads::whole(&answer)
-                .and_then(|answer| answer.needed("total_requirement"))
-                .map_err(|_| ReadError::Unreadable)
+            for order in orders {
+                if instrument(&order.instrument)?.1 != "FNO" {
+                    return Err(ReadError::Unsupported);
+                }
+            }
+            Ok(BasketMargin {
+                together: self.margin_of(session, orders).await?,
+                apart: None,
+            })
         })
     }
 }

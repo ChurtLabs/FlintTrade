@@ -18,7 +18,7 @@ use super::adapter::{FOREVER_PATH, SUPER_PATH};
 use super::client::{AppAsk, CALL_LIMIT, Client, DhanWire, Failed};
 use super::reads;
 use crate::account::{
-    AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
+    AccountReads, BasketMargin, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::kept::{self, Kept, KeptReads};
@@ -46,6 +46,9 @@ const APPROVED_PATH: &str = "/v2/edis/inquire/ALL";
 const LOSS_EXIT_PATH: &str = "/v2/pnlExit";
 const PRICE_PATH: &str = "/v2/marketfeed/ltp";
 const MARGIN_PATH: &str = "/v2/margincalculator";
+const BASKET_MARGIN_PATH: &str = "/v2/margincalculator/multi";
+/// Orders in one question of the second.
+const MOST_LEGS: usize = 10;
 
 /// The longest any of Dhan's tokens is good for.
 const TOKEN_LASTS: Duration = Duration::hours(24);
@@ -603,6 +606,29 @@ fn about_an_order(text: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|said| said.get("Data").is_some())
 }
 
+/// `order` as Dhan's margin calculators take it.
+fn margin_order(order: &MarginFor) -> Result<Value, ReadError> {
+    let (segment, id) = instrument(&order.instrument)?;
+    let exchange = from_dhan_exchange(segment).map_err(|_| ReadError::Unsupported)?;
+    if is_uncounted(exchange) {
+        return Err(ReadError::Unsupported);
+    }
+    let mut asked = json!({
+        "exchangeSegment": segment,
+        "transactionType": to_dhan_side(order.side),
+        "quantity": order.units,
+        "productType": to_dhan_product(order.product),
+        "securityId": id.to_string(),
+    });
+    if let Some(price) = order.price {
+        let price: Number = json_number(price)
+            .parse()
+            .map_err(|_| ReadError::Unsupported)?;
+        asked["price"] = Value::Number(price);
+    }
+    Ok(asked)
+}
+
 impl OrderReads for DhanAccount {
     /// These need Dhan's paid data plan; without it Dhan refuses.
     fn prices<'a>(
@@ -659,27 +685,38 @@ impl OrderReads for DhanAccount {
         order: &'a MarginFor,
     ) -> Call<'a, Decimal, ReadError> {
         Box::pin(async move {
-            let (segment, id) = instrument(&order.instrument)?;
-            let exchange = from_dhan_exchange(segment).map_err(|_| ReadError::Unsupported)?;
-            if is_uncounted(exchange) {
-                return Err(ReadError::Unsupported);
-            }
-            let mut asked = json!({
-                "dhanClientId": session.user_id,
-                "exchangeSegment": segment,
-                "transactionType": to_dhan_side(order.side),
-                "quantity": order.units,
-                "productType": to_dhan_product(order.product),
-                "securityId": id.to_string(),
-            });
-            if let Some(price) = order.price {
-                let price: Number = json_number(price)
-                    .parse()
-                    .map_err(|_| ReadError::Unsupported)?;
-                asked["price"] = Value::Number(price);
-            }
+            let mut asked = margin_order(order)?;
+            asked["dhanClientId"] = json!(session.user_id);
             let answer = self.ask(session, MARGIN_PATH, &asked).await?;
             reads::margin(&answer).map_err(|_| ReadError::Unreadable)
+        })
+    }
+
+    fn most_in_basket(&self) -> usize {
+        MOST_LEGS
+    }
+
+    /// Dhan says what the hedge saves only in its SDK's shape of the answer,
+    /// which its own pages do not have, so that figure is left out.
+    fn basket_margin<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        orders: &'a [MarginFor],
+    ) -> Call<'a, BasketMargin, ReadError> {
+        Box::pin(async move {
+            let legs: Vec<Value> = orders.iter().map(margin_order).collect::<Result<_, _>>()?;
+            let asked = json!({
+                "dhanClientId": session.user_id,
+                "includePosition": false,
+                "includeOrder": false,
+                "scripList": legs,
+            });
+            let answer = self.ask(session, BASKET_MARGIN_PATH, &asked).await?;
+            let together = reads::basket_margin(&answer).map_err(|_| ReadError::Unreadable)?;
+            Ok(BasketMargin {
+                together,
+                apart: None,
+            })
         })
     }
 }

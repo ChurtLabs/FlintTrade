@@ -5,7 +5,9 @@
 
 mod support;
 
-use flinttrade_brokers::account::{AccountReads, MarginFor, MarketReads, OrderReads, ReadError};
+use flinttrade_brokers::account::{
+    AccountReads, BasketMargin, MarginFor, MarketReads, OrderReads, ReadError,
+};
 use flinttrade_brokers::groww::GrowwAccount;
 use flinttrade_brokers::signin::{BrokerSignIn, Given, Secret, SignInError, Step};
 use flinttrade_brokers::{AccessToken, BrokerSession};
@@ -688,4 +690,36 @@ fn what_groww_cannot_say_for_a_key_alone_is_unsupported() {
     assert_eq!(one.err(), Some(ReadError::Unsupported));
     let index = run(account.index_contracts(&session(), "NIFTY", date!(2026 - 12 - 29)));
     assert_eq!(index.err(), Some(ReadError::Unsupported));
+}
+
+#[test]
+fn a_baskets_margin_is_for_futures_and_options_only() {
+    let server = stand_in(&[(200, &good(&json!({"total_requirement": 42000.25})))]);
+    let account = server.groww();
+    let sold = asked("NSE_FNO|NIFTY26DEC26000CE", Product::Nrml, Some("120.05"));
+    let bought = MarginFor {
+        side: Side::Buy,
+        ..asked("NSE_FNO|NIFTY26DEC26500CE", Product::Nrml, None)
+    };
+    let basket = [sold.clone(), bought];
+    assert_eq!(
+        run(account.basket_margin(&session(), &basket)),
+        Ok(BasketMargin {
+            together: number("42000.25"),
+            apart: None,
+        })
+    );
+    let sent = &server.sent()[0];
+    assert!(
+        sent.starts_with("POST /v1/margins/detail/orders?segment=FNO "),
+        "{sent}"
+    );
+    assert_eq!(body(sent).as_array().map(Vec::len), Some(2));
+    let share = asked("NSE_CASH|SBIN", Product::Cnc, None);
+    for odd in [vec![share.clone(), share.clone()], vec![sold, share]] {
+        assert_eq!(
+            run(nobody().basket_margin(&session(), &odd)),
+            Err(ReadError::Unsupported)
+        );
+    }
 }
