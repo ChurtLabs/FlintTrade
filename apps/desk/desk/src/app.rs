@@ -25,7 +25,7 @@ use std::{
 use flinttrade_view::{
     theme::DayResult,
     words::{
-        automation, desk, evaluation, first_run, go_live as live_words, journal, learn,
+        automation, desk, evaluation, first_run, go_live as live_words, journal, kept_stops, learn,
         live_orders, strategies, studio, system,
     },
 };
@@ -48,6 +48,7 @@ use crate::{
     gpu::GpuCheck,
     instrument::LinkBus,
     journal_window::JournalView,
+    kept_stops_window::{KeptStops, KeptStopsView},
     layouts,
     learn_window::LearnView,
     live::LiveFeed,
@@ -164,6 +165,8 @@ pub struct Desk {
     pub practice: Entity<PracticeDesk>,
     /// The Live orders that need the person.
     pub live_orders: Entity<LiveOrders>,
+    /// The stops the broker keeps for days, and the positions without one.
+    pub kept_stops: Entity<KeptStops>,
     /// What changed at the brokers while FlintTrade was not looking.
     pub account_changes: Entity<ChangesRead>,
     /// The desk's connection to the Unsloth Studio the user runs, which
@@ -218,6 +221,8 @@ pub struct Desk {
     opening_learn: bool,
     live_check: Option<AnyWindowHandle>,
     opening_live_check: bool,
+    kept_window: Option<AnyWindowHandle>,
+    opening_kept_stops: bool,
     sign_in: Option<AnyWindowHandle>,
     opening_sign_in: bool,
     /// The Go Live window, while it is open.
@@ -519,6 +524,8 @@ impl Desk {
             opening_learn: false,
             live_check: None,
             opening_live_check: false,
+            kept_window: None,
+            opening_kept_stops: false,
             sign_in: None,
             opening_sign_in: false,
             go_live: None,
@@ -540,6 +547,10 @@ impl Desk {
                 cx.new(|cx| ChangesRead::new(engine, cx))
             },
             engine,
+            kept_stops: {
+                let practice = practice.clone();
+                cx.new(|cx| KeptStops::new(practice, cx))
+            },
             live_orders: {
                 let practice = practice.clone();
                 cx.new(|cx| LiveOrders::new(practice, cx))
@@ -786,6 +797,23 @@ impl Desk {
         cx.defer(move |cx| open_live_check(desk, cx));
     }
 
+    /// Opens the Stops at your broker window, or brings it to the front.
+    pub fn open_kept_stops(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.kept_window {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.kept_window = None;
+        }
+        if self.opening_kept_stops {
+            return;
+        }
+        self.opening_kept_stops = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_kept_window(desk, cx));
+    }
+
     /// Opens the sign-in window, or brings it to the front.
     pub fn open_sign_in(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.sign_in {
@@ -942,6 +970,7 @@ impl Desk {
     /// asked for, is closed first: it would stay over the question.
     pub fn ask_quit(&mut self, cx: &mut Context<'_, Self>) {
         self.quit_asked = true;
+        self.kept_stops.update(cx, KeptStops::refresh);
         if let Some(settings) = self.settings.take() {
             // After this update, since the press may have come from there.
             cx.defer(move |cx| {
@@ -982,6 +1011,7 @@ impl Desk {
             }
             OnClose::AskToQuit => {
                 self.quit_asked = true;
+                self.kept_stops.update(cx, KeptStops::refresh);
                 cx.notify();
                 false
             }
@@ -1009,6 +1039,9 @@ impl Desk {
         }
         if self.live_check.is_some_and(|h| h.window_id() == id) {
             self.live_check = None;
+        }
+        if self.kept_window.is_some_and(|h| h.window_id() == id) {
+            self.kept_window = None;
         }
         if self.automation.is_some_and(|h| h.window_id() == id) {
             self.automation = None;
@@ -1137,6 +1170,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     let practice = d.practice.clone();
     let assistant = d.assistant.clone();
     let signals = d.signals.clone();
+    let kept_stops = d.kept_stops.clone();
     let (m, a, st, sv, acc, ln) = (
         d.market.clone(),
         d.appearance.clone(),
@@ -1199,6 +1233,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         practice,
         assistant,
         signals,
+        kept_stops,
     };
     for kind in [
         WidgetKind::OptionChain,
@@ -1525,6 +1560,37 @@ fn open_live_check(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.live_check = Some(handle),
                 Err(e) => logbook::note(&format!("live orders: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_kept_window(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", kept_stops::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(640.), px(420.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| {
+            let view = cx.new(|cx| KeptStopsView::new(desk.clone(), window, cx));
+            BehindLock::new(&desk, view, cx)
+        }
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_kept_stops = false;
+            match result {
+                Ok((handle, _)) => d.kept_window = Some(handle),
+                Err(e) => logbook::note(&format!("stops: cannot open the window ({e})")),
             }
             cx.notify();
         });

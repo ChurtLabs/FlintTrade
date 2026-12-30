@@ -57,6 +57,7 @@ pub mod heatmap_view;
 pub mod held_since;
 pub mod import_view;
 pub mod instrument;
+pub mod kept_stops;
 pub mod learn_view;
 pub mod live;
 pub mod live_account;

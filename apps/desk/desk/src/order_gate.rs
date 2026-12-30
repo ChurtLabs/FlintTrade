@@ -960,13 +960,26 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(client.matches("Method::Post").count(), 19);
+        // A stop left with the broker for days and its cancel share one
+        // sender, marked Live. The engine takes one only for a position it
+        // closes. Both go from the Stops window alone, after a second press.
+        assert_eq!(client.matches("self.kept_send(").count(), 2);
+        for told in ["KEPT_EXIT,", "KEPT_EXIT_CANCEL,"] {
+            let told = format!("self.kept_send(session, route::{told}");
+            assert_eq!(client.matches(&told).count(), 1, "{told}");
+        }
+        assert_eq!(client.matches("mode: Some(Mode::Live)").count(), 1);
+        let stops = include_str!("kept_stops_window.rs");
+        assert_eq!(stops.matches(".leave_exit(").count(), 1);
+        assert_eq!(stops.matches(".cancel_kept(").count(), 1);
+        assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
+        assert_eq!(client.matches("Method::Post").count(), 20);
         assert_eq!(client.matches("self.local_send(").count(), 3);
         for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE"] {
             assert_eq!(client.matches(&format!("route::{told};")).count(), 1);
         }
-        assert_eq!(client.matches("self.live_ask").count(), 3);
-        for told in ["UNCLEAR_ORDERS", "BRACKETS", "SETTLE_ORDER"] {
+        assert_eq!(client.matches("self.live_ask").count(), 4);
+        for told in ["KEPT_EXITS", "UNCLEAR_ORDERS", "BRACKETS", "SETTLE_ORDER"] {
             assert_eq!(client.matches(&format!("route::{told}")).count(), 1);
         }
         assert_eq!(
@@ -1030,11 +1043,20 @@ mod tests {
         let order = include_str!("../../core/src/practice_order.rs");
         assert!(order.contains("pub const ROUTE: &str = route::ORDER_PLACE;"));
         let routes = include_str!("../../../../crates/view/src/engine.rs");
-        for one in ["place", "cancel", "unclear", "settle", "brackets"] {
+        for one in [
+            "place",
+            "cancel",
+            "unclear",
+            "settle",
+            "brackets",
+            "kept-exits",
+            "kept-exit",
+            "kept-exit-cancel",
+        ] {
             let one = format!("\"/api/v1/orders/{one}\"");
             assert_eq!(routes.matches(&one).count(), 1, "{one}");
         }
-        assert_eq!(routes.matches("/api/v1/orders").count(), 5);
+        assert_eq!(routes.matches("/api/v1/orders").count(), 8);
         for (name, text) in [("routes", routes), ("client", client), ("order", order)] {
             for route in [
                 "placeorder",

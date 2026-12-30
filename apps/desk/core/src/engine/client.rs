@@ -31,7 +31,7 @@ use flinttrade_view::engine::{
     VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
-use flinttrade_view::live_orders::{Brackets, UnclearOrders};
+use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
 use flinttrade_view::scanner::{ScanAsk, ScanList};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -41,6 +41,7 @@ use zeroize::Zeroizing;
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
 use super::stream::{self, EventStream, Opened, StreamLimits};
 use crate::cancel_order::{self, Cancel, CancelAnswer};
+use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
 use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
 use crate::selling::{Selling, ToApprove, page_address};
@@ -701,6 +702,12 @@ enum LiveTold<T> {
     NotLive,
     /// Not answered, and why in words.
     Refused(String),
+}
+
+/// The body that names one account.
+fn account_ask(id: &AccountId) -> Vec<u8> {
+    let ask = serde_json::json!({"broker": id.adapter, "account_id": id.account});
+    ask.to_string().into_bytes()
 }
 
 /// The engine's words once an order is settled.
@@ -1639,23 +1646,9 @@ impl Client {
     ///
     /// As every read's.
     pub fn live_check(&self, session: &Session) -> Result<LiveCheck, LinkError> {
-        let accounts = self.broker_accounts(session)?;
-        let Some(list) = accounts.read() else {
-            return Ok(LiveCheck::Accounts(Vec::new()));
-        };
-        let catalogue = self.broker_catalogue(session)?;
         let mut all = Vec::new();
-        for account in list
-            .accounts
-            .iter()
-            .filter(|a| a.has_session == Some(true) && a.read_only != Some(true))
-        {
-            let id = AccountId {
-                adapter: account.adapter_id.clone(),
-                account: account.account_id.clone(),
-            };
-            let ask = serde_json::json!({"broker": id.adapter, "account_id": id.account});
-            let ask = ask.to_string().into_bytes();
+        for (id, name) in self.trading_accounts(session)? {
+            let ask = account_ask(&id);
             let mut missing = None;
             let UnclearOrders {
                 unclear,
@@ -1676,15 +1669,6 @@ impl Client {
                     Vec::new()
                 }
             };
-            let broker = catalogue
-                .read()
-                .and_then(|c| c.brokers.iter().find(|b| b.adapter_id == id.adapter))
-                .map_or(id.adapter.as_str(), |b| b.display_name.as_str());
-            let name = account
-                .label
-                .clone()
-                .filter(|label| !label.trim().is_empty())
-                .unwrap_or_else(|| format!("{broker} {}", masked_id(&id.account)));
             all.push(Checked {
                 id,
                 name,
@@ -1695,6 +1679,116 @@ impl Client {
             });
         }
         Ok(LiveCheck::Accounts(all))
+    }
+
+    /// The accounts signed in that take orders, with what the person calls
+    /// each.
+    fn trading_accounts(&self, session: &Session) -> Result<Vec<(AccountId, String)>, LinkError> {
+        let accounts = self.broker_accounts(session)?;
+        let Some(list) = accounts.read() else {
+            return Ok(Vec::new());
+        };
+        let catalogue = self.broker_catalogue(session)?;
+        let trading = list
+            .accounts
+            .iter()
+            .filter(|a| a.has_session == Some(true) && a.read_only != Some(true));
+        Ok(trading
+            .map(|account| {
+                let id = AccountId {
+                    adapter: account.adapter_id.clone(),
+                    account: account.account_id.clone(),
+                };
+                let broker = catalogue
+                    .read()
+                    .and_then(|c| c.brokers.iter().find(|b| b.adapter_id == id.adapter))
+                    .map_or(id.adapter.as_str(), |b| b.display_name.as_str());
+                let name = account
+                    .label
+                    .clone()
+                    .filter(|label| !label.trim().is_empty())
+                    .unwrap_or_else(|| format!("{broker} {}", masked_id(&id.account)));
+                (id, name)
+            })
+            .collect())
+    }
+
+    /// What the broker keeps for days for every signed-in account, and which
+    /// stop each open position has. The engine asks the broker each time.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn kept_exits(&self, session: &Session) -> Result<KeptCheck, LinkError> {
+        let mut all = Vec::new();
+        for (id, name) in self.trading_accounts(session)? {
+            let ask = account_ask(&id);
+            let read = match self.live_ask::<KeptExits>(session, route::KEPT_EXITS, &ask)? {
+                LiveTold::Told(read) => Ok(read),
+                LiveTold::NotLive => return Ok(KeptCheck::NotLive),
+                LiveTold::Refused(why) => Err(why),
+            };
+            all.push(KeptAccount { id, name, read });
+        }
+        Ok(KeptCheck::Accounts(all))
+    }
+
+    /// Asks the engine to leave a stop or target with the broker, once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was sent.
+    pub fn leave_exit(&self, session: &Session, leave: &Leave) -> Result<LeaveAnswer, LinkError> {
+        let answer = self.kept_send(session, route::KEPT_EXIT, &leave.body())?;
+        let Some(answer) = answer else {
+            return Ok(LeaveAnswer::Unknown);
+        };
+        kept_stops::read_answer(leave, answer.status, &answer.body).ok_or(LinkError::SessionEnded)
+    }
+
+    /// Asks the engine to cancel a stop or target the broker keeps, once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was cancelled.
+    pub fn cancel_kept(
+        &self,
+        session: &Session,
+        cancel: &CancelKept,
+    ) -> Result<CancelAnswer, LinkError> {
+        let answer = self.kept_send(session, route::KEPT_EXIT_CANCEL, &cancel.body())?;
+        let Some(answer) = answer else {
+            return Ok(CancelAnswer::Unknown);
+        };
+        cancel_order::read_answer(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
+    }
+
+    /// Sends one write about a kept exit, marked Live. `None` when it went
+    /// out and its answer was lost.
+    fn kept_send(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Option<Response>, LinkError> {
+        let sent = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                mode: Some(Mode::Live),
+                once: None,
+            },
+            self.broker_limits(),
+        );
+        match sent {
+            Ok(answer) => Ok(Some(answer)),
+            Err(Failure::NotRunning) => Err(LinkError::NotRunning),
+            Err(_) => Ok(None),
+        }
     }
 
     /// Tells the engine what became of an order the broker gave no clear

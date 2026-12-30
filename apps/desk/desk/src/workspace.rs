@@ -208,6 +208,13 @@ impl Workspace {
             cx.notify();
         });
         let on_desk = cx.observe(&desk, |_, _, cx| cx.notify());
+        // The quit question names the positions without a stop.
+        let kept_stops = desk.read(cx).kept_stops.clone();
+        let on_stops = cx.observe(&kept_stops, |this: &mut Self, _, cx| {
+            if this.desk.read(cx).quit_asked {
+                cx.notify();
+            }
+        });
         let on_dock = match &shell {
             Shell::Kit(dock) => {
                 Some(
@@ -281,11 +288,13 @@ impl Workspace {
             appearance,
             layout_path: options.layout.clone(),
             layouts,
-            _subs: [on_panel, on_look, on_lock, on_desk, on_open, on_notices]
-                .into_iter()
-                .chain(on_dock)
-                .chain(on_mode)
-                .collect(),
+            _subs: [
+                on_panel, on_look, on_lock, on_desk, on_stops, on_open, on_notices,
+            ]
+            .into_iter()
+            .chain(on_dock)
+            .chain(on_mode)
+            .collect(),
             _tasks: tasks,
             bench: options.bench.is_some(),
             save_task: None,
@@ -619,6 +628,7 @@ impl Workspace {
                     practice: d.practice.clone(),
                     assistant: d.assistant.clone(),
                     signals: d.signals.clone(),
+                    kept_stops: d.kept_stops.clone(),
                 };
                 return built_widget(kind, &handles, None, link, cx);
             }
@@ -855,6 +865,8 @@ impl Workspace {
     fn quit_question(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let note = desk::QUIT_NOTE;
+        // Positions nobody watches once the desk has quit.
+        let open = self.desk.read(cx).kept_stops.read(cx).before_quitting(cx);
         let palette = self.appearance.read(cx).palette();
         let (keep, quit) = (self.desk.clone(), self.desk.clone());
         div()
@@ -890,6 +902,16 @@ impl Workspace {
                             .text_color(theme.muted_foreground)
                             .child(note),
                     )
+                    .when(!open.is_empty(), |card| {
+                        card.child(
+                            v_flex()
+                                .id("quit-open")
+                                .gap_1()
+                                .text_sm()
+                                .text_color(theme.warning)
+                                .children(open),
+                        )
+                    })
                     .child(
                         h_flex()
                             .justify_end()

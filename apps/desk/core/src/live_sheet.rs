@@ -40,16 +40,12 @@ pub fn read_at(book: Option<&LiveBook>) -> Option<String> {
 }
 
 /// The positions at the broker, open ones first, under their profit or
-/// loss. `name` is the account's, when there is one for Live, and `close`
-/// gives each row its Close button where the rows have them.
+/// loss. `name` is the account's, when there is one for Live, and `ends`
+/// gives each row its stop and its Close button where the rows have them.
 #[must_use]
-pub fn positions(
-    book: Option<&LiveBook>,
-    name: Option<&str>,
-    close: Option<view::CloseCell<'_>>,
-) -> Sheet {
+pub fn positions(book: Option<&LiveBook>, name: Option<&str>, ends: view::RowEnds<'_>) -> Sheet {
     part(book.map(|b| &b.positions), name, |list| {
-        let mut sheet = view::positions_with(list, close);
+        let mut sheet = view::positions_with(list, ends);
         if list.rows.is_empty() {
             sheet.body = Body::empty(portfolio::NO_POSITIONS, w::NO_POSITIONS_DETAIL);
         }
@@ -333,14 +329,21 @@ mod tests {
             Body::Table { .. } => panic!("a table"),
         };
         assert_eq!(
-            heading(positions(Some(&book), Some("Upstox"), None)),
+            heading(positions(
+                Some(&book),
+                Some("Upstox"),
+                view::RowEnds::default()
+            )),
             portfolio::no_answer("Upstox")
         );
         assert_eq!(
-            heading(positions(None, Some("Upstox"), None)),
+            heading(positions(None, Some("Upstox"), view::RowEnds::default())),
             portfolio::READING
         );
-        assert_eq!(heading(positions(Some(&book), None, None)), w::NO_ACCOUNT);
+        assert_eq!(
+            heading(positions(Some(&book), None, view::RowEnds::default())),
+            w::NO_ACCOUNT
+        );
         assert_eq!(
             heading(orders(Some(&book), Some("Upstox"), false, &[])),
             w::NO_OPEN_ORDERS

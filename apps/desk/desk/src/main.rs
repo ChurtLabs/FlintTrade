@@ -40,6 +40,7 @@ mod gpu;
 mod hotkeys;
 mod instrument;
 mod journal_window;
+mod kept_stops_window;
 mod layouts;
 mod learn_window;
 mod live;

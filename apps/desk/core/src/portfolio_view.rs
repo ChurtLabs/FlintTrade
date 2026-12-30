@@ -12,7 +12,7 @@ use flinttrade_view::{
     brokers::{AccountRow, Brokers},
     en_in,
     engine::{AccountFunds, AccountHolding, AccountList, AccountPosition},
-    words::{portfolio as w, practice},
+    words::{kept_stops, portfolio as w, practice},
 };
 use rust_decimal::prelude::ToPrimitive;
 
@@ -541,18 +541,23 @@ fn holdings(list: &AccountList<AccountHolding>) -> Sheet {
 
 /// The broker's positions, open ones first, under their profit or loss.
 pub(crate) fn positions(list: &AccountList<AccountPosition>) -> Sheet {
-    positions_with(list, None)
+    positions_with(list, RowEnds::default())
 }
 
 /// What a position's Close cell says, and what it posts when it is a button.
 pub type CloseCell<'a> = &'a dyn Fn(&AccountPosition) -> (&'static str, Option<String>);
 
-/// [`positions`], with a last column of Close buttons when `close` gives
-/// them.
-pub(crate) fn positions_with(
-    list: &AccountList<AccountPosition>,
-    close: Option<CloseCell<'_>>,
-) -> Sheet {
+/// The cells after a position's figures.
+#[derive(Clone, Copy, Default)]
+pub struct RowEnds<'a> {
+    /// Which stop it has, where that was read.
+    pub stop: Option<&'a dyn Fn(&AccountPosition) -> Cell>,
+    /// Its Close button.
+    pub close: Option<CloseCell<'a>>,
+}
+
+/// [`positions`], with the last columns `ends` gives.
+pub(crate) fn positions_with(list: &AccountList<AccountPosition>, ends: RowEnds<'_>) -> Sheet {
     let foot = (!list.unread.is_empty()).then(|| w::unread(list.unread.len()));
     if list.rows.is_empty() {
         return Sheet {
@@ -596,7 +601,8 @@ pub(crate) fn positions_with(
                 amount(p.last_price),
                 move_cell(p.pnl, None),
             ];
-            row.extend(close.map(|close| {
+            row.extend(ends.stop.map(|stop| stop(p)));
+            row.extend(ends.close.map(|close| {
                 let (text, press) = close(p);
                 Cell {
                     text: text.to_owned(),
@@ -614,7 +620,8 @@ pub(crate) fn positions_with(
         (w::LAST, 84.0),
         (w::PNL, 96.0),
     ];
-    columns.extend(close.map(|_| ("", 72.0)));
+    columns.extend(ends.stop.map(|_| (kept_stops::STOP, 150.0)));
+    columns.extend(ends.close.map(|_| ("", 72.0)));
     Sheet {
         summary: Some((
             pnl_figure(&w::positions_pnl(open), total(|p| p.pnl), None, currency),
