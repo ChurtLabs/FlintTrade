@@ -31,6 +31,7 @@ use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
+use flinttrade_host::journal::JournalRoutes;
 use flinttrade_host::link::{EngineLink, FlaskLink, LinkSecret, NoFlask};
 use flinttrade_host::listed::{ListedBook, ListedRoutes};
 use flinttrade_host::nse_days::{BSE_FILES, DailyRoutes};
@@ -43,12 +44,14 @@ use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
 use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::signin::SignInRoutes;
+use flinttrade_host::status::StatusRoutes;
 use flinttrade_host::strategy_tests::{Python, StrategyTests, script_program};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::updates::{self, UpdateRoutes};
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
 use flinttrade_report::{App, Reports};
+use flinttrade_store::broker_accounts::begin_settings;
 use flinttrade_store::{Workspace, WorkspaceLease};
 use tokio::sync::watch;
 
@@ -222,6 +225,10 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             Arc::new(IndMoneyAccount::live()?),
         ];
         if alone {
+            // Without them no broker account can be kept.
+            if let Err(error) = begin_settings(lease) {
+                eprintln!("flinttrade-host: the first settings could not be written: {error}");
+            }
             // Flask signs in to these where it runs.
             signed_in_here.push(Arc::new(DhanAccount::live()?));
             signed_in_here.push(Arc::new(KotakNeoAccount::live()?));
@@ -323,6 +330,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?);
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
+    if alone {
+        host = host
+            .with_status(StatusRoutes::new(&workspace, signed_in.clone()))
+            .with_journal(JournalRoutes::new(&workspace));
+    }
     if rust_sign_in {
         let mut routes = SignInRoutes::open(workspace.root())?;
         if alone {

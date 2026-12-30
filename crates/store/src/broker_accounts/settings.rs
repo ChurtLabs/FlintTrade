@@ -24,6 +24,9 @@ const VERSION: &str = "1.4.0";
 const MARKER: &str = "_broker_account_store";
 /// Python's own unfinished work on the settings.
 const PENDING: &str = ".lmstudio-retirement.transaction.json";
+/// What a new workspace starts with: Python's `default_workspace_config`,
+/// without the workspace's identity.
+const FIRST: &str = include_str!("../../schemas/first_settings.json");
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 const RENAME_TRIES: u32 = 3;
 
@@ -223,6 +226,29 @@ fn object<'a>(value: &'a mut Value, key: &str) -> Result<&'a mut Value> {
         .get_mut(key)
         .filter(|held| matches!(held, Value::Object(_)))
         .ok_or(REFUSED)
+}
+
+/// Writes the settings of a new workspace, as Python does on its first
+/// start. Settings that are there, or work begun on them, are left as they
+/// are.
+pub(super) fn begin(root: &Path) -> Result<bool> {
+    let _lock =
+        lease::lock_within(&root.join(".migration.lock"), LOCK_WAIT).map_err(|_| REFUSED)?;
+    let path = root.join(FILE);
+    for found in [&path, &root.join(PENDING)] {
+        match found.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(REFUSED),
+            Ok(_) => return Ok(false),
+        }
+    }
+    let mut first = pyjson::parse(FIRST).map_err(|_| REFUSED)?;
+    first.set("workspace_instance_id", text(&new_uuid()));
+    first.set("workspace_generation", Value::int(1));
+    first.set("broker_authority_generation", Value::int(1));
+    let first = Settings::new(first)?;
+    replace(&path, pyjson::dumps_indented(first.value()).as_bytes()).map_err(|_| REFUSED)?;
+    Ok(true)
 }
 
 /// The settings, held under their lock until dropped.
