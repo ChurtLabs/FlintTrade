@@ -12143,6 +12143,31 @@ pub mod held_since {
     pub const WAITING: &str = "Not read yet";
 }
 
+/// What a broker would block for the legs of a basket or a strategy.
+pub mod basket_margin {
+    /// The figure.
+    pub const MARGIN: &str = "Margin needed";
+    /// The broker gave none.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// The account's sign-in has ended.
+    pub const SIGN_IN: &str = "The broker's sign-in has ended, so it gives no margin. Sign in \
+        again in Settings.";
+    /// It switched the read off.
+    pub const CLOSED: &str = "The broker gives no margin just now.";
+
+    /// `₹64,200 less with the hedge`.
+    #[must_use]
+    pub fn saved(amount: &str) -> String {
+        format!("{amount} less with the hedge")
+    }
+
+    /// Whose figure it is and what it leaves out.
+    #[must_use]
+    pub fn from(account: &str) -> String {
+        format!("Margin from {account}, for these legs alone. What you hold already isn't counted.")
+    }
+}
+
 /// What an order costs before it is sent, and the brokerage of an account.
 pub mod charges {
     /// The total's label.

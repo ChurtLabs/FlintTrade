@@ -38,6 +38,7 @@
 
 pub mod analytics;
 pub mod basket;
+pub mod basket_margin;
 pub mod broker_works;
 pub mod calc_pad;
 pub mod cancel_order;

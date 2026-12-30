@@ -19,6 +19,7 @@ use flinttrade_screens::tracking::{
     charges::Charges,
     order_note,
 };
+use flinttrade_view::words::basket_margin as w;
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
@@ -36,11 +37,13 @@ use super::payoff::{Following, option_strikes};
 use crate::basket::{self, Basket, BasketLeg, BasketStore, LegOrder, NotAdded};
 use crate::chain_view;
 use crate::charges::Costs;
+use crate::margins::Needed;
 use crate::notices::{self, Event, Tone as NoticeTone};
 use crate::order_gate::{self, DeskOrder, Intent, Outcome};
 use crate::payoff_view::Prices;
 use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::widgets::WidgetKind;
+use flinttrade_desk_core::basket_margin::Shown;
 use flinttrade_desk_core::candles::decimal;
 use flinttrade_store::notices::Category;
 
@@ -131,6 +134,10 @@ pub struct BasketPanel {
     note: NoteBox,
     /// What placing it will cost.
     costs: Entity<Costs>,
+    /// What the broker would block for it.
+    needed: Entity<Needed>,
+    /// Whether it was drawn since the broker was last asked about it.
+    drawn: bool,
     follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -150,6 +157,7 @@ impl BasketPanel {
             cx.notify();
         });
         let engine = h.practice.read(cx).engine().clone();
+        let needed = cx.new(|_| Needed::new(engine.clone()));
         let costs = cx.new(|_| Costs::new(engine));
         Following::until_closed(h, cx);
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
@@ -171,13 +179,16 @@ impl BasketPanel {
                     cx.notify();
                 }),
                 cx.observe(&costs, |_, _, cx| cx.notify()),
+                cx.observe(&needed, |_, _, cx| cx.notify()),
             ],
             costs,
+            needed,
+            drawn: false,
         }
     }
 
-    /// Asks what the basket's orders will cost.
-    fn price(&self, cx: &mut Context<'_, Self>) {
+    /// Asks what the basket's orders will cost, and what they need.
+    fn price(&mut self, cx: &mut Context<'_, Self>) {
         let basket = &self.h.basket.read(cx).basket;
         let orders: Vec<DeskOrder> =
             super::payoff::prices(self.h.market.read(cx), basket.underlying())
@@ -188,6 +199,11 @@ impl BasketPanel {
                 .collect();
         self.costs
             .update(cx, |costs, cx| costs.follow(&self.h, &orders, cx));
+        // One that is not on the screen does not ask the broker.
+        if std::mem::take(&mut self.drawn) {
+            self.needed
+                .update(cx, |needed, cx| needed.follow(&self.h, &orders, cx));
+        }
     }
 
     /// Asks the stream for the legs' strikes.
@@ -310,6 +326,19 @@ impl BasketPanel {
         })
         .detach();
     }
+}
+
+/// `charges` with the margin the legs need before them.
+fn with_margin(mut charges: Charges, margin: Option<Shown>) -> Charges {
+    if let Some(margin) = margin {
+        let value = match margin.saved {
+            Some(saved) => format!("{} ({saved})", margin.value),
+            None => margin.value,
+        };
+        charges.figures.insert(0, (w::MARGIN.to_owned(), value));
+        charges.notes.extend(margin.note);
+    }
+    charges
 }
 
 /// What a leg's order is for, by name.
@@ -534,7 +563,7 @@ impl ScreenPanel for BasketPanel {
             .read(cx)
             .in_practice()
             .then_some(flinttrade_view::words::practice::BANNER);
-        let charges = self.costs.read(cx).lines();
+        let charges = with_margin(self.costs.read(cx).lines(), self.needed.read(cx).shown());
         screen(basket, &prices, banner, self.note.reset, charges)
     }
 
@@ -601,6 +630,7 @@ impl Panel for BasketPanel {
 }
 impl Render for BasketPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.drawn = true;
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

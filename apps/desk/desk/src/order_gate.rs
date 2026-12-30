@@ -979,8 +979,9 @@ mod tests {
         assert_eq!(stops.matches(".turn_loss_exit(").count(), 1);
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
         assert_eq!(client.matches("Method::Post").count(), 22);
-        assert_eq!(client.matches("self.local_send(").count(), 3);
-        for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE"] {
+        // It also has a broker work out what a basket needs: nothing is sent.
+        assert_eq!(client.matches("self.local_send(").count(), 4);
+        for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE", "BASKET_MARGIN"] {
             assert_eq!(client.matches(&format!("route::{told};")).count(), 1);
         }
         assert_eq!(client.matches("self.live_ask").count(), 4);

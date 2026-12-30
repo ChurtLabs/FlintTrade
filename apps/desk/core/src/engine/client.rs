@@ -12,6 +12,7 @@ use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
+use flinttrade_view::basket_margin::BasketMargin;
 use flinttrade_view::brief::{BriefQuestion, KeptBrief};
 use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
@@ -2629,6 +2630,27 @@ impl Client {
     ) -> Result<Held<T>, LinkError> {
         let path = route::account_reading(&id.adapter, &id.account, what);
         held_of(&self.broker_get(&path, session)?, what)
+    }
+
+    /// What the broker would block for `orders` placed together. It places
+    /// nothing; the engine asks the broker.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn basket_margin(
+        &self,
+        session: &Session,
+        id: &AccountId,
+        orders: &[serde_json::Value],
+    ) -> Result<Held<BasketMargin>, LinkError> {
+        let what = route::BASKET_MARGIN;
+        let path = route::account_reading(&id.adapter, &id.account, what);
+        let body = serde_json::json!({"orders": orders}).to_string();
+        held_of(
+            &self.local_send(session, &path, Some(body.as_bytes()))?,
+            what,
+        )
     }
 
     /// Which shares of the account may be sold, and what it holds. The

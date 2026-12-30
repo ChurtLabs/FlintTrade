@@ -10,9 +10,11 @@
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_desk_core::basket_margin::Shown;
 use flinttrade_screens::tracking::{
-    Action, Choice, Choices, Dial, Group, Screen, Stepper, Tone, payoff::Strategy,
+    Action, Choice, Choices, Dial, Figure, Group, Screen, Stepper, Tone, payoff::Strategy,
 };
+use flinttrade_view::words::basket_margin as w;
 use flinttrade_view::{
     en_in,
     theme::LinkColour,
@@ -33,6 +35,7 @@ use super::payoff::Following;
 use crate::basket::NewLeg;
 use crate::chain_view;
 use crate::instrument::Instrument;
+use crate::margins::Needed;
 use crate::payoff_view::{self, PayoffView};
 use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::strategy_view::{Around, Outlook, StrategySettings};
@@ -65,6 +68,10 @@ pub struct StrategyPanel {
     widest: u32,
     legs: Vec<NewLeg>,
     view: Option<PayoffView>,
+    /// What the broker would block for the legs.
+    needed: Entity<Needed>,
+    /// Whether it was drawn since the broker was last asked about them.
+    drawn: bool,
     follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -91,6 +98,9 @@ impl StrategyPanel {
             }
         });
         let settings = StrategySettings::saved(saved);
+        let engine = h.practice.read(cx).engine().clone();
+        let needed = cx.new(|_| Needed::new(engine));
+        let on_needed = cx.observe(&needed, |_, _, cx| cx.notify());
         let mut panel = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
@@ -100,10 +110,12 @@ impl StrategyPanel {
             expiries: Vec::new(),
             legs: Vec::new(),
             view: None,
+            needed,
+            drawn: false,
             follows: Following::default(),
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_look, on_links],
+            _subs: vec![on_tick, on_look, on_links, on_needed],
         };
         panel.follow(cx);
         panel.rebuild(cx);
@@ -150,10 +162,17 @@ impl StrategyPanel {
             let legs = s.preset.legs(&on, s.gap, s.lots);
             let basket = s.preset.basket(&on, s.gap, s.lots);
             let view = payoff_view::build(&prices, &basket, 0, prices.now());
-            Some((expiries, s.preset.widest_gap(&on), legs, view))
+            let orders = basket.orders(&prices.tradable()).unwrap_or_default();
+            Some((expiries, s.preset.widest_gap(&on), legs, view, orders))
         });
         let before = std::mem::take(&mut self.legs);
-        (self.expiries, self.widest, self.legs, self.view) = built.unwrap_or_default();
+        let orders;
+        (self.expiries, self.widest, self.legs, self.view, orders) = built.unwrap_or_default();
+        // One that is not on the screen does not ask the broker.
+        if std::mem::take(&mut self.drawn) {
+            self.needed
+                .update(cx, |needed, cx| needed.follow_legs(&self.h, orders, cx));
+        }
         if self.legs != before {
             self.ask(cx);
         }
@@ -274,19 +293,31 @@ pub fn screen(
     }
 }
 
+/// `screen` with the margin its legs need among its figures.
+fn with_margin(mut screen: Strategy, margin: Option<Shown>) -> Strategy {
+    if let (Some(body), Some(margin)) = (screen.body.as_mut(), margin) {
+        let mut figure = Figure::new(w::MARGIN, margin.value);
+        figure.under = margin.saved.map(|saved| (saved, Tone::Up));
+        body.figures.push(figure);
+        screen.notes.extend(margin.note);
+    }
+    screen
+}
+
 impl ScreenPanel for StrategyPanel {
     fn screen(&self, cx: &App) -> Screen {
         if !self.h.market.read(cx).has_prices() {
             return super::payoff::no_market_data();
         }
-        Screen::Strategy(Box::new(screen(
+        let shown = screen(
             self.settings,
             self.underlying,
             &self.expiries,
             self.widest,
             &self.legs,
             self.view.as_ref(),
-        )))
+        );
+        Screen::Strategy(Box::new(with_margin(shown, self.needed.read(cx).shown())))
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -421,6 +452,7 @@ impl Panel for StrategyPanel {
 }
 impl Render for StrategyPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.drawn = true;
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,
@@ -481,6 +513,22 @@ mod tests {
         assert!(shown.can_add);
         assert!(shown.body.is_some());
         assert_eq!(shown.missing, None);
+        let needs = |saved: Option<&str>| {
+            Some(Shown {
+                value: "₹48,200".into(),
+                saved: saved.map(Into::into),
+                note: Some("From the broker.".into()),
+            })
+        };
+        let figures = |shown: &Strategy| shown.body.clone().expect("body").figures;
+        let with = with_margin(shown.clone(), needs(Some("less")));
+        assert_eq!(figures(&with).len(), figures(&shown).len() + 1);
+        assert_eq!(
+            figures(&with).last().expect("one").under,
+            Some(("less".to_owned(), Tone::Up))
+        );
+        assert_eq!(with.notes.len(), shown.notes.len() + 1);
+        assert_eq!(with_margin(shown.clone(), None), shown);
         // Nothing to add, nothing pressed, and why.
         let none = screen(s, on.underlying, &expiries, 0, &[], None);
         assert!(!none.can_add && !none.steppers[0].up && !none.steppers[0].down);

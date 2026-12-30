@@ -1393,6 +1393,10 @@ the strategy builder per position (lots × lot size), each labelled.
   the Practice account. A leg may be on any listed expiry; one on an
   expiry that does not trade here, or over 5 lots, has the basket refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
+  With a broker account signed in, it shows the margin that broker would block
+  for the legs together, and how much the hedge takes off where the broker says
+  so. The broker is asked once the legs have stood still, and not for a widget
+  that is hidden.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, their ratio, the
   probability of profit and the net Greeks, from the core's
@@ -1401,7 +1405,8 @@ the strategy builder per position (lots × lot size), each labelled.
   share with options, built on the listed strikes around the money on the
   chosen expiry, with their payoff and Greeks before **Add to basket**. The
   strike gap goes no wider than the listed strikes allow, and a strategy
-  they cannot make says so.
+  they cannot make says so. It shows the margin the legs need, as the basket
+  does.
 - **P&L dashboard.** In Practice, the Practice account's P&L of the day by
   position. With no mode it says so.
 

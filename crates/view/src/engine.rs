@@ -739,6 +739,10 @@ pub mod route {
     /// The [`account_reading`] of what the broker has lent on margin-funded
     /// shares, as an estimate.
     pub const MTF_LOANS: &str = "mtf-loans";
+    /// What the broker would block for orders placed together (POST; as
+    /// [`account_reading`]). Nothing is placed. Answers with
+    /// [`BasketMargin`](crate::basket_margin::BasketMargin).
+    pub const BASKET_MARGIN: &str = "basket-margin";
     /// The [`account_reading`] of which shares may be sold.
     pub const SELL_APPROVAL: &str = "approval";
     /// Has the depository send the person their TPIN; as [`account_reading`].
