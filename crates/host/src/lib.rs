@@ -24,6 +24,7 @@
 
 pub mod address;
 pub mod backups;
+pub mod brief;
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
@@ -65,6 +66,7 @@ use tokio::sync::watch;
 
 use crate::address::AddressRoutes;
 use crate::backups::BackupRoutes;
+use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
@@ -104,6 +106,7 @@ pub struct Host {
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
     scan: Option<ScanRoutes>,
+    brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
@@ -140,6 +143,7 @@ impl Host {
             daily: None,
             results: None,
             scan: None,
+            brief: None,
             strategy_tests: None,
             overnight: None,
             status: None,
@@ -249,6 +253,13 @@ impl Host {
     #[must_use]
     pub fn with_daily(mut self, routes: DailyRoutes) -> Self {
         self.daily = Some(routes);
+        self
+    }
+
+    /// Writes the morning brief's question and keeps its answer.
+    #[must_use]
+    pub fn with_brief(mut self, routes: BriefRoutes) -> Self {
+        self.brief = Some(routes);
         self
     }
 
@@ -374,6 +385,11 @@ impl Host {
             && ResultsRoutes::serves(request.method(), request.uri().path())
         {
             return results.handle(request, peer).await;
+        }
+        if let Some(brief) = &self.brief
+            && BriefRoutes::serves(request.uri().path())
+        {
+            return brief.handle(request, peer).await;
         }
         if let Some(scan) = &self.scan
             && ScanRoutes::serves(request.method(), request.uri().path())

@@ -45,6 +45,8 @@ pub struct News {
     pub publisher: String,
     /// When FlintTrade had it.
     pub known_at: IstDateTime,
+    /// The symbols it was published about; none when that is not known.
+    pub symbols: Vec<String>,
     /// Its title.
     pub title: String,
     /// Its text, or the start of it.
@@ -149,6 +151,7 @@ impl Morning<'_> {
                     "publisher": plain(&news.publisher, MAX_TITLE),
                     "time": clock(news.known_at.time()),
                     "date": news.known_at.date().to_string(),
+                    "symbols": news.symbols,
                     "title": plain(&news.title, MAX_TITLE),
                     "text": plain(&news.text, MAX_TEXT),
                 })
@@ -168,6 +171,12 @@ impl Morning<'_> {
             .collect();
         let words = |max: usize| serde_json::json!({"type": "string", "maxLength": max});
         let list = |items: serde_json::Value| serde_json::json!({"type": "array", "items": items});
+        // An enum of nothing is no schema.
+        let playbooks_off = if self.playbooks.is_empty() {
+            serde_json::json!({"type": "array", "items": {"type": "string"}, "maxItems": 0})
+        } else {
+            list(serde_json::json!({"type": "string", "enum": self.playbooks}))
+        };
         Ask {
             name: "day_brief",
             system: "You write the morning brief for a program that trades on Indian exchanges. \
@@ -194,9 +203,7 @@ impl Morning<'_> {
                 "properties": {
                     "risk": {"type": "string", "enum": ["usual", "raised", "high"]},
                     "summary": words(MAX_SUMMARY),
-                    "playbooks_off": list(serde_json::json!({
-                        "type": "string", "enum": self.playbooks,
-                    })),
+                    "playbooks_off": playbooks_off,
                     "pauses": list(serde_json::json!({
                         "type": "object",
                         "properties": {
@@ -268,7 +275,12 @@ impl Morning<'_> {
             });
         }
         pauses.sort_by_key(|pause| pause.from);
-        let planned = self.known_events().map(|event| event.risk).max();
+        // One company's results do not make the whole day risky.
+        let planned = self
+            .known_events()
+            .filter(|event| event.symbols.is_empty())
+            .map(|event| event.risk)
+            .max();
         Ok(Brief {
             version: version.to_owned(),
             day: self.day,

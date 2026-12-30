@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::data::nse_delivery::{self, Delivery};
-use flinttrade_core::data::nse_events::{self, Event, EventKind, Terms};
+use flinttrade_core::data::nse_events::{self, Event, EventKind, Term, Terms};
 use flinttrade_core::data::nse_settlement::{self, Settlement};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::nse_daily::DailyFileError;
@@ -395,6 +395,24 @@ fn parse(text: Option<&str>, key: &str, today: Date) -> Option<(String, (Date, D
     fits.then_some((named, (from, to)))
 }
 
+/// Whether an action changes what one share is, and so its price and volume.
+/// One whose words name nothing known may.
+pub(crate) fn changes_shares(purpose: &str) -> bool {
+    let does = Terms::read(purpose).does;
+    does.is_empty()
+        || does.iter().any(|term| {
+            matches!(
+                term,
+                Term::Split
+                    | Term::Consolidation
+                    | Term::Bonus
+                    | Term::Rights
+                    | Term::CapitalReduction
+                    | Term::Restructure
+            )
+        })
+}
+
 /// The routes.
 #[derive(Clone)]
 pub struct DailyRoutes {
@@ -440,6 +458,26 @@ impl DailyRoutes {
         let as_of = self.delivery.clock.now();
         self.delivery
             .with_store(move |store| store.usual(days, least, as_of))
+            .await
+    }
+
+    /// What NSE told of these companies on the days `told`, and the days with
+    /// no file. `None` when the store refuses.
+    pub(crate) async fn told(
+        &self,
+        symbols: Vec<String>,
+        told: (Date, Date),
+    ) -> Option<(Vec<Told>, Vec<Date>)> {
+        self.events.fill(told).await?;
+        let as_of = self.events.clock.now();
+        self.events
+            .with_store(move |store| {
+                let mut found = Vec::new();
+                for symbol in &symbols {
+                    found.extend(store.read(symbol, told, as_of)?);
+                }
+                Ok((found, store.missing(told)?))
+            })
             .await
     }
 
@@ -599,7 +637,7 @@ fn told(found: &Told) -> Value {
         }
         EventKind::Meeting => json!({
             "moved_from": day(event.moved_from),
-            "for_results": event.purpose.to_ascii_lowercase().contains("financial results"),
+            "for_results": event.is_for_results(),
         }),
         EventKind::Results => json!({}),
     };
