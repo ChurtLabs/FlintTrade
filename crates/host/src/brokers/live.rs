@@ -16,12 +16,13 @@ use flinttrade_brokers::account::MarginFor;
 use flinttrade_brokers::{BrokerAccount, BrokerSession, ReadError};
 use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
-use flinttrade_core::accounts::today::{self, Net, Price};
+use flinttrade_core::accounts::today::{self, Greek, Net, Price};
 use flinttrade_core::brokers::Broker;
-use flinttrade_core::codes::{Exchange, Product};
+use flinttrade_core::codes::{Exchange, OptionKind, Product};
+use flinttrade_core::instrument::symbol::{ContractExpiry, parse_contract};
+use flinttrade_core::instrument::{InstrumentKind, SymbolStyle};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::closed::{Carried, Fill};
-use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::live::{
     LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, reduces,
 };
@@ -32,6 +33,7 @@ use time::{OffsetDateTime, PrimitiveDateTime};
 use tokio::runtime::Handle;
 
 use super::Accounts;
+use super::names::{Called, Names};
 use crate::link::AccountRef;
 use crate::prices::hub::Clock;
 
@@ -64,6 +66,10 @@ pub(super) struct Desk {
     pub(super) account: AccountRef,
     broker: Arc<dyn BrokerAccount>,
     pub(super) session: Arc<BrokerSession>,
+    /// Which broker it is at.
+    pub(super) at: Broker,
+    /// What that broker calls each contract.
+    names: Called,
 }
 
 /// When an account's books were read, in which session, and the books.
@@ -72,7 +78,7 @@ type Kept = (Instant, Arc<BrokerSession>, Arc<Books>);
 /// The Live account reads over the accounts signed in here.
 pub struct LiveReads {
     accounts: Arc<Accounts>,
-    listings: Arc<LoadedListings>,
+    names: Names,
     market: Arc<LoadedMarket>,
     clock: Arc<dyn Clock>,
     runtime: Handle,
@@ -95,8 +101,12 @@ fn filled_at(text: &str) -> Option<IstDateTime> {
         "[day]-[month repr:short case_sensitive:false]-[year] [hour]:[minute]:[second]"
     );
     let plain = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    let numbered = format_description!("[day]-[month]-[year] [hour]:[minute]:[second]");
+    let time_first = format_description!("[hour]:[minute]:[second] [day]-[month]-[year]");
     PrimitiveDateTime::parse(text, named)
         .or_else(|_| PrimitiveDateTime::parse(text, plain))
+        .or_else(|_| PrimitiveDateTime::parse(text, numbered))
+        .or_else(|_| PrimitiveDateTime::parse(text, time_first))
         .ok()
         .map(|at| IstDateTime::from_offset(at.assume_offset(offset!(+5:30))))
 }
@@ -111,7 +121,16 @@ fn is_option(exchange: Exchange, symbol: &str) -> bool {
     !matches!(exchange, Exchange::Nse | Exchange::Bse)
         && (symbol.ends_with("CE")
             || symbol.ends_with("PE")
-            || symbol.split(' ').any(|word| matches!(word, "CE" | "PE")))
+            || symbol.split(' ').any(|word| matches!(word, "CE" | "PE"))
+            || strike_last(symbol))
+}
+
+/// Whether a symbol ends as TradeSmart writes an option's on NSE: the
+/// expiry's year, `C` or `P`, then the strike (`NIFTY29DEC26C24500`).
+fn strike_last(symbol: &str) -> bool {
+    let start = symbol.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let year = start.strip_suffix(['C', 'P']).unwrap_or_default();
+    start.len() < symbol.len() && year.ends_with(|c: char| c.is_ascii_digit())
 }
 
 fn whole_book<T>(book: Result<Book<T>, ReadError>) -> Option<Vec<T>> {
@@ -163,19 +182,19 @@ impl Books {
 }
 
 impl LiveReads {
-    /// The reads over `accounts`, naming instruments by `listings` and days
+    /// The reads over `accounts`, naming instruments by `names` and days
     /// by `market`. They block on `runtime`, so call them off its threads.
     #[must_use]
     pub fn new(
         accounts: Arc<Accounts>,
-        listings: Arc<LoadedListings>,
+        names: Names,
         market: Arc<LoadedMarket>,
         clock: Arc<dyn Clock>,
         runtime: Handle,
     ) -> Self {
         Self {
             accounts,
-            listings,
+            names,
             market,
             clock,
             runtime,
@@ -189,14 +208,12 @@ impl LiveReads {
             .ok()
     }
 
-    /// The account `selector` (`upstox:main`) names, when it is signed in.
-    /// The contract files name instruments by Upstox's keys, so an account
-    /// at another broker is not read here yet.
+    /// The account `selector` (`upstox:main`) names, when it is signed in at
+    /// a broker whose names for contracts are known.
     pub(super) fn desk(&self, selector: &str) -> Option<Desk> {
         let (adapter, name) = selector.split_once(':')?;
-        if adapter != Broker::Upstox.code() {
-            return None;
-        }
+        let at = Broker::from_code(adapter)?;
+        let names = self.names.of(at)?;
         let account = AccountRef::parse(&format!("{adapter}/{name}"))?;
         let broker = Arc::clone(self.accounts.broker(adapter)?);
         self.runtime.block_on(self.accounts.wake());
@@ -205,6 +222,8 @@ impl LiveReads {
             account,
             broker,
             session,
+            at,
+            names,
         })
     }
 
@@ -212,8 +231,8 @@ impl LiveReads {
         self.clock.now()
     }
 
-    pub(super) fn listings(&self) -> &LoadedListings {
-        &self.listings
+    pub(super) const fn names(&self) -> &Names {
+        &self.names
     }
 
     pub(super) const fn runtime(&self) -> &Handle {
@@ -222,7 +241,7 @@ impl LiveReads {
 
     /// The contract's last price, asked of the broker now.
     pub(super) fn last_price(&self, desk: &Desk, exchange: &str, symbol: &str) -> Option<Decimal> {
-        let key = self.listings.key(exchange, symbol, self.clock.now())?;
+        let key = desk.names.key(exchange, symbol, self.clock.now())?;
         let asked = [key];
         let prices = self.wait(desk.broker.prices(&desk.session, &asked))?;
         let prices = self.heard(desk, prices)?;
@@ -290,17 +309,23 @@ impl LiveReads {
 
     /// FlintTrade's symbol for a broker's instrument, else the broker's own:
     /// it still counts as held, and matches no order's.
-    fn symbol(&self, exchange: Exchange, key: &str, brokers: &str, at: IstDateTime) -> String {
-        self.listings
+    fn symbol(
+        names: &Called,
+        exchange: Exchange,
+        key: &str,
+        brokers: &str,
+        at: IstDateTime,
+    ) -> String {
+        names
             .symbol(exchange.code(), key, at)
             .unwrap_or_else(|| brokers.to_owned())
     }
 
-    fn held(&self, added: &Added, at: IstDateTime) -> Vec<LivePosition> {
+    fn held(names: &Called, added: &Added, at: IstDateTime) -> Vec<LivePosition> {
         let row =
             |exchange: Exchange, key: &str, symbol: &str, product: Product, units: Decimal| {
                 LivePosition {
-                    symbol: self.symbol(exchange, key, symbol, at),
+                    symbol: Self::symbol(names, exchange, key, symbol, at),
                     exchange: exchange.code().to_owned(),
                     product: product.code().to_owned(),
                     quantity: units.normalize().to_string(),
@@ -335,7 +360,7 @@ impl LiveReads {
         nets.chain(odd).collect()
     }
 
-    fn resting(&self, books: &Books, at: IstDateTime) -> Option<Vec<OpenOrder>> {
+    fn resting(names: &Called, books: &Books, at: IstDateTime) -> Option<Vec<OpenOrder>> {
         books
             .orders
             .as_ref()?
@@ -344,7 +369,13 @@ impl LiveReads {
             .map(|order| {
                 Some(OpenOrder {
                     order_id: order.order_id.clone(),
-                    symbol: self.symbol(order.exchange, &order.instrument, &order.symbol, at),
+                    symbol: Self::symbol(
+                        names,
+                        order.exchange,
+                        &order.instrument,
+                        &order.symbol,
+                        at,
+                    ),
                     exchange: order.exchange.code().to_owned(),
                     side: order.side,
                     product: order.product,
@@ -361,7 +392,7 @@ impl LiveReads {
     /// it is not known, as once it has traded today, the previous close
     /// stands in, as in the day's profit or loss.
     fn carried(
-        &self,
+        names: &Called,
         nets: &[Net],
         prices: &BTreeMap<String, Price>,
         at: IstDateTime,
@@ -370,7 +401,7 @@ impl LiveReads {
             .filter(|net| !net.opening.is_zero())
             .map(|net| {
                 Some(Carried {
-                    symbol: self.symbol(net.exchange, &net.instrument, &net.symbol, at),
+                    symbol: Self::symbol(names, net.exchange, &net.instrument, &net.symbol, at),
                     exchange: net.exchange.code().to_owned(),
                     product: net.product.code().to_owned(),
                     quantity: whole(net.opening)?,
@@ -382,7 +413,7 @@ impl LiveReads {
             .collect()
     }
 
-    fn fills(&self, books: &Books, at: IstDateTime) -> Option<Vec<Fill>> {
+    fn fills(names: &Called, books: &Books, at: IstDateTime) -> Option<Vec<Fill>> {
         let mut fills = books
             .trades
             .as_ref()?
@@ -390,7 +421,13 @@ impl LiveReads {
             .map(|trade| {
                 Some(Fill {
                     order_id: trade.order_id.clone(),
-                    symbol: self.symbol(trade.exchange, &trade.instrument, &trade.symbol, at),
+                    symbol: Self::symbol(
+                        names,
+                        trade.exchange,
+                        &trade.instrument,
+                        &trade.symbol,
+                        at,
+                    ),
                     exchange: trade.exchange.code().to_owned(),
                     product: trade.product.code().to_owned(),
                     side: trade.side,
@@ -442,8 +479,50 @@ impl LiveReads {
             .map(|(key, _)| *key)
             .collect();
         let options: Vec<String> = options.into_iter().map(ToOwned::to_owned).collect();
-        let each = self.wait(desk.broker.greeks(&desk.session, &options))?;
-        today::greeks(&held, &resting, &added, &self.heard(desk, each)?)
+        let each = match self.wait(desk.broker.greeks(&desk.session, &options))? {
+            Err(ReadError::Unsupported) => self.worked_out(desk, &options)?,
+            each => self.heard(desk, each)?,
+        };
+        today::greeks(&held, &resting, &added, &each)
+    }
+
+    /// The Greeks of `options` at a broker that gives none, from the last
+    /// prices of each and of what it is on. `None` unless all are known.
+    fn worked_out(&self, desk: &Desk, options: &[String]) -> Option<BTreeMap<String, Greek>> {
+        let now = self.clock.now();
+        let mut terms = Vec::new();
+        for key in options {
+            let exchange = [Exchange::Nfo, Exchange::Bfo]
+                .into_iter()
+                .find(|exchange| desk.names.symbol(exchange.code(), key, now).is_some())?;
+            let symbol = desk.names.symbol(exchange.code(), key, now)?;
+            let contract = parse_contract(SymbolStyle::Canonical, &symbol)?;
+            let ContractExpiry::Date(expiry) = contract.expiry else {
+                return None;
+            };
+            let kind = match contract.kind {
+                InstrumentKind::Call => OptionKind::Call,
+                InstrumentKind::Put => OptionKind::Put,
+                _ => return None,
+            };
+            let on = desk
+                .names
+                .underlying_key(exchange.code(), &contract.underlying)?;
+            terms.push((key, kind, contract.strike?, expiry, on));
+        }
+        let mut asked: BTreeSet<&String> = terms.iter().map(|(.., on)| on).collect();
+        asked.extend(options);
+        let asked: Vec<String> = asked.into_iter().cloned().collect();
+        let prices = self.wait(desk.broker.prices(&desk.session, &asked))?;
+        let prices = self.heard(desk, prices)?;
+        terms
+            .into_iter()
+            .map(|(key, kind, strike, expiry, on)| {
+                let (last, on) = (prices.get(key)?.last, prices.get(&on)?.last);
+                let greek = today::greek(kind, strike, expiry, now, last, on)?;
+                Some((key.clone(), greek))
+            })
+            .collect()
     }
 }
 
@@ -451,11 +530,12 @@ impl LiveAccounts for LiveReads {
     fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs> {
         let now = self.clock.now();
         let calendar = self.market.calendar(&order.exchange, now.date())?;
-        let key = self.listings.key(&order.exchange, &order.symbol, now)?;
         let desk = self.desk(selector)?;
+        let names = &desk.names;
+        let key = names.key(&order.exchange, &order.symbol, now)?;
         let books = self.books(&desk)?;
         let added = books.add_up();
-        let positions = self.held(&added, now);
+        let positions = Self::held(names, &added, now);
 
         let mut asked = today::priced(&added.nets);
         asked.insert(&key);
@@ -467,8 +547,7 @@ impl LiveAccounts for LiveReads {
 
         // An order that only closes a position is not held back for want of
         // its Greeks.
-        let closes = self
-            .resting(&books, now)
+        let closes = Self::resting(names, &books, now)
             .is_some_and(|resting| reduces(order, &positions, &resting));
         let (net_delta, net_vega) = if closes {
             (0.0, 0.0)
@@ -476,8 +555,8 @@ impl LiveAccounts for LiveReads {
             self.greeks(&desk, &books, &added.nets, (order, &key))?
         };
 
-        let carried = self.carried(&added.nets, &prices, now);
-        let fills = self.fills(&books, now);
+        let carried = Self::carried(names, &added.nets, &prices, now);
+        let fills = Self::fills(names, &books, now);
         let used = books.funds.as_ref().and_then(|funds| funds.used);
         let sound = books.all()
             && added.odd.is_empty()
@@ -514,15 +593,16 @@ impl LiveAccounts for LiveReads {
     }
 
     fn open_orders(&self, selector: &str) -> Option<Vec<OpenOrder>> {
-        let books = self.books(&self.desk(selector)?)?;
-        self.resting(&books, self.clock.now())
+        let desk = self.desk(selector)?;
+        let books = self.books(&desk)?;
+        Self::resting(&desk.names, &books, self.clock.now())
     }
 
     fn required_margin(&self, selector: &str, order: &OrderBody) -> Option<Decimal> {
-        let instrument = self
-            .listings
-            .key(&order.exchange, &order.symbol, self.clock.now())?;
         let desk = self.desk(selector)?;
+        let instrument = desk
+            .names
+            .key(&order.exchange, &order.symbol, self.clock.now())?;
         let asked = MarginFor {
             instrument,
             side: order.side,
@@ -535,7 +615,47 @@ impl LiveAccounts for LiveReads {
     }
 
     fn positions(&self, selector: &str) -> Option<Vec<LivePosition>> {
-        let books = self.books(&self.desk(selector)?)?;
-        Some(self.held(&books.add_up(), self.clock.now()))
+        let desk = self.desk(selector)?;
+        let books = self.books(&desk)?;
+        Some(Self::held(&desk.names, &books.add_up(), self.clock.now()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::{Exchange, filled_at, is_option};
+
+    #[test]
+    fn an_option_is_known_however_a_broker_names_it() {
+        for symbol in [
+            "NIFTY29DEC2624500CE",
+            "NIFTY26DEC24500PE",
+            "NIFTY 24500 CE 29 DEC 26",
+            "NIFTY29DEC26C24500",
+            "M&M29DEC26P102.5",
+        ] {
+            assert!(is_option(Exchange::Nfo, symbol), "{symbol}");
+        }
+        for symbol in ["NIFTY29DEC26F", "NIFTY26DECFUT", "NIFTY FUT 29 DEC 26"] {
+            assert!(!is_option(Exchange::Nfo, symbol), "{symbol}");
+        }
+        assert!(!is_option(Exchange::Nse, "RELIANCE"), "a share");
+    }
+
+    #[test]
+    fn a_fills_time_is_read_however_a_broker_writes_it() {
+        for text in [
+            "2026-12-02T09:31:03+05:30",
+            "02-Dec-2026 09:31:03",
+            "2026-12-02 09:31:03",
+            "02-12-2026 09:31:03",
+            "09:31:03 02-12-2026",
+        ] {
+            let at = filled_at(text).map(|at| at.as_offset());
+            assert_eq!(at, Some(datetime!(2026-12-02 09:31:03 +5:30)), "{text}");
+        }
+        assert_eq!(filled_at("09:31:03"), None, "no day");
     }
 }

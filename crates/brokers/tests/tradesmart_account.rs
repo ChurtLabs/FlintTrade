@@ -137,6 +137,7 @@ fn funds_add_up_what_tradesmart_keeps_apart() {
     let funds = run(broker.tradesmart().funds(&session())).expect("funds");
     assert_eq!(funds.available, number("113000.25"));
     assert_eq!(funds.cash, Some(number("100000.50")));
+    assert_eq!(funds.opening, Some(number("100000.50")));
     assert_eq!(funds.pledged, None);
     assert_eq!(funds.margin_from_pledge, Some(number("40000")));
     assert_eq!(funds.used, Some(number("30000.25")));

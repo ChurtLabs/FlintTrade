@@ -124,8 +124,9 @@ is by default on Linux and macOS:
 - **What sends a Live order, not in use.** A Live place, change or cancel
   that passes its admission is handed to `engine::live_orders::LiveOrders`.
   The app binds `LiveLocked`, which answers `live_path_locked` and sends
-  nothing. `flinttrade_host::brokers::orders::LiveWriter` sends to Upstox
-  through the gate and `WriteRouter`, and the host binds it only when
+  nothing. `flinttrade_host::brokers::orders::LiveWriter` sends to Upstox,
+  Zerodha, TradeSmart or Delta Exchange, whichever the account is at, through
+  the gate and `WriteRouter`, and the host binds it only when
   `LIVE_ORDERS_OPEN` is true; it is `false`. One write at a time is made on
   an account: its last checks read the account with the write before it in,
   and the kill switch is read again as a write leaves. The engine's state is
@@ -136,18 +137,36 @@ is by default on Linux and macOS:
   broker is in the audit log with its outcome (accepted, refused or
   unknown), who sent it and the order; a write that never left is not. The
   record is written after the answer, so a crash in between loses it. A
-  bracket and exit-all are never handed over. Tried only against a stand-in Upstox.
+  bracket and exit-all are never handed over. Tried only against a stand-in
+  for each broker.
 
   An order is saved in `live_attempts.sqlite` before it is sent and removed
-  once Upstox has answered. One with no clear answer, or in flight at a crash,
+  once the broker has answered. One with no clear answer, or in flight at a crash,
   holds back new orders on its account after a restart too, until the next
-  day: every order sent here is good for the day at most, and what it did is
-  then in the positions. Cancels still go. When the record cannot be saved
+  day: an order sent here is good for the day at most, and what it did is
+  then in the positions. Delta Exchange has no order for the day, so there it
+  holds until it is settled. Cancels still go. When the record cannot be saved
   nothing but a cancel is sent.
 
   Before `LIVE_ORDERS_OPEN` may be true: a screen that settles an order whose
   outcome is unknown on the same day;
   the daily-loss breaker's caller (row 62); brackets and exit-all; and the owner's yes.
+- **What TradeSmart's documents leave open.** Not tried with a real account:
+  how a market order's price protection is counted, so none is sent; how
+  long an order's tag may be; how the used part of a margin-funded holding
+  moves in the day; whether MCX quantities are lots or units, so commodity
+  orders stay refused; and that the cash it gives is what the day began
+  with, which the daily loss limit counts from. If that cash fell during the
+  day the limit would be reached sooner, never later.
+- **What still holds back Delta Exchange.** A change that adds nothing, a
+  cancel and closing everything can go; a new order is refused before it
+  reaches the sender, because the checks it needs are made for Indian markets
+  in rupees. Still to do: a calendar that never closes for `CRYPTO` (the
+  order table calls it `DELTA`); limits, the daily loss and the price guard
+  in the account's own currency, which must never be compared with rupees as
+  they are; the day's opening capital; and the options' Greeks, whose units
+  Delta does not document. Not tried with a real account: what Delta answers
+  for a contract with no position, and a halted contract's exit.
 - **The engine's routes in the host, behind a switch.** With
   `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
   routes above itself and Flask keeps the rest. Sessions are checked as the
@@ -191,7 +210,7 @@ is by default on Linux and macOS:
 | 2 | The desk sends a Practice order only on an engine reading from the last 30 seconds: Practice, Live locked, a broker connected. With no mode or in Live it sends nothing. | `desk-core::order_gate::order_gate` | `practice_orders_are_refused_unless_the_engine_confirms_practice`, `with_no_mode_or_in_live_nothing_is_sent` (`desk/src/order_gate.rs`) | matches |
 | 3 | Practice closes open MIS positions at the square-off time (shares, futures and options, and MCX each at their own); NRML and CNC are not touched. | `core::practice::PracticeConfig::square_off_due`, `PracticeBook::intraday_due`, `PracticeBook::square_off_all` | `square_off_is_due_from_its_minute` (`core/src/practice/config.rs`), `practice_squares_off_only_open_mis_positions_once_their_time_has_come` | matches |
 | 4 | A square-off price must be a tick no older than 120 seconds; a position with no fresh price stays open and is tried again. | `core::practice::PracticeBook::square_off_intraday`, `SQUARE_OFF_MARK_MAX_AGE_SECONDS` (added): on a due trading exchange it cancels the resting MIS orders and closes each MIS position at a tick no older than 120 seconds; the others are listed under `needs_price` and stay open. | `practice_square_off_needs_a_tick_no_older_than_120_seconds` | matches |
-| 5 | Live stays locked: the desk has no Live control, and only Upstox may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. The app binds `engine::live_orders::LiveLocked`; `host::brokers::orders::LiveWriter` calls the router and is bound only when `LIVE_ORDERS_OPEN`, which is `false` (added). | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`), `an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open` (`host/tests/brokers.rs`) | deliberate difference (`broker-write-locks`) |
+| 5 | Live stays locked: the desk has no Live control, and only Upstox, Zerodha, TradeSmart and Delta Exchange may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. The app binds `engine::live_orders::LiveLocked`; `host::brokers::orders::LiveWriter` calls the router and is bound only when `LIVE_ORDERS_OPEN`, which is `false` (added). | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`), `an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open` (`host/tests/brokers.rs`) | deliberate difference (`broker-write-locks`) |
 | 6 | The mode changes only from a screen: `POST /v1/auth/mode` and `/v1/auth/live` refuse the API key and automation with 403 `mode_switch_screen_only`. | `engine::mode_switch::handle`, `screen_switch_refusal` (added): the API key and in-process automation (`InProcess`, which no HTTP request can carry) are refused before the body, PIN or session is read; the switch itself is never called. | `the_mode_switch_refuses_the_api_key_and_in_process_automation_before_reading_anything` (`engine/tests/modes.rs`) | matches |
 | 7 | A mode that cannot be read sends nothing: a missing claim is 401, an unknown one 400. | `Mode::from_code` reads only `practice` and `live`; `engine::session::order_mode`, `mode_claim` (added): no session or no claim is 401, a claim that is not text or names no mode 400, Example 403 `mode_blocked`, on place, modify, cancel and cancel-all. | `a_missing_claim_is_401_and_an_unknown_or_unreadable_one_400` (`engine/tests/modes.rs`) | matches |
 
@@ -316,7 +335,7 @@ is by default on Linux and macOS:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 90 | On Live, MARKET and SL-M are refused for every instrument and actor; a LIMIT needs a positive price and last price, an SL a positive price and trigger, and neither may be worse than that reference by more than 5 % or ₹2; nothing is converted. | `brokers::live::check`, `LiveBand::l1_default`. Still fixed here: the broker's order path has to take the user's own price guard when it is wired. | `default_is_l1s_band`, `a_limit_is_guarded_only_on_the_side_that_fills_badly`, `a_stop_is_guarded_from_its_trigger_and_an_exits_stop_is_not`, `a_change_that_names_no_side_is_held_to_both`, `no_price_or_reference_is_refused` (`brokers/src/live.rs`), `live_limits_need_a_last_price_and_the_band`, `a_live_modify_goes_as_a_banded_limit` | deliberate difference (`live-limit-band`) |
+| 90 | On Live, MARKET and SL-M are refused for every instrument and actor; a LIMIT needs a positive price and last price, an SL a positive price and trigger, and neither may be worse than that reference by more than 5 % or ₹2 (5 % alone at Delta Exchange, priced in dollars); nothing is converted. | `brokers::live::check`, `LiveBand::l1_default`. Still fixed here: the broker's order path has to take the user's own price guard when it is wired. | `default_is_l1s_band`, `a_limit_is_guarded_only_on_the_side_that_fills_badly`, `a_stop_is_guarded_from_its_trigger_and_an_exits_stop_is_not`, `a_change_that_names_no_side_is_held_to_both`, `no_price_or_reference_is_refused` (`brokers/src/live.rs`), `live_limits_need_a_last_price_and_the_band`, `a_live_modify_goes_as_a_banded_limit` | deliberate difference (`live-limit-band`) |
 | 91 | The write router runs: broker lock, read-only session, gate, Practice refused, the Live LIMIT-with-band rule, order rules and budget, exit cap, algo tag, rate cap, then the write. | `WriteRouter::place`, `modify`, `cancel`. The exit cap finds the position by Upstox's key, as Upstox writes an option's name its own way (`upstox-exit-by-key`). | the router tests in `brokers/tests/router.rs`, `an_options_exit_finds_its_position_by_upstoxs_key` among them | deliberate difference (`upstox-exit-by-key`) |
 | 92 | The shadow is observe-only and runs the Rust check on the same inputs as the Python's. | `core::safety::shadow::run` | `shadow_requests_answer_as_the_composite_vectors`, the four tests in `core/src/safety/shadow.rs` | matches |
 | 93 | A context expires 10 seconds after it is minted and is signed with HMAC-SHA256. | `gate::DEFAULT_TTL_SECONDS`, `SafetyContext::verify` | `boundary_vectors`, `mint_vectors`, `contexts_the_engine_minted_verify_here` | matches |

@@ -1,4 +1,4 @@
-//! Live orders to Upstox from the accounts signed in here: [`LiveWriter`] is
+//! Live orders from the accounts signed in here: [`LiveWriter`] is
 //! the engine's [`LiveOrders`] over the broker crate's router and adapter.
 //!
 //! The app does not use it: while [`LIVE_ORDERS_OPEN`] is false the engine
@@ -18,12 +18,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use flinttrade_brokers::delta::{DeltaAccount, DeltaAdapter};
 use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
     AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
 };
-use flinttrade_brokers::upstox::{InstrumentResolver, SdkTransport, UpstoxAdapter, UpstoxSession};
-use flinttrade_brokers::{AccessToken, WriteError};
+use flinttrade_brokers::tradesmart::{TradeSmartAccount, TradeSmartAdapter};
+use flinttrade_brokers::upstox::{SdkTransport, UpstoxAdapter, UpstoxSession};
+use flinttrade_brokers::zerodha::{ZerodhaAccount, ZerodhaAdapter};
+use flinttrade_brokers::{AccessToken, Broker as Adapter, WriteError};
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::{AiSource, is_bound};
 use flinttrade_core::brokers::{Broker, BrokerErrorKind};
@@ -38,7 +41,6 @@ use flinttrade_core::safety::gate::{
 use flinttrade_core::safety::lifecycle::{LifecycleError, LifecycleLedger};
 use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
-use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
 use flinttrade_engine::practice::rate_refusal;
@@ -49,14 +51,16 @@ use http::StatusCode;
 use serde_json::{Value, json};
 use upstox_client::apis::configuration::Configuration;
 
+use super::catalogue;
 use super::live::LiveReads;
+use super::names::{KiteKeys, TradeSmartKeys, UpstoxKeys};
 
 /// Whether the app sends Live orders. Opening it is the owner's decision,
 /// once what `docs/ORDER_SAFETY_RUST.md` lists for it is done.
 pub const LIVE_ORDERS_OPEN: bool = false;
 
-/// How long one call to the broker may take. A write makes at most three,
-/// within what the kill switch waits for.
+/// How long one call to the broker may take, so that the few a write makes
+/// stay within what the kill switch waits for.
 pub const WRITE_LIMIT: Duration = Duration::from_secs(7);
 
 /// How long the price an order was checked at is good for.
@@ -65,16 +69,17 @@ const PRICE_FRESH: Duration = Duration::from_secs(2);
 /// How long a cancel waits when the exchange's orders a second are used up.
 const RATE_PAUSE: Duration = Duration::from_millis(250);
 
-/// FlintTrade's contract names by the day's file.
-struct Keys<'a> {
-    listings: &'a LoadedListings,
-    at: IstDateTime,
-}
-
-impl InstrumentResolver for Keys<'_> {
-    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String> {
-        self.listings.key(exchange, symbol, self.at)
-    }
+/// Where Live orders go out.
+#[derive(Debug, Clone)]
+pub struct Doors {
+    /// Upstox's address and HTTP client.
+    pub upstox: Configuration,
+    /// Zerodha's.
+    pub zerodha: ZerodhaAccount,
+    /// TradeSmart's.
+    pub tradesmart: TradeSmartAccount,
+    /// Delta Exchange's.
+    pub delta: DeltaAccount,
 }
 
 /// One write, before it is signed.
@@ -121,10 +126,13 @@ enum Failed {
     Router(RouterRefusal),
 }
 
-/// Sends Live orders to Upstox.
+/// Sends Live orders to the broker each account is at.
 pub struct LiveWriter {
     reads: Arc<LiveReads>,
-    transport: SdkTransport,
+    upstox: SdkTransport,
+    zerodha: ZerodhaAccount,
+    tradesmart: TradeSmartAccount,
+    delta: DeltaAccount,
     journal: EmergencyJournal,
     secret: GateSecret,
     incarnation: String,
@@ -160,8 +168,8 @@ fn place_payload(order: &OrderBody) -> Payload {
     signed.payload()
 }
 
-/// The whole order as it is to be: Upstox takes a price or trigger left out
-/// as 0.
+/// The whole order as it is to be: a broker may take a price or trigger left
+/// out as 0.
 fn modify_payload(order_id: &str, to: &OrderBody) -> Payload {
     let mut fields = vec![
         ("_op", "modify".to_owned()),
@@ -207,11 +215,11 @@ fn not_sent(status: StatusCode, code: &str, message: &str) -> Response {
     answer
 }
 
-fn rule_answer(results: &[RuleResult]) -> Response {
+fn rule_answer(results: &[RuleResult], broker: &str) -> Response {
     let rows = |results: Vec<&RuleResult>| -> Vec<Value> {
         results
             .into_iter()
-            .map(|result| words::rule_json(result, "Upstox"))
+            .map(|result| words::rule_json(result, broker))
             .collect()
     };
     let headline = words::headline(&rows(blocking(results).into_iter().collect()));
@@ -220,26 +228,28 @@ fn rule_answer(results: &[RuleResult]) -> Response {
     answer
 }
 
-fn rejected_words(kind: BrokerErrorKind) -> &'static str {
+fn rejected_words(kind: BrokerErrorKind, broker: &str) -> String {
     match kind {
         BrokerErrorKind::RateLimited => {
-            "Upstox is taking no more orders for a moment. Try again shortly."
+            format!("{broker} is taking no more orders for a moment. Try again shortly.")
         }
         BrokerErrorKind::SessionExpired
         | BrokerErrorKind::AuthFailed
         | BrokerErrorKind::CredentialsInvalid => {
-            "Upstox ended this account's sign-in. Sign in again in Brokers."
+            format!("{broker} ended this account's sign-in. Sign in again in Brokers.")
         }
-        BrokerErrorKind::InsufficientFunds => "Upstox refused it: not enough funds or margin.",
-        BrokerErrorKind::InvalidQuantity => "Upstox refused the quantity.",
-        BrokerErrorKind::InvalidPrice => "Upstox refused the price.",
-        BrokerErrorKind::InvalidSymbol => "Upstox does not know this contract.",
-        BrokerErrorKind::MarketClosed => "Upstox refused it: the market is closed.",
-        _ => "Upstox refused it.",
+        BrokerErrorKind::InsufficientFunds => {
+            format!("{broker} refused it: not enough funds or margin.")
+        }
+        BrokerErrorKind::InvalidQuantity => format!("{broker} refused the quantity."),
+        BrokerErrorKind::InvalidPrice => format!("{broker} refused the price."),
+        BrokerErrorKind::InvalidSymbol => format!("{broker} does not know this contract."),
+        BrokerErrorKind::MarketClosed => format!("{broker} refused it: the market is closed."),
+        _ => format!("{broker} refused it."),
     }
 }
 
-fn broker_answer(error: &WriteError) -> Response {
+fn broker_answer(error: &WriteError, broker: &str) -> Response {
     match error {
         WriteError::Broker {
             kind, broker_code, ..
@@ -249,7 +259,7 @@ fn broker_answer(error: &WriteError) -> Response {
             } else {
                 StatusCode::BAD_REQUEST
             };
-            let mut answer = Response::coded(status, kind.code(), rejected_words(*kind));
+            let mut answer = Response::coded(status, kind.code(), &rejected_words(*kind, broker));
             answer.body["order_outcome"] = json!("rejected");
             answer.body["retry_safe"] = json!(false);
             let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte);
@@ -274,7 +284,7 @@ fn broker_answer(error: &WriteError) -> Response {
             not_sent(
                 status,
                 error.code(),
-                "Not sent. Upstox can't take this order as it is.",
+                &format!("Not sent. {broker} can't take this order as it is."),
             )
         }
         error => {
@@ -292,18 +302,18 @@ fn broker_answer(error: &WriteError) -> Response {
     }
 }
 
-fn router_answer(refusal: &RouterRefusal, action: &str) -> Response {
+fn router_answer(refusal: &RouterRefusal, action: &str, broker: &str) -> Response {
     let words = match refusal {
-        RouterRefusal::Broker(error) => return broker_answer(error),
+        RouterRefusal::Broker(error) => return broker_answer(error, broker),
         RouterRefusal::OrderRules(results) | RouterRefusal::ExitPositionClosed(results) => {
-            return rule_answer(results);
+            return rule_answer(results, broker);
         }
         RouterRefusal::Rate(_) => return rate_refusal(action),
         RouterRefusal::Budget(_) => {
             return not_sent(
                 StatusCode::TOO_MANY_REQUESTS,
                 refusal.code(),
-                "Not sent. This reaches the number of orders or changes Upstox takes.",
+                &format!("Not sent. This reaches the number of orders or changes {broker} takes."),
             );
         }
         RouterRefusal::KillSwitchActive => "Not sent. The kill switch is on.",
@@ -319,11 +329,13 @@ fn router_answer(refusal: &RouterRefusal, action: &str) -> Response {
             "Not sent. FlintTrade could not read or save its record of sent orders. Check that the disk is not full, then restart FlintTrade."
         }
         RouterRefusal::LifecycleFaulted | RouterRefusal::Lifecycle(_) => {
-            "Not sent. Upstox gave no clear answer about an earlier order. Check Orders first."
+            "Not sent. An earlier order got no clear answer. Check Orders first."
         }
         RouterRefusal::Live(_) => "Not sent. The price is too far from the market.",
         RouterRefusal::QuantityUnit { .. } => {
-            "Not sent. FlintTrade does not send commodity orders to Upstox yet."
+            let words =
+                format!("Not sent. FlintTrade does not send commodity orders to {broker} yet.");
+            return not_sent(StatusCode::FORBIDDEN, refusal.code(), &words);
         }
         RouterRefusal::ExitAlreadyWaiting => {
             "Not sent. An order to close this position is already waiting. Change or cancel that one first."
@@ -336,7 +348,12 @@ fn router_answer(refusal: &RouterRefusal, action: &str) -> Response {
     not_sent(StatusCode::FORBIDDEN, refusal.code(), words)
 }
 
-fn answer(failed: &Failed, action: &str) -> Response {
+/// The name of the broker an account's selector (`upstox:main`) is at.
+fn broker_name(selector: &str) -> &str {
+    catalogue::name(selector.split(':').next().unwrap_or(selector))
+}
+
+fn answer(failed: &Failed, action: &str, selector: &str) -> Response {
     match failed {
         Failed::NotConnected => not_sent(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -358,23 +375,48 @@ fn answer(failed: &Failed, action: &str) -> Response {
             code,
             "Not sent. The order did not pass its last check.",
         ),
-        Failed::Router(refusal) => router_answer(refusal, action),
+        Failed::Router(refusal) => router_answer(refusal, action, broker_name(selector)),
     }
 }
 
+/// One write through the router's checks to `adapter`, and the broker's
+/// order numbers.
+async fn through(
+    router: &mut WriteRouter,
+    adapter: &impl Adapter,
+    context: SafetyContext,
+    order: &Order,
+    call: &WriteCall<'_>,
+) -> Result<Vec<String>, Failed> {
+    let sent = match order {
+        Order::Place(payload) => router
+            .place(adapter, context, payload.clone(), call)
+            .await
+            .map(|ack| ack.order_ids),
+        Order::Modify(payload) => router
+            .modify(adapter, context, payload.clone(), call)
+            .await
+            .map(|_| Vec::new()),
+        Order::Cancel(payload) => router
+            .cancel(adapter, context, payload.clone(), call)
+            .await
+            .map(|()| Vec::new()),
+    };
+    sent.map_err(Failed::Router)
+}
+
 impl LiveWriter {
-    /// A writer for the accounts `reads` reads, sending over
-    /// `configuration`'s address and HTTP client. Orders with no clear answer
-    /// are kept in the database at `attempts`, and those already there hold
-    /// back new orders on their account until the next day. When it cannot be
-    /// read, only cancels go.
+    /// A writer for the accounts `reads` reads, sending through `doors`.
+    /// Orders with no clear answer are kept in the database at `attempts`, and
+    /// those already there hold back new orders on their account until the
+    /// next day. When it cannot be read, only cancels go.
     ///
     /// # Errors
     ///
     /// When the operating system gives no randomness.
     pub fn new(
         reads: Arc<LiveReads>,
-        configuration: Configuration,
+        doors: Doors,
         journal: EmergencyJournal,
         attempts: &Path,
     ) -> std::io::Result<Self> {
@@ -401,7 +443,10 @@ impl LiveWriter {
         }
         Ok(Self {
             reads,
-            transport: SdkTransport::new(configuration),
+            upstox: SdkTransport::new(doors.upstox),
+            zerodha: doors.zerodha,
+            tradesmart: doors.tradesmart,
+            delta: doors.delta,
             journal,
             secret,
             incarnation,
@@ -414,7 +459,7 @@ impl LiveWriter {
         &self,
         order: &Order,
         write: &LiveWrite<'_>,
-        account: &str,
+        (broker, account): (Broker, &str),
         now: IstDateTime,
     ) -> Result<SafetyContext, Failed> {
         let gate_bytes =
@@ -422,7 +467,7 @@ impl LiveWriter {
         gate_order(
             order.payload(),
             write.by,
-            Broker::Upstox.code(),
+            broker.code(),
             &GateOptions {
                 account_id: account.to_owned(),
                 ..GateOptions::default()
@@ -439,13 +484,13 @@ impl LiveWriter {
 
     /// The person signed in, or an AI the engine let through. Any other
     /// agent is not listed for an account.
-    fn allowed(write: &LiveWrite<'_>, account: &str) -> AccountAcls {
+    fn allowed(write: &LiveWrite<'_>, broker: Broker, account: &str) -> AccountAcls {
         let let_through = [AiSource::Codex, AiSource::Studio]
             .into_iter()
             .any(|source| is_bound(write.by, source));
         let mut acls = AccountAcls::new();
         if write.by.actor_type == ActorType::Human || let_through {
-            acls.set(Broker::Upstox.code(), account, [write.by.actor_id.as_str()]);
+            acls.set(broker.code(), account, [write.by.actor_id.as_str()]);
         }
         acls
     }
@@ -491,11 +536,10 @@ impl LiveWriter {
                 .or_else(|| self.reads.last_price(&desk, priced.exchange, priced.symbol))
         });
         let account = desk.account.account.as_str();
-        let acls = Self::allowed(write, account);
+        let acls = Self::allowed(write, desk.at, account);
         let now = self.reads.now();
-        // Every order sent here is good for the day at most.
         router.end_past_days(now.date());
-        let context = self.sign(order, write, account, now)?;
+        let context = self.sign(order, write, (desk.at, account), now)?;
         let mut mtm = MtmLatches::new();
         match self.journal.blocks(EmergencySource::Mtm, write.selector) {
             Ok(true) if write.reduces => self.not_closing(write.selector)?,
@@ -503,17 +547,6 @@ impl LiveWriter {
             Ok(false) => {}
             Err(_) => return Err(Failed::JournalUnavailable),
         }
-        let broker = UpstoxAdapter::new(
-            self.transport.clone(),
-            Keys {
-                listings: self.reads.listings(),
-                at: now,
-            },
-            UpstoxSession::new(
-                AccessToken::new(desk.session.token.expose_secret().to_owned()),
-                desk.session.read_only,
-            ),
-        );
         // Asked last of all, once nothing is left to wait for.
         let kill_switch = write.kill_switch();
         let call = WriteCall {
@@ -523,7 +556,7 @@ impl LiveWriter {
             },
             acls: &acls,
             request: write.by,
-            adapter_id: Broker::Upstox.code(),
+            adapter_id: desk.at.code(),
             account_id: account,
             boundary: Boundary {
                 secret: &self.secret,
@@ -537,20 +570,39 @@ impl LiveWriter {
             today: now.date(),
             last_price,
         };
+        let token = &desk.session.token;
+        let read_only = desk.session.read_only;
+        let names = self.reads.names();
         let sent = self.reads.runtime().block_on(async {
-            match order {
-                Order::Place(payload) => router
-                    .place(&broker, context, payload.clone(), &call)
-                    .await
-                    .map(|ack| ack.order_ids),
-                Order::Modify(payload) => router
-                    .modify(&broker, context, payload.clone(), &call)
-                    .await
-                    .map(|_| Vec::new()),
-                Order::Cancel(payload) => router
-                    .cancel(&broker, context, payload.clone(), &call)
-                    .await
-                    .map(|()| Vec::new()),
+            match desk.at {
+                Broker::Upstox => {
+                    let token = AccessToken::new(token.expose_secret().to_owned());
+                    let adapter = UpstoxAdapter::new(
+                        self.upstox.clone(),
+                        UpstoxKeys { names, at: now },
+                        UpstoxSession::new(token, read_only),
+                    );
+                    through(&mut router, &adapter, context, order, &call).await
+                }
+                Broker::Zerodha => {
+                    let wire = self.zerodha.wire(token).map_err(|_| Failed::NotConnected)?;
+                    let adapter = ZerodhaAdapter::new(wire, KiteKeys { names, at: now }, read_only);
+                    through(&mut router, &adapter, context, order, &call).await
+                }
+                Broker::TradeSmart => {
+                    let wire = self.tradesmart.wire(&desk.session);
+                    let wire = wire.map_err(|_| Failed::NotConnected)?;
+                    let keys = TradeSmartKeys { names, at: now };
+                    let adapter = TradeSmartAdapter::new(wire, keys, read_only);
+                    through(&mut router, &adapter, context, order, &call).await
+                }
+                Broker::Delta => {
+                    let wire = self.delta.wire(&desk.session);
+                    let wire = wire.map_err(|_| Failed::NotConnected)?;
+                    let adapter = DeltaAdapter::new(wire, read_only);
+                    through(&mut router, &adapter, context, order, &call).await
+                }
+                _ => Err(Failed::NotConnected),
             }
         });
         drop(router);
@@ -558,13 +610,13 @@ impl LiveWriter {
             &desk,
             matches!(
                 &sent,
-                Err(RouterRefusal::Broker(WriteError::Broker {
+                Err(Failed::Router(RouterRefusal::Broker(WriteError::Broker {
                     kind: BrokerErrorKind::SessionExpired,
                     ..
-                }))
+                })))
             ),
         );
-        sent.map_err(Failed::Router)
+        sent
     }
 
     /// Cancels one of many, waiting out the exchange's orders a second.
@@ -598,14 +650,14 @@ impl LiveOrders for LiveWriter {
                 let mut body = json!({
                     "status": "success",
                     "order_id": order_ids.first(),
-                    "message": "Order sent to Upstox.",
+                    "message": format!("Order sent to {}.", broker_name(write.selector)),
                 });
                 if order_ids.len() > 1 {
                     body["order_ids"] = json!(order_ids);
                 }
                 Response::new(StatusCode::OK, body)
             }
-            Err(failed) => answer(&failed, signed.action()),
+            Err(failed) => answer(&failed, signed.action(), write.selector),
         }
     }
 
@@ -627,7 +679,10 @@ impl LiveOrders for LiveWriter {
             return not_sent(
                 StatusCode::BAD_REQUEST,
                 "unsupported_change",
-                "Not sent. Upstox can't change an order's contract, side or product. Cancel it and place a new one.",
+                &format!(
+                    "Not sent. {} can't change an order's contract, side or product. Cancel it and place a new one.",
+                    broker_name(write.selector)
+                ),
             );
         }
         let signed = Order::Modify(modify_payload(&current.order_id, to));
@@ -642,10 +697,10 @@ impl LiveOrders for LiveWriter {
                 json!({
                     "status": "success",
                     "order_id": current.order_id,
-                    "message": "Change sent to Upstox.",
+                    "message": format!("Change sent to {}.", broker_name(write.selector)),
                 }),
             ),
-            Err(failed) => answer(&failed, signed.action()),
+            Err(failed) => answer(&failed, signed.action(), write.selector),
         }
     }
 
@@ -663,13 +718,13 @@ impl LiveOrders for LiveWriter {
                     "cancel_confirmed": false,
                 }),
             ),
-            Err(failed) => answer(&failed, signed.action()),
+            Err(failed) => answer(&failed, signed.action(), write.selector),
         }
     }
 
     fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
         let Some(desk) = self.reads.desk(write.selector) else {
-            return answer(&Failed::NotConnected, "cancel");
+            return answer(&Failed::NotConnected, "cancel", write.selector);
         };
         // The orders as they are now, not as an earlier check read them.
         self.reads.written(&desk, false);
@@ -687,7 +742,7 @@ impl LiveOrders for LiveWriter {
                 Ok(()) => cancelled += 1,
                 Err(why) => failed.push(json!({
                     "order_id": order.order_id,
-                    "code": answer(&why, "cancel").code(),
+                    "code": answer(&why, "cancel", write.selector).code(),
                 })),
             }
         }

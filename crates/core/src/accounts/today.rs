@@ -8,10 +8,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
+use time::macros::time;
+use time::{Date, Time};
 
 use super::book::{Holding, OrderRow, Position, Trade};
 use crate::brokers::OrderStatus;
-use crate::codes::{Exchange, Product, Side};
+use crate::codes::{Exchange, OptionKind, Product, Side};
+use crate::ist::IstDateTime;
+use crate::options::black76::Black76;
+use crate::options::expiry::years_to_expiry;
+use crate::options::implied::NoIv;
+use crate::options::{Greeks, RiskFreeRate};
 
 /// An instrument's prices now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +29,8 @@ pub struct Price {
     pub previous_close: Option<Decimal>,
 }
 
-/// One unit's Greeks, as the broker gives them.
+/// One unit's Greeks, as the broker gives them or as [`greek`] works them
+/// out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Greek {
     /// Delta.
@@ -292,6 +300,46 @@ pub fn is_working(order: &OrderRow) -> bool {
 #[must_use]
 pub fn working_units(order: &OrderRow) -> Decimal {
     signed(order.side, order.quantity.saturating_sub(order.filled))
+}
+
+/// When index and share options stop trading on their last day, in India.
+pub const OPTIONS_CLOSE: Time = time!(15:30);
+
+/// One option's Greeks from its own `last` price and its `underlying`'s, for
+/// a broker that gives none; `None` when a price cannot be right.
+///
+/// The underlying's price stands for the forward, with no interest: over the
+/// weeks these options live that moves delta by a few hundredths, and the
+/// limits these go to are far coarser. An option with no worth beyond what it
+/// is in the money by moves one for one.
+#[must_use]
+pub fn greek(
+    kind: OptionKind,
+    strike: Decimal,
+    expiry: Date,
+    now: IstDateTime,
+    last: Decimal,
+    underlying: Decimal,
+) -> Option<Greek> {
+    use rust_decimal::prelude::ToPrimitive as _;
+    if last <= Decimal::ZERO {
+        return None;
+    }
+    let years = years_to_expiry(now, IstDateTime::new(expiry, OPTIONS_CLOSE));
+    let no_interest = RiskFreeRate::new(0.0, now.date()).ok()?;
+    let (underlying, strike) = (underlying.to_f64()?, strike.to_f64()?);
+    let option = Black76::new(kind, underlying, strike, years, no_interest).ok()?;
+    let greeks = match option.implied_volatility(last.to_f64()?) {
+        Ok(volatility) => option.greeks(volatility).ok()?,
+        Err(NoIv::Expired | NoIv::BelowIntrinsic | NoIv::NoTimeValue) => {
+            Greeks::settled(kind, underlying, strike)
+        }
+        Err(_) => return None,
+    };
+    Some(Greek {
+        delta: greeks.delta,
+        vega: greeks.vega,
+    })
 }
 
 /// The options' net delta and vega: `held` now, any of `resting` filled

@@ -20,10 +20,12 @@ use flinttrade_core::safety::order::{DEFAULT_PRICE_DEVIATION_PCT, worst_price};
 use rust_decimal::Decimal;
 
 /// How far past its reference price a Live limit may lie, as a percentage of
-/// that price. Never narrower than L1's rupee floor.
+/// that price. Never narrower than L1's rupee floor, where prices are rupees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveBand {
     pct: Decimal,
+    /// Whether L1's rupee floor applies.
+    rupees: bool,
 }
 
 /// A band that is not above 0 % or is past 100 %.
@@ -38,7 +40,7 @@ impl LiveBand {
     /// [`BadBand`] unless `0 < pct <= 100`.
     pub fn new(pct: Decimal) -> Result<Self, BadBand> {
         if pct > Decimal::ZERO && pct <= Decimal::ONE_HUNDRED {
-            Ok(Self { pct })
+            Ok(Self { pct, rupees: true })
         } else {
             Err(BadBand)
         }
@@ -56,7 +58,18 @@ impl LiveBand {
             .and_then(|pct| Self::new(pct).ok());
         pct.unwrap_or(Self {
             pct: Decimal::from(5),
+            rupees: true,
         })
+    }
+
+    /// The same band for a broker whose prices are not in rupees: the
+    /// percentage alone, as two dollars is many times a cheap coin's price.
+    #[must_use]
+    pub const fn not_in_rupees(self) -> Self {
+        Self {
+            rupees: false,
+            ..self
+        }
     }
 
     /// The percentage.
@@ -68,7 +81,16 @@ impl LiveBand {
     /// The worst price the guard allows on `side` of `reference`.
     #[must_use]
     pub fn worst(self, side: Side, reference: Decimal) -> Option<Decimal> {
-        worst_price(side, reference, self.pct)
+        if self.rupees {
+            return worst_price(side, reference, self.pct);
+        }
+        let width = reference
+            .checked_mul(self.pct)?
+            .checked_div(Decimal::ONE_HUNDRED)?;
+        match side {
+            Side::Buy => reference.checked_add(width),
+            Side::Sell => reference.checked_sub(width),
+        }
     }
 }
 

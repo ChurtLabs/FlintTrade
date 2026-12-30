@@ -225,6 +225,9 @@ pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {
 /// with, so it is worked out: cash, money added today and margin from
 /// pledges, less what is withdrawn and what is in use. Cheques not cleared
 /// yet are not counted.
+///
+/// Since what is added, withdrawn and used today is apart from it, the cash
+/// is what the day began with.
 pub(super) fn funds(data: &Value) -> Result<Funds, ReadError> {
     let read = || {
         let row = Row::new(data.as_object().ok_or("data")?);
@@ -240,7 +243,7 @@ pub(super) fn funds(data: &Value) -> Result<Funds, ReadError> {
             pledged: None,
             used: row.number("marginused")?,
             used_for_mtf: None,
-            opening: None,
+            opening: Some(cash),
             added: row.number("payin")?,
             withdrawn: row.number("payout")?,
             margin_from_pledge: row.number("brkcollamt")?,

@@ -677,13 +677,17 @@ impl LifecycleLedger {
 
     /// Lets go of every attempt made before `today`, unknown ones too:
     /// an order good for the day has ended with it, and what it did is in the
-    /// broker's positions. Answers their ids. Only for a caller whose orders
-    /// are all good for the day at most.
-    pub fn end_past_days(&mut self, today: Date) -> Vec<String> {
+    /// broker's positions. Answers their ids. One whose order may outlast its
+    /// day (`lasts`) stays.
+    pub fn end_past_days(
+        &mut self,
+        today: Date,
+        lasts: impl Fn(&DispatchAttempt) -> bool,
+    ) -> Vec<String> {
         let past: Vec<String> = self
             .attempts
             .values()
-            .filter(|attempt| attempt.business_date < today)
+            .filter(|attempt| attempt.business_date < today && !lasts(attempt))
             .map(|attempt| attempt.attempt_id.clone())
             .collect();
         for id in &past {

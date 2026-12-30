@@ -51,6 +51,9 @@ pub enum WriteError {
     /// The position an emergency exit closes could not be read again, or is
     /// no longer the one the exit was planned for. Nothing was sent.
     PositionUnconfirmed,
+    /// The order to change or cancel could not be found in the order book, so
+    /// the broker's request for it could not be made. Nothing was sent.
+    OrderUnconfirmed,
     /// The session may only read.
     ReadOnlySession,
     /// The broker refused the request.
@@ -93,6 +96,7 @@ impl WriteError {
             Self::AckInvalid => "ack_invalid",
             Self::ReadInvalid => "read_invalid",
             Self::PositionUnconfirmed => "position_unconfirmed",
+            Self::OrderUnconfirmed => "order_unconfirmed",
             Self::ReadOnlySession => "read_only_session",
             Self::Broker { kind, .. } => kind.code(),
             Self::Transport(error) => error.code(),
@@ -138,6 +142,7 @@ impl WriteError {
                 | Self::MarketProtectionRefused
                 | Self::BadOrderId
                 | Self::PositionUnconfirmed
+                | Self::OrderUnconfirmed
                 | Self::ReadOnlySession
                 | Self::Transport(TransportError::Refused)
                 | Self::UnsupportedVerb

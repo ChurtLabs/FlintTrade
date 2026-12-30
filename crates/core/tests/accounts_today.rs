@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::{Holding, OrderRow, Position, Trade};
 use flinttrade_core::accounts::today::{
-    Fault, Greek, Price, greeks, is_working, nets, priced, profit, working_units,
+    self, Fault, Greek, Price, greeks, is_working, nets, priced, profit, working_units,
 };
 use flinttrade_core::brokers::OrderStatus;
-use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
+use flinttrade_core::codes::{Exchange, OptionKind, OrderType, Product, Side};
+
+use flinttrade_core::ist::IstDateTime;
+use time::{Date, Month};
 
 fn d(text: &str) -> Decimal {
     text.parse().expect("number")
@@ -232,4 +235,51 @@ fn a_resting_order_counts_only_where_it_makes_the_greeks_larger() {
     assert_eq!(greeks(&held, &[], &resting, &each), Some((0.0, 2000.0)));
     assert_eq!(greeks(&[], &[], &[], &each), Some((0.0, 0.0)));
     assert_eq!(greeks(&[("XX", d("1"))], &[], &[], &each), None);
+}
+
+/// The Greeks of a week-long 24500 option last traded at `price`, with NIFTY
+/// at `nifty`.
+fn a_week_out(kind: OptionKind, price: &str, nifty: &str) -> Option<Greek> {
+    let expiry = Date::from_calendar_date(2026, Month::December, 29).expect("day");
+    let now = IstDateTime::new(expiry - time::Duration::days(7), today::OPTIONS_CLOSE);
+    today::greek(kind, d("24500"), expiry, now, d(price), d(nifty))
+}
+
+#[test]
+fn greeks_a_broker_does_not_give_come_from_its_prices() {
+    // At 12% a year the call and the put are each worth 162.36.
+    for (kind, delta) in [(OptionKind::Call, 0.503), (OptionKind::Put, -0.497)] {
+        let greek = a_week_out(kind, "162.36", "24500").expect("a price");
+        assert!((greek.delta - delta).abs() < 0.001, "{greek:?}");
+        assert!((greek.vega - 13.53).abs() < 0.01, "{greek:?}");
+    }
+    // All its worth is what it is in the money by, or a little less.
+    for price in ["1500", "1490"] {
+        let deep = a_week_out(OptionKind::Call, price, "26000").expect("a price");
+        assert_eq!((deep.delta, deep.vega), (1.0, 0.0));
+    }
+    let put = a_week_out(OptionKind::Put, "1500", "23000").expect("a price");
+    assert_eq!((put.delta, put.vega), (-1.0, 0.0));
+    let far = a_week_out(OptionKind::Call, "0.05", "23000").expect("a price");
+    assert!(far.delta > 0.0 && far.delta < 0.01, "{far:?}");
+}
+
+#[test]
+fn an_option_without_a_sound_price_has_no_greeks() {
+    assert_eq!(a_week_out(OptionKind::Call, "0", "24500"), None);
+    assert_eq!(a_week_out(OptionKind::Call, "100", "0"), None);
+    assert_eq!(a_week_out(OptionKind::Call, "24501", "24500"), None);
+}
+
+#[test]
+fn an_option_past_its_close_moves_as_its_settlement_does() {
+    let day = Date::from_calendar_date(2026, Month::December, 29).expect("day");
+    let after = IstDateTime::new(day, today::OPTIONS_CLOSE);
+    let of = |nifty| {
+        let price = d("0.05");
+        let greek = today::greek(OptionKind::Call, d("24500"), day, after, price, d(nifty));
+        greek.map(|greek| (greek.delta, greek.vega))
+    };
+    assert_eq!(of("24600"), Some((1.0, 0.0)));
+    assert_eq!(of("24400"), Some((0.0, 0.0)));
 }

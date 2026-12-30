@@ -20,6 +20,8 @@ mod sdk;
 pub use account::{UpstoxAccount, live_configuration};
 pub use sdk::SdkTransport;
 
+pub use crate::broker::InstrumentResolver;
+
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
 use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
@@ -28,17 +30,10 @@ use flinttrade_core::safety::gate::Value as GateValue;
 use crate::broker::{Broker, PlaceAck, WriteSummary};
 use crate::emergency::Protections;
 use crate::error::WriteError;
+use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite};
 use crate::secret::AccessToken;
 use crate::transport::{Request, Response, Transport};
-
-/// Resolves a FlintTrade contract to its Upstox instrument key, such as
-/// `NSE_FO|43919`, from the instruments master the caller holds.
-pub trait InstrumentResolver {
-    /// The key for `symbol` on `exchange` (FlintTrade's codes), or `None`
-    /// when the master has no single answer.
-    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String>;
-}
 
 /// An Upstox session: the day's access token and whether it may only read.
 #[derive(Debug)]
@@ -121,7 +116,7 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
 
     /// Orders before positions: a fill between the two reads then shows in
     /// the positions, never in the orders alone.
-    async fn snapshot(&self) -> Result<flatten::Snapshot, WriteError> {
+    async fn snapshot(&self) -> Result<Snapshot, WriteError> {
         let orders = self.read(&mapping::order_book_request()).await?;
         let gtt = self.read(&mapping::gtt_book_request()).await?;
         let positions = self.read(&mapping::positions_request()).await?;
@@ -234,7 +229,7 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
         let plan = self.snapshot().await?.plan(policy, protected)?;
         // An exit that no longer fits its position may only have filled
         // between the two reads: look again before it is cancelled.
-        if flatten::cancels_an_exit(&plan) {
+        if cancels_an_exit(&plan) {
             return self.snapshot().await?.plan(policy, protected).map(Some);
         }
         Ok(Some(plan))
