@@ -86,7 +86,10 @@ fn from_ending(ending: &str) -> Option<Source> {
 /// Text in UTF-8, in UTF-16 with its mark, or in Windows' old Latin letters.
 fn decoded(bytes: &[u8]) -> Option<String> {
     let wide = |of: fn([u8; 2]) -> u16| {
-        let units = bytes[2..].as_chunks().0.iter().map(|pair| of(*pair));
+        let (pairs, []) = bytes[2..].as_chunks() else {
+            return None;
+        };
+        let units = pairs.iter().map(|pair| of(*pair));
         char::decode_utf16(units)
             .collect::<Result<String, _>>()
             .ok()

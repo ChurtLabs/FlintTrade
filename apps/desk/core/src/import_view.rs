@@ -3,10 +3,17 @@
 //!
 //! The conversion is [`flinttrade_strategy_import`]'s. The script is only
 //! read, on this computer, and never run. Nothing here starts a strategy.
+//!
+//! For a platform with no reader the answer is a [`Draft`] to ask an AI for
+//! ([`crate::draft_view`]). Nothing here sends it.
 
 use flinttrade_core::Decimal;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::file::{CandleSize, Problem};
+use flinttrade_strategy_import::draft::DraftError;
+pub use flinttrade_strategy_import::draft::{Draft, Source};
+use flinttrade_strategy_import::files::FileError;
+pub use flinttrade_strategy_import::files::{self, Found};
 pub use flinttrade_strategy_import::{Import, Mark, Platform};
 use flinttrade_strategy_import::{Options, Report};
 use flinttrade_view::words::strategies as w;
@@ -36,14 +43,89 @@ pub const CANDLES: [CandleSize; 7] = [
     CandleSize::Day,
 ];
 
-/// A platform's name from the short name an import was saved under; a name
-/// this desk does not know is shown as it is.
+/// What an AI can draft from, as the screen lists them.
+pub const DRAFTED: [(Source, &str); 6] = [
+    (Source::MetaTrader, w::META_TRADER),
+    (Source::NinjaTrader, w::NINJA_TRADER),
+    (Source::EasyLanguage, w::EASY_LANGUAGE),
+    (Source::Excel, w::EXCEL),
+    (Source::Other, w::OTHER),
+    (Source::Words, w::OWN_WORDS),
+];
+
+/// Where a strategy comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// A platform FlintTrade reads.
+    Read(Platform),
+    /// One an AI drafts from.
+    Drafted(Source),
+}
+
+impl Origin {
+    /// All of them, in the order the screen lists them.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let read = PLATFORMS
+            .iter()
+            .map(|(platform, _, _)| Self::Read(*platform));
+        read.chain(DRAFTED.iter().map(|(source, _)| Self::Drafted(*source)))
+    }
+
+    /// The short name an import is saved under.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Read(platform) => PLATFORMS
+                .iter()
+                .find(|(known, _, _)| *known == platform)
+                .map_or("", |(_, code, _)| code),
+            Self::Drafted(source) => source.code(),
+        }
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Read(platform) => PLATFORMS
+                .iter()
+                .find(|(known, _, _)| *known == platform)
+                .map_or("", |(_, _, name)| name),
+            Self::Drafted(source) => DRAFTED
+                .iter()
+                .find(|(known, _)| *known == source)
+                .map_or("", |(_, name)| name),
+        }
+    }
+
+    /// The one with the short name `code`.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::all().find(|origin| origin.code() == code)
+    }
+}
+
+/// A platform's name from the short name an import was saved under, saying
+/// so when an AI drafted it; a name this desk does not know is shown as it
+/// is.
 #[must_use]
-pub fn platform_name(code: &str) -> &str {
-    PLATFORMS
-        .iter()
-        .find(|(_, known, _)| *known == code)
-        .map_or(code, |(_, _, name)| name)
+pub fn platform_name(code: &str) -> String {
+    match Origin::from_code(code) {
+        Some(origin @ Origin::Read(_)) => origin.words().to_owned(),
+        Some(origin @ Origin::Drafted(_)) => w::drafted_from(origin.words()),
+        None => code.to_owned(),
+    }
+}
+
+/// What to say of a file that was not read.
+#[must_use]
+pub const fn file_words(error: FileError) -> &'static str {
+    match error {
+        FileError::Compiled => w::COMPILED,
+        FileError::NoCode => w::NO_CODE,
+        FileError::TooLarge => w::TOO_LONG,
+        FileError::Unreadable => w::NOT_TEXT,
+    }
 }
 
 /// What the person gave.
@@ -52,7 +134,7 @@ pub struct Ask {
     /// The script.
     pub source: String,
     /// The platform they picked; `None` works it out from the text.
-    pub platform: Option<Platform>,
+    pub platform: Option<Origin>,
     /// The candle it traded on, for a script that does not say.
     pub candle: CandleSize,
     /// The price step as typed; empty for none.
@@ -66,6 +148,8 @@ pub enum AskError {
     Empty,
     /// It is longer than [`MOST_BYTES`].
     TooLong,
+    /// It is longer than an AI is asked to draft.
+    TooLongForAi,
     /// The platform can't be told from the text.
     Platform,
     /// The price step is not a number above zero.
@@ -79,6 +163,7 @@ impl AskError {
         match self {
             Self::Empty => w::NO_SCRIPT,
             Self::TooLong => w::TOO_LONG,
+            Self::TooLongForAi => w::TOO_LONG_FOR_AI,
             Self::Platform => w::PICK_PLATFORM,
             Self::Step => w::BAD_STEP,
         }
@@ -126,10 +211,10 @@ pub struct Group {
 /// An import, ready to show and to save.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
-    /// The script as it was given.
+    /// The script as it was given, or as an AI was sent it.
     pub source: String,
     /// The platform it was read as.
-    pub platform: Platform,
+    pub platform: Origin,
     /// Whether the text told us, and not the person.
     pub guessed: bool,
     /// The strategy; `None` when there is none.
@@ -138,12 +223,22 @@ pub struct Reading {
     pub report: Report,
 }
 
+/// What came of reading it.
+#[derive(Debug, Clone)]
+pub enum Answer {
+    /// It is converted.
+    Read(Box<Reading>),
+    /// FlintTrade has no reader for it: an AI can draft it, once the person
+    /// says so.
+    AskAi(Box<Draft>),
+}
+
 /// Reads what the person gave.
 ///
 /// # Errors
 ///
 /// [`AskError`] says what is missing or wrong.
-pub fn read(ask: &Ask) -> Result<Reading, AskError> {
+pub fn read(ask: &Ask) -> Result<Answer, AskError> {
     if ask.source.trim().is_empty() {
         return Err(AskError::Empty);
     }
@@ -154,23 +249,48 @@ pub fn read(ask: &Ask) -> Result<Reading, AskError> {
         candle: ask.candle,
         tick: step(&ask.step)?,
     };
-    let platform = ask
+    let origin = ask
         .platform
-        .or_else(|| Platform::guess(&ask.source))
+        .or_else(|| Platform::guess(&ask.source).map(Origin::Read))
+        .or_else(|| Source::guess(&ask.source).map(Origin::Drafted))
         .ok_or(AskError::Platform)?;
+    let platform = match origin {
+        Origin::Read(platform) => platform,
+        Origin::Drafted(source) => {
+            let draft = Draft::new(&ask.source, source, &options);
+            return match draft {
+                Ok(draft) => Ok(Answer::AskAi(Box::new(draft))),
+                Err(DraftError::Empty) => Err(AskError::Empty),
+                Err(DraftError::TooLong) => Err(AskError::TooLongForAi),
+            };
+        }
+    };
     let Import {
         strategy, report, ..
     } = platform.convert(&ask.source, &options);
-    Ok(Reading {
+    Ok(Answer::Read(Box::new(Reading {
         source: ask.source.clone(),
-        platform,
+        platform: origin,
         guessed: ask.platform.is_none(),
         strategy,
         report,
-    })
+    })))
 }
 
 impl Reading {
+    /// What an AI made of `draft`. The script kept with it is the one the AI
+    /// was sent, without its keys.
+    #[must_use]
+    pub fn drafted(draft: &Draft, import: Import) -> Self {
+        Self {
+            source: draft.text().to_owned(),
+            platform: Origin::Drafted(draft.source()),
+            guessed: false,
+            strategy: import.strategy,
+            report: import.report,
+        }
+    }
+
     /// How it came out.
     #[must_use]
     pub fn verdict(&self) -> Verdict {
@@ -239,14 +359,10 @@ impl Reading {
         let mut strategy = strategy.clone();
         name.trim().clone_into(&mut strategy.name);
         strategy.check()?;
-        let platform = PLATFORMS
-            .iter()
-            .find(|(platform, _, _)| *platform == self.platform)
-            .map(|(_, code, _)| code);
         let body = json!({
             "strategy": strategy,
             "origin": {
-                "platform": platform,
+                "platform": self.platform.code(),
                 "source": self.source,
                 "report": self.report,
             },
@@ -275,6 +391,14 @@ mod tests {
     const CROSS: &str =
         include_str!("../../../../crates/strategy-import/tests/pine/ema_cross.pine");
 
+    /// What FlintTrade converts itself.
+    fn converted(ask: &Ask) -> Result<Reading, AskError> {
+        read(ask).map(|answer| match answer {
+            Answer::Read(reading) => *reading,
+            Answer::AskAi(_) => panic!("this one has a reader"),
+        })
+    }
+
     fn ask(source: &str) -> Ask {
         Ask {
             source: source.to_owned(),
@@ -287,13 +411,13 @@ mod tests {
     /// The cross with a line that affects orders and has no counterpart.
     fn blocked() -> Reading {
         let source = format!("{CROSS}strategy.risk.max_position_size(3)\n");
-        read(&ask(&source)).expect("read")
+        converted(&ask(&source)).expect("read")
     }
 
     #[test]
     fn a_script_is_read_as_the_platform_its_text_shows() {
-        let reading = read(&ask(CROSS)).expect("read");
-        assert_eq!(reading.platform, Platform::Pine);
+        let reading = converted(&ask(CROSS)).expect("read");
+        assert_eq!(reading.platform, Origin::Read(Platform::Pine));
         assert!(reading.guessed);
         assert_eq!(reading.strategy.expect("a strategy").name, "EMA cross");
     }
@@ -301,27 +425,30 @@ mod tests {
     #[test]
     fn a_picked_platform_wins_over_the_text() {
         let picked = Ask {
-            platform: Some(Platform::Python),
+            platform: Some(Origin::Read(Platform::Python)),
             ..ask(CROSS)
         };
-        let reading = read(&picked).expect("read");
-        assert_eq!(reading.platform, Platform::Python);
+        let reading = converted(&picked).expect("read");
+        assert_eq!(reading.platform, Origin::Read(Platform::Python));
         assert!(!reading.guessed);
         assert_eq!(reading.verdict(), Verdict::None);
     }
 
     #[test]
     fn what_is_missing_is_named() {
-        assert_eq!(read(&ask(" \n\t")).unwrap_err(), AskError::Empty);
-        assert_eq!(read(&ask("hello there")).unwrap_err(), AskError::Platform);
+        assert_eq!(converted(&ask(" \n\t")).unwrap_err(), AskError::Empty);
+        assert_eq!(
+            converted(&ask("hello there")).unwrap_err(),
+            AskError::Platform
+        );
         let long = "a".repeat(MOST_BYTES + 1);
-        assert_eq!(read(&ask(&long)).unwrap_err(), AskError::TooLong);
+        assert_eq!(converted(&ask(&long)).unwrap_err(), AskError::TooLong);
         for typed in ["x", "0", "-0.05"] {
             let bad = Ask {
                 step: typed.to_owned(),
                 ..ask(CROSS)
             };
-            assert_eq!(read(&bad).unwrap_err(), AskError::Step, "{typed}");
+            assert_eq!(converted(&bad).unwrap_err(), AskError::Step, "{typed}");
         }
         assert_eq!(step(" 0.05 "), Ok(Some(Decimal::new(5, 2))));
         assert_eq!(step("  "), Ok(None));
@@ -345,7 +472,7 @@ mod tests {
 
     #[test]
     fn neighbouring_lines_with_the_same_outcome_are_one_entry() {
-        let reading = read(&ask(CROSS)).expect("read");
+        let reading = converted(&ask(CROSS)).expect("read");
         let groups = reading.groups();
         let converted = groups
             .iter()
@@ -370,10 +497,10 @@ mod tests {
     #[test]
     fn a_clean_import_says_so() {
         assert_eq!(
-            read(&ask(CROSS)).expect("read").verdict(),
+            converted(&ask(CROSS)).expect("read").verdict(),
             Verdict::Same,
             "{:?}",
-            read(&ask(CROSS)).expect("read").report
+            converted(&ask(CROSS)).expect("read").report
         );
     }
 
@@ -395,15 +522,72 @@ mod tests {
     fn a_name_the_file_refuses_is_a_mistake_and_no_strategy_saves_nothing() {
         assert!(blocked().save_as("   ").is_err());
         let none = Ask {
-            platform: Some(Platform::Python),
+            platform: Some(Origin::Read(Platform::Python)),
             ..ask(CROSS)
         };
-        assert_eq!(read(&none).expect("read").save_as("x"), Ok(None));
+        assert_eq!(converted(&none).expect("read").save_as("x"), Ok(None));
     }
 
     #[test]
     fn platforms_are_named_from_their_saved_short_names() {
         assert_eq!(platform_name("pine"), w::PINE);
         assert_eq!(platform_name("something_new"), "something_new");
+    }
+
+    const METATRADER: &str =
+        include_str!("../../../../crates/strategy-import/tests/draft/cross.mq5");
+
+    #[test]
+    fn a_platform_without_a_reader_is_a_draft_to_ask_for() {
+        for platform in [None, Some(Origin::Drafted(Source::MetaTrader))] {
+            let given = Ask {
+                platform,
+                ..ask(METATRADER)
+            };
+            let Ok(Answer::AskAi(draft)) = read(&given) else {
+                panic!("a draft");
+            };
+            assert_eq!(draft.source(), Source::MetaTrader);
+            assert_eq!(draft.hidden(), [8]);
+        }
+        let long = Ask {
+            platform: Some(Origin::Drafted(Source::Words)),
+            ..ask(&"Buy. ".repeat(50_000))
+        };
+        assert_eq!(read(&long).unwrap_err(), AskError::TooLongForAi);
+    }
+
+    #[test]
+    fn a_draft_keeps_the_script_without_its_keys() {
+        let Ok(Answer::AskAi(draft)) = read(&ask(METATRADER)) else {
+            panic!("a draft");
+        };
+        let Answer::Read(pine) = read(&ask(CROSS)).expect("read") else {
+            panic!("a reading");
+        };
+        let import = Import {
+            strategy: pine.strategy,
+            report: Report {
+                is_draft: true,
+                ..pine.report
+            },
+            start_money: None,
+        };
+        let reading = Reading::drafted(&draft, import);
+        assert_eq!(reading.source, draft.text());
+        assert_ne!(reading.source, METATRADER);
+        let body = reading.save_as("Mine").expect("no mistake").expect("one");
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(body["origin"]["platform"], "metatrader");
+        assert_eq!(body["origin"]["report"]["is_draft"], true);
+        assert_eq!(platform_name("metatrader"), "MetaTrader, draft by an AI");
+    }
+
+    #[test]
+    fn every_origin_has_its_own_short_name() {
+        for origin in Origin::all() {
+            assert!(!origin.words().is_empty());
+            assert_eq!(Origin::from_code(origin.code()), Some(origin));
+        }
     }
 }

@@ -156,6 +156,12 @@ impl Draft {
         &self.text
     }
 
+    /// Where the original comes from.
+    #[must_use]
+    pub const fn source(&self) -> Source {
+        self.from
+    }
+
     /// The lines something was taken out of, counted from 1.
     #[must_use]
     pub fn hidden(&self) -> &[usize] {

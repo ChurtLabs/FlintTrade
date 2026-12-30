@@ -4,7 +4,8 @@
 //!
 //! A script is pasted or opened from a file, converted on this computer
 //! ([`flinttrade_desk_core::import_view`]) and never run. That needs no
-//! engine. Saving one, and the list of saved ones, go through the engine
+//! engine. For a platform without a reader, an AI can draft it once the
+//! person sends it ([`crate::draft_ask`]). Saving one, and the list of saved ones, go through the engine
 //! link with the session the System section signs in with.
 //!
 //! Nothing here starts a strategy or sends an order. A save is sent once;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_desk_core::import_view::{
-    self, Ask, CANDLES, Group, MOST_BYTES, Mark, PLATFORMS, Platform, Reading, Verdict,
+    self, Answer, Ask, CANDLES, Found, Group, MOST_BYTES, Mark, Origin, Reading, Verdict,
 };
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
@@ -32,6 +33,7 @@ use gpui_kit::*;
 
 use crate::{
     app::Desk,
+    draft_ask::{self, DraftAsk},
     engine::{
         EngineLink, Reader,
         client::{Kept, LinkError, OpenedStrategy, StrategyChange},
@@ -52,6 +54,9 @@ const MOST_LISTED: usize = 200;
 /// The longest script put in the box: a longer one from a file is converted
 /// whole without showing it there.
 const MOST_IN_BOX: usize = 100_000;
+
+/// Back to the script and what was asked.
+pub const CHANGE: &str = press::CHANGE;
 
 /// What the window's menu, boxes and buttons post.
 mod press {
@@ -139,7 +144,11 @@ struct Form {
     script: Typed,
     /// The file the script came from, when it is too long for the box.
     file: Option<String>,
-    platform: Option<Platform>,
+    /// What the file showed it is from.
+    opened_as: Option<Origin>,
+    /// What was left behind in the file.
+    notes: Vec<String>,
+    platform: Option<Origin>,
     candle: CandleSize,
     step: Typed,
     error: Option<&'static str>,
@@ -153,6 +162,8 @@ impl Default for Form {
         Self {
             script: Typed::default(),
             file: None,
+            opened_as: None,
+            notes: Vec::new(),
             platform: None,
             candle: CandleSize::Minutes(5),
             step: Typed::default(),
@@ -167,17 +178,34 @@ impl Form {
     fn ask(&self) -> Ask {
         Ask {
             source: self.script.text.clone(),
-            platform: self.platform,
+            platform: self.platform.or(self.opened_as),
             candle: self.candle,
             step: self.step.text.clone(),
         }
     }
 
     /// Takes a script from a file.
-    fn opened(&mut self, name: &str, text: String) {
+    fn opened(&mut self, name: &str, found: Found) {
+        let text = found.text;
         self.error = None;
+        self.opened_as = found.source.map(Origin::Drafted);
+        self.notes = found.notes;
         self.file = (text.len() > MOST_IN_BOX).then(|| w::opened(name, text.lines().count()));
         self.script.put(text);
+    }
+
+    /// Takes what is in the box. Emptied, it is no longer the file's.
+    fn typed(&mut self, text: String) {
+        if text.is_empty() {
+            self.forget_file();
+        }
+        self.script.text = text;
+    }
+
+    fn forget_file(&mut self) {
+        self.file = None;
+        self.opened_as = None;
+        self.notes.clear();
     }
 
     fn page(&self, b: &mut Builder) {
@@ -211,53 +239,69 @@ impl Form {
         if self.file.is_some() {
             from.push(button(press::PASTE, w::PASTE_INSTEAD, Look::Ghost, false));
         }
+        for (i, note) in self.notes.iter().enumerate() {
+            b.quiet(&format!("file-note-{i}"), note);
+        }
         b.controls("from", from)
             .heading("platform-title", w::FROM, None);
-        let mut platforms = vec![tab(
+        let platform = |origin: Origin| {
+            tab(
+                &format!("{}{}", press::PLATFORM, origin.code()),
+                origin.words(),
+                self.platform == Some(origin),
+            )
+        };
+        let (read, drafted): (Vec<_>, Vec<_>) =
+            Origin::all().partition(|origin| matches!(origin, Origin::Read(_)));
+        let any = tab(
             &format!("{}any", press::PLATFORM),
             w::WORK_IT_OUT,
             self.platform.is_none(),
-        )];
-        platforms.extend(PLATFORMS.iter().map(|(platform, code, name)| {
-            tab(
-                &format!("{}{code}", press::PLATFORM),
-                name,
-                self.platform == Some(*platform),
-            )
-        }));
-        b.controls("platforms", platforms)
-            .heading("candle-title", w::CANDLE, None)
-            .controls(
-                "candles",
-                CANDLES
-                    .iter()
-                    .map(|candle| {
-                        tab(
-                            &format!("{}{candle}", press::CANDLE),
-                            &candle_words(*candle),
-                            self.candle == *candle,
-                        )
-                    })
-                    .chain([note(w::CANDLE_DETAIL, Tone::Muted)])
-                    .collect(),
-            )
-            .pair(
-                "options",
-                vec![NotedField {
-                    id: press::STEP.to_owned(),
-                    field: Field {
-                        label: Some(w::STEP.to_owned()),
-                        hint: "0.05".to_owned(),
-                        value: Some(self.step.text.clone()),
-                        reset: self.step.reset,
-                        numeric: true,
-                        submit: Some(press::CONVERT.to_owned()),
-                        error: self.error.filter(|_| self.bad_step).map(str::to_owned),
-                        ..Field::default()
-                    },
-                    note: Some(w::STEP_DETAIL.to_owned()),
-                }],
-            );
+        );
+        b.controls(
+            "platforms",
+            std::iter::once(any)
+                .chain(read.into_iter().map(platform))
+                .collect(),
+        )
+        .controls(
+            "drafted",
+            std::iter::once(note(w::WITH_AI, Tone::Muted))
+                .chain(drafted.into_iter().map(platform))
+                .collect(),
+        )
+        .heading("candle-title", w::CANDLE, None)
+        .controls(
+            "candles",
+            CANDLES
+                .iter()
+                .map(|candle| {
+                    tab(
+                        &format!("{}{candle}", press::CANDLE),
+                        &candle_words(*candle),
+                        self.candle == *candle,
+                    )
+                })
+                .chain([note(w::CANDLE_DETAIL, Tone::Muted)])
+                .collect(),
+        )
+        .pair(
+            "options",
+            vec![NotedField {
+                id: press::STEP.to_owned(),
+                field: Field {
+                    label: Some(w::STEP.to_owned()),
+                    hint: "0.05".to_owned(),
+                    value: Some(self.step.text.clone()),
+                    reset: self.step.reset,
+                    numeric: true,
+                    submit: Some(press::CONVERT.to_owned()),
+                    error: self.error.filter(|_| self.bad_step).map(str::to_owned),
+                    ..Field::default()
+                },
+                note: Some(w::STEP_DETAIL.to_owned()),
+            }],
+        );
         if let Some(error) = self.error.filter(|_| !self.bad_step) {
             b.small("error", error, Tone::Bad);
         }
@@ -381,7 +425,13 @@ impl Outcome {
     }
 
     fn page(&self, b: &mut Builder, signed_in: bool) {
+        let is_draft = self.reading.report.is_draft;
         let (headline, detail, tone) = match self.reading.verdict() {
+            Verdict::None if is_draft => {
+                (w::DRAFT_NONE.to_owned(), w::DRAFT_NONE_DETAIL, Tone::Bad)
+            }
+            Verdict::Changed(n) if is_draft => (w::draft_changed(n), w::CHANGED_DETAIL, Tone::Warn),
+            Verdict::Same if is_draft => (w::DRAFT_SAME.to_owned(), w::SAME_DETAIL, Tone::Warn),
             Verdict::None => (w::NONE.to_owned(), w::NONE_DETAIL, Tone::Bad),
             Verdict::Blocked(n) => (w::blocked(n), w::BLOCKED_DETAIL, Tone::Bad),
             Verdict::Changed(n) => (w::changed(n), w::CHANGED_DETAIL, Tone::Warn),
@@ -396,15 +446,16 @@ impl Outcome {
                 tone
             },
         );
-        let name = PLATFORMS
-            .iter()
-            .find(|(platform, _, _)| *platform == self.reading.platform)
-            .map_or("", |(_, _, name)| name);
+        let from = import_view::platform_name(self.reading.platform.code());
         b.controls(
             "about",
             vec![
                 button(press::CHANGE, w::CHANGE_SCRIPT, Look::Outline, false),
-                note(w::read_as(name), Tone::Muted),
+                if is_draft {
+                    note(from, Tone::Warn)
+                } else {
+                    note(w::read_as(&from), Tone::Muted)
+                },
             ],
         );
         for (i, words) in self.reading.report.notes.iter().enumerate() {
@@ -592,7 +643,7 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
                 let from = saved
                     .platform
                     .as_deref()
-                    .map_or(w::MADE_HERE, import_view::platform_name);
+                    .map_or_else(|| w::MADE_HERE.to_owned(), import_view::platform_name);
                 vec![
                     Cell::plain(saved.name.clone()),
                     Cell::toned(from, Tone::Muted),
@@ -669,17 +720,18 @@ fn menu(place: Place, editing: Option<&str>) -> Vec<MenuGroup> {
 /// # Errors
 ///
 /// What to say when it is too long or is not text.
-fn read_file(path: &PathBuf) -> Result<(String, String), &'static str> {
+fn read_file(path: &PathBuf) -> Result<(String, Found), &'static str> {
     let long = |size: u64| size > MOST_BYTES as u64;
     if std::fs::metadata(path).is_ok_and(|file| long(file.len())) {
         return Err(w::TOO_LONG);
     }
-    let text = std::fs::read_to_string(path).map_err(|_| w::NOT_TEXT)?;
+    let bytes = std::fs::read(path).map_err(|_| w::NOT_TEXT)?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok((name, text))
+    let found = import_view::files::read(&name, &bytes).map_err(import_view::file_words)?;
+    Ok((name, found))
 }
 
 /// What saves `strategy` as a new one, made here.
@@ -718,6 +770,8 @@ pub struct StrategiesView {
     place: Place,
     form: Form,
     outcome: Option<Outcome>,
+    /// A script an AI may draft, until its answer is in.
+    draft: Option<(Entity<DraftAsk>, [Subscription; 2])>,
     shelf: Shelf,
     /// The strategy open in the editor.
     editor: Option<Editor>,
@@ -764,6 +818,7 @@ impl StrategiesView {
             place: Place::Import,
             form: Form::default(),
             outcome: None,
+            draft: None,
             shelf: Shelf::default(),
             editor: None,
             opened: 0,
@@ -880,7 +935,7 @@ impl StrategiesView {
             };
             let _ = this.update(cx, |this, cx| {
                 match read {
-                    Ok((name, text)) => this.form.opened(&name, text),
+                    Ok((name, found)) => this.form.opened(&name, found),
                     Err(why) => {
                         this.form.error = Some(why);
                         this.form.bad_step = false;
@@ -901,13 +956,25 @@ impl StrategiesView {
         let ask = self.form.ask();
         let job = cx
             .background_executor()
-            .spawn(async move { import_view::read(&ask).map(Outcome::new) });
+            .spawn(async move { import_view::read(&ask) });
         self.work = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.form.converting = false;
                 match result {
-                    Ok(outcome) => this.outcome = Some(outcome),
+                    Ok(Answer::Read(reading)) => this.outcome = Some(Outcome::new(*reading)),
+                    Ok(Answer::AskAi(draft)) => {
+                        let ask = cx.new(|cx| DraftAsk::new(&this.desk, *draft, cx));
+                        let subs = [
+                            cx.observe(&ask, |_, _, cx| cx.notify()),
+                            cx.subscribe(&ask, |this, _, reading: &Reading, cx| {
+                                this.outcome = Some(Outcome::new(reading.clone()));
+                                this.draft = None;
+                                cx.notify();
+                            }),
+                        ];
+                        this.draft = Some((ask, subs));
+                    }
                     Err(error) => {
                         this.form.bad_step = error == import_view::AskError::Step;
                         this.form.error = Some(error.words());
@@ -1248,7 +1315,10 @@ impl StrategiesView {
             (Some(leaving), Some(editor), ..) => leaving.page(editor.name(), &mut b),
             (_, Some(editor), Place::Editor, _) => editor.page(&mut b, signed_in, self.height),
             (_, _, Place::Import, Some(outcome)) => outcome.page(&mut b, signed_in),
-            (_, _, Place::Import, None) => self.form.page(&mut b),
+            (_, _, Place::Import, None) => match &self.draft {
+                Some((ask, _)) => ask.read(cx).page(&mut b, cx),
+                None => self.form.page(&mut b),
+            },
             (_, _, Place::Saved | Place::Editor, _) => self.shelf.page(&mut b),
         }
         b.finish()
@@ -1277,15 +1347,18 @@ impl StrategiesView {
                 .as_mut()
                 .map_or(Wants::Nothing, |editor| editor.press(id));
             self.serve(wants, cx);
+        } else if id.starts_with(draft_ask::PREFIX) {
+            let ask = self.draft.as_ref().map(|(ask, _)| ask.clone());
+            let wants = ask.map(|ask| ask.update(cx, |ask, cx| ask.press(id, cx)));
+            if wants == Some(draft_ask::Wants::Studio) {
+                self.desk.update(cx, |desk, cx| desk.open_studio(cx));
+            }
         } else if let Some(id) = id.strip_prefix(press::CHANGE_SAVED) {
             if let Ok(id) = id.parse() {
                 self.open(Some(id), cx);
             }
         } else if let Some(code) = id.strip_prefix(press::PLATFORM) {
-            self.form.platform = PLATFORMS
-                .iter()
-                .find(|(_, known, _)| *known == code)
-                .map(|(platform, _, _)| *platform);
+            self.form.platform = Origin::from_code(code);
         } else if let Some(code) = id.strip_prefix(press::CANDLE) {
             if let Some(candle) = CandleSize::from_code(code) {
                 self.form.candle = candle;
@@ -1323,11 +1396,14 @@ impl StrategiesView {
                 press::DISCARD => self.leave(window, cx),
                 press::OPEN_FILE => self.open_file(cx),
                 press::PASTE => {
-                    self.form.file = None;
+                    self.form.forget_file();
                     self.form.script.put(String::new());
                 }
                 press::CONVERT => self.convert(cx),
-                press::CHANGE if self.change.is_none() => self.outcome = None,
+                press::CHANGE if self.change.is_none() => {
+                    self.outcome = None;
+                    self.draft = None;
+                }
                 press::SAVE => self.save(cx),
                 press::OPEN_SYSTEM => self
                     .desk
@@ -1353,7 +1429,7 @@ impl ScreenPanel for StrategiesView {
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
         match action {
             Action::Field { id, text } => match id.as_str() {
-                press::SCRIPT => self.form.script.text = text,
+                press::SCRIPT => self.form.typed(text),
                 press::STEP => self.form.step.text = text,
                 press::NAME => {
                     if let Some(outcome) = &mut self.outcome {
@@ -1420,7 +1496,22 @@ mod tests {
     fn outcome(more: &str) -> Outcome {
         let mut form = Form::default();
         form.script.text = format!("{CROSS}{more}");
-        Outcome::new(import_view::read(&form.ask()).expect("read"))
+        Outcome::new(reading(&form))
+    }
+
+    fn reading(form: &Form) -> Reading {
+        match import_view::read(&form.ask()) {
+            Ok(Answer::Read(reading)) => *reading,
+            other => panic!("not read: {other:?}"),
+        }
+    }
+
+    fn text(text: &str) -> Found {
+        Found {
+            text: text.to_owned(),
+            source: None,
+            notes: Vec::new(),
+        }
     }
 
     fn page(draw: impl FnOnce(&mut Builder)) -> Page {
@@ -1479,12 +1570,43 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn a_draft_never_reads_as_flinttrade_s_own_work() {
+        for more in ["", "strategy.risk.max_position_size(3)\n"] {
+            let mut drafted = outcome(more);
+            let mut reading = Reading::clone(&drafted.reading);
+            reading.report.is_draft = true;
+            reading.platform = Origin::from_code("excel").expect("known");
+            drafted.reading = Arc::new(reading);
+            let shown = serde_json::to_string(&page(|b| drafted.page(b, true))).expect("json");
+            assert!(shown.contains(&w::drafted_from(w::EXCEL)));
+            assert!(!shown.contains(w::SAME));
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_workbook_stays_one_until_the_box_is_emptied() {
+        let mut form = Form::default();
+        form.opened(
+            "a.xlsx",
+            Found {
+                source: Some(import_view::Source::Excel),
+                ..text("A1 = 1")
+            },
+        );
+        assert_eq!(form.ask().platform, Origin::from_code("excel"));
+        form.typed("A1 = 2".to_owned());
+        assert_eq!(form.ask().platform, Origin::from_code("excel"));
+        form.typed(String::new());
+        assert_eq!(form.ask().platform, None);
+    }
+
+    #[::core::prelude::v1::test]
     fn a_long_file_is_kept_whole_and_not_put_in_the_box() {
         let mut form = Form::default();
-        form.opened("short.pine", CROSS.to_owned());
+        form.opened("short.pine", text(CROSS));
         assert!(find(&page(|b| form.page(b)), press::SCRIPT).is_some());
         let long = "a\n".repeat(MOST_IN_BOX);
-        form.opened("long.pine", long.clone());
+        form.opened("long.pine", text(&long));
         let shown = page(|b| form.page(b));
         assert!(find(&shown, press::SCRIPT).is_none());
         assert!(matches!(
@@ -1505,12 +1627,13 @@ mod tests {
         };
         assert_eq!(
             read_file(&write("a.pine", b"plot(close)")),
-            Ok(("a.pine".to_owned(), "plot(close)".to_owned()))
+            Ok(("a.pine".to_owned(), text("plot(close)")))
         );
         assert_eq!(
             read_file(&write("b", &[0xff, 0xfe, 0x00])),
             Err(w::NOT_TEXT)
         );
+        assert_eq!(read_file(&write("d.ex5", b"EX5")), Err(w::COMPILED));
         assert_eq!(
             read_file(&write("c", &vec![b'a'; MOST_BYTES + 1])),
             Err(w::TOO_LONG)
@@ -1529,7 +1652,11 @@ mod tests {
             updated_ms: 1_798_000_000_000,
         };
         let shelf = Shelf {
-            list: List::Read(vec![saved(7, Some("pine")), saved(3, None)]),
+            list: List::Read(vec![
+                saved(7, Some("pine")),
+                saved(3, None),
+                saved(2, Some("excel")),
+            ]),
             ..Shelf::default()
         };
         let shown = page(|b| shelf.page(b));
@@ -1538,6 +1665,7 @@ mod tests {
         };
         assert_eq!(table.rows[0][1].text, w::PINE);
         assert_eq!(table.rows[1][1].text, w::MADE_HERE);
+        assert_eq!(table.rows[2][1].text, w::drafted_from(w::EXCEL));
         assert_eq!(table.rows[0][4].press.as_deref(), Some("change:7"));
         assert_eq!(table.rows[0][5].press.as_deref(), Some("remove:7"));
         assert_eq!(table.rows[0].len(), 6);

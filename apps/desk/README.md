@@ -568,7 +568,18 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   platform is worked out from the text and can be picked by hand. The candle
   and the price step are asked for because some scripts leave them out. The
   desk reads the script itself (`crates/strategy-import`), so this needs no
-  engine and no sign-in, and the script is never run.
+  engine and no sign-in, and the script is never run. A MetaTrader file, a
+  NinjaTrader export and an Excel workbook can be opened too; compiled files
+  are refused and macros are never read.
+- **A draft by an AI.** The desk has no reader for MetaTrader, NinjaTrader,
+  EasyLanguage, Excel formulas, other platforms or a strategy in your own
+  words. For these it shows the text that would be sent, with the lines a key
+  or password was taken out of, and names the Unsloth Studio and the model it
+  goes to. Nothing is sent before **Send** is pressed. The model has no tools.
+  FlintTrade checks the answer and may ask it to correct it, at most twice, and
+  **Stop** ends it (`desk/src/draft_ask.rs`). The outcome says that an AI wrote
+  it, and so does the list of saved ones. It was tried on a stand-in for Unsloth
+  Studio, not with a real model.
 - **What became of each line.** The script stands on the left with a mark on
   every line. On the right the lines are grouped, what matters most first:
   **Not converted**, **Works differently**, **Left out, no effect on orders**
