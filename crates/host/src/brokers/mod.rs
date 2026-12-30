@@ -55,6 +55,7 @@ use crate::prices::hub::Clock;
 use crate::proxy::{self, Body, Upstream};
 
 pub use accounts::{Accounts, Ask, Held, Refused};
+pub(crate) use catalogue::names;
 pub use link::BrokerLink;
 
 /// The prefix the terminal may put before an API path; Flask drops it.

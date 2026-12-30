@@ -22,6 +22,7 @@
 //! to Flask. A second switch, also off by default, serves setup, sign-in,
 //! the PIN and sign-out ([`signin`]).
 
+pub mod address;
 pub mod backups;
 pub mod brokers;
 pub mod child;
@@ -49,6 +50,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::address::AddressRoutes;
 use crate::backups::BackupRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
@@ -69,6 +71,7 @@ pub struct Host {
     engine: Option<Arc<EngineRoutes>>,
     backups: Option<Arc<BackupRoutes>>,
     reports: Option<Arc<ReportRoutes>>,
+    address: Option<Arc<AddressRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
@@ -94,6 +97,7 @@ impl Host {
             engine: None,
             backups: None,
             reports: None,
+            address: None,
             sign_in: None,
             recorder: None,
             brokers: None,
@@ -132,6 +136,13 @@ impl Host {
     #[must_use]
     pub fn with_reports(mut self, routes: ReportRoutes) -> Self {
         self.reports = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves the check of this computer's internet address too.
+    #[must_use]
+    pub fn with_address(mut self, routes: AddressRoutes) -> Self {
+        self.address = Some(Arc::new(routes));
         self
     }
 
@@ -204,6 +215,11 @@ impl Host {
             && ReportRoutes::serves(request.uri().path())
         {
             return reports.handle(request, peer).await;
+        }
+        if let Some(address) = &self.address
+            && AddressRoutes::serves(request.uri().path())
+        {
+            return address.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
