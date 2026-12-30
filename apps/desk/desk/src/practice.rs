@@ -38,6 +38,7 @@ use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::Category;
 use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticePositions};
+use flinttrade_view::group_stops::GroupState;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
@@ -47,6 +48,7 @@ use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 use flinttrade_desk_core::{
     LIVE_OPEN,
     cancel_order::Cancel,
+    group_stops,
     live_account::{self, LiveAccount},
     live_sheet,
     pnl_view::DayLine,
@@ -327,6 +329,11 @@ impl PracticeDesk {
         self.reading_live = None;
         self.busy = None;
         self.refresh(cx);
+    }
+
+    /// In Live, reads the account again, unless a read is on its way.
+    pub fn read_live(&mut self, cx: &mut Context<'_, Self>) {
+        self.refresh_live(cx);
     }
 
     fn drop_live(&mut self) {
@@ -780,6 +787,28 @@ impl PracticeDesk {
         cx.notify();
     }
 
+    /// Says which groups with one stop moved on since the last read.
+    fn tell_groups(&self, now: &PracticeSnapshot, cx: &mut Context<'_, Self>) {
+        let before = self.book.as_ref().and_then(|book| book.groups.read());
+        let (Some(before), Some(now)) = (before, now.groups.read()) else {
+            return;
+        };
+        for group in group_stops::news(before, now) {
+            let tone = match group.state {
+                GroupState::Closed => Tone::Info,
+                GroupState::NotClosed => Tone::Error,
+                _ => Tone::Warning,
+            };
+            let text = group_stops::state_words(group);
+            logbook::note("safety: a group's stop moved on");
+            say(
+                Event::new(Category::Safety, tone, group_stops::name(group), text)
+                    .link(WidgetKind::GroupStop),
+                cx,
+            );
+        }
+    }
+
     /// Reads the session's mode and the broker sessions, and in Practice
     /// the account. One read at a time; then checks that Practice still
     /// holds.
@@ -837,6 +866,7 @@ impl PracticeDesk {
                         if this.in_practice() {
                             if let Some(book) = &book {
                                 this.line.add(book);
+                                this.tell_groups(book, cx);
                             }
                             this.book = book;
                         }

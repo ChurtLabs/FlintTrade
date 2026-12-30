@@ -543,6 +543,12 @@ pub fn licence_of(name: &str) -> Licence {
 /// Studio, which Studio lists as a fine-tune.
 pub const VERIFIED_LAYA_PREFIX: &str = "laya-ft:flinttrade-laya-";
 
+/// The folder of the Laya checkpoint whose files FlintTrade can check.
+pub const PINNED_LAYA_FOLDER: &str = "flinttrade-laya-55cf4c4e";
+
+/// That checkpoint's exact name in Studio.
+pub const PINNED_LAYA: &str = "laya-ft:flinttrade-laya-55cf4c4e";
+
 /// The model chosen when none is: Laya. First the Laya folder FlintTrade
 /// hashed itself, then Studio's English Laya, then its Multilingual one,
 /// each only when Studio can run it. Never a non-commercial model, and

@@ -1274,8 +1274,9 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
-- **Control:** Safety, Automation, Agent
-- **Tools:** Basket, Payoff, Strategy builder, Covered calls, P&L dashboard
+- **Control:** Safety, Group stop, Automation, Agent
+- **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
+  P&L dashboard
 
 Every widget is built. A layout saved with a placeholder for a widget that
 was not built then (the calculator, open interest, positions and the like,
@@ -1468,6 +1469,12 @@ its link colour and its own settings in the saved layout.
   the bid, what all the lots pay, the gain if the shares go at the strike and
   about how likely that is. **Add** puts the call in the basket; it is placed
   from there, through the same checks as every order.
+- **Rebalance.** A list of shares, each with its percent (or codes alone for
+  equal parts), against what the account holds. It works out the whole shares
+  to buy and sell at the last price, and can leave out orders under an amount.
+  Shares not on the list stay unless a switch says to sell them. Sales go
+  first; the buys follow only once every sale has filled, and with one refused
+  nothing is bought. Each order goes through the same checks as every other.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
   close in seven steps of the theme's colours, of NIFTY's future
   and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with
@@ -1534,6 +1541,14 @@ FlintTrade's own.
   of it is used, the risk limits the gate enforces (1 to 5 lots an order;
   Live locked), and in Practice the Practice account's card. Nothing here
   touches a live order path or a broker.
+- **Group stop.** One loss, one profit or both for 1 to 20 open Practice
+  positions, watched by the engine while it runs. When one is reached the
+  engine closes the whole group: positions sold first, bought options last.
+  Each group shows what it has made and each position's price, and says when a
+  price is too old to close at. The amounts can be changed and the stop taken
+  off, which leaves the positions open. A notice says when a group closes, has
+  closed or could not be closed. In Live the widget says it is for Practice
+  only.
 - **Automation.** The saved scans' alerts (each usable saved scan with what
   matches it now; none yet, since scans do not read the live prices) and,
   once the desk is signed in to the engine, a part **In the engine** with the

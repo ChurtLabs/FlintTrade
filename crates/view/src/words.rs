@@ -690,6 +690,10 @@ pub mod desk {
     pub const WIDGET_OVERNIGHT: &str = "Overnight risk";
     /// The covered calls widget.
     pub const WIDGET_COVERED: &str = "Covered calls";
+    /// The rebalancing widget.
+    pub const WIDGET_REBALANCE: &str = "Rebalance";
+    /// The widget with one stop for a group of positions.
+    pub const WIDGET_GROUP_STOP: &str = "Group stop";
     /// The assistant widget.
     pub const WIDGET_ASSISTANT: &str = "Assistant";
     /// The pomodoro timer widget.
@@ -7599,6 +7603,315 @@ pub mod share_box {
     pub const NOT_A_CODE: &str = "That is not a share's code.";
 }
 
+/// Words for the group stop widget.
+pub mod group_stop {
+    /// The heading over the boxes for another one.
+    pub const NEW: &str = "Set a new one";
+    /// What to do there.
+    pub const CHOOSE: &str = "Choose the positions that belong together.";
+    /// The box for a name.
+    pub const NAME: &str = "Name";
+    /// The box for the loss.
+    pub const LOSS: &str = "Close at a loss of, in \u{20b9}";
+    /// The box for the profit.
+    pub const PROFIT: &str = "Close at a profit of, in \u{20b9}";
+    /// Either box while empty.
+    pub const NONE: &str = "None";
+    /// What was typed is not an amount.
+    pub const NOT_AN_AMOUNT: &str = "Type an amount above 0, such as 2500.";
+    /// Sets it.
+    pub const SET: &str = "Set the stop";
+    /// Changes the amounts.
+    pub const CHANGE: &str = "Change";
+    /// Saves the changed amounts.
+    pub const SAVE: &str = "Save";
+    /// Puts the boxes away.
+    pub const NOT_NOW: &str = "Not now";
+    /// Takes the stop off.
+    pub const REMOVE: &str = "Take off";
+    /// Keeps it.
+    pub const KEEP: &str = "Keep it";
+    /// Before it is taken off.
+    pub const REMOVE_ASK: &str = "Take this stop off? Its positions stay open, and nothing closes \
+        them together any more.";
+    /// Before one that is closing is taken off.
+    pub const REMOVE_CLOSING_ASK: &str = "Stop closing this group? Positions already closed stay \
+        closed, and the rest stay open.";
+    /// Puts away one that is over.
+    pub const CLEAR: &str = "Clear";
+    /// It is on its way to the engine.
+    pub const ASKING: &str = "Saving\u{2026}";
+    /// No open position is left to choose.
+    pub const NONE_LEFT: &str = "Every open position is in a group already.";
+    /// No open position at all.
+    pub const NO_POSITIONS: &str = "No open positions";
+    /// What to do then.
+    pub const NO_POSITIONS_DETAIL: &str = "Open some in Practice first. Then set one loss or \
+        profit at which they all close together.";
+    /// The desk is in Live.
+    pub const PRACTICE_ONLY: &str = "Only in Practice for now";
+    /// What to use in Live.
+    pub const PRACTICE_ONLY_DETAIL: &str = "In Live, leave each position its own stop at the \
+        broker, from Positions.";
+    /// The engine can't tell.
+    pub const NOT_READ: &str = "Group stops can't be read now";
+    /// What to do about it.
+    pub const NOT_READ_DETAIL: &str = "Sign in to the engine in Settings, System, and choose \
+        Practice.";
+    /// How it works.
+    pub const HOW: &str = "FlintTrade watches the group while it runs. At the loss or the profit \
+        it closes every position in it in full: sold ones first, bought options last. Prices can \
+        jump, so the end result can differ. Charges are not counted.";
+    /// Nothing says whether a change was made.
+    pub const LOST: &str = "No answer came, so check the list above before trying again.";
+    /// Refused with no reason given.
+    pub const REFUSED: &str = "FlintTrade did not take that, and nothing was changed.";
+    /// Neither box has an amount.
+    pub const NO_AMOUNT: &str = "Type a loss, a profit, or both.";
+    /// No position was chosen.
+    pub const NO_LEGS: &str = "Choose at least one position.";
+    /// Too many were.
+    pub const TOO_MANY: &str = "Choose 20 positions at the most.";
+    /// The position.
+    pub const POSITION: &str = "Position";
+    /// Its units.
+    pub const QTY: &str = "Qty";
+    /// Its average price.
+    pub const AVERAGE: &str = "Average";
+    /// Its last price.
+    pub const PRICE: &str = "Price";
+    /// Its price is too old to close at.
+    pub const OLD_PRICE: &str = "old price";
+    /// It has been closed.
+    pub const LEG_CLOSED: &str = "Closed";
+    /// It is watched, before its amounts.
+    pub const WAITING: &str = "Waiting for prices. Nothing closes until each position has one.";
+    /// Its positions were closed another way.
+    pub const ENDED: &str = "Over: its positions were closed another way.";
+    /// A state this version doesn't know.
+    pub const UNKNOWN: &str = "Its state is not known. Look at Positions.";
+
+    /// What a group with no name is called.
+    #[must_use]
+    pub fn unnamed(number: i64) -> String {
+        format!("Group {number}")
+    }
+
+    /// When it closes; both amounts as rupees.
+    #[must_use]
+    pub fn closes_at(loss: Option<&str>, profit: Option<&str>) -> String {
+        match (loss, profit) {
+            (Some(loss), Some(profit)) => {
+                format!("Closes at a loss of {loss} or a profit of {profit}.")
+            }
+            (Some(loss), None) => format!("Closes at a loss of {loss}."),
+            (None, Some(profit)) => format!("Closes at a profit of {profit}."),
+            (None, None) => String::new(),
+        }
+    }
+
+    const fn reached(profit: bool) -> &'static str {
+        if profit { "profit" } else { "loss" }
+    }
+
+    /// Its loss or its profit was reached and its positions are closing.
+    #[must_use]
+    pub fn closing(profit: bool) -> String {
+        format!(
+            "Its {} was reached. Closing every position in it.",
+            reached(profit)
+        )
+    }
+
+    /// Everything is closed.
+    #[must_use]
+    pub fn closed(profit: bool) -> String {
+        format!(
+            "Its {} was reached, and every position in it is closed.",
+            reached(profit)
+        )
+    }
+
+    /// Positions are still open after a minute.
+    #[must_use]
+    pub fn not_closed(names: &str) -> String {
+        if names.is_empty() {
+            return "Could not close it all yet. FlintTrade goes on trying; look at Positions."
+                .to_owned();
+        }
+        format!("Could not close {names} yet. FlintTrade goes on trying; look at Positions.")
+    }
+}
+
+/// Words for the rebalancing widget.
+pub mod rebalance {
+    /// The list's box.
+    pub const LIST: &str = "Shares and their percent, one on each line";
+    /// The box while empty.
+    pub const LIST_HINT: &str = "TCS 40\nINFY 35\nITC 25";
+    /// What the box takes, under it.
+    pub const LIST_MEANS: &str =
+        "Paste a list if you have one. Codes with no percent get equal parts.";
+    /// The box for what all should be worth.
+    pub const TOTAL: &str = "Worth together, in \u{20b9}";
+    /// That box while empty.
+    pub const TOTAL_HINT: &str = "As now";
+    /// The box for the smallest order.
+    pub const LEAST: &str = "Leave out orders under, in \u{20b9}";
+    /// That box while empty.
+    pub const LEAST_HINT: &str = "None";
+    /// What was typed is not an amount.
+    pub const NOT_AN_AMOUNT: &str = "Type an amount, such as 50000.";
+    /// The switch that sells the rest.
+    pub const SELL_OTHERS: &str = "Sell shares that are not on the list";
+    /// The Practice account.
+    pub const PRACTICE: &str = "your Practice account";
+    /// The share.
+    pub const SHARE: &str = "Share";
+    /// How many are held.
+    pub const NOW: &str = "Now";
+    /// How many the list asks for.
+    pub const LISTED: &str = "Target";
+    /// The order.
+    pub const ORDER: &str = "Order";
+    /// To buy.
+    pub const BUY: &str = "Buy";
+    /// To sell.
+    pub const SELL: &str = "Sell";
+    /// A share that has what the list asks.
+    pub const NONE: &str = "None";
+    /// A share held that is not on the list.
+    pub const NOT_LISTED: &str = "not listed";
+    /// A share with no live price.
+    pub const NO_PRICE: &str = "no price";
+    /// A share whose order is open.
+    pub const OPEN: &str = "order open";
+    /// A share traded today.
+    pub const TODAY: &str = "traded today";
+    /// An order under the least.
+    pub const SMALL: &str = "too small";
+    /// A share that can't be sold in full.
+    pub const PLEDGED: &str = "rest not free";
+    /// An order cut to the most one may carry.
+    pub const MOST: &str = "first part";
+    /// The button that puts the list away.
+    pub const NOT_NOW: &str = "Not now";
+    /// The orders are on their way.
+    pub const PLACING: &str = "Placing the orders\u{2026}";
+    /// They have gone; the account is read again.
+    pub const READING: &str = "Reading the account again\u{2026}";
+    /// The list matches what is held.
+    pub const MATCHES: &str = "Nothing to order: what you hold matches the list.";
+    /// Every share waits or has no price.
+    pub const NOTHING_NOW: &str = "Nothing to order now. The Order column says why.";
+    /// A price that is needed is missing.
+    pub const NO_TOTAL: &str = "What your shares are worth is not known until each has a live \
+        price. Type an amount to go on without.";
+    /// Nothing held and no amount typed.
+    pub const NO_AMOUNT: &str = "You hold none of these shares. Type what they should be worth \
+        together.";
+    /// How the orders go.
+    pub const HOW: &str = "Whole shares for delivery, rounded down, at the best price at that \
+        moment. Sells go first, and buys only once every sell has filled. Charges and tax are \
+        not counted.";
+    /// No account to read.
+    pub const NO_ACCOUNT: &str = "What you hold can't be read now";
+    /// What to do about it.
+    pub const NO_ACCOUNT_DETAIL: &str = "Sign in to the engine in Settings, System, and choose \
+        Practice. In Live, also sign in to your broker.";
+    /// A share sold first has not filled.
+    pub const SELL_OPEN: &str = "This sale has not filled in full yet, so nothing was bought. \
+        Place the rest once it has.";
+    /// A share sold first was refused.
+    pub const SELL_REFUSED: &str = "This sale was refused, so nothing was bought.";
+    /// After the reason a share sold first was refused.
+    pub const NONE_BOUGHT: &str = "Nothing was bought.";
+    /// Nobody knows whether a share sold first was.
+    pub const SELL_UNKNOWN: &str = "Nobody knows whether this sale was placed, so nothing was \
+        bought. Check your orders first.";
+    /// The desk refused an order part way.
+    pub const STOPPED: &str = "The desk refused an order, so those after it were not sent.";
+    /// The desk would refuse one, so none went.
+    pub const NONE_SENT: &str = "No order was sent.";
+
+    /// A line of the list that can't be read.
+    #[must_use]
+    pub fn wrong_line(at: usize) -> String {
+        format!("Line {at} is not a share's code and a percent, such as TCS 40.")
+    }
+
+    /// A share on the list twice.
+    #[must_use]
+    pub fn twice(code: &str) -> String {
+        format!("{code} is on the list twice.")
+    }
+
+    /// Some lines have a percent and some have none.
+    pub const MIXED: &str = "Give every share a percent, or none of them.";
+
+    /// The percents come to more than 100.
+    #[must_use]
+    pub fn over(sum: &str) -> String {
+        format!("The percents come to {sum}, which is over 100.")
+    }
+
+    /// Too many shares.
+    #[must_use]
+    pub fn too_many(most: usize) -> String {
+        format!("A list takes at most {most} shares.")
+    }
+
+    /// What the orders come to.
+    #[must_use]
+    pub fn sums(sells: &str, buys: &str) -> String {
+        format!("Sells {sells}, buys {buys}.")
+    }
+
+    /// What the orders come to when nothing is sold.
+    #[must_use]
+    pub fn only_buys(buys: &str) -> String {
+        format!("Buys {buys}, which must be free in your account.")
+    }
+
+    /// What the buys need beyond what the sells bring.
+    #[must_use]
+    pub fn needs(money: &str) -> String {
+        format!("The buys need {money} more than the sells bring: it must be free in your account.")
+    }
+
+    /// The part of the total the list leaves.
+    #[must_use]
+    pub fn cash(percent: &str) -> String {
+        format!("The list leaves {percent} as cash.")
+    }
+
+    /// The button that asks to place them, and the one that does.
+    #[must_use]
+    pub fn place(orders: usize) -> String {
+        if orders == 1 {
+            "Place 1 order".to_owned()
+        } else {
+            format!("Place {orders} orders")
+        }
+    }
+
+    /// The question before they go.
+    #[must_use]
+    pub fn sure(orders: usize, account: &str) -> String {
+        if orders == 1 {
+            format!("Send this order to {account}?")
+        } else {
+            format!("Send these {orders} orders to {account}?")
+        }
+    }
+
+    /// How many went.
+    #[must_use]
+    pub fn sent(went: usize, total: usize) -> String {
+        format!("Orders placed: {went} of {total}.")
+    }
+}
+
 /// Words for the covered calls widget.
 pub mod covered {
     /// The held shares' heading.
@@ -9790,7 +10103,67 @@ pub mod decision_model {
             "wrong_model" => "Another model is chosen in Unsloth Studio.",
             "gpu_busy" => "The graphics card is busy.",
             "failed" => "The model could not answer.",
+            "wrong_files" => "The model's files are not the ones FlintTrade expects.",
             _ => "The model does not answer.",
+        }
+    }
+
+    // The model's files on this computer.
+    /// The heading and the line.
+    pub const FILES: &str = "The model's files";
+    /// They are the expected ones.
+    pub const FILES_PINNED: &str = "Checked";
+    /// What that means.
+    pub const FILES_PINNED_MEANS: &str = "They are the files FlintTrade expects. It looks at them \
+        again before every order of AI's.";
+    /// They are being read.
+    pub const FILES_CHECKING: &str = "Checking";
+    /// No folder was given.
+    pub const FILES_UNCHECKED: &str = "Not checked";
+    /// What that means.
+    pub const FILES_UNCHECKED_MEANS: &str = "Practice works. Live refuses AI's orders until \
+        FlintTrade has checked them.";
+    /// They are not the expected ones.
+    pub const FILES_BAD: &str = "Not as expected";
+    /// What to do about it, after why.
+    pub const FILES_BAD_MEANS: &str = "AI's orders are refused. Put the model's files back, then \
+        check them again.";
+    /// Studio runs on another computer.
+    pub const FILES_ELSEWHERE_MEANS: &str = "Unsloth Studio runs on another computer, so its files \
+        can't be checked from here. Practice works; Live refuses AI's orders.";
+    /// The box for the folder.
+    pub const FOLDER: &str = "The model's folder on this computer";
+    /// Opens the window for choosing it.
+    pub const PICK_FOLDER: &str = "Choose the folder";
+    /// Has the files read.
+    pub const CHECK: &str = "Check the files";
+    /// Reading them again.
+    pub const CHECK_AGAIN: &str = "Check them again";
+    /// The desk can open no window for choosing.
+    pub const NO_PICKER: &str = "No window for choosing a folder could be opened here. Type its \
+        path instead.";
+
+    /// What the box takes.
+    #[must_use]
+    pub fn folder_means(name: &str) -> String {
+        format!("The folder Unsloth Studio loads this model from. It is called {name}.")
+    }
+
+    /// Something else was typed.
+    #[must_use]
+    pub fn not_the_folder(name: &str) -> String {
+        format!("Give the full path of the folder called {name}.")
+    }
+
+    /// Why the files are not the expected ones, from the engine's code.
+    #[must_use]
+    pub fn files_because(code: &str) -> &'static str {
+        match code {
+            "missing" => "One of them is missing or can't be read.",
+            "extra" => "Another file that the model would load is in the folder.",
+            "wrong" => "One of them is not the file FlintTrade expects.",
+            "changed" => "One of them changed after it was checked.",
+            _ => "They could not be checked.",
         }
     }
     /// What the Decision API being off means.
@@ -12005,6 +12378,7 @@ mod tests {
             desk::WIDGET_HEATMAP,
             desk::WIDGET_OVERNIGHT,
             desk::WIDGET_COVERED,
+            desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,
             desk::WIDGET_POMODORO,
             desk::WIDGET_CALCULATOR,

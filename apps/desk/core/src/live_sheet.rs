@@ -11,6 +11,7 @@ use flinttrade_view::{
 
 use crate::cancel_order::{self, Cancel};
 use crate::engine::client::{Held, LiveBook};
+use crate::order_gate::Outcome;
 use crate::portfolio_view::{self as view, Body, Cell, Sheet, Tone};
 
 /// What was read through `show`, or why the account `name` gave nothing.
@@ -93,6 +94,35 @@ pub fn cancel_of(book: &LiveBook, id: &str) -> Option<Cancel> {
         symbol: order.symbol.clone(),
         account: Some(book.id.clone()),
     })
+}
+
+/// What has become of an order the broker took, as `book` lists it: filled
+/// in full, refused or ended with nothing filled, or `outcome` as it was
+/// while neither can be told.
+#[must_use]
+pub fn since(outcome: Outcome, book: &LiveBook) -> Outcome {
+    let Outcome::Accepted { order_id, warning } = &outcome else {
+        return outcome;
+    };
+    let listed = book.orders.read().and_then(|list| {
+        list.rows
+            .iter()
+            .find(|order| order.order_id == *order_id && !order_id.is_empty())
+    });
+    let Some(order) = listed else {
+        return outcome;
+    };
+    if status(order) == Some(OrderStatus::Complete) && order.filled >= order.quantity {
+        return Outcome::Filled {
+            order_id: order_id.clone(),
+            warning: warning.clone(),
+        };
+    }
+    if !is_open(order) && order.filled.is_zero() {
+        let why = order.message.as_deref().unwrap_or(&order.broker_status);
+        return Outcome::EngineRefused(why.trim().to_owned());
+    }
+    outcome
 }
 
 /// The order's status, when FlintTrade knows the broker's.
@@ -292,6 +322,39 @@ mod tests {
             panic!("a table, not {:?}", sheet.body);
         };
         rows.iter().map(|r| r[n].text.clone()).collect()
+    }
+
+    #[test]
+    fn an_order_the_broker_took_is_followed_until_it_fills_or_ends() {
+        let taken = |id: &str| Outcome::Accepted {
+            order_id: id.to_owned(),
+            warning: "w".to_owned(),
+        };
+        let at = "2026-12-29 09:20:00";
+        let mut refused = order("NO", at, json!("REJECTED"), "0");
+        refused["message"] = json!("Not enough shares.");
+        let book = book(vec![
+            order("DONE", at, json!("COMPLETE"), "75"),
+            order("PART", at, json!("PARTIALLY_FILLED"), "25"),
+            order("CUT", at, json!("CANCELLED"), "25"),
+            order("ODD", at, Value::Null, "75"),
+            refused,
+        ]);
+        assert_eq!(
+            since(taken("DONE"), &book),
+            Outcome::Filled {
+                order_id: "DONE".to_owned(),
+                warning: "w".to_owned()
+            }
+        );
+        for id in ["PART", "CUT", "ODD", "GONE", ""] {
+            assert_eq!(since(taken(id), &book), taken(id), "{id}");
+        }
+        assert_eq!(
+            since(taken("NO"), &book),
+            Outcome::EngineRefused("Not enough shares.".to_owned())
+        );
+        assert_eq!(since(Outcome::Unknown, &book), Outcome::Unknown);
     }
 
     #[test]

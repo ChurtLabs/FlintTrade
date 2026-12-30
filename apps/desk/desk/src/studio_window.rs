@@ -84,6 +84,9 @@ use flinttrade_view::words::training as tw;
 use gpui_kit::*;
 use zeroize::Zeroizing;
 
+use flinttrade_core::safety::decision_model::PINNED_LAYA_FOLDER;
+use flinttrade_desk_core::studio::orders;
+
 use crate::{
     app::Desk,
     page::{Builder, button, column, noted, state_tone, tab},
@@ -156,6 +159,9 @@ mod press {
     pub const UNLOAD: &str = "assistant-unload:";
     pub const DECISION_REFRESH: &str = "decision-refresh";
     pub const DECISION_USE: &str = "decision-use:";
+    pub const DECISION_FOLDER: &str = "decision-folder";
+    pub const DECISION_PICK: &str = "decision-pick";
+    pub const DECISION_CHECK: &str = "decision-check";
     pub const MODELS_REPO: &str = "models-repo";
     pub const MODELS_SHOW: &str = "models-show";
     pub const SHELF_REFRESH: &str = "models-refresh";
@@ -197,6 +203,8 @@ pub struct StudioView {
     query: String,
     /// The Media tab's recording box, as typed.
     recording: String,
+    /// The box for the folder of the decision model's files.
+    folder: FolderBox,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -226,6 +234,10 @@ impl StudioView {
             cx.observe(&training, |_, _, cx| cx.notify()),
         ];
         let address = studio.read(cx).address_text();
+        let folder = FolderBox {
+            typed: desk.read(cx).prefs.decision_folder.clone(),
+            ..FolderBox::default()
+        };
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
@@ -241,6 +253,7 @@ impl StudioView {
             repo: String::new(),
             query: String::new(),
             recording: String::new(),
+            folder,
             mount: None,
             _subs: subs
                 .into_iter()
@@ -312,6 +325,72 @@ impl StudioView {
                 );
             });
         }
+    }
+
+    /// Saves the folder of the decision model's files and has the engine
+    /// read them.
+    fn check_files(&mut self, cx: &mut Context<'_, Self>) {
+        let ai_orders = self.desk.read(cx).ai_orders.clone();
+        if self.folder.typed.trim().is_empty() || !ai_orders.read(cx).takes_folder(cx) {
+            return;
+        }
+        let Some(folder) = orders::folder(&self.folder.typed) else {
+            self.folder.problem = Some(dw::not_the_folder(PINNED_LAYA_FOLDER));
+            cx.notify();
+            return;
+        };
+        self.folder.problem = None;
+        if self.folder.typed != folder {
+            self.folder.typed.clone_from(&folder);
+            self.folder.reset += 1;
+        }
+        let prefs = self.desk.read(cx).prefs.clone();
+        if prefs.decision_folder != folder {
+            let decision_folder = folder.clone();
+            self.desk.update(cx, |desk, cx| {
+                desk.set_prefs(
+                    Prefs {
+                        decision_folder,
+                        ..prefs
+                    },
+                    cx,
+                );
+            });
+        }
+        ai_orders.update(cx, |a, cx| a.check_files(folder, cx));
+        cx.notify();
+    }
+
+    /// Opens the system's window for choosing that folder.
+    fn pick_folder(&mut self, cx: &mut Context<'_, Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(dw::PICK_FOLDER.into()),
+        });
+        self.folder.picking = Some(cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.folder.picking = None;
+                match picked {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            this.folder.typed = path.display().to_string();
+                            this.folder.reset += 1;
+                            this.check_files(cx);
+                        }
+                    }
+                    // Closed without choosing one.
+                    Ok(Ok(None)) => {}
+                    Ok(Err(_)) | Err(_) => {
+                        this.folder.problem = Some(dw::NO_PICKER.to_owned());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     fn open_in_browser(&self, cx: &mut Context<'_, Self>) {
@@ -387,16 +466,22 @@ impl StudioView {
                 let models = self.desk.read(cx).decision_models.read(cx);
                 let list = models.models();
                 let state = models.state(cx);
+                let ai_orders = self.desk.read(cx).ai_orders.read(cx);
                 decision_models(
                     &mut b,
                     &picker::picker_rows(&list, &state),
-                    &std::iter::once(self.desk.read(cx).ai_orders.read(cx).line())
+                    &std::iter::once(ai_orders.line())
+                        .chain(ai_orders.files_line(cx))
                         .chain(picker::picker_lines(&list, &state))
                         .collect::<Vec<_>>(),
                     &DecisionNotes {
                         refresh: models.reachable(),
                         busy: models.activity(),
                         problem: models.problem(),
+                        folder: ai_orders.takes_folder(cx).then_some((
+                            &self.folder,
+                            self.desk.read(cx).prefs.decision_folder.as_str(),
+                        )),
                     },
                 );
             }
@@ -928,10 +1013,68 @@ fn media_tab(b: &mut Builder, view: &MediaView<'_>) {
 }
 
 /// What the Decision model tab says beside the list.
-struct DecisionNotes {
+struct DecisionNotes<'a> {
     refresh: bool,
     busy: Activity,
     problem: Option<String>,
+    /// The box for the folder of its files, and the folder saved; `None`
+    /// where the files can't be checked.
+    folder: Option<(&'a FolderBox, &'a str)>,
+}
+
+/// The box for the folder of the decision model's files.
+#[derive(Default)]
+struct FolderBox {
+    typed: String,
+    /// Moves when the box should take [`Self::typed`] again.
+    reset: u64,
+    /// What is wrong with it.
+    problem: Option<String>,
+    /// The window for choosing one is open.
+    picking: Option<Task<()>>,
+}
+
+/// The box for the folder of the model's files, and what reads them.
+fn files_box(b: &mut Builder, folder: &FolderBox, saved: &str) {
+    let typed = folder.typed.trim();
+    let check = if typed == saved && !saved.is_empty() {
+        dw::CHECK_AGAIN
+    } else {
+        dw::CHECK
+    };
+    b.field(
+        press::DECISION_FOLDER,
+        Field {
+            label: Some(dw::FOLDER.to_owned()),
+            value: Some(folder.typed.clone()),
+            error: folder.problem.clone(),
+            submit: Some(press::DECISION_CHECK.to_owned()),
+            reset: folder.reset,
+            width: Some(560.0),
+            ..Field::default()
+        },
+    )
+    .controls(
+        "decision-files",
+        vec![
+            button(
+                press::DECISION_CHECK,
+                check,
+                Look::Primary,
+                typed.is_empty(),
+            ),
+            button(
+                press::DECISION_PICK,
+                dw::PICK_FOLDER,
+                Look::Outline,
+                folder.picking.is_some(),
+            ),
+        ],
+    )
+    .quiet(
+        "decision-folder-means",
+        dw::folder_means(PINNED_LAYA_FOLDER),
+    );
 }
 
 /// The Decision model tab: what the model in use means, the list with Use
@@ -941,13 +1084,16 @@ fn decision_models(
     b: &mut Builder,
     rows: &[PickerRow],
     lines: &[flinttrade_view::system::Line],
-    notes: &DecisionNotes,
+    notes: &DecisionNotes<'_>,
 ) {
     b.quiet("decision-about", dw::ABOUT)
         .quiet("decision-closing", dw::CLOSING_NOTE)
         .line_list("decision-lines", lines);
     if let Some(problem) = &notes.problem {
         b.warning("decision-problem", problem.clone());
+    }
+    if let Some((folder, saved)) = notes.folder {
+        files_box(b, folder, saved);
     }
     b.heading("decision-models", dw::MODELS, None).controls(
         "decision-refresh",
@@ -1026,6 +1172,11 @@ impl ScreenPanel for StudioView {
             Action::Field { id, text } if id == press::MODELS_REPO => self.repo = text,
             Action::Field { id, text } if id == press::DOCS_QUERY => self.query = text,
             Action::Field { id, text } if id == press::MEDIA_FILE => self.recording = text,
+            Action::Field { id, text } if id == press::DECISION_FOLDER => {
+                self.folder.typed = text;
+                self.folder.problem = None;
+                cx.notify();
+            }
             Action::Field { id, text } if id == press::KEY => {
                 // The old text is wiped as its holder is dropped.
                 self.key = Zeroizing::new(text);
@@ -1154,6 +1305,8 @@ impl StudioView {
                     let models = self.desk.read(cx).decision_models.clone();
                     models.update(cx, |m, cx| m.refresh(cx));
                 }
+                press::DECISION_CHECK => self.check_files(cx),
+                press::DECISION_PICK => self.pick_folder(cx),
                 train_view::press::DECISION if live.edit => {
                     self.train.set_decision(!self.train.decision);
                     cx.notify();
@@ -1369,6 +1522,7 @@ mod tests {
                 refresh: true,
                 busy: Activity::Idle,
                 problem: Some(dw::SWITCH_MARKET_HOURS.to_owned()),
+                folder: None,
             },
         );
         let page = b.finish();
@@ -1462,6 +1616,26 @@ mod tests {
             controls[2],
             button(press::MODELS_UPDATE, mw::UPDATE_LLAMA, Look::Outline, true)
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_folder_box_offers_another_look_at_the_same_folder() {
+        let folder = FolderBox {
+            typed: "/models/laya".to_owned(),
+            ..FolderBox::default()
+        };
+        let label = |folder: &FolderBox, saved: &str| {
+            let mut b = Builder::window();
+            files_box(&mut b, folder, saved);
+            let page = b.finish();
+            assert!(find(&page, press::DECISION_FOLDER).is_some());
+            let Some(Block::Controls { controls }) = find(&page, "decision-files") else {
+                panic!("the buttons");
+            };
+            format!("{:?}", controls[0])
+        };
+        assert!(label(&folder, "/models/laya").contains(dw::CHECK_AGAIN));
+        assert!(!label(&folder, "").contains(dw::CHECK_AGAIN));
     }
 
     #[::core::prelude::v1::test]

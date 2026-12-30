@@ -31,16 +31,19 @@ use flinttrade_view::engine::{
     VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
+use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
 use flinttrade_view::scanner::{ScanAsk, ScanList};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use serde_json::Value;
 use time::Date;
 use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
 use super::stream::{self, EventStream, Opened, StreamLimits};
 use crate::cancel_order::{self, Cancel, CancelAnswer};
+use crate::group_stops::GroupChange;
 use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
 use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
@@ -627,6 +630,8 @@ pub struct PracticeSnapshot {
     pub positions: Part<PracticePositions>,
     /// Today's orders.
     pub orders: Part<PracticeOrders>,
+    /// The stops for groups of positions.
+    pub groups: Part<GroupStops>,
     /// When the desk read it.
     pub read_at: IstDateTime,
 }
@@ -1167,22 +1172,28 @@ impl Client {
 
     /// Hands the engine Studio's `address`, the `model`'s exact name and
     /// `created_key`: Studio's own answer to making the inference-only order
-    /// key, passed on as it came. `None` when the engine did not take it.
+    /// key, passed on as it came. With `folder`, the engine checks the
+    /// model's files there. `None` when the engine did not take it.
     pub fn hand_over_studio(
         &self,
         session: &Session,
         address: &str,
         model: &str,
+        folder: Option<&str>,
         created_key: &[u8],
     ) -> Result<Option<DecisionLink>, LinkError> {
         // Room for all of it at once, so no copy of the key is left behind.
         let mut body = Zeroizing::new(Vec::with_capacity(
-            created_key.len() + 6 * (address.len() + model.len()) + 64,
+            created_key.len() + 6 * (address.len() + model.len() + folder.map_or(0, str::len)) + 64,
         ));
         body.extend_from_slice(b"{\"address\":");
         http::json_string(&mut body, address.as_bytes());
         body.extend_from_slice(b",\"model\":");
         http::json_string(&mut body, model.as_bytes());
+        if let Some(folder) = folder {
+            body.extend_from_slice(b",\"folder\":");
+            http::json_string(&mut body, folder.as_bytes());
+        }
         body.extend_from_slice(b",\"created_key\":");
         body.extend_from_slice(created_key);
         body.push(b'}');
@@ -2935,7 +2946,51 @@ impl Client {
         }
     }
 
-    /// The Practice account: three reads of the engine's sandbox, nothing
+    /// Sets one stop for a group of Practice positions, sets its amounts
+    /// again, or takes it off, once.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::NotRunning`] when nothing answered, so nothing was
+    /// changed. After any other, it may have been: only the list says so.
+    pub fn change_group_stop(
+        &self,
+        session: &Session,
+        change: &GroupChange,
+    ) -> Result<Kept<()>, LinkError> {
+        let (method, path, body) = match change {
+            GroupChange::Set(body) => (Method::Post, route::GROUP_STOPS.to_owned(), body),
+            GroupChange::Amounts(id, body) => {
+                (Method::Put, format!("{}/{id}", route::GROUP_STOPS), body)
+            }
+            GroupChange::Remove(id) => (
+                Method::Delete,
+                format!("{}/{id}", route::GROUP_STOPS),
+                &Value::Null,
+            ),
+        };
+        let body = body.to_string();
+        let answer = http::send(
+            self.address,
+            &Request {
+                method,
+                path: &path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body.as_bytes()),
+                content_type: None,
+                mode: Some(Mode::Practice),
+                once: None,
+            },
+            self.broker_limits(),
+        )
+        .map_err(link_failure)?;
+        if matches!(answer.status, 200 | 201) {
+            return Ok(Kept::Done(()));
+        }
+        kept_refusal(&answer)
+    }
+
+    /// The Practice account: its reads of the engine's sandbox, nothing
     /// written. Stops at the first failure that ends the link.
     pub fn practice(
         &self,
@@ -2946,6 +3001,12 @@ impl Client {
             funds: self.part(route::PRACTICE_FUNDS, "practice funds", session)?,
             positions: self.part(route::PRACTICE_POSITIONS, "practice positions", session)?,
             orders: self.part(route::PRACTICE_ORDERS, "practice orders", session)?,
+            // An engine that can't tell of them still tells of the account.
+            groups: match self.part(route::GROUP_STOPS, "group stops", session) {
+                Err(e @ (LinkError::SessionEnded | LinkError::NotRunning)) => return Err(e),
+                Err(_) => Part::NotOpen,
+                Ok(groups) => groups,
+            },
             read_at: now,
         })
     }

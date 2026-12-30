@@ -61,6 +61,8 @@ pub struct AiOrders {
     /// How the engine says the model stands, with the session it was read
     /// in; `None` with no engine that has such a connection.
     link: Option<(u64, DecisionLink)>,
+    /// The folder of the model's files, as saved with the settings.
+    folder: String,
     /// What the engine was given last.
     handed: Option<For>,
     handing: Handing,
@@ -77,6 +79,7 @@ impl AiOrders {
         runner: Entity<StudioRunner>,
         models: Entity<DecisionModels>,
         engine: Entity<EngineLink>,
+        folder: String,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let beat = cx.spawn(async move |this, cx| {
@@ -92,6 +95,7 @@ impl AiOrders {
             models,
             engine,
             link: None,
+            folder,
             handed: None,
             handing: Handing::Done,
             failed_at: None,
@@ -105,11 +109,38 @@ impl AiOrders {
         orders::line(self.link.as_ref().map(|(_, link)| link), self.handing)
     }
 
+    /// How the model's files stand, for the tab; `None` for a model whose
+    /// files FlintTrade can't check.
+    pub fn files_line(&self, cx: &App) -> Option<Line> {
+        let here = self.runner.read(cx).address().is_this_computer();
+        orders::files_line(self.link.as_ref().map(|(_, link)| link), here)
+    }
+
+    /// Whether the engine can check the files here: only then a folder is
+    /// asked for.
+    pub fn takes_folder(&self, cx: &App) -> bool {
+        self.files_line(cx).is_some() && self.runner.read(cx).address().is_this_computer()
+    }
+
+    /// Has the engine check the model's files in `folder`, again when it is
+    /// the same one.
+    pub fn check_files(&mut self, folder: String, cx: &mut Context<'_, Self>) {
+        self.folder = folder;
+        self.handed = None;
+        self.failed_at = None;
+        self.keep_linked(cx);
+        cx.notify();
+    }
+
     /// The Studio and model AI's orders should use now.
     fn wanted(&self, cx: &App) -> Option<For> {
+        let runner = self.runner.read(cx);
+        let model = self.models.read(cx).serving()?;
+        let here = runner.address().is_this_computer();
         Some(For {
-            round: self.runner.read(cx).round(),
-            model: self.models.read(cx).serving()?,
+            round: runner.round(),
+            folder: orders::folder_for(&model, &self.folder, here),
+            model,
         })
     }
 
@@ -200,10 +231,10 @@ impl AiOrders {
         };
         self.handing = Handing::Now;
         let generation = reader.generation;
-        let model = wanted.model.clone();
+        let what = wanted.clone();
         let job = cx
             .background_executor()
-            .spawn(async move { give(&reader, &address, &key, &model) });
+            .spawn(async move { give(&reader, &address, &key, &what) });
         self.asking = Some(cx.spawn(async move |this, cx| {
             let answer = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -265,7 +296,7 @@ fn give(
     reader: &Reader,
     address: &StudioAddress,
     key: &ApiKey,
-    model: &str,
+    what: &For,
 ) -> Result<Handed, LinkError> {
     let client = Client::new(address.clone());
     let made = client
@@ -279,9 +310,13 @@ fn give(
     let Ok(order_key) = client::read_created_key(made.status, &body) else {
         return Ok(Handed::NoKey);
     };
-    let taken = reader
-        .client
-        .hand_over_studio(&reader.session, &address.base_url(), model, &body);
+    let taken = reader.client.hand_over_studio(
+        &reader.session,
+        &address.base_url(),
+        &what.model,
+        what.folder.as_deref(),
+        &body,
+    );
     let revoke = |id: &str| {
         if let Ok(request) = client.revoke_key(key, id) {
             // One that stays is revoked after the next hand-over.
@@ -330,7 +365,7 @@ mod tests {
         // Three requests to the engine: the read, the hand-over, the return.
         assert_eq!(code.matches(".decision_link(").count(), 1);
         assert_eq!(code.matches(".take_back_studio(").count(), 1);
-        assert_eq!(code.matches("model, &body)").count(), 1);
+        assert_eq!(code.matches(".hand_over_studio(").count(), 1);
         for banned in [
             concat!("order_", "gate"),
             concat!(".dec", "ide("),

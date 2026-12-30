@@ -1103,6 +1103,41 @@ fn automation_refusals_are_told_apart() {
 }
 
 #[test]
+fn a_group_stop_says_why_the_engine_refused_it() {
+    use super::client::Kept;
+    use crate::group_stops::GroupChange;
+    use serde_json::json;
+
+    let refused = r#"{"status":"error","code":"group_stop_reached","message":"Not set."}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(409, refused.to_owned()),
+        Reply::Sized(201, r#"{"status":"success","data":{}}"#.to_owned()),
+        Reply::Sized(200, r#"{"status":"success","data":{"id":4}}"#.to_owned()),
+        Reply::Sized(500, "{}".to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ask = |change: GroupChange| client.change_group_stop(&session, &change);
+    assert_eq!(
+        ask(GroupChange::Amounts(4, json!({"loss": "50"}))),
+        Ok(Kept::Refused(Some("Not set.".to_owned())))
+    );
+    assert_eq!(ask(GroupChange::Set(json!({}))), Ok(Kept::Done(())));
+    assert_eq!(ask(GroupChange::Remove(4)), Ok(Kept::Done(())));
+    assert_eq!(ask(GroupChange::Remove(4)), Ok(Kept::Unknown));
+    let (seen, _) = fake.finish();
+    let lines: Vec<&str> = seen.iter().filter_map(|r| r.lines().next()).collect();
+    assert_eq!(
+        lines[..3],
+        [
+            "PUT /api/v1/group-stops/4 HTTP/1.1",
+            "POST /api/v1/group-stops HTTP/1.1",
+            "DELETE /api/v1/group-stops/4 HTTP/1.1",
+        ]
+    );
+}
+
+#[test]
 fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing() {
     use flinttrade_core::codes::Mode;
     use flinttrade_view::practice::{self, ModeReading};
@@ -1113,6 +1148,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         recorded("practice_funds"),
         recorded("practice_positions"),
         recorded("practice_orders"),
+        Reply::Sized(404, "{}".to_owned()),
         recorded("operator_status_live"),
         recorded("operator_status"),
         recorded("account_status_empty"),
@@ -1137,6 +1173,8 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
     let Part::Read(orders) = &snapshot.orders else {
         panic!("orders");
     };
+    // An engine that knows no groups still tells of the account.
+    assert_eq!(snapshot.groups, Part::NotOpen);
     assert_eq!(positions.positions.len(), 1);
     assert_eq!(orders.orders.len(), 3);
     assert_eq!(practice::mtm(&funds.funds, positions).to_string(), "840.00");
@@ -1156,7 +1194,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         Err(practice::Blocked::NoBroker)
     );
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 8);
+    assert_eq!(connections, 9);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -1169,6 +1207,7 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
             "GET /v1/sandbox/funds HTTP/1.1",
             "GET /v1/sandbox/positions HTTP/1.1",
             "GET /v1/sandbox/orders HTTP/1.1",
+            "GET /api/v1/group-stops HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
             "GET /api/v1/operator/status HTTP/1.1",
             "GET /api/v1/accounts/status HTTP/1.1",
@@ -1214,7 +1253,15 @@ fn the_decision_model_is_handed_over_with_studios_own_answer() {
     let link = client.decision_link(&session).expect("read");
     assert!(link.is_some_and(|link| link.ready()));
     let created = br#"{"key":"sk-unsloth-0123","api_key":{"id":41}}"#;
-    let hand = || client.hand_over_studio(&session, "http://127.0.0.1:8888", "laya\"x", created);
+    let hand = || {
+        client.hand_over_studio(
+            &session,
+            "http://127.0.0.1:8888",
+            "laya\"x",
+            Some("C:\\models\\laya"),
+            created,
+        )
+    };
     let link = hand().expect("taken").expect("link");
     assert!(link.connected && !link.ready());
     assert_eq!(hand(), Ok(None));
@@ -1227,6 +1274,7 @@ fn the_decision_model_is_handed_over_with_studios_own_answer() {
     let sent: serde_json::Value = serde_json::from_str(body).expect("json");
     assert_eq!(sent["address"], "http://127.0.0.1:8888");
     assert_eq!(sent["model"], "laya\"x");
+    assert_eq!(sent["folder"], "C:\\models\\laya");
     assert_eq!(sent["created_key"]["api_key"]["id"], 41);
     assert!(seen[4].starts_with("DELETE /api/v1/decision-model/studio HTTP/1.1"));
 }
@@ -1241,6 +1289,7 @@ fn an_unreadable_mode_never_reads_as_practice() {
             503,
             r#"{"status":"error","message":"Data sandbox engine not configured."}"#.to_owned(),
         ),
+        Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
         Reply::Sized(503, r#"{"status":"error"}"#.to_owned()),
     ]);
@@ -1262,8 +1311,9 @@ fn an_unreadable_mode_never_reads_as_practice() {
     assert_eq!(snapshot.funds, Part::NotOpen);
     assert_eq!(snapshot.positions, Part::NotOpen);
     assert_eq!(snapshot.orders, Part::NotOpen);
+    assert_eq!(snapshot.groups, Part::NotOpen);
     let (_, connections) = fake.finish();
-    assert_eq!(connections, 6);
+    assert_eq!(connections, 7);
 }
 
 #[test]

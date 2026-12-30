@@ -77,6 +77,7 @@ pub mod documents;
 pub mod en_in;
 pub mod engine;
 pub mod evaluation;
+pub mod group_stops;
 pub mod journal;
 pub mod live_orders;
 pub mod media;
