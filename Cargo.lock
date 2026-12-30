@@ -1947,12 +1947,14 @@ dependencies = [
  "pinewasm_span",
  "pinewasm_syntax",
  "proptest",
+ "quick-xml",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
  "serde",
  "serde_json",
  "time",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -4050,6 +4052,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

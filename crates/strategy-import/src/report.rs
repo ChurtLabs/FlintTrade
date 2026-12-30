@@ -1,9 +1,9 @@
 //! What became of each line of an import.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What became of a line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mark {
     /// Empty, or only a comment.
@@ -40,6 +40,9 @@ pub struct Report {
     pub notes: Vec<String>,
     /// Whether there is a strategy at all.
     pub is_strategy: bool,
+    /// Whether an AI wrote it, so that its marks are only what the AI says.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_draft: bool,
 }
 
 impl Report {
@@ -122,6 +125,7 @@ impl Marks {
             lines: self.lines,
             notes,
             is_strategy,
+            is_draft: false,
         }
     }
 }

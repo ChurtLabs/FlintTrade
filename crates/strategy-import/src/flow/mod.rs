@@ -60,6 +60,7 @@ pub fn convert(source: &str, options: &Options) -> Import {
             lines,
             notes: vec![note],
             is_strategy: false,
+            is_draft: false,
         },
         start_money: None,
     };
@@ -96,6 +97,7 @@ pub fn convert(source: &str, options: &Options) -> Import {
                 lines,
                 notes: reader.whole,
                 is_strategy: true,
+                is_draft: false,
             },
             start_money: reader.uses_money.then(|| Decimal::from(START_MONEY)),
         };
