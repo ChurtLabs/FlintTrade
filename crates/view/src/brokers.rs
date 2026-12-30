@@ -35,6 +35,21 @@ pub const CONNECTED_READ: [&str; 2] = ["dhan", "kotakneo"];
 /// How many characters of an account id are shown.
 const SHOWN: usize = 4;
 
+/// `Upstox ••••4821`: an account by its broker's name and its masked id.
+#[must_use]
+pub fn account_name(broker: &str, account: &str) -> String {
+    format!("{} {}", broker_name(broker), masked_id(account))
+}
+
+/// `Upstox` for the engine's `upstox`; the code itself when it is new.
+#[must_use]
+pub fn broker_name(code: &str) -> &str {
+    crate::words::upkeep::BROKERS
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or(code, |(_, name)| name)
+}
+
 /// An account id by its last four characters: `••••4821`. An id of eight
 /// characters or fewer shows only its last two, and one of four or fewer
 /// none at all, so a short id is never shown whole.

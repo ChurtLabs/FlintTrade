@@ -364,6 +364,8 @@ struct Placed {
     price_range: serde_json::Value,
     #[serde(default)]
     surveillance: serde_json::Value,
+    #[serde(default)]
+    delivery: serde_json::Value,
 }
 
 #[derive(serde::Deserialize)]
@@ -376,6 +378,19 @@ struct Refusal {
     order_outcome: Option<String>,
     #[serde(default)]
     dispatch_outcome: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+}
+
+impl Refusal {
+    /// Its words, and where to put it right when the desk has a page for it.
+    fn words(&self) -> String {
+        let words = plain(&self.message);
+        if self.code.as_deref() == Some("sell_approval_needed") {
+            return format!("{words} {}", flinttrade_view::words::selling::WHERE);
+        }
+        words
+    }
 }
 
 /// The engine's sentence, kept short and on one line.
@@ -401,11 +416,12 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
             return Some(Answer::Unknown);
         };
         let order_id = placed.order_id.trim().to_owned();
-        // A price outside the day's range, a share under surveillance, the
-        // decision model's, then what a 1% move could lose.
+        // A price outside the day's range, a share under surveillance, a
+        // contract soon settled in shares, the decision model's, then what a 1% move could lose.
         let warning = [
             &placed.price_range,
             &placed.surveillance,
+            &placed.delivery,
             &placed.decision_model,
             &placed.one_percent_move,
         ]
@@ -446,7 +462,7 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
             if r.dispatch_outcome.as_deref() == Some("refused_before_dispatch")
                 && r.status == "error" =>
         {
-            Answer::Refused(plain(&r.message))
+            Answer::Refused(r.words())
         }
         // A refusal the engine wrote before placing anything: a 4xx, or its
         // 503 for a broker that is not connected, in its own words.
@@ -455,7 +471,7 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
                 && r.status == "error"
                 && !r.message.trim().is_empty() =>
         {
-            Answer::Refused(plain(&r.message))
+            Answer::Refused(r.words())
         }
         // Anything else may have been placed: a 500, a gateway timeout, a
         // 503 without the engine's words, and every 502. The host answers
@@ -635,11 +651,12 @@ mod tests {
         ));
         // What the exchange limits today comes first: it may refuse the order.
         let limits = br#"{"status": "success", "order_id": "9", "order_status": "PENDING",
-            "one_percent_move": {"warning": "Third."},
-            "price_range": {"warning": "First."}, "surveillance": {"warning": "Second."}}"#;
+            "one_percent_move": {"warning": "Fourth."},
+            "price_range": {"warning": "First."}, "surveillance": {"warning": "Second."},
+            "delivery": {"warning": "Third."}}"#;
         assert!(matches!(
             read_answer(Mode::Practice, 200, limits),
-            Some(Answer::Placed { warning, .. }) if warning == "First. Second. Third."
+            Some(Answer::Placed { warning, .. }) if warning == "First. Second. Third. Fourth."
         ));
         let filled = br#"{"status": "success", "order_id": "8", "order_status": "COMPLETE"}"#;
         assert_eq!(
@@ -673,6 +690,15 @@ mod tests {
             );
         }
         // The session ended: nothing placed, and the desk signs out.
+        // A sale the depository has no approval for says where to give it.
+        let unapproved = br#"{"status": "error", "message": "Approve the sale.",
+            "code": "sell_approval_needed"}"#;
+        assert_eq!(
+            read_answer(Mode::Live, 400, unapproved),
+            Some(Answer::Refused(
+                "Approve the sale. Approve it in Settings, Brokers, Approve selling.".to_owned()
+            ))
+        );
         assert_eq!(read_answer(Mode::Practice, 401, refused), None);
         // A 502 may come after the engine took the order: the host's own
         // (its answer lost on the way back) and the engine's (a broker

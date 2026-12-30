@@ -66,6 +66,7 @@ pub mod agent;
 pub mod assistant;
 pub mod automation;
 pub mod brief;
+pub mod broker_held;
 pub mod broker_sign_in;
 pub mod brokers;
 pub mod charges;

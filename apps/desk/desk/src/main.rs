@@ -21,6 +21,7 @@
 //! a lock screen that checks FlintTrade's own PIN. Closing the window keeps
 //! the desk running in the tray, and quitting asks first. See README.md.
 
+mod account_changes;
 mod app;
 mod ask_model;
 mod automation_view;

@@ -27,15 +27,16 @@
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Mode;
 use flinttrade_core::journal::review::YearMonth;
 use flinttrade_desk_core::candles::decimal;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone as PageTone,
     board::{Cell, Column, Table},
-    page::{BarRow, Day, Field, Look, Month, Page, Part, Tile as PageTile},
+    page::{BarRow, Day, Field, Look, Month, NotedField, Page, Part, Tile as PageTile},
     plot::{Ink, Mark, Series},
 };
-use flinttrade_view::engine::{DailyNote, JournalPage};
+use flinttrade_view::engine::{DailyNote, JournalPage, Traded};
 use flinttrade_view::journal::{
     self as model, Breakdown, Calendar, FillList, Journal, NoteState, Performance, Preset,
     RangeError, Row, Shade, SideFilter, Tile,
@@ -117,6 +118,7 @@ mod press {
     pub const SHOW: &str = "show";
     pub const REFRESH: &str = "refresh";
     pub const PRESET: &str = "preset:";
+    pub const TRADED: &str = "traded:";
     pub const TAB: &str = "tab:";
     pub const MONTH_BACK: &str = "month-back";
     pub const MONTH_NOW: &str = "month-now";
@@ -193,6 +195,8 @@ pub struct JournalView {
     desk: Entity<Desk>,
     focus: FocusHandle,
     tab: Tab,
+    /// Whose fills are shown.
+    kind: Traded,
     from: Typed,
     to: Typed,
     strategy: Typed,
@@ -231,6 +235,11 @@ impl JournalView {
             desk,
             focus,
             tab: Tab::Performance,
+            kind: if crate::practice_frame::mode(cx) == Some(Mode::Live) {
+                Traded::AtBrokers
+            } else {
+                Traded::Practice
+            },
             from: Typed::new(iso(range.0)),
             to: Typed::new(iso(range.1)),
             strategy: Typed::default(),
@@ -347,7 +356,11 @@ impl JournalView {
             return;
         };
         let (start, end) = self.range;
-        let strategy = self.strategy.text.trim().to_owned();
+        let kind = self.kind;
+        let strategy = match kind {
+            Traded::Practice => self.strategy.text.trim().to_owned(),
+            Traded::AtBrokers => String::new(),
+        };
         self.fills = Fills::Reading;
         self.copied = false;
         let generation = reader.generation;
@@ -355,7 +368,7 @@ impl JournalView {
             let strategy = (!strategy.is_empty()).then_some(strategy);
             reader
                 .client
-                .journal(&reader.session, start, end, strategy.as_deref())
+                .journal(&reader.session, kind, start, end, strategy.as_deref())
         });
         self.reading = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -377,7 +390,7 @@ impl JournalView {
         cx: &mut Context<'_, Self>,
     ) {
         self.fills = match result {
-            Ok(Read::Read(page)) => Fills::Read(Journal::new(&page, start, end)),
+            Ok(Read::Read(page)) => Fills::Read(Journal::new(&page, self.kind, start, end)),
             Ok(Read::NotAllowed) => Fills::NotAllowed,
             Ok(Read::NotOpen) => Fills::NotOpen,
             Err(error) => {
@@ -615,8 +628,8 @@ fn signed_out(state: LinkState) -> Page {
 }
 
 /// A labelled box of one line.
-fn range_box(label: &str, hint: &str, typed: &Typed, width: f32) -> Field {
-    Field {
+fn range_box(id: &str, label: &str, hint: &str, typed: &Typed, width: f32) -> NotedField {
+    let field = Field {
         label: Some(label.to_owned()),
         hint: hint.to_owned(),
         value: Some(typed.text.clone()),
@@ -624,10 +637,15 @@ fn range_box(label: &str, hint: &str, typed: &Typed, width: f32) -> Field {
         reset: typed.reset,
         width: Some(width),
         ..Field::default()
+    };
+    NotedField {
+        id: id.to_owned(),
+        field,
+        note: None,
     }
 }
 
-fn performance(b: &mut Builder, p: &Performance) {
+fn performance(b: &mut Builder, p: &Performance, kind: Traded) {
     if !p.scored {
         b.quiet("no-closed", w::NO_CLOSED);
         return;
@@ -672,7 +690,7 @@ fn performance(b: &mut Builder, p: &Performance) {
     .quiet("equity-detail", w::EQUITY_DETAIL);
     heading(b, "streaks-heading", w::STREAKS);
     tiles(b, "streaks", &p.streaks);
-    heading(b, "strategies-heading", w::BY_STRATEGY);
+    heading(b, "strategies-heading", w::by_group(kind));
     rows(b, "strategies", &p.strategies);
     if let Some(line) = &p.restored {
         b.quiet("restored", line.clone());
@@ -808,7 +826,7 @@ fn breakdown(b: &mut Builder, d: &Breakdown) {
 }
 
 /// The fills' columns, as the GPUI Kit list had them.
-fn fill_columns() -> Vec<Column> {
+fn fill_columns(kind: Traded) -> Vec<Column> {
     let figures = |title: &str, width: f32| Column {
         numbers: true,
         ..column(title, width, false)
@@ -816,24 +834,31 @@ fn fill_columns() -> Vec<Column> {
     vec![
         Column {
             small: true,
-            ..column(w::TIME, 170.0, false)
+            ..column(w::TIME, 150.0, false)
         },
-        column(w::SYMBOL, 200.0, true),
+        column(w::SYMBOL, 190.0, true),
         column(w::EXCHANGE, 70.0, false),
         column(w::SIDE, 50.0, false),
-        figures(w::QUANTITY, 80.0),
+        figures(w::QUANTITY, 75.0),
         figures(w::PRICE, 90.0),
-        figures(w::VALUE, 120.0),
-        figures(w::PNL, 110.0),
+        figures(w::VALUE, 110.0),
+        figures(w::PNL, 105.0),
         figures(w::CHARGES, 80.0),
         Column {
             small: true,
-            ..column(w::STRATEGY, 110.0, false)
+            ..column(w::group(kind), 130.0, false)
         },
     ]
 }
 
-fn fill_list(b: &mut Builder, list: &FillList, side: SideFilter, search: &Typed, copied: bool) {
+fn fill_list(
+    b: &mut Builder,
+    list: &FillList,
+    kind: Traded,
+    side: SideFilter,
+    search: &Typed,
+    copied: bool,
+) {
     let mut tools: Vec<_> = list
         .filters
         .iter()
@@ -862,7 +887,7 @@ fn fill_list(b: &mut Builder, list: &FillList, side: SideFilter, search: &Typed,
         b.table(
             "fills",
             Table {
-                columns: fill_columns(),
+                columns: fill_columns(kind),
                 rows: list
                     .rows
                     .iter()
@@ -944,23 +969,33 @@ impl JournalView {
         }
         let reading = self.reading.is_some();
         let mut b = Builder::window();
-        b.title("title", w::TITLE)
-            .field(
-                press::FROM,
-                range_box(w::FROM, "YYYY-MM-DD", &self.from, 120.0),
-            )
-            .field(press::TO, range_box(w::TO, "YYYY-MM-DD", &self.to, 120.0))
-            .field(
+        b.title("title", w::TITLE).controls(
+            "traded",
+            Traded::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, &kind)| {
+                    let id = format!("{}{i}", press::TRADED);
+                    tab(&id, w::traded(kind), kind == self.kind)
+                })
+                .collect(),
+        );
+        let mut boxes = vec![
+            range_box(press::FROM, w::FROM, "YYYY-MM-DD", &self.from, 120.0),
+            range_box(press::TO, w::TO, "YYYY-MM-DD", &self.to, 120.0),
+        ];
+        // No broker says which strategy a trade came from.
+        if self.kind == Traded::Practice {
+            let typed = &self.strategy;
+            boxes.push(range_box(
                 press::STRATEGY,
-                range_box(w::STRATEGY, w::ALL_STRATEGIES, &self.strategy, 160.0),
-            )
-            .controls(
-                "range-actions",
-                vec![
-                    button(press::SHOW, w::SHOW, Look::Primary, reading),
-                    button(press::REFRESH, w::REFRESH, Look::Outline, reading),
-                ],
-            );
+                w::STRATEGY,
+                w::ALL_STRATEGIES,
+                typed,
+                160.0,
+            ));
+        }
+        b.pair("range", boxes);
         let range_words = match &self.fills {
             Fills::Read(journal) => journal.range_words(),
             _ => w::range(
@@ -968,24 +1003,26 @@ impl JournalView {
                 &flinttrade_view::en_in::date(self.range.1),
             ),
         };
-        let mut presets: Vec<_> = Preset::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                button(
-                    &format!("{}{i}", press::PRESET),
-                    p.label(),
-                    Look::Ghost,
-                    false,
-                )
-            })
-            .collect();
+        let mut presets = vec![
+            button(press::SHOW, w::SHOW, Look::Primary, reading),
+            button(press::REFRESH, w::REFRESH, Look::Outline, reading),
+        ];
+        presets.extend(Preset::ALL.iter().enumerate().map(|(i, p)| {
+            button(
+                &format!("{}{i}", press::PRESET),
+                p.label(),
+                Look::Ghost,
+                false,
+            )
+        }));
         presets.push(note(range_words, PageTone::Muted));
         b.controls("presets", presets);
-        match self.range_error {
-            Some(why) => b.small("range-error", why.words(), PageTone::Bad),
-            None => b.quiet("range-detail", w::RANGE_DETAIL),
-        };
+        if let Some(why) = self.range_error {
+            b.small("range-error", why.words(), PageTone::Bad);
+        }
+        if self.kind == Traded::AtBrokers {
+            b.quiet("traded-detail", w::AT_BROKERS_DETAIL);
+        }
         b.controls(
             "tabs",
             Tab::ALL
@@ -1026,19 +1063,26 @@ impl JournalView {
             }
         };
         if journal.is_empty() {
-            b.quiet("no-fills", w::NO_FILLS);
+            b.quiet(
+                "no-fills",
+                match self.kind {
+                    Traded::Practice => w::NO_FILLS,
+                    Traded::AtBrokers => w::NO_BROKER_FILLS,
+                },
+            );
             return;
         }
         if let Some(slice) = journal.slice_note() {
             b.warning("slice", slice);
         }
         match self.tab {
-            Tab::Performance => performance(b, &journal.performance()),
+            Tab::Performance => performance(b, &journal.performance(), self.kind),
             Tab::Calendar => calendar(b, &journal.calendar(self.month, now_ist().date())),
             Tab::Breakdown => breakdown(b, &journal.breakdown()),
             Tab::Fills => fill_list(
                 b,
                 &journal.fill_list(self.side, &self.search.text),
+                self.kind,
                 self.side,
                 &self.search,
                 self.copied,
@@ -1049,7 +1093,13 @@ impl JournalView {
 
     fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
         let reading = self.reading.is_some();
-        if let Some(i) = id.strip_prefix(press::TAB) {
+        if let Some(i) = id.strip_prefix(press::TRADED) {
+            let kind = i.parse::<usize>().ok().and_then(|i| Traded::ALL.get(i));
+            if let Some(&kind) = kind.filter(|kind| **kind != self.kind) {
+                self.kind = kind;
+                self.read_fills(cx);
+            }
+        } else if let Some(i) = id.strip_prefix(press::TAB) {
             if let Some(&t) = i.parse::<usize>().ok().and_then(|i| Tab::ALL.get(i)) {
                 self.tab = t;
                 cx.notify();
@@ -1134,7 +1184,9 @@ impl Render for JournalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let appearance = self.desk.read(cx).appearance.clone();
         let theme = appearance.read(cx).look.theme;
-        let look = crate::practice_frame::current(theme, cx);
+        // Real trades never stand under the Practice band.
+        let look =
+            crate::practice_frame::current(theme, cx).filter(|_| self.kind == Traded::Practice);
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(self, &mut mount, &appearance, w::TITLE, window, cx);
         self.mount = mount;

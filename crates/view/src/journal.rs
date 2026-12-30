@@ -15,7 +15,7 @@ use flinttrade_core::journal::review::{
 use time::{Date, Duration, Month, Weekday};
 
 use crate::en_in;
-use crate::engine::{DailyNote, JournalPage};
+use crate::engine::{DailyNote, JournalPage, Traded};
 use crate::system::Tone;
 use crate::words::journal as w;
 
@@ -217,21 +217,37 @@ pub struct Journal {
     pub fills: Vec<Fill>,
     /// How many fills the range holds; more than `fills` when cut.
     pub total: u64,
+    /// Whose fills they are.
+    pub kind: Traded,
+}
+
+/// `Upstox ••••4821` from the engine's `upstox:<account>`.
+fn account_name(selector: &str) -> String {
+    let (broker, account) = selector.split_once(':').unwrap_or((selector, ""));
+    crate::brokers::account_name(broker, account)
 }
 
 impl Journal {
-    /// The journal from the engine's answer.
+    /// The journal from the engine's answer. No broker says which strategy a
+    /// trade came from, so a broker's fills go by their account instead.
     #[must_use]
-    pub fn new(page: &JournalPage, start: Date, end: Date) -> Self {
+    pub fn new(page: &JournalPage, kind: Traded, start: Date, end: Date) -> Self {
         Self {
             start,
             end,
             fills: page
                 .trades
                 .iter()
-                .map(crate::engine::JournalFill::read)
+                .map(|trade| {
+                    let mut fill = trade.read();
+                    if let (Traded::AtBrokers, Some(account)) = (kind, &trade.account) {
+                        fill.strategy = account_name(account);
+                    }
+                    fill
+                })
                 .collect(),
             total: page.total,
+            kind,
         }
     }
 
@@ -276,7 +292,7 @@ impl Journal {
     /// The Fills tab, filtered.
     #[must_use]
     pub fn fill_list(&self, side: SideFilter, search: &str) -> FillList {
-        FillList::new(&self.fills, side, search)
+        FillList::new(&self.fills, self.kind, side, search)
     }
 }
 
@@ -307,7 +323,7 @@ impl Performance {
     fn new(fills: &[Fill]) -> Self {
         let s = review::summary(fills);
         Self {
-            tiles: tiles(&s),
+            tiles: tiles(&s, uncharged(fills)),
             equity: review::equity(fills),
             streaks: streak_tiles(&s),
             strategies: s.by_strategy.iter().map(Row::group).collect(),
@@ -339,7 +355,12 @@ impl Performance {
     }
 }
 
-fn tiles(s: &Summary) -> Vec<Tile> {
+/// How many of `fills` have charges nobody could work out.
+fn uncharged<'a>(fills: impl IntoIterator<Item = &'a Fill>) -> usize {
+    fills.into_iter().filter(|fill| fill.fees.is_none()).count()
+}
+
+fn tiles(s: &Summary, uncharged: usize) -> Vec<Tile> {
     let profit_factor = match s.profit_factor {
         Ratio::Finite(value) => Tile::new(w::PROFIT_FACTOR, en_in::number(value, 2), Tone::Plain),
         Ratio::Infinite => Tile::new(w::PROFIT_FACTOR, w::NO_LOSSES.to_owned(), Tone::Good),
@@ -348,6 +369,7 @@ fn tiles(s: &Summary) -> Vec<Tile> {
         Tile::new(w::NET_PNL, pnl(s.net), tone(s.net)).with(w::gross_and_charges(
             &pnl(s.gross),
             &en_in::rupees(s.charges, 2),
+            uncharged,
         )),
         Tile::new(w::TRADES, en_in::quantity(count(s.trades)), Tone::Plain)
             .with(w::won_and_lost(s.wins, s.losses)),
@@ -747,7 +769,7 @@ pub struct FillList {
 }
 
 impl FillList {
-    fn new(fills: &[Fill], side: SideFilter, search: &str) -> Self {
+    fn new(fills: &[Fill], kind: Traded, side: SideFilter, search: &str) -> Self {
         let search = search.trim().to_uppercase();
         let matching: Vec<&Fill> = review::newest_first(fills)
             .into_iter()
@@ -768,8 +790,8 @@ impl FillList {
         Self {
             filters,
             rows: kept.iter().map(|f| fill_row(f)).collect(),
-            footer: footer(&totals),
-            csv: csv(&kept),
+            footer: footer(&totals, uncharged(kept.iter().copied())),
+            csv: csv(&kept, kind),
         }
     }
 }
@@ -812,18 +834,19 @@ fn fill_row(fill: &Fill) -> FillRow {
     }
 }
 
-fn footer(totals: &FillTotals) -> String {
+fn footer(totals: &FillTotals, uncharged: usize) -> String {
     w::footer(
         totals.fills,
         &pnl(totals.realised),
         totals.charges.map(|c| en_in::rupees(c, 2)).as_deref(),
+        uncharged,
     )
 }
 
 /// The fills as CSV, newest first: IST times, plain numbers, one fill a
 /// line, as a spreadsheet reads them.
-fn csv(fills: &[&Fill]) -> String {
-    let mut out = String::from(w::CSV_HEADER);
+fn csv(fills: &[&Fill], kind: Traded) -> String {
+    let mut out = w::csv_header(kind);
     out.push('\n');
     for fill in fills {
         let time = fill.at.map_or_else(String::new, |at| {
@@ -931,7 +954,52 @@ pub fn note_fits(content: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::JournalFill;
     use time::macros::date;
+
+    #[test]
+    fn a_brokers_trades_go_by_their_account() {
+        let fill = |action: &str, price: i64, pnl: Option<i64>| JournalFill {
+            timestamp: "2026-12-16T04:56:40".to_owned(),
+            orderid: None,
+            symbol: "SBIN".to_owned(),
+            exchange: "NSE".to_owned(),
+            action: action.to_owned(),
+            quantity: 10,
+            price: price.into(),
+            product: None,
+            strategy: None,
+            entry_price: None,
+            exit_price: None,
+            pnl: pnl.map(Into::into),
+            slippage: None,
+            fees: None,
+            mode: Some("live".to_owned()),
+            account: Some("kotakneo:SAMPLE4821".to_owned()),
+        };
+        let page = JournalPage {
+            trades: vec![fill("BUY", 800, None), fill("SELL", 810, Some(100))],
+            total: 2,
+        };
+        assert!(page.is_of(Traded::AtBrokers));
+        assert!(!page.is_of(Traded::Practice));
+        let day = date!(2026 - 12 - 16);
+        let journal = Journal::new(&page, Traded::AtBrokers, day, day);
+        assert_eq!(
+            journal.performance().strategies[0].name,
+            "Kotak Neo ••••4821"
+        );
+        let list = journal.fill_list(SideFilter::All, "");
+        assert_eq!(list.rows[0].strategy, "Kotak Neo ••••4821");
+        let mut lines = list.csv.lines();
+        assert!(lines.next().is_some_and(|head| head.ends_with(",Account")));
+        assert!(lines.any(|line| line.ends_with(",100,,Kotak Neo ••••4821")));
+
+        // An engine that does not know the brokers' trades sends others.
+        let mut other = page.clone();
+        other.trades[0].mode = None;
+        assert!(!other.is_of(Traded::AtBrokers));
+    }
 
     #[test]
     fn days_are_read_only_when_real() {

@@ -13,6 +13,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
 use flinttrade_view::brief::{BriefQuestion, KeptBrief};
+use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
 use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
@@ -26,8 +27,8 @@ use flinttrade_view::engine::{
     PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
     Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn,
     StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
-    StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Trial, VaultAccount,
-    VaultAccounts, route,
+    StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Traded, Trial,
+    VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use flinttrade_view::live_orders::{Brackets, UnclearOrders};
@@ -42,6 +43,7 @@ use super::stream::{self, EventStream, Opened, StreamLimits};
 use crate::cancel_order::{self, Cancel, CancelAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
 use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
+use crate::selling::{Selling, ToApprove, page_address};
 
 /// The session the engine gave the desk: the same kind the React terminal
 /// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
@@ -346,6 +348,18 @@ impl<T> Held<T> {
         match self {
             Self::Read(value) => Some(value),
             _ => None,
+        }
+    }
+
+    /// The same, with what was read made into something else.
+    fn map<U>(self, make: impl FnOnce(T) -> U) -> Held<U> {
+        match self {
+            Self::Read(value) => Held::Read(make(value)),
+            Self::SignInNeeded => Held::SignInNeeded,
+            Self::Closed => Held::Closed,
+            Self::Unsupported => Held::Unsupported,
+            Self::NotAllowed => Held::NotAllowed,
+            Self::NoAnswer => Held::NoAnswer,
         }
     }
 }
@@ -1044,18 +1058,23 @@ impl Client {
     pub fn journal(
         &self,
         session: &Session,
+        kind: Traded,
         start: Date,
         end: Date,
         strategy: Option<&str>,
     ) -> Result<Part<JournalPage>, LinkError> {
-        let path = route::journal_fills(start, end, strategy);
+        let path = route::journal_fills(kind, start, end, strategy);
         let answer = self
             .get(&path, Some(session.bearer.as_str()))
             .map_err(link_failure)?;
         if answer.status == 200 && !succeeded(&answer) {
             return Ok(Part::NotOpen);
         }
-        part_of(&answer, "journal")
+        // An engine too old to keep these answers with the other kind.
+        Ok(match part_of::<JournalPage>(&answer, "journal")? {
+            Part::Read(page) if !page.is_of(kind) => Part::NotOpen,
+            part => part,
+        })
     }
 
     /// The note for one IST day; empty when none was saved.
@@ -1563,25 +1582,7 @@ impl Client {
         path: &str,
         body: Option<&[u8]>,
     ) -> Result<Local<T>, LinkError> {
-        let limits = if self.limits == Limits::DESK && body.is_some() {
-            Limits::LONG
-        } else {
-            self.limits
-        };
-        let answer = http::send(
-            self.address,
-            &Request {
-                method: body.map_or(Method::Get, |_| Method::Post),
-                path,
-                bearer: Some(session.bearer.as_str()),
-                json: body,
-                content_type: None,
-                mode: None,
-                once: None,
-            },
-            limits,
-        )
-        .map_err(link_failure)?;
+        let answer = self.local_send(session, path, body)?;
         match answer.status {
             200 => read::<Answer<T>>(&answer, path).map(|a| Local::Told(a.data)),
             401 => Err(LinkError::SessionEnded),
@@ -1600,6 +1601,34 @@ impl Client {
                 _ => Err(unexpected(path, status)),
             },
         }
+    }
+
+    /// Sends [`Self::local`]'s request.
+    fn local_send(
+        &self,
+        session: &Session,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Response, LinkError> {
+        let limits = if self.limits == Limits::DESK && body.is_some() {
+            Limits::LONG
+        } else {
+            self.limits
+        };
+        http::send(
+            self.address,
+            &Request {
+                method: body.map_or(Method::Get, |_| Method::Post),
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: body,
+                content_type: None,
+                mode: None,
+                once: None,
+            },
+            limits,
+        )
+        .map_err(link_failure)
     }
 
     /// Every signed-in account's Live orders that need the person: those with
@@ -2356,6 +2385,65 @@ impl Client {
     ) -> Result<Held<T>, LinkError> {
         let path = route::account_reading(&id.adapter, &id.account, what);
         held_of(&self.broker_get(&path, session)?, what)
+    }
+
+    /// Which shares of the account may be sold, and what it holds. The
+    /// engine asks the broker.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn selling(&self, session: &Session, id: &AccountId) -> Result<Selling, LinkError> {
+        Ok(Selling {
+            approval: self.held(session, id, route::SELL_APPROVAL)?,
+            holdings: self.held(session, id, "holdings")?,
+        })
+    }
+
+    /// Has the depository send the person their TPIN, which goes to them
+    /// alone.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn send_pin(&self, session: &Session, id: &AccountId) -> Result<Held<()>, LinkError> {
+        let what = route::SELL_APPROVAL_PIN;
+        let path = route::account_reading(&id.adapter, &id.account, what);
+        let answer = self.local_send(session, &path, Some(b"{}"))?;
+        held_of::<IgnoredAny>(&answer, what).map(|sent| sent.map(|_| ()))
+    }
+
+    /// The address of the page to approve selling `shares` on, to open in
+    /// the person's browser; `None` when it is not one to open. Nothing is
+    /// sold by it.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn approval_page(
+        &self,
+        session: &Session,
+        id: &AccountId,
+        shares: &[ToApprove],
+    ) -> Result<Held<Option<String>>, LinkError> {
+        let what = route::SELL_APPROVAL_PAGE;
+        let path = route::account_reading(&id.adapter, &id.account, what);
+        let body = serde_json::json!({"shares": shares}).to_string();
+        let answer = self.local_send(session, &path, Some(body.as_bytes()))?;
+        let page = held_of::<ApprovalPage>(&answer, what)?;
+        Ok(page.map(|page| page_address(&page.url, &self.address.url())))
+    }
+
+    /// What changed on each account while the engine was not looking; `None`
+    /// from an engine that does not say.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn account_changes(&self, session: &Session) -> Result<Option<AccountChanges>, LinkError> {
+        let what = route::ACCOUNT_CHANGES;
+        let answer = held_of::<AccountChanges>(&self.broker_get(what, session)?, what)?;
+        Ok(answer.read().cloned())
     }
 
     /// The positions and today's orders of the account `id`. Two reads,

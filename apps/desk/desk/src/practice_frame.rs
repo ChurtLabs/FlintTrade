@@ -16,12 +16,16 @@ use crate::practice::PracticeDesk;
 /// The width of the frame, in pixels.
 pub const FRAME_WIDTH: f32 = 3.0;
 
+/// The mode in effect, or `None`.
+pub fn mode(cx: &App) -> Option<Mode> {
+    PracticeDesk::global(cx).and_then(|p| p.read(cx).mode())
+}
+
 /// The look a window takes now: the Practice look while the desk is in
 /// Practice, else none.
 #[must_use]
 pub fn current(theme: ThemeId, cx: &App) -> Option<PracticeLook> {
-    let mode: Option<Mode> = PracticeDesk::global(cx).and_then(|p| p.read(cx).mode());
-    mode_look(mode, theme)
+    mode_look(mode(cx), theme)
 }
 
 /// `content` in the Practice frame when `look` is given, else as it is.

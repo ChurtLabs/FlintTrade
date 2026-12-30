@@ -1,7 +1,7 @@
 //! The trade review: what the journal's recorded fills add up to.
 //!
 //! The engine records each fill it journals (time, symbol, side, quantity,
-//! price, and on a closing leg its realised P&L and charges). This module is
+//! price, charges, and on a closing leg its realised P&L). This module is
 //! the maths the terminal's Trade Review tool did in TypeScript
 //! (`lib/journalAnalytics.ts` and the Fills table's footer), so the desk's
 //! Journal screen and the web client read the same figures. It never sends
@@ -11,7 +11,7 @@
 //!
 //! - A fill is **closed** when it carries a realised P&L that is not zero.
 //!   Opening legs and manual fills with no P&L count in no figure but the
-//!   fill list.
+//!   fill list and the charges, which every fill of the range adds to.
 //! - A fill restored from a Practice backup (strategy
 //!   [`RESTORED_FROM_BACKUP`]) counts in every P&L total, never in a win
 //!   rate, a streak or a strategy's track record.
@@ -338,7 +338,8 @@ pub fn summary(fills: &[Fill]) -> Summary {
         .filter(|p| *p <= Decimal::ZERO)
         .collect();
     let gross = sum(all_closed.iter().map(|f| pnl(f)));
-    let charges = sum(all_closed.iter().filter_map(|f| f.fees));
+    // An opening leg costs money too, though it has made or lost none yet.
+    let charges = sum(fills.iter().filter_map(|f| f.fees));
     let gross_win = sum(wins.iter().copied());
     let gross_loss = sum(losses.iter().copied()).abs();
     let profit_factor = if gross_loss > Decimal::ZERO {
@@ -942,10 +943,12 @@ mod tests {
         let mut charged = fill(at(monday, time!(10:40)), "NIFTY", Some("-400"));
         charged.fees = Some(d("40"));
         charged.strategy = "Breakout".to_owned();
+        let mut opening = fill(at(monday, time!(11:10)), "NIFTY", None);
+        opening.fees = Some(d("10"));
         let fills = vec![
             fill(at(monday, time!(10:05)), "NIFTY", Some("1000")),
             charged,
-            fill(at(monday, time!(11:10)), "NIFTY", None),
+            opening,
             fill(at(tuesday, time!(10:20)), "SENSEX", Some("-200")),
             restored,
             fill(at(tuesday, time!(12:00)), "SENSEX", Some("300")),
@@ -955,8 +958,9 @@ mod tests {
         assert_eq!(s.win_rate, d("50"));
         // Restored P&L counts in the totals, not in the scores.
         assert_eq!(s.gross, d("1200"));
-        assert_eq!(s.charges, d("40"));
-        assert_eq!(s.net, d("1160"));
+        // Every fill's charges count, an opening leg's too.
+        assert_eq!(s.charges, d("50"));
+        assert_eq!(s.net, d("1150"));
         assert_eq!(s.average_win, d("650"));
         assert_eq!(s.average_loss, d("-300"));
         assert_eq!(s.profit_factor, Ratio::Finite(d("1300") / d("600")));

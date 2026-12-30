@@ -262,6 +262,7 @@ impl SettingsView {
     pub(super) fn leave_sign_in(&mut self) {
         self.sign_in = None;
         self.brokerage = None;
+        self.approving = None;
     }
 
     /// The desk locked: what was typed goes. A page open in the browser is

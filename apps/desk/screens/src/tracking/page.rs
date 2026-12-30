@@ -1151,10 +1151,15 @@ fn pair(key: String, part: Memo<Option<Part>>, dense: bool) -> View {
             let name = id.clone();
             let own = computed(move || list.with(|l| l.iter().find(|b| b.id == id).cloned()));
             let boxed = computed(move || own.get().map(|b| Part::Field { field: b.field }));
+            // A box with a width of its own takes no more than that.
+            let wide = own
+                .get_untracked()
+                .and_then(|b| b.field.width)
+                .unwrap_or(PAIR_W);
             let note = computed(move || own.get().filter(|b| b.field.error.is_none())?.note);
             view()
                 .when(dense, |v| v.flex_1().min_w(px(PAIR_MIN_W)))
-                .when(!dense, |v| v.w(px(PAIR_W)))
+                .when(!dense, |v| v.w(px(wide)))
                 .gap_1()
                 .child(field(key.clone(), name, boxed))
                 .child(dynamic(move || {

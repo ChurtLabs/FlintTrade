@@ -1924,6 +1924,25 @@ pub mod settings {
              is open there. Stop it to end that too."
         )
     }
+    /// Risk: over the permission's changes.
+    pub const AI_LIVE_HISTORY: &str = "Changes to it, newest first";
+    /// Risk: a change whose time was not kept.
+    pub const AI_LIVE_NO_TIME: &str = "Time not known";
+    /// Risk: it was given.
+    #[must_use]
+    pub fn ai_live_given(ai: &str, account: &str, until: &str) -> String {
+        format!("{ai} allowed on {account} until {until}")
+    }
+    /// Risk: it was taken away.
+    #[must_use]
+    pub fn ai_live_stopped(ai: &str, account: &str) -> String {
+        format!("{ai} stopped on {account}")
+    }
+    /// Risk: the kill switch ended it.
+    #[must_use]
+    pub fn ai_live_killed(ai: &str, account: &str) -> String {
+        format!("{ai} stopped on {account} by the kill switch")
+    }
     /// Risk: over the choice of AI.
     pub const AI_LIVE_WHICH: &str = "Which AI";
     /// Risk: over the choice of account.
@@ -2353,6 +2372,7 @@ pub mod system {
 /// The Journal screen's words.
 pub mod journal {
     use crate::en_in;
+    use crate::engine::Traded;
 
     /// The screen's title, in the menus and the window bar.
     pub const TITLE: &str = "Journal";
@@ -2380,8 +2400,6 @@ pub mod journal {
     pub const ALL_STRATEGIES: &str = "All strategies";
     /// Reads the range typed.
     pub const SHOW: &str = "Show";
-    /// Under the boxes.
-    pub const RANGE_DETAIL: &str = "Days are IST, written as YYYY-MM-DD.";
     /// A quick range.
     pub const TODAY: &str = "Today";
     /// A quick range.
@@ -2479,8 +2497,6 @@ pub mod journal {
     pub const LONGEST_LOSSES: &str = "Longest losing run";
     /// No streak.
     pub const NONE: &str = "None";
-    /// A heading.
-    pub const BY_STRATEGY: &str = "By strategy";
     /// A heading.
     pub const BY_MONTH: &str = "By month";
     /// A heading.
@@ -2580,8 +2596,47 @@ pub mod journal {
     /// A fill with no readable time.
     pub const NO_TIME: &str = "No time";
     /// The CSV's first line.
-    pub const CSV_HEADER: &str =
-        "Time (IST),Symbol,Exchange,Side,Quantity,Price,Value,P&L,Charges,Strategy";
+    #[must_use]
+    pub fn csv_header(kind: Traded) -> String {
+        format!(
+            "Time (IST),Symbol,Exchange,Side,Quantity,Price,Value,P&L,Charges,{}",
+            group(kind)
+        )
+    }
+
+    // Whose fills.
+    /// The two views of the journal.
+    #[must_use]
+    pub const fn traded(kind: Traded) -> &'static str {
+        match kind {
+            Traded::Practice => "Practice",
+            Traded::AtBrokers => "At your brokers",
+        }
+    }
+    /// What a fill is filed under: its strategy, or its account.
+    #[must_use]
+    pub const fn group(kind: Traded) -> &'static str {
+        match kind {
+            Traded::Practice => STRATEGY,
+            Traded::AtBrokers => "Account",
+        }
+    }
+    /// The heading over the results of each.
+    #[must_use]
+    pub const fn by_group(kind: Traded) -> &'static str {
+        match kind {
+            Traded::Practice => "By strategy",
+            Traded::AtBrokers => "By account",
+        }
+    }
+    /// Over the brokers' trades: what may be missing, and why.
+    pub const AT_BROKERS_DETAIL: &str = "Real trades at the brokers you are signed in to, \
+        also those made in another app. A broker lists only the day's trades, so a day \
+        FlintTrade did not run is not here. A closing trade shows no result when the cost \
+        of what it closed is not known, and is then left out of the totals. Charges are \
+        estimates.";
+    /// No broker trade in the range.
+    pub const NO_BROKER_FILLS: &str = "No trades at your brokers were seen on these days.";
 
     // Notes.
     /// The note box when empty.
@@ -2681,8 +2736,16 @@ pub mod journal {
 
     /// Under the Net P&L tile.
     #[must_use]
-    pub fn gross_and_charges(gross: &str, charges: &str) -> String {
-        format!("Gross {gross}, charges {charges}")
+    pub fn gross_and_charges(gross: &str, charges: &str, unknown: usize) -> String {
+        format!("Gross {gross}, charges {charges}{}", left_out(unknown))
+    }
+
+    /// After charges that leave some fills out.
+    fn left_out(unknown: usize) -> String {
+        if unknown == 0 {
+            return String::new();
+        }
+        format!(", not known for {}", plural(unknown, "fill", "fills"))
     }
 
     /// `1.85 : 1`.
@@ -2756,9 +2819,13 @@ pub mod journal {
 
     /// The Fills tab's footer.
     #[must_use]
-    pub fn footer(n: usize, realised: &str, charges: Option<&str>) -> String {
+    pub fn footer(n: usize, realised: &str, charges: Option<&str>, unknown: usize) -> String {
         match charges {
-            Some(charges) => format!("{}, realised {realised}, charges {charges}", fills(n)),
+            Some(charges) => format!(
+                "{}, realised {realised}, charges {charges}{}",
+                fills(n),
+                left_out(unknown)
+            ),
             None => format!("{}, realised {realised}", fills(n)),
         }
     }
@@ -6392,7 +6459,8 @@ pub mod overnight {
     /// None is saved.
     pub const NO_STRATEGIES: &str = "You have no saved strategy yet. Import or make one first.";
     /// Beside the strategies.
-    pub const FORECAST_TOO: &str = "Also test the price range forecast";
+    pub const FORECAST_TOO: &str =
+        "Also test AI: the price range forecast, and which trades to take";
     /// Over the shares.
     pub const SHARES: &str = "Shares to test on";
     /// Under it.
@@ -10512,6 +10580,107 @@ pub mod evaluation {
         ["Walk-forward results. The engine computes them when asked and stores none."];
 }
 
+/// The depository's approval before shares held are sold.
+pub mod selling {
+    /// The button beside an account, and its page's heading.
+    pub const APPROVE: &str = "Approve selling";
+    /// Leaves the page.
+    pub const BACK: &str = "Back";
+    /// While it is read.
+    pub const READING: &str = "Asking your broker.";
+    /// It could not be read.
+    pub const NO_ANSWER: &str = "Your broker did not answer. Try again in a moment.";
+    /// The account's sign-in has ended.
+    pub const SIGN_IN: &str = "This account is signed out. Go back and sign in again first.";
+    /// The desk's session may not do it.
+    pub const NOT_ALLOWED: &str = "This session may not do that. Sign out of FlintTrade and in \
+        again, then try again.";
+    /// The engine has no such part.
+    pub const NOT_THERE: &str = "The engine running now cannot show this.";
+    /// What an approval is.
+    pub const DETAIL: &str = "The shares you own are kept at a depository. Before your broker may \
+        sell any, you approve it there with a TPIN, and the approval lasts for the day. Do it \
+        before you sell. Approving sells nothing, and FlintTrade never sees your TPIN.";
+    /// No approval is needed.
+    pub const NOT_NEEDED: &str = "You have already given this broker a standing permission (a \
+        DDPI or a power of attorney), so your shares can be sold without approving each time.";
+    /// The broker's API has no page for it.
+    #[must_use]
+    pub fn in_the_app(broker: &str) -> String {
+        format!(
+            "{broker} has no page FlintTrade can open for this. If it asks for an approval, give \
+             it in {broker}'s own app or site, then sell here."
+        )
+    }
+    /// Opens the page.
+    pub const OPEN: &str = "Open the approval page";
+    /// Has the TPIN sent.
+    pub const SEND_PIN: &str = "Send me a TPIN";
+    /// Reads it again.
+    pub const AGAIN: &str = "Check again";
+    /// The page was opened.
+    pub const OPENED: &str = "The page is open in your browser. Approve there, then press Check \
+        again.";
+    /// The TPIN was asked for.
+    pub const PIN_SENT: &str = "The depository is sending the TPIN to your phone and email.";
+    /// Every share is approved.
+    pub const ALL_APPROVED: &str = "Every share here is approved for today.";
+    /// There is nothing to approve.
+    pub const NO_SHARES: &str = "This account has no delivered shares to approve.";
+    /// The page's address was not one to open.
+    pub const BAD_PAGE: &str = "The page your broker gave could not be opened.";
+    /// A column.
+    pub const SHARE: &str = "Share";
+    /// A column.
+    pub const HELD: &str = "Held";
+    /// A column.
+    pub const APPROVED: &str = "Approved today";
+    /// The broker does not say how many are.
+    pub const NOT_SAID: &str = "Not known";
+    /// Some shares could not be read.
+    pub const SOME_UNREAD: &str = "Some shares could not be read, so they are not listed.";
+    /// Where to go after a sale was refused for want of it.
+    pub const WHERE: &str = "Approve it in Settings, Brokers, Approve selling.";
+}
+
+/// What changed at the brokers while FlintTrade was not looking.
+pub mod held_since {
+    /// The part's heading in Settings, Brokers.
+    pub const HEADING: &str = "Since FlintTrade last looked";
+    /// Under it.
+    pub const DETAIL: &str = "What each account holds is compared once after a start or a \
+        sign-in. A change can be a trade in another app, an order that filled late or something \
+        your broker did.";
+    /// The notice's title.
+    #[must_use]
+    pub fn changed(account: &str) -> String {
+        format!("{account} changed while FlintTrade was not looking")
+    }
+    /// When it last looked.
+    #[must_use]
+    pub fn since(when: &str) -> String {
+        format!("Since {when}")
+    }
+    /// One change: `TCS was 10, now 0`.
+    #[must_use]
+    pub fn change(symbol: &str, was: &str, now: &str) -> String {
+        format!("{symbol} was {was}, now {now}")
+    }
+    /// Those the notice has no room for.
+    #[must_use]
+    pub fn more(count: usize) -> String {
+        format!("and {count} more")
+    }
+    /// Nothing changed.
+    pub const NOTHING: &str = "Nothing changed";
+    /// Nothing was kept of it before.
+    pub const FIRST: &str = "First look";
+    /// What was kept does not read.
+    pub const UNREADABLE: &str = "What was kept could not be read";
+    /// Not read whole yet.
+    pub const WAITING: &str = "Not read yet";
+}
+
 /// What an order costs before it is sent, and the brokerage of an account.
 pub mod charges {
     /// The total's label.
@@ -12150,8 +12319,8 @@ mod tests {
     #[test]
     fn journal_words_read_as_one_set() {
         use super::journal as j;
+        use crate::engine::Traded;
         let sentences = [
-            j::RANGE_DETAIL,
             j::BAD_START,
             j::BAD_END,
             j::REVERSED,
@@ -12169,6 +12338,8 @@ mod tests {
             j::NO_HOLDING,
             j::NO_REWARD_SPREAD,
             j::NO_MATCH,
+            j::AT_BROKERS_DETAIL,
+            j::NO_BROKER_FILLS,
             j::NOTE_DETAIL,
             j::SAVE_FAILED,
             j::NOTE_TOO_LONG,
@@ -12220,7 +12391,11 @@ mod tests {
             j::LONGEST_WINS,
             j::LONGEST_LOSSES,
             j::NONE,
-            j::BY_STRATEGY,
+            j::by_group(Traded::Practice),
+            j::by_group(Traded::AtBrokers),
+            j::traded(Traded::Practice),
+            j::traded(Traded::AtBrokers),
+            j::group(Traded::AtBrokers),
             j::BY_MONTH,
             j::BY_WEEKDAY,
             j::BY_SYMBOL,

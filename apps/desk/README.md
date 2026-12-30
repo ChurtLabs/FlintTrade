@@ -303,7 +303,8 @@ changes how or whether an order is sent.
   target, opening risk capital, and the most open positions, margin in use,
   net delta and net vega. With an engine on the Rust order routes it instead
   shows the order limits to change with the PIN, and the kill switch, which
-  the PIN turns off here.
+  the PIN turns off here. AI's permission to trade in Live is given and ended
+  here too, with a list of who was allowed, on which account and what ended it.
 - **Practice:** Practice capital, reset, export and import, and the price
   feed for Practice exits, set in the engine for now.
 - **Brokers:** read from the engine on this computer once signed in: the
@@ -520,6 +521,11 @@ merged or cut, and why the Coach tab and everything else that uses AI is cut.
   session ended, it says so in plain words and offers **Open System settings**
   to sign in. It shows no fill at all, and never a made-up one. Locking the
   desk signs the engine out, and the Journal forgets what it read.
+- **Whose fills.** **Practice**, or **At your brokers**: the real trades the
+  engine read from the accounts signed in, also those made in another app, by
+  account instead of strategy. It opens on the brokers' only while the desk is
+  in Live. The two are never shown together, and real trades do not stand
+  under the Practice band.
 - **The range.** From and To (IST days, YYYY-MM-DD), Strategy, **Show** (or
   Enter) and **Refresh**, and the quick ranges Today, 7 days (the default), This
   month, 90 days and This year.
@@ -823,6 +829,18 @@ live prices. Nothing reaches a broker.
 - **Your own brokerage.** Settings, Brokers, Brokerage lists what the broker
   charges for each kind of order, where that figure comes from and when it was
   read, and keeps your own rate for one account. It only changes the estimates.
+- **Approving the sale of shares.** Settings, Brokers, Approve selling reads
+  which shares held the depository lets the broker sell today, opens the page
+  the approval is given on in your own browser, and can have the depository
+  send your TPIN. The TPIN is typed on that page and never in FlintTrade, and
+  approving sells nothing. Where a broker has no such page it says to approve
+  in the broker's own app, and with a DDPI or a power of attorney it says that
+  nothing is needed. A sale refused for want of it points here.
+- **What changed while FlintTrade was closed.** After a start or a sign-in the
+  engine compares what each account holds with what it last saw
+  (`GET /api/v1/native/accounts/changes`). The desk says once what differs and
+  since when, and lists it in Settings, Brokers. It doesn't say who did it,
+  because it can't tell.
 - **Cancelling.** Each open order has a Cancel button, in Practice and Live.
   It is asked for once (`POST /api/v1/orders/cancel`), however often it is
   pressed, and no kill switch holds it back. In Live the order can still fill
