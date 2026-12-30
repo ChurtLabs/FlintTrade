@@ -47,6 +47,7 @@ pub mod chain;
 pub mod charges;
 pub mod depth;
 pub mod heatmap;
+pub mod ladder;
 pub mod news;
 pub mod open_interest;
 pub mod options;
@@ -78,6 +79,7 @@ pub use candles::{CandleChart, CandleWidget, ChartInput};
 pub use chain::Chain;
 pub use depth::Depth;
 pub use heatmap::Heatmap;
+pub use ladder::Ladder;
 pub use news::News;
 pub use open_interest::OpenInterest;
 pub use options::{
@@ -145,6 +147,8 @@ pub enum Screen {
     Strategy(Box<Strategy>),
     /// The depth widget.
     Depth(Box<Depth>),
+    /// The order ladder.
+    Ladder(Box<Ladder>),
     /// The open interest widget.
     OpenInterest(Box<OpenInterest>),
     /// The basket.
@@ -180,6 +184,7 @@ enum Kind {
     Payoff,
     Strategy,
     Depth,
+    Ladder,
     OpenInterest,
     Basket,
     Straddle,
@@ -205,6 +210,7 @@ impl Screen {
             Self::Payoff(_) => Kind::Payoff,
             Self::Strategy(_) => Kind::Strategy,
             Self::Depth(_) => Kind::Depth,
+            Self::Ladder(_) => Kind::Ladder,
             Self::OpenInterest(_) => Kind::OpenInterest,
             Self::Basket(_) => Kind::Basket,
             Self::Straddle(_) => Kind::Straddle,
@@ -439,6 +445,21 @@ pub enum Action {
         /// Which.
         flag: chain::Flag,
     },
+    /// Order ladder: buy or sell at a row's price. Only a request: the
+    /// host's order gate decides.
+    Rung {
+        /// Buy or sell.
+        side: scalper::Side,
+        /// The row's price, as [`ladder::Rung::key`] writes it.
+        price: String,
+    },
+    /// Order ladder: cancel the user's own orders on one side of a row.
+    RungCancel {
+        /// Buy or sell.
+        side: scalper::Side,
+        /// The row's price.
+        price: String,
+    },
     /// Assistant: send the box's text. Only a request: the host sends it
     /// when it can and says so ([`Assistant::cleared`]).
     Send {
@@ -656,6 +677,13 @@ pub fn draw(key: String, screen: Memo<Option<Screen>>) -> AnyElement {
                 computed(move || match screen.with(Clone::clone) {
                     Some(Screen::Depth(d)) => *d,
                     _ => Depth::default(),
+                }),
+            ),
+            Some(Kind::Ladder) => ladder::draw(
+                key,
+                computed(move || match screen.with(Clone::clone) {
+                    Some(Screen::Ladder(l)) => *l,
+                    _ => Ladder::default(),
                 }),
             ),
             Some(Kind::OpenInterest) => {

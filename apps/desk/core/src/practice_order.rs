@@ -125,6 +125,17 @@ pub fn market_limit(side: Side, best: Decimal, step: Decimal) -> Option<Decimal>
     limit_past(side, best, step, PAST_BEST)
 }
 
+/// `price` on the nearest whole `step`, and no less than one; as it came
+/// with no step known.
+fn on_step(price: Decimal, step: Option<Decimal>) -> Decimal {
+    step.and_then(|step| {
+        round_to_tick(price, step, TickRounding::Nearest)
+            .ok()
+            .map(|on| on.max(step))
+    })
+    .unwrap_or(price)
+}
+
 fn limit_past(side: Side, best: Decimal, step: Decimal, share: Decimal) -> Option<Decimal> {
     let past = (best * share).max(step + step);
     let (limit, way) = match side {
@@ -182,15 +193,7 @@ impl Ticket {
     /// live price. A limit moves to the nearest whole price step.
     #[must_use]
     pub fn new(contract: &Contract, side: Side, lots: u32, price: Decimal) -> Self {
-        let price = contract
-            .price_step
-            .filter(|_| contract.option)
-            .and_then(|step| {
-                round_to_tick(price, step, TickRounding::Nearest)
-                    .ok()
-                    .map(|on| on.max(step))
-            })
-            .unwrap_or(price);
+        let price = on_step(price, contract.price_step.filter(|_| contract.option));
         Self {
             symbol: contract.symbol.clone(),
             instrument: contract.instrument.clone(),
@@ -233,16 +236,7 @@ impl Ticket {
         } else {
             PAST_BEST_CASH
         };
-        let on_step = |price: Decimal| {
-            contract
-                .price_step
-                .and_then(|step| {
-                    round_to_tick(price, step, TickRounding::Nearest)
-                        .ok()
-                        .map(|on| on.max(step))
-                })
-                .unwrap_or(price)
-        };
+        let on_step = |price: Decimal| on_step(price, contract.price_step);
         let price = match (limit, contract.price_step) {
             (Some(limit), _) => on_step(limit),
             (None, Some(step)) if at_market => limit_past(side, best, step, past).unwrap_or(best),
@@ -304,6 +298,15 @@ impl Ticket {
             self.unpriced = limit.is_none() && self.exchange != "MCX";
             self.price = limit.unwrap_or(best);
         }
+        self
+    }
+
+    /// The ticket at `limit`, the user's own price, moved to the contract's
+    /// step. It waits in the Practice account until a price reaches it.
+    #[must_use]
+    pub fn at_limit(mut self, limit: Decimal) -> Self {
+        self.pricing = Pricing::Limit;
+        self.price = on_step(limit, self.price_step);
         self
     }
 
@@ -938,6 +941,15 @@ mod tests {
         let future = Ticket::new(&future(), Side::Buy, 1, d("24000")).at_market(d("24001"));
         assert_eq!(future.price, d("24000"));
         assert!(!future.unpriced);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_typed_limit_goes_on_the_contracts_step() {
+        for contract in [call(), future()] {
+            let ticket = Ticket::new(&contract, Side::Buy, 1, d("117")).at_limit(d("110.03"));
+            assert_eq!(json(&ticket)["order_type"], "LIMIT");
+            assert_eq!(ticket.price, d("110.05"));
+        }
     }
 
     #[::core::prelude::v1::test]

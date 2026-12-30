@@ -19,6 +19,7 @@ pub mod dates;
 pub mod depth;
 pub mod group_stop;
 pub mod heatmap;
+pub mod ladder;
 pub mod news;
 pub mod open_interest;
 pub mod orders;
@@ -131,6 +132,9 @@ pub fn built_widget(
         })),
         WidgetKind::OrderTicket => {
             panel_handle(cx.new(|cx| ticket::TicketPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Ladder => {
+            panel_handle(cx.new(|cx| ladder::LadderPanel::new(&h, saved, link, cx)))
         }
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
@@ -420,6 +424,24 @@ mod tests {
             };
             assert!(!source.contains("order_gate"), "{name} places orders");
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_ladder_places_and_cancels_only_through_the_gate() {
+        let source = include_str!("ladder.rs");
+        let (widget, _) = source.split_once("mod tests").expect("its tests");
+        for banned in [".fill(", "account.update", "Mode::", "set_mode", "http"] {
+            assert!(!widget.contains(banned), "the ladder uses {banned}");
+        }
+        // One place sends, one cancels, and no order skips the switch.
+        assert_eq!(widget.matches("order_gate::submit(").count(), 1);
+        assert!(widget.contains("if let Some(order) = order_of(&self.set, shown, side, &price)"));
+        assert_eq!(
+            widget
+                .matches("order_gate::cancel(&id, window, cx)")
+                .count(),
+            1
+        );
     }
 
     #[::core::prelude::v1::test]

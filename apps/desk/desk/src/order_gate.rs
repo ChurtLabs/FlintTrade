@@ -403,6 +403,7 @@ pub fn send(
         Source::Hotkey => "hotkey",
         Source::Basket => "basket",
         Source::Pair => "pair",
+        Source::Ladder => "ladder",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);
     let (id, ticket) = match decision {

@@ -166,6 +166,8 @@ pub enum Source {
     Basket,
     /// A share or its future, placed as one with the other.
     Pair,
+    /// A press on a row of the order ladder.
+    Ladder,
 }
 
 /// An order on its way to the gate. The gate, not the widget, decides
@@ -184,7 +186,7 @@ pub struct DeskOrder {
     pub at_market: bool,
     /// The product it is ordered in.
     pub product: Product,
-    /// The limit the user typed, for a Live order. `None`: the live price.
+    /// The limit the user set. `None`: the live price.
     pub limit: Option<Decimal>,
     /// It only closes a position: the engine cuts it to what is open, so no
     /// halt or size limit of the desk's holds it.
@@ -846,7 +848,7 @@ pub(crate) fn decide(
         Some(Mode::Live) if live_open => match order.source {
             Source::Basket => return Err(Refusal::BasketInLive),
             Source::Pair => return Err(Refusal::PairInLive),
-            Source::Button | Source::Hotkey => {}
+            Source::Button | Source::Hotkey | Source::Ladder => {}
         },
         _ => return Err(Refusal::NoMode),
     }
@@ -941,7 +943,10 @@ pub fn ticket_of(
 ) -> Result<Ticket, PriceRefusal> {
     let ticket = ticket_for(live, order.intent, now)?.for_product(order.product);
     if !order.at_market {
-        return Ok(ticket);
+        return Ok(match order.limit {
+            Some(limit) => ticket.at_limit(limit),
+            None => ticket,
+        });
     }
     let Intent::Trade { instrument, .. } = order.intent;
     let best = live

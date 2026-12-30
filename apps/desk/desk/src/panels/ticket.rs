@@ -197,6 +197,8 @@ pub struct TicketPanel {
     form: Form,
     /// What it last showed: MARKET is for that instrument only.
     followed: Instrument,
+    /// The mode it was last drawn in.
+    mode: Option<Mode>,
     /// The journal line of the ticket's last order.
     last: Option<u64>,
     /// What its order will cost.
@@ -232,6 +234,7 @@ impl TicketPanel {
             link: super::saved_link(saved, default_link),
             form: Form::saved(saved),
             followed: Instrument::NIFTY_FUT,
+            mode: h.practice.read(cx).mode(),
             last: None,
             mount: None,
             focus: cx.focus_handle(),
@@ -242,7 +245,14 @@ impl TicketPanel {
                 }),
                 cx.observe(&costs, |_, _, cx| cx.notify()),
                 cx.observe(&h.practice, |this, practice, cx| {
-                    this.form.at_market &= practice.read(cx).mode() == Some(Mode::Practice);
+                    // A price typed for one mode is not for the other.
+                    let mode = practice.read(cx).mode();
+                    if this.mode != mode {
+                        this.mode = mode;
+                        this.form.at_market = false;
+                        this.form.at_limit = false;
+                        this.form.set_limit("");
+                    }
                     this.price(cx);
                     cx.notify();
                 }),
@@ -279,6 +289,7 @@ impl TicketPanel {
     fn follow(&mut self, cx: &mut Context<'_, Self>) {
         let shown = self.shown(cx);
         self.form.at_market &= self.followed == shown;
+        self.form.at_limit &= self.followed == shown;
         self.followed = shown;
         let id = cx.entity_id().as_u64();
         self.h.links.update(cx, |l, cx| {
@@ -361,7 +372,13 @@ impl TicketPanel {
             }),
             TicketAction::OrderType { index } => {
                 let layout = ticket_view::Layout::of(self.h.practice.read(cx).mode());
-                self.form.set_order_type(layout, index)
+                // A limit starts at the live price, and stays where it is put.
+                let live = self.view(cx).price;
+                let changed = self.form.set_order_type(layout, index);
+                if self.form.at_limit && changed {
+                    self.form.set_limit(&live);
+                }
+                changed
             }
             TicketAction::Product { index } => self.form.set_product(index),
             TicketAction::Lots { text } => self.form.set_lots(&text),
@@ -576,7 +593,8 @@ mod tests {
         assert_eq!(future.layout, ScreenLayout::Practice);
         assert_eq!(future.mode, "Practice");
         assert_eq!(future.product, "MIS · Intraday");
-        assert_eq!(future.order_types, vec!["MARKET".to_owned()]);
+        assert_eq!(future.order_types, ["MARKET", "LIMIT"]);
+        assert!(!future.price_editable);
         assert_eq!(future.price, "26102.35");
         assert!(future.send_enabled);
         assert_eq!(future.live_lock, "Live locked");
@@ -595,7 +613,7 @@ mod tests {
         assert_eq!(call.price, "181.10");
         assert_eq!(call.note.text, "", "the desk writes no note itself");
         assert_eq!(call.note.label, desk::ORDER_NOTE);
-        assert!(!call.price_editable);
+        assert!(call.price_editable);
     }
 
     #[::core::prelude::v1::test]

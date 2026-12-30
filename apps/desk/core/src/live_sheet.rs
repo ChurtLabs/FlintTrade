@@ -135,7 +135,7 @@ fn status(order: &AccountOrder) -> Option<OrderStatus> {
 }
 
 /// Whether it may still fill. One whose status is not known may.
-fn is_open(order: &AccountOrder) -> bool {
+pub(crate) fn is_open(order: &AccountOrder) -> bool {
     !status(order).is_some_and(OrderStatus::is_terminal)
 }
 

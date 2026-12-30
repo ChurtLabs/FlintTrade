@@ -666,6 +666,8 @@ pub mod desk {
     pub const WIDGET_STRADDLE: &str = "Straddle";
     /// The market depth widget.
     pub const WIDGET_DEPTH: &str = "Depth";
+    /// The order ladder widget.
+    pub const WIDGET_LADDER: &str = "Order ladder";
     /// The order ticket widget.
     pub const WIDGET_ORDER_TICKET: &str = "Order ticket";
     /// The positions widget.
@@ -1108,6 +1110,10 @@ pub mod desk {
     pub const FROM_BASKET: &str = "Basket";
     /// Where an order came from: a share and its future at once.
     pub const FROM_PAIR: &str = "Pair";
+    /// Where an order came from: a row of the order ladder.
+    pub const FROM_LADDER: &str = "Ladder";
+    /// An order of less than one whole lot, as a count.
+    pub const PART_LOT: &str = "<1";
     /// A symbol's name, as a column heading.
     pub const NAME: &str = "Name";
     /// The change from the previous close.
@@ -7371,6 +7377,98 @@ pub mod crypto {
     }
 }
 
+/// Words for the order ladder.
+pub mod ladder {
+    /// The switch that lets one press place an order.
+    pub const ONE_PRESS: &str = "One-press orders";
+    /// While it is off.
+    pub const OFF: &str = "Turn on one-press orders to buy or sell with a press on a price.";
+    /// While it is on.
+    pub const ON: &str = "A press left of a price buys at it, right of it sells. It goes at once.";
+    /// In no mode, or signed out.
+    pub const NO_MODE: &str = "Choose Practice in the top bar to place orders.";
+    /// The user's own orders: a column's heading.
+    pub const YOURS: &str = "Yours";
+    /// Units bid: a column's heading.
+    pub const BUYERS: &str = "Buyers";
+    /// Units offered: a column's heading.
+    pub const SELLERS: &str = "Sellers";
+    /// How much one row spans.
+    pub const ROW: &str = "Row";
+    /// Brings the price back to the middle.
+    pub const CENTRE: &str = "Centre";
+    /// The price is not known yet.
+    pub const NO_PRICE: &str = "Waiting for a live price.";
+    /// The price step is not known.
+    pub const NO_STEP: &str =
+        "The step this contract's prices move in is not known, so its prices can't be listed.";
+
+    /// What a press buys at: `Buy 2 lots at ₹24,000.05`.
+    #[must_use]
+    pub fn buy_at(count: &str, price: &str) -> String {
+        format!("Buy {count} at {price}")
+    }
+
+    /// What a press sells at.
+    #[must_use]
+    pub fn sell_at(count: &str, price: &str) -> String {
+        format!("Sell {count} at {price}")
+    }
+
+    /// What a press on the user's own buys does.
+    #[must_use]
+    pub fn cancel_buys(price: &str) -> String {
+        format!("Cancel your buys at {price}")
+    }
+
+    /// What a press on the user's own sells does.
+    #[must_use]
+    pub fn cancel_sells(price: &str) -> String {
+        format!("Cancel your sells at {price}")
+    }
+
+    /// Cancels every resting order in this instrument: `Cancel all 3`.
+    #[must_use]
+    pub fn cancel_all(count: usize) -> String {
+        if count == 1 {
+            "Cancel 1 order".to_owned()
+        } else {
+            format!("Cancel all {count} orders")
+        }
+    }
+
+    /// The user's orders above and below the rows.
+    #[must_use]
+    pub fn outside(count: usize) -> String {
+        if count == 1 {
+            "1 of your orders is outside these prices.".to_owned()
+        } else {
+            format!("{count} of your orders are outside these prices.")
+        }
+    }
+
+    /// Nothing is held of the instrument shown.
+    pub const NONE_HELD: &str = "No open position.";
+
+    /// Units that are no whole number of lots: `40 units`.
+    #[must_use]
+    pub fn units(count: &str) -> String {
+        format!("{count} units")
+    }
+
+    /// What is held: `You hold 2 lots at ₹24,010.50`.
+    #[must_use]
+    pub fn hold(count: &str, price: &str) -> String {
+        format!("You hold {count} at {price}")
+    }
+
+    /// What is sold first.
+    #[must_use]
+    pub fn sold(count: &str, price: &str) -> String {
+        format!("You sold {count} at {price}")
+    }
+}
+
 /// Words for the Arbitrage widget: a share bought and its future sold.
 pub mod arbitrage {
     /// The desk is not signed in.
@@ -10665,6 +10763,8 @@ pub mod ticket {
     /// A Practice option: a limit at the live price.
     pub const LIMIT_AT_LIVE: &str =
         "LIMIT at the live price, prefilled. It follows the live price until sent.";
+    /// A Practice order at the user's own limit.
+    pub const LIMIT_YOURS: &str = "LIMIT at your price. It waits until the price gets there.";
     /// A Practice option at the market: a limit past the best price.
     pub const LIMIT_PAST_BEST: &str = "Goes as a LIMIT just past the best price, so it fills at \
         once unless the price runs away.";
@@ -13729,6 +13829,7 @@ mod tests {
             desk::WIDGET_OPEN_INTEREST,
             desk::WIDGET_STRADDLE,
             desk::WIDGET_DEPTH,
+            desk::WIDGET_LADDER,
             desk::WIDGET_POSITIONS,
             desk::WIDGET_PORTFOLIO,
             desk::WIDGET_ORDERS,
@@ -15414,6 +15515,7 @@ mod tests {
             t::MARKET_AT_LIVE,
             t::LIMIT_AT_LIVE,
             t::LIMIT_PAST_BEST,
+            t::LIMIT_YOURS,
             t::LIVE_LIMIT,
             t::BAND_UNKNOWN,
             t::OUTSIDE_BAND,
