@@ -223,7 +223,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         agent, arbitrage, assistant, automation, basket, brief, calculator, chain, chart, coming,
         commodities, company, covered_calls, crypto, dates, depth, group_stop, heatmap, news,
         open_interest, orders, overnight_risk, payoff, pnl, pomodoro, portfolio, positions,
-        rebalance, safety, scalper, scanner, straddle, strategy, ticket, video, watchlists,
+        rebalance, safety, scalper, scanner, straddle, strategy, study, ticket, video, watchlists,
     };
     macro_rules! first_of {
         ($view:expr; $($panel:ty),+ $(,)?) => {{
@@ -269,6 +269,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         scanner::ScannerPanel,
         straddle::StraddlePanel,
         strategy::StrategyPanel,
+        study::StudyPanel,
         ticket::TicketPanel,
         video::VideoPanel,
         watchlists::WatchlistsPanel,)

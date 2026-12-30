@@ -1450,8 +1450,10 @@ fn bars(part: Memo<Option<Part>>) -> View {
                     .when(!whole, |v| {
                         v.child(
                             text(row.label)
-                                .w(px(200.0))
-                                .flex_none()
+                                // Narrower in a side panel, where a set
+                                // width would push the value out of sight.
+                                .w(relative(0.34))
+                                .max_w(px(200.0))
                                 .number_of_lines(1)
                                 .text_sm()
                                 .text_color(move || theme().foreground),
@@ -1462,13 +1464,13 @@ fn bars(part: Memo<Option<Part>>) -> View {
                             .h(px(6.0))
                             .rounded_full()
                             .bg(move || token(LOOK_TOKENS.pill))
-                            .when(whole, |v| v.flex_1())
-                            .when(!whole, |v| v.w(px(120.0)).flex_none())
+                            .flex_1()
+                            .when(!whole, |v| v.max_w(px(160.0)))
                             .child(fill),
                     )
                     .child(
                         text(row.value)
-                            .when(!whole, |t| t.w(px(130.0)).flex_none())
+                            .when(!whole, |t| t.w(relative(0.3)).max_w(px(130.0)))
                             .text_sm()
                             .font_family(numbers)
                             .tabular_nums()

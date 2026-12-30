@@ -191,6 +191,19 @@ impl ListedBook {
             .contract_name(instrument)
     }
 
+    /// `instrument` by the broker's name when it is an index named by
+    /// FlintTrade's code (`NSE_INDEX:NIFTYIT`), else as it is.
+    pub(crate) fn index_by_name(&self, instrument: InstrumentId) -> InstrumentId {
+        let exchange = match instrument.exchange() {
+            VenueCode::NseIndex => Exchange::Nse,
+            VenueCode::BseIndex => Exchange::Bse,
+            _ => return instrument,
+        };
+        self.list(exchange)
+            .and_then(|listed| listed.index(instrument.token()).cloned())
+            .unwrap_or(instrument)
+    }
+
     /// The step in rupees that prices of `instrument` move in today; `None`
     /// for an index, or when no list has it.
     pub(crate) fn price_step(&self, instrument: &InstrumentId) -> Option<Decimal> {

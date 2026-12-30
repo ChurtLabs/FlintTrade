@@ -110,6 +110,8 @@ async fn host(workspace: &Path) -> Running {
     let (addr, upstox) = upstox().await;
     let book = Arc::new(ListedBook::default());
     let file = json!([
+        {"segment": "NSE_INDEX", "instrument_type": "INDEX", "name": "Nifty IT",
+         "trading_symbol": "NIFTY IT", "instrument_key": "NSE_INDEX|Nifty IT"},
         {"segment": "NSE_EQ", "isin": "INE154A01025", "name": "ITC LTD", "trading_symbol": "ITC",
          "instrument_key": "NSE_EQ|INE154A01025"},
         {"segment": "NSE_FO", "instrument_type": "FUT", "instrument_key": "NSE_FO|1",
@@ -137,6 +139,27 @@ async fn host(workspace: &Path) -> Running {
         rig,
         _shutdown: shutdown,
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_index_can_be_asked_for_by_its_code() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path()).await;
+    host.upstox
+        .set_daily(&json!([["2026-12-17T00:00:00+05:30", 1, 3, 1, 2, 0, 0]]));
+    let ask = |id: &str| format!("instrument={id}&interval=1d&from=2026-12-17&to=2026-12-17");
+    let (status, answer) = host.get(&ask("NSE_INDEX:NIFTYIT")).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["data"]["instrument"], "NSE_INDEX:Nifty IT");
+    assert_eq!(answer["data"]["adjusted_for"], json!([]));
+    let asked = host.upstox.asked();
+    assert!(
+        asked[0].contains("NSE_INDEX%7CNifty%20IT/days/1"),
+        "{asked:?}"
+    );
+    // By the broker's own name it is the same, and already kept.
+    let (_, same) = host.get(&ask("NSE_INDEX:Nifty%20IT")).await;
+    assert_eq!(same, answer);
 }
 
 const ITC: &str = "instrument=NSE:INE154A01025";

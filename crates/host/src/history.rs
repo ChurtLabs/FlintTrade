@@ -519,9 +519,10 @@ impl HistoryRoutes {
 
     async fn answer(&self, query: Option<&str>) -> Answer {
         let today = self.history.clock.now().date();
-        let Some(ask) = Ask::parse(query, today) else {
+        let Some(mut ask) = Ask::parse(query, today) else {
             return refuse(StatusCode::BAD_REQUEST, "history_invalid");
         };
+        ask.instrument = self.history.book.index_by_name(ask.instrument);
         match self.history.candles(&ask).await {
             Ok(candles) => success(&json!({
                 "instrument": ask.instrument.to_string(),
