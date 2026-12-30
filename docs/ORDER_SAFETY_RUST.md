@@ -206,6 +206,36 @@ is by default on Linux and macOS:
   not measure the stop of an open position: the exchange's own gap between
   trigger and limit holds it, and an option's needs that room to fill.
 
+  A stop or target for more than a day is left with the broker
+  (`engine::kept`, `brokers::kept`, `host::brokers::kept::KeptExits`).
+  Zerodha, Dhan and TradeSmart take a stop, a target or a pair of which one
+  fires; Upstox one of the two, and it sells or buys at the trigger price
+  itself, so a stop there may not fill in a fast market. At Delta Exchange
+  every resting stop lasts until it is cancelled. Groww's list of them gives
+  one month and kind at a time, INDmoney lists none and none were found in
+  Kotak Neo's API, so FlintTrade leaves none there. A sale of shares that
+  fires on a later day needs that day's approval at the depository, unless the
+  person signed a DDPI or power of attorney; the answer to a kept exit says so
+  (`approval`). A broker does not look at the position when one fires, so it
+  is placed only for units that are open and that nothing else waits to close,
+  and an order of the day that would wait to close the same units is refused
+  (`kept_exit_waiting`); closing at the price now is not. Every 15 seconds
+  while a market is open FlintTrade compares what it left there with the
+  position, and cancels what is more than is open, or places it again for what
+  is left; it does so only when two looks 9 seconds apart agree. Nobody does
+  this while FlintTrade is closed: a position closed then in the broker's own
+  app leaves its stop waiting until the next start. What a person placed at
+  the broker themselves is listed and never cancelled. Each is saved in
+  `live_attempts.sqlite` before it goes. One with no clear answer is not sent
+  again; it is looked for in the broker's list, and holds back new orders
+  until the person settles it, on later days too. Cancelling every order
+  leaves these, as they protect positions, and says how many; closing the
+  whole account cancels them first.
+
+  A broker lists shares bought on earlier days apart from its positions. An
+  order that sells them is cut to the shares the account still owns, today's
+  sales counted, less what other orders wait to sell.
+
   Resting triggers (GTT orders) that cannot be read, asked twice, do not hold
   back a close of the whole account: its orders are cancelled and its positions
   closed, and it is not called finished, as a trigger may still be waiting.
@@ -229,7 +259,8 @@ is by default on Linux and macOS:
   too, as nothing proves who made a change.
 
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
-  that settle an order and for a bracket whose units are unprotected; the
+  that settle an order, for a bracket whose units are unprotected and for the
+  stops and targets the broker keeps; the
   desk's own way into Live (the switch with the PIN and authenticator, and its
   ticket, scalper and basket sending Live orders), which `LIVE_OPEN` in
   `apps/desk/core` keeps shut too; and the owner's yes.
@@ -368,7 +399,7 @@ is by default on Linux and macOS:
 | 16 | A context whose check is refused is spent too. | `verify_at_broker` takes the context by value. | `a_spent_context_cannot_be_used_twice` | deliberate difference (`gate-context-spent`) |
 | 17 | The order rules and the broker's order budget run after the gate (`OrderRuleRefused`, `OrderBudgetExceeded`). | `WriteRouter` (`admit_rules`, `check_budget`); `core::orders::rules`, `core::safety::budget::OrderBudget` | `order_budget` (`safety_guards_vectors.rs`), `the_rule_grid_matches` (`orders_vectors.rs`), `an_order_the_rules_cannot_read_is_refused` | matches |
 | 18 | An order whose symbol the rules cannot read is refused. | `WriteRouter` (`order_not_readable`) | `an_order_the_rules_cannot_read_is_refused` | deliberate difference (`broker-rules-bare-future`) |
-| 19 | The exit cap reads the broker's net position just before the write, cuts an exit to it, refuses a flat or same-side position, and refuses when the position cannot be read. | `brokers::router` (`cap_exit`). It also leaves room for exits already waiting in the order book (a resting trigger, such as a GTT, is not counted), and refuses when they close it all (`exit_already_waiting`, added) | `an_exit_leaves_room_for_the_exits_already_waiting`, `an_exit_is_cut_to_the_open_position`, `an_exit_with_no_open_position_is_refused`, `an_exit_whose_position_cannot_be_read_is_not_sent` | matches |
+| 19 | The exit cap reads the broker's net position just before the write, cuts an exit to it, refuses a flat or same-side position, and refuses when the position cannot be read. | `brokers::router` (`cap_exit`). It also counts delivery shares of earlier days, which a broker lists apart (`WriteCall::shares`, added), and leaves room for exits already waiting in the order book (a resting trigger, such as a GTT, is not counted here; `host::brokers::kept` refuses an exit that would wait beside one FlintTrade placed), and refuses when they close it all (`exit_already_waiting`, added) | `an_exit_leaves_room_for_the_exits_already_waiting`, `shares_of_earlier_days_can_be_sold_as_an_exit`, `an_exit_is_cut_to_the_open_position`, `an_exit_with_no_open_position_is_refused`, `an_exit_whose_position_cannot_be_read_is_not_sent` | matches |
 | 20 | The algo tag is stamped and counted against its ceiling. | `WriteRouter` (`tag`), `core::safety::algo_tag::AlgoTagGuard` | `algo_tag` (`safety_guards_vectors.rs`) | matches |
 | 21 | Only then is the attempt written to the lifecycle ledger and the adapter called. | `core::safety::lifecycle::LifecycleLedger` (`prepare_dispatch`, `mark_invoked`, `acknowledge`, `mark_not_sent`); `WriteRouter` (`begin`, `finish`) after the rate cap, just before the adapter (added) | `the_attempt_is_written_to_the_ledger_before_the_adapter_is_called` | matches |
 | 22 | A Practice place never enters the broker router. | `WriteRouter` (`practice_mode`) | `practice_requests_never_reach_the_broker` | matches |

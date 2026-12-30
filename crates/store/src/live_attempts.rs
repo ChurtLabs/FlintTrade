@@ -12,11 +12,14 @@
 //! whose stop or target still has to be sent must not be forgotten over a
 //! restart.
 //!
+//! So are the stops and targets left with a broker for days, so that each can
+//! be cancelled once its position is gone.
+//!
 //! And what each account was last seen to hold, so that the next start can
 //! say what changed while FlintTrade was not looking.
 //!
 //! Anything unreadable is an error, never an empty list. Rust owns the schema
-//! from the start (`user_version` 1; 2 added what was seen), and a commit waits for the disk.
+//! from the start (`user_version` 1; 2 added what was seen, 3 what brokers keep), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -32,7 +35,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "live_attempts.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 2;
+pub const USER_VERSION: i64 = 3;
 
 /// How long a statement waits for a lock. An order waits with it.
 const BUSY: Duration = Duration::from_millis(200);
@@ -55,6 +58,11 @@ CREATE TABLE IF NOT EXISTS live_brackets (
 CREATE TABLE IF NOT EXISTS live_seen (
     selector TEXT PRIMARY KEY,
     held     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_kept (
+    kept_id  TEXT PRIMARY KEY,
+    selector TEXT NOT NULL,
+    kept     TEXT NOT NULL
 );
 ";
 
@@ -223,6 +231,73 @@ impl LiveAttemptsDb {
                 .connection
                 .execute("DELETE FROM live_seen WHERE selector = ?1", [selector])?,
         };
+        Ok(())
+    }
+
+    /// Every stop or target left with a broker, as it was kept, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn kept_exits(&self) -> Result<Vec<String>, LiveAttemptsError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT kept FROM live_kept ORDER BY rowid")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Adds the kept exit `id` on the account `selector` as `text`.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails, or `id` is there already.
+    pub fn add_kept_exit(
+        &self,
+        id: &str,
+        selector: &str,
+        text: &str,
+    ) -> Result<(), LiveAttemptsError> {
+        self.connection.execute(
+            "INSERT INTO live_kept (kept_id, selector, kept) VALUES (?1, ?2, ?3)",
+            [id, selector, text],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps the kept exit `id` as `text` from here on; whether it is still
+    /// there.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn change_kept_exit(&self, id: &str, text: &str) -> Result<bool, LiveAttemptsError> {
+        let changed = self.connection.execute(
+            "UPDATE live_kept SET kept = ?2 WHERE kept_id = ?1",
+            [id, text],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Forgets the kept exit `id`.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn forget_kept_exit(&self, id: &str) -> Result<(), LiveAttemptsError> {
+        self.connection
+            .execute("DELETE FROM live_kept WHERE kept_id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Forgets every kept exit on the account `selector`.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; they are then as they were.
+    pub fn forget_kept_exits(&self, selector: &str) -> Result<(), LiveAttemptsError> {
+        self.connection
+            .execute("DELETE FROM live_kept WHERE selector = ?1", [selector])?;
         Ok(())
     }
 

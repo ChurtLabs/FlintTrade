@@ -41,7 +41,7 @@ use crate::{Held, Services};
 
 /// The price step a stop's limit is rounded to when the contract's own is not
 /// known.
-const STEP: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
+pub(crate) const STEP: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
 
 /// The guard of the routes the Practice book cannot serve (brackets, named
 /// option strategies): Live with the PIN unlock only.
@@ -95,7 +95,10 @@ pub fn advanced_guard(
     }
 }
 
-fn optional_price(body: &Map<String, Value>, key: &str) -> Result<Option<Decimal>, Response> {
+pub(crate) fn optional_price(
+    body: &Map<String, Value>,
+    key: &str,
+) -> Result<Option<Decimal>, Response> {
     match body.get(key) {
         None | Some(Value::Null) => Ok(None),
         value => {

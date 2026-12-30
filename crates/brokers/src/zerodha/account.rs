@@ -13,11 +13,13 @@ use rust_decimal::Decimal;
 use serde_json::{Number, Value, json};
 use time::{Date, OffsetDateTime, Time};
 
+use super::adapter::TRIGGERS_PATH;
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
+use crate::kept::{self, Kept, KeptReads};
 use crate::number::json_number;
 use crate::secret::AccessToken;
 use crate::signin::{
@@ -358,6 +360,15 @@ impl SellApproval for ZerodhaAccount {
             };
             let id = id.filter(|id| plain(id)).ok_or(ReadError::Unreadable)?;
             Ok(ApprovalPage::Url(format!("{APPROVAL_PAGE}/{api_key}/{id}")))
+        })
+    }
+}
+
+impl KeptReads for ZerodhaAccount {
+    fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
+        Box::pin(async move {
+            let data = self.ask(session, Request::get(TRIGGERS_PATH)).await?;
+            Ok(kept::flat(reads::book(Some(&data), reads::kept)?))
         })
     }
 }

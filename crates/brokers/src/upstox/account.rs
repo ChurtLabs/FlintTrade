@@ -20,6 +20,7 @@ use super::{SdkTransport, mapping, reads};
 use crate::account::{AccountReads, Call, ReadError};
 use crate::approval::{self, Approvals, SellApproval};
 use crate::error::WriteError;
+use crate::kept::{self, Kept, KeptReads};
 use crate::secret::AccessToken;
 use crate::signin::{
     self, BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required,
@@ -346,6 +347,15 @@ impl SellApproval for UpstoxAccount {
                 needed: approval::needed(&[told("poa"), told("ddpi")]),
                 ..Approvals::default()
             })
+        })
+    }
+}
+
+impl KeptReads for UpstoxAccount {
+    fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
+        Box::pin(async move {
+            let answer = self.read(&session.token, mapping::GTT_BOOK_PATH).await?;
+            Ok(kept::flat(reads::book(&answer, reads::kept)?))
         })
     }
 }

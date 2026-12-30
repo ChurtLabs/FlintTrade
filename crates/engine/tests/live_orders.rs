@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::AiSource;
-use flinttrade_core::codes::{OrderType, Side};
+use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::safety::gate::{ActorType, Mode};
 use flinttrade_engine::live_orders::Turns;
 use flinttrade_engine::{Engine, InProcess, Response};
@@ -709,4 +709,101 @@ fn an_options_bracket_stop_has_the_room_the_exchange_gives_it() {
     let exit = world.with(|w| w.sent.remove(0)).exit.expect("exit");
     // 20% under its trigger, where the price guard would stop at 5%.
     assert_eq!((exit.trigger_price, exit.price), (d("100"), d("80")));
+}
+
+const KEPT_EXIT: &str = "/api/v1/orders/kept-exit";
+
+/// Ten shares held for delivery, and the engine that may sell them.
+fn holding() -> (Engine, Shared) {
+    let (engine, world) = engine_sending();
+    let mut shares = position("RELIANCE", "10");
+    shares.product = "CNC".to_owned();
+    world.with(|w| w.positions = vec![shares]);
+    (engine, world)
+}
+
+fn kept_exit(extra: &Value) -> Value {
+    let mut body = json!({
+        "symbol": "RELIANCE", "exchange": "NSE", "action": "SELL", "product": "CNC",
+        "quantity": 10, "broker": "upstox", "account_id": "A1",
+    });
+    for (key, value) in extra.as_object().expect("object") {
+        body[key] = value.clone();
+    }
+    body
+}
+
+#[test]
+fn a_stop_and_a_target_are_kept_at_the_broker_for_what_is_held() {
+    let (engine, world) = holding();
+    // Nothing trades now, and a person's exit goes on after a stop.
+    world.with(|w| w.session_open = false);
+    latch(&engine);
+    let both = kept_exit(&json!({"stoploss": "2400", "target": "2900"}));
+    let answer = ask(&engine, &world, KEPT_EXIT, &both);
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let sent = world.with(|w| w.sent.remove(0));
+    assert_eq!((sent.what, sent.selector.as_str()), ("keep", "upstox:A1"));
+    let kept = sent.kept.expect("kept");
+    assert_eq!((kept.side, kept.quantity), (Side::Sell, 10));
+    assert_eq!(kept.target, Some(d("2900")));
+    let stop = kept.stop.expect("stop");
+    assert_eq!(stop.trigger, d("2400"));
+    assert!(stop.limit < d("2400"), "{}", stop.limit);
+
+    let list = json!({"broker": "upstox", "account_id": "A1"});
+    let answer = ask(&engine, &world, "/api/v1/orders/kept-exits", &list);
+    assert_eq!(answer.status, StatusCode::OK);
+    let cancel = "/api/v1/orders/kept-exit-cancel";
+    assert_eq!(ask(&engine, &world, cancel, &list).status, 400);
+    let one = named(&json!({"order_id": "GTT-1"}));
+    assert_eq!(ask(&engine, &world, cancel, &one).status, StatusCode::OK);
+    let sent = world.with(|w| w.sent.clone());
+    let what: Vec<_> = sent.iter().map(|s| (s.what, s.order_id.as_str())).collect();
+    assert_eq!(what, [("kept", ""), ("cancel_kept", "GTT-1")]);
+}
+
+#[test]
+fn nothing_is_kept_that_could_open_a_position_or_never_fire() {
+    let (engine, world) = holding();
+    world.with(|w| w.price_steps.insert("NSE:RELIANCE".to_owned(), d("0.1")));
+    for (extra, code) in [
+        (json!({}), "exit_missing"),
+        (
+            json!({"stoploss": "2400", "product": "MIS"}),
+            "kept_intraday",
+        ),
+        (json!({"stoploss": "2400", "quantity": 11}), "not_an_exit"),
+        (
+            json!({"stoploss": "2400", "product": "NRML", "symbol": "TCS"}),
+            "not_an_exit",
+        ),
+        (json!({"stoploss": "2600", "action": "BUY"}), "not_an_exit"),
+        (
+            json!({"stoploss": "2900", "target": "2400"}),
+            "exit_wrong_side",
+        ),
+        (json!({"target": "2900.05"}), "price_step"),
+    ] {
+        let answer = ask(&engine, &world, KEPT_EXIT, &kept_exit(&extra));
+        assert_eq!(answer.code(), code, "{extra} {:?}", answer.body);
+    }
+    // A day's stop already waits to sell four of them.
+    let mut waiting = resting(4, "2300");
+    waiting.side = Side::Sell;
+    waiting.product = Product::Cnc;
+    world.with(|w| w.open_orders = Some(vec![waiting]));
+    let stop = |quantity: i64| kept_exit(&json!({"stoploss": "2400", "quantity": quantity}));
+    assert_eq!(
+        ask(&engine, &world, KEPT_EXIT, &stop(7)).code(),
+        "not_an_exit"
+    );
+    assert!(world.with(|w| w.sent.is_empty()));
+    assert_eq!(ask(&engine, &world, KEPT_EXIT, &stop(6)).status, 200);
+
+    let practice = post(KEPT_EXIT, Some(&practice_token()), &stop(6));
+    assert_eq!(engine.handle(&practice).code(), "practice_unsupported");
+    let locked = post(KEPT_EXIT, Some(&locked_live_token()), &stop(6));
+    assert_eq!(engine.handle(&locked).code(), "live_locked");
+    assert_eq!(world.with(|w| w.sent.len()), 1);
 }

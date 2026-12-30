@@ -33,6 +33,7 @@ pub mod accounts;
 mod approval;
 pub mod brackets;
 mod catalogue;
+pub mod kept;
 pub mod link;
 pub mod live;
 pub mod loss_watch;

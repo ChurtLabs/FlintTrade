@@ -11,6 +11,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 
 use crate::approval::Approved;
+use crate::kept::Kept;
 use crate::row::{self, Row, Stopped, is_over};
 
 struct Named {
@@ -233,6 +234,28 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
         tag: row.maybe("correlationId"),
         placed_at: row.maybe("createTime"),
     })
+}
+
+/// A forever order; `None` for one that is over. A pair is two rows of one
+/// id, which [`one_each`](crate::kept::one_each) puts together. Its trading
+/// symbol may be left out.
+pub(super) fn kept(row: Row<'_>) -> Result<Option<Kept>, Stopped> {
+    let status = from_dhan_order_status(&row.text("orderStatus")?, Decimal::ZERO, Decimal::ZERO);
+    if is_over(status.ok()) {
+        return Ok(None);
+    }
+    let segment = row.text("exchangeSegment")?;
+    Ok(Some(Kept {
+        id: row.id("orderId")?,
+        symbol: row.maybe("tradingSymbol").unwrap_or_default(),
+        exchange: from_dhan_exchange(&segment).map_err(|_| "exchangeSegment")?,
+        instrument: format!("{segment}|{}", row.id("securityId")?),
+        side: side(row)?,
+        product: product(row)?,
+        quantity: row.needed("quantity")?,
+        triggers: vec![row.needed("triggerPrice")?],
+        expires_at: None,
+    }))
 }
 
 pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {

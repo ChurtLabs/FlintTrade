@@ -375,6 +375,8 @@ impl MarketReads for IndMoneyAccount {
 
 /// Approving a sale is for INDmoney's own app; its API says whether a DDPI
 /// makes it needless.
+impl crate::kept::KeptReads for IndMoneyAccount {}
+
 impl SellApproval for IndMoneyAccount {
     fn approvals<'a>(
         &'a self,

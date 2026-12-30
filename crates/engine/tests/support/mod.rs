@@ -22,6 +22,7 @@ use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
 use flinttrade_engine::day_limits::DayLimits;
 use flinttrade_engine::http::{InProcess, Request, Response};
+use flinttrade_engine::kept::KeptOrder;
 use flinttrade_engine::kill::{
     AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
 };
@@ -135,6 +136,7 @@ pub struct Sent {
     pub by: RequestIdentity,
     pub order: Option<OrderBody>,
     pub exit: Option<OrderBody>,
+    pub kept: Option<KeptOrder>,
     pub current: Option<OpenOrder>,
     pub order_id: String,
     pub last: Option<Decimal>,
@@ -275,6 +277,7 @@ fn nothing_sent() -> Sent {
         },
         order: None,
         exit: None,
+        kept: None,
         current: None,
         order_id: String::new(),
         last: None,
@@ -356,6 +359,26 @@ impl LiveOrders for Shared {
 
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {
         self.send(write, "brackets", nothing_sent())
+    }
+
+    fn keep(&self, write: &LiveWrite<'_>, exit: &KeptOrder) -> Response {
+        let sent = Sent {
+            kept: Some(exit.clone()),
+            ..nothing_sent()
+        };
+        self.send(write, "keep", sent)
+    }
+
+    fn kept(&self, write: &LiveWrite<'_>) -> Response {
+        self.send(write, "kept", nothing_sent())
+    }
+
+    fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
+        let sent = Sent {
+            order_id: id.to_owned(),
+            ..nothing_sent()
+        };
+        self.send(write, "cancel_kept", sent)
     }
 }
 

@@ -372,6 +372,7 @@ impl AiDesk<'_> {
             monotonic: self.monotonic,
             today: self.now.date(),
             last_price,
+            shares: 0,
         }
     }
 

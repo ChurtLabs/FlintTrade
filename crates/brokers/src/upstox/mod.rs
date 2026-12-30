@@ -26,12 +26,14 @@ use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
 use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
+use rust_decimal::Decimal;
 
 use crate::broker::{Broker, PlaceAck, WriteSummary};
 use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite};
+use crate::kept::{CANCEL_VARIETY, KeptExit};
 use crate::secret::AccessToken;
 use crate::transport::{Request, Response, Transport};
 
@@ -184,6 +186,23 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
         })
     }
 
+    async fn place_kept(&self, order: GatedPlace, last: Decimal) -> Result<PlaceAck, WriteError> {
+        let fields = order.fields();
+        let exit = KeptExit::read(fields)?;
+        let key = self
+            .resolver
+            .instrument_key(&fields.symbol, &fields.exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        let key = key.trim();
+        mapping::check_instrument_key(&fields.exchange, key)?;
+        exit.may_go(last, self.resolver.most_per_order(key))?;
+        let response = self.write(&mapping::kept_request(&exit, key)?).await?;
+        let answer = mapping::answer(&response, WriteError::AckInvalid)?;
+        Ok(PlaceAck {
+            order_ids: vec![mapping::kept_id(&answer)?],
+        })
+    }
+
     async fn modify(&self, order: GatedModify) -> Result<(), WriteError> {
         let request = mapping::modify_request(order.order_id(), order.changes())?;
         let response = self.write(&request).await?;
@@ -197,8 +216,14 @@ impl<T: Transport, R: InstrumentResolver> Broker for UpstoxAdapter<T, R> {
 
     async fn cancel(&self, order: GatedCancel) -> Result<(), WriteError> {
         // Upstox's cancel takes the order id alone; the gateway's adapter
-        // fails on any extra.
-        if !order.extras().is_empty() {
+        // fails on any extra. An exit it keeps is known by its id, which
+        // must then be one of those.
+        let kept = matches!(order.extras().get("variety"),
+            Some(GateValue::Text(variety)) if variety == CANCEL_VARIETY);
+        if kept && !mapping::is_gtt_order_id(order.order_id()) {
+            return Err(WriteError::BadOrderId);
+        }
+        if order.extras().len() > usize::from(kept) {
             return Err(WriteError::PayloadInvalid("cancel extras"));
         }
         let request = mapping::cancel_request(order.order_id())?;

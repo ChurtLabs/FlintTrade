@@ -5,17 +5,19 @@ use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
 use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
+use rust_decimal::Decimal;
 use serde_json::Value;
 use tradesmart::{AsyncTradeSmart, Error, HoldingsOptions, PlaceOrderParams, Product};
 
 use super::account::exchange_of;
-use super::orders::{Change, Exit, Variety};
+use super::orders::{Change, Exit, KeptRequest, Variety};
 use super::{flatten, orders, reads};
 use crate::broker::{Broker, InstrumentResolver, PlaceAck, WriteSummary};
 use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, is_canonical_order_id};
+use crate::kept::{CANCEL_VARIETY, KeptExit};
 use crate::split::one_by_one;
 
 /// The TradeSmart adapter. The official SDK's client sends a write once and
@@ -199,6 +201,33 @@ impl<R: InstrumentResolver> Broker for TradeSmartAdapter<R> {
         one_by_one(pieces, async |piece| self.send(piece).await).await
     }
 
+    async fn place_kept(&self, order: GatedPlace, last: Decimal) -> Result<PlaceAck, WriteError> {
+        let fields = order.fields();
+        let exit = KeptExit::read(fields)?;
+        let key = self
+            .names
+            .instrument_key(&fields.symbol, &fields.exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        let symbol = self
+            .names
+            .trading_symbol(&key)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        let request = orders::kept(&exit, &key, &symbol)?;
+        exit.may_go(last, self.most(&key).await)?;
+        self.may_write()?;
+        let id = match request {
+            KeptRequest::One(one) => self.client.place_gtt(one).await,
+            KeptRequest::Pair(pair) => self.client.place_oco(pair).await,
+        };
+        let id = id.map_err(|error| unsent(&error))?;
+        if !is_canonical_order_id(&id) {
+            return Err(WriteError::AckInvalid);
+        }
+        Ok(PlaceAck {
+            order_ids: vec![id],
+        })
+    }
+
     async fn modify(&self, order: GatedModify) -> Result<(), WriteError> {
         // Refused for its own faults before anything is read.
         let change = Change::read(order.changes())?;
@@ -217,6 +246,11 @@ impl<R: InstrumentResolver> Broker for TradeSmartAdapter<R> {
         self.may_write()?;
         let id = order.order_id();
         let named = match order.extras().get("variety") {
+            // One and a pair are cancelled each in its own way.
+            Some(GateValue::Text(variety)) if variety == CANCEL_VARIETY => {
+                let kind = flatten::alert_kind(&self.alerts().await?, id);
+                Some(kind.ok_or(WriteError::OrderUnconfirmed)?)
+            }
             Some(GateValue::Text(variety)) => Variety::from_code(variety),
             _ => None,
         };

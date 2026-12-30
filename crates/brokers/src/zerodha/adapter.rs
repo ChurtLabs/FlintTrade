@@ -8,6 +8,7 @@ use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
 use kiteconnect::{Error, KiteConnect, Request};
+use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::{flatten, orders};
@@ -16,10 +17,11 @@ use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite};
+use crate::kept::{CANCEL_VARIETY, KeptExit};
 use crate::row::Row;
 
 const ORDERS_PATH: &str = "/orders";
-const TRIGGERS_PATH: &str = "/gtt/triggers";
+pub(super) const TRIGGERS_PATH: &str = "/gtt/triggers";
 const POSITIONS_PATH: &str = "/portfolio/positions";
 const HOLDINGS_PATH: &str = "/portfolio/holdings";
 
@@ -176,6 +178,20 @@ impl<W: KiteWire, R: InstrumentResolver> Broker for ZerodhaAdapter<W, R> {
         }
     }
 
+    async fn place_kept(&self, order: GatedPlace, last: Decimal) -> Result<PlaceAck, WriteError> {
+        let fields = order.fields();
+        let exit = KeptExit::read(fields)?;
+        let key = self
+            .names
+            .instrument_key(&fields.symbol, &fields.exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        exit.may_go(last, self.names.most_per_order(key.trim()))?;
+        let request = orders::kept_request(&exit, key.trim(), last)?;
+        Ok(PlaceAck {
+            order_ids: vec![orders::kept_id(&self.write(request).await?)?],
+        })
+    }
+
     async fn modify(&self, order: GatedModify) -> Result<(), WriteError> {
         // Refused for its own faults before anything is read.
         let _ = orders::modify_request(order.order_id(), "regular", order.changes())?;
@@ -186,6 +202,7 @@ impl<W: KiteWire, R: InstrumentResolver> Broker for ZerodhaAdapter<W, R> {
 
     async fn cancel(&self, order: GatedCancel) -> Result<(), WriteError> {
         let (variety, parent) = match order.extras().get("variety") {
+            Some(GateValue::Text(variety)) if variety == CANCEL_VARIETY => ("gtt".to_owned(), None),
             // A cover order's second leg may need its parent named.
             Some(GateValue::Text(variety)) if variety != "co" => (variety.clone(), None),
             _ => self.variety(order.order_id()).await?,

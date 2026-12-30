@@ -184,7 +184,7 @@ fn add_funded(held: &mut Vec<Position>, holdings: &Value) -> Result<(), WriteErr
 
 /// Whether a trigger may still place an order. One in a state Kite does not
 /// document may.
-fn may_trigger(status: &str) -> bool {
+pub(super) fn may_trigger(status: &str) -> bool {
     !matches!(
         status,
         "triggered" | "disabled" | "expired" | "cancelled" | "rejected" | "deleted"

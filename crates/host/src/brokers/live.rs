@@ -13,12 +13,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use flinttrade_brokers::account::MarginFor;
+use flinttrade_brokers::kept::Kept as KeptAtBroker;
 use flinttrade_brokers::{BrokerAccount, BrokerSession, ReadError};
 use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
 use flinttrade_core::accounts::today::{self, Greek, Net, Price};
 use flinttrade_core::brokers::Broker;
-use flinttrade_core::codes::{Exchange, OptionKind, Product};
+use flinttrade_core::codes::{Exchange, OptionKind, Product, Side};
 use flinttrade_core::instrument::symbol::{ContractExpiry, parse_contract};
 use flinttrade_core::instrument::{InstrumentKind, SymbolStyle};
 use flinttrade_core::ist::IstDateTime;
@@ -121,6 +122,16 @@ fn filled_at(text: &str) -> Option<IstDateTime> {
 /// Whole units; `None` for a part of one.
 fn whole(units: Decimal) -> Option<i64> {
     units.is_integer().then(|| i64::try_from(units).ok())?
+}
+
+/// The units of a position that an order on `side` closes.
+pub(super) fn closing(held: &Row, side: Side) -> i64 {
+    let net: Decimal = held.quantity.parse().unwrap_or_default();
+    let open = match side {
+        Side::Sell => net,
+        Side::Buy => -net,
+    };
+    whole(open.trunc()).unwrap_or_default().max(0)
 }
 
 /// Whether a contract symbol, FlintTrade's or the broker's, is an option's.
@@ -633,6 +644,76 @@ impl LiveReads {
             quantity: net.now.normalize().to_string(),
         });
         Some((Arc::clone(&desk.session), rows.collect()))
+    }
+
+    /// What the broker keeps for the account, as it is now; `None` when it
+    /// cannot be read, or not whole.
+    pub(super) fn kept_at_broker(&self, desk: &Desk) -> Option<Vec<KeptAtBroker>> {
+        let kept = self.wait(desk.broker.kept(&desk.session))?;
+        whole_book(Ok(self.heard(desk, kept)?))
+    }
+
+    /// FlintTrade's symbol for the contract of an exit the broker keeps.
+    pub(super) fn kept_name(&self, desk: &Desk, kept: &KeptAtBroker) -> Option<String> {
+        desk.names
+            .symbol(kept.exchange.code(), &kept.instrument, self.clock.now())
+    }
+
+    /// The broker's key for a contract.
+    pub(super) fn key(&self, desk: &Desk, exchange: &str, symbol: &str) -> Option<String> {
+        desk.names.key(exchange, symbol, self.clock.now())
+    }
+
+    /// The units of a position that an order on `side` can close, and how
+    /// many of them no other order waits to close, of the day or kept by the
+    /// broker. `None` unless all of that was read whole, now.
+    pub(super) fn free_to_close(
+        &self,
+        desk: &Desk,
+        selector: &str,
+        (exchange, symbol): (&str, &str),
+        (side, product): (Side, Product),
+    ) -> Option<(i64, i64)> {
+        self.written(desk, false);
+        let key = self.key(desk, exchange, symbol)?;
+        // The exits first, so that one that fills in between is not missed.
+        let kept = self.kept_at_broker(desk)?;
+        let resting = self.open_orders(selector)?;
+        let (_, held) = self.whole(selector)?;
+        let open = held
+            .iter()
+            .filter(|row| row.instrument == key && row.product == product.code())
+            .map(|row| closing(row, side))
+            .fold(0_i64, i64::saturating_add);
+        let day = resting
+            .iter()
+            .filter(|order| order.symbol.eq_ignore_ascii_case(symbol))
+            .filter(|order| order.exchange.eq_ignore_ascii_case(exchange))
+            .filter(|order| order.side == side && order.product == product)
+            .map(|order| order.quantity);
+        let kept = kept
+            .iter()
+            .filter(|kept| kept.instrument == key)
+            .filter(|kept| kept.side == side && kept.product == product)
+            // Part of a unit counts as one.
+            .map(|kept| whole(kept.quantity.ceil()).unwrap_or(i64::MAX));
+        let waiting = day.chain(kept).fold(0_i64, i64::saturating_add);
+        Some((open, open.saturating_sub(waiting)))
+    }
+
+    /// The delivery shares of `symbol` the account owns, those of earlier
+    /// days and today's trades together; 0 when they cannot be read whole.
+    pub(super) fn shares(&self, desk: &Desk, selector: &str, exchange: &str, symbol: &str) -> i64 {
+        self.written(desk, false);
+        let owned = self
+            .key(desk, exchange, symbol)
+            .and_then(|key| Some((key, self.whole(selector)?.1)));
+        owned.map_or(0, |(key, held)| {
+            held.iter()
+                .filter(|row| row.instrument == key && row.product == Product::Cnc.code())
+                .map(|row| closing(row, Side::Sell))
+                .fold(0, i64::saturating_add)
+        })
     }
 
     /// Whether any exchange the account trades on is open.

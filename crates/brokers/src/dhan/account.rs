@@ -14,12 +14,14 @@ use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime};
 
+use super::adapter::FOREVER_PATH;
 use super::client::{AppAsk, CALL_LIMIT, Client, DhanWire, Failed};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
+use crate::kept::{self, Kept, KeptReads};
 use crate::number::json_number;
 use crate::row;
 use crate::secret::AccessToken;
@@ -426,6 +428,15 @@ impl MarketReads for DhanAccount {
         _today: Date,
     ) -> Call<'a, IndexContracts, ReadError> {
         Box::pin(async { Err(ReadError::Unsupported) })
+    }
+}
+
+impl KeptReads for DhanAccount {
+    fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
+        Box::pin(async move {
+            let rows = self.list(session, FOREVER_PATH).await?;
+            Ok(kept::one_each(kept::flat(row::book(&rows, reads::kept))))
+        })
     }
 }
 

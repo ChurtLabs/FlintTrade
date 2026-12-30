@@ -54,6 +54,30 @@ fn an_attempt_comes_back_whole_and_the_next_one_gets_a_new_number() {
 }
 
 #[test]
+fn a_kept_exit_is_there_until_it_is_forgotten() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(DB_NAME);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    for (id, selector) in [
+        ("b", "upstox:main"),
+        ("a", "upstox:main"),
+        ("c", "zerodha:main"),
+    ] {
+        db.add_kept_exit(id, selector, id).expect("added");
+    }
+    assert!(db.add_kept_exit("a", "upstox:main", "again").is_err());
+    assert!(db.change_kept_exit("a", "changed").expect("changed"));
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("open again");
+    assert_eq!(db.kept_exits().expect("read"), ["b", "changed", "c"]);
+    db.forget_kept_exit("b").expect("forgotten");
+    // One that was cancelled meanwhile does not come back.
+    assert!(!db.change_kept_exit("b", "back").expect("asked"));
+    db.forget_kept_exits("upstox:main").expect("forgotten");
+    assert_eq!(db.kept_exits().expect("read"), ["c"]);
+}
+
+#[test]
 fn what_does_not_read_is_an_error() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join(DB_NAME);
@@ -64,12 +88,12 @@ fn what_does_not_read_is_an_error() {
         .expect("written");
     assert!(matches!(db.kept(), Err(LiveAttemptsError::Unreadable)));
     db.connection()
-        .execute_batch("PRAGMA user_version = 3")
+        .execute_batch("PRAGMA user_version = 4")
         .expect("newer");
     drop(db);
     assert!(matches!(
         LiveAttemptsDb::open(&path),
-        Err(LiveAttemptsError::Newer(3))
+        Err(LiveAttemptsError::Newer(4))
     ));
 }
 

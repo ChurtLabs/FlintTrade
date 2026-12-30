@@ -19,12 +19,14 @@ use flinttrade_core::brokers::dhan::{
 };
 use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
 use flinttrade_core::safety::gate::Value as GateValue;
-use serde_json::{Value, json};
+use rust_decimal::Decimal;
+use serde_json::{Number, Value, json};
 
 use super::client::Failed;
 use crate::error::WriteError;
 use crate::gated::PlaceFields;
-use crate::number::whole;
+use crate::kept::KeptExit;
+use crate::number::{json_number, whole};
 use crate::request::{Exit, order_type, priced};
 use crate::split::pieces;
 use crate::transport::TransportError;
@@ -173,6 +175,56 @@ pub(super) fn place(
             piece
         })
         .collect())
+}
+
+/// The forever order that leaves `exit` with Dhan, on the instrument it names
+/// `key`. The trigger of a pair's stop is its second one.
+///
+/// # Errors
+///
+/// [`WriteError`] for what Dhan could not take.
+pub(super) fn kept(client_id: &str, exit: &KeptExit, key: &str) -> Result<Value, WriteError> {
+    if !matches!(
+        exit.exchange,
+        Exchange::Nse | Exchange::Bse | Exchange::Nfo | Exchange::Bfo
+    ) {
+        return Err(WriteError::UnsupportedExchange);
+    }
+    let (exchange, segment, id) = instrument(key)?;
+    if exchange != exit.exchange {
+        return Err(WriteError::InstrumentUnresolved);
+    }
+    let stop = exit.stop.map(|stop| (stop.trigger, stop.limit));
+    let target = exit.target.map(|target| (target, target));
+    let (first, second) = match (target, stop) {
+        (Some(target), stop) => (target, stop),
+        (None, Some(stop)) => (stop, None),
+        (None, None) => return Err(WriteError::UnknownOrderType),
+    };
+    let number = |price: Decimal| {
+        let number: Result<Number, _> = json_number(price).parse();
+        number.map(Value::Number).map_err(|_| WriteError::BadPrice)
+    };
+    let mut order = json!({
+        "dhanClientId": client_id,
+        "orderFlag": if second.is_some() { "OCO" } else { "SINGLE" },
+        "transactionType": to_dhan_side(exit.side),
+        "exchangeSegment": segment,
+        "productType": to_dhan_product(exit.product),
+        "orderType": "LIMIT",
+        "validity": "DAY",
+        "securityId": id,
+        "quantity": exit.quantity,
+        "disclosedQuantity": 0,
+        "price": number(first.1)?,
+        "triggerPrice": number(first.0)?,
+    });
+    if let Some((trigger, limit)) = second {
+        order["price1"] = number(limit)?;
+        order["triggerPrice1"] = number(trigger)?;
+        order["quantity1"] = json!(exit.quantity);
+    }
+    Ok(order)
 }
 
 /// What a change leaves as the order has it.

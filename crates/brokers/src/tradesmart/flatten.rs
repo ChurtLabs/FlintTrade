@@ -269,6 +269,13 @@ fn alert(value: &Value) -> Result<(String, Option<&'static str>), WriteError> {
     read().map_err(|_: Stopped| WriteError::ReadInvalid)
 }
 
+/// Which kind of alert `id` is; `None` when it is not in the list.
+pub(super) fn alert_kind(alerts: &[Value], id: &str) -> Option<Variety> {
+    let mut read = alerts.iter().filter_map(|row| alert(row).ok());
+    let (_, code) = read.find(|(alert, _)| alert == id)?;
+    Variety::from_code(code?)
+}
+
 /// The day's orders, without the ones that cannot matter.
 fn orders_of(answers: &[Value]) -> Result<Vec<BookOrder>, WriteError> {
     answers

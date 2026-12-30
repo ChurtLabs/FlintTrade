@@ -43,7 +43,7 @@ use crate::mode_switch::trader;
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
 use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
-use crate::{Body, Held, Services, State, ai_permission, bracket, gtt, words};
+use crate::{Body, Held, Services, State, ai_permission, bracket, gtt, kept, words};
 
 /// Every order route starts with this.
 pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
@@ -63,7 +63,7 @@ const NOT_STARTED: &str = "Not placed. This order type isn't started by the Rust
 /// The order budget every strategy at work shares.
 const STRATEGY_BUDGET: &str = "practice_strategies";
 
-fn minutes_of(at: IstDateTime) -> u32 {
+pub(crate) fn minutes_of(at: IstDateTime) -> u32 {
     let time = at.time();
     u32::from(time.hour()) * 60 + u32::from(time.minute())
 }
@@ -108,6 +108,9 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         "unclear" | "settle" | "brackets" => limited(state, services, request, |state| {
             unclear(state, services, request, rest)
         }),
+        "kept-exit" | "kept-exits" | "kept-exit-cancel" => {
+            kept::route(state, services, request, rest)
+        }
         "bracket" => bracket::place(state, services, request),
         "smart-route" => smart_route(state, services, request),
         "options-strategy" => options_strategy(state, services, request),
@@ -122,7 +125,7 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     }
 }
 
-fn limited(
+pub(crate) fn limited(
     state: &mut Held<'_>,
     services: &Services,
     request: &Request,
@@ -330,7 +333,7 @@ pub fn identity(session: &Session, trader: Trader) -> RequestIdentity {
 }
 
 /// The account's turn to write, waited for with the state let go.
-fn turn<'s>(
+pub(crate) fn turn<'s>(
     state: &mut Held<'_>,
     services: &'s Services,
     selector: &str,
@@ -840,7 +843,7 @@ pub(crate) fn step(services: &Services, order: &OrderBody) -> Option<Decimal> {
 /// Whether the account's own positions and resting orders prove `order` only
 /// reduces a position. `replaces` is the resting order it takes the place of.
 /// An unreadable account proves nothing.
-fn reduces_live(
+pub(crate) fn reduces_live(
     services: &Services,
     selector: &str,
     order: &OrderBody,
@@ -1488,7 +1491,7 @@ fn journal_block(state: &mut State, services: &Services, selector: &str) -> Opti
 /// HTTP 403 while Layer 5 is latched, here or in the emergency journal. A
 /// person's cancel or exit (`reduces`) goes on, unless the accounts are being
 /// closed at that moment (HTTP 409).
-fn kill_block(
+pub(crate) fn kill_block(
     state: &mut State,
     services: &Services,
     selector: &str,
@@ -1520,7 +1523,7 @@ fn kill_block(
     })
 }
 
-fn order_id_text(body: &Body) -> Option<String> {
+pub(crate) fn order_id_text(body: &Body) -> Option<String> {
     ["order_id", "orderid"]
         .iter()
         .find_map(|key| match body.get(*key) {
