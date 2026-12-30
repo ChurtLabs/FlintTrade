@@ -5,10 +5,10 @@
 //!
 //! Place basket turns the legs into orders ([`Basket::orders`]) and hands
 //! each to [`order_gate::submit`], in order, stopping at the first the gate
-//! refuses. Nothing else here places an order. On the live prices the
-//! widget shows its legs' prices and says that it cannot send orders yet,
-//! so the shipped desk sends nothing from it. Its screen is NSH's ([`crate::screen_host`]):
-//! a leg is kept by its id, and every press comes back here.
+//! refuses. It first asks the gate about every leg, and sends none when one
+//! would be refused. Nothing else here places an order. Its screen is NSH's
+//! ([`crate::screen_host`]): a leg is kept by its id, and every press comes
+//! back here.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
@@ -33,10 +33,10 @@ use serde_json::Value;
 
 use super::WidgetHandles;
 use super::payoff::{Following, option_strikes};
-use crate::basket::{Basket, BasketLeg};
+use crate::basket::{Basket, BasketLeg, NotAdded};
 use crate::chain_view;
 use crate::notices::{self, Event, Tone as NoticeTone};
-use crate::order_gate;
+use crate::order_gate::{self, DeskOrder, Intent};
 use crate::payoff_view::Prices;
 use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::widgets::WidgetKind;
@@ -61,6 +61,15 @@ pub const fn side_text(side: Side) -> &'static str {
     match side {
         Side::Buy => desk::BUY,
         Side::Sell => desk::SELL,
+    }
+}
+
+/// What the desk says after adding to the basket.
+#[must_use]
+pub fn added_notice<T>(added: Result<T, NotAdded>) -> Notification {
+    match added {
+        Ok(_) => Notification::info(desk::LEG_ADDED),
+        Err(why) => Notification::warning(why.words()),
     }
 }
 
@@ -159,8 +168,10 @@ impl BasketPanel {
 
     /// Asks the stream for the legs' strikes.
     fn ask(&mut self, cx: &mut Context<'_, Self>) {
-        let strikes = option_strikes(self.h.basket.read(cx).basket.legs());
-        self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
+        let basket = &self.h.basket.read(cx).basket;
+        let (underlying, strikes) = (basket.underlying(), option_strikes(basket.legs()));
+        self.follows
+            .ask(&self.h, cx.entity_id(), underlying, strikes, cx);
     }
 
     fn edit(&self, cx: &mut Context<'_, Self>, change: impl FnOnce(&mut Basket)) {
@@ -169,8 +180,9 @@ impl BasketPanel {
 
     /// Moves a leg to the next expiry the chain lists, round to the first.
     fn next_expiry(&self, id: u64, cx: &mut Context<'_, Self>) {
-        let Some(expiries) =
-            super::payoff::prices(self.h.market.read(cx)).map(|prices| prices.expiries())
+        let underlying = self.h.basket.read(cx).basket.underlying();
+        let Some(expiries) = super::payoff::prices(self.h.market.read(cx), underlying)
+            .map(|prices| prices.expiries())
         else {
             return;
         };
@@ -191,21 +203,42 @@ impl BasketPanel {
         self.edit(cx, |b| b.set_expiry(id, next));
     }
 
-    /// Hands every leg to the desk order gate, one order each.
+    /// The orders that place the basket, once the gate would take every one
+    /// of them: half a spread is another trade. Else why not.
+    fn orders(&self, cx: &App) -> Result<Vec<DeskOrder>, String> {
+        let basket = &self.h.basket.read(cx).basket;
+        let tradable = super::payoff::prices(self.h.market.read(cx), basket.underlying())
+            .map(|prices| prices.expiry())
+            .ok_or_else(|| desk::NO_LEG_PRICES_DETAIL.to_owned())?;
+        let orders = basket
+            .orders(tradable)
+            .map_err(|why| why.words().to_owned())?;
+        for order in &orders {
+            if let Err(why) = order_gate::would_take(order, cx) {
+                let Intent::Trade { instrument, .. } = order.intent;
+                return Err(format!(
+                    "{}: {} {}",
+                    instrument.symbol(),
+                    why.words(),
+                    desk::BASKET_NOT_PLACED
+                ));
+            }
+        }
+        Ok(orders)
+    }
+
+    /// Hands every leg to the desk order gate, one order each, when the gate
+    /// would take them all.
     fn place(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(tradable) = self.h.market.read(cx).feed.as_ref().map(|f| f.expiry) else {
-            return;
-        };
-        let orders = self.h.basket.read(cx).basket.orders(tradable);
-        let orders = match orders {
+        let orders = match self.orders(cx) {
             Ok(orders) => orders,
-            Err(refusal) => {
+            Err(why) => {
                 notices::announce(
                     &Event::new(
                         Category::Orders,
                         NoticeTone::Error,
                         desk::ORDER_NOT_PLACED,
-                        refusal.words(),
+                        why,
                     )
                     .link(WidgetKind::Basket),
                     Some(window),
@@ -243,15 +276,13 @@ impl BasketPanel {
 }
 
 /// The basket's screen at `prices`, under the Practice banner `banner` when
-/// there is one, with why it cannot be placed in `blocked`; its notice when
-/// it holds no legs. The note box takes the
+/// there is one; its notice when it holds no legs. The note box takes the
 /// basket's note when `note_reset` moves.
 #[must_use]
 pub fn screen(
     basket: &Basket,
     prices: &Prices<'_>,
     banner: Option<&str>,
-    blocked: Option<&str>,
     note_reset: u64,
 ) -> Screen {
     let banner = banner.map(str::to_owned);
@@ -286,7 +317,7 @@ pub fn screen(
                 side: side_text(leg.side).to_owned(),
                 buy,
                 kind: kind_text(leg.kind).to_owned(),
-                strike: option.then(|| en_in::number(Decimal::from(leg.strike), 0)),
+                strike: option.then(|| leg.strike.label()),
                 expiry: option.then(|| chain_view::expiry_text(leg.expiry)),
                 later: (!tradable).then(|| desk::LATER_EXPIRY_NOTE.to_owned()),
                 lots: en_in::number(Decimal::from(basket.order_lots(leg)), 0),
@@ -316,7 +347,7 @@ pub fn screen(
         .collect();
     Screen::Basket(Box::new(BasketScreen {
         banner,
-        name: crate::underlying::Underlying::NIFTY.as_str().to_owned(),
+        name: basket.underlying().as_str().to_owned(),
         columns: [
             desk::SIDE,
             glossary::EXPIRY,
@@ -337,7 +368,7 @@ pub fn screen(
             names: None,
         },
         premium: Figure::new(desk::NET_PREMIUM, premium),
-        blocked: blocked.map(str::to_owned),
+        blocked: None,
         note: super::order_note(basket.note(), note_reset),
         clear: desk::CLEAR_BASKET.to_owned(),
         place: format!("{} ({})", desk::PLACE_BASKET, basket.legs().len()),
@@ -348,23 +379,20 @@ pub fn screen(
 impl ScreenPanel for BasketPanel {
     fn screen(&self, cx: &App) -> Screen {
         let market = self.h.market.read(cx);
-        let Some(prices) = super::payoff::prices(market) else {
+        let basket = &self.h.basket.read(cx).basket;
+        let Some(prices) = super::payoff::prices(market, basket.underlying()) else {
+            if market.has_prices() && !basket.is_empty() {
+                return super::payoff::waiting();
+            }
             return super::payoff::no_market_data();
         };
-        let blocked = market.feed.is_none().then_some(desk::BASKET_NOT_YET);
         let banner = self
             .h
             .practice
             .read(cx)
             .in_practice()
             .then_some(flinttrade_view::words::practice::BANNER);
-        screen(
-            &self.h.basket.read(cx).basket,
-            &prices,
-            banner,
-            blocked,
-            self.note.reset,
-        )
+        screen(basket, &prices, banner, self.note.reset)
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -373,7 +401,9 @@ impl ScreenPanel for BasketPanel {
                 LegEdit::FlipSide => self.edit(cx, |b| b.flip_side(id)),
                 LegEdit::NextKind => self.edit(cx, |b| b.next_kind(id)),
                 LegEdit::Strike { by } => {
-                    self.edit(cx, |b| b.step_strike(id, i64::from(by.signum())))
+                    let underlying = self.h.basket.read(cx).basket.underlying();
+                    let listed = self.h.market.read(cx).strikes(underlying);
+                    self.edit(cx, |b| b.step_strike(id, i64::from(by.signum()), &listed));
                 }
                 LegEdit::NextExpiry => self.next_expiry(id, cx),
                 LegEdit::Lots { by } => self.edit(cx, |b| b.add_lots(id, i64::from(by.signum()))),
@@ -447,14 +477,16 @@ mod tests {
     use super::*;
     use crate::basket::NewLeg;
     use crate::feed::Feed;
+    use crate::underlying::{Strike, Underlying};
     use flinttrade_core::ist::IstDateTime;
     use time::{Date, Month, Time};
 
     fn leg(side: Side, kind: LegKind, strike: u32) -> NewLeg {
         NewLeg {
+            underlying: Underlying::NIFTY,
             side,
             kind,
-            strike,
+            strike: Strike::rupees(strike),
             expiry: IstDateTime::new(
                 Date::from_calendar_date(2026, Month::December, 15).expect("date"),
                 Time::from_hms(15, 30, 0).expect("time"),
@@ -471,8 +503,7 @@ mod tests {
         );
         let prices = Prices::from(&feed);
         let practice = flinttrade_view::words::practice::BANNER;
-        let Screen::Notice(empty) =
-            screen(&Basket::default(), &(&feed).into(), Some(practice), None, 0)
+        let Screen::Notice(empty) = screen(&Basket::default(), &(&feed).into(), Some(practice), 0)
         else {
             panic!("an empty basket shows its notice");
         };
@@ -494,7 +525,7 @@ mod tests {
                 ..leg(Side::Buy, LegKind::Put, atm)
             })
             .expect("room");
-        let Screen::Basket(shown) = screen(&b, &prices, None, None, 0) else {
+        let Screen::Basket(shown) = screen(&b, &prices, None, 0) else {
             panic!("a basket with legs");
         };
         assert_eq!(shown.banner, None);
@@ -526,7 +557,7 @@ mod tests {
         assert!(!shown.multiplier.down && shown.multiplier.up);
         assert_eq!(shown.note.text, "");
         b.set_note("Range day.");
-        let Screen::Basket(noted) = screen(&b, &prices, None, None, 0) else {
+        let Screen::Basket(noted) = screen(&b, &prices, None, 0) else {
             panic!("a basket with legs");
         };
         assert_eq!(noted.note.text, "Range day.");
@@ -549,10 +580,16 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_net_premium_is_a_credit_when_selling_brings_in_more() {
         let mut b = Basket::default();
-        b.add(leg(Side::Sell, LegKind::Call, 24_000));
-        b.add(leg(Side::Buy, LegKind::Call, 24_200));
-        b.add(leg(Side::Buy, LegKind::Future, 0));
-        let price = |l: &BasketLeg| Some(if l.strike == 24_000 { 120.5 } else { 40.25 });
+        b.add(leg(Side::Sell, LegKind::Call, 24_000)).expect("room");
+        b.add(leg(Side::Buy, LegKind::Call, 24_200)).expect("room");
+        b.add(leg(Side::Buy, LegKind::Future, 0)).expect("room");
+        let price = |l: &BasketLeg| {
+            Some(if l.strike == Strike::rupees(24_000) {
+                120.5
+            } else {
+                40.25
+            })
+        };
         // (120.50 - 40.25) x 75 = 6,018.75; the future pays no premium.
         assert_eq!(net_premium(&b, 75, price), "6018.75".parse().ok());
         // One leg without a price, and there is no figure.

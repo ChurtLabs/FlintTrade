@@ -36,6 +36,8 @@ flinttrade-store = { path = "../../crates/store", default-features = false }
 # script is only read, never run.
 flinttrade-strategy = { path = "../../crates/strategy" }
 flinttrade-strategy-import = { path = "../../crates/strategy-import" }
+# Learn's lessons and trading words, built into the app as text.
+flinttrade-learn = { path = "../../crates/learn" }
 # The desk's logic with no UI toolkit (see core/README.md): no GPUI, GPUI
 # Kit or NSH, which a test in the crate checks against the lock.
 flinttrade-desk-core = { path = "core" }

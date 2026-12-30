@@ -206,7 +206,6 @@ impl SettingsView {
                 w::LATER_DOWNLOAD_LIST,
                 w::LATER_DOWNLOADS,
                 w::LATER_EXPIRED_CHAINS,
-                w::LATER_BACKUPS,
             ],
         );
     }

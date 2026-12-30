@@ -4,7 +4,7 @@
 //! on the background executor, and says every refusal and answer as a
 //! notice. The kill switch and the MTM breaker are said here too.
 
-use flinttrade_core::{Decimal, codes::Mode};
+use flinttrade_core::{Decimal, codes::Mode, ist::IstDateTime};
 use flinttrade_store::notices::Category;
 use flinttrade_view::{
     en_in,
@@ -17,6 +17,7 @@ use gpui_kit::*;
 use crate::{
     app::Desk,
     engine::{Reader, client::LinkError},
+    live::prices::PriceRefusal,
     logbook,
     notices::{self, Event, Tone},
     practice::PracticeDesk,
@@ -278,6 +279,38 @@ pub fn answer_event(ticket: &Ticket, outcome: &Outcome) -> Option<Event> {
     )
 }
 
+/// What the engine and the live market say about `order` at `now`: whether
+/// the session is confirmed, and the order as it would go, marked when it
+/// only closes what is held.
+fn looked_at(
+    order: &DeskOrder,
+    now: IstDateTime,
+    cx: &App,
+) -> (Result<(), Blocked>, Result<Ticket, PriceRefusal>) {
+    let desk = Desk::global(cx).read(cx);
+    let practice = desk.practice.read(cx);
+    let priced = ticket_of(&desk.market.read(cx).live, order, now).map(|ticket| {
+        let unread = practice.book().map_or(0, |book| {
+            desk.account.read(cx).unread_lots(order, book.read_at)
+        });
+        ticket.against(practice.positions(), unread)
+    });
+    (practice.check(now, cx), priced)
+}
+
+/// Whether the gate would take `order` now, with nothing sent and nothing
+/// journalled: the basket asks it of every leg before it sends any.
+///
+/// # Errors
+///
+/// The refusal the gate would give.
+pub fn would_take(order: &DeskOrder, cx: &App) -> Result<(), Refusal> {
+    let (check, priced) = looked_at(order, crate::engine::now_ist(), cx);
+    let desk = Desk::global(cx).read(cx);
+    let halt = desk.account.read(cx).halt();
+    preview(order, desk.practice.read(cx).mode(), check, priced, halt).map(|_| ())
+}
+
 /// Hands `order` to [`order_gate`] with the desk's mode, the engine's word
 /// on the session and the live market at this moment, after the breaker
 /// has been looked at. A refusal is said at once: a toast in `window`, a
@@ -287,31 +320,16 @@ pub fn answer_event(ticket: &Ticket, outcome: &Outcome) -> Option<Event> {
 /// comes. Returns whether the order was sent.
 pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     let desk = Desk::global(cx);
-    let (account, practice, market, engine) = {
+    let (account, practice, engine) = {
         let d = desk.read(cx);
-        (
-            d.account.clone(),
-            d.practice.clone(),
-            d.market.clone(),
-            d.engine.clone(),
-        )
+        (d.account.clone(), d.practice.clone(), d.engine.clone())
     };
     let placed = crate::top_bar::now();
     // A loss past the limit trips the breaker before the order is looked at.
     watch_breaker(Some(window), cx);
     let now = crate::engine::now_ist();
     let mode = practice.read(cx).mode();
-    let check = practice.read(cx).check(now, cx);
-    let priced = ticket_of(&market.read(cx).live, &order, now).map(|ticket| {
-        let Intent::Trade {
-            instrument, side, ..
-        } = order.intent;
-        let held = practice.read(cx);
-        let unread = held.book().map_or(0, |book| {
-            account.read(cx).unread_lots(instrument, side, book.read_at)
-        });
-        ticket.against(held.positions(), unread)
-    });
+    let (check, priced) = looked_at(&order, now, cx);
     let decision = account.update(cx, |a, cx| {
         let d = order_gate(&order, mode, check, priced, placed, a);
         // The journal changed.
@@ -398,10 +416,9 @@ mod tests {
     use super::*;
     use crate::instrument::Instrument;
     use crate::live::book::{IdBook, testing::engine_answer};
-    use crate::live::prices::{LivePrices, PriceRefusal};
+    use crate::live::prices::LivePrices;
     use crate::live::source::Stage;
     use flinttrade_core::codes::Side;
-    use flinttrade_core::ist::IstDateTime;
     use flinttrade_view::engine::PriceQuote;
     use std::str::FromStr;
 
@@ -801,8 +818,24 @@ mod tests {
         // switch, a broker account signed in, by its page or without, the
         // four steps of a first setup, which share one sender, and the
         // Practice agent's start and stop, which share another.
-        // A strategy saved and one brought back start nothing.
-        assert_eq!(client.matches("Method::Post").count(), 10);
+        // A strategy saved and one brought back start nothing. A strategy's
+        // test, and the download a script's test needs, reach no order.
+        // Backups, updates and problem reports share the last one, and the
+        // engine has only those three parts to name to it.
+        assert_eq!(client.matches("Method::Post").count(), 13);
+        assert_eq!(
+            client
+                .matches("body.map_or(Method::Get, |_| Method::Post)")
+                .count(),
+            1
+        );
+        assert_eq!(
+            client
+                .matches("Method::Post, route::STRATEGY_TESTS,")
+                .count(),
+            1
+        );
+        assert_eq!(client.matches("if fetch { Method::Post }").count(), 1);
         assert_eq!(
             client
                 .matches("Method::Post, route::STRATEGY_FILES")

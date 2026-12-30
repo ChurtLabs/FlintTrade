@@ -45,6 +45,7 @@ use gpui_kit::component::{
         BasePanelView, DockArea, DockAreaState, PanelBuildContext, PanelHandle, PanelRegistry,
         PanelState,
     },
+    h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::*;
@@ -57,7 +58,7 @@ use crate::{
     logbook,
     screen_host::{self, Feed},
     top_bar::{TopBarView, glyph},
-    workspace::Workspace,
+    workspace::{Workspace, widget_items},
 };
 
 /// The id the shell runs under.
@@ -372,8 +373,14 @@ impl NshShell {
         !any
     }
 
-    /// Adds `panel` to the dock's centre.
-    pub fn add_panel(&mut self, panel: Arc<dyn BasePanelView>, cx: &mut App) {
+    /// Adds `panel` to the tab group of the widget `beside`, or to the dock's
+    /// centre.
+    pub fn add_panel(
+        &mut self,
+        panel: Arc<dyn BasePanelView>,
+        beside: Option<String>,
+        cx: &mut App,
+    ) {
         let host = self.view.read(cx).host();
         let key = format!("w{}", self.book.borrow().next + 1);
         let watched = watch(&host, &key, &panel, cx);
@@ -381,6 +388,7 @@ impl NshShell {
         let action = PanelAction {
             action: Action::Add,
             panel: key,
+            beside,
         };
         if let Ok(data) = serde_json::to_value(action) {
             self.send(PANEL_EVENT, data, cx);
@@ -533,6 +541,7 @@ fn register(
 ) {
     let view = view.read(cx);
     let host = view.host();
+    let adds = workspace.clone();
     let factory =
         |f: Rc<dyn Fn(ComponentContext) -> Box<dyn NativeComponent>>| -> ComponentFactory { f };
     {
@@ -576,38 +585,54 @@ fn register(
             screen::PANEL_MENU,
             factory(Rc::new(move |context| {
                 let (book, host) = (book.clone(), host.clone());
+                let workspace = adds.clone();
                 Box::new(Measured::new(context, true, move |key, _, cx| {
                     let key = key?.to_owned();
                     let panel = book.borrow().panel(&key)?;
                     let handle = PanelHandle::of(&panel)?.panel();
                     let host = host.clone();
                     let closable = panel.closable(cx);
+                    let add = {
+                        let (workspace, key) = (workspace.clone(), key.clone());
+                        Button::new("widget-add")
+                            .xsmall()
+                            .ghost()
+                            .icon(glyph(Glyph::Plus))
+                            .tooltip(desk::ADD_HERE)
+                            .dropdown_menu(move |menu, _, _| {
+                                widget_items(menu, &workspace, Some(&key))
+                            })
+                    };
                     Some(
                         kit_text(
-                            Button::new("widget-menu")
-                                .xsmall()
-                                .ghost()
-                                .icon(glyph(Glyph::More))
-                                .tooltip(desk::MORE)
-                                .dropdown_menu(move |menu, window, cx| {
-                                    let menu = handle.dropdown_menu(menu, window, cx);
-                                    if !closable {
-                                        return menu;
-                                    }
-                                    let (host, key) = (host.clone(), key.clone());
-                                    menu.separator()
-                                        .item(PopupMenuItem::new(desk::CLOSE).on_click(
-                                            move |_, _, _| {
-                                                let action = PanelAction {
-                                                    action: Action::Close,
-                                                    panel: key.clone(),
-                                                };
-                                                if let Ok(data) = serde_json::to_value(action) {
-                                                    let _ = host.send(PANEL_EVENT, data);
-                                                }
-                                            },
-                                        ))
-                                }),
+                            h_flex().gap_0p5().child(add).child(
+                                Button::new("widget-menu")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(glyph(Glyph::More))
+                                    .tooltip(desk::MORE)
+                                    .dropdown_menu(move |menu, window, cx| {
+                                        let menu = handle.dropdown_menu(menu, window, cx);
+                                        if !closable {
+                                            return menu;
+                                        }
+                                        let (host, key) = (host.clone(), key.clone());
+                                        menu.separator().item(
+                                            PopupMenuItem::new(desk::CLOSE).on_click(
+                                                move |_, _, _| {
+                                                    let action = PanelAction {
+                                                        action: Action::Close,
+                                                        panel: key.clone(),
+                                                        beside: None,
+                                                    };
+                                                    if let Ok(data) = serde_json::to_value(action) {
+                                                        let _ = host.send(PANEL_EVENT, data);
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    }),
+                            ),
                             cx,
                         )
                         .into_any_element(),
@@ -974,8 +999,8 @@ mod tests {
             tab: straddle::Tab::Smile,
             strategy: crate::straddle_view::Strategy::Custom,
             legs: Some(crate::straddle_view::Legs {
-                call: 24_200,
-                put: 23_800,
+                call: crate::underlying::Strike::rupees(24_200),
+                put: crate::underlying::Strike::rupees(23_800),
             }),
             side: flinttrade_core::codes::Side::Buy,
             lots: 3,

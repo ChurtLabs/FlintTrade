@@ -152,6 +152,15 @@ impl Limits {
         total: Duration::from_secs(30),
         body: 1 << 20,
     };
+
+    /// For an act of the engine's own that can take minutes (a large
+    /// backup, an update's download): 1.5 s to connect, 15 minutes in all,
+    /// and 1 MiB of answer.
+    pub const LONG: Self = Self {
+        connect: Duration::from_millis(1500),
+        total: Duration::from_mins(15),
+        body: 1 << 20,
+    };
 }
 
 /// The longest header block read.

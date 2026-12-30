@@ -115,6 +115,12 @@ pub enum Section {
     Data,
     /// The graphics check and the engine's health.
     System,
+    /// Encrypted backups, and restoring one.
+    Backup,
+    /// New versions, and going back one.
+    Updates,
+    /// Reports of crashes and other problems.
+    Reports,
     /// The log file.
     Logs,
     /// The version, the licence and the credits.
@@ -124,7 +130,7 @@ pub enum Section {
 impl Section {
     /// Every section, in list order: grouped, the groups in [`Group::ALL`]
     /// order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::Profile,
         Self::PinLock,
         Self::Security,
@@ -137,6 +143,9 @@ impl Section {
         Self::Brokers,
         Self::Data,
         Self::System,
+        Self::Backup,
+        Self::Updates,
+        Self::Reports,
         Self::Logs,
         Self::About,
     ];
@@ -160,6 +169,9 @@ impl Section {
             Self::Brokers => w::BROKERS,
             Self::Data => w::DATA,
             Self::System => w::SYSTEM,
+            Self::Backup => words::upkeep::BACKUP,
+            Self::Updates => words::upkeep::UPDATES,
+            Self::Reports => words::upkeep::REPORTS,
             Self::Logs => desk::LOGS,
             Self::About => w::ABOUT,
         }
@@ -172,7 +184,13 @@ impl Section {
             Self::Profile | Self::PinLock | Self::Security => Group::Account,
             Self::Appearance | Self::Shortcuts | Self::Sounds | Self::Window => Group::Preferences,
             Self::Risk | Self::Practice | Self::Brokers => Group::Trading,
-            Self::Data | Self::System | Self::Logs | Self::About => Group::System,
+            Self::Data
+            | Self::System
+            | Self::Backup
+            | Self::Updates
+            | Self::Reports
+            | Self::Logs
+            | Self::About => Group::System,
         }
     }
 
@@ -187,7 +205,10 @@ impl Section {
             | Self::Practice
             | Self::Brokers
             | Self::Data
-            | Self::System => Owner::Engine,
+            | Self::System
+            | Self::Backup
+            | Self::Updates
+            | Self::Reports => Owner::Engine,
             Self::Profile
             | Self::PinLock
             | Self::Appearance
@@ -200,7 +221,8 @@ impl Section {
     }
 
     /// The engine's settings the section will hold, each shown as set in
-    /// the engine for now; empty for a section the desk owns.
+    /// the engine for now; empty for a section the desk owns, or one that
+    /// changes all of its settings through the engine already.
     #[must_use]
     pub const fn engine_settings(self) -> &'static [&'static str] {
         match self {
@@ -241,6 +263,9 @@ impl Section {
             | Self::Shortcuts
             | Self::Sounds
             | Self::Window
+            | Self::Backup
+            | Self::Updates
+            | Self::Reports
             | Self::Logs
             | Self::About => &[],
         }
@@ -490,6 +515,14 @@ mod tests {
     fn engine_sections_list_what_they_will_hold_and_desk_sections_none() {
         for section in Section::ALL {
             match section.owner() {
+                Owner::Engine
+                    if matches!(
+                        section,
+                        Section::Backup | Section::Updates | Section::Reports
+                    ) =>
+                {
+                    assert!(section.engine_settings().is_empty(), "{section:?}");
+                }
                 Owner::Engine => {
                     assert!(!section.engine_settings().is_empty(), "{section:?}");
                 }

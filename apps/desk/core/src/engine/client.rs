@@ -19,10 +19,10 @@ use flinttrade_view::engine::{
     AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue, Experiment,
     ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification,
     ModelFilePage, OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders,
-    PracticePositions, PriceInstruments, PriceShares, RateLimits, ReadingRefused, Refusal,
-    RetrainingPage, RunnerList, ScanAlertList, SignedIn, StoreSummary, StrategyFiles, StrategyList,
-    StrategyLog, StrategySaved, StrategyVersions, TickStatus, Trial, VaultAccount, VaultAccounts,
-    route,
+    PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
+    Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn, StoreSummary,
+    StrategyFiles, StrategyList, StrategyLog, StrategySaved, StrategyTest, StrategyVersions,
+    TestRefusal, TickStatus, Trial, VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use serde::Deserialize;
@@ -117,6 +117,18 @@ pub enum BrokerRead<T> {
     /// The account is signed out or another broker's, the broker refused
     /// (409), or the engine has not opened its accounts (503).
     Unavailable,
+}
+
+/// A read of an instrument's past candles.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PastRead {
+    /// The answer.
+    Read(PriceHistory),
+    /// The source of the prices is busy or did not answer.
+    Later,
+    /// The source does not know the instrument or wants a sign-in (404,
+    /// 409), or this engine or session has no such read.
+    Never,
 }
 
 /// A sign-in to a broker the person asked for.
@@ -573,6 +585,52 @@ pub enum AgentAnswer {
     /// It was asked and no answer the desk can read came back: whether it
     /// did is not known.
     Unknown,
+}
+
+/// What the engine answered about its backups, its updates or its reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Local<T> {
+    /// Where they stand now.
+    Told(T),
+    /// Refused, with the engine's words and its code when it has one.
+    Refused {
+        /// A stable code: `update_needs_a_yes`.
+        code: Option<String>,
+        /// Why, in the engine's words.
+        why: String,
+    },
+    /// This engine has no such path.
+    NotThere,
+}
+
+impl<T> Local<T> {
+    /// What was told, made into something else.
+    pub fn map<U>(self, into: impl FnOnce(T) -> U) -> Local<U> {
+        match self {
+            Self::Told(told) => Local::Told(into(told)),
+            Self::Refused { code, why } => Local::Refused { code, why },
+            Self::NotThere => Local::NotThere,
+        }
+    }
+}
+
+/// A refusal with words, and maybe a code.
+#[derive(Deserialize)]
+struct WordedRefusal {
+    #[serde(default)]
+    code: Option<String>,
+    message: String,
+}
+
+/// What the engine answered about a test of a strategy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tested<T> {
+    /// What was asked for.
+    Told(T),
+    /// Refused, and why.
+    Refused(TestRefusal),
+    /// This engine tests no strategies: it has no such path.
+    NotThere,
 }
 
 /// What the engine answered about the user's saved strategies.
@@ -1395,6 +1453,143 @@ impl Client {
         kept_refusal(&answer)
     }
 
+    /// Asks `path` of the engine's backups, updates or reports: a read, or
+    /// with `body` an act. An act can take minutes (a large backup, a
+    /// download), so it is given them. None reaches an order.
+    ///
+    /// # Errors
+    ///
+    /// As every read's. When the answer to an act was lost, whether it was
+    /// done is not known.
+    pub fn local<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Local<T>, LinkError> {
+        let limits = if self.limits == Limits::DESK && body.is_some() {
+            Limits::LONG
+        } else {
+            self.limits
+        };
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: body.map_or(Method::Get, |_| Method::Post),
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: body,
+                content_type: None,
+                practice_only: false,
+                once: None,
+            },
+            limits,
+        )
+        .map_err(link_failure)?;
+        match answer.status {
+            200 => read::<Answer<T>>(&answer, path).map(|a| Local::Told(a.data)),
+            401 => Err(LinkError::SessionEnded),
+            status => match serde_json::from_slice::<WordedRefusal>(&answer.body) {
+                // The words of a path that is not there, from any engine.
+                Ok(refusal)
+                    if status != 404 || !refusal.message.eq_ignore_ascii_case("not found") =>
+                {
+                    Ok(Local::Refused {
+                        code: refusal.code,
+                        why: refusal.message,
+                    })
+                }
+                _ if matches!(status, 404 | 405) => Ok(Local::NotThere),
+                _ if matches!(status, 502 | 504) => Err(LinkError::NotRunning),
+                _ => Err(unexpected(path, status)),
+            },
+        }
+    }
+
+    /// Asks `path` of the strategy tests: `body` is sent with a post.
+    fn strategy_test_ask<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        method: Method,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Tested<T>, LinkError> {
+        let answer = if method == Method::Get {
+            self.get(path, Some(session.bearer.as_str()))
+                .map_err(link_failure)?
+        } else {
+            self.account_send(session, method, path, body, None)?
+        };
+        match answer.status {
+            200 | 202 => read::<Answer<T>>(&answer, "strategy test").map(|a| Tested::Told(a.data)),
+            401 => Err(LinkError::SessionEnded),
+            502 | 504 => Err(LinkError::NotRunning),
+            status => match serde_json::from_slice::<TestRefusal>(&answer.body) {
+                // Codes have no spaces: words come from an engine that
+                // does not know the path.
+                Ok(refusal) if !refusal.error.contains(' ') => Ok(Tested::Refused(refusal)),
+                _ if matches!(status, 404 | 405) => Ok(Tested::NotThere),
+                _ => Err(unexpected("strategy test", status)),
+            },
+        }
+    }
+
+    /// Starts the test `body` describes
+    /// ([`crate::strategy_test::Asked::body`]). It reaches no order.
+    ///
+    /// # Errors
+    ///
+    /// As every read's. When the answer was lost, a test may run; the next
+    /// start is then refused as one is running.
+    pub fn start_strategy_test(
+        &self,
+        session: &Session,
+        body: &[u8],
+    ) -> Result<Tested<StrategyTest>, LinkError> {
+        self.strategy_test_ask(session, Method::Post, route::STRATEGY_TESTS, body)
+    }
+
+    /// Test `id`, with its result once it is done.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn strategy_test(
+        &self,
+        session: &Session,
+        id: u64,
+    ) -> Result<Tested<StrategyTest>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, &route::strategy_test(id), b"")
+    }
+
+    /// Stops test `id`.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn stop_strategy_test(
+        &self,
+        session: &Session,
+        id: u64,
+    ) -> Result<Tested<StrategyTest>, LinkError> {
+        self.strategy_test_ask(session, Method::Delete, &route::strategy_test(id), b"{}")
+    }
+
+    /// The download that testing a script needs: where it is or, with
+    /// `fetch`, the same after asking the engine to get it.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn script_download(
+        &self,
+        session: &Session,
+        fetch: bool,
+    ) -> Result<Tested<ScriptDownload>, LinkError> {
+        let method = if fetch { Method::Post } else { Method::Get };
+        self.strategy_test_ask(session, method, route::STRATEGY_TESTS_PYTHON, b"{}")
+    }
+
     /// Takes strategy `id` off the list. It can be brought back.
     ///
     /// # Errors
@@ -1491,6 +1686,28 @@ impl Client {
     ) -> Result<BrokerRead<PriceShares>, LinkError> {
         let answer = self.broker_get(&route::price_shares(shares), session)?;
         broker_read_of(&answer, "price shares")
+    }
+
+    /// `instrument`'s past candles (FlintTrade's id), `interval` long (`1m`
+    /// or `1d`), both days included.
+    pub fn price_history(
+        &self,
+        session: &Session,
+        instrument: &str,
+        interval: &str,
+        from: time::Date,
+        to: time::Date,
+    ) -> Result<PastRead, LinkError> {
+        let path = route::price_history(instrument, interval, from, to);
+        let answer = self.broker_get(&path, session)?;
+        match answer.status {
+            200 => read::<Answer<PriceHistory>>(&answer, "price history")
+                .map(|a| PastRead::Read(a.data)),
+            401 => Err(LinkError::SessionEnded),
+            429 | 500 | 502 | 503 | 504 => Ok(PastRead::Later),
+            400 | 403 | 404 | 405 | 409 => Ok(PastRead::Never),
+            status => Err(unexpected("price history", status)),
+        }
     }
 
     /// The listed shares whose code or company `text` finds, best first.

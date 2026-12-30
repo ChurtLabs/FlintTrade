@@ -47,6 +47,10 @@ gpui_kit::actions!(
         OpenStrategies,
         /// Closes the Strategies window.
         CloseStrategies,
+        /// Opens the Learn window, or brings it to the front.
+        OpenLearn,
+        /// Closes the Learn window.
+        CloseLearn,
         /// Opens the Studio window, or brings it to the front.
         OpenStudio,
         /// Closes the Studio window.
@@ -68,6 +72,9 @@ pub const EVALUATION_CONTEXT: &str = "DeskEvaluation";
 
 /// The key context of the Strategies window.
 pub const STRATEGIES_CONTEXT: &str = "DeskStrategies";
+
+/// The key context of the Learn window.
+pub const LEARN_CONTEXT: &str = "DeskLearn";
 
 /// The key context of the Studio window.
 pub const STUDIO_CONTEXT: &str = "DeskStudio";
@@ -116,6 +123,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "secondary-shift-s",
         what: desk::SHORTCUT_STRATEGIES,
         action: Some(|| Box::new(OpenStrategies)),
+        context: None,
+    },
+    Shortcut {
+        keys: "f1",
+        what: desk::SHORTCUT_LEARN,
+        action: Some(|| Box::new(OpenLearn)),
         context: None,
     },
     Shortcut {
@@ -177,6 +190,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         what: desk::SHORTCUT_CLOSE_STRATEGIES,
         action: Some(|| Box::new(CloseStrategies)),
         context: Some(STRATEGIES_CONTEXT),
+    },
+    Shortcut {
+        keys: "escape",
+        what: desk::SHORTCUT_CLOSE_LEARN,
+        action: Some(|| Box::new(CloseLearn)),
+        context: Some(LEARN_CONTEXT),
     },
     Shortcut {
         keys: "escape",

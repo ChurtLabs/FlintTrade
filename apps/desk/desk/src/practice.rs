@@ -37,6 +37,8 @@ use flinttrade_view::words::top_bar::NO_MODE;
 use flinttrade_view::words::{desk, practice as w};
 use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 
+use flinttrade_desk_core::pnl_view::DayLine;
+
 use crate::{
     app::Desk,
     engine::{
@@ -82,6 +84,8 @@ pub struct PracticeDesk {
     mode: Option<Mode>,
     reading: Option<ModeReading>,
     book: Option<PracticeSnapshot>,
+    /// How the account's P&L moved today, while the desk read it.
+    line: DayLine,
     /// The engine's order limits, when it keeps any.
     limits: Option<OrderLimitsPage>,
     /// The engine keeps limits and can't read them now.
@@ -112,6 +116,7 @@ impl PracticeDesk {
             if engine.read(cx).reader().is_none() {
                 this.reading = None;
                 this.book = None;
+                this.line = DayLine::default();
                 this.set_limits(None);
                 this.limits_lost = false;
                 this.kill = None;
@@ -125,6 +130,7 @@ impl PracticeDesk {
             mode: None,
             reading: None,
             book: None,
+            line: DayLine::default(),
             limits: None,
             limits_lost: false,
             kill: None,
@@ -171,6 +177,12 @@ impl PracticeDesk {
     #[must_use]
     pub const fn book(&self) -> Option<&PracticeSnapshot> {
         self.book.as_ref()
+    }
+
+    /// How the Practice account's P&L moved today, while the desk read it.
+    #[must_use]
+    pub const fn day_line(&self) -> &DayLine {
+        &self.line
     }
 
     /// The engine's order limits and the Practice account's day against
@@ -493,6 +505,9 @@ impl PracticeDesk {
                             this.take_kill_switch(kill, cx);
                         }
                         if this.in_practice() {
+                            if let Some(book) = &book {
+                                this.line.add(book);
+                            }
                             this.book = book;
                         }
                     }

@@ -18,6 +18,8 @@ pub struct LinkBus {
     pub charted: Charted,
     /// The strikes each option chain and each open interest widget shows.
     pub chains: WidgetShows,
+    /// What each Scalper and each straddle draws from past candles.
+    pub history: WidgetShows,
     /// What each depth widget shows.
     pub depths: WidgetShows,
 }
@@ -40,6 +42,19 @@ impl LinkBus {
         cx: &mut Context<'_, Self>,
     ) {
         if self.chains.set(chain, shown) {
+            cx.notify();
+        }
+    }
+
+    /// Notes what widget `widget`, a Scalper or a straddle, draws from past
+    /// candles (`None` once it has closed), so they are read.
+    pub fn past_shows(
+        &mut self,
+        widget: u64,
+        shown: Option<BTreeSet<Instrument>>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.history.set(widget, shown) {
             cx.notify();
         }
     }

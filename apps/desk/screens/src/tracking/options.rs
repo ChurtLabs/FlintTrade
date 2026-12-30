@@ -450,6 +450,9 @@ pub(super) fn live_words(
 /// A pill showing the chosen one of a list; the list opens under it. With
 /// one choice only there is nothing to open.
 pub(super) fn pick(key: &str, row: Choices) -> AnyElement {
+    if row.choices.is_empty() {
+        return view().into_element();
+    }
     let group = row.group;
     let chosen = row
         .choices

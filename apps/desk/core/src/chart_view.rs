@@ -21,6 +21,7 @@ use flinttrade_core::chart::drawing::{
 };
 use flinttrade_core::indicators;
 use flinttrade_view::en_in;
+use flinttrade_view::words::desk;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -152,11 +153,76 @@ impl Study {
     }
 }
 
-/// The candle lengths a chart offers, in minutes.
-pub const INTERVALS: [u32; 6] = [1, 3, 5, 15, 30, 60];
+/// A daily candle's length in minutes.
+pub const DAY: u32 = 24 * 60;
 
-/// The stretches of time a chart jumps to, in minutes; none is every candle.
-pub const SPANS: [Option<u32>; 5] = [Some(15), Some(30), Some(60), Some(180), None];
+/// The candle lengths a chart offers, in minutes.
+pub const INTERVALS: [u32; 7] = [1, 3, 5, 15, 30, 60, DAY];
+
+/// A stretch of time a chart jumps to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Span {
+    /// The newest minutes.
+    Minutes(u32),
+    /// The newest sessions.
+    Sessions(u16),
+    /// Every candle.
+    All,
+}
+
+impl Span {
+    /// Those a chart offers: in months and years on daily candles.
+    #[must_use]
+    pub const fn offered(daily: bool) -> [(Self, &'static str); 6] {
+        use desk::{EVERY_CANDLE, SPANS as W, SPANS_DAILY as D};
+        if daily {
+            [
+                (Self::Sessions(21), D[0]),
+                (Self::Sessions(63), D[1]),
+                (Self::Sessions(125), D[2]),
+                (Self::Sessions(250), D[3]),
+                (Self::Sessions(500), D[4]),
+                (Self::All, EVERY_CANDLE),
+            ]
+        } else {
+            [
+                (Self::Minutes(30), W[0]),
+                (Self::Minutes(60), W[1]),
+                (Self::Minutes(180), W[2]),
+                (Self::Sessions(1), W[3]),
+                (Self::Sessions(5), W[4]),
+                (Self::All, EVERY_CANDLE),
+            ]
+        }
+    }
+
+    /// How many of the newest candles of `series` it is.
+    fn candles(self, series: &Series) -> usize {
+        let candles = series.candles.as_slice();
+        match self {
+            Self::All => candles.len(),
+            Self::Minutes(minutes) => {
+                let step = series.bar_seconds.max(1);
+                usize::try_from(i64::from(minutes) * 60 / step).unwrap_or(1)
+            }
+            Self::Sessions(sessions) => {
+                let mut days = 0;
+                let mut day = None;
+                candles
+                    .iter()
+                    .rev()
+                    .take_while(|c| {
+                        if day != Some(c.time.date()) {
+                            day = Some(c.time.date());
+                            days += 1;
+                        }
+                        days <= sessions
+                    })
+                    .count()
+            }
+        }
+    }
+}
 
 /// What a chart shows, apart from its zoom and drawings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,12 +556,10 @@ impl ChartState {
         }
     }
 
-    /// Zooms so that the newest `minutes` of `series`, or every candle, fill
-    /// the plot.
+    /// Zooms so that `span` of `series` fills the plot.
     #[allow(clippy::cast_precision_loss)]
-    pub fn show_span(&mut self, series: &Series, minutes: Option<u32>) {
-        let seconds = series.bar_seconds.max(1) as f32;
-        let candles = minutes.map_or(series.candles.len() as f32, |m| m as f32 * 60.0 / seconds);
+    pub fn show_span(&mut self, series: &Series, span: Span) {
+        let candles = span.candles(series) as f32;
         self.bar_w = (self.plot().0 / candles.max(1.0)).clamp(MIN_BAR, MAX_BAR);
         self.right_offset = 0.0;
     }
@@ -581,9 +645,13 @@ impl ChartState {
                 (l.min(c.low), h.max(c.high))
             });
         if lo > hi {
-            (lo, hi) = (series.last - 50.0, series.last + 50.0);
+            // No candle in view: a fifth of a percent about the last price.
+            let about = (series.last.abs() * 0.002).max(0.5);
+            (lo, hi) = (series.last - about, series.last + about);
         }
-        let pad = ((hi - lo) * 0.08).max(1.0);
+        let pad = ((hi - lo) * 0.08)
+            .max(series.last.abs() * 0.00004)
+            .max(0.05);
         Frame {
             view: View {
                 w,
@@ -724,7 +792,13 @@ impl ChartState {
         Some(Readout {
             at,
             price: price_label(view.price(at.1)),
-            time: candle.map(|c| en_in::date_time(c.time)),
+            time: candle.map(|c| {
+                if series.is_daily() {
+                    en_in::date(c.time.date())
+                } else {
+                    en_in::date_time(c.time)
+                }
+            }),
         })
     }
 
@@ -894,7 +968,8 @@ pub fn percent_grid(view: &View, from: f64) -> Vec<(f64, String)> {
 
 /// The time labels under `frame`: every few candles, at least 90 points
 /// apart at text size `scale`. A label shows the date where the day
-/// changes and the time otherwise.
+/// changes and the time otherwise; on daily candles, always the date, where
+/// the month changes first.
 #[must_use]
 #[allow(
     clippy::cast_precision_loss,
@@ -916,10 +991,12 @@ pub fn time_labels(series: &Series, view: &View, scale: f32) -> Vec<(f64, String
         let time = c.time.time();
         (u32::from(time.hour()) * 60 + u32::from(time.minute())) / step
     };
+    let daily = series.is_daily();
     let right = view.first + f64::from(view.w / view.bar_w);
     let start = view.first.max(base as f64).ceil();
     let from = usize::try_from(start as u64 - base).unwrap_or(usize::MAX);
     let mut out: Vec<(f64, String)> = Vec::new();
+    let mut last_wins = false;
     for (k, candle) in candles.iter().enumerate().skip(from) {
         let at = base as f64 + k as f64;
         if at >= right {
@@ -930,15 +1007,23 @@ pub fn time_labels(series: &Series, view: &View, scale: f32) -> Vec<(f64, String
         let new_day = before.is_none_or(|b| b.time.date() != date);
         // The first candle at or after each round time, and of each day; a
         // day's own label wins over a time too near it.
+        let wins = if daily {
+            before.is_some_and(|b| b.time.date().month() != date.month())
+        } else {
+            new_day
+        };
+        // A date is wider than a time.
+        let near = if new_day { room } else { room * 0.7 };
         if !new_day && before.is_some_and(|b| stretch(b) == stretch(candle)) {
             continue;
         }
-        if out.last().is_some_and(|(last, _)| at - last < room * 0.7) {
-            if !new_day {
+        if out.last().is_some_and(|(last, _)| at - last < near) {
+            if !wins || last_wins {
                 continue;
             }
             out.pop();
         }
+        last_wins = wins;
         out.push((
             at,
             if new_day {
@@ -1249,5 +1334,67 @@ mod tests {
                 "10:03"
             ]
         );
+    }
+
+    #[test]
+    fn a_chart_of_many_days_names_them_without_crowding() {
+        let day = |k: i64, h, m| {
+            let first = Date::from_calendar_date(2026, Month::November, 2).expect("date");
+            let date = first.checked_add(time::Duration::days(k)).expect("date");
+            IstDateTime::new(date, Time::from_hms(h, m, 0).expect("time"))
+        };
+        let candle = |time| Candle {
+            time,
+            ..*series().candles.first().expect("candle")
+        };
+        let daily = Series {
+            candles: Rc::new((0..60).map(|k| candle(day(k, 0, 0))).collect()),
+            bar_seconds: crate::candles::DAY_SECONDS,
+            ..series()
+        };
+        let mut state = ChartState::new(None);
+        state.set_area(490.0, 326.0);
+        state.show_span(&daily, Span::All);
+        let view = state.frame(&daily).view;
+        let labels = time_labels(&daily, &view, 1.0);
+        assert!((3..=6).contains(&labels.len()), "{labels:?}");
+        assert!(labels.iter().any(|(_, t)| t == "1 Dec 2026"), "{labels:?}");
+        // Hourly candles, seven a day.
+        let hourly = Series {
+            candles: Rc::new(
+                (0..70)
+                    .map(|k| candle(day(k / 7, 9 + u8::try_from(k % 7).expect("hour"), 15)))
+                    .collect(),
+            ),
+            bar_seconds: 3_600,
+            ..series()
+        };
+        state.show_span(&hourly, Span::All);
+        let view = state.frame(&hourly).view;
+        let labels = time_labels(&hourly, &view, 1.0);
+        assert!((3..=6).contains(&labels.len()), "{labels:?}");
+        // The newest two sessions fill the plot.
+        state.show_span(&hourly, Span::Sessions(2));
+        assert!((state.bar_w() - 420.0 / 14.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_cheap_option_fills_its_chart() {
+        let mut cheap = series();
+        let candle = |c: &Candle| Candle {
+            open: 8.7,
+            high: 8.9,
+            low: 8.6,
+            close: 8.8,
+            ..*c
+        };
+        cheap.candles = Rc::new(cheap.candles.iter().map(candle).collect());
+        cheap.last = 8.8;
+        let state = ChartState::new(None);
+        let view = state.frame(&cheap).view;
+        assert!(view.lo > 8.5 && view.hi < 9.0, "{view:?}");
+        // With no candle yet, never below nothing.
+        cheap.candles = Rc::default();
+        assert!(state.frame(&cheap).view.lo > 0.0);
     }
 }

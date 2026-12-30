@@ -139,6 +139,52 @@ impl Series {
     }
 }
 
+/// Seconds in a daily candle.
+pub const DAY_SECONDS: i64 = 86_400;
+
+impl Series {
+    /// Whether its candles are a day long.
+    #[must_use]
+    pub const fn is_daily(&self) -> bool {
+        self.bar_seconds == DAY_SECONDS
+    }
+
+    /// Daily candles: `past`, then the later days of these one-minute
+    /// candles, each made from its minutes.
+    #[must_use]
+    pub fn days(&self, past: &[Candle]) -> Self {
+        let mut out = past.to_vec();
+        let known = past.last().map(|c| c.time.date());
+        let mut under_way = None;
+        for c in self.candles.iter() {
+            let day = c.time.date();
+            if known.is_some_and(|known| day <= known) {
+                continue;
+            }
+            if under_way == Some(day)
+                && let Some(open) = out.last_mut()
+            {
+                open.high = open.high.max(c.high);
+                open.low = open.low.min(c.low);
+                open.close = c.close;
+                open.volume += c.volume;
+            } else {
+                out.push(Candle {
+                    time: IstDateTime::new(day, time::Time::MIDNIGHT),
+                    ..*c
+                });
+                under_way = Some(day);
+            }
+        }
+        Self {
+            candles: Rc::new(out),
+            first_index: 0,
+            last: self.last,
+            bar_seconds: DAY_SECONDS,
+        }
+    }
+}
+
 /// A float price as a decimal at two places, for drawings and labels.
 #[must_use]
 pub fn decimal(value: f64) -> Decimal {

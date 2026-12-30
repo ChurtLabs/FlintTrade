@@ -1,8 +1,13 @@
 use super::*;
-use crate::live::book::{IdBook, testing::engine_answer};
+use crate::live::book::{
+    IdBook,
+    testing::{answer_for, engine_answer},
+};
 use crate::live::source::Stage;
 use crate::order_gate::{Account, Decision, Outcome, order_gate, set_kill_switch, ticket_for};
-use flinttrade_view::engine::{PriceLevel, PriceQuote};
+use crate::share::{Listed, Share};
+use crate::underlying::Underlying;
+use flinttrade_view::engine::{PriceLevel, PriceQuote, PriceShare, PriceShares};
 use flinttrade_view::practice as practice_view;
 
 fn d(text: &str) -> Decimal {
@@ -161,7 +166,8 @@ fn practice_defaults_follow_the_instrument_type() {
     let future = view(&fresh, Some(Mode::Practice));
     assert_eq!(future.layout, Layout::Practice);
     assert_eq!(future.mode, "Practice");
-    assert_eq!(future.product, "MIS · Intraday");
+    assert_eq!(future.product, Product::Mis);
+    assert_eq!(future.products, [Product::Mis]);
     assert_eq!(future.order_types, vec![OrderType::Market]);
     assert_eq!(future.order_type, OrderType::Market);
     assert_eq!(future.price, "26102.35");
@@ -186,7 +192,7 @@ fn practice_defaults_follow_the_instrument_type() {
     assert_eq!(call.price, "181.10");
     assert!(!call.price_editable);
     assert_eq!(call.price_note, w::LIMIT_AT_LIVE);
-    assert_eq!(call.product, "MIS · Intraday");
+    assert_eq!((call.product, call.shares), (Product::Mis, false));
     assert_eq!(call.contract, "NIFTY22DEC2626000CE · lot of 65");
     assert_eq!(call.units, "2 lots · 130 units");
     assert_eq!(call.value, "₹23,543.00");
@@ -213,10 +219,6 @@ fn practice_defaults_follow_the_instrument_type() {
         assert_eq!(ticket.price.to_string(), shown.price);
         assert_eq!(practice_order_type(instrument), shown.order_type);
     }
-    assert_eq!(crate::practice_order::PRODUCT, words::product(PRODUCT));
-    // The tick is the exchange's 0.05, the test market's step.
-    assert_eq!(TICK.to_string(), "0.05");
-    assert!((crate::feed::TICK - 0.05).abs() < 1e-12);
 
     // With no mode it lays out as Practice, and the gate would refuse.
     let none = view(&fresh, None);
@@ -357,11 +359,17 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
         ("0.03", "0.05"),
     ] {
         assert_eq!(
-            read_price(typed).map(|p| p.to_string()),
+            read_price(typed, Some(d("0.05"))).map(|p| p.to_string()),
             Ok(snapped.to_owned()),
             "{typed}"
         );
     }
+    // The contract's own step is the one used, and with none a price stays
+    // as typed.
+    let on = |step| read_price("26102.37", step).map(|p| p.to_string());
+    assert_eq!(on(Some(d("0.10"))), Ok("26102.40".to_owned()));
+    assert_eq!(on(Some(d("1"))).map(|p| d(&p)), Ok(d("26102")));
+    assert_eq!(on(None), Ok("26102.37".to_owned()));
     for (typed, why) in [
         ("0", PriceProblem::NotPositive),
         ("-5", PriceProblem::NotPositive),
@@ -371,7 +379,7 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
         ("1e5", PriceProblem::NotRead),
         ("1.2.3", PriceProblem::NotRead),
     ] {
-        assert_eq!(read_price(typed), Err(why), "{typed}");
+        assert_eq!(read_price(typed, Some(d("0.05"))), Err(why), "{typed}");
     }
 
     // Lots past the most are held to 5 and said so; none read as one.
@@ -384,7 +392,7 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
         intent(&f, Some(Mode::Practice)),
         Ok(Intent::Trade { lots: 5, .. })
     ));
-    assert!(f.settle());
+    assert!(f.settle(Some(d("0.05"))));
     assert_eq!(f.lots, "5");
     assert!(!f.step_lots(1));
     assert_eq!(f.lots, "5");
@@ -392,7 +400,7 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
     let v = view(&f, Some(Mode::Practice));
     assert_eq!(v.units, "1 lot · 65 units");
     assert_eq!(v.lots_note.as_deref(), Some(w::LOTS_HELD_LOW));
-    f.settle();
+    f.settle(Some(d("0.05")));
     assert_eq!(f.lots, "1");
     assert!(!f.step_lots(-1));
     assert!(f.step_lots(1));
@@ -403,7 +411,7 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
     assert_eq!(v.problems, vec![w::LOTS_NOT_READ.to_owned()]);
     assert!(!v.send_enabled);
     assert_eq!(intent(&f, Some(Mode::Practice)), Err(Block::Lots));
-    assert!(!f.settle());
+    assert!(!f.settle(Some(d("0.05"))));
     assert_eq!(f.lots, "2.5");
     assert!(f.step_lots(1));
     assert_eq!(f.lots, "2");
@@ -417,12 +425,12 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
     let v = view(&f, Some(Mode::Live));
     assert_eq!(v.price, "181.12");
     assert!(
-        v.price_note.ends_with(&w::snapped("₹181.10")),
+        v.price_note.ends_with(&w::snapped("₹181.10", "₹0.05")),
         "{}",
         v.price_note
     );
     assert_eq!(v.value, "₹23,543.00");
-    assert!(f.settle());
+    assert!(f.settle(Some(d("0.05"))));
     assert_eq!(f.limit, "181.10");
     let v = view(&f, Some(Mode::Live));
     assert_eq!(v.price_note, w::LIVE_LIMIT);
@@ -631,12 +639,10 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
     let v = view(&Form::default(), Some(Mode::Practice));
     let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, ["FUT", "ATM CE", "ATM PE"]);
-    assert_eq!(v.choices[1].instrument, Instrument::nifty_call(26_100));
+    assert_eq!(v.choices[1].instrument, Instrument::nifty_call(26_000));
     assert!(v.choices[0].chosen && !v.choices[1].chosen);
-    // An instrument it follows from a link comes first.
     let v = view(&form(CALL, Side::Buy, "1"), Some(Mode::Practice));
-    assert_eq!(v.choices[0].label, "26,000 CE");
-    assert!(v.choices[0].chosen);
+    assert!(v.choices[1].chosen);
     assert_eq!(v.instrument, "NIFTY 26,000 CE");
     // A contract the engine has not named.
     let v = view(
@@ -660,4 +666,111 @@ fn the_ticket_offers_the_future_and_the_money_and_saves_its_form() {
         Form::saved(Some(&junk)),
         form(Instrument::NIFTY_FUT, Side::Buy, "5")
     );
+}
+
+/// [`live`] with ITC's share, future and options named and priced.
+fn with_itc() -> LivePrices {
+    let mut book = IdBook::from_engine(&engine_answer());
+    let mut answer = answer_for("ITC", "NSE:INE154A01025", 70_000, &["400", "402.5"], 1_600);
+    for contract in &mut answer.options.contracts {
+        contract.price_step = Some("0.05".to_owned());
+    }
+    book.take_contracts(&answer);
+    book.take_shares(&PriceShares {
+        shares: vec![PriceShare {
+            exchange: "NSE".to_owned(),
+            symbol: "ITC".to_owned(),
+            company: "ITC Limited".to_owned(),
+            instrument: "NSE:INE154A01025".to_owned(),
+            price_step: Some("0.05".to_owned()),
+        }],
+    });
+    let mut live = LivePrices::default();
+    let future = book
+        .id(Instrument::future(Underlying::new("ITC").expect("share")))
+        .expect("a future")
+        .to_string();
+    live.set_book(book);
+    live.set_stage(Stage::Streaming);
+    for (id, last) in [("NSE:INE154A01025", "401.35"), (future.as_str(), "402.10")] {
+        live.apply(
+            &PriceQuote {
+                instrument: id.to_owned(),
+                detail: Some("last".to_owned()),
+                snapshot: true,
+                last_price: Some(d(last)),
+                last_quantity: None,
+                last_traded_at: Some(later(-1)),
+                previous_close: None,
+                volume: None,
+                open_interest: None,
+                greeks: None,
+                depth: Vec::new(),
+            },
+            later(-1),
+        );
+    }
+    live
+}
+
+#[test]
+fn a_share_is_ordered_in_shares_intraday_or_for_delivery() {
+    let live = with_itc();
+    let share = Instrument::Share(Share::new(Listed::Nse, "ITC").expect("share"));
+    let mut f = form(CALL, Side::Buy, "4");
+    assert!(f.pick(share));
+    assert_eq!(f.lots, "1", "lots are not shares");
+    f.set_lots("40");
+    let practice = Some(Mode::Practice);
+    let v = build(&f, &context(practice, &live, None));
+    assert!(v.shares);
+    assert_eq!(v.contract, "ITC on NSE · ITC Limited");
+    assert_eq!(v.units, "40 shares");
+    assert_eq!(v.value, "₹16,054.00");
+    assert_eq!(v.order_types, [OrderType::Market]);
+    assert_eq!(v.price, "401.35");
+    assert_eq!(v.products, [Product::Mis, Product::Cnc]);
+    assert_eq!(v.product, Product::Mis);
+    assert_eq!(v.band, None);
+    assert!(v.gate_ready, "{}", v.gate);
+    let labels: Vec<&str> = v.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["ITC", "FUT", "ATM CE", "ATM PE"]);
+    // Delivery goes with the order, is kept with the layout, and leaves with
+    // the share.
+    assert!(f.set_product(1));
+    assert!(!f.set_product(1) && !f.set_product(9));
+    assert_eq!(order(&f, practice).expect("order").product, Product::Cnc);
+    let back = Form::saved(Some(&f.to_saved()));
+    assert_eq!((back.product(), back.lots.as_str()), (Product::Cnc, "40"));
+    // No limit on what one order may cost, only on how many shares.
+    f.set_lots("60000");
+    let v = build(&f, &context(practice, &live, None));
+    assert_eq!(v.lots_note.as_deref(), Some(w::SHARES_HELD_HIGH));
+    assert_eq!(v.units, "50,000 shares");
+    f.set_lots("50000");
+    let v = build(&f, &context(practice, &live, None));
+    assert_eq!((v.lots_note, v.gate_ready), (None, true));
+    // Its option, at the listed strike nearest the money, in lots again.
+    assert!(f.pick(v.choices[2].instrument));
+    assert_eq!((f.lots.as_str(), f.product()), ("1", Product::Mis));
+    let v = build(&f, &context(practice, &live, None));
+    assert_eq!(v.instrument, "ITC 402.50 CE");
+    assert_eq!(v.units, "1 lot · 1,600 units");
+    assert!(!v.shares);
+}
+
+#[test]
+fn an_option_with_no_price_step_goes_at_a_limit_but_not_at_the_market() {
+    let mut answer = engine_answer();
+    for contract in &mut answer.options.contracts {
+        contract.price_step = None;
+    }
+    let mut live = live();
+    live.set_book(IdBook::from_engine(&answer));
+    let mut f = form(CALL, Side::Buy, "1");
+    let v = build(&f, &context(Some(Mode::Practice), &live, None));
+    assert_eq!((v.price.as_str(), v.gate_ready), ("181.10", true));
+    assert!(f.set_order_type(Layout::Practice, 1));
+    let v = build(&f, &context(Some(Mode::Practice), &live, None));
+    assert_eq!((v.gate.as_str(), v.gate_ready), (w::PRICE_NO_STEP, false));
 }

@@ -24,7 +24,7 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{automation, desk, evaluation, first_run, journal, strategies, studio},
+    words::{automation, desk, evaluation, first_run, journal, learn, strategies, studio, system},
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -43,6 +43,7 @@ use crate::{
     instrument::LinkBus,
     journal_window::JournalView,
     layouts,
+    learn_window::LearnView,
     live::LiveFeed,
     lock::{DeskLock, Guard, IDLE_CHECK},
     logbook,
@@ -64,9 +65,10 @@ use crate::{
     settings_panel::Section,
     settings_window::SettingsView,
     shortcuts::{
-        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStrategies,
-        OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
+        self, LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenLearn, OpenSettings,
+        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
     },
+    sign_in_window::{Offer, SignInView},
     signals::SignalDesk,
     sound::{self, Cue, SoundOut},
     stats::FrameStats,
@@ -201,6 +203,12 @@ pub struct Desk {
     opening_journal: bool,
     strategies: Option<AnyWindowHandle>,
     opening_strategies: bool,
+    learn: Option<AnyWindowHandle>,
+    opening_learn: bool,
+    sign_in: Option<AnyWindowHandle>,
+    opening_sign_in: bool,
+    /// When the sign-in window opens by itself.
+    sign_in_offer: Offer,
     automation: Option<AnyWindowHandle>,
     opening_automation: bool,
     evaluation: Option<AnyWindowHandle>,
@@ -276,6 +284,9 @@ impl Desk {
         });
         cx.on_action(|_: &OpenStrategies, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_strategies(cx));
+        });
+        cx.on_action(|_: &OpenLearn, cx| {
+            Self::global(cx).update(cx, |d, cx| d.open_learn(cx));
         });
         cx.on_action(|_: &OpenAutomation, cx| {
             Self::global(cx).update(cx, |d, cx| d.open_automation(cx));
@@ -488,6 +499,11 @@ impl Desk {
             opening_journal: false,
             strategies: None,
             opening_strategies: false,
+            learn: None,
+            opening_learn: false,
+            sign_in: None,
+            opening_sign_in: false,
+            sign_in_offer: Offer::default(),
             automation: None,
             opening_automation: false,
             evaluation: None,
@@ -708,6 +724,40 @@ impl Desk {
         cx.defer(move |cx| open_strategies(desk, cx));
     }
 
+    /// Opens the Learn window, or brings it to the front.
+    pub fn open_learn(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.learn {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.learn = None;
+        }
+        if self.opening_learn {
+            return;
+        }
+        self.opening_learn = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_learn(desk, cx));
+    }
+
+    /// Opens the sign-in window, or brings it to the front.
+    pub fn open_sign_in(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.sign_in {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.sign_in = None;
+        }
+        if self.opening_sign_in {
+            return;
+        }
+        self.opening_sign_in = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_sign_in(desk, cx));
+    }
+
     /// Opens the Automation window, or brings it to the front.
     pub fn open_automation(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.automation {
@@ -760,12 +810,22 @@ impl Desk {
     }
 
     /// Opens the setup window when the engine first says it is needed, once
-    /// the desk is unlocked. Closed, it opens again only from Settings.
+    /// the desk is unlocked; closed, it opens again only from Settings. With
+    /// setup done, asks for the password whenever there is no session
+    /// ([`Offer`]).
     fn offer_setup(&mut self, cx: &mut Context<'_, Self>) {
         let needed = self.engine.read(cx).need().is_some();
         if needed && !self.setup_offered && !self.was_locked && self.options.bench.is_none() {
             self.setup_offered = true;
             self.open_first_run(cx);
+        }
+        let state = self.engine.read(cx).state();
+        // Setup signs in by itself at its end.
+        let setting_up = needed || self.first_run.is_some() || self.opening_first_run;
+        if self.sign_in_offer.look(state, setting_up, self.was_locked)
+            && self.options.bench.is_none()
+        {
+            self.open_sign_in(cx);
         }
     }
 
@@ -816,9 +876,16 @@ impl Desk {
         });
     }
 
-    /// Shows the quit question in the main window.
+    /// Shows the quit question in the main window. Settings, where it can be
+    /// asked for, is closed first: it would stay over the question.
     pub fn ask_quit(&mut self, cx: &mut Context<'_, Self>) {
         self.quit_asked = true;
+        if let Some(settings) = self.settings.take() {
+            // After this update, since the press may have come from there.
+            cx.defer(move |cx| {
+                let _ = settings.update(cx, |_, window, _| window.remove_window());
+            });
+        }
         self.show_main(cx);
         cx.notify();
     }
@@ -829,8 +896,8 @@ impl Desk {
         cx.notify();
     }
 
-    /// Saves the layout and quits. Only the quit question's Quit button
-    /// calls this.
+    /// Saves the layout and quits. Called by the quit question's Quit
+    /// button, and by an update the user started, which waits for it.
     pub fn quit_now(&mut self, cx: &mut Context<'_, Self>) {
         if let Some((_, workspace)) = &self.main {
             let _ = workspace.update(cx, |w, cx| w.save_now(cx));
@@ -868,6 +935,12 @@ impl Desk {
         }
         if self.strategies.is_some_and(|h| h.window_id() == id) {
             self.strategies = None;
+        }
+        if self.learn.is_some_and(|h| h.window_id() == id) {
+            self.learn = None;
+        }
+        if self.sign_in.is_some_and(|h| h.window_id() == id) {
+            self.sign_in = None;
         }
         if self.automation.is_some_and(|h| h.window_id() == id) {
             self.automation = None;
@@ -1038,12 +1111,12 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
     // The scalper, and the order panel it replaced, which a layout saved
     // before it may still name.
     for name in [scalper::NAME, scalper::OLD_NAME] {
-        let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
+        let (m, a, ln, st, sv) = (m.clone(), a.clone(), ln.clone(), st.clone(), sv.clone());
         register_panel(cx, name, move |bcx, _, cx| {
             let saved = saved_of(&bcx.state().info);
             let link = a.read(cx).look.link_colour;
-            let (m, a, st, sv) = (m.clone(), a.clone(), st.clone(), sv.clone());
-            panel_handle(cx.new(|cx| ScalperPanel::new(m, a, sv, st, saved.as_ref(), link, cx)))
+            let (m, a, ln, st, sv) = (m.clone(), a.clone(), ln.clone(), st.clone(), sv.clone());
+            panel_handle(cx.new(|cx| ScalperPanel::new(m, a, ln, sv, st, saved.as_ref(), link, cx)))
         });
     }
     let handles = WidgetHandles {
@@ -1307,6 +1380,62 @@ fn open_strategies(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.strategies = Some(handle),
                 Err(e) => logbook::note(&format!("strategies: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_learn(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1180.), px(780.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", learn::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(720.), px(480.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| LearnView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_learn = false;
+            match result {
+                Ok((handle, _)) => d.learn = Some(handle),
+                Err(e) => logbook::note(&format!("learn: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_sign_in(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(460.), px(330.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", system::SIGN_IN_TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(400.), px(260.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| SignInView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_sign_in = false;
+            match result {
+                Ok((handle, _)) => d.sign_in = Some(handle),
+                Err(e) => logbook::note(&format!("sign in: cannot open the window ({e})")),
             }
             cx.notify();
         });

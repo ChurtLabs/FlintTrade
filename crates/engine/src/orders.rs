@@ -32,8 +32,8 @@ use crate::http::{InProcess, Request, Response};
 use crate::live::{
     Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Warnings, decision_check,
     live_path_locked, live_target, one_percent_warning, opened_by, order_type_of, price_of,
-    quantity_of, quantity_refusal, reduces, rule_refusal, safety_refusal, state_unavailable,
-    with_warnings,
+    price_step_refusal, quantity_of, quantity_refusal, reduces, rule_refusal, safety_refusal,
+    state_unavailable, with_warnings,
 };
 use crate::live_orders::{LiveOrders, LiveWrite, Turn};
 use crate::margins::{self, Opening};
@@ -442,6 +442,9 @@ pub fn practice_place(
     {
         return refused;
     }
+    if let Some(refused) = price_step_refusal(&order, step(services, &order), || order.exit_only) {
+        return refused;
+    }
     // Asked for first, so the price is waited for while the rest goes on.
     let waited = first_price(state, services, &order);
     let units = state.practice.book.margin_units(&request);
@@ -738,6 +741,14 @@ struct Change<'s> {
     admitted: Admitted<'s>,
 }
 
+/// The step in rupees that prices of `order`'s contract move in now.
+fn step(services: &Services, order: &OrderBody) -> Option<Decimal> {
+    let now = services.clock.now();
+    services
+        .contracts
+        .price_step(&order.exchange, &order.symbol, now)
+}
+
 /// Whether the account's own positions and resting orders prove `order` only
 /// reduces a position. `replaces` is the resting order it takes the place of.
 /// An unreadable account proves nothing.
@@ -834,6 +845,12 @@ fn practice_modify_check(
         (price, trigger_price, order_type) == (held.price, held.trigger_price, held.order_type);
     if quantity <= held_quantity && same {
         return Ok(None);
+    }
+    if !same
+        && let Some(refused) =
+            price_step_refusal(&order, step(services, &order), || order.exit_only)
+    {
+        return Err(refused);
     }
     let units = u64::try_from(quantity).unwrap_or(0);
     let margin_price = if price > Decimal::ZERO {
@@ -986,9 +1003,10 @@ pub fn admit_live<'s>(
     }
     let sizing = sizing(state, services, order, trader, true, upstox(selector));
     let exit = state.unlocked(|| {
-        if let Some(refused) = quantity_refusal(order, sizing, || {
-            reduces_live(services, selector, order, replaced)
-        }) {
+        let reduces = || reduces_live(services, selector, order, replaced);
+        if let Some(refused) = quantity_refusal(order, sizing, reduces)
+            .or_else(|| price_step_refusal(order, step(services, order), reduces))
+        {
             return Err(refused);
         }
         if services.live.safety_inputs(selector, order).is_none() {
@@ -1546,6 +1564,20 @@ fn check_modify<'s>(
         let sizing = sizing(state, services, &proposed, trader, adds, upstox(selector));
         let refused = state.unlocked(|| {
             quantity_refusal(&proposed, sizing, || {
+                reduces_live(services, selector, &proposed, Some(&order_id))
+            })
+        });
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+    }
+    let same_prices = same_contract
+        && held.order_type == proposed.order_type
+        && held.price == proposed.price
+        && held.trigger_price == proposed.trigger_price;
+    if !same_prices {
+        let refused = state.unlocked(|| {
+            price_step_refusal(&proposed, step(services, &proposed), || {
                 reduces_live(services, selector, &proposed, Some(&order_id))
             })
         });

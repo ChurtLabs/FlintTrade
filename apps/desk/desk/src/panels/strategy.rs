@@ -1,5 +1,6 @@
 //! The strategy builder: ten option strategies in four outlooks, built
-//! around the at-the-money strike of a chosen expiry, with their payoff,
+//! around the at-the-money strike of a chosen expiry, on the underlying its
+//! link colour follows or its own while it is not linked, with their payoff,
 //! figures and net Greeks, and Add to basket.
 //!
 //! The legs come from [`crate::strategy_view`] and are priced with
@@ -20,19 +21,22 @@ use flinttrade_view::{
 use gpui_kit::component::{
     WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
-    notification::Notification,
+    menu::PopupMenu,
 };
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::WidgetHandles;
 use super::basket::{kind_text, side_text};
+use super::open_interest::{shown_underlying, underlying_choices};
 use super::payoff::Following;
 use crate::basket::NewLeg;
 use crate::chain_view;
+use crate::instrument::Instrument;
 use crate::payoff_view::{self, PayoffView};
 use crate::screen_host::{self, Mount, ScreenPanel};
-use crate::strategy_view::{MAX_GAP, Outlook, StrategySettings};
+use crate::strategy_view::{Around, Outlook, StrategySettings};
+use crate::underlying::{Strike, Underlying, nearest, offered};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "StrategyBuilder";
@@ -44,7 +48,7 @@ pub fn leg_text(leg: &NewLeg) -> String {
         "{} {} × {} {}",
         side_text(leg.side),
         en_in::number(Decimal::from(leg.lots), 0),
-        en_in::number(Decimal::from(leg.strike), 0),
+        leg.strike.label(),
         kind_text(leg.kind)
     )
 }
@@ -52,8 +56,13 @@ pub fn leg_text(leg: &NewLeg) -> String {
 /// The strategy builder panel.
 pub struct StrategyPanel {
     h: WidgetHandles,
+    link: LinkColour,
+    /// What the legs are written on.
+    underlying: Underlying,
     settings: StrategySettings,
     expiries: Vec<IstDateTime>,
+    /// The widest strike gap the listed strikes leave room for.
+    widest: u32,
     legs: Vec<NewLeg>,
     view: Option<PayoffView>,
     follows: Following,
@@ -63,49 +72,84 @@ pub struct StrategyPanel {
 }
 
 impl StrategyPanel {
-    /// A strategy builder restored from `saved`.
-    pub fn new(h: &WidgetHandles, saved: Option<&Value>, cx: &mut Context<'_, Self>) -> Self {
+    /// A strategy builder restored from `saved`, or a new one on
+    /// `default_link`.
+    pub fn new(
+        h: &WidgetHandles,
+        saved: Option<&Value>,
+        default_link: LinkColour,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
         let on_tick = cx.observe(&h.market, |this: &mut Self, _, cx| {
             Following::moved(this, |p| &mut p.follows, Self::rebuild, cx);
         });
         Following::until_closed(h, cx);
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
+        let on_links = cx.observe(&h.links, |this: &mut Self, _, cx| {
+            if this.follow(cx) {
+                this.rebuild(cx);
+            }
+        });
+        let settings = StrategySettings::saved(saved);
         let mut panel = Self {
             h: h.clone(),
-            settings: StrategySettings::saved(saved),
+            link: super::saved_link(saved, default_link),
+            underlying: settings.underlying,
+            settings,
+            widest: 0,
             expiries: Vec::new(),
             legs: Vec::new(),
             view: None,
             follows: Following::default(),
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_look],
+            _subs: vec![on_tick, on_look, on_links],
         };
+        panel.follow(cx);
         panel.rebuild(cx);
         panel
     }
 
+    /// Follows the link colour's underlying; `true` when it changed.
+    fn follow(&mut self, cx: &App) -> bool {
+        let own = self.settings.underlying;
+        let shown = shown_underlying(self.h.links.read(cx), self.link, own);
+        let changed = shown != self.underlying;
+        self.underlying = shown;
+        changed
+    }
+
+    /// Asks the stream for the legs' strikes.
+    fn ask(&mut self, cx: &mut Context<'_, Self>) {
+        let strikes: Vec<Strike> = self.legs.iter().map(|l| l.strike).collect();
+        self.follows
+            .ask(&self.h, cx.entity_id(), self.underlying, strikes, cx);
+    }
+
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let strikes: Vec<u32> = self.legs.iter().map(|l| l.strike).collect();
-        self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
+        self.ask(cx);
         let s = self.settings;
-        let prices = super::payoff::prices(self.h.market.read(cx));
+        let prices = super::payoff::prices(self.h.market.read(cx), self.underlying);
         let built = prices.and_then(|prices| {
             let expiries = prices.expiries();
             let expiry = *expiries.get(s.expiry).or_else(|| expiries.first())?;
             let chain = prices.chain(expiry)?;
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let atm = chain.atm.round().max(0.0) as u32;
-            let legs = s.preset.legs(atm, s.gap, expiry, s.lots);
-            let basket = s.preset.basket(atm, s.gap, expiry, s.lots);
+            let listed = prices.listed();
+            let on = Around {
+                underlying: prices.underlying(),
+                atm: nearest(&listed, flinttrade_desk_core::candles::decimal(chain.atm))?,
+                listed: &listed,
+                expiry,
+            };
+            let legs = s.preset.legs(&on, s.gap, s.lots);
+            let basket = s.preset.basket(&on, s.gap, s.lots);
             let view = payoff_view::build(&prices, &basket, 0, prices.now());
-            Some((expiries, legs, view))
+            Some((expiries, s.preset.widest_gap(&on), legs, view))
         });
         let before = std::mem::take(&mut self.legs);
-        (self.expiries, self.legs, self.view) = built.unwrap_or_default();
+        (self.expiries, self.widest, self.legs, self.view) = built.unwrap_or_default();
         if self.legs != before {
-            let strikes: Vec<u32> = self.legs.iter().map(|l| l.strike).collect();
-            self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
+            self.ask(cx);
         }
         cx.notify();
     }
@@ -121,25 +165,23 @@ impl StrategyPanel {
     fn add_to_basket(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let legs = self.legs.clone();
         let added = self.h.basket.update(cx, |b, cx| {
-            let mut added = 0;
+            let mut added = Ok(());
             b.change(cx, |basket| added = basket.add_all(&legs));
             added
         });
-        let notice = if added == legs.len() {
-            Notification::info(desk::LEG_ADDED)
-        } else {
-            Notification::warning(desk::BASKET_FULL)
-        };
-        window.push_notification(notice, cx);
+        window.push_notification(super::basket::added_notice(added), cx);
     }
 }
 
-/// The strategy builder's screen for `settings`, with `expiries` on offer,
-/// the strategy's `legs` and their payoff `view`.
+/// The strategy builder's screen for `settings` on `underlying`, with
+/// `expiries` on offer, the `widest` strike gap there is room for, the
+/// strategy's `legs` and their payoff `view`.
 #[must_use]
 pub fn screen(
     s: StrategySettings,
+    underlying: Underlying,
     expiries: &[IstDateTime],
+    widest: u32,
     legs: &[NewLeg],
     view: Option<&PayoffView>,
 ) -> Strategy {
@@ -158,7 +200,19 @@ pub fn screen(
         up: value < high,
         names: None,
     };
+    let gap = s.gap.min(widest.max(1));
+    let missing = view.is_none().then(|| {
+        let (heading, detail) = if expiries.is_empty() {
+            (desk::NO_CONTRACTS, desk::NO_CONTRACTS_DETAIL)
+        } else if legs.is_empty() {
+            (desk::NO_STRATEGY_STRIKES, desk::NO_STRATEGY_STRIKES_DETAIL)
+        } else {
+            (desk::NO_LEG_PRICES, desk::NO_LEG_PRICES_DETAIL)
+        };
+        (heading.to_owned(), detail.to_owned())
+    });
     Strategy {
+        underlyings: Some(underlying_choices(underlying)),
         rows: vec![
             row(
                 Group::Outlook,
@@ -183,14 +237,14 @@ pub fn screen(
                     .map(|(i, e)| {
                         (
                             chain_view::expiry_text(*e),
-                            i == s.expiry.min(expiries.len() - 1),
+                            i == s.expiry.min(expiries.len().saturating_sub(1)),
                         )
                     })
                     .collect(),
             ),
         ],
         steppers: vec![
-            stepper(Dial::Gap, desk::STRIKE_GAP, s.gap, 1, MAX_GAP),
+            stepper(Dial::Gap, desk::STRIKE_GAP, gap, 1, widest),
             stepper(
                 Dial::Lots,
                 glossary::LOTS,
@@ -213,6 +267,7 @@ pub fn screen(
         add: desk::ADD_TO_BASKET.to_owned(),
         can_add: !legs.is_empty(),
         body: view.map(|v| super::payoff::body(v, desk::NOW)),
+        missing,
         notes: vec![desk::STRATEGY_DETAIL.to_owned()],
     }
 }
@@ -222,12 +277,11 @@ impl ScreenPanel for StrategyPanel {
         if !self.h.market.read(cx).has_prices() {
             return super::payoff::no_market_data();
         }
-        if self.legs.is_empty() {
-            return super::payoff::waiting();
-        }
         Screen::Strategy(Box::new(screen(
             self.settings,
+            self.underlying,
             &self.expiries,
+            self.widest,
             &self.legs,
             self.view.as_ref(),
         )))
@@ -242,7 +296,26 @@ impl ScreenPanel for StrategyPanel {
                 (value + 1).min(high)
             }
         };
+        let widest = self.widest.max(1);
         let next = match action {
+            Action::Choose {
+                group: Group::Underlying,
+                index,
+            } => {
+                let Some(&underlying) = offered(self.underlying).get(index) else {
+                    return;
+                };
+                let link = self.link;
+                self.h
+                    .links
+                    .update(cx, |l, cx| l.set(link, Instrument::future(underlying), cx));
+                // Set first: an unlinked widget follows its own.
+                self.settings.underlying = underlying;
+                self.follow(cx);
+                self.rebuild(cx);
+                self.h.save.update(cx, |_, cx| cx.notify());
+                None
+            }
             Action::Choose {
                 group: Group::Outlook,
                 index,
@@ -267,7 +340,7 @@ impl ScreenPanel for StrategyPanel {
                 dial: Dial::Gap,
                 by,
             } => Some(StrategySettings {
-                gap: step(s.gap, by, 1, MAX_GAP),
+                gap: step(s.gap.min(widest), by, 1, widest),
                 ..s
             }),
             Action::Nudge {
@@ -308,7 +381,7 @@ impl BasePanel for StrategyPanel {
     }
     fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
-        state.info = PanelInfo::panel(super::with_link(json!(self.settings), LinkColour::Unlinked));
+        state.info = PanelInfo::panel(super::with_link(json!(self.settings), self.link));
         state
     }
 }
@@ -316,13 +389,32 @@ impl Panel for StrategyPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         super::title(
             desk::WIDGET_STRATEGY_BUILDER,
-            LinkColour::Unlinked,
+            self.link,
             &self.h.appearance,
             cx,
         )
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(desk::WIDGET_STRATEGY_BUILDER.into())
+    }
+    fn dropdown_menu(
+        &mut self,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> PopupMenu {
+        let this = cx.entity().downgrade();
+        super::link_menu(menu, self.link, move |link, cx| {
+            let _ = this.update(cx, |p, cx| {
+                p.settings.underlying = p.underlying;
+                p.link = link;
+                if p.follow(cx) {
+                    p.rebuild(cx);
+                }
+                p.h.save.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+        })
     }
 }
 impl Render for StrategyPanel {
@@ -356,12 +448,18 @@ mod tests {
         let s = StrategySettings::saved(None);
         let expiries = feed.expiries();
         let chain = chain_view::build(&feed, expiries[0], chain_view::MIN_EACH_SIDE);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let atm = chain.atm.round().max(0.0) as u32;
-        let legs = s.preset.legs(atm, s.gap, expiries[0], s.lots);
-        let basket = s.preset.basket(atm, s.gap, expiries[0], s.lots);
+        let listed = feed.listed();
+        let on = Around {
+            underlying: Underlying::NIFTY,
+            atm: Strike::new(flinttrade_desk_core::candles::decimal(chain.atm)).expect("strike"),
+            listed: &listed,
+            expiry: expiries[0],
+        };
+        let legs = s.preset.legs(&on, s.gap, s.lots);
+        let basket = s.preset.basket(&on, s.gap, s.lots);
+        let widest = s.preset.widest_gap(&on);
         let view = payoff_view::build(&(&feed).into(), &basket, 0, feed.now());
-        let shown = screen(s, &expiries, &legs, view.as_ref());
+        let shown = screen(s, on.underlying, &expiries, widest, &legs, view.as_ref());
         assert_eq!(shown.rows[0].choices.len(), Outlook::ALL.len());
         assert_eq!(shown.rows[2].choices.len(), expiries.len());
         assert!(shown.rows[2].choices[0].chosen);
@@ -379,16 +477,25 @@ mod tests {
         }
         assert!(shown.can_add);
         assert!(shown.body.is_some());
-        // Nothing to add, nothing pressed.
-        assert!(!screen(s, &expiries, &[], None).can_add);
+        assert_eq!(shown.missing, None);
+        // Nothing to add, nothing pressed, and why.
+        let none = screen(s, on.underlying, &expiries, 0, &[], None);
+        assert!(!none.can_add && !none.steppers[0].up && !none.steppers[0].down);
+        assert_eq!(none.missing.expect("why").0, desk::NO_STRATEGY_STRIKES);
+        // Another underlying's contracts not known: it can still be left.
+        let bank = Underlying::new("BANKNIFTY").expect("index");
+        let none = screen(s, bank, &[], 0, &[], None);
+        assert_eq!(none.missing.expect("why").0, desk::NO_CONTRACTS);
+        assert!(none.underlyings.expect("choices").choices.len() > 1);
     }
 
     #[::core::prelude::v1::test]
     fn legs_read_in_words() {
         let leg = NewLeg {
+            underlying: Underlying::NIFTY,
             side: Side::Sell,
             kind: LegKind::Call,
-            strike: 24_000,
+            strike: Strike::rupees(24_000),
             expiry: IstDateTime::new(
                 Date::from_calendar_date(2026, Month::December, 15).expect("date"),
                 Time::from_hms(15, 30, 0).expect("time"),

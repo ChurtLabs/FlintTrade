@@ -100,7 +100,7 @@ From the top:
 | Tick capture | Its state (Not available, Recording, Recording with a fault, Reconnecting, Connecting, Stopped by a fault, Stopped) in colour, why it is off, the counts, the symbols captured (NIFTY (NSE) and so on), and each fault in plain words |
 | Local price store | Bars kept, symbols and first to last bar, by bar length (1 minute, 5 minutes, 15 minutes, 1 hour, daily), with the note that these bars carry no record of their source |
 | Recorded datasets | Each recorded history (instrument, venue, bar length; Complete or Bars missing; 3 of 4 bars, 1 bar missing), then FlintTrade's own feeds (Live quotes, Broker history, Ticks: not open yet), with the note that recorded history is not a live feed |
-| Not in the desk yet | The storage folders, dataset leases, the download list, history downloads, the expired option chains, and backups |
+| Not in the desk yet | The storage folders, dataset leases, the download list, history downloads and the expired option chains |
 
 ## Inventory
 
@@ -133,14 +133,14 @@ From the top:
 | Local data | Bhavcopy fetch: full-market daily archives for a range of days | Cut | Not rebuilt | Free price downloads: cut |
 | Testing app | The Data tab holding the downloads, local data and expired chains | Merge | Settings > Data | A small Data panel in Settings |
 | Expired chains | Browse an expired chain and capture one | Keep | Later: still in its widget | Historical data import waits on the Historify decision |
-| (no screen) | Backups and restore | Keep | Later: Phase 10 | Updates, backups and rollback |
+| (no screen) | Backups and restore | Keep | Settings, Backup | Updates, backups and rollback |
 
 ## Counts
 
 Rows in the table: 28. **Keep:** 19, of which 7 are built and 12 are
 **Later** (the two storage folders and their restart note; acquiring, reading
 and releasing a dataset lease; the download list and adding to it; history
-downloads and their progress; the expired option chains; and backups).
+downloads and their progress; and the expired option chains).
 **Merge:** 6, all built. **Cut:** 3, none rebuilt: the Testing link, because the
 section holds what it pointed to; the session's scope, because the desk shows
 no ids it does not need; and the Bhavcopy fetch, because free price downloads
@@ -166,5 +166,5 @@ scheduler, which is Automate's, not this panel's.
 - **Expired option chains.** The widget browses and captures expired chains
   through the engine's historical routes. It waits on the Historify decision,
   with the rest of historical import.
-- **Backups.** The engine has backup routes and no React screen uses them; they
-  belong to "Updates, backups and rollback" in Phase 10.
+- **Backups.** No React screen uses the engine's backup routes. The desk's own
+  section, Settings, Backup, makes, checks and restores them.

@@ -90,6 +90,8 @@ pub struct World {
     pub while_asked: Option<Box<dyn FnOnce() + Send>>,
     /// The broker's contract file, by `EXCHANGE:SYMBOL`.
     pub terms: BTreeMap<String, ContractTerms>,
+    /// The step prices move in, by `EXCHANGE:SYMBOL`.
+    pub price_steps: BTreeMap<String, Decimal>,
     /// The closing prices by broker key, and what was asked for.
     pub closes: BTreeMap<String, Decimal>,
     pub close_asks: Vec<(String, Date)>,
@@ -322,6 +324,10 @@ impl ContractListings for Shared {
 
     fn key(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<String> {
         self.with(|w| w.keys.get(&format!("{exchange}:{symbol}")).cloned())
+    }
+
+    fn price_step(&self, exchange: &str, symbol: &str, _at: IstDateTime) -> Option<Decimal> {
+        self.with(|w| w.price_steps.get(&format!("{exchange}:{symbol}")).copied())
     }
 
     fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {

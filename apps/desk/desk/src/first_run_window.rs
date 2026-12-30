@@ -275,6 +275,8 @@ pub struct FirstRunView {
     kinds: Vec<TraderKind>,
     /// How many broker accounts are signed in, once read.
     brokers: Option<usize>,
+    /// The engine can't list them, or does not do it.
+    brokers_not_open: bool,
     broker_look: Option<Task<()>>,
     focus: FocusHandle,
     mount: Option<Mount>,
@@ -317,6 +319,7 @@ impl FirstRunView {
             job: None,
             kinds: Vec::new(),
             brokers: None,
+            brokers_not_open: false,
             broker_look: None,
             focus,
             mount: None,
@@ -357,17 +360,17 @@ impl FirstRunView {
         cx.spawn(async move |this, cx| {
             // A failed look is made again in a moment, and the Brokers
             // section says what is wrong.
-            if let Ok(Part::Read(list)) = read.await {
-                let count = list
-                    .accounts
-                    .iter()
-                    .filter(|a| a.has_session == Some(true))
-                    .count();
-                let _ = this.update(cx, |this, cx| {
-                    this.brokers = Some(count);
-                    cx.notify();
+            let Ok(list) = read.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.brokers_not_open = list == Part::NotOpen;
+                this.brokers = list.read().map(|list| {
+                    let accounts = list.accounts.iter();
+                    accounts.filter(|a| a.has_session == Some(true)).count()
                 });
-            }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -646,6 +649,7 @@ impl FirstRunView {
             .text("detail", w::BROKER_DETAIL, Tone::Plain);
         let connected = self.brokers.unwrap_or(0);
         match self.brokers {
+            None if self.brokers_not_open => b.quiet("state", w::BROKER_NOT_OPEN),
             None => b.quiet("state", w::BROKER_READING),
             Some(0) => b
                 .text("state", w::BROKER_NONE, Tone::Plain)
@@ -673,8 +677,12 @@ impl FirstRunView {
     fn limits(&self, b: &mut Builder, cx: &App) {
         b.title("title", w::LIMITS)
             .text("detail", w::LIMITS_DETAIL, Tone::Plain);
-        match self.desk.read(cx).practice.read(cx).limits() {
+        let practice = self.desk.read(cx).practice.read(cx);
+        match practice.limits() {
             Some(page) => table(b, "limits", risk_limits::in_force(page)),
+            None if practice.limits_lost() => {
+                b.quiet("not-open", w::LIMITS_NOT_OPEN);
+            }
             None => {
                 b.quiet("reading", w::LIMITS_READING);
             }

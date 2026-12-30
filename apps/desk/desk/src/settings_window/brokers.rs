@@ -35,6 +35,7 @@ use flinttrade_view::words::{self, broker_sign_in as sign_in, brokers as w};
 use gpui_kit::*;
 
 use super::broker_sign_in::{again_press, connect_press, remove_press, sign_in_page};
+use super::upkeep::address_part;
 use super::{SettingsView, later, press};
 use crate::engine::{
     LinkState, POLL, Reader,
@@ -209,6 +210,7 @@ impl SettingsView {
                 b.quiet("brokers-reading", w::READING);
             }
         }
+        address_part(b, &self.upkeep);
         later(
             b,
             "brokers-later",

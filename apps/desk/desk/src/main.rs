@@ -9,7 +9,8 @@
 //! jobs and scan alerts once signed in, an Evaluation window, which reads
 //! the decision model's state, model runs and adoptions once signed in,
 //! a Strategies window, which brings one in from another platform and lists
-//! the saved ones, and a Studio window, which connects to the Unsloth Studio the user runs,
+//! the saved ones, a Learn window, with lessons and trading words built in,
+//! and a Studio window, which connects to the Unsloth Studio the user runs,
 //! by its address and an API key made in Studio. It ships its
 //! own typefaces, Barlow and Geist Mono (see `assets/fonts/FONTS.md`). The desk opens
 //! with no mode: Practice is chosen from the Mode chip once the engine
@@ -35,6 +36,7 @@ mod hotkeys;
 mod instrument;
 mod journal_window;
 mod layouts;
+mod learn_window;
 mod live;
 mod lock;
 mod look;
@@ -54,10 +56,12 @@ mod settings;
 mod settings_panel;
 mod settings_window;
 mod shortcuts;
+mod sign_in_window;
 mod signals;
 mod stats;
 mod strategies_window;
 mod strategy_editor;
+mod strategy_tester;
 mod studio;
 mod studio_window;
 mod top_bar;

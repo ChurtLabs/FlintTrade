@@ -39,6 +39,7 @@ use crate::instrument::Instrument;
 use crate::oi_book;
 use crate::oi_book::OiBook;
 use crate::share::{Listed, Share};
+use crate::underlying::Strike;
 
 /// Candles kept in memory. Older ones are dropped.
 pub const MAX_CANDLES: usize = 3_000;
@@ -463,6 +464,15 @@ impl Feed {
                 units(oi.put_oi()),
             );
         }
+    }
+
+    /// The strikes of the chain, lowest first.
+    #[must_use]
+    pub fn listed(&self) -> Vec<Strike> {
+        self.chain
+            .iter()
+            .filter_map(|row| Strike::new(crate::candles::decimal(row.strike)))
+            .collect()
     }
 
     /// The chain's expiries, nearest first: the one that trades now

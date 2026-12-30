@@ -38,7 +38,8 @@ name, so read the note first.
 | Send without asking | Crash reports go by themselves. Anything you write still waits for you. |
 | Never | FlintTrade writes no crash reports and deletes those that wait. |
 
-A screen for this in Settings is still to come.
+You choose this, write a report and read the ones that wait in
+**Settings > Problem reports**.
 
 Reports are kept in `logs/problem-reports` in FlintTrade's settings folder:
 `~/.config/FlintTrade` on Linux, `~/Library/Application Support/FlintTrade` on
