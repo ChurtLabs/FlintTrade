@@ -35,6 +35,7 @@ pub mod listed;
 mod local;
 pub mod nse_days;
 pub mod nse_lists;
+pub mod overnight;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
@@ -66,6 +67,7 @@ use crate::history::HistoryRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
 use crate::nse_days::DailyRoutes;
+use crate::overnight::Overnight;
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
@@ -95,6 +97,7 @@ pub struct Host {
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
     strategy_tests: Option<StrategyTests>,
+    overnight: Option<Overnight>,
 }
 
 impl Host {
@@ -127,6 +130,7 @@ impl Host {
             daily: None,
             results: None,
             strategy_tests: None,
+            overnight: None,
         }
     }
 
@@ -234,6 +238,13 @@ impl Host {
         self
     }
 
+    /// Tests versions of strategies and models while the markets are closed.
+    #[must_use]
+    pub fn with_overnight(mut self, routes: Overnight) -> Self {
+        self.overnight = Some(routes);
+        self
+    }
+
     /// Answers one request from a loopback client.
     pub async fn handle(&self, request: Request<Incoming>) -> Response<Body> {
         self.handle_from(request, SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -323,6 +334,11 @@ impl Host {
             && StrategyTests::serves(request.uri().path())
         {
             return tests.handle(request, peer).await;
+        }
+        if let Some(overnight) = &self.overnight
+            && Overnight::serves(request.uri().path())
+        {
+            return overnight.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

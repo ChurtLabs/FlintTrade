@@ -6,7 +6,7 @@
 //! and a playbook that fails its checks is not to be traded.
 
 use flinttrade_strategy::code;
-use flinttrade_strategy::file::{Clock, SettingValue, StrategyFile};
+use flinttrade_strategy::file::{CandleSize, Clock, Holding, SettingValue, StrategyFile};
 
 /// One idea for trading, ready to test.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +73,25 @@ pub fn daily_trend() -> Playbook {
         versions,
         simple: built_in(include_str!("../playbooks/buy_and_hold.txt")),
     }
+}
+
+/// The simple rule that any strategy on candles of `candle` must beat: buy the
+/// first candle of the day and hold until the square-off, or for one that
+/// stays overnight, buy once and keep it.
+///
+/// # Panics
+///
+/// Never: its files are part of the program and a test reads them.
+#[must_use]
+pub fn simple_rule(holding: Holding, candle: CandleSize) -> StrategyFile {
+    let mut file = built_in(match holding {
+        Holding::Intraday => include_str!("../playbooks/hold_the_day.txt"),
+        Holding::Overnight => include_str!("../playbooks/buy_and_hold.txt"),
+    });
+    file.prices.candle = candle;
+    // The first candle may be longer than the entry time of the file allows.
+    file.exits.last_entry = None;
+    file
 }
 
 fn built_in(text: &str) -> StrategyFile {

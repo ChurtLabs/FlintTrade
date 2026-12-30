@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
+use flinttrade_core::data::time::BarInterval;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
@@ -347,26 +348,71 @@ impl History {
         history::asks(length, days.0, days.1)
     }
 
-    /// The finished candles of `days`, downloaded where they never were.
-    /// Pass one of [`Self::parts`] at a time, so a chart gets its turn in
-    /// between.
+    /// Downloads what was never downloaded of `days`. Pass one of
+    /// [`Self::parts`] at a time, so a chart gets its turn in between.
     ///
     /// # Errors
     ///
     /// The code [`HISTORY_PATH`] answers with.
-    pub(crate) async fn past(
+    pub(crate) async fn fetch(
         &self,
         instrument: &InstrumentId,
         length: Length,
         days: (Date, Date),
-    ) -> Result<Vec<Kept>, &'static str> {
+    ) -> Result<(), &'static str> {
         let ask = Ask {
             instrument: instrument.clone(),
             length,
             from: days.0,
             to: days.1,
         };
-        self.candles(&ask).await.map_err(|fault| fault.code().1)
+        let filled = match self.name(instrument) {
+            Ok(name) => self.fill(&name, &ask).await,
+            Err(fault) => Err(fault),
+        };
+        filled.map_err(|fault| fault.code().1)
+    }
+
+    /// The finished candles of `days`, `interval` long, after [`Self::fetch`]
+    /// got the days or minutes they are made from. Each is as a trader saw it
+    /// then. Also the moment they are read as of.
+    ///
+    /// # Errors
+    ///
+    /// The code [`HISTORY_PATH`] answers with.
+    pub(crate) async fn as_seen(
+        &self,
+        instrument: &InstrumentId,
+        interval: BarInterval,
+        days: (Date, Date),
+    ) -> Result<(flinttrade_lab::History, IstDateTime), &'static str> {
+        let name = self.name(instrument).map_err(|fault| fault.code().1)?;
+        let as_of = self.clock.now();
+        let read = move |store: &mut Candles| {
+            let ask = flinttrade_lab::Ask {
+                contract: &name,
+                interval,
+                days,
+                as_of,
+            };
+            Ok(flinttrade_lab::history(store, ask))
+        };
+        match self.with_store(read).await {
+            Ok(Ok(seen)) => Ok((seen, as_of)),
+            Ok(Err(error)) => {
+                eprintln!("flinttrade-host: {error}");
+                Err(Fault::Unavailable.code().1)
+            }
+            Err(fault) => Err(fault.code().1),
+        }
+    }
+
+    /// The name `instrument`'s candles are kept under.
+    fn name(&self, instrument: &InstrumentId) -> Result<String, Fault> {
+        let today = self.clock.now().date();
+        self.book
+            .lasting_name(instrument, today)
+            .ok_or(Fault::Unlisted)
     }
 
     /// Today, by the clock the history goes by.
@@ -375,11 +421,7 @@ impl History {
     }
 
     async fn candles(&self, ask: &Ask) -> Result<Vec<Kept>, Fault> {
-        let now = self.clock.now();
-        let name = self
-            .book
-            .lasting_name(&ask.instrument, now.date())
-            .ok_or(Fault::Unlisted)?;
+        let name = self.name(&ask.instrument)?;
         self.fill(&name, ask).await?;
         let length = ask.length;
         let from = IstDateTime::new(ask.from, Time::MIDNIGHT);

@@ -10,8 +10,9 @@
 //!   sealed box ([`flinttrade_script`]). That needs an optional download,
 //!   which `/api/v1/strategy-tests/python` fetches and removes.
 //!
-//! The candles come from [`crate::history`]; longer ones are made here from
-//! those of a minute. A test runs in the background, one at a time, and
+//! The candles come from [`crate::history`], each as it was first known, as
+//! `flinttrade_lab` reads them; longer ones are made here from those of a
+//! minute. A test runs in the background, one at a time, and
 //! nothing here reaches an order.
 
 mod ask;
@@ -33,7 +34,6 @@ use flinttrade_engine::session::{Session, session};
 use flinttrade_feed::history::Length;
 use flinttrade_script::{ApartError, Setup, Times, test_apart};
 pub use flinttrade_script::{Download, Python};
-use flinttrade_store::candles::Kept;
 use flinttrade_strategy::candles_of;
 use flinttrade_strategy::file::CandleSize;
 use flinttrade_strategy::orders::Candle;
@@ -339,8 +339,8 @@ fn accepted(data: &Value) -> Answer {
 
 /// Runs one test to its end.
 async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
-    let candles = match candles(&shared.history, &test, &ask).await {
-        Ok(candles) => candles,
+    let (candles, prices) = match candles(&shared.history, &test, &ask).await {
+        Ok(prices) => prices,
         Err(code) => return State::Failed(code, None),
     };
     let first = candles.partition_point(|candle| candle.open_time.date() < ask.from);
@@ -355,7 +355,13 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
                 scripted(&shared, &test, script, &ask, &candles, first)
             }
         };
-        result.unwrap_or_else(|failed| failed)
+        match result {
+            Ok(mut result) => {
+                result["prices"] = prices;
+                State::Done(result)
+            }
+            Err(failed) => failed,
+        }
     };
     tokio::task::spawn_blocking(work)
         .await
@@ -367,7 +373,7 @@ fn strategy(
     ask: &Ask,
     file: &flinttrade_strategy::StrategyFile,
     candles: &[Candle],
-) -> Result<State, State> {
+) -> Result<Value, State> {
     test.stage(State::Running, candles.len());
     let failed = |why: String| State::Failed("strategy_stopped", Some(why));
     let mut runner = ask
@@ -396,7 +402,7 @@ fn strategy(
     let mut result = result::of(&updates, candles, file.test.fill, ask);
     result["kind"] = json!("strategy");
     result["skipped"] = result::counted(&skipped);
-    Ok(State::Done(result))
+    Ok(result)
 }
 
 fn scripted(
@@ -406,7 +412,7 @@ fn scripted(
     ask: &Ask,
     candles: &[Candle],
     first: usize,
-) -> Result<State, State> {
+) -> Result<Value, State> {
     let setup = Setup {
         symbol: &script.symbol,
         exchange: &script.exchange,
@@ -441,12 +447,17 @@ fn scripted(
     result["notes"] = json!(tested.notes);
     result["printed"] = json!(tested.said);
     result["errors"] = json!(tested.errors);
-    Ok(State::Done(result))
+    Ok(result)
 }
 
-/// The candles of the size asked for, oldest first. A script also gets those
-/// of the days before its first.
-async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Vec<Candle>, &'static str> {
+/// The candles of the size asked for, oldest first, and what was done to the
+/// kept ones they are from. A script also gets those of the days before its
+/// first.
+async fn candles(
+    history: &History,
+    test: &Test,
+    ask: &Ask,
+) -> Result<(Vec<Candle>, Value), &'static str> {
     let length = ask.length();
     let from = match ask.what {
         What::Strategy(_) => ask.from,
@@ -454,22 +465,32 @@ async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Vec<Candle
     };
     let parts = History::parts(length, (from, ask.to));
     test.stage(State::Prices, parts.len());
-    let mut candles = Vec::new();
     for days in parts {
         if test.is_stopped() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Value::Null));
         }
-        let past = history.past(&ask.instrument, length, days).await?;
-        candles.extend(past.iter().map(|kept| candle(kept, length)));
+        history.fetch(&ask.instrument, length, days).await?;
         test.done.fetch_add(1, Ordering::Relaxed);
     }
-    Ok(match ask.candle {
+    let days = (from.max(first_day(length)), ask.to);
+    let (seen, as_of) = history
+        .as_seen(&ask.instrument, length.interval(), days)
+        .await?;
+    let prices = json!({
+        "as_of": as_of,
+        "rescaled": seen.rescaled,
+        "corrected": seen.corrected,
+        "stretched": seen.stretched,
+    });
+    let candles: Vec<Candle> = seen.candles.iter().map(|c| candle(c, length)).collect();
+    let candles = match ask.candle {
         CandleSize::Day => candles,
         size => candles_of(size, ask.instrument.exchange(), &candles),
-    })
+    };
+    Ok((candles, prices))
 }
 
-fn candle(kept: &Kept, length: Length) -> Candle {
+fn candle(kept: &flinttrade_backtest::replay::Candle, length: Length) -> Candle {
     let close_time = match length {
         Length::Minute => kept.end_at,
         // It ends at the next midnight, which a strategy would take for the

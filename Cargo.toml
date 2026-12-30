@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 flinttrade-core = { path = "crates/core" }
 flinttrade-backtest = { path = "crates/backtest" }
+flinttrade-lab = { path = "crates/lab" }
 flinttrade-view = { path = "crates/view" }
 flinttrade-feed = { path = "crates/feed" }
 flinttrade-automation = { path = "crates/automation" }

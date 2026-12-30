@@ -13,17 +13,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use feed::*;
+use flinttrade_core::data::bar::Bar;
+use flinttrade_core::data::time::BarInterval;
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_host::history::History;
 use flinttrade_host::listed::ListedBook;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::strategy_tests::{Download, StrategyTests};
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_store::candles::{Candles, Downloaded, Series};
 use flinttrade_store::strategies::StrategiesDb;
 use flinttrade_strategy::code;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use support::send;
 use support::session::{session, signed_in_workspace};
+use time::Time;
+use time::macros::date;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 
@@ -231,6 +237,50 @@ async fn a_saved_strategy_trades_the_stored_candles_and_is_compared() {
     assert_eq!(result["refused"], json!({}));
     let (_, all) = host.ask("GET", "", &json!({})).await;
     assert_eq!(all["data"]["tests"], json!([{"id": 1, "state": "done"}]));
+}
+
+/// A price corrected later was not the one a trader saw.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_candle_is_used_as_first_known() {
+    let dir = signed_in_workspace();
+    let day = date!(2026 - 12 - 17);
+    let row = |minute: u8, close: i64| Downloaded {
+        open_at: IstDateTime::new(day, Time::from_hms(9, minute, 0).expect("time")),
+        end_at: IstDateTime::new(day, Time::from_hms(9, minute + 1, 0).expect("time")),
+        bar: Bar {
+            open: 100.into(),
+            high: 109.into(),
+            low: 100.into(),
+            close: close.into(),
+            volume: None,
+            oi: None,
+        },
+    };
+    let mut store = Candles::open(dir.path()).expect("store");
+    for (hour, close) in [(8, 105), (9, 100)] {
+        let rows: Vec<_> = (15..26).map(|m| row(m, close)).collect();
+        let at = IstDateTime::new(
+            date!(2026 - 12 - 18),
+            Time::from_hms(hour, 0, 0).expect("time"),
+        );
+        let series = Series {
+            contract: "NSE_INDEX:Nifty 50",
+            interval: BarInterval::from_code("1m").expect("a minute"),
+            source: "upstox",
+        };
+        store.save(series, (day, day), at, &rows).expect("saved");
+    }
+    drop(store);
+    let host = host(dir.path(), PathBuf::from("none"), b"").await;
+    let ask =
+        json!({"strategy": rules(), "from": "2026-12-17", "instrument": "NSE_INDEX:Nifty 50"});
+    let shown = host.test(&body(&ask)).await;
+    let result = &shown["result"];
+    assert_eq!(result["open_units"], "1", "a rising candle: {shown}");
+    assert_eq!(
+        result["prices"],
+        json!({"as_of": "2026-12-18T10:30:00+05:30", "rescaled": 0, "corrected": 11, "stretched": 0})
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -116,6 +116,9 @@ pub struct Lab {
 impl Lab {
     /// Opens the prices of the workspace at `workspace`.
     ///
+    /// Not in a program that has one of its files open already: the two would
+    /// not see each other's changes. Read with [`history`] there.
+    ///
     /// # Errors
     ///
     /// When they cannot be opened.
@@ -136,40 +139,7 @@ impl Lab {
     /// [`LabError::NotDownloaded`] when a day is missing that was over by
     /// `as_of`; otherwise when the files cannot be read.
     pub fn history(&self, ask: Ask<'_>) -> Result<History, LabError> {
-        let kept = if ask.interval.is_daily() {
-            BarInterval::DAY
-        } else if ask.interval.seconds().is_multiple_of(60) {
-            MINUTE
-        } else {
-            return Err(LabError::Interval);
-        };
-        let series = Series {
-            contract: ask.contract,
-            interval: kept,
-            source: SOURCE,
-        };
-        let (from, to) = ask.days;
-        let over = ask
-            .as_of
-            .date()
-            .previous_day()
-            .map_or(to, |day| to.min(day));
-        if from <= over
-            && let Some(&(from, to)) = self.candles.missing(series, (from, over))?.first()
-        {
-            return Err(LabError::NotDownloaded { from, to });
-        }
-        let end = to.next_day().unwrap_or(Date::MAX);
-        let range = (
-            IstDateTime::new(from, Time::MIDNIGHT),
-            IstDateTime::new(end, Time::MIDNIGHT),
-        );
-        let versions = self.candles.versions(series, range, ask.as_of)?;
-        let mut history = rescale::on_one_scale(&versions);
-        if ask.interval != kept {
-            history.candles = merge(&history.candles, ask.interval, ask.as_of);
-        }
-        Ok(history)
+        history(&self.candles, ask)
     }
 
     /// The level NSE or BSE finally settled an expired future or option at,
@@ -278,6 +248,48 @@ impl Lab {
         }
         Ok(breaks)
     }
+}
+
+/// The candles of one contract in `candles`, as [`Lab::history`] gives them.
+///
+/// # Errors
+///
+/// As [`Lab::history`].
+pub fn history(candles: &Candles, ask: Ask<'_>) -> Result<History, LabError> {
+    let kept = if ask.interval.is_daily() {
+        BarInterval::DAY
+    } else if ask.interval.seconds().is_multiple_of(60) {
+        MINUTE
+    } else {
+        return Err(LabError::Interval);
+    };
+    let series = Series {
+        contract: ask.contract,
+        interval: kept,
+        source: SOURCE,
+    };
+    let (from, to) = ask.days;
+    let over = ask
+        .as_of
+        .date()
+        .previous_day()
+        .map_or(to, |day| to.min(day));
+    if from <= over
+        && let Some(&(from, to)) = candles.missing(series, (from, over))?.first()
+    {
+        return Err(LabError::NotDownloaded { from, to });
+    }
+    let end = to.next_day().unwrap_or(Date::MAX);
+    let range = (
+        IstDateTime::new(from, Time::MIDNIGHT),
+        IstDateTime::new(end, Time::MIDNIGHT),
+    );
+    let versions = candles.versions(series, range, ask.as_of)?;
+    let mut history = rescale::on_one_scale(&versions);
+    if ask.interval != kept {
+        history.candles = merge(&history.candles, ask.interval, ask.as_of);
+    }
+    Ok(history)
 }
 
 /// Whether an action moves the price in a way the source leaves in. A text

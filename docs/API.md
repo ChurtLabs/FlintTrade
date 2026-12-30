@@ -536,8 +536,12 @@ shorter than a day, at most 1,100 at a time, and to January 2000 for longer ones
 The `result` has `trades` (`side`, `units`, `entry_time`, `entry_price`,
 `exit_time`, `exit_price`, `exit_reason`; each time is the opening of the
 candle it happened in), the units still open at the end in `open_units`, how
-often an order was `refused` or an entry `skipped` and why, and the
-`comparison`: `label` (`matches`, `matches_except`, `does_not_match`,
+often an order was `refused` or an entry `skipped` and why, and
+`prices`: the moment they were read `as_of`, and how many of the kept candles
+were `rescaled` for a later split or bonus, `corrected` later (the first value
+is used, as a trader saw it) or `stretched` to hold their own open and close.
+Falls after a dividend, a rights issue or a demerger stay in the prices. The
+`comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
 `differences`, and the likely `reason`. A script's result also has how it
 `ended` (`finished`, `failed`, `too_slow`, or `not_possible` with what it asked
@@ -549,6 +553,44 @@ Refused with `400 test_invalid`, `strategy_mistakes`, `bad_setting`,
 `409 test_running`, `python_not_installed` or `script_program_missing`. A test
 fails with a price history error (see `prices/history`), `strategy_stopped`,
 `test_too_slow` or `test_failed`.
+
+### Overnight run (`/api/v1/overnight`)
+
+Source: `crates/host/src/overnight.rs`. While the markets are closed, tests
+versions of the user's saved strategies, and new forecasters, on past candles,
+and keeps a report for the morning. It is off until the user turns it on. It
+never puts a version to use: it changes no saved strategy and reaches no order.
+A full signed-in session is needed.
+
+| Endpoint | Purpose |
+|---|---|
+| `overnight` (**GET**) | `settings`, the `state` (`waiting`, `prices` while candles are read or downloaded, or `testing`), whether it is `stopping`, and the `latest` report or `null`. |
+| `overnight` (**PUT**) | Replace the settings. Turning it off also stops a run. `400 overnight_invalid` with a `message`. |
+| `overnight/stop` (**POST**) | Stop tonight's run. The test under way is finished first. `409 not_running`. |
+| `overnight/reports` (**GET**) | `reports`, the newest first. The last 100 are kept, in the workspace's `overnight` folder. |
+
+The settings: `{ "on": true, "start": "18:00", "shares": ["NSE:INE154A01025"],
+"strategies": [3], "forecaster": false, "broker": "zerodha", "money": "100000" }`.
+`start` is in India and 16:00 at the earliest. `shares` are at most 20 shares or
+funds on NSE or BSE, `strategies` at most 10 saved ones by id. The trades pay
+the published price of `broker`, and start with `money` rupees for each share.
+
+A run starts no test after 07:00. One that was cut short, as when the computer
+was turned off, starts again that night. The newest six to nine months are
+sealed: no test is given them, and the first sealed day moves only at the start
+of a quarter. Tests go back three years before it, or ten with daily
+candles. A strategy is tested as it was saved and with each of its settings one
+step up and down, at most five new versions in seven days.
+
+A report has the night it `began`, when it was `updated`, whether it `finished`,
+the first `sealed_from` day, the user's `names` for the ideas, and
+
+- `tested`: each `idea`, its `versions`, and its `ending`: `ready`, with the
+  version that waits for the user; `failed`, with each of the `checks`; or
+  `broken`, with the reason it could not be tested, such as missing prices;
+- `left`: each idea that was not tested, and why: `stopped`, `no_time`,
+  `week_full`, or `nothing_new` since the last test of the same versions,
+  shares, money, broker and sealed days.
 
 ### Cron / Schedules (`/api/v1/cron/*`)
 

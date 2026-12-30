@@ -47,6 +47,9 @@ pub enum ProveError {
     /// The playbook's backtest failed.
     #[error(transparent)]
     Playbook(#[from] ProofError),
+    /// What the test needs is not there, for this reason.
+    #[error("{0}")]
+    NotReady(String),
     /// There is no version to test.
     #[error("there is no version to test")]
     NoVersions,

@@ -161,7 +161,7 @@ From the top:
 | (no screen) | Make, change, switch and delete a scan alert | Keep | Later: still in the terminal's routes | A write; this step is read only |
 | (no screen) | The post-market report | Keep | Later | No route reads it yet |
 | (no screen) | Strategy schedules: start and stop a strategy at set times | Keep | Later | A write that starts strategies; no React screen used it |
-| (no screen) | Overnight strategy optimisation job | Keep | Later | Waits on an open owner decision; nothing of it is built |
+| (no screen) | Overnight strategy optimisation job | Keep | Later | The engine runs it (`/api/v1/overnight`); the desk has no screen for it |
 | (no screen) | Anything that uses AI in automation | Cut | Not rebuilt here | AI Centre: Merge, Studio (Phase 8) |
 
 ## Counts
@@ -184,9 +184,9 @@ post-market report have engine code but no React screen either.
 
 ## Open items
 
-- **The overnight optimisation job.** It waits on an open owner decision. The
-  Schedules tab shows it like any job when the engine registers it, by the
-  terminal's name for it, and nothing more is built.
+- **The overnight run.** The engine tests strategies while the markets are
+  closed and keeps a report (`/api/v1/overnight`). The desk has no screen for
+  its settings or its reports.
 - **Price alerts.** The React Alerts widget keeps its alerts in the browser
   and checks them there, so no engine route holds them. Moving them needs an
   engine store or a desk-side one; scan alerts and the desk's notices cover
