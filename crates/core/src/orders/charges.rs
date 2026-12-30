@@ -533,7 +533,8 @@ pub fn round_trip(
     ))
 }
 
-/// STT the buyer pays when an option is exercised, on its settlement value.
+/// STT the buyer pays when an option is exercised, on its settlement value:
+/// how far it ended in the money, or for a commodity option its strike price.
 ///
 /// This is not charged on an ordinary buy or sell of premium.
 ///

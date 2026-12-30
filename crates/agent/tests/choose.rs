@@ -5,19 +5,29 @@ mod support;
 
 use flinttrade_agent::choose::{
     Case, ChooseError, Chooser, Ended, Entries, FACTS, Learned, Method, Odds, WideOrCalm, ask,
-    cases, prove, read_answer, sealed_check,
+    cases, prove, raised, read_answer, sealed_check,
 };
 use flinttrade_agent::forms::{Candidate, Forecast};
+use flinttrade_backtest::money::to_f64;
 use flinttrade_backtest::monte_carlo::Xoshiro256;
 use flinttrade_backtest::proof::FoldPlan;
-use flinttrade_backtest::replay::{Candle, Trade};
+use flinttrade_backtest::replay::{Candle, StrategyReplay, Trade};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
+use flinttrade_strategy::code;
 use support::{FIRST_DAY, Tries, at, market, noise};
 use time::macros::time;
 use time::{Date, Duration};
 
 const FAR: Date = time::macros::date!(2030 - 01 - 01);
+
+/// Buys once a day at the market, when the 10:00 candle has begun.
+const AT_OPEN: &str = r#"strategy("Ten", candle="5m", holding="intraday")
+
+def on_candle():
+    if time == "09:55" and position == 0:
+        buy(equity_percent=50)
+"#;
 
 fn plan() -> FoldPlan {
     FoldPlan {
@@ -268,5 +278,45 @@ fn a_model_that_answers_in_text_gets_the_facts_and_nothing_else() {
         "{}",
     ] {
         assert!(read_answer(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_strategys_trades_become_cases_and_only_where_a_forecast_was_known() {
+    let candles = market(30, 5, |_, _| 0.002);
+    let setup = support::share("A");
+    let day = FIRST_DAY + Duration::days(20);
+    let forecasts = [
+        forecast(day, 0, time!(15:30), 0.01),
+        forecast(day + Duration::DAY, 0, time!(15:30), 0.02),
+    ];
+    // At the market once the candle that ends at 10:00 has finished.
+    let at_open = code::read(AT_OPEN).expect("rules");
+    let found = raised(&setup, &candles, &at_open, &forecasts).expect("cases");
+    let days: Vec<Date> = found.iter().map(|case| case.day).collect();
+    assert_eq!(days, [day, day + Duration::DAY]);
+    assert_eq!(found[0].known_at, at(day, time!(10:00)));
+    let ran = StrategyReplay::run(&setup, &candles, &at_open).expect("a replay");
+    let first = &ran.replay.trades[0];
+    let trade = ran.replay.trades.iter().find(|t| t.opened_at.date() == day);
+    let trade = trade.expect("a trade");
+    let used = to_f64(trade.entry) * trade.units as f64;
+    let gain = found[0].ended.expect("ended").gain;
+    assert!((gain - to_f64(trade.net) / used).abs() < 1e-12);
+    let cost = to_f64(first.charges) / (to_f64(first.entry) * first.units as f64);
+    assert!(cost > 0.0);
+    assert!((found[0].facts[6] - cost / 0.01).abs() < 1e-12);
+
+    // A stop fills somewhere inside a candle, which is then not shown.
+    let stop =
+        code::read(&AT_OPEN.replace("equity_percent=50", "equity_percent=50, trigger=close"));
+    let stop = stop.expect("rules");
+    let ran = StrategyReplay::run(&setup, &candles, &stop).expect("a replay");
+    let found = raised(&setup, &candles, &stop, &forecasts).expect("cases");
+    assert!(!found.is_empty());
+    for case in found {
+        let opened = ran.replay.trades.iter().map(|trade| trade.opened_at);
+        let opened = opened.filter(|at| at.date() == case.day).min();
+        assert!(Some(case.known_at) < opened, "{case:?}");
     }
 }

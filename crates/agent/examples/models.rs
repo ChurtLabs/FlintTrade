@@ -18,12 +18,11 @@ use std::error::Error;
 use std::path::Path;
 use std::time::SystemTime;
 
-use flinttrade_agent::choose::{self, Entries, WideOrCalm, cases};
+use flinttrade_agent::choose::{self, WideOrCalm, raised};
 use flinttrade_agent::forecast::{self, Hours, Inputs, Learned, questions};
-use flinttrade_backtest::money::to_f64;
 use flinttrade_backtest::playbooks::opening_range;
 use flinttrade_backtest::proof::{Case, FoldPlan, Seal};
-use flinttrade_backtest::replay::{Brokerage, Candle, Margin, Setup, Slippage, StrategyReplay};
+use flinttrade_backtest::replay::{Brokerage, Candle, Margin, Setup, Slippage};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Exchange, Product};
 use flinttrade_core::data::bar::Bar;
@@ -117,36 +116,21 @@ fn main() -> Result<(), Failure> {
         .into_iter()
         .find(|(name, _)| name == PLAYED)
         .ok_or("the playbook has no such version")?;
-    let mut raised = Vec::new();
+    let mut all = Vec::new();
     for case in &open {
-        let ran = StrategyReplay::run(&case.setup, &case.candles, &file)?;
-        let trades = &ran.replay.trades;
-        let Some(first) = trades.first() else {
-            continue;
-        };
-        // The cost is known beforehand: it depends on the price alone.
-        let cost = to_f64(first.charges) / (to_f64(first.entry) * first.units as f64);
-        let symbol = &case.setup.instrument.symbol;
-        let found = cases(
-            symbol,
-            trades,
-            &case.candles,
-            &forecasts,
-            Entries::AtOpen,
-            cost,
-        );
+        let found = raised(&case.setup, &case.candles, &file, &forecasts)?;
         println!(
-            "{symbol}: {} trades, {} with a forecast",
-            trades.len(),
+            "{}: {} trades with a forecast",
+            case.setup.instrument.symbol,
             found.len()
         );
-        raised.extend(found);
+        all.extend(found);
     }
     let versions: Vec<Box<dyn choose::Method>> =
         vec![Box::new(WideOrCalm), Box::new(choose::Learned::new(0.5))];
     let chooser = choose::prove(
         "opening range breakout, until 09:45",
-        &raised,
+        &all,
         &versions,
         &plan,
         sealed,

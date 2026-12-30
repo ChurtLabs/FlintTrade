@@ -10,14 +10,17 @@
 //! dates stay shut, since the record it hands to a challenger refuses to open
 //! them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use flinttrade_backtest::proof::{
     self, CheckKind, FoldPlan, Marks, RecordError, TryRecord, examine, walk_forward,
 };
+use flinttrade_backtest::replay::{Candle, Setup};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::tries::TryHistory;
 use flinttrade_strategy::file::{SettingKind, SettingValue, StrategyFile};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use time::{Date, Time};
 
@@ -393,6 +396,110 @@ impl Challenger for Choosers {
         )?;
         let version = proof.picks.last().map(|(_, version)| version.as_str());
         Ok(Finding::of(version, &proof.checks()))
+    }
+}
+
+/// New choosers for the trades of a saved strategy whose candles are shorter
+/// than a day. Its trades and the forecasts are made only when it is tested.
+/// The forecasts are the [simple averages'](forecast::averages), which are
+/// the forecaster until a learned one passes.
+pub struct StrategyChoosers {
+    /// The strategy's idea.
+    pub name: String,
+    /// The strategy.
+    pub file: StrategyFile,
+    /// What it trades, with candles of its own size.
+    pub markets: Vec<(Setup, Arc<[Candle]>)>,
+    /// The forecaster's questions about each instrument's symbol.
+    pub questions: Arc<[forecast::Question]>,
+    /// How to split the days.
+    pub plan: FoldPlan,
+    /// The first sealed day.
+    pub sealed: Date,
+}
+
+/// The averages need few days to learn from, and every day they take is one
+/// less for the chooser.
+const AVERAGES: FoldPlan = FoldPlan {
+    train_days: 60,
+    gap_days: 5,
+    test_days: 60,
+    anchored: true,
+};
+
+impl StrategyChoosers {
+    /// The choosers, named after the strategy's rules as well: other rules
+    /// make other trades to choose from.
+    fn methods(&self) -> Vec<Box<dyn choose::Method>> {
+        let id = forms::id(&self.file);
+        let of = |method: Box<dyn choose::Method>| -> Box<dyn choose::Method> {
+            Box::new(OfRules {
+                name: format!("{}, for rules {}", method.name(), &id[..8]),
+                method,
+            })
+        };
+        vec![
+            of(Box::new(choose::WideOrCalm)),
+            of(Box::new(choose::Learned::new(0.5))),
+        ]
+    }
+
+    fn cases(&self) -> Result<Vec<choose::Case>, ProveError> {
+        let mut forecasts: BTreeMap<String, Vec<forms::Forecast>> = BTreeMap::new();
+        for made in forecast::averages(&self.questions, &AVERAGES, self.sealed)? {
+            forecasts.entry(made.symbol.clone()).or_default().push(made);
+        }
+        let raised = self
+            .markets
+            .par_iter()
+            .map(|(setup, candles)| {
+                let known = forecasts.get(&setup.instrument.symbol);
+                let known = known.map_or(&[][..], Vec::as_slice);
+                choose::raised(setup, candles, &self.file, known).map_err(proof::ProofError::from)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(raised.into_iter().flatten().collect())
+    }
+}
+
+impl Challenger for StrategyChoosers {
+    fn idea(&self) -> String {
+        choose::idea(&self.name)
+    }
+
+    fn versions(&self) -> Vec<String> {
+        let methods = self.methods();
+        methods.iter().map(|v| v.name().to_owned()).collect()
+    }
+
+    fn test(&self, record: &mut dyn TryRecord) -> Result<Finding, ProveError> {
+        Choosers {
+            name: self.name.clone(),
+            cases: self.cases()?,
+            versions: self.methods(),
+            plan: self.plan,
+            sealed: self.sealed,
+        }
+        .test(record)
+    }
+}
+
+/// A chooser for the trades of certain rules.
+struct OfRules {
+    name: String,
+    method: Box<dyn choose::Method>,
+}
+
+impl choose::Method for OfRules {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn learn(
+        &self,
+        past: &[&choose::Case],
+    ) -> Result<Box<dyn choose::Chooser>, choose::ChooseError> {
+        self.method.learn(past)
     }
 }
 

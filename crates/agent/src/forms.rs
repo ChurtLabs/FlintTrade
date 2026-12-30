@@ -88,7 +88,8 @@ pub struct Forecast {
     pub version: String,
     /// What it is about.
     pub symbol: String,
-    /// The day it is about.
+    /// The day it is about, `2026-12-29`.
+    #[serde(with = "iso_day")]
     pub day: Date,
     /// 0 for the whole day, else which of the day's moments it starts from.
     pub moment: usize,

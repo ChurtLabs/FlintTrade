@@ -6,10 +6,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use flinttrade_agent::ProveError;
-use flinttrade_agent::forecast::{self, Hours, Inputs, Learned, questions};
+use flinttrade_agent::choose;
+use flinttrade_agent::forecast::{self, Hours, Inputs, Learned, Question, questions};
 use flinttrade_agent::forms;
 use flinttrade_agent::night::{
-    Challenger, Finding, Forecasters, NEW_A_WEEK, Playbooks, Week, neighbours,
+    Challenger, Finding, Forecasters, NEW_A_WEEK, Playbooks, StrategyChoosers, Week, neighbours,
 };
 use flinttrade_backtest::playbooks::simple_rule;
 use flinttrade_backtest::proof::{Case, FoldPlan, Marks, Version};
@@ -62,7 +63,8 @@ pub struct Settings {
     pub shares: Vec<InstrumentId>,
     /// The saved strategies, by id.
     pub strategies: Vec<i64>,
-    /// Whether to test the forecaster as well.
+    /// Whether to test the forecaster as well, and with its questions a
+    /// chooser for the trades of each strategy that trades within the day.
     pub forecaster: bool,
     /// The broker whose published price the trades pay.
     pub broker: Option<String>,
@@ -181,6 +183,8 @@ fn sealed_from(today: Date) -> Date {
 /// The candles read, or the code of why they were not.
 pub type Prices = HashMap<(InstrumentId, BarInterval), Result<Arc<[Candle]>, &'static str>>;
 
+type ByShare<'a> = Vec<(&'a InstrumentId, &'a Arc<[Candle]>)>;
+
 /// One night's work.
 #[derive(Debug)]
 pub struct Plan {
@@ -216,12 +220,30 @@ impl Plan {
         self.sealed
     }
 
-    /// The user's names of the strategies.
+    /// The user's names of the strategies, and of the choosers for them.
     pub fn names(&self) -> BTreeMap<String, String> {
-        let named = |(idea, file): &(String, Result<StrategyFile, String>)| {
-            Some((idea.clone(), file.as_ref().ok()?.name.clone()))
-        };
-        self.strategies.iter().filter_map(named).collect()
+        let mut names = BTreeMap::new();
+        for (idea, file) in &self.strategies {
+            if let Ok(file) = file {
+                names.insert(idea.clone(), file.name.clone());
+            }
+        }
+        for (idea, file) in self.chosen_from() {
+            let name = format!("{}: which trades to take", file.name);
+            names.insert(choose::idea(idea), name);
+        }
+        names
+    }
+
+    /// The strategies a chooser can be tested for. It judges a trade by how
+    /// the day has gone, which daily candles don't say.
+    fn chosen_from(&self) -> impl Iterator<Item = (&str, &StrategyFile)> {
+        let wanted = self.settings.forecaster;
+        self.strategies
+            .iter()
+            .filter(move |_| wanted)
+            .filter_map(|(idea, file)| Some((idea.as_str(), file.as_ref().ok()?)))
+            .filter(|(_, file)| matches!(file.prices.candle, CandleSize::Minutes(_)))
     }
 
     /// Names everything but the versions that a result depends on.
@@ -279,10 +301,20 @@ impl Plan {
             });
         }
         if self.settings.forecaster {
-            all.push(match self.forecasters(prices) {
-                Ok(forecasters) => Box::new(forecasters),
-                Err(why) => NotReady::boxed(&forecast::idea(FORECASTERS), why),
+            let asked = self.questions(prices);
+            all.push(match &asked {
+                Ok(asked) => Box::new(self.forecasters(asked)),
+                Err(why) => NotReady::boxed(&forecast::idea(FORECASTERS), why.clone()),
             });
+            for (idea, file) in self.chosen_from() {
+                let choosers = asked
+                    .clone()
+                    .and_then(|asked| self.choosers(idea, file, prices, asked));
+                all.push(match choosers {
+                    Ok(choosers) => Box::new(choosers),
+                    Err(why) => NotReady::boxed(&choose::idea(idea), why),
+                });
+            }
         }
         Ok(all)
     }
@@ -294,10 +326,7 @@ impl Plan {
         prices: &Prices,
         week: &Week,
     ) -> Result<Playbooks, String> {
-        let mut file = file.clone()?;
-        file.name = UNNAMED.to_owned();
-        file.comment = None;
-        file.rules_comment = None;
+        let file = rules_of(file.as_ref().map_err(Clone::clone)?);
         let holding = file.prices.holding;
         let candle = file.prices.candle;
         let candles = self.candles(prices, interval_of(candle)?)?;
@@ -339,23 +368,52 @@ impl Plan {
         })
     }
 
-    fn forecasters(&self, prices: &Prices) -> Result<Forecasters, String> {
+    fn choosers(
+        &self,
+        idea: &str,
+        file: &StrategyFile,
+        prices: &Prices,
+        questions: Arc<[Question]>,
+    ) -> Result<StrategyChoosers, String> {
+        let markets = self
+            .candles(prices, interval_of(file.prices.candle)?)?
+            .into_iter()
+            .map(|(share, candles)| {
+                let setup = self.setup(share, file.prices.holding)?;
+                Ok((setup, Arc::clone(candles)))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(StrategyChoosers {
+            name: idea.to_owned(),
+            file: rules_of(file),
+            markets,
+            questions,
+            plan: ROUNDS,
+            sealed: self.sealed,
+        })
+    }
+
+    /// The forecaster's questions about every share.
+    fn questions(&self, prices: &Prices) -> Result<Arc<[Question]>, String> {
         let hours = Hours::nse_cash();
-        let questions = self
+        Ok(self
             .candles(prices, FIVE_MINUTES)?
             .into_iter()
             .flat_map(|(share, candles)| questions(share.token(), candles, &hours, None))
-            .collect();
-        Ok(Forecasters {
+            .collect())
+    }
+
+    fn forecasters(&self, questions: &[Question]) -> Forecasters {
+        Forecasters {
             name: FORECASTERS.to_owned(),
-            questions,
+            questions: questions.to_vec(),
             versions: vec![
                 Box::new(Learned::new(Inputs::Averages, 0.5)),
                 Box::new(Learned::new(Inputs::Today, 0.5)),
             ],
             plan: ROUNDS,
             sealed: self.sealed,
-        })
+        }
     }
 
     /// The candles of every share, or why one has none: a test without it
@@ -364,12 +422,12 @@ impl Plan {
         &'a self,
         prices: &'a Prices,
         interval: BarInterval,
-    ) -> Result<Vec<(&'a InstrumentId, &'a [Candle])>, String> {
+    ) -> Result<ByShare<'a>, String> {
         self.settings
             .shares
             .iter()
             .map(|share| match prices.get(&(share.clone(), interval)) {
-                Some(Ok(candles)) if !candles.is_empty() => Ok((share, &**candles)),
+                Some(Ok(candles)) if !candles.is_empty() => Ok((share, candles)),
                 Some(Err(code)) => Err(format!("the prices of {share} were not read: {code}")),
                 _ => Err(format!("there are no prices of {share} for these days")),
             })
@@ -422,6 +480,16 @@ impl Plan {
     }
 }
 
+/// A strategy without its name and notes, which change nothing it does.
+fn rules_of(file: &StrategyFile) -> StrategyFile {
+    StrategyFile {
+        name: UNNAMED.to_owned(),
+        comment: None,
+        rules_comment: None,
+        ..file.clone()
+    }
+}
+
 const FIVE_MINUTES: BarInterval = match BarInterval::from_seconds(300) {
     Some(interval) => interval,
     None => panic!("five minutes is an interval"),
@@ -466,7 +534,86 @@ impl Challenger for NotReady {
 
 #[cfg(test)]
 mod tests {
+    use flinttrade_store::tries::TriesDb;
+    use flinttrade_strategy::code;
+
     use super::*;
+
+    fn strategy(name: &str, candle: &str) -> StrategyFile {
+        let rules = format!(
+            "strategy(\"{name}\", candle=\"{candle}\", holding=\"overnight\")\n\n\
+             def on_candle():\n    if position == 0:\n        buy(equity_percent=50)\n"
+        );
+        code::read(&rules).expect("the rules")
+    }
+
+    #[test]
+    fn a_strategy_that_trades_within_the_day_gets_a_chooser() {
+        let share: InstrumentId = "NSE:INE154A01025".parse().expect("a share");
+        let mut plan = Plan {
+            settings: Settings {
+                shares: vec![share.clone()],
+                forecaster: true,
+                ..Settings::default()
+            },
+            sealed: date!(2026 - 04 - 01),
+            strategies: vec![
+                ("saved strategy 1".into(), Ok(strategy("Slow", "1d"))),
+                ("saved strategy 2".into(), Ok(strategy("Quick", "15m"))),
+                ("saved strategy 3".into(), Err("gone".into())),
+            ],
+        };
+        let open_at = IstDateTime::new(date!(2026 - 03 - 02), time!(09:15));
+        let end_at = IstDateTime::new(date!(2026 - 03 - 02), time!(09:20));
+        let price = Decimal::from(100);
+        let one = Candle {
+            open_at,
+            end_at,
+            known_at: end_at,
+            bar: flinttrade_core::data::bar::Bar {
+                open: price,
+                high: price,
+                low: price,
+                close: price,
+                volume: None,
+                oi: None,
+            },
+        };
+        let candles: Arc<[Candle]> = vec![one].into();
+        let prices: Prices = plan
+            .prices()
+            .into_iter()
+            .map(|asked| (asked, Ok(Arc::clone(&candles))))
+            .collect();
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut tries = TriesDb::open(&folder.path().join("tries.db")).expect("a record");
+        let record = tries.at(0);
+        let made = |plan: &Plan, prices: &Prices| -> Vec<(String, usize)> {
+            let made = plan.challengers(prices, &record, open_at).expect("ideas");
+            made.iter()
+                .map(|idea| (idea.idea(), idea.versions().len()))
+                .collect()
+        };
+        let chooser = "chooser: saved strategy 2".to_owned();
+        assert_eq!(
+            made(&plan, &prices),
+            [
+                ("saved strategy 1".to_owned(), 1),
+                ("saved strategy 2".to_owned(), 1),
+                ("saved strategy 3".to_owned(), 0),
+                (forecast::idea(FORECASTERS), 2),
+                (chooser.clone(), 2),
+            ]
+        );
+        assert_eq!(plan.names()[&chooser], "Quick: which trades to take");
+        assert_eq!(plan.names().len(), 3);
+        // Without prices the chooser still says why it was not tested.
+        assert!(made(&plan, &Prices::default()).contains(&(chooser.clone(), 0)));
+
+        plan.settings.forecaster = false;
+        assert_eq!(made(&plan, &prices).len(), 3);
+        assert_eq!(plan.names().len(), 2);
+    }
 
     #[test]
     fn the_sealed_dates_stay_for_a_quarter_and_six_months_at_least() {

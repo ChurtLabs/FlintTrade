@@ -8,14 +8,14 @@ use std::cell::{Cell, RefCell};
 use flinttrade_agent::ProveError;
 use flinttrade_agent::forecast::{Hours, Method as _, Weighted, questions};
 use flinttrade_agent::night::{
-    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Report, Week, Window,
-    neighbours, run,
+    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Report, StrategyChoosers,
+    Week, Window, neighbours, run,
 };
 use flinttrade_backtest::playbooks::opening_range;
 use flinttrade_backtest::proof::FoldPlan;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::tries::{TryHistory, TryRecord};
-use flinttrade_strategy::file::{Setting, SettingKind};
+use flinttrade_strategy::file::{Clock, Setting, SettingKind};
 use support::{FIRST_DAY, Tries, at, market};
 use time::macros::{date, time};
 use time::{Date, Duration};
@@ -277,6 +277,47 @@ fn a_real_forecaster_can_be_a_challenger() {
     };
     assert_eq!(found.version, Weighted.name());
     assert_eq!(record.tried["forecaster: test"].len(), 1);
+}
+
+#[test]
+fn the_choosers_of_a_saved_strategy_are_tested_on_its_own_trades() {
+    let candles = market(400, 9, |day, _| if day % 30 < 15 { 0.0005 } else { 0.002 });
+    let file = opening_range().simple;
+    let challenger = |file| StrategyChoosers {
+        name: "saved strategy 3".into(),
+        file,
+        markets: vec![(support::share("A"), candles.clone().into())],
+        questions: questions("A", &candles, &Hours::nse_cash(), None).into(),
+        plan: FoldPlan {
+            train_days: 100,
+            gap_days: 5,
+            test_days: 40,
+            anchored: true,
+        },
+        sealed: FIRST_DAY + Duration::days(390),
+    };
+    let one = challenger(file.clone());
+    assert_eq!(one.idea(), "chooser: saved strategy 3");
+    let versions = one.versions();
+    let mut other = file;
+    other.exits.square_off = Clock::from_code("14:00");
+    let changed = challenger(other).versions();
+    // Other rules make other trades, so their choosers are new versions.
+    assert!(versions.iter().all(|version| !changed.contains(version)));
+
+    let mut record = Tries::default();
+    let list: [Box<dyn Challenger>; 1] = [Box::new(one)];
+    let (report, _) = night(&list, &mut record, at(NEXT, time!(01:00)), 99);
+    // The prices are luck, so nothing can be learned from them.
+    let Ending::Failed(found) = &report.tested[0].ending else {
+        panic!("{:?}", report.tested[0]);
+    };
+    assert!(versions.contains(&found.version), "{found:?}");
+    assert_eq!(found.checks.len(), 5);
+    assert_eq!(report.tested[0].versions, versions);
+    let tried = &record.tried["chooser: saved strategy 3"];
+    assert_eq!(tried.len(), versions.len());
+    assert_eq!(record.tried.len(), 1, "the averages are not a try");
 }
 
 #[test]

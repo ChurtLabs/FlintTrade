@@ -472,3 +472,40 @@ fn the_forecaster_reads_the_same_candles() {
     let asked = questions("RELIANCE", &candles, &Hours::nse_cash(), None);
     assert_eq!(asked.len(), 8 * 6);
 }
+
+#[test]
+fn the_closing_auction_is_in_no_intraday_candle() {
+    let folder = TempDir::new().expect("folder");
+    // Until 15:40, as a share with an auction has them.
+    let kept = minutes(DAY, 385);
+    save(&folder, minute(), after(5, time!(12:00)), &kept);
+    let option = "NFO:NIFTY:2026-06-02:26000:CE";
+    let mut store = Candles::open(folder.path()).expect("a store");
+    let series = Series {
+        contract: option,
+        interval: minute(),
+        source: "upstox",
+    };
+    store
+        .save(series, (DAY, DAY), after(5, time!(12:00)), &kept)
+        .expect("kept");
+    drop(store);
+    let lab = Lab::open(folder.path()).expect("a lab");
+    let read = |contract, code| {
+        let mut asked = ask(
+            BarInterval::from_code(code).expect("a length"),
+            after(9, time!(9:00)),
+        );
+        asked.contract = contract;
+        lab.history(asked).expect("candles").candles
+    };
+    let last = |candles: Vec<Candle>| candles.last().expect("some").bar;
+    assert_eq!(read(SHARE, "1m").len(), 375);
+    assert_eq!(last(read(SHARE, "1m")), kept[374].bar);
+    // The half hour from 15:15 holds a quarter of trading and no auction.
+    let half = last(read(SHARE, "30m"));
+    assert_eq!(half.close, kept[374].bar.close);
+    assert_eq!(half.volume, Some(d("15000")));
+    // Options trade on after 15:30 and have no auction.
+    assert_eq!(read(option, "1m").len(), 385);
+}
