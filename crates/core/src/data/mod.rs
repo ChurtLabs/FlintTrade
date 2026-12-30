@@ -38,14 +38,16 @@
 //!   it is recent enough for its interval.
 //!
 //! [`nse_delivery`] reads how much of each share's trading was delivered,
-//! [`nse_settlement`] each future's and option's settlement price, and
-//! [`nse_events`] companies' dividends, splits, bonuses and board meetings.
+//! [`nse_settlement`] each future's and option's settlement price,
+//! [`nse_events`] companies' dividends, splits, bonuses and board meetings,
+//! and [`nse_year_range`] each share's highest and lowest price in a year.
 
 pub mod bar;
 pub mod fresh;
 pub mod nse_delivery;
 pub mod nse_events;
 pub mod nse_settlement;
+pub mod nse_year_range;
 pub mod time;
 
 /// Declares a fault-code enum: one stable code per variant, every variant in

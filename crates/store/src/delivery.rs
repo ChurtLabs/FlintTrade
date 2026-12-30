@@ -182,6 +182,42 @@ impl Deliveries {
         Ok(found)
     }
 
+    /// How many shares of each company were traded a day on average, over the
+    /// days of `days` it traded on, as known at `as_of`. One that traded on
+    /// fewer than `least` of them is left out.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn usual(
+        &self,
+        days: (Date, Date),
+        least: usize,
+        as_of: IstDateTime,
+    ) -> Result<Vec<(String, u64)>> {
+        let mut statement = self.connection.prepare(
+            "WITH latest AS (
+                 SELECT DISTINCT ON (day, symbol, series) * FROM deliveries
+                 WHERE day BETWEEN ?::DATE AND ?::DATE AND known_at <= ?
+                 ORDER BY day, symbol, series, known_at DESC, fetched_at DESC),
+             daily AS (
+                 SELECT symbol, day, sum(traded) AS traded FROM latest
+                 GROUP BY symbol, day HAVING sum(traded) > 0)
+             SELECT symbol, CAST(round(avg(traded)) AS UBIGINT) FROM daily
+             GROUP BY symbol HAVING count(*) >= ? ORDER BY symbol",
+        )?;
+        let rows = statement.query_map(
+            params![
+                days.0.to_string(),
+                days.1.to_string(),
+                as_of.unix_millis(),
+                least
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// The days of `days`, both included, with no file downloaded, in order.
     ///
     /// # Errors

@@ -428,6 +428,34 @@ impl DailyRoutes {
         })
     }
 
+    /// How many shares of each company are traded in a usual day: the average
+    /// of the days of `days` it traded on, `least` at the fewest. `None` when
+    /// the store refuses.
+    pub(crate) async fn usual_volumes(
+        &self,
+        days: (Date, Date),
+        least: usize,
+    ) -> Option<Vec<(String, u64)>> {
+        self.delivery.fill(days).await?;
+        let as_of = self.delivery.clock.now();
+        self.delivery
+            .with_store(move |store| store.usual(days, least, as_of))
+            .await
+    }
+
+    /// The corporate actions with a day in `days`, as told on the days
+    /// `told`. `None` when nothing can be said.
+    pub(crate) async fn actions(
+        &self,
+        days: (Date, Date),
+        told: (Date, Date),
+    ) -> Option<Vec<(String, String)>> {
+        self.events.fill(told).await?;
+        self.events
+            .with_store(move |store| store.actions(days, told))
+            .await?
+    }
+
     /// What NSE wrote of `day` that moves the price of `symbol` for no one's
     /// loss or gain; `None` when that day's file is not to be had.
     pub(crate) async fn breaks(&self, symbol: &str, day: Date) -> Option<Vec<String>> {
