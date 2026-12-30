@@ -4730,15 +4730,31 @@ pub mod strategies {
     pub const CHARTINK: &str = "Chartink";
     /// OpenAlgo's workflows.
     pub const OPENALGO_FLOW: &str = "OpenAlgo Flow";
+    /// MetaTrader 4 and 5.
+    pub const META_TRADER: &str = "MetaTrader";
+    /// NinjaTrader.
+    pub const NINJA_TRADER: &str = "NinjaTrader";
+    /// TradeStation's language.
+    pub const EASY_LANGUAGE: &str = "TradeStation (EasyLanguage)";
+    /// A workbook's formulas.
+    pub const EXCEL: &str = "Excel formulas";
+    /// Code for any other platform.
+    pub const OTHER: &str = "Another platform";
+    /// No script: the person says what it does.
+    pub const OWN_WORDS: &str = "My own words";
     /// The desk tells the platform from the text.
     pub const WORK_IT_OUT: &str = "Work it out";
+
+    /// Before the platforms an AI drafts from.
+    pub const WITH_AI: &str = "With a draft by an AI:";
 
     // What is asked.
     /// The page's title.
     pub const IMPORT_TITLE: &str = "Import a strategy";
     /// Under it.
     pub const IMPORT_DETAIL: &str = "Paste a script or open its file. FlintTrade reads it on \
-        this computer, never runs it, and shows what became of every line.";
+        this computer, never runs it, and shows what became of every line. What it can't read \
+        itself, an AI can draft. Nothing is sent to one before you press the button for it.";
     /// Over the platforms.
     pub const FROM: &str = "Written for";
     /// Over the candles.
@@ -4786,12 +4802,20 @@ pub mod strategies {
     pub const TOO_LONG: &str = "This script is larger than 4 MB, the most FlintTrade can keep.";
     /// The text does not tell.
     pub const PICK_PLATFORM: &str = "FlintTrade can't tell where this script is from. Pick the \
-        platform it was written for.";
+        platform it was written for, or Another platform.";
+    /// More than a model is asked.
+    pub const TOO_LONG_FOR_AI: &str = "This is larger than 200 KB, the most FlintTrade sends to \
+        an AI. Leave out what the strategy does not need.";
     /// Not a price step.
     pub const BAD_STEP: &str = "Give a number above 0, such as 0.05.";
     /// The file could not be read.
-    pub const NOT_TEXT: &str = "That file could not be read as text. Save the script as a text \
-        file, or paste it here.";
+    pub const NOT_TEXT: &str = "That file could not be read. Save the script as a text file, or \
+        paste it here.";
+    /// A program, not a script.
+    pub const COMPILED: &str = "That file is a compiled program, which FlintTrade does not open. \
+        Open the script it was made from, or describe the strategy in your own words.";
+    /// A zip or a workbook without any.
+    pub const NO_CODE: &str = "That file has no script or formula in it.";
     /// The computer shows no file window.
     pub const NO_PICKER: &str = "This computer did not open a window to pick a file. Paste the \
         script here.";
@@ -4837,6 +4861,96 @@ pub mod strategies {
     }
     /// Back to the script and what was asked.
     pub const CHANGE_SCRIPT: &str = "Change the script";
+
+    // A draft by an AI.
+    /// The page's title, before anything is sent.
+    pub const DRAFT_TITLE: &str = "Let an AI draft this strategy";
+    /// Under it.
+    #[must_use]
+    pub fn draft_detail(platform: &str) -> String {
+        format!(
+            "FlintTrade has no reader of its own for this ({platform}). A model in your Unsloth \
+             Studio can rewrite it, and FlintTrade checks its answer. It can still be wrong."
+        )
+    }
+    /// The candle it will trade on, as [`candle`] names it.
+    #[must_use]
+    pub fn draft_candle(candle: &str) -> String {
+        format!(
+            "The draft will trade on {candle} candles. To pick another, go back with Change the script."
+        )
+    }
+    /// Over the text.
+    pub const DRAFT_SENT: &str = "What will be sent";
+    /// Under it: what goes with it, and where.
+    #[must_use]
+    pub fn draft_where(address: &str) -> String {
+        format!(
+            "FlintTrade sends it to Unsloth Studio at {address}, with a guide to FlintTrade's own \
+             code. It may ask the model to correct its answer, at most twice. The model gets no tools \
+             and can't place orders."
+        )
+    }
+    /// The lines something was taken out of.
+    pub const DRAFT_HIDDEN: &str = "Taken out before sending";
+    /// Under each.
+    pub const DRAFT_HIDDEN_WHY: &str = "It looked like a key, a password or an account number.";
+    /// Nothing was found to take out.
+    pub const DRAFT_NOTHING_HIDDEN: &str = "FlintTrade found no key or password in it. Check the \
+        text yourself before you send it.";
+    /// Over the loaded models.
+    pub const DRAFT_MODEL: &str = "Model";
+    /// The one button that sends it.
+    #[must_use]
+    pub fn draft_send(model: &str) -> String {
+        format!("Send to {model}")
+    }
+    /// The way to Studio's window.
+    pub const DRAFT_OPEN_STUDIO: &str = "Open Unsloth Studio";
+    /// While the model answers.
+    #[must_use]
+    pub fn draft_writing(model: &str, ask: usize) -> String {
+        match ask {
+            1 => format!("{model} is writing the draft"),
+            2 => format!("{model} is correcting its draft"),
+            _ => format!("{model} is correcting its draft for the last time"),
+        }
+    }
+    /// Under it.
+    pub const DRAFT_WAIT: &str = "This can take several minutes on your own computer.";
+    /// Ends it.
+    pub const DRAFT_STOP: &str = "Stop";
+    /// It was stopped.
+    pub const DRAFT_STOPPED: &str = "Stopped. Nothing was kept.";
+    /// The model ran out of room.
+    pub const DRAFT_CUT: &str = "The model ran out of room before it finished. Load it with a \
+        longer context in Unsloth Studio, or send a shorter script.";
+    /// Over every draft's outcome, and beside a saved one's platform.
+    pub const DRAFT: &str = "Draft by an AI";
+    /// A saved draft's platform.
+    #[must_use]
+    pub fn drafted_from(platform: &str) -> String {
+        format!("{platform}, draft by an AI")
+    }
+    /// No draft that can be used.
+    pub const DRAFT_NONE: &str = "The AI did not write a strategy that can be used";
+    /// Under it.
+    pub const DRAFT_NONE_DETAIL: &str = "Try a larger model, or describe the strategy in your own \
+        words.";
+    /// It says everything was converted.
+    pub const DRAFT_SAME: &str = "The AI says it converted every line that affects orders";
+    /// Under it: never a clean pass.
+    pub const DRAFT_UNPROVEN: &str = "Nothing shows yet that it trades like the original. Compare \
+        their trades before you rely on it.";
+    /// It says some lines differ.
+    #[must_use]
+    pub fn draft_changed(n: usize) -> String {
+        if n == 1 {
+            "The AI says 1 line works differently here".to_owned()
+        } else {
+            format!("The AI says {} lines work differently here", count(n))
+        }
+    }
 
     // The lines, by what became of them.
     /// They block starting.

@@ -1,0 +1,24 @@
+//@version=6
+strategy("Loop steps", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+span = input.int(9, "Look back")
+// Every second candle.
+ups = 0
+for i = 0 to span by 2
+    if close[i] > open[i]
+        ups += 1
+// Counting down, and leaving some out.
+total = 0.0
+for i = 10 to 1
+    if volume[i] == 0
+        continue
+    if i == 4
+        total := 0
+        continue
+    total := total * 0.5 + close[i] - open[i]
+last = 0.0
+for i = 9 to 0 by 3
+    last := last * 0.5 + close[i]
+if ups >= 4 and total > 0
+    strategy.entry("L", strategy.long)
+if ups <= 1 and close * 1.875 < last
+    strategy.entry("S", strategy.short)

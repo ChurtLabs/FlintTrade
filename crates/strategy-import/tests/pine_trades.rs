@@ -54,6 +54,7 @@ same_trades!(
     larger_candles,
     limit_adds,
     linked_entries,
+    loop_steps,
     loops,
     more_oscillators,
     one_side,
@@ -71,6 +72,7 @@ same_trades!(
     trail_ticks,
     trend_state,
     volume_flow,
+    while_loops,
     yesterday,
 );
 

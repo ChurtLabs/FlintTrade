@@ -19,6 +19,7 @@
 //!   [`ticket_view`] among them), the market model they read
 //!   ([`market`], [`feed`], [`quotes`], [`analytics`], [`oi_book`],
 //!   [`depth`]), the basket, the watchlists and the settings files.
+//! - [`draft_view`]: asking a model for a draft of a strategy, and its answer.
 //! - [`import_view`]: another platform's script turned into a strategy,
 //!   and what became of each of its lines.
 //! - [`studio`]: the connection to Unsloth Studio and its streams.
@@ -43,6 +44,7 @@ pub mod clock;
 pub mod contrast;
 pub mod depth;
 pub mod depth_view;
+pub mod draft_view;
 pub mod engine;
 pub mod feed;
 pub mod first_run;
