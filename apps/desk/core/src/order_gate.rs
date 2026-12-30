@@ -179,7 +179,7 @@ pub struct DeskOrder {
     /// At the market rather than at the live price: an option then goes as a
     /// limit just past the best price.
     pub at_market: bool,
-    /// The product a share is ordered in; everything else goes intraday.
+    /// The product it is ordered in.
     pub product: Product,
     /// The limit the user typed, for a Live order. `None`: the live price.
     pub limit: Option<Decimal>,
@@ -234,11 +234,16 @@ impl DeskOrder {
         self
     }
 
-    /// The same order in `product`, which only a share's order takes.
+    /// The same order in `product`: delivery is for shares only, and carry
+    /// forward for contracts only.
     #[must_use]
     pub const fn for_product(mut self, product: Product) -> Self {
         let Intent::Trade { instrument, .. } = self.intent;
-        if instrument.as_share().is_some() {
+        let share = instrument.as_share().is_some();
+        if !matches!(
+            (product, share),
+            (Product::Cnc, false) | (Product::Nrml, true)
+        ) {
             self.product = product;
         }
         self
@@ -1389,9 +1394,15 @@ mod tests {
         for lots in [0, MOST_SHARES + 1] {
             assert_eq!(decided(lots), Decision::Refused(Refusal::Shares(lots)));
         }
-        // Delivery is for shares only.
-        let option = trade(CALL, Side::Buy, 1).for_product(Product::Cnc);
-        assert_eq!(option.product, Product::Mis);
+        // Delivery is for shares only, and carry forward for contracts.
+        for (on, product, goes) in [
+            (CALL, Product::Cnc, Product::Mis),
+            (CALL, Product::Nrml, Product::Nrml),
+            (share, Product::Nrml, Product::Mis),
+        ] {
+            let order = trade(on, Side::Buy, 1).for_product(product);
+            assert_eq!(order.product, goes);
+        }
         // Two products of one share are two positions.
         let mut account = Account::default();
         let delivery = trade(share, Side::Buy, 3).for_product(Product::Cnc);

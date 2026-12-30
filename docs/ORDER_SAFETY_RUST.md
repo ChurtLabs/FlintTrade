@@ -119,6 +119,13 @@ is by default on Linux and macOS:
   refuses to place or resize one (`quantity_unit_unproven`), a person's exit
   too. Closing everything sends no quantity for one either: Upstox closes the
   segment itself, and at the others the position is left open and said.
+- **Practice trades commodities.** An MCX quantity there is a whole number of
+  lots, counted in the units the price is for (gold, priced per 10 grams, has
+  100 a lot). A future blocks FlintTrade's estimate of a broker's margin
+  (`Commodity::margin_pct`), an option can be bought but not sold first
+  (`practice_commodity_option_sale`), and nothing is opened after a contract's
+  last day before delivery (`commodity_ending`): the book closes what is still
+  open that evening.
 
 - **Write latches in the broker router.** `WriteRouter` refuses an ordinary
   place, modify or cancel while the kill switch is latched

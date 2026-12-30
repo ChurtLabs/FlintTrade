@@ -170,6 +170,8 @@ fn a_commodity_is_ordered_in_lots_of_its_goods() {
     assert!(f.set_product(1));
     let v = build(&f, &context(Some(Mode::Practice), &market, None));
     assert_eq!(v.product, Product::Nrml);
+    let sent = order(&f, Some(Mode::Practice), false, false).expect("order");
+    assert_eq!(sent.product, Product::Nrml);
     assert_eq!(v.contract, "CRUDEOIL18DEC26FUT · lot of 100 barrels");
     assert_eq!(v.units, "2 lots of 100 barrels");
     assert_eq!((v.band, v.delivery), (None, None));
