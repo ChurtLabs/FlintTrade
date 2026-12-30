@@ -150,7 +150,12 @@ pub fn built_widget(
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
         }
         WidgetKind::Commodities => {
-            panel_handle(cx.new(|cx| commodities::CommoditiesPanel::new(&h, saved, link, cx)))
+            use commodities::{CommoditiesPanel, Kind};
+            panel_handle(cx.new(|cx| CommoditiesPanel::new(Kind::Commodities, &h, saved, link, cx)))
+        }
+        WidgetKind::Currency => {
+            use commodities::{CommoditiesPanel, Kind};
+            panel_handle(cx.new(|cx| CommoditiesPanel::new(Kind::Currency, &h, saved, link, cx)))
         }
         WidgetKind::Dates => panel_handle(cx.new(|cx| dates::DatesPanel::new(&h, saved, link, cx))),
         WidgetKind::OvernightRisk => {

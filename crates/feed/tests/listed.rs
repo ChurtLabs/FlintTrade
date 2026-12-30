@@ -323,3 +323,30 @@ fn a_commoditys_own_price_is_its_nearest_future() {
         None
     );
 }
+
+#[test]
+fn a_currencys_contracts_are_read_from_nses_file() {
+    let currency = |kind: &str, token: u32, name: &str, strike: f64| {
+        let day = date!(2027 - 01 - 27);
+        let mut row = contract(kind, token, (name, "NSE_COM|1"), day, strike);
+        row["segment"] = json!("NCD_FO");
+        row["instrument_key"] = json!(format!("NCD_FO|{token}"));
+        row["lot_size"] = json!(1);
+        row
+    };
+    let listed = read(&[
+        currency("FUT", 1, "USDINR", 0.0),
+        currency("PE", 2, "USDINR", 93.25),
+        currency("FUT", 3, "EURUSD", 0.0),
+    ])
+    .unwrap();
+    let dollar = listed.underlying("USDINR").unwrap();
+    assert_eq!(dollar.spot.to_string(), "CDS:1");
+    assert_eq!(dollar.futures[0].lot_size, 1_000);
+    let (_, _, options) = dollar.contracts(date!(2026 - 12 - 30), None).unwrap();
+    assert_eq!(options.lot_size, 1_000);
+    let step = options.contracts[0].price_step;
+    assert_eq!(step.map(|step| step.to_string()).as_deref(), Some("0.0025"));
+    // Not priced in rupees.
+    assert!(listed.underlying("EURUSD").is_none());
+}

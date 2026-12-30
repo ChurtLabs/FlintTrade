@@ -83,6 +83,30 @@ pub fn number(value: Decimal, places: u32) -> String {
     join(negative, "", &whole, &fraction)
 }
 
+/// The decimals a price is written with: two, or four where it has them, as
+/// a currency's does.
+#[must_use]
+pub fn price_places(price: Decimal) -> u32 {
+    if price.normalize().scale() > 2 { 4 } else { 2 }
+}
+
+/// The decimals every price on `exchange` is written with, for a list that
+/// mixes exchanges: four for currency, two for the rest.
+#[must_use]
+pub fn places_on(exchange: &str) -> u32 {
+    if matches!(exchange.trim(), "CDS" | "BCD") {
+        4
+    } else {
+        2
+    }
+}
+
+/// A price with [`price_places`]: `24,012.35`, `93.8625`.
+#[must_use]
+pub fn price(value: Decimal) -> String {
+    number(value, price_places(value))
+}
+
 /// An amount in rupees: `₹12,34,567.89`, or `-₹1,234.50` below zero.
 #[must_use]
 pub fn rupees(value: Decimal, places: u32) -> String {

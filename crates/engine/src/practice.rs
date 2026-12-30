@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product};
+use flinttrade_core::instrument::commodity::in_tables;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::symbol::parse_option_symbol;
@@ -57,7 +58,7 @@ use crate::{Body, Market, Marks, TickFeed, words};
 pub const MARKET_TICK_MAX_AGE_SECONDS: i64 = 30;
 
 /// What a market fill gives away against the trader, as the backtests count
-/// it: 0.1% of the price.
+/// it: 0.1% of the price, and a tenth of that for currency.
 pub const MARKET_SLIPPAGE: Decimal = Decimal::from_parts(1, 0, 0, false, 3);
 
 /// How long a market order waits for the first price of a contract nothing
@@ -492,7 +493,7 @@ impl PracticeDesk {
         done
     }
 
-    /// Closes MCX positions whose contract is about to end.
+    /// Closes MCX and currency positions whose contract is about to end.
     fn leave_commodities(
         &mut self,
         marks: &Marks,
@@ -503,17 +504,17 @@ impl PracticeDesk {
             .book
             .positions
             .iter()
-            .any(|p| p.net_qty != 0 && p.exchange == "MCX")
+            .any(|p| p.net_qty != 0 && in_tables(&p.exchange))
             || self
                 .book
                 .orders
                 .iter()
-                .any(|o| o.status == PracticeStatus::Pending && o.exchange == "MCX");
+                .any(|o| o.status == PracticeStatus::Pending && in_tables(&o.exchange));
         if !held {
             return IntradaySquareOff::default();
         }
         work(&mut self.store, &mut self.book, now, None, |book, _| {
-            book.leave_commodities(marks, |on| market.trading_day("MCX", on), now)
+            book.leave_commodities(marks, |exchange, on| market.trading_day(exchange, on), now)
         })
         .unwrap_or_default()
     }
@@ -625,9 +626,13 @@ impl PracticeDesk {
                 MARKET_TICK_MAX_AGE_SECONDS,
             )
         {
-            request.fill_price =
-                self.book
-                    .crossing_fill(&order.exchange, order.side, order.price, ltp);
+            request.fill_price = self.book.crossing_fill(
+                &order.exchange,
+                &order.symbol,
+                order.side,
+                order.price,
+                ltp,
+            );
             request.price_source = request.fill_price.map(|_| PriceSource::Ltp);
         }
         // One left resting needs prices to fill from. Without them nothing is

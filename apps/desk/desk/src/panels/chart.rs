@@ -264,14 +264,14 @@ pub fn quotes(market: &Market, shown: Instrument, press: bool) -> Option<Quotes>
     let word = |leg: &str, only: &str| if legs { leg } else { only }.to_owned();
     Some(Quotes {
         sell: (
-            en_in::number(bid, 2),
+            en_in::price(bid),
             word(words_desk::SELL_WORD, words_desk::BID),
         ),
         buy: (
-            en_in::number(ask, 2),
+            en_in::price(ask),
             word(words_desk::BUY_WORD, words_desk::ASK),
         ),
-        gap: en_in::number(ask - bid, 2),
+        gap: en_in::price(ask - bid),
         press: legs.then(|| {
             (
                 words_desk::ADD_SELL_LEG.to_owned(),

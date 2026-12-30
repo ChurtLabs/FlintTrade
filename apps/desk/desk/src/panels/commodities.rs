@@ -1,5 +1,6 @@
-//! The Commodities widget: MCX's futures with their prices, what a lot holds
-//! and is worth now, and how long each can be held
+//! The Commodities and the Currency widget: MCX's or NSE's currency futures
+//! with their prices, what a lot holds and is worth now, and how long each can
+//! be held
 //! ([`flinttrade_view::engine::PriceCommodities`]). A press on one shows it on
 //! the widget's link colour, so the chart, the option chain and the order
 //! ticket follow it.
@@ -46,8 +47,44 @@ use crate::{
     underlying::Underlying,
 };
 
-/// The name the layout knows this panel by.
+/// The name the layout knows the Commodities widget by.
 pub const NAME: &str = "Commodities";
+/// The name it knows the Currency widget by.
+pub const CURRENCY: &str = "Currency";
+
+/// Which of the two widgets it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// MCX's contracts.
+    Commodities,
+    /// NSE's currency contracts.
+    Currency,
+}
+
+impl Kind {
+    const fn words(self) -> w::Of {
+        match self {
+            Self::Commodities => w::COMMODITIES,
+            Self::Currency => w::CURRENCIES,
+        }
+    }
+
+    /// A price with the decimals all of its have.
+    fn price(self, price: Decimal) -> String {
+        let places = match self {
+            Self::Commodities => 2,
+            Self::Currency => 4,
+        };
+        en_in::number(price, places)
+    }
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Commodities => desk::WIDGET_COMMODITIES,
+            Self::Currency => desk::WIDGET_CURRENCY,
+        }
+    }
+}
 
 /// How long the list stands: it changes once a day.
 const FRESH: Duration = Duration::from_mins(30);
@@ -65,8 +102,9 @@ mod press {
 /// The list, `None` while it is read.
 type Known = Option<CompanyRead<PriceCommodities>>;
 
-/// The commodities panel.
+/// The panel of either widget.
 pub struct CommoditiesPanel {
+    kind: Kind,
     h: WidgetHandles,
     engine: Entity<EngineLink>,
     link: LinkColour,
@@ -87,6 +125,7 @@ pub struct CommoditiesPanel {
 impl CommoditiesPanel {
     /// A widget restored from `saved`, or a new one on `default_link`.
     pub fn new(
+        kind: Kind,
         h: &WidgetHandles,
         saved: Option<&Value>,
         default_link: LinkColour,
@@ -110,6 +149,7 @@ impl CommoditiesPanel {
             }
         });
         let mut panel = Self {
+            kind,
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             on: None,
@@ -159,9 +199,13 @@ impl CommoditiesPanel {
             return;
         };
         let generation = reader.generation;
-        let job = cx
-            .background_executor()
-            .spawn(async move { reader.client.price_commodities(&reader.session) });
+        let kind = self.kind;
+        let job = cx.background_executor().spawn(async move {
+            match kind {
+                Kind::Commodities => reader.client.price_commodities(&reader.session),
+                Kind::Currency => reader.client.price_currencies(&reader.session),
+            }
+        });
         self.reading = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -255,6 +299,7 @@ impl CommoditiesPanel {
 /// whether the widget has a link colour.
 #[must_use]
 pub fn page(
+    kind: Kind,
     known: Option<&Known>,
     prices: &BTreeMap<String, Quote>,
     on: Option<&str>,
@@ -262,19 +307,20 @@ pub fn page(
     now: IstDateTime,
 ) -> Page {
     let mut b = Builder::widget();
+    let of = kind.words();
     let Some(known) = known else {
-        b.empty("nothing", w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL);
+        b.empty("nothing", of.needs_engine, w::NEEDS_ENGINE_DETAIL);
         return b.finish();
     };
     b.place(format!("{on:?}"));
     let list = match known {
         Some(CompanyRead::Read(list)) => list,
         None => {
-            b.empty("why", w::READING, "");
+            b.empty("why", of.reading, "");
             return b.finish();
         }
         Some(CompanyRead::Later | CompanyRead::SignIn) => {
-            b.empty("why", w::LATER, w::LATER_DETAIL);
+            b.empty("why", of.later, w::LATER_DETAIL);
             b.controls(
                 "retry",
                 vec![button(press::AGAIN, w::AGAIN, Look::Outline, false)],
@@ -290,14 +336,14 @@ pub fn page(
     if let Some(one) = looked {
         b.controls(
             "back",
-            vec![button(press::BACK, w::BACK, Look::Outline, false)],
+            vec![button(press::BACK, of.back, Look::Outline, false)],
         );
-        one_commodity(&mut b, one, prices.get(&one.code), linked, now);
+        one_commodity(&mut b, kind, one, prices.get(&one.code), linked, now);
         return b.finish();
     }
-    b.quiet("hours", mcx(list, now));
+    b.quiet("hours", day(&of, list, now));
     if list.commodities.is_empty() {
-        b.empty("none", w::NONE, w::NONE_DETAIL);
+        b.empty("none", w::NONE, of.none_detail);
         return b.finish();
     }
     let rows = list.commodities.iter().filter_map(|one| {
@@ -309,7 +355,7 @@ pub fn page(
         );
         name.press = Some(format!("{}{}", press::ONE, one.code));
         let quote = prices.get(&one.code);
-        let price = quote.map_or_else(|| desk::NO_VALUE.to_owned(), Quote::last_text);
+        let price = quote.map_or_else(|| desk::NO_VALUE.to_owned(), |quote| kind.price(quote.last));
         Some(vec![
             name,
             noted(price, Some(w::per(&one.per)), Tone::Plain),
@@ -321,7 +367,7 @@ pub fn page(
     });
     let table = Table {
         columns: vec![
-            column(w::COMMODITY, 146.0, true),
+            column(of.column, 146.0, true),
             column(w::PRICE, 110.0, false),
             column(w::CHANGE, 76.0, false),
         ],
@@ -341,28 +387,30 @@ fn moved(quote: Option<&Quote>) -> Tone {
     }
 }
 
-/// MCX's hours, in words.
-fn mcx(list: &PriceCommodities, now: IstDateTime) -> String {
+/// The market's hours, in words.
+fn day(of: &w::Of, list: &PriceCommodities, now: IstDateTime) -> String {
     match hours(list, now) {
-        Hours::Unknown => w::HOURS_UNKNOWN.to_owned(),
-        Hours::Shut => w::SHUT.to_owned(),
-        Hours::Opens(at) => w::opens(&en_in::time_hm(at)),
-        Hours::Until(at) => w::until(&en_in::time_hm(at)),
-        Hours::Closed(at) => w::closed(&en_in::time_hm(at)),
+        Hours::Unknown => of.hours_unknown.to_owned(),
+        Hours::Shut => w::shut(of.market),
+        Hours::Opens(at) => w::opens(of.market, &en_in::time_hm(at)),
+        Hours::Until(at) => w::until(of.market, &en_in::time_hm(at)),
+        Hours::Closed(at) => w::closed(of.market, &en_in::time_hm(at)),
     }
 }
 
 fn one_commodity(
     b: &mut Builder,
+    kind: Kind,
     one: &ListedCommodity,
     quote: Option<&Quote>,
     linked: bool,
     now: IstDateTime,
 ) {
+    let of = kind.words();
     b.heading("who", &one.name, Some(one.code.clone()));
     b.figure(
         "price",
-        &quote.map_or_else(|| desk::NO_VALUE.to_owned(), Quote::last_text),
+        &quote.map_or_else(|| desk::NO_VALUE.to_owned(), |quote| kind.price(quote.last)),
         &quote.map_or_else(
             || w::per(&one.per),
             |quote| format!("{} · {}", quote.change_pct_text(), w::per(&one.per)),
@@ -434,18 +482,21 @@ fn one_commodity(
         if one.delivers {
             w::GOODS_NOTE
         } else {
-            w::CASH_NOTE
+            of.cash_note
         },
     );
     b.quiet(
         "trade",
         if linked {
-            w::LINKED_NOTE
+            of.linked_note
         } else {
-            w::UNLINKED_NOTE
+            of.unlinked_note
         },
     );
-    b.quiet("margin", w::MARGIN_NOTE);
+    b.quiet("margin", of.margin_note);
+    if let Some(rule) = of.rule_note {
+        b.quiet("rule", rule);
+    }
 }
 
 impl ScreenPanel for CommoditiesPanel {
@@ -456,6 +507,7 @@ impl ScreenPanel for CommoditiesPanel {
     fn screen(&self, cx: &App) -> Screen {
         let signed_in = self.engine.read(cx).reader().is_some();
         Screen::Page(Box::new(page(
+            self.kind,
             signed_in.then_some(&self.known),
             &self.prices(cx),
             self.on.as_deref(),
@@ -498,7 +550,10 @@ impl Focusable for CommoditiesPanel {
 }
 impl BasePanel for CommoditiesPanel {
     fn panel_name(&self) -> &'static str {
-        NAME
+        match self.kind {
+            Kind::Commodities => NAME,
+            Kind::Currency => CURRENCY,
+        }
     }
     fn dump(&self, _: &App) -> PanelState {
         let mut state = PanelState::new(self.panel_name());
@@ -509,10 +564,10 @@ impl BasePanel for CommoditiesPanel {
 }
 impl Panel for CommoditiesPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        super::title(desk::WIDGET_COMMODITIES, self.link, &self.h.appearance, cx)
+        super::title(self.kind.title(), self.link, &self.h.appearance, cx)
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(desk::WIDGET_COMMODITIES.into())
+        Some(self.kind.title().into())
     }
     fn dropdown_menu(
         &mut self,
@@ -535,7 +590,7 @@ impl Render for CommoditiesPanel {
             self,
             &mut mount,
             &self.h.appearance.clone(),
-            desk::WIDGET_COMMODITIES,
+            self.kind.title(),
             window,
             cx,
         );
@@ -633,7 +688,14 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn each_row_is_the_nearest_future_one_can_still_hold() {
-        let shown = page(Some(&known()), &prices(), None, true, now());
+        let shown = page(
+            Kind::Commodities,
+            Some(&known()),
+            &prices(),
+            None,
+            true,
+            now(),
+        );
         let list = rows(&shown, "list");
         assert_eq!(list.len(), 2);
         assert_eq!(list[0][0].text, "Crude Oil");
@@ -647,29 +709,100 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn one_says_what_a_lot_is_worth_and_until_when_it_is_held() {
-        let shown = page(Some(&known()), &prices(), Some("ZINC"), true, now());
+        let shown = page(
+            Kind::Commodities,
+            Some(&known()),
+            &prices(),
+            Some("ZINC"),
+            true,
+            now(),
+        );
         let futures = rows(&shown, "futures-list");
         assert_eq!(futures[0][1].text, w::OVER);
         assert_eq!(futures[1][1].text, "26 Jan 2027");
-        let crude = page(Some(&known()), &prices(), Some("CRUDEOIL"), true, now());
+        let crude = page(
+            Kind::Commodities,
+            Some(&known()),
+            &prices(),
+            Some("CRUDEOIL"),
+            true,
+            now(),
+        );
         let text = format!("{crude:?}");
         assert!(text.contains("₹6,06,000"), "{text}");
         assert!(text.contains("₹2,12,100"), "{text}");
-        assert!(text.contains(w::CASH_NOTE));
+        assert!(text.contains(w::COMMODITIES.cash_note));
         // One no longer listed shows the list.
-        let gone = page(Some(&known()), &prices(), Some("GONE"), true, now());
+        let gone = page(
+            Kind::Commodities,
+            Some(&known()),
+            &prices(),
+            Some("GONE"),
+            true,
+            now(),
+        );
         assert!(has(&gone, "list"));
     }
 
     #[::core::prelude::v1::test]
     fn a_list_that_is_not_there_says_why() {
         let none = BTreeMap::new();
-        assert!(has(&page(None, &none, None, true, now()), "nothing"));
+        assert!(has(
+            &page(Kind::Commodities, None, &none, None, true, now()),
+            "nothing"
+        ));
         let later = Some(CompanyRead::Later);
-        assert!(has(&page(Some(&later), &none, None, true, now()), "retry"));
+        assert!(has(
+            &page(Kind::Commodities, Some(&later), &none, None, true, now()),
+            "retry"
+        ));
         for known in [None, Some(CompanyRead::Never)] {
-            let shown = page(Some(&known), &none, None, true, now());
+            let shown = page(Kind::Commodities, Some(&known), &none, None, true, now());
             assert!(has(&shown, "why") && !has(&shown, "retry"));
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_currency_says_who_may_trade_it_and_shows_its_four_decimals() {
+        let known = Some(CompanyRead::Read(PriceCommodities {
+            day: ListedDay(date!(2026 - 12 - 30)),
+            session: Some(CommoditySession {
+                opens: Some("09:00".into()),
+                closes: Some("17:00".into()),
+            }),
+            commodities: vec![ListedCommodity {
+                code: "USDINR".into(),
+                name: "US Dollar".into(),
+                lot: "1,000 dollars".into(),
+                per: "dollar".into(),
+                price_units: 1_000,
+                margin_pct: 3,
+                delivers: false,
+                futures: vec![future(
+                    "CDS:1",
+                    date!(2027 - 01 - 27),
+                    date!(2027 - 01 - 27),
+                )],
+                options: None,
+            }],
+        }));
+        let quote = Quote {
+            last: Decimal::new(9_386, 2),
+            prev_close: None,
+        };
+        let prices = BTreeMap::from([("USDINR".to_owned(), quote)]);
+        let list = page(Kind::Currency, Some(&known), &prices, None, true, now());
+        assert_eq!(rows(&list, "list")[0][1].text, "93.8600");
+        assert!(format!("{list:?}").contains("currency market closed at 17:00"));
+        let one = page(
+            Kind::Currency,
+            Some(&known),
+            &prices,
+            Some("USDINR"),
+            true,
+            now(),
+        );
+        assert!(has(&one, "rule"));
+        assert!(format!("{one:?}").contains("₹2,816"));
     }
 }

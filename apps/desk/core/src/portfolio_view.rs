@@ -371,9 +371,18 @@ fn pnl_figure(
 }
 
 pub(crate) fn amount(value: Option<Decimal>) -> Cell {
+    figure(value, 2)
+}
+
+/// A price on `exchange`, with the decimals its prices have there.
+pub(crate) fn price_on(exchange: &str, value: Option<Decimal>) -> Cell {
+    figure(value, en_in::places_on(exchange))
+}
+
+fn figure(value: Option<Decimal>, places: u32) -> Cell {
     match value {
         Some(v) => Cell {
-            text: en_in::number(v, 2),
+            text: en_in::number(v, places),
             ..Cell::default()
         },
         None => not_given(),
@@ -622,8 +631,8 @@ pub(crate) fn positions_with(list: &AccountList<AccountPosition>, ends: RowEnds<
                     text: quantity(p.quantity),
                     ..Cell::default()
                 },
-                amount(p.average_price),
-                amount(p.last_price),
+                price_on(&p.exchange, p.average_price),
+                price_on(&p.exchange, p.last_price),
                 move_cell(p.pnl, None),
             ];
             row.extend(ends.stop.map(|stop| stop(p)));

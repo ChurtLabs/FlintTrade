@@ -1250,6 +1250,13 @@ fn practice_answers_round_trip_and_read_as_the_desk_shows_them() {
             None
         )
     );
+    let mut dollar = positions.data.clone();
+    dollar.positions[0].exchange = "CDS".to_owned();
+    assert_eq!(
+        practice::position_rows(&dollar)[0].average,
+        "₹98.4000",
+        "a currency's price has four decimals"
+    );
     // Booked ₹1,458.75 on the call, less ₹618.75 open on the put.
     assert_eq!(
         practice::mtm(&funds.data.funds, &positions.data),

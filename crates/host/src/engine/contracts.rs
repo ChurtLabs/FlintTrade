@@ -320,8 +320,8 @@ impl ContractFiles {
         let (shares, contracts) = match exchange {
             Exchange::Nse => (Code::Nse, Code::Nfo),
             Exchange::Bse => (Code::Bse, Code::Bfo),
-            // Its lots are not read from this broker.
-            Exchange::Mcx => return None,
+            // Their lots are not read from this broker.
+            Exchange::Mcx | Exchange::Cds => return None,
         };
         let mut packed = Vec::new();
         for code in [shares, contracts] {

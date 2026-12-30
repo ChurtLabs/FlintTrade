@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 
 use flinttrade_core::Decimal;
+use flinttrade_desk_core::live_check::price_words;
 use flinttrade_desk_core::{
     engine::client::{Kept, LinkError},
     group_stops::{self, GroupChange, amount, closing, free, over, state_words},
@@ -314,7 +315,7 @@ pub fn page(sight: &Sight, form: &Form) -> Page {
     b.quiet("choose", w::CHOOSE);
     for (key, held) in &free {
         let units = en_in::number(Decimal::from(held.net_qty), 0);
-        let price = en_in::rupees(held.avg_price, 2);
+        let price = price_words(held.avg_price);
         b.controls(
             &format!("at:{key}"),
             vec![Control::Switch {

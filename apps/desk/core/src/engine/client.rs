@@ -2417,6 +2417,15 @@ impl Client {
         company_read_of(&answer, "commodities")
     }
 
+    /// NSE's currency futures.
+    pub fn price_currencies(
+        &self,
+        session: &Session,
+    ) -> Result<CompanyRead<PriceCommodities>, LinkError> {
+        let answer = self.files_get(route::PRICE_CURRENCIES, session)?;
+        company_read_of(&answer, "currencies")
+    }
+
     /// The IPOs at `stage`.
     pub fn price_ipos(
         &self,

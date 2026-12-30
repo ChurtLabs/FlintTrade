@@ -1281,7 +1281,7 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
-  Morning brief, Scanner, Heatmap, Commodities, Dates,
+  Morning brief, Scanner, Heatmap, Commodities, Currency, Dates,
   Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
@@ -1479,6 +1479,10 @@ its link colour and its own settings in the saved layout.
   on the widget's link colour, so the chart, the option chain and the order
   ticket follow. It says when MCX is open today, evening session included.
   Practice trades commodities; no commodity order goes to a broker yet.
+- **Currency.** The same for NSE's dollar, euro, pound and yen futures, whose
+  prices have four decimals. It says that they stop trading at 12:30 on their
+  last day, that Practice closes a position at 12:15, and that the Reserve
+  Bank of India allows them only to cover a real currency risk.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or
@@ -1713,7 +1717,7 @@ screen runs headless in the tests, and later on the other platforms.
   the estimated value (units times the price, exact to the paisa) are
   shown beside them. A commodity's lot is said in its goods ("2 lots of 100
   barrels"), and one that ends in goods says that FlintTrade closes it before
-  its delivery days. Commodities go in Practice only: in Live the ticket says
+  its delivery days. Commodities and currencies go in Practice only: in Live the ticket says
   that no broker has proved how it counts their quantity.
 - **Note for the decision model:** why the user places the order, in their
   own words. It goes to the engine with the order (see

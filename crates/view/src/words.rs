@@ -688,6 +688,8 @@ pub mod desk {
     pub const WIDGET_HEATMAP: &str = "Heatmap";
     /// The commodities widget.
     pub const WIDGET_COMMODITIES: &str = "Commodities";
+    /// The currency widget.
+    pub const WIDGET_CURRENCY: &str = "Currency";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -7002,14 +7004,87 @@ pub mod overnight {
 /// The Commodities widget: MCX's futures, what a lot holds and is worth, and
 /// how long one can be held.
 pub mod commodities {
-    /// The desk is not signed in.
-    pub const NEEDS_ENGINE: &str = "Sign in to see commodities";
+    /// What the Commodities and the Currency widget say each its own way.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Of {
+        /// The market: `MCX`.
+        pub market: &'static str,
+        /// The desk is not signed in.
+        pub needs_engine: &'static str,
+        /// The list is being read.
+        pub reading: &'static str,
+        /// Not now.
+        pub later: &'static str,
+        /// Today's file has none it knows.
+        pub none_detail: &'static str,
+        /// The column of names.
+        pub column: &'static str,
+        /// Back to the list.
+        pub back: &'static str,
+        /// The day's hours are not known.
+        pub hours_unknown: &'static str,
+        /// What an end in money means.
+        pub cash_note: &'static str,
+        /// What the desk does with one.
+        pub linked_note: &'static str,
+        /// The widget has no link colour to show it on.
+        pub unlinked_note: &'static str,
+        /// Where the margin comes from.
+        pub margin_note: &'static str,
+        /// Who may trade them, where a rule says so.
+        pub rule_note: Option<&'static str>,
+    }
+
+    /// The Commodities widget's.
+    pub const COMMODITIES: Of = Of {
+        market: "MCX",
+        needs_engine: "Sign in to see commodities",
+        reading: "Reading MCX's contracts",
+        later: "MCX's contracts can't be read just now",
+        none_detail: "Today's file has none of the commodities FlintTrade knows.",
+        column: "Commodity",
+        back: "All commodities",
+        hours_unknown: "MCX's hours today are not known yet.",
+        cash_note: "It ends in money at the final price. Practice closes a position on its last \
+            evening.",
+        linked_note: "The chart, the option chain and the order ticket on this widget's link \
+            colour now show it. Practice trades commodities. FlintTrade sends no commodity orders \
+            to a broker yet.",
+        unlinked_note: "To trade it in Practice, give this widget and the order ticket the same \
+            link colour in their menus. FlintTrade sends no commodity orders to a broker yet.",
+        margin_note: "The margin is FlintTrade's estimate, and what Practice blocks. MCX changes \
+            the real one daily.",
+        rule_note: None,
+    };
+
+    /// The Currency widget's.
+    pub const CURRENCIES: Of = Of {
+        market: "NSE's currency market",
+        needs_engine: "Sign in to see currencies",
+        reading: "Reading the currency contracts",
+        later: "The currency contracts can't be read just now",
+        none_detail: "Today's file has none of the currencies FlintTrade knows.",
+        column: "Currency",
+        back: "All currencies",
+        hours_unknown: "The currency market's hours today are not known yet.",
+        cash_note: "It ends in money, at the rate the Reserve Bank of India publishes that day. \
+            Trading stops at 12:30 on the last day, and Practice closes a position at 12:15.",
+        linked_note: "The chart, the option chain and the order ticket on this widget's link \
+            colour now show it. Practice trades currencies. FlintTrade sends no currency orders to \
+            a broker yet.",
+        unlinked_note: "To trade it in Practice, give this widget and the order ticket the same \
+            link colour in their menus. FlintTrade sends no currency orders to a broker yet.",
+        margin_note: "The margin is FlintTrade's estimate, and what Practice blocks. The exchange \
+            changes the real one daily.",
+        rule_note: Some(
+            "With real money, the Reserve Bank of India allows these contracts only to cover a \
+             currency risk you really have, such as a payment due in dollars. Up to 100 million US \
+             dollars, you need not show proof of it.",
+        ),
+    };
+
     /// Where.
     pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
-    /// The list is being read.
-    pub const READING: &str = "Reading MCX's contracts";
-    /// Not now.
-    pub const LATER: &str = "MCX's contracts can't be read just now";
     /// What to do.
     pub const LATER_DETAIL: &str = "They come from Upstox's daily file, which needs no sign-in. \
         Check the internet connection, then try again.";
@@ -7022,16 +7097,10 @@ pub mod commodities {
     pub const AGAIN: &str = "Try again";
     /// None listed.
     pub const NONE: &str = "No contracts listed";
-    /// Where they would come from.
-    pub const NONE_DETAIL: &str = "Today's file has none of the commodities FlintTrade knows.";
-    /// The commodity's column.
-    pub const COMMODITY: &str = "Commodity";
     /// The price's column.
     pub const PRICE: &str = "Price";
     /// The change since the last close.
     pub const CHANGE: &str = "Change";
-    /// Back to the list.
-    pub const BACK: &str = "All commodities";
     /// What one lot holds.
     pub const LOT: &str = "One lot";
     /// What one lot is worth now.
@@ -7062,42 +7131,29 @@ pub mod commodities {
     pub const GOODS_NOTE: &str = "Held into its delivery days, you can be made to give or take \
         the goods. Practice closes a position the evening before they start, and takes no new one \
         after that.";
-    /// What a money end means.
-    pub const CASH_NOTE: &str = "It ends in money at the final price. Practice closes a position \
-        on its last evening.";
-    /// What the desk does with one.
-    pub const LINKED_NOTE: &str = "The chart, the option chain and the order ticket on this \
-        widget's link colour now show it. Practice trades commodities. FlintTrade sends no \
-        commodity orders to a broker yet.";
-    /// The widget has no link colour to show it on.
-    pub const UNLINKED_NOTE: &str = "To trade it in Practice, give this widget and the order \
-        ticket the same link colour in their menus. FlintTrade sends no commodity orders to a \
-        broker yet.";
-    /// Where the margin comes from.
-    pub const MARGIN_NOTE: &str = "The margin is FlintTrade's estimate, and what Practice blocks. \
-        MCX changes the real one daily.";
     /// The list's foot.
     pub const LIST_NOTE: &str = "Each row is the nearest future you can still hold. Press one to \
         see what a lot holds and to show it on the link colour.";
-    /// MCX's day is not known.
-    pub const HOURS_UNKNOWN: &str = "MCX's hours today are not known yet.";
-    /// A holiday or a weekend.
-    pub const SHUT: &str = "MCX does not trade today.";
 
+    /// A holiday or a weekend.
+    #[must_use]
+    pub fn shut(market: &str) -> String {
+        format!("{market} does not trade today.")
+    }
     /// It opens later.
     #[must_use]
-    pub fn opens(at: &str) -> String {
-        format!("MCX opens at {at}.")
+    pub fn opens(market: &str, at: &str) -> String {
+        format!("{market} opens at {at}.")
     }
     /// It trades.
     #[must_use]
-    pub fn until(at: &str) -> String {
-        format!("MCX is open until {at}.")
+    pub fn until(market: &str, at: &str) -> String {
+        format!("{market} is open until {at}.")
     }
     /// It has closed.
     #[must_use]
-    pub fn closed(at: &str) -> String {
-        format!("MCX closed at {at}.")
+    pub fn closed(market: &str, at: &str) -> String {
+        format!("{market} closed at {at}.")
     }
     /// What the price is for: `per 10 grams`.
     #[must_use]
@@ -10001,6 +10057,9 @@ pub mod ticket {
     pub const BEFORE_DELIVERY: &str = "Closed before it starts";
     /// No broker's documents say whether a commodity's quantity is lots.
     pub const NO_LIVE_COMMODITY: &str = "FlintTrade sends no commodity orders to a broker yet. \
+        Try it in Practice.";
+    /// Nor a currency's.
+    pub const NO_LIVE_CURRENCY: &str = "FlintTrade sends no currency orders to a broker yet. \
         Try it in Practice.";
     /// Lots and units: `2 lots · 130 units`.
     #[must_use]
@@ -13029,6 +13088,7 @@ mod tests {
             desk::WIDGET_OVERNIGHT,
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,
+            desk::WIDGET_CURRENCY,
             desk::WIDGET_COVERED,
             desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,

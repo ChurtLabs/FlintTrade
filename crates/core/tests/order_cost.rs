@@ -111,6 +111,16 @@ fn what_is_not_known_is_named() {
 }
 
 #[test]
+fn a_currency_breaks_even_within_its_own_small_steps() {
+    let mut dollar = leg("USDINR27JAN27FUT", "CDS", "NRML");
+    (dollar.quantity, dollar.lot_size) = (1000, 1000);
+    dollar.price = number("94.3175");
+    let price = of(&dollar, Charger::Practice).break_even.expect("price");
+    assert!(price < number("94.32"), "{price}");
+    assert!(left(&dollar, Charger::Practice, price) >= Decimal::ZERO);
+}
+
+#[test]
 fn a_cheap_option_sold_can_have_no_break_even() {
     let mut cheap = leg(OPTION, "NFO", "NRML");
     cheap.side = Side::Sell;

@@ -382,7 +382,16 @@ fn break_even(at: Decimal, ticket: &Ticket) -> String {
     let on_step = ticket
         .price_step
         .and_then(|step| round_to_tick(at, step, way).ok());
-    en_in::rupees(on_step.unwrap_or(at), 2)
+    let at = on_step.unwrap_or(at);
+    let places = if ticket
+        .price_step
+        .is_some_and(|step| step.normalize().scale() > 2)
+    {
+        4
+    } else {
+        2
+    };
+    en_in::rupees(at, places)
 }
 
 #[cfg(test)]
@@ -538,6 +547,10 @@ mod tests {
         tickets[0].side = Side::Sell;
         let sold = Shown::of(&of, &told, &tickets);
         assert_eq!(sold.break_even.as_deref(), Some("₹181.70"));
+        tickets[0].price_step = "0.0025".parse().ok();
+        let currency = Shown::of(&of, &told, &tickets);
+        assert_eq!(currency.break_even.as_deref(), Some("₹181.7100"));
+        tickets[0].price_step = "0.05".parse().ok();
         // The price moved on before the next answer: it is never behind it.
         tickets[0].side = Side::Buy;
         tickets[0].price += Decimal::TEN;

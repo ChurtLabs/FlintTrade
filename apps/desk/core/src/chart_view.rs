@@ -25,7 +25,7 @@ use flinttrade_view::words::desk;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::candles::{Candle, PRICE_PLACES, Series, decimal};
+use crate::candles::{Candle, PRICE_PLACES, Series, decimal, decimal_at};
 use crate::plot_scale::nice_step;
 
 /// The price axis's width at the standard text size.
@@ -701,7 +701,7 @@ impl ChartState {
                 false
             }
             Tool::HLine => {
-                self.add(Figure::HLine(decimal(point.1)));
+                self.add(Figure::HLine(decimal_at(point.1, series.price_places())));
                 true
             }
             tool => match self.pending.take() {
@@ -791,7 +791,7 @@ impl ChartState {
         let candle = self.hovered(series).map(|k| &series.candles[k]);
         Some(Readout {
             at,
-            price: price_label(view.price(at.1)),
+            price: price_label(view.price(at.1), series.price_places()),
             time: candle.map(|c| {
                 if series.is_daily() {
                     en_in::date(c.time.date())
@@ -838,7 +838,7 @@ fn place_of(series: &Series, index: f64) -> Option<usize> {
 fn anchor(series: &Series, at: (f64, f64)) -> Option<Anchor> {
     Some(Anchor {
         time: series.time_at(at.0)?,
-        price: decimal(at.1),
+        price: decimal_at(at.1, series.price_places()),
     })
 }
 
@@ -846,18 +846,19 @@ pub(crate) fn float(value: Decimal) -> f64 {
     f64::try_from(value).unwrap_or_default()
 }
 
-/// A price on the axis: `24,012.35`.
+/// A price on the axis, with `places` decimals: `24,012.35`.
 #[must_use]
-pub fn price_label(value: f64) -> String {
-    en_in::number(decimal(value), PRICE_PLACES)
+pub fn price_label(value: f64, places: u32) -> String {
+    en_in::number(decimal_at(value, places), places)
 }
 
 /// The parts of a move the Fibonacci levels are drawn at, in thousandths.
 const FIB: [u16; 7] = [0, 236, 382, 500, 618, 786, 1000];
 
-/// A signed move with its share of `from`: `+52.30 (+0.21%)`.
+/// A signed move, with `places` decimals, and its share of `from`:
+/// `+52.30 (+0.21%)`.
 #[must_use]
-pub fn move_label(from: f64, to: f64) -> String {
+pub fn move_label(from: f64, to: f64, places: u32) -> String {
     let change = to - from;
     let share = if from.abs() < f64::EPSILON {
         0.0
@@ -866,7 +867,7 @@ pub fn move_label(from: f64, to: f64) -> String {
     };
     format!(
         "{} ({})",
-        en_in::signed(decimal(change), PRICE_PLACES),
+        en_in::signed(decimal_at(change, places), places),
         format_args!("{}%", en_in::signed(decimal(share), PRICE_PLACES))
     )
 }
@@ -878,16 +879,16 @@ pub fn shapes(series: &Series, drawings: &[Drawing]) -> Vec<Shape> {
     let point = |p: &Anchor| Some((series.index_of(p.time)?, float(p.price)));
     let ends = |s: &Segment| Some((point(&s.p1)?, point(&s.p2)?));
     let mut out = Vec::new();
+    let places = series.price_places();
     for figure in drawings
         .iter()
         .filter(|d| d.hidden != Some(true))
         .map(|d| &d.figure)
     {
         match figure {
-            Figure::HLine(price) => out.push(Shape::HLine(
-                float(*price),
-                en_in::number(*price, PRICE_PLACES),
-            )),
+            Figure::HLine(price) => {
+                out.push(Shape::HLine(float(*price), en_in::number(*price, places)))
+            }
             Figure::Trendline(s) => {
                 out.extend(ends(s).map(|(a, b)| Shape::Segment(a, b)));
             }
@@ -914,7 +915,7 @@ pub fn shapes(series: &Series, drawings: &[Drawing]) -> Vec<Shape> {
                         format!(
                             "{} {}",
                             en_in::percent(decimal(share * 100.0), 1),
-                            price_label(level)
+                            price_label(level, places)
                         ),
                     ));
                 }
@@ -922,7 +923,10 @@ pub fn shapes(series: &Series, drawings: &[Drawing]) -> Vec<Shape> {
             Figure::Measure(s) => {
                 let Some((a, b)) = ends(s) else { continue };
                 out.push(Shape::Box(a, b));
-                out.push(Shape::Note((a.0.max(b.0), b.1), move_label(a.1, b.1)));
+                out.push(Shape::Note(
+                    (a.0.max(b.0), b.1),
+                    move_label(a.1, b.1, places),
+                ));
             }
             _ => {}
         }
@@ -931,14 +935,14 @@ pub fn shapes(series: &Series, drawings: &[Drawing]) -> Vec<Shape> {
 }
 
 /// The price grid of `view`: round levels about a sixth of the plot
-/// apart, each worded.
+/// apart, each worded with `places` decimals.
 #[must_use]
-pub fn grid(view: &View) -> Vec<(f64, String)> {
+pub fn grid(view: &View, places: u32) -> Vec<(f64, String)> {
     let step = nice_step((view.hi - view.lo) / 6.0);
     let mut out = Vec::new();
     let mut level = (view.lo / step).ceil() * step;
     while level < view.hi && out.len() < 64 {
-        out.push((level, price_label(level)));
+        out.push((level, price_label(level, places)));
         level += step;
     }
     out
@@ -947,9 +951,9 @@ pub fn grid(view: &View) -> Vec<(f64, String)> {
 /// The price grid of `view` in percentages of `from`: round moves about a
 /// sixth of the plot apart, each at its price.
 #[must_use]
-pub fn percent_grid(view: &View, from: f64) -> Vec<(f64, String)> {
+pub fn percent_grid(view: &View, from: f64, places: u32) -> Vec<(f64, String)> {
     if from.abs() < f64::EPSILON {
-        return grid(view);
+        return grid(view, places);
     }
     let share = |price: f64| (price - from) / from * 100.0;
     let (lo, hi) = (share(view.lo), share(view.hi));
@@ -1137,8 +1141,8 @@ mod tests {
 
     #[test]
     fn labels_are_en_in() {
-        assert_eq!(price_label(24_012.346), "24,012.35");
-        assert_eq!(price_label(123_456.0), "1,23,456.00");
+        assert_eq!(price_label(24_012.346, 2), "24,012.35");
+        assert_eq!(price_label(123_456.0, 2), "1,23,456.00");
     }
 
     #[test]
@@ -1168,11 +1172,11 @@ mod tests {
             lo: 23_990.0,
             hi: 24_110.0,
         };
-        let levels = grid(&view);
+        let levels = grid(&view, 2);
         assert_eq!(
             levels,
             [24_000.0, 24_020.0, 24_040.0, 24_060.0, 24_080.0, 24_100.0]
-                .map(|l| (l, price_label(l)))
+                .map(|l| (l, price_label(l, 2)))
                 .to_vec()
         );
         assert_eq!(levels[0].1, "24,000.00");

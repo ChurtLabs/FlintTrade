@@ -279,6 +279,8 @@ impl LoadedListings {
             Exchange::Nse => &mut held.nse,
             Exchange::Bse => &mut held.bse,
             Exchange::Mcx => &mut held.mcx,
+            // Its contracts are in NSE's file.
+            Exchange::Cds => return,
         };
         *slot = Some((day, listing));
     }
@@ -290,8 +292,8 @@ impl LoadedListings {
         let slot = match exchange {
             Exchange::Nse => &mut held.nse_intraday,
             Exchange::Bse => &mut held.bse_intraday,
-            // It lists no shares.
-            Exchange::Mcx => return,
+            // They list no shares.
+            Exchange::Mcx | Exchange::Cds => return,
         };
         *slot = Some((day, shares));
     }
@@ -325,7 +327,7 @@ impl LoadedListings {
 /// The listing that covers `code`, when it is the day's.
 fn current<'a>(held: &'a Held, code: &str, at: IstDateTime) -> Option<&'a ContractListing> {
     let (day, listing) = match code {
-        "NSE" | "NFO" => held.nse.as_ref(),
+        "NSE" | "NFO" | "CDS" => held.nse.as_ref(),
         "BSE" | "BFO" => held.bse.as_ref(),
         "MCX" => held.mcx.as_ref(),
         _ => None,
@@ -369,7 +371,7 @@ impl ContractListings for LoadedListings {
     fn terms(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<ContractTerms> {
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
         let (day, listing) = match exchange {
-            "NFO" => held.nse.as_ref(),
+            "NFO" | "CDS" => held.nse.as_ref(),
             "BFO" => held.bse.as_ref(),
             "MCX" => held.mcx.as_ref(),
             _ => None,
@@ -390,7 +392,7 @@ impl ContractListings for LoadedListings {
     fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
         let (_, listing) = match exchange {
-            "NFO" => held.nse.as_ref(),
+            "NFO" | "CDS" => held.nse.as_ref(),
             "BFO" => held.bse.as_ref(),
             _ => None,
         }?;

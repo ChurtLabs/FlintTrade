@@ -199,7 +199,8 @@ fn search(
         Side::Buy => leg.price.checked_add(by),
         Side::Sell => leg.price.checked_sub(by),
     };
-    let paisa = Decimal::new(1, 2);
+    // Currency trades in quarters of a paisa.
+    let step = Decimal::new(1, if leg.exchange.trim() == "CDS" { 4 } else { 2 });
     // How far the price must move grows with the closing order's own
     // charges, a small part of its value, so this settles in a few rounds.
     let mut by = Decimal::ZERO;
@@ -216,8 +217,8 @@ fn search(
         if needed <= by {
             return Ok(Some(price));
         }
-        // Whole paise from the order's price, so it always moves on.
-        by = needed.checked_div(paisa).ok_or_else(over)?.ceil() * paisa;
+        // Whole steps from the order's price, so it always moves on.
+        by = needed.checked_div(step).ok_or_else(over)?.ceil() * step;
     }
     Err(OrderError::Overflow)
 }

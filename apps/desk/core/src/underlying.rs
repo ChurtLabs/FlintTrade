@@ -60,7 +60,7 @@ impl Underlying {
         *self == Self::NIFTY
     }
 
-    /// The commodity, when MCX lists it. An NSE fund coded like one
+    /// The commodity or the currency, when MCX or NSE lists it. An NSE fund coded like one
     /// (`SILVER`) has no futures or options, so the code is the commodity's.
     #[must_use]
     pub fn commodity(self) -> Option<&'static Commodity> {

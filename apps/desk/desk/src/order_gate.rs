@@ -28,6 +28,7 @@ use crate::{
 };
 
 use flinttrade_desk_core::cancel_order::CancelAnswer;
+use flinttrade_desk_core::live_check::price_words;
 pub use flinttrade_desk_core::order_gate::*;
 
 /// `notice` made to stay on screen until it is closed, as every safety
@@ -221,7 +222,7 @@ pub fn sent_event(ticket: &Ticket) -> Event {
         Mode::Practice => (practice_words::ORDER_SENT, practice_words::SENT_DETAIL),
         Mode::Live => (live_words::SENT, live_words::SENT_DETAIL),
     };
-    let rupees = |price: Option<Decimal>| price.map(|price| en_in::rupees(price, 2));
+    let rupees = |price: Option<Decimal>| price.map(price_words);
     let (stop, target) = (rupees(ticket.exits.stop), rupees(ticket.exits.target));
     let with = words::ticket::sent_with(stop.as_deref(), target.as_deref());
     let with = if with.is_empty() {
@@ -238,7 +239,7 @@ pub fn sent_event(ticket: &Ticket) -> Event {
             words::side(ticket.side),
             en_in::quantity(i64::try_from(ticket.quantity()).unwrap_or(i64::MAX)),
             ticket.symbol,
-            en_in::rupees(ticket.price, 2),
+            price_words(ticket.price),
             detail
         ),
     )

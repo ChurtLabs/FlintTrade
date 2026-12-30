@@ -13,7 +13,7 @@ use crate::instrument::Instrument;
 /// One instrument's price now and its change on the day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quote {
-    /// The last price, on the paisa.
+    /// The last price, on its price step.
     pub last: Decimal,
     /// The last price of the session before, when the market has one.
     pub prev_close: Option<Decimal>,
@@ -36,17 +36,26 @@ impl Quote {
         Some(((self.last - prev) / prev * Decimal::ONE_HUNDRED).round_dp(2))
     }
 
-    /// The last price in words: `24,012.35`.
+    /// The last price in words: `24,012.35`, a currency's `93.8625`.
     #[must_use]
     pub fn last_text(&self) -> String {
-        en_in::number(self.last, 2)
+        en_in::number(self.last, self.places())
     }
 
     /// The change in words, signed: `+12.35`, or a dash without one.
     #[must_use]
     pub fn change_text(&self) -> String {
-        self.change()
-            .map_or_else(|| desk::NO_VALUE.to_owned(), |c| en_in::signed(c, 2))
+        self.change().map_or_else(
+            || desk::NO_VALUE.to_owned(),
+            |c| en_in::signed(c, self.places()),
+        )
+    }
+
+    /// The decimals its prices have. Either of the two says it, so a price
+    /// that happens to be on the paisa does not lose them.
+    fn places(&self) -> u32 {
+        let before = self.prev_close.map_or(2, en_in::price_places);
+        en_in::price_places(self.last).max(before)
     }
 
     /// The change in percent in words, signed: `+0.52%`, or a dash.
@@ -59,7 +68,7 @@ impl Quote {
     /// Whether the day is up (`Some(true)`), down, or flat or unknown.
     #[must_use]
     pub fn up(&self) -> Option<bool> {
-        match self.change()?.round_dp(2) {
+        match self.change()?.round_dp(self.places()) {
             c if c.is_zero() => None,
             c => Some(c.is_sign_positive()),
         }
@@ -193,5 +202,21 @@ mod tests {
             prev_close: Some(Decimal::ZERO),
         };
         assert_eq!(zero.change_pct(), None);
+    }
+
+    #[test]
+    fn a_currency_keeps_its_four_decimals_when_one_price_is_on_the_paisa() {
+        let quote = Quote {
+            last: d("93.86"),
+            prev_close: Some(d("93.8575")),
+        };
+        assert_eq!(quote.last_text(), "93.8600");
+        assert_eq!(quote.change_text(), "+0.0025");
+        assert_eq!(quote.up(), Some(true));
+        let share = Quote {
+            last: d("93.8600"),
+            prev_close: None,
+        };
+        assert_eq!(share.last_text(), "93.86");
     }
 }

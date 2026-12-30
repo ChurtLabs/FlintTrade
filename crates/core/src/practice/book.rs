@@ -216,23 +216,35 @@ fn may_sell_first(product: Product, exchange: &str) -> bool {
 }
 
 /// The tick a slipped price is moved onto, against the trader: ₹0.01 for a
-/// share under ₹250, ₹0.05 for the rest.
-fn slip_tick(exchange: &str, price: Decimal) -> Decimal {
+/// share under ₹250, the exchange's own step for a commodity's future and
+/// for currency, ₹0.05 for the rest.
+fn slip_tick(exchange: &str, symbol: &str, price: Decimal) -> Decimal {
+    if let Some(dated) = Dated::read(exchange, symbol)
+        && (exchange == "CDS" || parse_option_symbol(symbol).is_none())
+    {
+        return dated.commodity.price_step();
+    }
     let cheap = matches!(exchange, "NSE" | "BSE") && price < Decimal::from(250);
     Decimal::new(if cheap { 1 } else { 5 }, 2)
 }
 
-/// `price` on `exchange` moved by `slippage` against `side`, onto a tick no
-/// better for it.
-fn slipped(price: Decimal, exchange: &str, side: Side, slippage: Decimal) -> Decimal {
+/// `price` of `symbol` on `exchange` moved by `slippage` against `side`,
+/// onto a tick no better for it. Currency moves by a tenth of it: its whole
+/// day is often a few tenths of a percent, and its spread a step or two.
+fn slipped(price: Decimal, exchange: &str, symbol: &str, side: Side, slippage: Decimal) -> Decimal {
     if slippage <= Decimal::ZERO || price <= Decimal::ZERO {
         return price;
     }
+    let slippage = if exchange == "CDS" {
+        slippage / Decimal::TEN
+    } else {
+        slippage
+    };
     let (moved, way) = match side {
         Side::Buy => (Decimal::ONE + slippage, TickRounding::Up),
         Side::Sell => (Decimal::ONE - slippage, TickRounding::Down),
     };
-    let tick = slip_tick(exchange, price);
+    let tick = slip_tick(exchange, symbol, price);
     round_to_tick(price * moved, tick, way)
         .unwrap_or(price)
         .max(tick.min(price))
@@ -486,11 +498,12 @@ impl PracticeBook {
     pub fn crossing_fill(
         &self,
         exchange: &str,
+        symbol: &str,
         side: Side,
         limit: Decimal,
         ltp: Decimal,
     ) -> Option<Decimal> {
-        let market = slipped(ltp, &clean(exchange), side, self.slippage);
+        let market = slipped(ltp, &clean(exchange), &clean(symbol), side, self.slippage);
         match side {
             Side::Buy => (ltp <= limit).then(|| market.min(limit)),
             Side::Sell => (ltp >= limit).then(|| market.max(limit)),
@@ -532,7 +545,7 @@ impl PracticeBook {
         }
         let mut quantity = quantity_of(request.quantity)?;
         let price = if order_type == OrderType::Market {
-            slipped(request.price, &exchange, side, self.slippage)
+            slipped(request.price, &exchange, &symbol, side, self.slippage)
         } else {
             request.price
         };
@@ -754,7 +767,15 @@ impl PracticeBook {
                     } else {
                         ltp <= order.trigger_price
                     };
-                    reached.then(|| slipped(ltp, &order.exchange, order.side, self.slippage))
+                    reached.then(|| {
+                        slipped(
+                            ltp,
+                            &order.exchange,
+                            &order.symbol,
+                            order.side,
+                            self.slippage,
+                        )
+                    })
                 }
                 OrderType::Market => None,
             };
@@ -1125,10 +1146,11 @@ impl PracticeBook {
         result
     }
 
-    /// Closes every MCX position, whatever its product, before its contract
-    /// ends: nobody gives or takes goods in Practice. That is at the MCX
-    /// square-off time on [`Dated::last_day`], and at any later time the
-    /// exchange trades. It cancels the orders resting on such a contract and
+    /// Closes every MCX and currency position, whatever its product, before its
+    /// contract ends: nobody gives or takes goods in Practice, and the rate a
+    /// currency contract settles at is not known here. That is on
+    /// [`Dated::last_day`], at the exchange's square-off time or the earlier
+    /// one of [`Ending::closes_at`], and at any later time the exchange trades. It cancels the orders resting on such a contract and
     /// closes the position on the terms of [`Self::square_off_intraday`].
     ///
     /// A contract whose expiry has passed has no more prices, so what is left
@@ -1136,16 +1158,18 @@ impl PracticeBook {
     pub fn leave_commodities(
         &mut self,
         marks: &BTreeMap<String, (Decimal, IstDateTime)>,
-        trading_day: impl Fn(Date) -> Option<bool>,
+        trading_day: impl Fn(&str, Date) -> Option<bool>,
         now: IstDateTime,
     ) -> IntradaySquareOff {
         let today = now.date();
-        let trades_today = trading_day(today) == Some(true);
-        let at_the_time = self.config.square_off_due("MCX", now);
+        let config = self.config.clone();
         // Whether its expiry has passed, for a contract that has to go now.
         let ends = |exchange: &str, symbol: &str| {
-            let contract = (exchange == "MCX").then(|| Dated::read(symbol)).flatten()?;
-            let last = contract.last_day(&trading_day);
+            let contract = Dated::read(exchange, symbol)?;
+            let last = contract.last_day(|on| trading_day(exchange, on));
+            let trades_today = trading_day(exchange, today) == Some(true);
+            let usual = config.square_off_time(exchange);
+            let at_the_time = now.time() >= contract.ending.closes_at(usual);
             let over = contract.expiry < today;
             (over || trades_today && (last < today || last == today && at_the_time)).then_some(over)
         };
@@ -1369,7 +1393,7 @@ impl PracticeBook {
                 &symbol,
                 product,
                 net,
-                slipped(price, &exchange, side, self.slippage),
+                slipped(price, &exchange, &symbol, side, self.slippage),
                 strategy,
                 Some(PriceSource::Ltp),
                 Charging::Estimate,

@@ -674,7 +674,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
         Arc::clone(&clock),
     ));
     let files = ContractFiles::new(&wiring.contract_files)?;
-    for exchange in Exchange::ALL {
+    for exchange in Exchange::FILES {
         tokio::spawn(contracts::keep_loaded(
             files.clone(),
             exchange,

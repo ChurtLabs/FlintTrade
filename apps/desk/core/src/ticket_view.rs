@@ -34,7 +34,7 @@ use std::str::FromStr as _;
 
 use flinttrade_core::{
     Decimal,
-    codes::{Mode, OptionKind, OrderType, Product, Side},
+    codes::{Exchange, Mode, OptionKind, OrderType, Product, Side},
     instrument::commodity::Ending,
     ist::IstDateTime,
     orders::{
@@ -81,7 +81,7 @@ pub fn products(instrument: Instrument) -> Vec<Product> {
 
 /// The order-rules row that gives the exchange's price range for a limit on
 /// `instrument`; `None` for a share, whose range is its day's circuit, and
-/// for a commodity, whose range MCX sets.
+/// for a commodity or a currency, whose range is not known here.
 fn band_rule(instrument: Instrument) -> Option<&'static str> {
     let on = instrument.written_on()?;
     if on.commodity().is_some() {
@@ -832,10 +832,6 @@ pub fn band(
     price_band(reference, &params).ok()
 }
 
-fn rupees(price: Decimal) -> String {
-    en_in::rupees(price, 2)
-}
-
 /// The ticket for `form` in `cx`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -846,6 +842,10 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     let contract = book.and_then(|b| b.contract(instrument));
     let lot = contract.as_ref().map(|c| c.lot_size);
     let step = contract.as_ref().and_then(|c| c.price_step);
+    let places = contract
+        .as_ref()
+        .map_or(2, |c| en_in::places_on(c.exchange));
+    let rupees = |price: Decimal| en_in::rupees(price, places.max(en_in::price_places(price)));
     let shares = instrument.as_share().is_some();
     let commodity = instrument.written_on().and_then(Underlying::commodity);
     let live = cx.live.order_price(instrument, cx.now);
@@ -1009,7 +1009,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     });
 
     let value = match (units_count, priced_at) {
-        (Some(units), Some(price)) => rupees(Decimal::from(units) * price),
+        (Some(units), Some(price)) => en_in::rupees(Decimal::from(units) * price, 2),
         _ => desk::NO_VALUE.to_owned(),
     };
 
@@ -1022,8 +1022,13 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             w::LIVE_LOCKED.to_owned(),
             false,
         ),
-        Layout::Live if commodity.is_some() => (
-            w::NO_LIVE_COMMODITY.to_owned(),
+        Layout::Live if let Some(one) = commodity => (
+            if one.exchange == Exchange::Cds {
+                w::NO_LIVE_CURRENCY
+            } else {
+                w::NO_LIVE_COMMODITY
+            }
+            .to_owned(),
             false,
             live_words::send(side_word),
             false,

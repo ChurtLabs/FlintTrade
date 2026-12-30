@@ -162,6 +162,8 @@ pub mod route {
     /// The contracts MCX lists: answers [`super::PriceCommodities`] with no
     /// broker account.
     pub const PRICE_COMMODITIES: &str = "/api/v1/prices/commodities";
+    /// NSE's currency futures, in the same words.
+    pub const PRICE_CURRENCIES: &str = "/api/v1/prices/currencies";
     /// The most shares one [`price_shares`] names.
     pub const PRICE_SHARES_MOST: usize = 100;
     /// An instrument's past candles ([`price_history`]): at most 31 days of

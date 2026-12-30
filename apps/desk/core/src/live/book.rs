@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::OptionKind;
+use flinttrade_core::codes::{Exchange, OptionKind};
 use flinttrade_core::instrument::expiry::format_day_month_year;
 use flinttrade_core::instrument::symbol::{format_future_symbol, format_option_symbol};
 use flinttrade_feed::model::{Detail, InstrumentId};
@@ -355,10 +355,12 @@ impl IdBook {
         self.chains.get(&underlying)
     }
 
-    /// Whether it has a commodity's contracts, which trade into the night.
+    /// Whether it has contracts of `exchange`'s that keep other hours than
+    /// the shares': MCX's trade into the night, currencies until 17:00.
     #[must_use]
-    pub fn has_commodity(&self) -> bool {
-        self.chains.keys().any(|on| on.commodity().is_some())
+    pub fn has_of(&self, exchange: Exchange) -> bool {
+        let mut on = self.chains.keys().filter_map(|on| on.commodity());
+        on.any(|one| one.exchange == exchange)
     }
 
     /// Takes the shares the engine named. One whose exchange, code or id

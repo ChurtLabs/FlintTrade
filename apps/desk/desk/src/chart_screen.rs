@@ -541,6 +541,7 @@ pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
         None
     };
     let volume_top = bars.iter().map(|b| b.volume).fold(0.0, f64::max);
+    let places = series.price_places();
     let mut shown = CandleChart {
         chart: id,
         tool: TOOLS
@@ -569,7 +570,7 @@ pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
         live,
         last: Tag {
             at: series.last,
-            text: chart_view::price_label(series.last),
+            text: chart_view::price_label(series.last, places),
         },
         times: chart_view::time_labels(series, &view, state.label_px() / chart_view::LABEL_PX)
             .into_iter()
@@ -583,8 +584,8 @@ pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
         ..CandleChart::default()
     };
     shown.grid = match bars.first().filter(|_| setup.percent) {
-        Some(first) => chart_view::percent_grid(&view, first.open),
-        None => chart_view::grid(&view),
+        Some(first) => chart_view::percent_grid(&view, first.open, places),
+        None => chart_view::grid(&view, places),
     }
     .into_iter()
     .map(|(at, text)| Tag { at, text })
@@ -614,6 +615,7 @@ fn legend(
     (from, to): (usize, usize),
 ) {
     let candles = series.candles.as_slice();
+    let places = series.price_places();
     let Some(newest) = candles.len().checked_sub(1) else {
         return;
     };
@@ -625,9 +627,9 @@ fn legend(
         figures: words::OHLC
             .into_iter()
             .zip([candle.open, candle.high, candle.low, candle.close])
-            .map(|(letter, price)| (letter.to_owned(), chart_view::price_label(price)))
+            .map(|(letter, price)| (letter.to_owned(), chart_view::price_label(price, places)))
             .collect(),
-        change: chart_view::move_label(before, candle.close),
+        change: chart_view::move_label(before, candle.close, places),
         up: candle.close >= candle.open,
         studies: Vec::new(),
     };
@@ -641,7 +643,7 @@ fn legend(
             shown.legend.studies.push((
                 colour,
                 words::STUDIES[colour].to_owned(),
-                chart_view::price_label(value),
+                chart_view::price_label(value, places),
             ));
         }
         for (place, line) in lines.iter().enumerate() {
@@ -697,7 +699,10 @@ mod tests {
         // Every label is worded in en-IN.
         assert!(shown.grid.iter().all(|t| t.text.contains('.')));
         assert!(!shown.times.is_empty());
-        assert_eq!(shown.last.text, chart_view::price_label(chart.series.last));
+        assert_eq!(
+            shown.last.text,
+            chart_view::price_label(chart.series.last, 2)
+        );
         // A chart with no prices shows none.
         let mut empty = LiveChart::new(None, 1.0);
         empty.show(&Market::empty(), Instrument::NIFTY_FUT);
