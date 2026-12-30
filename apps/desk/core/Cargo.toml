@@ -13,6 +13,7 @@ publish.workspace = true
 flinttrade-core = { workspace = true }
 flinttrade-feed = { workspace = true }
 flinttrade-models = { workspace = true }
+flinttrade-learn = { workspace = true }
 flinttrade-strategy = { workspace = true }
 flinttrade-strategy-import = { workspace = true }
 flinttrade-studio = { workspace = true }

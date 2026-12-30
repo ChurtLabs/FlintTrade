@@ -372,10 +372,17 @@ pub mod desk {
     /// The Scalper's button for the put's chart.
     pub const PUT_CHART: &str = "Put";
 
+    /// The stretches of time a chart jumps to.
+    pub const SPANS: [&str; 5] = ["30m", "1h", "3h", "1D", "5D"];
+    /// The same on daily candles.
+    pub const SPANS_DAILY: [&str; 5] = ["1M", "3M", "6M", "1Y", "2Y"];
+
     /// A candle length or a stretch of time in short: `5m`, `1h`.
     #[must_use]
     pub fn minutes_short(minutes: u32) -> String {
-        if minutes >= 60 && minutes % 60 == 0 {
+        if minutes >= 24 * 60 {
+            format!("{}D", minutes / (24 * 60))
+        } else if minutes >= 60 && minutes % 60 == 0 {
             format!("{}h", minutes / 60)
         } else {
             format!("{minutes}m")
@@ -484,6 +491,10 @@ pub mod desk {
     pub const SHORTCUT_CLOSE_EVALUATION: &str = "Close Evaluation (in Evaluation)";
     /// The shortcut list's line for opening the Strategies window.
     pub const SHORTCUT_STRATEGIES: &str = "Open Strategies";
+    /// The Learn window's shortcut.
+    pub const SHORTCUT_LEARN: &str = "Open Learn";
+    /// Closing it.
+    pub const SHORTCUT_CLOSE_LEARN: &str = "Close Learn (in its window)";
     /// The shortcut list's line for closing the Strategies window.
     pub const SHORTCUT_CLOSE_STRATEGIES: &str = "Close Strategies (in its window)";
     /// The shortcut list's line for opening the Studio window.
@@ -628,6 +639,8 @@ pub mod desk {
     pub const WIDGETS: &str = "Widgets";
     /// The widgets panel's tooltip.
     pub const WIDGETS_DETAIL: &str = "Add a widget to the layout being shown.";
+    /// The tooltip of the **+** on a pane.
+    pub const ADD_HERE: &str = "Add a widget here, as a tab.";
     /// The widgets used to trade.
     pub const GROUP_TRADING: &str = "Trading";
     /// The widgets that follow positions, orders and the market.
@@ -678,9 +691,9 @@ pub mod desk {
     pub const NO_CONTRACTS: &str = "No options to show.";
     /// Why, under [`NO_CONTRACTS`].
     pub const NO_CONTRACTS_DETAIL: &str = "FlintTrade has no option prices for this one now. It may have no options, or its prices may still be on their way.";
-    /// A press on a price of an underlying the basket does not take, in a
-    /// chain with no link colour.
-    pub const LINK_TO_CHART: &str = "The basket takes NIFTY options only for now. To see this option on a chart, give the chain and the chart the same link colour.";
+    /// A press on a price of an underlying other than NIFTY, in a chain with
+    /// no link colour.
+    pub const LINK_TO_CHART: &str = "To see this option on a chart or in the order ticket, give them and the chain the same link colour. B and S add it to the basket.";
     /// The underlying's name in a symbol.
     pub const UNDERLYING: &str = "NIFTY";
     /// The future, as the chart's instrument menu names it.
@@ -729,6 +742,8 @@ pub mod desk {
         needs the engine and a connected broker. Live stays locked.";
     /// Refused: no lots, or more than one order may have.
     pub const REFUSED_LOTS: &str = "Lots must be from 1 up to your limit for one order.";
+    /// Refused: no shares, or more than one order may have.
+    pub const REFUSED_SHARES: &str = "Shares must be from 1 to 50,000 for one order.";
     /// A toast's heading for an order that was refused.
     pub const ORDER_NOT_PLACED: &str = "Order not placed";
 
@@ -987,9 +1002,6 @@ pub mod desk {
     /// Which prices it waits for.
     pub const NO_LEG_PRICES_DETAIL: &str = "A leg has no price yet. The figures show once every \
         leg has one.";
-    /// Why the basket cannot be placed at the live prices.
-    pub const BASKET_NOT_YET: &str = "The basket can't send orders at live prices yet. Place each \
-        leg from the order ticket.";
     /// A mode widget's heading while no mode is in effect.
     pub const NO_MODE: &str = "No mode in effect";
 
@@ -1440,8 +1452,8 @@ pub mod desk {
     /// What a press on a NIFTY price does.
     pub const PRESS_ADDS_LEG: &str = "Click a price to add a leg to the basket.";
     /// What a press on any other index's or share's price does.
-    pub const PRESS_SHOWS_OPTION: &str = "Click a price to show that option on the chart and \
-        depth of the same link colour. Orders are for NIFTY only for now.";
+    pub const PRESS_SHOWS_OPTION: &str = "Click a price to show that option on the chart, \
+        depth and order ticket of the same link colour. B and S add it to the basket.";
     /// Under the option chain on the live prices.
     pub const CHAIN_LIVE_DETAIL: &str = "The nearest expiry, live from Upstox: IV and Greeks \
         as Upstox sends them, per unit (theta per day, vega per IV point); the synthetic future \
@@ -1457,6 +1469,11 @@ pub mod desk {
     pub const LEG_ADDED: &str = "Added to the basket.";
     /// The basket is full.
     pub const BASKET_FULL: &str = "The basket holds up to 20 legs.";
+    /// A leg of another index or share than the basket's.
+    pub const BASKET_OTHER_UNDERLYING: &str = "A basket holds one index's or share's legs. Place \
+        or clear this one before you add another's.";
+    /// A leg the order gate would refuse, checked before any leg is sent.
+    pub const BASKET_NOT_PLACED: &str = "No leg was sent.";
 
     /// A bought leg.
     pub const BUY: &str = "Buy";
@@ -1489,7 +1506,8 @@ pub mod desk {
         strategy from the strategy builder.";
     /// What the basket does.
     pub const BASKET_DETAIL: &str = "Each leg goes as its own order through the desk order \
-        gate, which in Practice sends it to the engine's Practice account. Only the nearest \
+        gate, which in Practice sends it to the engine's Practice account. Legs you buy are \
+        sent first, so a hedge goes before the leg it covers. Only the nearest \
         expiry trades. The basket \
         is kept for this run of the desk and is not saved.";
     /// A basket with nothing in it was not placed.
@@ -1580,6 +1598,12 @@ pub mod desk {
     pub const STRATEGY_DETAIL: &str = "Legs are built around the at-the-money strike of the \
         chosen expiry. Nothing is placed here: Add to basket puts the legs in the basket.";
 
+    /// The strategy builder cannot build the strategy on the strikes listed.
+    pub const NO_STRATEGY_STRIKES: &str = "Not enough strikes";
+    /// Under it.
+    pub const NO_STRATEGY_STRIKES_DETAIL: &str = "This strategy needs strikes on both sides of \
+        the money that are not listed. Pick another strategy, expiry or underlying.";
+
     /// Profit and loss for the day, by position.
     pub const BY_POSITION: &str = "By position";
     /// Positions in profit.
@@ -1608,7 +1632,7 @@ pub mod desk {
     pub const TURNOVER: &str = "Turnover";
     /// What the P&L dashboard shows.
     pub const PNL_DASHBOARD_DETAIL: &str = "In Practice, this shows the Practice \
-        account's P&L today, open and booked, by position.";
+        account's P&L, open and booked, how it moved today and what each position made.";
 
     // Notices: the toasts and the history behind the bell.
 
@@ -2077,6 +2101,14 @@ pub mod system {
     /// Under the authenticator code.
     pub const AUTHENTICATOR_DETAIL: &str = "The six digits your authenticator app shows now, \
         or a backup code.";
+    /// The sign-in window's title.
+    pub const SIGN_IN_TITLE: &str = "Sign in to FlintTrade";
+    /// What the password is for.
+    pub const SIGN_IN_WHY: &str = "Your PIN opens this desk. Your password opens your broker \
+        accounts, live prices and Practice. It is asked for each time FlintTrade starts or is \
+        unlocked, and never saved.";
+    /// Closes the sign-in window without signing in.
+    pub const NOT_NOW: &str = "Not now";
     /// Signs in.
     pub const SIGN_IN: &str = "Sign in";
     /// Signs out.
@@ -2330,19 +2362,19 @@ pub mod journal {
     pub const NEEDS_ENGINE: &str = "The journal needs the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "The journal shows the fills FlintTrade records \
-        and your daily notes. Sign in to the engine in Settings, under System, to read \
+        and your daily notes. Press Sign in at the top of the desk to read \
         them. Nothing is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
     pub const NOT_RUNNING: &str = "The engine is not running";
     /// Under [`NOT_RUNNING`].
-    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
-        again in Settings, under System.";
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then press \
+        Sign in at the top of the desk.";
     /// The session ran out.
     pub const SESSION_ENDED: &str = "The engine session ended";
     /// Under [`SESSION_ENDED`].
-    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to \
+    pub const SESSION_ENDED_DETAIL: &str = "Press Sign in at the top of the desk to \
         read the journal.";
     /// The engine answered something the desk cannot read.
     pub const UNREADABLE: &str = "The journal could not be read";
@@ -2851,6 +2883,9 @@ pub mod first_run {
     pub const BROKER_NONE: &str = "No broker connected yet";
     /// While that is read.
     pub const BROKER_READING: &str = "Checking your brokers";
+    /// The engine does not give them.
+    pub const BROKER_NOT_OPEN: &str = "FlintTrade can't list broker accounts right now, or this \
+        version doesn't do it yet. You can go on, and look again in Settings, Brokers.";
     /// Without one.
     pub const BROKER_WITHOUT: &str = "Without a broker the desk opens, but charts and options \
         stay empty and Practice orders wait.";
@@ -2874,6 +2909,9 @@ pub mod first_run {
     pub const OFF: &str = "Off";
     /// While they are read.
     pub const LIMITS_READING: &str = "Reading your limits";
+    /// The engine does not give them.
+    pub const LIMITS_NOT_OPEN: &str = "The limits can't be shown right now, or this version \
+        doesn't show them yet. FlintTrade sends no new order while it can't read them.";
     /// Opens them in Settings.
     pub const LIMITS_CHANGE: &str = "Change limits";
 
@@ -3174,19 +3212,19 @@ pub mod brokers {
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This section shows the broker accounts kept in \
         FlintTrade's vault, whether each is signed in, the brokers FlintTrade can sign in \
-        to and their rate limits. Sign in to the engine in Settings, under System, to read \
+        to and their rate limits. Press Sign in at the top of the desk to read \
         them. None is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
     pub const NOT_RUNNING: &str = "The engine is not running";
     /// Under [`NOT_RUNNING`].
-    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
-        again in Settings, under System.";
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then press \
+        Sign in at the top of the desk.";
     /// The session ran out.
     pub const SESSION_ENDED: &str = "The engine session ended";
     /// Under [`SESSION_ENDED`].
-    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to \
+    pub const SESSION_ENDED_DETAIL: &str = "Press Sign in at the top of the desk to \
         read the broker accounts.";
     /// While reading.
     pub const READING: &str = "Reading the broker accounts";
@@ -3200,8 +3238,8 @@ pub mod brokers {
     pub const NOT_OPEN: &str = "The engine has not opened this part yet. Try again in a \
         moment.";
     /// The vault is not open.
-    pub const VAULT_CLOSED: &str = "The engine's credential vault is not open, so its \
-        accounts cannot be listed yet.";
+    pub const VAULT_CLOSED: &str = "The engine can't list your broker accounts right now, or \
+        this version doesn't do it yet.";
 
     // The summary.
     /// Above everything: what signing in to a broker means.
@@ -3429,19 +3467,19 @@ pub mod data {
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This part shows what the engine keeps on this \
         computer: its stores and disk, tick capture, the local price store and the recorded \
-        datasets. Sign in to the engine in Settings, under System, to read them. Nothing \
+        datasets. Press Sign in at the top of the desk to read them. Nothing \
         is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
     pub const NOT_RUNNING: &str = "The engine is not running";
     /// Under [`NOT_RUNNING`].
-    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
-        again in Settings, under System.";
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then press \
+        Sign in at the top of the desk.";
     /// The session ran out.
     pub const SESSION_ENDED: &str = "The engine session ended";
     /// Under [`SESSION_ENDED`].
-    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to \
+    pub const SESSION_ENDED_DETAIL: &str = "Press Sign in at the top of the desk to \
         read the engine's data.";
     /// While reading.
     pub const READING: &str = "Reading the engine's data";
@@ -3598,8 +3636,6 @@ pub mod data {
     pub const LATER_DOWNLOADS: &str = "History downloads and their progress";
     /// Later: the expired option chains.
     pub const LATER_EXPIRED_CHAINS: &str = "Expired option chains: browse and capture";
-    /// Later: backups.
-    pub const LATER_BACKUPS: &str = "Backups and restore, with updates and rollback";
 
     /// `1,47,900`.
     #[must_use]
@@ -3663,19 +3699,19 @@ pub mod automation {
     pub const NEEDS_ENGINE: &str = "Automation needs a sign-in to the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the strategies, scheduled jobs \
-        and scan alerts the engine keeps, and the day's order audit. Sign in to the engine in \
-        Settings, under System, to read them. Nothing is shown until then.";
+        and scan alerts the engine keeps, and the day's order audit. Press Sign in at \
+        the top of the desk to read them. Nothing is shown until then.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
     pub const NOT_RUNNING: &str = "The engine is not running";
     /// Under [`NOT_RUNNING`].
-    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
-        again in Settings, under System.";
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then press \
+        Sign in at the top of the desk.";
     /// The session ran out.
     pub const SESSION_ENDED: &str = "The engine session ended";
     /// Under [`SESSION_ENDED`].
-    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to read \
+    pub const SESSION_ENDED_DETAIL: &str = "Press Sign in at the top of the desk to read \
         the engine's automation.";
     /// While reading.
     pub const READING: &str = "Reading the engine's automation";
@@ -4381,8 +4417,8 @@ pub mod agent {
     /// Without the engine.
     pub const NEEDS_ENGINE: &str = "The agent needs the engine";
     /// Under it.
-    pub const NEEDS_ENGINE_DETAIL: &str = "It runs in the engine, on this computer. Sign in to \
-        the engine in Settings, under System.";
+    pub const NEEDS_ENGINE_DETAIL: &str =
+        "It runs in the engine, on this computer. Press Sign in at the top of the desk.";
     /// The session is not Practice.
     pub const NEEDS_PRACTICE: &str = "The agent trades in Practice only";
     /// Under it.
@@ -5076,6 +5112,948 @@ pub mod strategies {
     }
 }
 
+/// Settings, Backup, Updates and Problem reports.
+pub mod upkeep {
+    use crate::en_in;
+    use crate::upkeep::{
+        AddressState, BackupReason, ReportChoice, RestoredAccounts, UpdateOutcome,
+    };
+    use flinttrade_core::Decimal;
+
+    fn count(n: u64) -> String {
+        en_in::number(Decimal::from(n), 0)
+    }
+
+    /// A file's size.
+    #[must_use]
+    pub fn size(bytes: u64) -> String {
+        const MB: u64 = 1_000_000;
+        if bytes < MB {
+            return "Under 1 MB".to_owned();
+        }
+        let mb = Decimal::from(bytes) / Decimal::from(MB);
+        format!("{} MB", en_in::number(mb, 1))
+    }
+
+    // The internet address registered with each broker.
+    /// Its heading, under Brokers.
+    pub const ADDRESS: &str = "Registered internet address";
+    /// Why it matters, and that it stops nothing.
+    pub const ADDRESS_DETAIL: &str = "Brokers take orders only from the address you registered on \
+        their API page. Type it here to see a difference before you trade. This only tells you; it \
+        never holds an order back.";
+    /// Asks for the address now.
+    pub const ADDRESS_LOOK: &str = "Check this computer";
+    /// Who is asked.
+    pub const ADDRESS_ASKS: &str = "Asks api.ipify.org, only when you press this.";
+    /// Asking.
+    pub const ADDRESS_LOOKING: &str = "Looking up this computer's address.";
+    /// The broker column.
+    pub const BROKER: &str = "Broker";
+    /// The address column.
+    pub const ADDRESS_REGISTERED: &str = "Registered";
+    /// The result column.
+    pub const ADDRESS_RESULT: &str = "This computer";
+    /// Opens the boxes of one broker.
+    pub const ADDRESS_CHANGE: &str = "Change";
+    /// The first box.
+    pub const ADDRESS_FIRST: &str = "Address";
+    /// The second box.
+    pub const ADDRESS_SPARE: &str = "Spare address, if you registered one";
+    /// How to take them away.
+    pub const ADDRESS_EMPTY: &str = "Leave both empty to remove them.";
+    /// Saves them.
+    pub const ADDRESS_SAVE: &str = "Save";
+    /// A different one was found.
+    pub const ADDRESS_WARNING: &str = "At least one broker expects another address, and would \
+        refuse orders from this computer. A VPN or a new connection changes it.";
+
+    /// This computer's address now.
+    #[must_use]
+    pub fn address_now(address: &str) -> String {
+        format!("This computer's address is {address}")
+    }
+
+    /// The addresses registered with one broker, or none.
+    #[must_use]
+    pub fn addresses(registered: &[String]) -> String {
+        if registered.is_empty() {
+            "Not typed in".to_owned()
+        } else {
+            registered.join(", ")
+        }
+    }
+
+    /// How a broker's addresses compare with this computer's.
+    #[must_use]
+    pub const fn address_state(state: AddressState) -> &'static str {
+        match state {
+            AddressState::Same => "Same",
+            AddressState::Different => "Different",
+            AddressState::NotChecked => "Not checked",
+            AddressState::NotTold => "\u{2013}",
+        }
+    }
+
+    /// The section for backups.
+    pub const BACKUP: &str = "Backup";
+    /// The section for new versions.
+    pub const UPDATES: &str = "Updates";
+    /// The section for problem reports.
+    pub const REPORTS: &str = "Problem reports";
+
+    // Shared.
+    /// The heading when the engine is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to the engine first";
+    /// Under it.
+    pub const NEEDS_ENGINE_DETAIL: &str = "The engine on this computer keeps this. Press Sign in \
+        at the top of the desk.";
+    /// While reading.
+    pub const READING: &str = "Reading";
+    /// Reads again.
+    pub const REFRESH: &str = "Refresh";
+    /// The engine has no such part.
+    pub const NOT_THERE: &str = "This engine does not have this yet. It comes with a newer \
+        FlintTrade.";
+    /// The answer was lost or could not be read.
+    pub const UNKNOWN: &str = "The engine's answer could not be read, so this may or may not \
+        have worked. Refresh to see.";
+    /// Leaves a question unanswered.
+    pub const CANCEL: &str = "Cancel";
+    /// No file or folder chooser could be opened.
+    pub const NO_PICKER: &str = "No window for choosing a file could be opened here.";
+    /// Closes FlintTrade, after its usual question.
+    pub const QUIT: &str = "Quit FlintTrade";
+
+    // Backup: setting it up.
+    /// What a backup is.
+    pub const BACKUP_DETAIL: &str = "One encrypted file with your journal, layouts, \
+        strategies, Practice account, settings and orders. It also moves FlintTrade to a new \
+        computer. Broker keys, your password and your PIN are never in it.";
+    /// The heading before a passphrase was chosen.
+    pub const CHOOSE: &str = "Choose a passphrase";
+    /// The heading when changing the choices.
+    pub const CHANGE: &str = "Change backup settings";
+    /// Opens that.
+    pub const CHANGE_THEM: &str = "Change";
+    /// What happens to a lost passphrase.
+    pub const LOST: &str = "Keep the passphrase safe. Nobody can open a backup without it, and \
+        a lost passphrase can't be recovered.";
+    /// What changing it does not do.
+    pub const OLD_KEEP_THEIRS: &str = "Backups made before still open with the passphrase they \
+        were made with.";
+    /// The box.
+    pub const PASSPHRASE: &str = "Passphrase, at least 12 characters";
+    /// The box that repeats it.
+    pub const PASSPHRASE_AGAIN: &str = "The same passphrase again";
+    /// The two differ.
+    pub const DIFFERENT: &str = "The two passphrases are different.";
+    /// It is too short.
+    pub const TOO_SHORT: &str = "Use at least 12 characters.";
+    /// Where they go.
+    pub const FOLDER: &str = "Folder";
+    /// The folder nobody chose.
+    pub const OWN_FOLDER: &str = "In FlintTrade's own folder";
+    /// What that folder does not help with.
+    pub const OWN_FOLDER_DETAIL: &str = "These don't help if this disk fails. A folder on \
+        another drive, or one your cloud drive copies, does.";
+    /// Chooses another.
+    pub const PICK_FOLDER: &str = "Choose a folder";
+    /// Goes back to the own folder.
+    pub const USE_OWN_FOLDER: &str = "Use FlintTrade's own folder";
+    /// How many daily backups are kept.
+    pub const KEEP: &str = "Daily backups to keep";
+    /// Under it.
+    pub const KEEP_DETAIL: &str = "Backups you make yourself are never deleted.";
+    /// It is no such number.
+    pub const KEEP_BAD: &str = "Type a whole number from 1 to 999.";
+    /// Whether prices go in.
+    pub const PRICES: &str = "Downloaded prices";
+    /// They do.
+    pub const PRICES_IN: &str = "Put them in";
+    /// They do not.
+    pub const PRICES_OUT: &str = "Leave them out";
+    /// Under it.
+    pub const PRICES_DETAIL: &str = "They make backups much larger, and can be downloaded \
+        again.";
+    /// Turns backups on.
+    pub const TURN_ON: &str = "Turn on daily backups";
+    /// Saves changed choices.
+    pub const SAVE: &str = "Save";
+    /// Said after either.
+    pub const SAVED: &str = "Saved. FlintTrade makes a backup each day.";
+
+    // Backup: once it is on.
+    /// Makes one.
+    pub const MAKE: &str = "Back up now";
+    /// While it does.
+    pub const MAKING: &str = "Making the backup. This can take a few minutes.";
+    /// Said after it.
+    pub const MADE: &str = "The backup is made.";
+    /// Where, how many and what.
+    #[must_use]
+    pub fn choices(folder: Option<&str>, keep: u16, prices: bool) -> String {
+        format!(
+            "{}. Keeps {} daily. {}",
+            folder.unwrap_or(OWN_FOLDER),
+            count(keep.into()),
+            if prices {
+                "Downloaded prices go in."
+            } else {
+                "Downloaded prices are left out."
+            }
+        )
+    }
+    /// The last one failed.
+    #[must_use]
+    pub fn last_failed(at: &str, why: &str) -> String {
+        format!("The backup of {at} was not made: {why}")
+    }
+    /// Files the last one lacks.
+    #[must_use]
+    pub fn missing(n: usize) -> String {
+        if n == 1 {
+            "The last backup is without one file it should hold.".to_owned()
+        } else {
+            format!("The last backup is without {n} files it should hold.")
+        }
+    }
+    /// Over the list.
+    pub const BACKUPS: &str = "Backups";
+    /// The list is empty.
+    pub const NONE_YET: &str = "None yet.";
+    /// A column: when it was made.
+    pub const WHEN: &str = "Made";
+    /// A column: why.
+    pub const WHY: &str = "Why";
+    /// A column: its size.
+    pub const SIZE: &str = "Size";
+    /// Why a backup was made.
+    #[must_use]
+    pub const fn reason(reason: BackupReason) -> &'static str {
+        match reason {
+            BackupReason::Daily => "Daily",
+            BackupReason::BeforeUpdate => "Before an update",
+            BackupReason::Asked => "You asked",
+            BackupReason::Other => "Another reason",
+        }
+    }
+    /// Opens one from the list.
+    pub const USE: &str = "Check or restore";
+    /// Opens a file.
+    pub const OPEN_FILE: &str = "Open a backup file";
+
+    // Restoring.
+    /// The heading.
+    pub const RESTORE: &str = "Check or restore a backup";
+    /// The box.
+    pub const ITS_PASSPHRASE: &str = "The passphrase it was made with";
+    /// Reads it through.
+    pub const CHECK: &str = "Check it";
+    /// Said after that.
+    pub const CHECKED: &str = "This backup opens, and every file in it is whole.";
+    /// Restores it.
+    pub const RESTORE_IT: &str = "Restore at the next start";
+    /// What restoring does.
+    pub const RESTORE_DETAIL: &str = "Your files go back to how they were in the backup. The \
+        ones it replaces are kept aside, never deleted. On this computer your broker accounts, \
+        password, PIN, stop button and record of orders stay as they are now. On a new \
+        computer you connect each broker again.";
+    /// While either is done.
+    pub const OPENING: &str = "Opening the backup. This can take a few minutes.";
+    /// One waits.
+    #[must_use]
+    pub fn restore_waits(made: &str) -> String {
+        format!("The backup of {made} goes in when FlintTrade next starts.")
+    }
+    /// Takes that back.
+    pub const DONT_RESTORE: &str = "Don't restore it";
+    /// Said after that.
+    pub const NOT_RESTORED: &str = "Nothing will be restored.";
+    /// The last one went well.
+    #[must_use]
+    pub fn restored(at: &str, files: u64, accounts: Option<RestoredAccounts>) -> String {
+        let files = if files == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{} files", count(files))
+        };
+        let accounts = match accounts {
+            Some(RestoredAccounts::ToConnect) => " Connect each broker again under Brokers.",
+            Some(RestoredAccounts::Kept) | None => "",
+        };
+        format!("A backup was restored on {at}: {files}.{accounts}")
+    }
+    /// Where the replaced files are.
+    #[must_use]
+    pub fn replaced(dir: &str) -> String {
+        format!("The files it replaced are in {dir}")
+    }
+    /// It failed.
+    #[must_use]
+    pub fn restore_failed(at: &str, why: &str) -> String {
+        format!("The restore of {at} changed nothing: {why}")
+    }
+
+    // Updates.
+    /// The version that runs.
+    #[must_use]
+    pub fn version(version: &str) -> String {
+        format!("FlintTrade {version}")
+    }
+    /// It cannot update itself.
+    pub const FROM_SOURCE: &str = "This FlintTrade was built from source, so it can't update \
+        itself. Pull the newer code and build it again.";
+    /// Nothing newer is known.
+    pub const NEWEST: &str = "No newer version was seen.";
+    /// Looks.
+    pub const LOOK: &str = "Look for a new version";
+    /// While it does.
+    pub const LOOKING: &str = "Asking GitHub";
+    /// Something newer.
+    #[must_use]
+    pub fn found(version: &str) -> String {
+        format!("Version {version} is out")
+    }
+    /// Opens its page.
+    pub const WHAT_CHANGED: &str = "See what changed";
+    /// Downloads it.
+    #[must_use]
+    pub fn download(bytes: u64) -> String {
+        format!("Download ({})", size(bytes))
+    }
+    /// While it does.
+    pub const DOWNLOADING: &str = "Downloading it and checking GitHub's proof of who built it. \
+        This can take a few minutes.";
+    /// It is there.
+    #[must_use]
+    pub fn ready(version: &str) -> String {
+        format!("Version {version} is downloaded and checked")
+    }
+    /// What installing does.
+    pub const INSTALL_DETAIL: &str = "FlintTrade backs your files up, closes, installs the new \
+        version and opens it. If that does not start, this version comes back with your files.";
+    /// Installs it.
+    #[must_use]
+    pub fn install(version: &str) -> String {
+        format!("Install {version}")
+    }
+    /// Installs although now is not a good time.
+    pub const INSTALL_ANYWAY: &str = "Install anyway";
+    /// Goes back although now is not a good time.
+    pub const GO_BACK_ANYWAY: &str = "Go back anyway";
+    /// Over going back.
+    pub const GO_BACK: &str = "Go back a version";
+    /// Goes back.
+    #[must_use]
+    pub fn back_to(version: &str) -> String {
+        format!("Go back to {version}")
+    }
+    /// What it does.
+    pub const BACK_DETAIL: &str = "FlintTrade closes, puts the version before back and opens it.";
+    /// It needs the older files.
+    pub const BACK_OLDER_FILES: &str = "That version can't read today's files, so yours go back \
+        to how they were at the update. What you added since is kept aside.";
+    /// Whether it looks by itself.
+    pub const BY_ITSELF: &str = "Look once a day";
+    /// Under it.
+    pub const BY_ITSELF_DETAIL: &str = "Looking only asks GitHub for the list of versions. \
+        Nothing is ever downloaded or installed until you say so.";
+    /// It waits for the desk to close.
+    pub const WAITS_FOR_CLOSE: &str = "An update waits for FlintTrade to close.";
+    /// How the last one ended.
+    #[must_use]
+    pub fn ended(outcome: UpdateOutcome, wanted: &str, from: &str) -> String {
+        match outcome {
+            UpdateOutcome::Done => format!("FlintTrade went from {from} to {wanted}."),
+            UpdateOutcome::PutBack => {
+                format!("Version {wanted} did not start, so {from} is back with your files.")
+            }
+            UpdateOutcome::Unchanged => {
+                format!("Version {wanted} was not installed. Nothing was changed.")
+            }
+            UpdateOutcome::NeedsHelp => {
+                format!("Neither {wanted} nor {from} could be started. Install one by hand.")
+            }
+        }
+    }
+    /// Over the tables.
+    pub const RULES: &str = "Exchange rules and charges";
+    /// Which set is in use.
+    #[must_use]
+    pub fn rules(in_use: u32, next: Option<u32>) -> String {
+        next.map_or_else(
+            || format!("Set {in_use} is in use."),
+            |next| format!("Set {in_use} is in use. Set {next} is used from the next start."),
+        )
+    }
+    /// A newer set needs a newer version.
+    pub const RULES_NEED_UPDATE: &str = "A newer set is out, and needs a newer FlintTrade.";
+
+    // Problem reports.
+    /// What a report is.
+    pub const REPORT_DETAIL: &str = "A short report says what failed and nothing about you: no \
+        names, accounts, keys, orders, amounts or symbols. You see all of it before it goes.";
+    /// None can be sent yet.
+    pub const CANT_SEND: &str = "Nothing is sent today. The page that will receive reports does \
+        not exist yet, so they stay on this computer. You can open one as a GitHub issue \
+        yourself.";
+    /// Over the choice.
+    pub const WHEN_SENT: &str = "When FlintTrade crashes";
+    /// A choice.
+    #[must_use]
+    pub const fn choice(choice: ReportChoice) -> &'static str {
+        match choice {
+            ReportChoice::Ask => "Ask me each time",
+            ReportChoice::Send => "Send without asking",
+            ReportChoice::Never => "Never",
+        }
+    }
+    /// What it means.
+    #[must_use]
+    pub const fn choice_detail(choice: ReportChoice) -> &'static str {
+        match choice {
+            ReportChoice::Ask => "A report waits here until you send or delete it.",
+            ReportChoice::Send => {
+                "Crash reports go by themselves. Anything you write still waits for you."
+            }
+            ReportChoice::Never => "No crash reports are written, and none waits.",
+        }
+    }
+    /// What choosing Never does.
+    pub const NEVER_DELETES: &str = "Never also deletes the reports that wait.";
+    /// Starts one.
+    pub const WRITE: &str = "Report a problem";
+    /// Where it happened.
+    pub const WHERE: &str = "Where it happened";
+    /// The broker it concerns.
+    pub const WHICH_BROKER: &str = "Broker, if it concerns one";
+    /// The error code's box.
+    pub const CODE: &str = "Error code, if one was shown";
+    /// The note's box.
+    pub const NOTE: &str = "What happened";
+    /// Under it.
+    pub const NOTE_DETAIL: &str = "Numbers, emails, links, file paths and keys are taken out. \
+        A person's name can't be recognised, so don't write one.";
+    /// Writes it.
+    pub const SHOW_REPORT: &str = "Write the report";
+    /// Said after that.
+    pub const WRITTEN: &str = "The report is below. Read it before you share it.";
+    /// Over those that wait.
+    pub const WAITING: &str = "Waiting for you";
+    /// None does.
+    pub const NONE_WAITING: &str = "No reports are waiting.";
+    /// Sends one.
+    pub const SEND: &str = "Send";
+    /// Said after that.
+    pub const SENT_NOW: &str = "The report was sent.";
+    /// Opens GitHub's form.
+    pub const GITHUB: &str = "Open as a GitHub issue";
+    /// What that means.
+    pub const GITHUB_DETAIL: &str = "A GitHub issue is public and shows your GitHub name. Read \
+        the report first: a person's name in your note can't be recognised.";
+    /// Adds words to one.
+    pub const ADD_NOTE: &str = "Add a note";
+    /// Keeps them.
+    pub const SAVE_NOTE: &str = "Save the note";
+    /// Deletes one.
+    pub const DELETE: &str = "Delete";
+    /// Over those that went.
+    pub const SENT: &str = "Sent";
+
+    /// The parts of the app a report can name: its name in the request, and
+    /// the word shown.
+    pub const SCREENS: [(&str, &str); 20] = [
+        ("agent", "AI agent"),
+        ("automation", "Automation"),
+        ("backtest", "Backtest"),
+        ("backup", "Backup"),
+        ("brokers", "Brokers"),
+        ("chart", "Chart"),
+        ("sign_in", "Sign-in"),
+        ("journal", "Journal"),
+        ("learn", "Learn"),
+        ("news", "News"),
+        ("options", "Options"),
+        ("order", "Order"),
+        ("orders", "Orders"),
+        ("portfolio", "Portfolio"),
+        ("remote", "Remote access"),
+        ("safety", "Safety"),
+        ("settings", "Settings"),
+        ("updates", "Updates"),
+        ("watchlist", "Watchlist"),
+        ("other", "Somewhere else"),
+    ];
+
+    /// The brokers a report can name, in the same way.
+    pub const BROKERS: [(&str, &str); 8] = [
+        ("delta", "Delta Exchange"),
+        ("dhan", "Dhan"),
+        ("groww", "Groww"),
+        ("indmoney", "INDmoney"),
+        ("kotakneo", "Kotak Neo"),
+        ("tradesmart", "TradeSmart"),
+        ("upstox", "Upstox"),
+        ("zerodha", "Zerodha"),
+    ];
+}
+
+/// Words for testing a strategy on past prices.
+pub mod strategy_test {
+    use crate::en_in;
+    use flinttrade_core::Decimal;
+
+    fn count(n: u64) -> String {
+        en_in::number(Decimal::from(n), 0)
+    }
+
+    /// The menu's part, and what opens it.
+    pub const TEST: &str = "Test";
+    /// Opens it for a script nothing was made of.
+    pub const TEST_SCRIPT: &str = "Test the script as it is";
+    /// The page's title.
+    #[must_use]
+    pub fn title(name: &str) -> String {
+        format!("Test {name}")
+    }
+    /// Under it.
+    pub const DETAIL: &str = "It runs on past prices on this computer. No order is sent.";
+    /// Some of its lines were not converted.
+    #[must_use]
+    pub fn missing(n: usize) -> String {
+        if n == 1 {
+            "One line that affects orders was not converted, so the test runs without it."
+                .to_owned()
+        } else {
+            format!(
+                "{n} lines that affect orders were not converted, so the test runs without them."
+            )
+        }
+    }
+    /// A script with no name of its own.
+    pub const YOUR_SCRIPT: &str = "your script";
+
+    // What is asked.
+    /// Over what it trades.
+    pub const TRADES: &str = "What it trades";
+    /// The share's box.
+    pub const FIND_SHARE: &str = "Find a share by its code or company";
+    /// Over the days.
+    pub const DAYS: &str = "Days to test";
+    /// A preset.
+    pub const MONTH: &str = "1 month";
+    /// A preset.
+    pub const QUARTER: &str = "3 months";
+    /// A preset.
+    pub const YEAR: &str = "1 year";
+    /// A preset.
+    pub const THREE_YEARS: &str = "3 years";
+    /// The first day's box.
+    pub const FROM: &str = "From";
+    /// The last day's.
+    pub const TO: &str = "To";
+    /// How a day is written.
+    pub const DAY_HINT: &str = "2026-01-31";
+    /// The money's box.
+    pub const MONEY: &str = "Starting money, in rupees";
+    /// Under it.
+    pub const MONEY_DETAIL: &str = "Only needed if the size depends on it.";
+    /// Over the other platform's trades.
+    pub const COMPARE: &str = "Compare with TradingView";
+    /// Under it.
+    pub const COMPARE_DETAIL: &str = "Optional. In TradingView open List of trades, export it, \
+        and open the file here. Each trade is then laid beside ours.";
+    /// Picks the file.
+    pub const OPEN_LIST: &str = "Open the list";
+    /// Takes it away.
+    pub const NO_LIST: &str = "Remove the list";
+    /// Over the time zones.
+    pub const ZONE: &str = "Time zone of that chart";
+    /// UTC+5:30.
+    pub const INDIA: &str = "India";
+    /// UTC.
+    pub const UTC: &str = "UTC";
+    /// Starts it.
+    pub const RUN: &str = "Run the test";
+    /// While it is started.
+    pub const STARTING: &str = "Starting";
+    /// No share or index is chosen.
+    pub const NEEDS_SHARE: &str = "Choose what it trades.";
+    /// A day does not read, or they are the wrong way round.
+    pub const NEEDS_DAYS: &str = "Write both days as 2026-01-31, the first one first.";
+    /// The money does not read.
+    pub const NEEDS_MONEY: &str = "Write the money as a number above zero, or leave it empty.";
+
+    // The download a script needs.
+    /// It is not there.
+    #[must_use]
+    pub fn needs_python(megabytes: u64) -> String {
+        format!("Testing a script needs a {megabytes} MB download, once.")
+    }
+    /// Under it.
+    pub const NEEDS_PYTHON_DETAIL: &str = "It is Python, sealed off from your files, your \
+        brokers and the internet.";
+    /// Gets it.
+    pub const DOWNLOAD: &str = "Download";
+    /// While it comes.
+    pub const DOWNLOADING: &str = "Downloading";
+    /// So much of so much.
+    #[must_use]
+    pub fn arrived(done: u64, of: u64) -> String {
+        format!("{done} of {of} MB")
+    }
+    /// It did not come.
+    #[must_use]
+    pub fn download_failed(code: &str) -> &'static str {
+        match code {
+            "python_different" => "The download was not the expected file, so it was thrown away.",
+            "python_not_saved" => "The download could not be saved. Is the disk full?",
+            _ => "The download did not finish. Check the internet and try again.",
+        }
+    }
+
+    // While it runs.
+    /// Its prices are read.
+    pub const PRICES: &str = "Getting past prices";
+    /// It runs.
+    pub const RUNNING: &str = "Running the strategy";
+    /// Ends it.
+    pub const STOP: &str = "Stop";
+    /// Under the bar, the first time.
+    pub const PRICES_DETAIL: &str = "The first test of a share takes longest. Its prices are \
+        then kept.";
+
+    // How it ended without a result.
+    /// The heading.
+    pub const NO_RESULT: &str = "The test did not finish";
+    /// The person ended it.
+    pub const STOPPED: &str = "You stopped the test.";
+    /// The engine can't.
+    pub const NOT_THERE: &str = "This engine can't test strategies. It is an older one, or it \
+        runs on Windows, where this is still to come.";
+    /// The answer was lost.
+    pub const LOST: &str = "The engine did not answer. Try again.";
+    /// Goes back to what was asked.
+    pub const CHANGE: &str = "Change the test";
+
+    /// Why a test was not started or has no result, by the engine's code.
+    #[must_use]
+    pub fn failed(code: &str) -> &'static str {
+        match code {
+            "history_sign_in_needed" => {
+                "Past prices come from Upstox. Sign in to Upstox and run it again."
+            }
+            "history_busy" => "Upstox asked us to slow down. Wait a minute and run it again.",
+            "history_unavailable" => "Upstox did not answer. Try again in a while.",
+            "history_not_kept" => "The prices could not be saved. Is the disk full?",
+            "no_history" => "There are no prices for those days.",
+            "strategy_not_found" => "The strategy is no longer there.",
+            "strategy_mistakes" => "The strategy has mistakes. Correct them in the editor first.",
+            "strategy_stopped" => "The strategy was stopped by one of its own rules.",
+            "test_running" => "Another test is running. Wait for it to end.",
+            "test_too_slow" => "It took too long, so it was ended.",
+            "bad_days" => "Those days can't be tested.",
+            "bad_list" => "The list of trades could not be read.",
+            "lot_size_needed" => "Only shares and indices can be tested here for now.",
+            "python_not_installed" => "The download for scripts is not there yet.",
+            "script_program_missing" => "This copy of FlintTrade can't test scripts.",
+            _ => "Something went wrong in the test.",
+        }
+    }
+
+    // What it found.
+    /// So many trades.
+    #[must_use]
+    pub fn trades(n: u64) -> String {
+        match n {
+            0 => "It made no trades".to_owned(),
+            1 => "It made 1 trade".to_owned(),
+            n => format!("It made {} trades", count(n)),
+        }
+    }
+    /// On which candles.
+    #[must_use]
+    pub fn on(candles: u64, from: &str, to: &str) -> String {
+        format!("{} candles, {from} to {to}", count(candles))
+    }
+    /// Always with the result.
+    pub const NO_CHARGES: &str = "These trades have no charges and no slippage. They are for \
+        comparing the rules, not a forecast of profit.";
+    /// Under the trades, when more were made.
+    #[must_use]
+    pub fn last_shown(shown: u64, of: u64) -> String {
+        format!("The last {} of {} trades", count(shown), count(of))
+    }
+    /// Still held.
+    #[must_use]
+    pub fn still_open(units: &str) -> String {
+        format!("{units} units were still open at the end.")
+    }
+    /// Orders that were not made, by why.
+    #[must_use]
+    pub fn not_made(n: u64, why: &str) -> String {
+        if n == 1 {
+            format!("1 entry was left out: {why}.")
+        } else {
+            format!("{} entries were left out: {why}.", count(n))
+        }
+    }
+    /// Why an entry was not made, by the engine's code.
+    #[must_use]
+    pub fn why_not(code: &str) -> &'static str {
+        match code {
+            "no_size" => "its size came to less than one lot",
+            "no_price" => "a price it needs was missing",
+            "no_equity" => "its size needs the starting money",
+            "too_many_open" => "as many were open as the strategy allows",
+            "too_many_today" => "the day's entries were used up",
+            "too_late" => "it was past the time for new entries",
+            _ => "the test's rules refused it",
+        }
+    }
+
+    // The comparison.
+    /// Its heading.
+    #[must_use]
+    pub fn verdict(label: crate::engine::TestLabel, same: u64, theirs: u64) -> String {
+        use crate::engine::TestLabel;
+        match label {
+            TestLabel::Matches => format!("All {} trades match TradingView", count(same)),
+            TestLabel::MatchesExcept => format!(
+                "{} of {} trades match TradingView",
+                count(same),
+                count(theirs)
+            ),
+            TestLabel::DoesNotMatch => format!(
+                "It does not match TradingView: {} of {} trades are the same",
+                count(same),
+                count(theirs)
+            ),
+            TestLabel::NotCompared => "There was nothing to compare".to_owned(),
+        }
+    }
+    /// The likely reason, already a sentence.
+    #[must_use]
+    pub fn likely(reason: &str) -> String {
+        format!("Likely reason: {reason}")
+    }
+    /// A figure: the same.
+    pub const SAME: &str = "The same";
+    /// A figure: only there.
+    pub const THEIRS: &str = "TradingView";
+    /// A figure: only here.
+    pub const OURS: &str = "FlintTrade";
+    /// Trades not compared.
+    #[must_use]
+    pub fn outside(outside: u64, open: u64) -> Option<String> {
+        match (outside, open) {
+            (0, 0) => None,
+            (n, 0) => Some(format!(
+                "{} of TradingView's trades are on other days.",
+                count(n)
+            )),
+            (0, n) => Some(format!(
+                "{} of TradingView's trades were still open.",
+                count(n)
+            )),
+            (days, open) => Some(format!(
+                "{} of TradingView's trades are on other days and {} were still open.",
+                count(days),
+                count(open)
+            )),
+        }
+    }
+    /// Over the trades that differ.
+    pub const DIFFERENCES: &str = "Trades that differ";
+    /// Over all trades.
+    pub const ALL_TRADES: &str = "Trades";
+    /// What differs about a trade, by the engine's code.
+    #[must_use]
+    pub fn differs(kind: &str) -> &'static str {
+        match kind {
+            "only_theirs" => "Only in TradingView",
+            "only_ours" => "Only in FlintTrade",
+            "entry_time" => "Entry time",
+            "entry_price" => "Entry price",
+            "exit_time" => "Exit time",
+            "exit_price" => "Exit price",
+            "units" => "Size",
+            _ => "Something else",
+        }
+    }
+    /// The column of what differs.
+    pub const COL_DIFFERS: &str = "What differs";
+    /// A column.
+    pub const COL_SIDE: &str = "Side";
+    /// A column.
+    pub const COL_UNITS: &str = "Units";
+    /// A column.
+    pub const COL_ENTRY: &str = "Entry";
+    /// A column.
+    pub const COL_EXIT: &str = "Exit";
+    /// A column.
+    pub const COL_CLOSED: &str = "Closed by";
+    /// A column.
+    pub const COL_POINTS: &str = "Points";
+    /// Bought first.
+    pub const LONG: &str = "Buy";
+    /// Sold first.
+    pub const SHORT: &str = "Sell";
+    /// A trade's entry or exit: when and at what price.
+    #[must_use]
+    pub fn at(time: &str, price: &str) -> String {
+        format!("{price} on {time}")
+    }
+    /// What closed a trade, by the engine's code.
+    #[must_use]
+    pub fn closed_by(code: &str) -> &'static str {
+        match code {
+            "reverse" => "An entry the other way",
+            "stop" => "Stop",
+            "target" => "Target",
+            "trail" => "Trailing stop",
+            _ => "Strategy",
+        }
+    }
+
+    // A script.
+    /// It asked for what a test can't give.
+    #[must_use]
+    pub fn not_possible(what: &str) -> String {
+        format!("The script asked for something a test can't give: {what}")
+    }
+    /// It failed.
+    pub const SCRIPT_FAILED: &str = "The script failed. Its own words are below.";
+    /// It worked too long.
+    pub const SCRIPT_SLOW: &str = "The script worked too long on one candle, so it was ended.";
+    /// It was stopped.
+    #[must_use]
+    pub fn script_stopped(why: &str) -> String {
+        format!("The script was ended: {why}")
+    }
+    /// Over what the result depends on.
+    pub const NOTES: &str = "What this depends on";
+    /// Over what the script printed.
+    pub const PRINTED: &str = "What the script printed";
+}
+
+/// Words for the Learn window.
+pub mod learn {
+    /// The window.
+    pub const TITLE: &str = "Learn";
+    /// The menu's first group.
+    pub const EVERYTHING: &str = "Everything";
+    /// Every lesson.
+    pub const ALL_LESSONS: &str = "All lessons";
+    /// The trading words.
+    pub const WORDS: &str = "Trading words";
+    /// The menu's second group: lessons by what a person trades.
+    pub const BY_KIND: &str = "What you trade";
+
+    /// Someone new.
+    pub const LEARNER: &str = "New to trading";
+    /// Scalpers.
+    pub const SCALPER: &str = "Scalping";
+    /// Shares bought and sold the same day.
+    pub const INTRADAY_SHARES: &str = "Shares in a day";
+    /// Option buyers.
+    pub const OPTION_BUYER: &str = "Buying options";
+    /// Option sellers.
+    pub const OPTION_SELLER: &str = "Selling options";
+    /// People who hold shares.
+    pub const HOLDER: &str = "Holding shares";
+    /// Buy today, sell tomorrow.
+    pub const OVERNIGHT: &str = "Overnight";
+    /// Swing traders.
+    pub const SWING: &str = "Swing trading";
+    /// People who bring a portfolio back to its shares on dates.
+    pub const REBALANCER: &str = "Rebalancing";
+    /// Margin trading facility.
+    pub const MTF: &str = "MTF";
+    /// Futures traders.
+    pub const FUTURES: &str = "Futures";
+    /// Arbitrage.
+    pub const ARBITRAGE: &str = "Arbitrage";
+    /// Results and news.
+    pub const RESULTS_NEWS: &str = "Results and news";
+    /// IPOs, dividends, splits.
+    pub const IPO_EVENTS: &str = "IPOs and events";
+    /// Commodities and currency.
+    pub const COMMODITY_CURRENCY: &str = "MCX and currency";
+    /// People who run strategies.
+    pub const ALGO: &str = "Strategies";
+    /// Crypto futures.
+    pub const CRYPTO: &str = "Crypto futures";
+
+    /// Over the exercise.
+    pub const TRY_IT: &str = "Try it";
+    /// Over what a lesson's facts come from.
+    pub const SOURCES: &str = "Sources";
+    /// Back to the list.
+    pub const BACK: &str = "Back to the lessons";
+    /// The lesson before.
+    pub const PREVIOUS: &str = "Previous";
+    /// Marks the lesson read and shows the next.
+    pub const READ_NEXT: &str = "Mark as read, next lesson";
+    /// Marks the last lesson read.
+    pub const READ: &str = "Mark as read";
+    /// Marks a read lesson as not read.
+    pub const NOT_READ: &str = "Mark as not read";
+    /// On a lesson read.
+    pub const DONE: &str = "Read";
+    /// The words' search box, empty.
+    pub const FIND_WORD: &str = "Find a word, such as margin or strike";
+    /// No word matches.
+    pub const NO_WORD: &str = "No word matches";
+    /// Under it.
+    pub const NO_WORD_DETAIL: &str = "Try a shorter word, or clear the box to see them all.";
+
+    /// The lessons' column.
+    pub const LESSON: &str = "Lesson";
+    /// The column of who a lesson is for.
+    pub const FOR: &str = "For";
+    /// The column of how long it takes.
+    pub const TIME: &str = "Time";
+    /// A lesson for every kind of trader.
+    pub const EVERYONE: &str = "Everyone";
+
+    /// Who a lesson is for: two kinds by name, the rest counted.
+    #[must_use]
+    pub fn who(kinds: &[&str]) -> String {
+        match kinds {
+            [] => EVERYONE.to_owned(),
+            [one] => (*one).to_owned(),
+            [one, two] => format!("{one}, {two}"),
+            [one, two, rest @ ..] => format!("{one}, {two} and {} more", rest.len()),
+        }
+    }
+
+    /// How far a person is through a list of lessons.
+    #[must_use]
+    pub fn progress(read: usize, of: usize) -> String {
+        format!("{read} of {of} read")
+    }
+
+    /// How long a lesson, or what is left of a list, takes.
+    #[must_use]
+    pub fn minutes(minutes: u32) -> String {
+        format!("{minutes} min")
+    }
+
+    /// What is left of a list.
+    #[must_use]
+    pub fn left(minutes: u32) -> String {
+        format!("about {minutes} min left")
+    }
+
+    /// The day a lesson's facts were last checked, already written out.
+    #[must_use]
+    pub fn checked(day: &str) -> String {
+        format!("Facts checked {day}")
+    }
+}
+
 /// Words for the strategy editor: a saved strategy as blocks and as code.
 pub mod strategy_editor {
     // The parts.
@@ -5489,8 +6467,7 @@ pub mod practice {
 
     // Why Practice cannot be chosen, or why the desk left it.
     /// Not signed in to the engine.
-    pub const BLOCKED_SIGNED_OUT: &str =
-        "Sign in to the engine in Settings, under System, to use Practice.";
+    pub const BLOCKED_SIGNED_OUT: &str = "Press Sign in at the top of the desk to use Practice.";
     /// Signed in, but the session's mode has not been read yet.
     pub const BLOCKED_NOT_READ: &str = "Checking the engine's mode. Try again in a moment.";
     /// The last reading of the session's mode is too old.
@@ -5527,6 +6504,9 @@ pub mod practice {
     /// Refused: its live price is too old.
     pub const REFUSED_STALE_PRICE: &str =
         "The live price is more than 30 seconds old. Nothing was sent.";
+    /// Refused at the market: the contract's price step is not known.
+    pub const REFUSED_NO_STEP: &str = "The step this contract's prices move in is not known yet, \
+        so a price just past the best one can't be worked out. Use LIMIT. Nothing was sent.";
     /// Refused at the send: the engine is not running.
     pub const REFUSED_NOT_RUNNING: &str = "The engine is not running. Nothing was sent.";
     /// The engine refused it and gave no reason.
@@ -5593,6 +6573,37 @@ pub mod practice {
     #[must_use]
     pub fn pnl_of(positions: usize) -> String {
         format!("Practice P&L ({positions})")
+    }
+
+    // The P&L dashboard.
+    /// The account's whole P&L.
+    pub const TOTAL: &str = "Practice P&L";
+    /// Under it: since when it counts.
+    pub const SINCE_RESET: &str = "Since the account was last reset";
+    /// Charges estimated on the fills.
+    pub const EST_CHARGES: &str = "Estimated charges";
+    /// The P&L with those charges taken off.
+    pub const AFTER_CHARGES: &str = "After charges";
+    /// The line of the P&L through the day.
+    pub const TODAY_LINE: &str = "Today";
+    /// Before the line has two points to join.
+    pub const LINE_STARTS: &str = "The line starts in a few seconds. It is drawn while FlintTrade \
+        is open, so it has no part from before.";
+    /// The positions by what they made.
+    pub const BY_POSITION: &str = "By position";
+    /// The positions with their quantities and prices.
+    pub const DETAILS: &str = "Positions";
+    /// The button that opens the Journal, for the days before.
+    pub const OPEN_JOURNAL: &str = "Open Journal";
+    /// Beside today's line: `High +₹900 · Low -₹120`.
+    #[must_use]
+    pub fn high_low(high: &str, low: &str) -> String {
+        format!("High {high} · Low {low}")
+    }
+    /// Under the open P&L: `2 up, 1 down`.
+    #[must_use]
+    pub fn up_down(up: usize, down: usize) -> String {
+        format!("{up} up, {down} down")
     }
     /// The Practice book has not been read yet.
     pub const NOT_READ: &str = "Reading the Practice account…";
@@ -5708,6 +6719,9 @@ pub mod ticket {
     pub const PRICE_NONE: &str = "No live price is streaming for it.";
     /// Its live price is too old.
     pub const PRICE_STALE: &str = "Its live price is more than 30 seconds old.";
+    /// At the market, its price step not known.
+    pub const PRICE_NO_STEP: &str = "The step this contract's prices move in is not known yet, so \
+        MARKET can't be priced. Use LIMIT.";
     /// A Practice future: at market.
     pub const MARKET_AT_LIVE: &str = "MARKET, filled at the live price.";
     /// A Practice option: a limit at the live price.
@@ -5717,8 +6731,7 @@ pub mod ticket {
     pub const LIMIT_PAST_BEST: &str = "Goes as a LIMIT just past the best price, so it fills at \
         once unless the price runs away.";
     /// The Live layout: a limit within the band.
-    pub const LIVE_LIMIT: &str =
-        "Every Live order is a LIMIT within the price band. Prices move to the 0.05 tick.";
+    pub const LIVE_LIMIT: &str = "Every Live order is a LIMIT within the price band.";
     /// The estimated value's label.
     pub const ESTIMATED_VALUE: &str = "Estimated value";
     /// The price band's label.
@@ -5753,11 +6766,38 @@ pub mod ticket {
     pub fn units(lots: &str, units: &str) -> String {
         format!("{lots} · {units} units")
     }
-    /// A typed limit off the tick: `Goes as ₹181.10, on the 0.05 tick.`
+    /// A typed limit between two price steps: `Goes as ₹181.10. Prices here
+    /// move in steps of ₹0.05.`
     #[must_use]
-    pub fn snapped(price: &str) -> String {
-        format!("Goes as {price}, on the 0.05 tick.")
+    pub fn snapped(price: &str, step: &str) -> String {
+        format!("Goes as {price}. Prices here move in steps of {step}.")
     }
+    /// The quantity's label for a share.
+    pub const SHARES: &str = "Shares";
+    /// A count of shares: `1 share`, `40 shares`.
+    #[must_use]
+    pub fn shares(count: &str, one: bool) -> String {
+        if one {
+            format!("{count} share")
+        } else {
+            format!("{count} shares")
+        }
+    }
+    /// A share and where it trades: `ITC on NSE`.
+    #[must_use]
+    pub fn share(symbol: &str, exchange: &str) -> String {
+        format!("{symbol} on {exchange}")
+    }
+    /// Shares that do not read as a whole number.
+    pub const SHARES_NOT_READ: &str = "Shares must be a whole number, 1 or more.";
+    /// Shares held to the most one order may carry.
+    pub const SHARES_HELD_HIGH: &str = "Held to 50,000 shares, the most one order may have.";
+    /// Shares held to the fewest one order may carry.
+    pub const SHARES_HELD_LOW: &str = "Held to 1 share, the fewest one order may carry.";
+    /// One less share.
+    pub const FEWER_SHARES: &str = "One share fewer";
+    /// One more share.
+    pub const MORE_SHARES: &str = "One share more";
     /// Lots held to the most one order may carry.
     pub const LOTS_HELD_HIGH: &str = "Held to the most lots one order may have.";
     /// Lots held to the fewest one order may carry.
@@ -7072,19 +8112,18 @@ pub mod evaluation {
     pub const NEEDS_ENGINE: &str = "Evaluation needs a sign-in to the engine";
     /// Under [`NEEDS_ENGINE`].
     pub const NEEDS_ENGINE_DETAIL: &str = "This window shows the decision model's state, the \
-        engine's model runs with their backtests and forward tests, and its adoptions. Sign in \
-        to the engine in Settings, under System, to read them.";
+        engine's model runs with their backtests and forward tests, and its adoptions. Press Sign in at the top of the desk to read them.";
     /// Opens Settings at System.
     pub const OPEN_SYSTEM: &str = "Open System settings";
     /// The engine stopped answering.
     pub const NOT_RUNNING: &str = "The engine is not running";
     /// Under [`NOT_RUNNING`].
-    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then sign in \
-        again in Settings, under System.";
+    pub const NOT_RUNNING_DETAIL: &str = "Start FlintTrade on this computer, then press \
+        Sign in at the top of the desk.";
     /// The session ran out.
     pub const SESSION_ENDED: &str = "The engine session ended";
     /// Under [`SESSION_ENDED`].
-    pub const SESSION_ENDED_DETAIL: &str = "Sign in again in Settings, under System, to read \
+    pub const SESSION_ENDED_DETAIL: &str = "Press Sign in at the top of the desk to read \
         the engine's evaluations.";
     /// While reading.
     pub const READING: &str = "Reading the engine's evaluations";
@@ -7438,8 +8477,8 @@ pub mod evaluation {
     /// The engine holds no adoption this session may read.
     pub const NO_ADOPTIONS: &str = "The engine holds no adoption this session may read.";
     /// The session may not read the list.
-    pub const LIST_NOT_ALLOWED: &str = "This engine session may not read this list. Sign in \
-        again in Settings, under System, with the account password.";
+    pub const LIST_NOT_ALLOWED: &str = "This engine session may not read this list. Sign out \
+        in Settings, under System, then sign in again with the account password.";
     /// Under the id boxes.
     pub const BY_ID: &str = "Or type an id the terminal shows.";
     /// A model run with no trials yet.
@@ -8365,6 +9404,7 @@ mod tests {
             desk::TEMPLATE_HOLDINGS_DETAIL,
             desk::TEMPLATE_STRATEGIES_DETAIL,
             desk::WIDGETS_DETAIL,
+            desk::ADD_HERE,
             desk::COMING_DETAIL,
             desk::HOTKEYS_OFF,
             desk::HOTKEYS_ON,
@@ -8892,6 +9932,7 @@ mod tests {
             desk::CREDIT,
             desk::AT_MARKET,
             desk::EMPTY_BASKET,
+            desk::NO_STRATEGY_STRIKES,
             desk::LEGS_SENT,
             desk::AT_EXPIRY,
             desk::TARGET_DAY,
@@ -8939,6 +9980,7 @@ mod tests {
             desk::HEATMAP_SHADING,
             desk::LEG_ADDED,
             desk::BASKET_FULL,
+            desk::BASKET_OTHER_UNDERLYING,
             desk::EMPTY_BASKET_DETAIL,
             desk::BASKET_DETAIL,
             desk::BASKET_EMPTY_REFUSED,
@@ -8949,6 +9991,7 @@ mod tests {
             desk::PAYOFF_DETAIL,
             desk::NEAREST_IV_NOTE,
             desk::STRATEGY_DETAIL,
+            desk::NO_STRATEGY_STRIKES_DETAIL,
             desk::PNL_DASHBOARD_DETAIL,
         ];
         for word in labels.iter().chain(sentences.iter()) {
@@ -9685,7 +10728,6 @@ mod tests {
             d::LATER_DOWNLOAD_LIST,
             d::LATER_DOWNLOADS,
             d::LATER_EXPIRED_CHAINS,
-            d::LATER_BACKUPS,
         ];
         for label in labels {
             assert!(!label.is_empty());
@@ -10010,7 +11052,12 @@ mod tests {
         );
         assert_eq!(t::units(&t::lots("1", true), "65"), "1 lot · 65 units");
         assert_eq!(t::units(&t::lots("2", false), "130"), "2 lots · 130 units");
-        assert_eq!(t::snapped("₹181.10"), "Goes as ₹181.10, on the 0.05 tick.");
+        assert_eq!(
+            t::snapped("₹181.10", "₹0.05"),
+            "Goes as ₹181.10. Prices here move in steps of ₹0.05."
+        );
+        assert_eq!(t::shares("1", true), "1 share");
+        assert_eq!(t::shares("40", false), "40 shares");
         assert_eq!(t::send("BUY", true), "BUY in Practice");
         assert_eq!(t::send("SELL", false), "SELL");
         assert_eq!(t::band("₹1.00", "₹2.00"), "₹1.00 to ₹2.00");

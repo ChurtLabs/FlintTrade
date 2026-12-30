@@ -91,7 +91,11 @@ fn row(e: &Entry) -> Row {
         mode: e.mode.map_or(top_bar::NO_MODE, words::mode),
         symbol: e.instrument.symbol(),
         side: words::side(e.side).to_owned(),
-        lots: en_in::quantity(i64::from(e.lots)),
+        lots: if e.instrument.as_share().is_some() {
+            crate::ticket_view::count(e.instrument, e.lots)
+        } else {
+            en_in::quantity(i64::from(e.lots))
+        },
         outcome: outcome_word(&e.outcome),
         tone: tone(&e.outcome),
         reason: e.outcome.words(),
@@ -188,6 +192,7 @@ mod tests {
             lot_size: 65,
             option: false,
             instrument: "NFO:49229".parse().expect("id"),
+            price_step: "0.05".parse().ok(),
         };
         let sent = |lots| {
             Ok(Ticket::new(

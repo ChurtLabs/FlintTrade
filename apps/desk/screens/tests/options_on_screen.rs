@@ -296,6 +296,8 @@ fn a_notice_stands_in_for_the_figures_with_its_banner_and_foot() {
 
 fn strategy(add: bool) -> Screen {
     Screen::Strategy(Box::new(Strategy {
+        underlyings: Some(choices(Group::Underlying, &["NIFTY", "BANKNIFTY"], 0)),
+        missing: None,
         rows: vec![
             choices(Group::Outlook, &["Bullish", "Bearish", "Neutral"], 2),
             choices(Group::Preset, &["Short straddle", "Iron condor"], 0),
@@ -741,6 +743,7 @@ fn a_basket_that_cannot_be_placed_says_why_and_posts_nothing() {
 
 fn straddle(chart: Chart) -> Screen {
     Screen::Straddle(Box::new(Straddle {
+        underlyings: Some(choices(Group::Underlying, &["NIFTY", "BANKNIFTY"], 0)),
         strategies: choices(Group::Strategy, &["ATM straddle", "Custom"], 1),
         tabs: choices(
             Group::Tab,

@@ -1950,6 +1950,7 @@ version = "0.0.0"
 dependencies = [
  "flinttrade-core",
  "flinttrade-feed",
+ "flinttrade-learn",
  "flinttrade-models",
  "flinttrade-strategy",
  "flinttrade-strategy-import",
@@ -1983,6 +1984,10 @@ dependencies = [
  "thiserror 2.0.24",
  "time",
 ]
+
+[[package]]
+name = "flinttrade-learn"
+version = "0.0.0"
 
 [[package]]
 name = "flinttrade-models"

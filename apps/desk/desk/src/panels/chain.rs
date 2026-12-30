@@ -76,13 +76,11 @@ use flinttrade_desk_core::quotes::Quote;
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Chain";
 
-/// Words `chain` for an underlying the basket does not take: a press shows
-/// the option on the colour's other widgets, so nothing is bought or sold.
-fn only_shows(chain: &mut Chain) {
+/// Words `chain` for an underlying other than NIFTY: a press on a price
+/// shows the option on the colour's other widgets, and its B and S buttons
+/// add it to the basket.
+fn press_shows(chain: &mut Chain) {
     chain.flags.retain(|f| f.flag != Flag::ClickSells);
-    if let ChainBody::Prices(ladder) = &mut chain.body {
-        ladder.legs = None;
-    }
     if let Some(note) = chain.notes.last_mut() {
         desk::PRESS_SHOWS_OPTION.clone_into(note);
     }
@@ -105,15 +103,15 @@ fn no_contracts(chain: &mut Chain) {
     };
 }
 
-/// The panel's title: `Option chain · NIFTY · Expiry 15 Dec 2026, 15:30 IST`.
+/// The panel's title: `Option chain · NIFTY · 15 Dec`, short so
+/// the tabs beside it stay in sight. The panel shows the expiry in full.
 #[must_use]
 pub fn title(underlying: Underlying, expiry: IstDateTime) -> String {
     format!(
-        "{} · {} · {} {}",
+        "{} · {} · {}",
         glossary::OPTION_CHAIN,
         underlying.as_str(),
-        glossary::EXPIRY,
-        en_in::date_time(expiry)
+        en_in::day_month(expiry.date())
     )
 }
 
@@ -685,45 +683,36 @@ impl ChainPanel {
         cx.notify();
     }
 
-    /// Adds the `kind` option at `strike` to the basket, bought or sold.
-    fn add_leg(
-        &mut self,
-        trade: TradeSide,
+    /// Shows the `kind` option at `strike` on the widgets of the chain's
+    /// colour.
+    fn show_option(
+        &self,
         kind: OptionKind,
-        strike: f64,
+        strike: Strike,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.underlying.is_nifty() {
-            // The basket holds NIFTY legs only, so the press shows the
-            // option on the widgets of the chain's colour instead.
-            let link = self.link;
-            let Some(strike) = Decimal::try_from(strike)
-                .ok()
-                .and_then(|price| Strike::new(price.round_dp(2)))
-            else {
-                return;
-            };
-            let option = Instrument::option(self.underlying, kind, strike);
-            if link == LinkColour::Unlinked {
-                window.push_notification(Notification::info(desk::LINK_TO_CHART), cx);
-            } else {
-                self.h.links.update(cx, |l, cx| l.set(link, option, cx));
-            }
+        let link = self.link;
+        if link == LinkColour::Unlinked {
+            window.push_notification(Notification::info(desk::LINK_TO_CHART), cx);
             return;
         }
-        let leg = chain_view::leg_for(trade, kind, strike, self.view.expiry, 1);
-        let added = self.h.basket.update(cx, |b, cx| {
-            let mut added = None;
-            b.change(cx, |basket| added = basket.add(leg));
-            added
-        });
-        let notice = if added.is_some() {
-            Notification::info(desk::LEG_ADDED)
-        } else {
-            Notification::warning(desk::BASKET_FULL)
-        };
-        window.push_notification(notice, cx);
+        let option = Instrument::option(self.underlying, kind, strike);
+        self.h.links.update(cx, |l, cx| l.set(link, option, cx));
+    }
+
+    /// Adds the `kind` option at `strike` to the basket, bought or sold.
+    fn add_leg(
+        &self,
+        trade: TradeSide,
+        kind: OptionKind,
+        strike: Strike,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let leg = chain_view::leg_for(self.underlying, trade, kind, strike, self.view.expiry);
+        let added = self.h.basket.update(cx, |b, cx| b.add(leg, cx));
+        window.push_notification(super::basket::added_notice(added), cx);
     }
 
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
@@ -807,7 +796,7 @@ impl ScreenPanel for ChainPanel {
             // The model reads NIFTY's future.
             chain.figures.push(model_figure(self.model, &self.calls));
         } else {
-            only_shows(&mut chain);
+            press_shows(&mut chain);
         }
         if !self.shown {
             no_contracts(&mut chain);
@@ -817,27 +806,38 @@ impl ScreenPanel for ChainPanel {
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
         let picked = match action {
-            Action::Pick { row, side } => Some((row, side, self.settings.click_side())),
+            // NIFTY's prices add a leg; any other's show the option.
+            Action::Pick { row, side } => {
+                let sold = self.settings.click_side();
+                Some((row, side, self.underlying.is_nifty().then_some(sold)))
+            }
             Action::AddLeg { row, side, sell } => Some((
                 row,
                 side,
-                if sell {
+                Some(if sell {
                     TradeSide::Sell
                 } else {
                     TradeSide::Buy
-                },
+                }),
             )),
             _ => None,
         };
         if let Some((row, side, trade)) = picked {
             // The row as the view holds it now: the screen is sent each
             // view as it changes.
-            if let Some(strike) = self.view.rows.get(row).map(|r| r.strike) {
+            let strike = self.view.rows.get(row).and_then(|r| {
+                let price = Decimal::try_from(r.strike).ok()?;
+                Strike::new(price.round_dp(2))
+            });
+            if let Some(strike) = strike {
                 let kind = match side {
                     OptionSide::Call => OptionKind::Call,
                     OptionSide::Put => OptionKind::Put,
                 };
-                self.add_leg(trade, kind, strike, window, cx);
+                match trade {
+                    Some(trade) => self.add_leg(trade, kind, strike, window, cx),
+                    None => self.show_option(kind, strike, window, cx),
+                }
             }
             return;
         }
@@ -953,7 +953,7 @@ mod tests {
         );
         assert_eq!(
             title(Underlying::NIFTY, expiry),
-            "Option chain · NIFTY · Expiry 15 Dec 2026, 15:30 IST"
+            "Option chain · NIFTY · 15 Dec"
         );
     }
 
@@ -1073,9 +1073,9 @@ mod tests {
         assert!(chain.notes.contains(&desk::LATER_EXPIRY_NOTE.to_owned()));
         assert_eq!(chain.notes[chain.notes.len() - 2], desk::CHAIN_LIVE_DETAIL);
         assert_eq!(chain.banner.as_deref(), Some(practice::BANNER));
-        // Another underlying's chain offers no buy or sell.
+        // A press on another underlying's price only shows it.
         let mut other = chain.clone();
-        only_shows(&mut other);
+        press_shows(&mut other);
         assert!(other.flags.iter().all(|f| f.flag != Flag::ClickSells));
         assert_eq!(other.flags.len() + 1, chain.flags.len());
         assert_eq!(

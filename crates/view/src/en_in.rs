@@ -166,6 +166,15 @@ pub fn date(value: Date) -> String {
     format!("{} {} {}", value.day(), month(value.month()), value.year())
 }
 
+/// `15 Dec`: a date where its year is plain, as in a tab.
+#[must_use]
+pub fn day_month(value: Date) -> String {
+    let full = date(value);
+    full.rsplit_once(' ')
+        .map_or(full.as_str(), |(day, _)| day)
+        .to_owned()
+}
+
 /// A 24-hour wall-clock time with seconds: `09:15:07`.
 #[must_use]
 pub fn time(value: Time) -> String {

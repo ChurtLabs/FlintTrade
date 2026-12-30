@@ -145,6 +145,11 @@ pub mod route {
     pub const PRICE_SHARES: &str = "/api/v1/prices/shares";
     /// The most shares one [`price_shares`] names.
     pub const PRICE_SHARES_MOST: usize = 100;
+    /// An instrument's past candles ([`price_history`]): at most 31 days of
+    /// one-minute ones or 3,660 of daily ones. The same session as
+    /// [`PRICE_STREAM`], and no broker account. Answers with
+    /// [`super::PriceHistory`].
+    pub const PRICE_HISTORY: &str = "/api/v1/prices/history";
     /// The most instruments one [`PRICE_STREAM`] asks for, whatever their
     /// detail. It is below the fewest keys one Upstox connection holds in
     /// any one mode while more than one mode is in use (1500 in `full`),
@@ -177,6 +182,20 @@ pub mod route {
     /// posted here. Saving never starts one. An engine without them has no
     /// such path.
     pub const STRATEGY_FILES: &str = "/api/v1/strategy-files";
+    /// Tests of a strategy on past prices: one is posted here, runs in the
+    /// background and is read by its number. None reaches an order.
+    pub const STRATEGY_TESTS: &str = "/api/v1/strategy-tests";
+    /// The optional download that testing a script unchanged needs.
+    pub const STRATEGY_TESTS_PYTHON: &str = "/api/v1/strategy-tests/python";
+    /// The encrypted backups of the workspace. Each act on them is posted to
+    /// a path under this one and answers as a read does.
+    pub const BACKUPS: &str = "/v1/backups";
+    /// New versions of FlintTrade, as [`BACKUPS`].
+    pub const UPDATES: &str = "/v1/updates";
+    /// Problem and crash reports, as [`BACKUPS`].
+    pub const REPORTS: &str = "/v1/reports";
+    /// This computer's internet address, and the ones registered with brokers.
+    pub const ADDRESS: &str = "/v1/address";
     /// The most log lines one read returns.
     pub const STRATEGY_LOG_LINES: u32 = 100;
     /// The strategies registered with the engine's in-process scheduler, with
@@ -368,6 +387,12 @@ pub mod route {
         format!("{STRATEGY_FILES}/{id}/versions/{number}")
     }
 
+    /// One test of a strategy.
+    #[must_use]
+    pub fn strategy_test(id: u64) -> String {
+        format!("{STRATEGY_TESTS}/{id}")
+    }
+
     /// Brings a removed strategy back.
     #[must_use]
     pub fn strategy_restore(id: i64) -> String {
@@ -457,6 +482,21 @@ pub mod route {
     #[must_use]
     pub fn find_shares(text: &str) -> String {
         format!("{PRICE_SHARES}?find={}", query_text(text))
+    }
+
+    /// [`PRICE_HISTORY`] for `instrument` (FlintTrade's id), its candles
+    /// `interval` long (`1m` or `1d`), both days included.
+    #[must_use]
+    pub fn price_history(
+        instrument: &str,
+        interval: &str,
+        from: time::Date,
+        to: time::Date,
+    ) -> String {
+        format!(
+            "{PRICE_HISTORY}?instrument={}&interval={interval}&from={from}&to={to}",
+            query_text(instrument)
+        )
     }
 
     /// What one broker account holds: `funds`, `holdings` or `positions`
@@ -851,6 +891,29 @@ pub struct PriceShare {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_step: Option<String>,
 }
+
+/// [`route::PRICE_HISTORY`]'s answer, inside an [`Answer`] whose status is
+/// `ok`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PriceHistory {
+    /// The instrument, by FlintTrade's id.
+    pub instrument: String,
+    /// Its finished candles, oldest first.
+    pub candles: Vec<PastCandle>,
+}
+
+/// One past candle: when it opened, its open, high, low and close, its
+/// volume and the open interest at its end.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PastCandle(
+    pub flinttrade_core::ist::IstDateTime,
+    pub Decimal,
+    pub Decimal,
+    pub Decimal,
+    pub Decimal,
+    pub Decimal,
+    pub Decimal,
+);
 
 /// One message of [`route::PRICE_STREAM`]: the `data` of one server-sent
 /// event, JSON tagged by `type`. A type this crate does not know reads as
@@ -2167,6 +2230,230 @@ pub struct StrategySaved {
     pub id: i64,
     /// The version saved.
     pub version: i64,
+}
+
+/// A test of a strategy, as [`route::strategy_test`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StrategyTest {
+    /// Its number.
+    pub id: u64,
+    /// Where it is.
+    pub state: TestState,
+    /// How much of this stage is done, where that is known.
+    #[serde(default)]
+    pub done: Option<u64>,
+    /// Of how much.
+    #[serde(default)]
+    pub of: Option<u64>,
+    /// What it found, once done.
+    #[serde(default)]
+    pub result: Option<Box<TestResult>>,
+    /// Why it failed: a stable code.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// More about that, in words.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Where a test is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestState {
+    /// Reading or downloading prices.
+    Prices,
+    /// It runs.
+    Running,
+    /// It has a result.
+    Done,
+    /// It was stopped.
+    Stopped,
+    /// It failed.
+    Failed,
+}
+
+/// What a test found.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestResult {
+    /// How many candles it ran on.
+    pub candles: u64,
+    /// When the first opened.
+    #[serde(default)]
+    pub first: Option<flinttrade_core::ist::IstDateTime>,
+    /// When the last did.
+    #[serde(default)]
+    pub last: Option<flinttrade_core::ist::IstDateTime>,
+    /// The closed trades, oldest first, with no charges and no slippage.
+    pub trades: Vec<TestTrade>,
+    /// Units still held at the end, below zero when sold.
+    pub open_units: Decimal,
+    /// How often an order was refused, by why.
+    #[serde(default)]
+    pub refused: std::collections::BTreeMap<String, u64>,
+    /// How often an entry was skipped, by why.
+    #[serde(default)]
+    pub skipped: std::collections::BTreeMap<String, u64>,
+    /// How they compare with the list given.
+    #[serde(default)]
+    pub comparison: Option<TestComparison>,
+    /// How a script ended; none for a strategy.
+    #[serde(default)]
+    pub ended: Option<ScriptEnd>,
+    /// What a script's result depends on.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// What a script printed.
+    #[serde(default)]
+    pub printed: String,
+    /// What a script said went wrong.
+    #[serde(default)]
+    pub errors: String,
+}
+
+/// One closed trade. Its times are when its candles opened.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestTrade {
+    /// `buy` for long, `sell` for short.
+    pub side: TestSide,
+    /// Units.
+    pub units: Decimal,
+    /// When it was entered.
+    pub entry_time: flinttrade_core::ist::IstDateTime,
+    /// At what price.
+    pub entry_price: Decimal,
+    /// When it was closed.
+    pub exit_time: flinttrade_core::ist::IstDateTime,
+    /// At what price.
+    pub exit_price: Decimal,
+    /// What closed it: `close`, `reverse`, `stop`, `target` or `trail`.
+    #[serde(default)]
+    pub exit_reason: Option<String>,
+}
+
+/// Which way a trade went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TestSide {
+    /// Bought first.
+    Buy,
+    /// Sold first.
+    Sell,
+}
+
+/// How a test's trades compare with another platform's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestComparison {
+    /// The verdict.
+    pub label: TestLabel,
+    /// Trades that are the same.
+    pub same: u64,
+    /// The other platform's trades that were compared.
+    pub theirs: u64,
+    /// Ours.
+    pub ours: u64,
+    /// The other platform's outside the days tested, not compared.
+    pub outside: u64,
+    /// The other platform's still open when its list was made.
+    #[serde(default)]
+    pub still_open: u64,
+    /// Every trade that differs.
+    pub differences: Vec<TestDifference>,
+    /// The likely reason, in a sentence.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// A comparison's verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestLabel {
+    /// Every trade is the same.
+    Matches,
+    /// At least nine in ten are.
+    MatchesExcept,
+    /// Fewer are.
+    DoesNotMatch,
+    /// There was nothing to compare.
+    NotCompared,
+}
+
+/// A trade that differs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestDifference {
+    /// What differs: `only_theirs`, `only_ours`, `entry_time`,
+    /// `entry_price`, `exit_time`, `exit_price` or `units`.
+    pub kind: String,
+    /// The other platform's trade.
+    #[serde(default)]
+    pub theirs: Option<TestTrade>,
+    /// Ours.
+    #[serde(default)]
+    pub ours: Option<TestTrade>,
+}
+
+/// How a script's test ended.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptEnd {
+    /// At the last candle, or by itself.
+    Finished,
+    /// It asked for something a test can't give.
+    NotPossible(String),
+    /// The script failed.
+    Failed,
+    /// It worked too long on one candle.
+    TooSlow,
+    /// It was stopped, and why.
+    Stopped(String),
+}
+
+/// The download that testing a script needs
+/// ([`route::STRATEGY_TESTS_PYTHON`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ScriptDownload {
+    /// Whether it is there.
+    pub state: DownloadState,
+    /// Its size.
+    pub bytes: u64,
+    /// How much has arrived.
+    #[serde(default)]
+    pub done: u64,
+    /// Why the last try failed: a stable code.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Where the download is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadState {
+    /// Not there.
+    Absent,
+    /// On its way.
+    Downloading,
+    /// There.
+    Installed,
+}
+
+/// Why a test was not started: a stable code, and words where the code does
+/// not say it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestRefusal {
+    /// The code.
+    pub error: String,
+    /// The words.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// A strategy's mistakes.
+    #[serde(default)]
+    pub problems: Vec<TestProblem>,
+}
+
+/// One mistake in a strategy.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestProblem {
+    /// What is wrong.
+    pub message: String,
 }
 
 /// [`route::STRATEGIES`]'s data.

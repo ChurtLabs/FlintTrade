@@ -40,7 +40,7 @@ use flinttrade_view::words::prices as w;
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 
 use crate::{
-    engine::{EngineLink, Reader, now_ist},
+    engine::{EngineLink, Reader, client::PastRead, now_ist},
     instrument::{Instrument, LinkBus},
     logbook,
     market::Market,
@@ -49,6 +49,7 @@ use crate::{
     watchlist::WatchStore,
 };
 use book::Shown;
+use history::{Answered, Asks, candles_of};
 use prices::LivePrices;
 use source::{Control, Ended, Event, Pilot, Stage, Wake};
 
@@ -69,6 +70,10 @@ pub struct LiveFeed {
     ended_for: Option<u64>,
     /// The instruments last sent to the thread.
     sent: Shown,
+    /// The past candles asked for.
+    asks: Asks,
+    /// The past candles being read: one read at a time.
+    reading: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -104,6 +109,8 @@ impl LiveFeed {
             running: None,
             ended_for: None,
             sent: Shown::default(),
+            asks: Asks::default(),
+            reading: None,
             _subs: subs,
         }
     }
@@ -137,6 +144,7 @@ impl LiveFeed {
     }
 
     fn rewatch(&mut self, cx: &mut Context<'_, Self>) {
+        self.read_past(cx);
         let shown = self.shown(cx);
         if shown == self.sent {
             return;
@@ -145,6 +153,52 @@ impl LiveFeed {
             let _ = running.control.send(Control::Watch(shown.clone()));
         }
         self.sent = shown;
+    }
+
+    /// Reads the next past candles the charts want, while the prices run.
+    fn read_past(&mut self, cx: &mut Context<'_, Self>) {
+        if self.running.is_none() || self.reading.is_some() {
+            return;
+        }
+        let links = self.links.read(cx);
+        let charts: Vec<Instrument> = links.charted.all().chain(links.history.all()).collect();
+        let shown: Vec<_> = match self.market.read(cx).live.book() {
+            Some(book) => charts.iter().filter_map(|i| book.id(*i).cloned()).collect(),
+            None => return,
+        };
+        let Some(ask) = self.asks.due(&shown, now_ist()) else {
+            return;
+        };
+        let Some(reader) = self.engine.read(cx).reader() else {
+            return;
+        };
+        let read = cx.background_executor().spawn({
+            let ask = ask.clone();
+            async move {
+                let id = ask.id.to_string();
+                let code = ask.length.code();
+                reader
+                    .client
+                    .price_history(&reader.session, &id, code, ask.from, ask.to)
+                    .map(|read| match read {
+                        PastRead::Read(history) => (Answered::Read, candles_of(&history)),
+                        PastRead::Later => (Answered::Later, Vec::new()),
+                        PastRead::Never => (Answered::Never, Vec::new()),
+                    })
+            }
+        });
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let (answered, candles) = read.await.unwrap_or((Answered::Later, Vec::new()));
+            let _ = this.update(cx, |this, cx| {
+                this.reading = None;
+                this.asks.answered(&ask, answered, now_ist());
+                this.market.update(cx, |m, cx| {
+                    m.live.take_past(&ask.id, ask.length, candles);
+                    cx.notify();
+                });
+                this.read_past(cx);
+            });
+        }));
     }
 
     fn start(&mut self, reader: Reader, cx: &mut Context<'_, Self>) {
@@ -182,14 +236,15 @@ impl LiveFeed {
             });
         });
         let market = self.market.downgrade();
-        let sweep = cx.spawn(async move |_, cx| {
+        let sweep = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(SWEEP).await;
                 let swept = market.update(cx, |m, cx| {
                     m.live.close_through(now_ist());
                     cx.notify();
                 });
-                if swept.is_err() {
+                let read = this.update(cx, |this, cx| this.read_past(cx));
+                if swept.is_err() || read.is_err() {
                     break;
                 }
             }
@@ -208,6 +263,8 @@ impl LiveFeed {
             let _ = running.control.send(Control::Stop);
             logbook::note("prices: stopped");
         }
+        self.asks = Asks::default();
+        self.reading = None;
         // The day's first open interest figures are kept in memory, so a
         // lock or a pause does not restart the count of the change in open
         // interest; everything else is cleared.
@@ -227,11 +284,18 @@ impl LiveFeed {
         let before = market.read(cx).live.stage();
         let had_prices = market.read(cx).live.has_prices();
         match event {
-            Event::Book(book) => market.update(cx, |m, _| m.live.set_book(book)),
+            Event::Book(book) => {
+                market.update(cx, |m, _| m.live.set_book(book));
+                self.read_past(cx);
+            }
             Event::Quote(quote, at) => market.update(cx, |m, _| m.live.apply(&quote, at)),
             Event::Market(state) => market.update(cx, |m, _| m.live.set_market(&state)),
             Event::Stage(stage) => {
                 market.update(cx, |m, _| m.live.set_stage(stage));
+                if stage == Stage::Streaming && before != Some(Stage::Streaming) {
+                    self.asks.stream_started(now_ist());
+                    self.read_past(cx);
+                }
                 if let Some(notice) = stage_notice(before, stage) {
                     notices::announce(&notice, None, cx);
                 }

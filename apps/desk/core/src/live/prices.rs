@@ -22,15 +22,14 @@ use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as FeedQuote};
 use flinttrade_view::engine::{MarketState, PriceGreeks, PriceLevel, PriceQuote};
 use flinttrade_view::model::Feed;
-use rust_decimal::RoundingStrategy;
-use rust_decimal::prelude::ToPrimitive as _;
 use time::Time;
 
 use super::baseline::{OiBaseline, OiBaselines};
 use super::book::{IdBook, Target};
+use super::history::Length;
 use super::source::Stage;
 use crate::candles::{Candle, Series};
-use crate::feed::{MAX_CANDLES, STRIKE_STEP};
+use crate::feed::MAX_CANDLES;
 use crate::instrument::Instrument;
 use crate::quotes::Quote;
 use crate::underlying::{Strike, Underlying, nearest};
@@ -118,6 +117,9 @@ pub enum PriceRefusal {
     NoPrice,
     /// Its last price arrived more than [`STALE_AFTER`] ago.
     Stale,
+    /// At the market, and the engine has not said what step its prices move
+    /// in, so the limit just past the best price cannot be worked out.
+    NoStep,
 }
 
 /// The live market.
@@ -127,6 +129,10 @@ pub struct LivePrices {
     quotes: BTreeMap<Target, LiveQuote>,
     details: BTreeMap<Target, LiveDetail>,
     candles: BTreeMap<Target, VecDeque<Kept>>,
+    /// The past candles read from the engine, by their length.
+    past: BTreeMap<(Target, Length), Vec<Candle>>,
+    /// How many times past one-minute candles were taken.
+    past_reads: u64,
     dropped: BTreeMap<Target, u64>,
     builder: CandleBuilder,
     /// The first and last trades, by trade time, of the candle being built
@@ -170,6 +176,7 @@ impl LivePrices {
         self.quotes.retain(|target, _| keep(target));
         self.details.retain(|target, _| keep(target));
         self.candles.retain(|target, _| keep(target));
+        self.past.retain(|(target, _), _| keep(target));
         self.dropped.retain(|target, _| keep(target));
         self.oi_baselines.keep_named(&book);
         self.book = Some(book);
@@ -459,21 +466,14 @@ impl LivePrices {
         })
     }
 
-    /// The strike nearest `underlying`'s future (or its spot, before the
-    /// future has traded): for NIFTY, whose options the desk orders, on its
-    /// 50-point grid, half way going up; for any other, the nearest listed.
+    /// The listed strike nearest `underlying`'s future (or its spot, before
+    /// the future has traded); the higher of two as near.
     #[must_use]
     pub fn atm_strike(&self, underlying: Underlying) -> Option<Strike> {
         let spot = self
             .live_quote(Instrument::future(underlying))
             .or_else(|| self.spot(underlying))?
             .last;
-        if underlying.is_nifty() {
-            let step = Decimal::try_from(STRIKE_STEP).ok()?;
-            let steps =
-                (spot / step).round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-            return (steps * step).to_u32().map(Strike::rupees);
-        }
         nearest(&self.book.as_ref()?.chain(underlying)?.strikes(), spot)
     }
 
@@ -483,6 +483,42 @@ impl LivePrices {
     #[must_use]
     pub fn series(&self, instrument: Instrument) -> Option<Series> {
         self.series_of(Target::Instrument(instrument))
+    }
+
+    /// Takes past candles of the instrument `id`, oldest first, in place of
+    /// any it had of the same times. Ignored when the book no longer names
+    /// it.
+    pub fn take_past(&mut self, id: &InstrumentId, length: Length, candles: Vec<Candle>) {
+        let Some(target) = self.book.as_ref().and_then(|book| book.target(id)) else {
+            return;
+        };
+        let Some(first) = candles.first() else {
+            return;
+        };
+        let kept = self.past.entry((target, length)).or_default();
+        kept.truncate(kept.partition_point(|c| c.time < first.time));
+        kept.extend(candles);
+        if length == Length::Minute {
+            self.past_reads += 1;
+        }
+    }
+
+    /// Goes up each time past one-minute candles are taken, so what was
+    /// worked out from the candles before is worked out again.
+    #[must_use]
+    pub const fn past_reads(&self) -> u64 {
+        self.past_reads
+    }
+
+    /// `instrument`'s daily candles for the chart, the day under way made
+    /// from its minutes. `None` while it has no price.
+    #[must_use]
+    pub fn day_series(&self, instrument: Instrument) -> Option<Series> {
+        let minutes = self.series(instrument)?;
+        let past = self
+            .past
+            .get(&(Target::Instrument(instrument), Length::Day));
+        Some(minutes.days(past.map_or(&[], Vec::as_slice)))
     }
 
     /// The candles of the index `underlying` names, as [`Self::series`]
@@ -510,10 +546,10 @@ impl LivePrices {
             match kept.and_then(VecDeque::back) {
                 // A late trade of the last closed minute: drawn in it.
                 Some(last) if last.candle.start == building.candle.start => {
-                    let mut joined = last.clone();
-                    joined.fold(&building);
+                    let mut whole = last.clone();
+                    whole.fold(&building);
                     if let Some(slot) = candles.last_mut() {
-                        *slot = drawn(&joined.candle);
+                        *slot = drawn(&whole.candle);
                     }
                 }
                 // Of an older minute: drawn once it closes.
@@ -521,9 +557,16 @@ impl LivePrices {
                 _ => candles.push(drawn(&building.candle)),
             }
         }
+        // A finished minute read from the engine has every trade of it; the
+        // stream may have joined part way through.
+        let mut first_index = self.dropped.get(&target).copied().unwrap_or(0);
+        if let Some(past) = self.past.get(&(target, Length::Minute)) {
+            candles = joined(past, &candles);
+            first_index = 0;
+        }
         Some(Series {
             candles: Rc::new(candles),
-            first_index: self.dropped.get(&target).copied().unwrap_or(0),
+            first_index,
             last: float(quote.last),
             bar_seconds: 60,
         })
@@ -543,6 +586,25 @@ impl LivePrices {
             open && !self.nfo_closed,
         )
     }
+}
+
+/// `past` and `live` in time order, a time in both from `past`.
+fn joined(past: &[Candle], live: &[Candle]) -> Vec<Candle> {
+    let mut out = Vec::with_capacity(past.len() + live.len());
+    let mut past = past.iter().peekable();
+    for candle in live {
+        while let Some(before) = past.next_if(|p| p.time <= candle.time) {
+            out.push(*before);
+        }
+        if out
+            .last()
+            .is_none_or(|last: &Candle| last.time < candle.time)
+        {
+            out.push(*candle);
+        }
+    }
+    out.extend(past);
+    out
 }
 
 /// The top bar's feed word: live while prices arrive in the session, stale

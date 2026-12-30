@@ -31,6 +31,7 @@ use flinttrade_core::orders::freeze::{QuantityRefusal, admit_quantity};
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::orders::lots::{LotLimits, Trader};
 use flinttrade_core::orders::rules::{OrderFacts, blocking, evaluate, rules_broker};
+use flinttrade_core::orders::tick::{TickRounding, is_on_tick, round_to_tick};
 use flinttrade_core::safety::closed::{Carried, Fill};
 use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::kill::KillSwitch;
@@ -653,6 +654,65 @@ pub fn quantity_refusal(
     Some(Response::coded(
         StatusCode::BAD_REQUEST,
         "order_lots_limit",
+        &message,
+    ))
+}
+
+/// The price step check: HTTP 400 `price_step` for a limit price or a stop's
+/// trigger that is not a whole number of `step`s, naming the prices on either
+/// side. Nothing is rounded for the trader.
+///
+/// `exit` says whether the order only reduces an open position, and is asked
+/// only when a price is off the step. Such an order goes on, and the exchange
+/// has the last word. So does every order whose step is not known.
+#[must_use]
+pub fn price_step_refusal(
+    order: &OrderBody,
+    step: Option<Decimal>,
+    exit: impl FnOnce() -> bool,
+) -> Option<Response> {
+    let step = step?;
+    let limit = matches!(order.order_type, OrderType::Limit | OrderType::StopLimit);
+    let stop = matches!(
+        order.order_type,
+        OrderType::StopLimit | OrderType::StopMarket
+    );
+    let (price, trigger) = [
+        (order.price, false, limit),
+        (order.trigger_price, true, stop),
+    ]
+    .into_iter()
+    .find(|(price, _, read)| *read && is_on_tick(*price, step) == Ok(false))
+    .map(|(price, trigger, _)| (price, trigger))?;
+    if exit() {
+        return None;
+    }
+    let near = |way| {
+        round_to_tick(price, step, way)
+            .ok()
+            .filter(|near| *near > Decimal::ZERO)
+            .map(|near| format!("\u{20b9}{}", words::money(near)))
+    };
+    let nearest: Vec<String> = [TickRounding::Down, TickRounding::Up]
+        .into_iter()
+        .filter_map(near)
+        .collect();
+    let mut message = format!(
+        "Not placed. {} prices move in steps of \u{20b9}{}.",
+        words::order_symbol_label(&order.symbol),
+        words::money(step),
+    );
+    if !nearest.is_empty() {
+        let offer = if trigger {
+            "For the trigger, try"
+        } else {
+            "Try"
+        };
+        message = format!("{message} {offer} {}.", nearest.join(" or "));
+    }
+    Some(Response::coded(
+        StatusCode::BAD_REQUEST,
+        "price_step",
         &message,
     ))
 }

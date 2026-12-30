@@ -6,8 +6,8 @@
 //! ([`Layout`]):
 //!
 //! - **Practice** (and no mode, which lays out the same): product MIS
-//!   (intraday); the future at MARKET at the live price; an option as a
-//!   LIMIT at the live price, prefilled. These are exactly what the order
+//!   (intraday), or CNC (delivery) for a share; a future or a share at MARKET
+//!   at the live price; an option as a LIMIT at the live price, prefilled. These are exactly what the order
 //!   gate's [`order_gate::ticket_for`] builds, and the ticket shows the
 //!   [`crate::practice_order::Ticket`] it would build, so what the ticket shows is what the gate
 //!   sends. The gate's verdict is shown before sending, from
@@ -24,15 +24,16 @@
 //! headings (Refused, Sent, Filled, Resting, Not known).
 //!
 //! Money is exact [`Decimal`]: a typed limit is read as a decimal and moved
-//! to the nearest [`TICK`] by `flinttrade-core`'s tick rounding, and lots
-//! are held to the gate's limits by [`order_gate::read_lots`] and
-//! [`order_gate::clamp_lots`]. Times are IST and the words en-IN.
+//! to the contract's own price step by `flinttrade-core`'s tick rounding (as
+//! typed while the engine has not named one), and lots, or shares, are held
+//! to the gate's limits by [`order_gate::read_of`] and
+//! [`order_gate::clamp_of`]. Times are IST and the words en-IN.
 
 use std::str::FromStr as _;
 
 use flinttrade_core::{
     Decimal,
-    codes::{Mode, OrderType, Product, Side},
+    codes::{Mode, OptionKind, OrderType, Product, Side},
     ist::IstDateTime,
     orders::{
         rules::{PriceBand, price_band, rule_by_id},
@@ -48,32 +49,41 @@ use flinttrade_view::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::underlying::{Strike, Underlying};
 use crate::{
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
     order_gate::{
-        self, DeskOrder, Entry, Halt, Intent, MIN_LOTS, Refusal, Source, clamp_lots, max_lots,
-        read_lots, read_note,
+        self, DeskOrder, Entry, Halt, Intent, MIN_LOTS, Refusal, Source, clamp_of, most_of,
+        read_note, read_of,
     },
     orders_view::{self, Tone},
-    practice_order::Pricing,
+    practice_order::{PRODUCT, Pricing},
 };
 
-/// The exchange's tick for NIFTY's futures and options: ₹0.05. The engine
-/// does not name a tick with its contracts yet; this is the same step the
-/// test market draws its prices on ([`crate::feed::TICK`]).
-pub const TICK: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
+/// The products a ticket offers for `instrument`: intraday, and delivery
+/// for a share.
+#[must_use]
+pub fn products(instrument: Instrument) -> Vec<Product> {
+    if instrument.as_share().is_some() {
+        vec![Product::Mis, Product::Cnc]
+    } else {
+        vec![PRODUCT]
+    }
+}
 
-/// The product every ticket order uses: intraday, as every desk Practice
-/// order is ([`crate::practice_order::PRODUCT`]).
-pub const PRODUCT: Product = Product::Mis;
-
-/// The order-rules row that gives NSE's price range for option limits.
-pub const OPTION_BAND_RULE: &str = "nse-limit-price-protection-options";
-
-/// The order-rules row that gives NSE's price range for index futures.
-pub const FUTURE_BAND_RULE: &str = "nse-limit-price-protection-index-futures";
+/// The order-rules row that gives the exchange's price range for a limit on
+/// `instrument`; `None` for a share, whose range is its day's circuit.
+fn band_rule(instrument: Instrument) -> Option<&'static str> {
+    let on = instrument.written_on()?;
+    let bse = matches!(on.as_str(), "SENSEX" | "BANKEX");
+    Some(match (instrument.as_option().is_some(), bse) {
+        (true, false) => "nse-limit-price-protection-options",
+        (true, true) => "bse-limit-price-protection",
+        (false, true) => "bse-lpp-index-futures",
+        (false, false) if on.is_index() => "nse-limit-price-protection-index-futures",
+        (false, false) => "nse-limit-price-protection-futures",
+    })
+}
 
 /// The most characters a field keeps.
 const MOST_TYPED: usize = 24;
@@ -126,6 +136,9 @@ pub struct Form {
     /// to this order.
     #[serde(default)]
     pub at_market: bool,
+    /// A share's order is for delivery rather than intraday.
+    #[serde(default)]
+    pub delivery: bool,
 }
 
 impl Default for Form {
@@ -138,6 +151,7 @@ impl Default for Form {
             note: String::new(),
             note_reset: 0,
             at_market: false,
+            delivery: false,
         }
     }
 }
@@ -172,8 +186,9 @@ impl Form {
             form.side = s;
         }
         if let Some(l) = saved.get("lots").and_then(Value::as_i64) {
-            form.lots = clamp_lots(l).to_string();
+            form.lots = clamp_of(form.instrument, l).to_string();
         }
+        form.delivery = saved.get("delivery").and_then(Value::as_bool) == Some(true);
         form
     }
 
@@ -183,15 +198,20 @@ impl Form {
         serde_json::json!({
             "instrument": self.instrument,
             "side": self.side,
-            "lots": read_lots(&self.lots).unwrap_or(MIN_LOTS),
+            "lots": read_of(self.instrument, &self.lots).unwrap_or(MIN_LOTS),
+            "delivery": self.delivery,
         })
     }
 
     /// Picks `instrument`. A typed limit and the note belonged to the last
-    /// one, so they go. Returns whether anything changed.
+    /// one, so they go, and so does the count between lots and shares.
+    /// Returns whether anything changed.
     pub fn pick(&mut self, instrument: Instrument) -> bool {
         if self.instrument == instrument {
             return false;
+        }
+        if self.instrument.as_share().is_some() != instrument.as_share().is_some() {
+            self.lots = MIN_LOTS.to_string();
         }
         self.instrument = instrument;
         self.limit.clear();
@@ -226,6 +246,27 @@ impl Form {
         changed
     }
 
+    /// The product this order goes in.
+    #[must_use]
+    pub const fn product(&self) -> Product {
+        if self.delivery && self.instrument.as_share().is_some() {
+            Product::Cnc
+        } else {
+            PRODUCT
+        }
+    }
+
+    /// Picks the product at `index` of [`products`]. Returns whether it
+    /// changed.
+    pub fn set_product(&mut self, index: usize) -> bool {
+        let Some(&product) = products(self.instrument).get(index) else {
+            return false;
+        };
+        let changed = self.product() != product;
+        self.delivery = product == Product::Cnc;
+        changed
+    }
+
     /// The note as typed. Returns whether it changed.
     pub fn set_note(&mut self, text: &str) -> bool {
         let text = read_note(text);
@@ -252,8 +293,8 @@ impl Form {
     /// One lot more or fewer (`by`), held to the gate's limits; from one
     /// lot when the field does not read.
     pub fn step_lots(&mut self, by: i64) -> bool {
-        let now = read_lots(&self.lots).unwrap_or(MIN_LOTS);
-        let next = clamp_lots(i64::from(now).saturating_add(by));
+        let now = read_of(self.instrument, &self.lots).unwrap_or(MIN_LOTS);
+        let next = clamp_of(self.instrument, i64::from(now).saturating_add(by));
         self.set_lots(&next.to_string())
     }
 
@@ -266,14 +307,15 @@ impl Form {
     }
 
     /// The fields as they will go, once the user leaves them: the lots held
-    /// to the gate's limits and the limit moved to the tick. A field that
-    /// does not read is left as typed, for the user to see and fix.
-    pub fn settle(&mut self) -> bool {
+    /// to the gate's limits and the limit moved to the contract's price
+    /// `step`. A field that does not read is left as typed, for the user to
+    /// see and fix.
+    pub fn settle(&mut self, step: Option<Decimal>) -> bool {
         let mut changed = false;
-        if let Some(lots) = read_lots(&self.lots) {
+        if let Some(lots) = read_of(self.instrument, &self.lots) {
             changed |= self.set_lots(&lots.to_string());
         }
-        if let Ok(limit) = read_price(&self.limit) {
+        if let Ok(limit) = read_price(&self.limit, step) {
             changed |= self.set_limit(&limit.to_string());
         }
         changed
@@ -301,26 +343,30 @@ impl PriceProblem {
 }
 
 /// A typed price as a limit: rupees, with a rupee sign and Indian commas
-/// allowed, moved to the nearest [`TICK`] (a price half way between two
-/// ticks goes up), and written with the tick's two places.
+/// allowed, moved to the nearest whole `step` (a price half way between two
+/// goes up) and written with the step's places. With no step known it stays
+/// as typed.
 ///
 /// # Errors
 ///
 /// Why it is not a limit.
-pub fn read_price(text: &str) -> Result<Decimal, PriceProblem> {
+pub fn read_price(text: &str, step: Option<Decimal>) -> Result<Decimal, PriceProblem> {
     let price = typed_price(text)?;
     if price <= Decimal::ZERO {
         return Err(PriceProblem::NotPositive);
     }
+    let Some(step) = step else {
+        return Ok(price);
+    };
     let snapped =
-        round_to_tick(price, TICK, TickRounding::Nearest).map_err(|_| PriceProblem::NotRead)?;
+        round_to_tick(price, step, TickRounding::Nearest).map_err(|_| PriceProblem::NotRead)?;
     if snapped <= Decimal::ZERO {
         return Err(PriceProblem::NotPositive);
     }
     Ok(snapped)
 }
 
-/// A typed price as written, before it moves to the tick.
+/// A typed price as written, before it moves to the price step.
 fn typed_price(text: &str) -> Result<Decimal, PriceProblem> {
     let plain: String = text
         .trim()
@@ -340,7 +386,7 @@ fn typed_price(text: &str) -> Result<Decimal, PriceProblem> {
 }
 
 /// The order type the Practice layout uses for `instrument`: a LIMIT for an
-/// option, MARKET for the future. The same rule as
+/// option, MARKET for a future or a share. The same rule as
 /// [`crate::practice_order::Ticket::new`].
 #[must_use]
 pub const fn practice_order_type(instrument: Instrument) -> OrderType {
@@ -352,8 +398,8 @@ pub const fn practice_order_type(instrument: Instrument) -> OrderType {
 }
 
 /// The order types a layout offers for `instrument`: for an option in
-/// Practice a LIMIT at the live price or at the market, for the future
-/// MARKET, and in Live a LIMIT only.
+/// Practice a LIMIT at the live price or at the market, for a future or a
+/// share MARKET, and in Live a LIMIT only.
 #[must_use]
 pub fn order_types(layout: Layout, instrument: Instrument) -> Vec<OrderType> {
     match layout {
@@ -391,7 +437,7 @@ pub fn intent(form: &Form, mode: Option<Mode>) -> Result<Intent, Block> {
     if Layout::of(mode) == Layout::Live || mode == Some(Mode::Live) {
         return Err(Block::LiveLocked);
     }
-    let lots = read_lots(&form.lots).ok_or(Block::Lots)?;
+    let lots = read_of(form.instrument, &form.lots).ok_or(Block::Lots)?;
     Ok(Intent::Trade {
         instrument: form.instrument,
         side: form.side,
@@ -409,6 +455,7 @@ pub fn order(form: &Form, mode: Option<Mode>) -> Result<DeskOrder, Block> {
         DeskOrder::new(i, Source::Button)
             .with_note(&form.note)
             .at_market(form.at_market)
+            .for_product(form.product())
     })
 }
 
@@ -437,10 +484,21 @@ pub struct OutcomeLine {
     pub tone: Tone,
 }
 
+/// `lots` of `instrument`, counted: `2 lots`, `40 shares`.
+#[must_use]
+pub fn count(instrument: Instrument, lots: u32) -> String {
+    let text = en_in::quantity(i64::from(lots));
+    if instrument.as_share().is_some() {
+        w::shares(&text, lots == 1)
+    } else {
+        w::lots(&text, lots == 1)
+    }
+}
+
 /// The ticket's last order, from its journal line.
 #[must_use]
 pub fn outcome_line(entry: &Entry) -> OutcomeLine {
-    let lots = w::lots(&en_in::quantity(i64::from(entry.lots)), entry.lots == 1);
+    let lots = count(entry.instrument, entry.lots);
     OutcomeLine {
         heading: orders_view::outcome_word(&entry.outcome),
         what: w::last_order(
@@ -469,15 +527,19 @@ pub struct TicketView {
     pub contract: String,
     /// Buy or sell.
     pub side: Side,
-    /// The product: `MIS · Intraday`.
-    pub product: String,
+    /// The products it offers.
+    pub products: Vec<Product>,
+    /// The product it uses.
+    pub product: Product,
     /// The order types this layout offers.
     pub order_types: Vec<OrderType>,
     /// The order type it uses.
     pub order_type: OrderType,
+    /// Whether it counts shares rather than lots.
+    pub shares: bool,
     /// The lots field's text.
     pub lots: String,
-    /// The lots and units: `2 lots · 130 units`.
+    /// The lots and units: `2 lots · 130 units`, or `40 shares`.
     pub units: String,
     /// Why the lots were held, when they were.
     pub lots_note: Option<String>,
@@ -537,6 +599,7 @@ pub const fn ready_words(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::NoMode => w::NOT_READY_NO_MODE,
         Refusal::Lots(_) => desk::REFUSED_LOTS,
+        Refusal::Shares(_) => desk::REFUSED_SHARES,
         Refusal::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
         Refusal::Halted(Halt::Breaker) => desk::REFUSED_BREAKER,
         Refusal::Practice(why) => why.words(),
@@ -550,22 +613,38 @@ const fn price_words(why: PriceRefusal) -> &'static str {
         PriceRefusal::NoContract => w::PRICE_NO_CONTRACT,
         PriceRefusal::NoPrice => w::PRICE_NONE,
         PriceRefusal::Stale => w::PRICE_STALE,
+        PriceRefusal::NoStep => w::PRICE_NO_STEP,
     }
 }
 
-/// The instruments to offer: the future and the calls and puts at the
-/// money, with the one shown first when it is none of them.
-fn choices(shown: Instrument, atm: Option<Strike>) -> Vec<Choice> {
-    let mut list = vec![(Instrument::NIFTY_FUT, desk::FUTURE.to_owned())];
-    if let Some(atm) = atm {
-        for kind in [
-            flinttrade_core::codes::OptionKind::Call,
-            flinttrade_core::codes::OptionKind::Put,
-        ] {
-            list.push((
-                Instrument::option(Underlying::NIFTY, kind, atm),
-                format!("{} {}", desk::ATM, words::option_kind(kind)),
-            ));
+/// The instruments to offer on what `shown` is written on: the share
+/// itself, the future, and the call and the put at the listed strike nearest
+/// the money, each once the engine has named it; with the one shown first
+/// when it is none of them.
+fn choices(shown: Instrument, live: &LivePrices) -> Vec<Choice> {
+    let mut list = Vec::new();
+    let named = |i: Instrument| live.book().is_some_and(|book| book.id(i).is_some());
+    if let Some(on) = shown.underlying() {
+        if let Some(share) = on.share() {
+            let share = Instrument::Share(share);
+            if share == shown || named(share) {
+                list.push((share, share.short()));
+            }
+        }
+        let future = Instrument::future(on);
+        if future == Instrument::NIFTY_FUT || named(future) {
+            list.push((future, desk::FUTURE.to_owned()));
+        }
+        if let Some(atm) = live.atm_strike(on) {
+            for kind in [OptionKind::Call, OptionKind::Put] {
+                let option = Instrument::option(on, kind, atm);
+                if named(option) {
+                    list.push((
+                        option,
+                        format!("{} {}", desk::ATM, words::option_kind(kind)),
+                    ));
+                }
+            }
         }
     }
     if !list.iter().any(|(i, _)| *i == shown) {
@@ -580,7 +659,7 @@ fn choices(shown: Instrument, atm: Option<Strike>) -> Vec<Choice> {
         .collect()
 }
 
-/// NSE's price range for a limit on `instrument`, around `reference`, on
+/// The exchange's price range for a limit on `instrument`, around `reference`, on
 /// `now`'s day: a buy above it or a sell below it is refused. `None` when
 /// the rules table gives none.
 #[must_use]
@@ -589,12 +668,7 @@ pub fn band(
     reference: Decimal,
     now: IstDateTime,
 ) -> Option<(Decimal, Decimal)> {
-    let id = if instrument.as_option().is_some() {
-        OPTION_BAND_RULE
-    } else {
-        FUTURE_BAND_RULE
-    };
-    let row = rule_by_id(id).ok()?;
+    let row = rule_by_id(band_rule(instrument)?).ok()?;
     if !row.in_force(now.date()) {
         return None;
     }
@@ -615,28 +689,36 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     let book = cx.live.book();
     let contract = book.and_then(|b| b.contract(instrument));
     let lot = contract.as_ref().map(|c| c.lot_size);
+    let step = contract.as_ref().and_then(|c| c.price_step);
+    let shares = instrument.as_share().is_some();
     let live = cx.live.order_price(instrument, cx.now);
     let live_snapped = live
         .ok()
-        .and_then(|p| round_to_tick(p, TICK, TickRounding::Nearest).ok());
+        .and_then(|p| step.map_or(Some(p), |s| round_to_tick(p, s, TickRounding::Nearest).ok()));
     let mut problems = Vec::new();
 
     // The lots, held to the gate's limits.
-    let lots = read_lots(&form.lots);
+    let lots = read_of(instrument, &form.lots);
+    let (held_high, held_low, not_read) = if shares {
+        (w::SHARES_HELD_HIGH, w::SHARES_HELD_LOW, w::SHARES_NOT_READ)
+    } else {
+        (w::LOTS_HELD_HIGH, w::LOTS_HELD_LOW, w::LOTS_NOT_READ)
+    };
     let lots_note = match (lots, form.lots.trim().parse::<u64>()) {
-        (Some(held), Ok(typed)) if held == max_lots() && typed > u64::from(held) => {
-            Some(w::LOTS_HELD_HIGH.to_owned())
+        (Some(held), Ok(typed)) if held == most_of(instrument) && typed > u64::from(held) => {
+            Some(held_high.to_owned())
         }
-        (Some(MIN_LOTS), Ok(0)) => Some(w::LOTS_HELD_LOW.to_owned()),
+        (Some(MIN_LOTS), Ok(0)) => Some(held_low.to_owned()),
         _ => None,
     };
     if lots.is_none() {
-        problems.push(w::LOTS_NOT_READ.to_owned());
+        problems.push(not_read.to_owned());
     }
     let units_count = lots.zip(lot).map(|(l, lot)| u64::from(l) * u64::from(lot));
     let units = match lots {
+        Some(l) if shares => count(instrument, l),
         Some(l) => w::units(
-            &w::lots(&en_in::quantity(i64::from(l)), l == 1),
+            &count(instrument, l),
             &units_count.map_or_else(
                 || desk::NO_VALUE.to_owned(),
                 |u| en_in::quantity(i64::try_from(u).unwrap_or(i64::MAX)),
@@ -704,7 +786,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
             let limit = if text.trim().is_empty() {
                 None
             } else {
-                match read_price(&text) {
+                match read_price(&text, step) {
                     Ok(limit) => Some(limit),
                     Err(why) => {
                         problems.push(why.words().to_owned());
@@ -713,10 +795,10 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                 }
             };
             let mut note = w::LIVE_LIMIT.to_owned();
-            if let Some(limit) = limit
+            if let (Some(limit), Some(step)) = (limit, step)
                 && typed_price(&text).is_ok_and(|typed| typed != limit)
             {
-                note = format!("{note} {}", w::snapped(&rupees(limit)));
+                note = format!("{note} {}", w::snapped(&rupees(limit), &rupees(step)));
             }
             let known = live.ok().and_then(|p| band(instrument, p, cx.now));
             let band_line = match known {
@@ -764,7 +846,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                         Err(why) => (ready_words(why).to_owned(), false, send, true),
                     }
                 }
-                Err(_) => (w::LOTS_NOT_READ.to_owned(), false, send, false),
+                Err(_) => (not_read.to_owned(), false, send, false),
             }
         }
     };
@@ -773,19 +855,25 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         layout,
         mode: cx.mode.map_or(top_bar::NO_MODE, words::mode),
         instrument: instrument.symbol(),
-        choices: choices(instrument, cx.live.atm_strike(Underlying::NIFTY)),
+        choices: choices(instrument, cx.live),
         contract: contract.map_or_else(
             || w::CONTRACT_NOT_NAMED.to_owned(),
-            |c| w::contract(&c.symbol, &en_in::quantity(i64::from(c.lot_size))),
+            |c| {
+                if shares {
+                    let named = w::share(&c.symbol, c.exchange);
+                    let company = instrument.as_share().and_then(|s| book?.company(s));
+                    company.map_or(named.clone(), |company| format!("{named} · {company}"))
+                } else {
+                    w::contract(&c.symbol, &en_in::quantity(i64::from(c.lot_size)))
+                }
+            },
         ),
         side: form.side,
-        product: format!(
-            "{} · {}",
-            words::product(PRODUCT),
-            words::product_detail(PRODUCT)
-        ),
+        products: products(instrument),
+        product: form.product(),
         order_types,
         order_type,
+        shares,
         lots: form.lots.clone(),
         units,
         lots_note,

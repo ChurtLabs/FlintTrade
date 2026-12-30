@@ -53,6 +53,9 @@ pub struct PayoffBody {
 /// The strategy builder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Strategy {
+    /// What the options are written on.
+    #[serde(default)]
+    pub underlyings: Option<Choices>,
     /// The outlooks, the strategies of the one chosen and the expiries.
     pub rows: Vec<Choices>,
     /// The strike gap's and the lots' steppers.
@@ -67,6 +70,9 @@ pub struct Strategy {
     pub can_add: bool,
     /// The payoff of the legs.
     pub body: Option<PayoffBody>,
+    /// Why there is no payoff: a heading and the words under it.
+    #[serde(default)]
+    pub missing: Option<(String, String)>,
     /// The notes at the foot.
     pub notes: Vec<String>,
 }
@@ -157,7 +163,9 @@ fn body_view(test_id: &'static str, body: Memo<PayoffBody>) -> AnyElement {
 /// The strategy builder `strategy` holds, for the widget `key`.
 pub(super) fn draw_strategy(key: String, strategy: Memo<Strategy>) -> AnyElement {
     let (k1, k2) = (key.clone(), key);
-    let controls = computed(move || strategy.with(|s| (s.rows.clone(), s.steppers.clone())));
+    let controls = computed(move || {
+        strategy.with(|s| (s.underlyings.clone(), s.rows.clone(), s.steppers.clone()))
+    });
     let legs = computed(move || {
         strategy.with(|s| {
             (
@@ -173,23 +181,22 @@ pub(super) fn draw_strategy(key: String, strategy: Memo<Strategy>) -> AnyElement
         .size_full()
         .flex_col()
         .child(dynamic(move || {
-            let (rows, steppers) = controls.get();
+            let (underlyings, rows, steppers) = controls.get();
             let mut rows = rows.into_iter();
             let mut strip = options::controls();
-            // The outlooks, then the strategies, each a row; the expiries
-            // share the last row with the steppers.
+            // The outlooks beside the strategies; the underlying and the
+            // expiries share the next row with the steppers.
             let expiries = if rows.len() > 2 {
                 rows.next_back()
             } else {
                 None
             };
-            for r in rows {
-                strip = strip.child(options::row().child(options::choices(&k1, r)));
-            }
+            strip = strip.child(options::row().children(rows.map(|r| options::choices(&k1, r))));
             strip
                 .child(
                     options::row()
                         .gap_x_4()
+                        .children(underlyings.map(|r| options::choices(&k1, r)))
                         .children(expiries.map(|r| options::choices(&k1, r)))
                         .children(steppers.into_iter().map(|s| options::stepper(&k1, s))),
                 )
@@ -224,7 +231,19 @@ pub(super) fn draw_strategy(key: String, strategy: Memo<Strategy>) -> AnyElement
         }))
         .child(dynamic(move || {
             if !has_body.get() {
-                return view().flex_1().into_element();
+                let why = computed(move || {
+                    let (heading, detail) =
+                        strategy.with(|s| s.missing.clone()).unwrap_or_default();
+                    Chart::Unavailable {
+                        heading,
+                        detail: Some(detail),
+                    }
+                });
+                return view()
+                    .flex_1()
+                    .min_h_0()
+                    .child(options::chart("strategy-plot", why))
+                    .into_element();
             }
             body_view(
                 "strategy-plot",
@@ -263,6 +282,8 @@ mod tests {
         assert_eq!(json["steppers"][0]["dial"], "target_day");
         assert_eq!(serde_json::from_value::<Payoff>(json).unwrap(), payoff);
         let strategy = Strategy {
+            underlyings: Some(Choices::default()),
+            missing: Some(("No prices".into(), "Not yet.".into())),
             rows: vec![Choices {
                 group: Group::Outlook,
                 choices: Vec::new(),

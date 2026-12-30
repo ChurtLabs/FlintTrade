@@ -1,4 +1,4 @@
-//! Each contract's lot size and freeze for the routes, from the broker's
+//! Each contract's lot size, freeze and price step for the routes, from the broker's
 //! daily contract file, the stocks in the day's F&O ban, from NSE's list, and
 //! the shares Upstox takes intraday, from its own daily list.
 //!
@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use flinttrade_core::Decimal;
 use flinttrade_core::brokers::upstox::from_upstox_instrument_key;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::{ContractListing, ContractTerms};
@@ -48,6 +49,13 @@ pub trait ContractListings: Send + Sync {
         None
     }
 
+    /// The step in rupees that prices of the contract or share `symbol` on
+    /// `exchange` move in at `at`; `None` when not known.
+    fn price_step(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<Decimal> {
+        let _ = (exchange, symbol, at);
+        None
+    }
+
     /// The broker's key for the price `underlying`'s contracts on `exchange`
     /// settle at; `None` when not known.
     fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
@@ -79,6 +87,10 @@ impl<T: ContractListings + ?Sized> ContractListings for Arc<T> {
 
     fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
         (**self).key(exchange, symbol, at)
+    }
+
+    fn price_step(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<Decimal> {
+        (**self).price_step(exchange, symbol, at)
     }
 
     fn underlying_key(&self, exchange: &str, underlying: &str) -> Option<String> {
@@ -298,6 +310,11 @@ impl ContractListings for LoadedListings {
 
     fn key(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<String> {
         Self::key(self, exchange, symbol, at)
+    }
+
+    fn price_step(&self, exchange: &str, symbol: &str, at: IstDateTime) -> Option<Decimal> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        current(&held, exchange, at)?.price_step(exchange, symbol)
     }
 
     // From any day's file: an underlying keeps its key.

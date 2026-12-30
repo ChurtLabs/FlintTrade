@@ -40,7 +40,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     notification::Notification,
     v_flex,
 };
@@ -529,8 +529,15 @@ impl Workspace {
         self.load(state, window, cx);
     }
 
-    /// Adds a new `kind` widget to the shown layout.
-    fn add_widget(&mut self, kind: WidgetKind, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// Adds a new `kind` widget to the shown layout, as a tab next to the
+    /// widget `beside` when there is one.
+    fn add_widget(
+        &mut self,
+        kind: WidgetKind,
+        beside: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if !kind.built() {
             return;
         }
@@ -542,7 +549,7 @@ impl Workspace {
                 Shell::Kit(dock) => dock.update(cx, |d, cx| {
                     d.add_panel_view(panel, DockPlacement::Center, None, window, cx);
                 }),
-                Shell::Nsh(shell) => shell.add_panel(panel, cx),
+                Shell::Nsh(shell) => shell.add_panel(panel, beside, cx),
             }
             self.desk.read(cx).play(Cue::Tab);
             self.schedule_save(cx);
@@ -566,7 +573,7 @@ impl Workspace {
             .iter()
             .any(|name| name == kind.panel_name());
         if !present {
-            self.add_widget(kind, window, cx);
+            self.add_widget(kind, None, window, cx);
         }
         let log = self.desk.read(cx).notices.clone();
         log.update(cx, |l, cx| {
@@ -597,7 +604,7 @@ impl Workspace {
                 panel_handle(cx.new(|cx| ChartPanel::new(m, a, ln, sv, st, sg, bk, None, link, cx)))
             }
             WidgetKind::Scalper => {
-                panel_handle(cx.new(|cx| ScalperPanel::new(m, a, sv, st, None, link, cx)))
+                panel_handle(cx.new(|cx| ScalperPanel::new(m, a, ln, sv, st, None, link, cx)))
             }
             kind => {
                 let handles = WidgetHandles {
@@ -758,23 +765,7 @@ impl Workspace {
             .child(div().text_xs().child(desk::WIDGETS.to_uppercase()))
             .accessibility_label(desk::WIDGETS)
             .tooltip(desk::WIDGETS_DETAIL)
-            .dropdown_menu(move |menu, _, _| {
-                WidgetGroup::ALL.iter().fold(menu, |menu, (group, kinds)| {
-                    kinds.iter().fold(menu.label(group.name()), |menu, &kind| {
-                        let this = this.clone();
-                        let label = if kind.built() {
-                            kind.name().to_owned()
-                        } else {
-                            format!("{} · {}", kind.name(), desk::COMING_IN_PHASE_7)
-                        };
-                        menu.item(PopupMenuItem::new(label).disabled(!kind.built()).on_click(
-                            move |_, window, cx| {
-                                let _ = this.update(cx, |w, cx| w.add_widget(kind, window, cx));
-                            },
-                        ))
-                    })
-                })
-            })
+            .dropdown_menu(move |menu, _, _| widget_items(menu, &this, None))
             .into_any_element()
     }
 
@@ -1091,4 +1082,30 @@ impl Render for Workspace {
             this.child(self.quit_question(cx))
         })
     }
+}
+
+/// Every widget by group, each adding itself: next to the widget `beside`,
+/// or to the layout's centre.
+pub(crate) fn widget_items(
+    menu: PopupMenu,
+    workspace: &WeakEntity<Workspace>,
+    beside: Option<&str>,
+) -> PopupMenu {
+    WidgetGroup::ALL.iter().fold(menu, |menu, (group, kinds)| {
+        kinds.iter().fold(menu.label(group.name()), |menu, &kind| {
+            let (this, beside) = (workspace.clone(), beside.map(str::to_owned));
+            let label = if kind.built() {
+                kind.name().to_owned()
+            } else {
+                format!("{} · {}", kind.name(), desk::COMING_IN_PHASE_7)
+            };
+            menu.item(PopupMenuItem::new(label).disabled(!kind.built()).on_click(
+                move |_, window, cx| {
+                    let _ = this.update(cx, |w, cx| {
+                        w.add_widget(kind, beside.clone(), window, cx);
+                    });
+                },
+            ))
+        })
+    })
 }

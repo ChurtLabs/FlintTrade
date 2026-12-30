@@ -161,6 +161,7 @@ impl Cell {
 
     /// A button with `label` posting [`super::Action::Press`] `id`, on a
     /// page.
+    /// In a column that grows it is the words alone, as wide as the column.
     #[must_use]
     pub fn press(label: impl Into<String>, id: impl Into<String>) -> Self {
         Self {

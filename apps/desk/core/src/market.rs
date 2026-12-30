@@ -76,6 +76,25 @@ impl Market {
         }
     }
 
+    /// `underlying`'s listed strikes, lowest first.
+    #[must_use]
+    pub fn strikes(&self, underlying: Underlying) -> Vec<Strike> {
+        match &self.feed {
+            Some(feed) if underlying.is_nifty() => feed
+                .chain
+                .iter()
+                .map(|row| Strike::rupees(row.strike.round() as u32))
+                .collect(),
+            Some(_) => Vec::new(),
+            None => self
+                .live
+                .book()
+                .and_then(|book| book.chain(underlying))
+                .map(Chain::strikes)
+                .unwrap_or_default(),
+        }
+    }
+
     /// `underlying`'s listed strikes, `each_side` either side of the one at
     /// the money and that one, lowest first.
     #[must_use]
@@ -83,20 +102,7 @@ impl Market {
         let Some(atm) = self.atm_strike(underlying) else {
             return Vec::new();
         };
-        let listed = match &self.feed {
-            Some(feed) => feed
-                .chain
-                .iter()
-                .map(|row| Strike::rupees(row.strike.round() as u32))
-                .collect(),
-            None => self
-                .live
-                .book()
-                .and_then(|book| book.chain(underlying))
-                .map(Chain::strikes)
-                .unwrap_or_default(),
-        };
-        window(&listed, atm, each_side)
+        window(&self.strikes(underlying), atm, each_side)
     }
 
     /// Whether the widgets can show `underlying`'s contracts now.
@@ -120,6 +126,15 @@ impl Market {
                 .then(|| feed.series_for(instrument, cache)),
             None => self.live.series(instrument),
         }
+    }
+
+    /// `instrument`'s daily candles for a chart. The test market has only
+    /// its own session.
+    #[must_use]
+    pub fn day_series(&self, instrument: Instrument, minutes: &Series) -> Series {
+        self.live
+            .day_series(instrument)
+            .unwrap_or_else(|| minutes.days(&[]))
     }
 }
 

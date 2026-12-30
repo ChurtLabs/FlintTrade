@@ -1397,6 +1397,47 @@ fn the_price_instruments_are_read_with_the_session() {
     );
 }
 
+#[test]
+fn past_candles_are_read_by_the_day() {
+    use super::client::PastRead;
+
+    let answer = r#"{"status":"ok","data":{"instrument":"NSE:INE154A01025","candles":
+        [["2026-12-24T10:05:00+05:30","7.4","7.5","7.4","7.43","20","0"]]}}"#;
+    let refused = |status, code: &str| {
+        Reply::Sized(status, format!(r#"{{"status":"error","error":"{code}"}}"#))
+    };
+    let fake = Fake::start(vec![
+        Reply::Sized(200, answer.to_owned()),
+        refused(429, "history_busy"),
+        refused(502, "history_unavailable"),
+        refused(404, "no_history"),
+        refused(409, "history_sign_in_needed"),
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let day = |day| time::Date::from_calendar_date(2026, time::Month::December, day).expect("day");
+    let read = || client.price_history(&session, "NSE:INE154A01025", "1m", day(15), day(29));
+    let Ok(PastRead::Read(history)) = read() else {
+        panic!("no candles");
+    };
+    assert_eq!(history.candles.len(), 1);
+    assert_eq!(read(), Ok(PastRead::Later));
+    assert_eq!(read(), Ok(PastRead::Later));
+    assert_eq!(read(), Ok(PastRead::Never));
+    assert_eq!(read(), Ok(PastRead::Never));
+    assert_eq!(read(), Err(LinkError::SessionEnded));
+    let (seen, _) = fake.finish();
+    assert!(
+        seen[0].starts_with(
+            "GET /api/v1/prices/history?instrument=NSE%3AINE154A01025&interval=1m\
+             &from=2026-12-15&to=2026-12-29 HTTP/1.1\r\n"
+        ),
+        "{}",
+        seen[0]
+    );
+}
+
 /// The recorded price stream's bytes.
 fn recorded_stream() -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1609,6 +1650,7 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
         lot_size: 65,
         option: true,
         instrument: "NFO:50112".parse().expect("id"),
+        price_step: "0.05".parse().ok(),
     };
     let ticket = Ticket::new(&call, Side::Buy, 2, "181.10".parse().expect("price"));
     let fake = Fake::start(vec![
@@ -1700,6 +1742,7 @@ fn with_no_engine_a_practice_order_is_not_sent() {
         lot_size: 65,
         option: false,
         instrument: "NFO:49229".parse().expect("id"),
+        price_step: "0.05".parse().ok(),
     };
     let ticket = Ticket::new(&future, Side::Sell, 1, "26102.35".parse().expect("price"));
     assert_eq!(
@@ -2242,4 +2285,148 @@ fn a_strategy_not_saved_says_why_and_a_lost_answer_is_not_a_refusal() {
         client.save_strategy(&session, b"{}"),
         Err(LinkError::SessionEnded)
     );
+}
+
+#[test]
+fn a_strategy_test_is_started_followed_and_stopped() {
+    use super::client::Tested;
+    use flinttrade_view::engine::{DownloadState, TestLabel, TestState};
+
+    let ok = |status: u16, data: &str| {
+        Reply::Sized(status, format!(r#"{{"status":"ok","data":{data}}}"#))
+    };
+    let trade = r#"{"side":"buy","units":"3","entry_time":"2026-12-24T10:05:00+05:30","entry_price":"410.5","exit_time":"2026-12-24T10:10:00+05:30","exit_price":"411","exit_reason":"target"}"#;
+    let fake = Fake::start(vec![
+        ok(202, r#"{"id":4,"state":"prices"}"#),
+        ok(200, r#"{"id":4,"state":"prices","done":2,"of":12}"#),
+        ok(
+            200,
+            &format!(
+                r#"{{"id":4,"state":"done","result":{{"instrument":"NSE:INE154A01025","candle":"5m","candles":75,"first":"2026-12-24T10:05:00+05:30","last":"2026-12-24T15:25:00+05:30","trades":[{trade}],"open_units":"0","refused":{{}},"skipped":{{"no_size":2}},"kind":"strategy","comparison":{{"label":"matches_except","same":9,"theirs":10,"ours":10,"outside":1,"still_open":0,"differences":[{{"kind":"exit_price","theirs":{trade},"ours":{trade}}}],"reason":null}}}}}}"#
+            ),
+        ),
+        ok(200, r#"{"id":4,"state":"stopped"}"#),
+        Reply::Sized(409, r#"{"error":"test_running"}"#.to_owned()),
+        ok(
+            202,
+            r#"{"bytes":129000000,"state":"downloading","done":1000000}"#,
+        ),
+        // An engine that does not know the path.
+        Reply::Sized(
+            404,
+            r#"{"status":"error","message":"Not Found"}"#.to_owned(),
+        ),
+        Reply::Sized(404, r#"{"error":"Not found"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    assert!(matches!(
+        client.start_strategy_test(&session, br#"{"id":3}"#),
+        Ok(Tested::Told(test)) if test.id == 4 && test.state == TestState::Prices
+    ));
+    assert!(matches!(
+        client.strategy_test(&session, 4),
+        Ok(Tested::Told(test)) if (test.done, test.of) == (Some(2), Some(12))
+    ));
+    let Ok(Tested::Told(test)) = client.strategy_test(&session, 4) else {
+        panic!("the result");
+    };
+    let result = test.result.expect("a result");
+    assert_eq!((result.trades.len(), result.skipped["no_size"]), (1, 2));
+    let comparison = result.comparison.expect("compared");
+    assert_eq!(comparison.label, TestLabel::MatchesExcept);
+    assert!(matches!(
+        client.stop_strategy_test(&session, 4),
+        Ok(Tested::Told(test)) if test.state == TestState::Stopped
+    ));
+    assert!(matches!(
+        client.start_strategy_test(&session, b"{}"),
+        Ok(Tested::Refused(refusal)) if refusal.error == "test_running"
+    ));
+    assert!(matches!(
+        client.script_download(&session, true),
+        Ok(Tested::Told(download)) if download.state == DownloadState::Downloading
+    ));
+    for _ in 0..2 {
+        assert_eq!(client.strategy_test(&session, 4), Ok(Tested::NotThere));
+    }
+    let (seen, _) = fake.finish();
+    for (request, line) in seen.iter().zip([
+        "POST /api/v1/strategy-tests HTTP",
+        "GET /api/v1/strategy-tests/4 HTTP",
+        "GET /api/v1/strategy-tests/4 HTTP",
+        "DELETE /api/v1/strategy-tests/4 HTTP",
+        "POST /api/v1/strategy-tests HTTP",
+        "POST /api/v1/strategy-tests/python HTTP",
+    ]) {
+        assert!(request.starts_with(line), "{request}");
+        assert!(!request.to_lowercase().contains("x-flinttrade-mode"));
+    }
+}
+
+#[test]
+fn backups_updates_and_reports_are_read_and_acted_on() {
+    use super::client::Local;
+    use crate::upkeep::{Act, Part, Standing, body};
+
+    let standing = r#"{"status":"success","data":{"choice":"ask","chosen":false,"can_send":false,"written":null,"waiting":[{"number":"AB12","text":"What: a problem","github_issue":"https://github.com/x"}],"sent":[]}}"#;
+    let told = |status: u16, text: &str| Reply::Sized(status, text.to_owned());
+    let fake = Fake::start(vec![
+        told(200, standing),
+        told(
+            409,
+            r#"{"status":"error","code":"update_needs_a_yes","message":"A market is open now."}"#,
+        ),
+        // GitHub could not be reached: the engine itself still runs.
+        told(
+            502,
+            r#"{"status":"error","message":"GitHub could not be reached"}"#,
+        ),
+        told(
+            404,
+            r#"{"status":"error","message":"There is no report with this number."}"#,
+        ),
+        told(404, r#"{"status":"error","message":"Not found"}"#),
+        told(502, "<html>"),
+        told(401, r#"{"status":"error","message":"Sign in first."}"#),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let act = |name| Act {
+        name,
+        body: body(&[]),
+    };
+    let ask = |part: Part, act: Option<Act>| part.ask(&client, &session, act.as_ref());
+    let refused = |code: Option<&str>, why: &str| {
+        Ok(Local::Refused {
+            code: code.map(str::to_owned),
+            why: why.to_owned(),
+        })
+    };
+
+    let Ok(Local::Told(Standing::Reports(reports))) = ask(Part::Reports, None) else {
+        panic!("no reports");
+    };
+    assert_eq!(reports.waiting.len(), 1);
+    assert_eq!(
+        ask(Part::Updates, Some(act("install"))),
+        refused(Some("update_needs_a_yes"), "A market is open now.")
+    );
+    assert_eq!(
+        ask(Part::Updates, Some(act("look"))),
+        refused(None, "GitHub could not be reached")
+    );
+    assert_eq!(
+        ask(Part::Reports, Some(act("delete"))),
+        refused(None, "There is no report with this number.")
+    );
+    assert_eq!(ask(Part::Backup, None), Ok(Local::NotThere));
+    assert_eq!(ask(Part::Backup, None), Err(LinkError::NotRunning));
+    assert_eq!(ask(Part::Backup, None), Err(LinkError::SessionEnded));
+
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("GET /v1/reports "));
+    assert!(seen[1].starts_with("POST /v1/updates/install "));
+    assert!(seen[1].contains("application/json"));
+    assert!(seen[4].starts_with("GET /v1/backups "));
 }

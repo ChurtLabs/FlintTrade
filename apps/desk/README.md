@@ -26,6 +26,8 @@ One window holds, inside a dock layout:
   off, Settings, Lock and Quit), the **Widgets** menu (see
   [Layouts and widgets](#layouts-and-widgets)), the
   [profile menu](#profile-menu) and full screen.
+- **Pane:** each pane's row of tabs ends with **+**, which adds a widget as a
+  tab right there, a menu for the widget shown, and full size.
 - **Ticker:** a line under the top bar with the first watchlist's last prices
   and changes. It shows once one of them has a price.
 - **Chart:** candles and volume drawn on NSH canvases, a crosshair with
@@ -49,8 +51,8 @@ One window holds, inside a dock layout:
   together, their payoff at expiry and before it, ten ready-made strategies
   built around the money, and the day's P&L by position and through the
   session. See [Option chain and tools](#option-chain-and-tools).
-- **Scalper:** the call, the future and the put side by side, each with its
-  own chart, and a two-sided order panel. See [Scalper](#scalper).
+- **Scalper:** the call, the future and the put of any index or share with
+  options side by side, each with its own chart, and a two-sided order panel. See [Scalper](#scalper).
 - **Order ticket:** one order at a time, in the desk's mode, with Live
   shown locked. See [Order ticket](#order-ticket).
 - **Open interest, Straddle and Depth:** open interest by strike with PCR,
@@ -98,7 +100,7 @@ The desk ships its own typefaces: Barlow, for interface text and for numbers,
 and Geist Mono. See [Typefaces](#typefaces).
 
 A separate **Settings** window (profile menu, Tools menu, Ctrl+, or Cmd+, on
-a Mac) has 14 sections in four groups. See [Settings](#settings). Closing the
+a Mac) has 17 sections in four groups. See [Settings](#settings). Closing the
 main window hides the desk to the system tray rather than quitting it, unless
 Settings > Window says to ask instead. See [Tray and quitting](#tray-and-quitting).
 A **Journal** window (Tools menu, profile menu, Ctrl+Shift+J or Cmd+Shift+J)
@@ -252,7 +254,7 @@ starts.
 One window, opened from the profile menu, the Tools menu, the tray menu or
 Ctrl+, (Cmd+, on a Mac). Escape closes it. Every change applies at once and is
 saved; there is no Save button, except for the display name. A menu
-down the left side holds the 14 sections in four groups, each under its
+down the left side holds the 17 sections in four groups, each under its
 group's name, and the window opens on the section shown last (Appearance
 the first time).
 
@@ -432,13 +434,40 @@ kept, merged or cut, and which writes stay in the terminal for now.
   open yet.
 - **What stays in the terminal.** The fast and archive storage folders,
   acquiring, reading and releasing a dataset, the download list, history
-  downloads, the expired option chains, and backups (Phase 10). The section
+  downloads and the expired option chains. The section
   lists them so nobody looks for them here. The Bhavcopy fetch is cut.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows no
   figure at all.
 - **Orders.** Nothing here downloads, records or deletes data, or sends,
   changes or cancels an order.
+
+### Backup, updates and problem reports
+
+Three sections that look after FlintTrade itself, and a part of Brokers,
+through the engine and the same session as System. Each is one read, and every button answers with how
+things stand then. An engine without a part says so. Nothing here sends,
+changes or cancels an order.
+
+- **Backup** (`/v1/backups`): a passphrase typed twice, the folder, how many
+  daily backups to keep and whether downloaded prices go in; **Back up now**;
+  the backups found, each to check or restore; and **Open a backup file** for
+  one from another computer. A restore goes in at the next start, and can be
+  called off until then. A passphrase is masked, never saved by the desk, and
+  dropped when another section is shown or the desk locks.
+- **Updates** (`/v1/updates`): the version, a look for a new one, its download
+  and its installation, the daily look, going back a version, and the set of
+  exchange rules in use. Nothing is downloaded or installed without a press.
+  When the engine says to wait, such as while a market is open, its words are
+  shown and it takes **Install anyway**. The desk then closes for the
+  installation.
+- **Problem reports** (`/v1/reports`): whether a crash asks, sends or does
+  nothing; a report the user writes; and each waiting report exactly as it
+  would go, to send, open as a GitHub issue, add a note to or delete.
+- **Registered internet address** (`/v1/address`), under Brokers: the address
+  and spare the user registered with each broker, beside this computer's own.
+  That is looked up only on **Check this computer**. A difference warns, and
+  never holds an order back.
 
 ### Profile menu
 
@@ -558,6 +587,18 @@ that uses AI are cut.
   session ended, it says so and offers **Open System settings**. It shows
   nothing read, and never a made-up strategy, job or alert.
 
+## Learn
+
+A window of its own, opened from the Tools menu, the profile menu or F1;
+Escape closes it. Everything in it is built into the desk, so it needs no
+engine, no broker and no internet.
+
+- **Lessons.** The lessons of `docs/learn`, all of them or those for one kind
+  of trader, with how long each takes and how many are read. A lesson ends
+  with something to try and the pages its facts come from. Which ones are
+  read is kept with the desk's other settings (`desk-settings.json`).
+- **Trading words.** What each word means, by group, with a search box.
+
 ## Strategies
 
 A window of its own, opened from the Tools menu, the profile menu or
@@ -598,6 +639,13 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   the window asks which to keep. **Versions** opens an older one as a change
   that can be undone. Unsaved changes are asked about before the window closes
   or another strategy opens.
+- **Test.** A saved strategy, one just converted, or a Python script as it
+  is, run on past prices of a share or an index by the engine
+  (`/api/v1/strategy-tests`, asked every half second until it ends). With
+  TradingView's exported list of trades, the result starts with whether they
+  match, the likely reason, and every trade that differs, side by side. The
+  trades have no charges and no slippage, so the page never adds them up to
+  a profit. A script needs a one-time download, which is asked for first.
 - **What it never does.** It starts no strategy and sends, changes or cancels
   no order. A saved strategy cannot be started from the desk yet.
 - **Without the engine.** Signed out, a script can still be read, but not
@@ -755,12 +803,19 @@ live prices. Nothing reaches a broker.
   the session, read at the moment of the order (signed out, not read, stale,
   an unreadable or unknown mode, no broker or not Practice is a safety notice
   that stays, and nothing is sent); the desk's kill switch and MTM breaker;
-  lots from 1 to 5; and that the engine named the contract and its lot and
+  lots from 1 to 5, or 1 to 50,000 for a share; and that the engine named the contract and its lot and
   streamed its price in the last 30 seconds. What passes is sent:
   - the contract by FlintTrade's own symbol (`NIFTY29DEC26FUT`,
-    `NIFTY22DEC2626000CE`) on NFO, the lot the broker lists for it (from
-    the engine's price instruments), and the lots times the lot as the
-    quantity, with product `MIS`;
+    `NIFTY22DEC2626000CE`, `ITC`) on its own exchange (NFO, BFO, NSE or
+    BSE), the lot the broker lists for it (from the engine's price
+    instruments), and the lots times the lot as the quantity; a share's
+    quantity is the number of shares. The product is `MIS`, or `CNC` for a
+    share the user takes delivery of;
+  - a price on the contract's own price step, which the broker's contract
+    file gives (NIFTY futures move in ₹0.10, many options in ₹0.05). When
+    the step is not known a typed price goes as it was typed, and an entry
+    at MARKET that needs a limit worked out is refused and says why. An
+    order that only closes a position is never held back for it;
   - the user's note, when they wrote one, as `note` (at most 4,000
     characters). The Python engine, which answers these orders unless the
     Rust order routes are switched on, still holds an order with no note to
@@ -768,7 +823,7 @@ live prices. Nothing reaches a broker.
     one NIFTY lot (65 units), with a note, and no more. The Rust routes
     never stop the user's own order over its note: the desk shows the
     decision model's warning with the answer;
-  - the future at market with its last live price marked as the live
+  - a future or a share at market with its last live price marked as the live
     price (`price_basis: ltp`), which the Practice account fills at; an
     option as a limit at its last live price, since FlintTrade never sends
     a plain market order on an option, which rests in the Practice account
@@ -812,8 +867,9 @@ live prices. Nothing reaches a broker.
   stay off by default.
 - **Prices.** With an Upstox account connected, the chart, the Scalper, the
   order ticket, the watchlists, the heatmap, the option chain, open interest
-  and the depth widget show live prices (see
-  [Live prices](#live-prices)). The basket and the other price widgets
+  and the depth widget show live prices, and the basket prices and places
+  its legs at them (see
+  [Live prices](#live-prices)). The other price widgets
   still show "No market data. Connect a broker.": they do not read the live
   prices yet.
 
@@ -891,6 +947,14 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   others (1500 in `full`), so the desk's stream alone never breaks Upstox's
   per-mode limits; the engine refuses a stream that would with other
   streams on the account, and the desk tries again after a wait.
+- **Past candles.** The charts and the Scalper open with the last fortnight's
+  one-minute candles and two years of daily ones, read from the engine
+  (`GET /api/v1/prices/history`), one read at a time, the charts' minutes
+  first. The streamed trades carry on from them. The minute that was under
+  way, and any missed while the stream was away, are read again; a finished
+  minute from the engine takes the place of the desk's own. A read that fails
+  is tried again after 20 seconds, then longer each time, five times in all.
+  The **1D** length shows the daily candles, today's made from its minutes.
 - **Money stays exact.** Prices arrive as exact decimal text, times in IST.
   Last prices and previous closes stay `Decimal`, and one-minute candles
   come from `flinttrade-feed`'s `CandleBuilder` inside the NSE session.
@@ -900,9 +964,7 @@ says "Live prices come from Upstox for now. Connect Upstox in Brokers."
   open and close are its earliest and latest trades by trade time, not
   by when they arrived, so a late trade from earlier in the minute never
   changes its close. Prices
-  become floating point only where the chart draws them. The chart
-  starts with the minutes since the stream opened; there is no history
-  before that yet. The `last` detail carries no volume, so the candles of
+  become floating point only where the chart draws them. The `last` detail carries no volume, so the candles of
   instruments read only at `last` have none.
 - **The top bar.** "Prices live" while prices arrive, "Prices stale" after
   30 seconds without one in the session (or while the engine reconnects to
@@ -950,10 +1012,9 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
   interest. A share's options show when the widget is linked to a colour
   that follows the share: choose it in a watchlist of that colour. Strikes
   may carry paise (`262.50`), and each index or share has its own strikes
-  and lot. One with no contracts now says "No options to show." Orders are
-  NIFTY's only for now: a press on another's price adds nothing to the
-  basket, and shows that option on the chart and the depth of the chain's
-  colour instead. The Model signal figure is NIFTY's too.
+  and lot. One with no contracts now says "No options to show." On any but
+  NIFTY, **B** and **S** add to the basket and a press on the price itself
+  shows that option on the chart and the depth of the chain's colour. The Model signal figure is NIFTY's too.
 - **Option chain.** The nearest expiry the engine names (the only one it
   lists for now), the strikes either side of the one nearest the future (or
   the index before the future has traded), as many as the widget's
@@ -1127,13 +1188,12 @@ follow the same instrument: choose the call in one chart and every other
 chart of that colour shows the call too. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
 have no instrument and no link, and neither do safety and automation, which
-cover the whole account, nor the basket, the payoff, the strategy builder
-and the P&L dashboard, which work on the one basket and the whole account. The Assistant keeps its link colour like every widget, though nothing it says follows an instrument yet. Depth follows its colour's instrument as the
+cover the whole account, nor the basket, the payoff and the P&L dashboard,
+which work on the one basket and the whole account. The Assistant keeps its link colour like every widget, though nothing it says follows an instrument yet. Depth follows its colour's instrument as the
 chart does, and its FUT, ATM CE and ATM PE buttons set it for the colour.
-The option chain and open interest show the options of whatever their
-colour follows (a share, or the index a future or an option is on), and
-choosing an index in one sets it for the colour. The straddle reads NIFTY
-only, so it looks the same on every colour.
+The option chain, open interest, the straddle and the strategy builder show
+the options of whatever their colour follows (a share, or the index a future
+or an option is on), and choosing an index in one sets it for the colour.
 
 ## Options widgets
 
@@ -1164,8 +1224,10 @@ in the saved layout.
   time**, **Basis** (the future and the synthetic future less spot, with
   parity less future) and **IV smile** now. Spot is the future less its
   carry at the market rate to expiry (the core's `forward::from_carry`, read
-  backwards). On live prices the lines start when the desk first saw the
-  strikes, not at the open, and the widget says from when. **Short** or
+  backwards). On live prices the day's candles are read from the open for
+  the five strikes either side of the money and the custom ones, so the
+  lines start at the open; until they are read, or for a strike further
+  out, they start later and the widget says from when. **Short** or
   **Long** and **Lots** set the day P&L of that
   holding. Nothing is placed.
 - **Depth.** Five levels a side (orders, quantity and price), each quantity
@@ -1204,10 +1266,12 @@ the strategy builder per position (lots × lot size), each labelled.
   expiry are saved with the layout.
 - **Basket.** Each leg's side, CE, PE or FUT, strike, expiry and lots can be
   changed in place, with a multiplier for every leg and the net premium.
-  **Place basket** sends the legs in order through the order gate and stops
-  at the first refusal. On live prices the basket works its figures out but
-  **Place basket** is off, and it says so: sending a basket at live prices is
-  not built yet. A
+  A basket holds one index's or share's options: a leg on another is not
+  added, and a notice says so. **−** and **+** move a strike along the listed
+  strikes. **Place basket** first asks the order gate about every leg, and
+  sends none when it would refuse one. Then the legs go, those bought before
+  those sold, each at
+  MARKET as the order ticket sends it, and stop at the first refusal. A
   basket with a later-expiry option or a
   leg over 5 lots is refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
@@ -1215,9 +1279,11 @@ the strategy builder per position (lots × lot size), each labelled.
   before it, the breakevens, the bounded maximum profit and loss, their ratio, the
   probability of profit and the net Greeks, from the core's
   `options::horizon`.
-- **Strategy builder.** Ten strategies in four outlooks, built around the
-  money on the chosen expiry, with their payoff and Greeks before **Add to
-  basket**.
+- **Strategy builder.** Ten strategies in four outlooks, on any index or
+  share with options, built on the listed strikes around the money on the
+  chosen expiry, with their payoff and Greeks before **Add to basket**. The
+  strike gap goes no wider than the listed strikes allow, and a strategy
+  they cannot make says so.
 - **P&L dashboard.** In Practice, the Practice account's P&L of the day by
   position. With no mode it says so.
 
@@ -1370,12 +1436,16 @@ with the old panel opens the Scalper in its place. It reads the live prices
 in Practice (see [Live prices](#live-prices)); with none it shows "No market
 data. Connect a broker."
 
+- **Whose options:** those of the index or share its link colour follows, or
+  its own when it is on no colour. Moving to another starts both strikes at
+  its money.
 - **Three charts:** the at-the-money call on the left, the future in the
   middle and the at-the-money put on the right, each drawn from its own live
   one-minute candles (on the test market the options are priced with
   `flinttrade-core`'s Black-76). Each chart has the same crosshair, pan, zoom
   and drawing tools as the Chart widget. **−**, **ATM** and **+** move a
-  side's strike by one step.
+  side's strike along the listed strikes. At the money is the listed strike
+  nearest the future.
 - **Order panel:** each side has its lots (1 to 5; anything else is
   brought back inside, and letters are ignored), its value at the last
   price, **Buy** and **Sell**. The middle shows the mode, the hotkeys and
@@ -1423,18 +1493,20 @@ screen runs headless in the tests, and later on the other platforms.
   after the Rust order path passes its checks. Nothing on the desk unlocks
   it."
 - **Instrument:** the widget's link colour's instrument, or its own pick:
-  the future, or the call or put at the money. The ticket asks the live
+  the share or the future, or the call or put at the money, of the index or
+  share the widget shows. The ticket asks the live
   prices to stream it, as a chart does, and shows the contract the engine
   named and its lot.
-- **Practice defaults:** product MIS (intraday); the future at MARKET at
-  the live price; an option as a LIMIT at the live price, prefilled, or at
+- **Practice defaults:** product MIS (intraday), or CNC (delivery) when
+  picked for a share; a share or a future at MARKET at the live price; an option as a LIMIT at the live price, prefilled, or at
   MARKET when picked for that order, which goes as a LIMIT just past the best
   price. These are what the order gate's `ticket_of` builds, and the ticket shows that
   order, so what it shows is what is sent. The price follows the live
   price and cannot be typed in Practice: the gate sends at the live price,
   and a limit of the user's own waits for the Rust order path.
 - **Lots** from 1 to 5, typed or with **−** and **+**: more than 5 is
-  held to 5 and 0 to 1, and said so; anything that is not a whole number
+  held to 5 and 0 to 1, and said so; a share takes a number of shares, up to
+  50,000, with no limit in rupees on one order placed by hand; anything that is not a whole number
   stops the button. Units, the live price with the time it came (IST), and
   the estimated value (units times the price, exact to the paisa) are
   shown beside them.
@@ -1454,7 +1526,8 @@ screen runs headless in the tests, and later on the other platforms.
   known), what it was, when, and the gate's or the engine's words.
 - **Live is laid out and locked.** If the desk were ever in Live, the
   ticket would lay out as every Live order will be: a LIMIT only, never
-  MARKET, typed and moved to the nearest ₹0.05 tick, within NSE's price
+  MARKET, typed and moved to the contract's nearest price step (kept as typed
+  when the step is not known), within NSE's price
   range from the order-rules table (for an option 40% of the live price or
   ₹20, for the future 2% or 200 points, whichever is wider; only a buy above
   it or a sell below it is refused). Its button reads **Live locked** and is disabled,

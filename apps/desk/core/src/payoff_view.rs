@@ -34,7 +34,7 @@ use crate::feed::{Feed, LOT, next_weekday};
 use crate::instrument::Instrument;
 use crate::live::prices::LivePrices;
 use crate::pnl_words::pnl_text;
-use crate::underlying::Underlying;
+use crate::underlying::{Strike, Underlying};
 use rust_decimal::prelude::ToPrimitive as _;
 
 /// Prices the payoff is worked out at.
@@ -58,6 +58,7 @@ pub enum Prices<'a> {
 
 /// The live prices with what a payoff reads of them once.
 pub struct LivePrice<'a> {
+    underlying: Underlying,
     live: &'a LivePrices,
     at: IstDateTime,
     rate: RiskFreeRate,
@@ -75,20 +76,20 @@ impl<'a> From<&'a Feed> for Prices<'a> {
 }
 
 impl<'a> Prices<'a> {
-    /// The live prices of NIFTY's options at `at`. `None` until the engine
+    /// The live prices of `underlying`'s options at `at`. `None` until the engine
     /// has named the contracts and the future has a price.
     #[must_use]
-    pub fn live(live: &'a LivePrices, at: IstDateTime) -> Option<Self> {
-        let underlying = Underlying::NIFTY;
+    pub fn live(live: &'a LivePrices, underlying: Underlying, at: IstDateTime) -> Option<Self> {
         let book = live.book()?.chain(underlying)?;
         Some(Self::Live(Box::new(LivePrice {
+            underlying,
             live,
             at,
             rate: RiskFreeRate::new(chain_view::LIVE_PARITY_RATE, at.date()).ok()?,
             lot: book.option_lot.filter(|&lot| lot > 0)?,
             expiry: chain_view::expiry_cutoff(book.option_expiry?),
             future: live
-                .live_quote(Instrument::NIFTY_FUT)?
+                .live_quote(Instrument::future(underlying))?
                 .last
                 .to_f64()
                 .filter(|p| *p > 0.0)?,
@@ -123,6 +124,29 @@ impl<'a> Prices<'a> {
         }
     }
 
+    /// What the options priced here are written on.
+    #[must_use]
+    pub fn underlying(&self) -> Underlying {
+        match self {
+            Self::Test(_) => Underlying::NIFTY,
+            Self::Live(l) => l.underlying,
+        }
+    }
+
+    /// The strikes listed, lowest first.
+    #[must_use]
+    pub fn listed(&self) -> Vec<Strike> {
+        match self {
+            Self::Test(feed) => feed.listed(),
+            Self::Live(l) => l
+                .live
+                .book()
+                .and_then(|book| book.chain(l.underlying))
+                .map(|chain| chain.strikes())
+                .unwrap_or_default(),
+        }
+    }
+
     /// Units in a lot.
     #[must_use]
     pub fn lot(&self) -> u32 {
@@ -149,7 +173,7 @@ impl<'a> Prices<'a> {
                     .get_or_init(|| {
                         chain_view::build_live(
                             l.live,
-                            Underlying::NIFTY,
+                            l.underlying,
                             chain_view::MAX_EACH_SIDE,
                             l.at,
                         )
@@ -178,7 +202,8 @@ impl<'a> Prices<'a> {
                 Some(kind) => feed.option_price_at(kind, f64::from(leg.strike), leg.expiry),
             }),
             Self::Live(l) => {
-                if option.is_some() && leg.expiry != l.expiry {
+                let later = option.is_some() && leg.expiry != l.expiry;
+                if later || leg.underlying != l.underlying {
                     return None;
                 }
                 l.live.live_quote(leg.instrument())?.last.to_f64()
@@ -578,6 +603,7 @@ pub fn target_text(now: IstDateTime, day: IstDateTime) -> String {
 mod tests {
     use super::*;
     use crate::basket::NewLeg;
+    use crate::underlying::Strike;
     use flinttrade_core::codes::Side;
     use flinttrade_core::options::payoff;
     use time::{Date, Month};
@@ -591,9 +617,10 @@ mod tests {
 
     fn leg(side: Side, kind: LegKind, strike: u32, expiry: IstDateTime) -> NewLeg {
         NewLeg {
+            underlying: Underlying::NIFTY,
             side,
             kind,
-            strike,
+            strike: Strike::rupees(strike),
             expiry,
             lots: 1,
         }
@@ -616,7 +643,8 @@ mod tests {
         let feed = feed();
         let k = atm(&feed);
         let mut put = Basket::default();
-        put.add(leg(Side::Buy, LegKind::Put, k, feed.expiry));
+        put.add(leg(Side::Buy, LegKind::Put, k, feed.expiry))
+            .expect("added");
         let view = payoff(&put, &feed);
         let premium = Prices::from(&feed).price(&put.legs()[0]).expect("a price");
         let units = f64::from(LOT);
@@ -633,11 +661,14 @@ mod tests {
         assert!((summary.breakevens[0] - (f64::from(k) - premium)).abs() < 1e-6);
         assert!(view.net_premium_text().starts_with(desk::DEBIT));
         let mut call = Basket::default();
-        call.add(leg(Side::Buy, LegKind::Call, k, feed.expiry));
+        call.add(leg(Side::Buy, LegKind::Call, k, feed.expiry))
+            .expect("added");
         let view = payoff(&call, &feed);
         assert_eq!(view.max_profit_text(), desk::UNLIMITED);
         let mut short_call = Basket::default();
-        short_call.add(leg(Side::Sell, LegKind::Call, k, feed.expiry));
+        short_call
+            .add(leg(Side::Sell, LegKind::Call, k, feed.expiry))
+            .expect("added");
         let view = payoff(&short_call, &feed);
         assert_eq!(view.max_loss_text(), desk::UNLIMITED);
         assert!(view.net_premium_text().starts_with(desk::CREDIT));
@@ -653,10 +684,14 @@ mod tests {
         let k = atm(&feed);
         let mut b = Basket::default();
         // An iron condor, four strikes apart.
-        b.add(leg(Side::Sell, LegKind::Call, k + 200, feed.expiry));
-        b.add(leg(Side::Buy, LegKind::Call, k + 400, feed.expiry));
-        b.add(leg(Side::Sell, LegKind::Put, k - 200, feed.expiry));
-        b.add(leg(Side::Buy, LegKind::Put, k - 400, feed.expiry));
+        b.add(leg(Side::Sell, LegKind::Call, k + 200, feed.expiry))
+            .expect("added");
+        b.add(leg(Side::Buy, LegKind::Call, k + 400, feed.expiry))
+            .expect("added");
+        b.add(leg(Side::Sell, LegKind::Put, k - 200, feed.expiry))
+            .expect("added");
+        b.add(leg(Side::Buy, LegKind::Put, k - 400, feed.expiry))
+            .expect("added");
         let view = payoff(&b, &feed);
         let (legs, nearest) =
             timed_legs(&Prices::from(&feed), &b, feed.expiry, 0).expect("priced legs");
@@ -699,8 +734,10 @@ mod tests {
         let expiries = feed.expiries();
         let mut b = Basket::default();
         // A calendar: sell the near call, buy the next one.
-        b.add(leg(Side::Sell, LegKind::Call, k, expiries[1]));
-        b.add(leg(Side::Buy, LegKind::Call, k, expiries[2]));
+        b.add(leg(Side::Sell, LegKind::Call, k, expiries[1]))
+            .expect("added");
+        b.add(leg(Side::Buy, LegKind::Call, k, expiries[2]))
+            .expect("added");
         assert_eq!(
             reference_expiry(&Prices::from(&feed), b.legs()),
             Some(expiries[1])
@@ -726,7 +763,8 @@ mod tests {
         }
         // A future settles on the expiry that trades now, which is then the
         // reference.
-        b.add(leg(Side::Buy, LegKind::Future, k, expiries[3]));
+        b.add(leg(Side::Buy, LegKind::Future, k, expiries[3]))
+            .expect("added");
         assert_eq!(
             reference_expiry(&Prices::from(&feed), b.legs()),
             Some(feed.expiry)
@@ -738,7 +776,8 @@ mod tests {
         let feed = feed();
         let k = atm(&feed);
         let mut b = Basket::default();
-        b.add(leg(Side::Buy, LegKind::Call, k, feed.expiries()[1]));
+        b.add(leg(Side::Buy, LegKind::Call, k, feed.expiries()[1]))
+            .expect("added");
         let flat = payoff(&b, &feed);
         let up = super::build(&Prices::from(&feed), &b, 5, feed.now()).expect("payoff");
         let mid = POINTS / 2;

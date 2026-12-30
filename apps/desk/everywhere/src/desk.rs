@@ -258,6 +258,7 @@ impl Desk {
         let add = PanelAction {
             action: Action::Add,
             panel: key.clone(),
+            beside: None,
         };
         Change::Panel(Some(add), key)
     }
@@ -294,6 +295,7 @@ impl Desk {
         let act = PanelAction {
             action,
             panel: key.to_owned(),
+            beside: None,
         };
         Change::Panel(Some(act), key.to_owned())
     }

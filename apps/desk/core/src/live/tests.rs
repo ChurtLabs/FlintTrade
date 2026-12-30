@@ -111,10 +111,10 @@ fn a_snapshot_gives_exact_prices_and_previous_closes() {
     // No price yet for a strike nobody sent, and none for a test stock.
     assert_eq!(live.quote(Instrument::nifty_put(25_950)), None);
     assert_eq!(live.quote(Instrument::test_share(0)), None);
-    // At the money on the 50-point grid, from the future.
+    // At the money: the listed strike nearest the future.
     assert_eq!(
         live.atm_strike(Underlying::NIFTY),
-        Some(Strike::rupees(26_100))
+        Some(Strike::rupees(26_000))
     );
     // A snapshot only sets where the volume starts: no candle yet.
     let series = live.series(Instrument::NIFTY_FUT).expect("series");
@@ -401,12 +401,12 @@ fn a_rolled_future_or_expiry_drops_the_old_contracts_prices() {
 }
 
 #[test]
-fn niftys_money_strike_rounds_half_way_up_on_its_grid() {
+fn niftys_money_is_its_nearest_listed_strike_and_half_way_goes_up() {
     for (future, strike) in [
-        ("26025.00", 26_050),
-        ("26024.99", 26_000),
-        ("26075.00", 26_100),
+        ("26025.00", 26_000),
         ("25975.00", 26_000),
+        ("25974.99", 25_950),
+        ("26900.00", 26_000),
     ] {
         let mut live = live();
         live.apply(
@@ -1023,9 +1023,6 @@ fn a_share_keeps_its_price_when_another_is_named() {
     assert_eq!(price.last_text(), "1,240.55");
     assert_eq!(price.change_text(), "+10.55");
     assert_eq!(live.quote(egret), None);
-    // Nothing on the desk can order a share yet.
-    let book = live.book().expect("a book");
-    assert_eq!(book.contract(amber), None);
 }
 
 fn watching() -> Shown {
@@ -1659,4 +1656,86 @@ mod over_loopback {
             1
         );
     }
+}
+
+#[test]
+fn a_chart_carries_on_from_the_past_candles_the_engine_kept() {
+    use super::history::Length;
+    use crate::candles::{Candle, DAY_SECONDS};
+
+    let candle = |time, close: f64| Candle {
+        time,
+        open: 100.0,
+        high: close + 1.0,
+        low: 99.0,
+        close,
+        volume: 10,
+    };
+    let day = |day| {
+        let date = at(10, 0, 0).date().replace_day(day).expect("day");
+        IstDateTime::new(date, time::Time::MIDNIGHT)
+    };
+    let mut live = live();
+    let id: InstrumentId = FUTURE.parse().expect("id");
+    for (minute, price) in [(1, "26000"), (2, "26010"), (4, "26020")] {
+        live.apply(
+            &quote(FUTURE, price, at(10, minute, 30), "25990.00", false),
+            at(10, minute, 30),
+        );
+    }
+    let today = at(10, 0, 0).date().day();
+    let closes = |live: &LivePrices| {
+        let series = live.series(Instrument::NIFTY_FUT).expect("series");
+        let of = |c: &Candle| (c.time.time().minute(), c.close as i64);
+        series.candles.iter().map(of).collect::<Vec<_>>()
+    };
+    // The engine's minutes fill the ones missed and win where both have one.
+    live.take_past(
+        &id,
+        Length::Minute,
+        vec![
+            candle(at(10, 0, 0), 25_980.0),
+            candle(at(10, 1, 0), 26_005.0),
+        ],
+    );
+    let joined = [(0, 25_980), (1, 26_005), (2, 26_010), (4, 26_020)];
+    assert_eq!(closes(&live), joined);
+    // Read again: the later answer takes the place of the same times.
+    live.take_past(
+        &id,
+        Length::Minute,
+        vec![
+            candle(at(10, 1, 0), 26_006.0),
+            candle(at(10, 2, 0), 26_011.0),
+            candle(at(10, 3, 0), 26_015.0),
+        ],
+    );
+    let whole = [
+        (0, 25_980),
+        (1, 26_006),
+        (2, 26_011),
+        (3, 26_015),
+        (4, 26_020),
+    ];
+    assert_eq!(closes(&live), whole);
+    // An empty answer, or one for an instrument no longer named, does
+    // nothing.
+    live.take_past(&id, Length::Minute, Vec::new());
+    let other: InstrumentId = "NFO:1".parse().expect("id");
+    live.take_past(&other, Length::Minute, vec![candle(at(9, 30, 0), 1.0)]);
+    assert_eq!(closes(&live), whole);
+    // Today's daily candle is made from its minutes.
+    live.take_past(
+        &id,
+        Length::Day,
+        vec![
+            candle(day(today - 2), 25_800.0),
+            candle(day(today - 1), 25_900.0),
+        ],
+    );
+    let days = live.day_series(Instrument::NIFTY_FUT).expect("days");
+    assert_eq!((days.candles.len(), days.bar_seconds), (3, DAY_SECONDS));
+    let now = days.candles[2];
+    assert_eq!((now.time, now.close as i64), (day(today), 26_020));
+    assert!((now.low - 99.0).abs() < 1e-9 && now.high > 26_019.0);
 }

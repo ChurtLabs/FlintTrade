@@ -16,15 +16,15 @@
 //! back: it posts what is typed, and the host empties it by moving
 //! [`Field::reset`]. One marked [`Field::no_paste`] takes no paste.
 
-use nsh_base::{DataTableAlign, DataTableCell, DataTableClasses, DataTableColumn, DataTableRows};
-use nsh_base::{button, data_table, input, theme};
+use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 use nsh_core::{KeyboardType, PasteBehavior, SubmitBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::assistant::{self, Assistant};
-use super::board::{Cell, Table};
+use super::board::{Cell, Column, Table};
 use super::plot::{self, Plot};
+use super::prose::{self, Para};
 use super::script::{self, Script};
 use super::workbench::{self, Workbench};
 use super::{Action, Tone, code, empty_state, ink, labelled_switch, numbers, post};
@@ -164,7 +164,7 @@ pub enum Part {
         /// Left to right.
         controls: Vec<Control>,
     },
-    /// A table (NSH's `DataTable`), as tall as its rows; a cell with
+    /// A table, as tall as its rows; a cell with
     /// [`super::board::Cell::press`] is a button.
     Table {
         /// The table.
@@ -236,6 +236,11 @@ pub enum Part {
         /// The words at the two ends of the shades' key, if it shows.
         #[serde(default)]
         legend: Option<(String, String)>,
+    },
+    /// Text to read: paragraphs, lists, small tables ([`prose`]).
+    Prose {
+        /// Its parts, top to bottom.
+        paras: Vec<Para>,
     },
     /// A script beside what became of its lines ([`script`]).
     Script {
@@ -458,6 +463,10 @@ pub struct Field {
     /// of it is needed); what is typed is taken as usual.
     #[serde(default)]
     pub no_paste: bool,
+    /// It takes the keyboard when it first shows: the first box of a window
+    /// that asks for it.
+    #[serde(default)]
+    pub first: bool,
     /// It holds code: small, in the code typeface.
     #[serde(default)]
     pub code: bool,
@@ -519,6 +528,7 @@ enum Kind {
     Chat,
     Bars,
     Calendar,
+    Prose,
     Script,
     Workbench,
     Rule,
@@ -544,6 +554,7 @@ impl Part {
             Self::Chat { .. } => Kind::Chat,
             Self::Bars { .. } => Kind::Bars,
             Self::Calendar { .. } => Kind::Calendar,
+            Self::Prose { .. } => Kind::Prose,
             Self::Script { .. } => Kind::Script,
             Self::Workbench { .. } => Kind::Workbench,
             Self::Rule => Kind::Rule,
@@ -794,6 +805,11 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
             }
             Kind::Bars => pad(bars(part)).into_element(),
             Kind::Calendar => pad(calendar(part)).into_element(),
+            Kind::Prose => pad(prose::draw(move || match part.get() {
+                Some(Part::Prose { paras }) => paras,
+                _ => Vec::new(),
+            }))
+            .into_element(),
             Kind::Script => {
                 let shown = computed(move || match part.get() {
                     Some(Part::Script { script, .. }) => *script,
@@ -917,21 +933,17 @@ fn controls(key: String, part: Memo<Option<Part>>) -> View {
         Some(Part::Controls { controls }) => controls,
         _ => Vec::new(),
     });
-    view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(dynamic(move || {
-            let key = key.clone();
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .children(list.get().into_iter().map(|c| control(&key, c, false)))
-                .into_element()
-        }))
+    view().w_full().child(dynamic(move || {
+        let key = key.clone();
+        view()
+            .w_full()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(list.get().into_iter().map(|c| control(&key, c, false)))
+            .into_element()
+    }))
 }
 
 /// One control, posting its own act; `large` for the buttons at the bottom
@@ -1027,6 +1039,7 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
     });
     let (masked, numeric, width, rows, no_paste, is_code) =
         f.with_untracked(|f| (f.masked, f.numeric, f.width, f.lines, f.no_paste, f.code));
+    let takes_keyboard = f.with_untracked(|f| f.first);
     let multiline = rows.is_some() && !masked;
     let first = f.with_untracked(|f| if f.masked { None } else { f.value.clone() });
     let draft = signal(first.unwrap_or_default());
@@ -1058,6 +1071,7 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
         .child(
             input()
                 .test_id(&format!("field-{name}"))
+                .auto_focus(takes_keyboard)
                 .value(move || draft.get())
                 .placeholder(move || f.with(|f| f.hint.clone()))
                 .masked(masked)
@@ -1746,130 +1760,182 @@ fn broker_of(block: &str, heading: &str, cell: &Cell) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// The table: NSH's `DataTable` with each cell drawn here, as tall as its
-/// rows. A cell that presses is a button, and a row about a broker starts
-/// with that broker's badge.
+/// The table, as wide as the page and as tall as its rows, with a table's
+/// roles for screen readers. Its rows are plain views: `DataTable` keeps the
+/// wheel for itself, which would stop the page scrolling under the pointer.
+/// A row is drawn again only when it changed. A table wider than the page
+/// scrolls sideways.
 fn table(key: String, block: String, table: Memo<Table>) -> AnyElement {
-    let columns = computed(move || {
-        table.with(|t| {
-            t.columns
-                .iter()
-                .enumerate()
-                .map(|(i, c)| {
-                    let mut column = DataTableColumn::default();
-                    column.key = format!("c{i}").into();
-                    column.title = Some(c.title.clone().into());
-                    column.width = Some(px(c.width));
-                    column.min_width = Some(px(c.width));
-                    column.grow = c.grow.then_some(1.0);
-                    column.align = if c.end {
-                        DataTableAlign::End
-                    } else {
-                        DataTableAlign::Start
-                    };
-                    column.selectable = Some(false);
-                    column
-                })
-                .collect::<Vec<_>>()
-        })
-    });
-    let data = computed(move || {
-        table.with(|t| {
-            (0..t.columns.len()).fold(DataTableRows::new(t.rows.len()), |rows, i| {
-                rows.texts(
-                    &format!("c{i}"),
-                    t.rows
-                        .iter()
-                        .map(|r| r.get(i).map(|c| c.text.as_str()).unwrap_or_default()),
-                )
-            })
-        })
-    });
-    let mut classes = DataTableClasses::default();
-    classes.header = Some("border-b border-border".into());
-    classes.header_cell = Some("px-2 text-xs text-muted-foreground".into());
-    classes.cell = Some("px-2".into());
-    let named = table.with_untracked(|t| header_height(t) > 0.0);
-    data_table()
+    let columns = computed(move || table.with(|t| t.columns.clone()));
+    let named = computed(move || table.with(|t| header_height(t) > 0.0));
+    let count = computed(move || table.with(|t| t.rows.len()));
+    let each = computed(move || table.with(row_height));
+    scroll()
+        .horizontal()
+        .scrollbar(false)
         .test_id("page-table")
         .w_full()
         .h(move || px(table.with(height)))
-        .columns(move || columns.get())
-        .data(move || data.get())
-        .row_height(move || px(table.with(row_height)))
-        .header_height(Some(px(if named { HEADER_H } else { 0.0 })))
-        .row_selectable(false)
-        .column_selectable(false)
-        .resizable_columns(false)
-        .movable_columns(false)
-        .classes(classes)
-        .render_cell(move |at: &DataTableCell| {
-            let (row, column) = (at.row as usize, at.column as usize);
-            let (cell, look) = table.with(|t| {
-                let cell = t.rows.get(row).and_then(|r| r.get(column)).cloned();
-                let look = t.columns.get(column).cloned().unwrap_or_default();
-                (cell.unwrap_or_default(), look)
-            });
-            let tone = cell.tone;
-            if let Some(id) = cell.press {
-                let key = key.clone();
-                return view()
-                    .size_full()
-                    .justify_center()
-                    .when(look.end, |v| v.items_end())
-                    .child(
-                        button()
-                            .test_id(&format!("press-{id}"))
-                            .rounded_full()
-                            .items_center()
-                            .px_2()
-                            .py_0p5()
-                            .bg(move || token(LOOK_TOKENS.pill))
-                            .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
-                            .active(|s| s.bg(move || theme().accent))
-                            .on_press(move || post(&key, Action::Press { id: id.clone() }))
-                            .child(
-                                text(cell.text)
-                                    .text_xs()
-                                    .text_color(move || theme().foreground),
-                            ),
-                    )
-                    .into_element();
-            }
-            let broker = (column == 0)
-                .then(|| broker_of(&block, &look.title, &cell))
-                .flatten();
-            let figure = text(cell.text)
-                .number_of_lines(1)
-                .when(look.small, |t| t.text_xs())
-                .when(!look.small, |t| t.text_sm())
-                .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
-                .when(look.end, |t| t.text_right())
-                .text_color(move || ink(tone));
-            let note = cell.note.map(|note| {
-                text(note)
-                    .number_of_lines(1)
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground)
-            });
-            if let Some(broker) = broker {
-                return view()
-                    .size_full()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(parts::broker_badge(&broker))
-                    .child(view().flex_1().min_w_0().child(figure).children(note))
-                    .into_element();
-            }
+        .child(
             view()
-                .size_full()
+                .role(AccessibilityRole::Table)
+                .min_w(relative(1.0))
+                .w(move || px(columns.with(|c| c.iter().map(|c| c.width).sum())))
+                .child(dynamic(move || {
+                    if named.get() {
+                        header(&columns.get()).into_element()
+                    } else {
+                        view().into_element()
+                    }
+                }))
+                .child(dynamic(move || {
+                    let (key, block) = (key.clone(), block.clone());
+                    view()
+                        .children((0..count.get()).map(move |at| {
+                            let row = computed(move || {
+                                table.with(|t| t.rows.get(at).cloned().unwrap_or_default())
+                            });
+                            let (key, block) = (key.clone(), block.clone());
+                            view()
+                                .role(AccessibilityRole::Row)
+                                .h(move || px(each.get()))
+                                .child(dynamic(move || {
+                                    let mut cells = row.get().into_iter();
+                                    view()
+                                        .size_full()
+                                        .flex_row()
+                                        .children(columns.get().into_iter().enumerate().map(
+                                            |(i, look)| {
+                                                let cell = cells.next().unwrap_or_default();
+                                                wide(&look).child(drawn(
+                                                    &key,
+                                                    (i == 0).then_some(block.as_str()),
+                                                    &look,
+                                                    cell,
+                                                ))
+                                            },
+                                        ))
+                                        .into_element()
+                                }))
+                        }))
+                        .into_element()
+                })),
+        )
+        .into_element()
+}
+
+/// A cell's box, as wide as its column.
+fn wide(column: &Column) -> View {
+    let cell = view().role(AccessibilityRole::Cell).h_full().px_2();
+    if column.grow {
+        cell.flex_1().min_w(px(column.width))
+    } else {
+        cell.flex_none().w(px(column.width))
+    }
+}
+
+/// The columns' names over a rule.
+fn header(columns: &[Column]) -> View {
+    view()
+        .role(AccessibilityRole::Row)
+        .h(px(HEADER_H))
+        .flex_row()
+        .border_b_1()
+        .border_color(move || theme().border)
+        .children(columns.iter().map(|column| {
+            wide(column)
+                .role(AccessibilityRole::ColumnHeader)
                 .justify_center()
-                .when(look.end, |v| v.items_end())
-                .child(figure)
-                .children(note)
-                .into_element()
-        })
+                .when(column.end, View::items_end)
+                .child(
+                    text(column.title.clone())
+                        .number_of_lines(1)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                )
+        }))
+}
+
+/// A cell: one that presses is a button, and a row about a broker starts
+/// with that broker's badge (`first` names the block of a first cell).
+fn drawn(key: &str, first: Option<&str>, look: &Column, cell: Cell) -> AnyElement {
+    let tone = cell.tone;
+    if let Some(id) = cell.press {
+        let key = key.to_owned();
+        if look.grow {
+            // The row's name, as wide as its column: words to press.
+            return button()
+                .test_id(&format!("press-{id}"))
+                .w_full()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .justify_start()
+                .rounded_md()
+                .hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
+                .on_press(move || post(&key, Action::Press { id: id.clone() }))
+                .child(
+                    text(cell.text)
+                        .number_of_lines(1)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().foreground),
+                )
+                .into_element();
+        }
+        return view()
+            .size_full()
+            .justify_center()
+            .when(look.end, |v| v.items_end())
+            .child(
+                button()
+                    .test_id(&format!("press-{id}"))
+                    .rounded_full()
+                    .items_center()
+                    .px_2()
+                    .py_0p5()
+                    .bg(move || token(LOOK_TOKENS.pill))
+                    .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+                    .active(|s| s.bg(move || theme().accent))
+                    .on_press(move || post(&key, Action::Press { id: id.clone() }))
+                    .child(
+                        text(cell.text)
+                            .text_xs()
+                            .text_color(move || theme().foreground),
+                    ),
+            )
+            .into_element();
+    }
+    let broker = first.and_then(|block| broker_of(block, &look.title, &cell));
+    let figure = text(cell.text)
+        .number_of_lines(1)
+        .when(look.small, |t| t.text_xs())
+        .when(!look.small, |t| t.text_sm())
+        .when(look.numbers, |t| t.font_family(numbers).tabular_nums())
+        .when(look.end, |t| t.text_right())
+        .text_color(move || ink(tone));
+    let note = cell.note.map(|note| {
+        text(note)
+            .number_of_lines(1)
+            .text_xs()
+            .text_color(move || theme().muted_foreground)
+    });
+    if let Some(broker) = broker {
+        return view()
+            .size_full()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(parts::broker_badge(&broker))
+            .child(view().flex_1().min_w_0().child(figure).children(note))
+            .into_element();
+    }
+    view()
+        .size_full()
+        .justify_center()
+        .when(look.end, |v| v.items_end())
+        .child(figure)
+        .children(note)
         .into_element()
 }
 

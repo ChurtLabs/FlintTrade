@@ -523,7 +523,8 @@ pub fn append_new(rows: &mut Vec<Row>, more: Vec<Row>) {
 }
 
 /// A `YYYY-MM-DD` day as `2 Nov 2026`; any other text as it came.
-fn day_words(text: &str) -> String {
+#[must_use]
+pub fn day_words(text: &str) -> String {
     let format = time::macros::format_description!("[year]-[month]-[day]");
     time::Date::parse(text, format).map_or_else(|_| text.to_owned(), en_in::date)
 }

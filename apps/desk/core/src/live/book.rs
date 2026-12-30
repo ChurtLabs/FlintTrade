@@ -14,11 +14,13 @@
 //! expiry, as the broker lists the contracts, so [`IdBook::contract`] can
 //! name an instrument's contract for a Practice order: FlintTrade's own
 //! symbol for it (`NIFTY29DEC26FUT`, `NIFTY22DEC2624000CE`), its exchange
-//! and its lot. An instrument with no id, a lot the engine did not give, and
-//! a share for now, has no contract, and no order is made for it.
+//! its lot and the step its prices move in. A share is ordered by its code, one
+//! share at a time. An instrument with no id, or a lot the engine did not
+//! give, has no contract, and no order is made for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flinttrade_core::Decimal;
 use flinttrade_core::codes::OptionKind;
 use flinttrade_core::instrument::expiry::format_day_month_year;
 use flinttrade_core::instrument::symbol::{format_future_symbol, format_option_symbol};
@@ -40,22 +42,31 @@ pub enum Target {
     Instrument(Instrument),
 }
 
-/// The exchange segment every contract here trades on.
-pub const EXCHANGE: &str = "NFO";
-
 /// The contract an instrument stands for, as a Practice order names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contract {
     /// FlintTrade's own symbol: `NIFTY29DEC26FUT`, `NIFTY22DEC2624000CE`.
     pub symbol: String,
-    /// The exchange segment: [`EXCHANGE`].
+    /// The exchange segment, as the engine's id names it: `NFO`, `BFO`,
+    /// `NSE`.
     pub exchange: &'static str,
-    /// Units in one lot, as the broker lists the contract.
+    /// Units in one lot, as the broker lists the contract; 1 for a share.
     pub lot_size: u32,
     /// Whether it is an option, which trades only at a limit price.
     pub option: bool,
     /// FlintTrade's id for its live prices, which the engine fills it from.
     pub instrument: InstrumentId,
+    /// The step its prices move in, in rupees; `None` when the engine did
+    /// not say.
+    pub price_step: Option<Decimal>,
+}
+
+/// A price step as the engine writes it, when it is one.
+fn step_of(text: Option<&str>) -> Option<Decimal> {
+    text?
+        .parse()
+        .ok()
+        .filter(|step: &Decimal| *step > Decimal::ZERO)
 }
 
 /// What the desk shows, for the price stream.
@@ -116,7 +127,10 @@ pub struct Chain {
     pub future_lot: Option<u32>,
     /// Units in one lot of the options; `None` when the engine gave none.
     pub option_lot: Option<u32>,
-    options: BTreeMap<(OptionKind, Strike), InstrumentId>,
+    /// The step the future's prices move in.
+    future_step: Option<Decimal>,
+    /// Each option's id and the step its prices move in.
+    options: BTreeMap<(OptionKind, Strike), (InstrumentId, Option<Decimal>)>,
 }
 
 impl Chain {
@@ -129,12 +143,20 @@ impl Chain {
     }
 }
 
+/// One share as the engine named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Named {
+    id: InstrumentId,
+    company: String,
+    price_step: Option<Decimal>,
+}
+
 /// The ids for one day.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IdBook {
     chains: BTreeMap<Underlying, Chain>,
-    /// Each share's id and company, as the engine named them.
-    shares: BTreeMap<Share, (InstrumentId, String)>,
+    /// The shares the engine named.
+    shares: BTreeMap<Share, Named>,
     targets: BTreeMap<InstrumentId, Target>,
 }
 
@@ -163,14 +185,17 @@ impl IdBook {
             option_expiry: Some(read.options.expiry),
             future_lot: Some(read.future.lot_size).filter(|&lot| lot > 0),
             option_lot: Some(read.options.lot_size).filter(|&lot| lot > 0),
+            future_step: step_of(read.future.price_step.as_deref()),
             options: BTreeMap::new(),
         };
         if let Some(spot) = &chain.spot {
             let target = match underlying.share() {
                 Some(share) => {
-                    self.shares
-                        .entry(share)
-                        .or_insert_with(|| (spot.clone(), String::new()));
+                    self.shares.entry(share).or_insert_with(|| Named {
+                        id: spot.clone(),
+                        company: String::new(),
+                        price_step: None,
+                    });
                     Target::Instrument(Instrument::Share(share))
                 }
                 None => Target::Index(underlying),
@@ -195,7 +220,10 @@ impl IdBook {
             let Some(instrument) = id(&contract.instrument) else {
                 continue;
             };
-            chain.options.insert((kind, strike), instrument.clone());
+            let step = step_of(contract.price_step.as_deref());
+            chain
+                .options
+                .insert((kind, strike), (instrument.clone(), step));
             self.targets.insert(
                 instrument,
                 Target::Instrument(Instrument::option(underlying, kind, strike)),
@@ -220,7 +248,12 @@ impl IdBook {
             };
             self.targets
                 .insert(id.clone(), Target::Instrument(Instrument::Share(share)));
-            self.shares.insert(share, (id, row.company.clone()));
+            let named = Named {
+                id,
+                company: row.company.clone(),
+                price_step: step_of(row.price_step.as_deref()),
+            };
+            self.shares.insert(share, named);
         }
     }
 
@@ -229,7 +262,7 @@ impl IdBook {
     pub fn company(&self, share: Share) -> Option<&str> {
         self.shares
             .get(&share)
-            .map(|(_, company)| company.as_str())
+            .map(|named| named.company.as_str())
             .filter(|company| !company.is_empty())
     }
 
@@ -241,47 +274,52 @@ impl IdBook {
             Instrument::Call { underlying, .. } | Instrument::Put { underlying, .. } => self
                 .chain(underlying)?
                 .options
-                .get(&instrument.as_option()?),
-            Instrument::Share(share) => self.shares.get(&share).map(|(id, _)| id),
+                .get(&instrument.as_option()?)
+                .map(|(id, _)| id),
+            Instrument::Share(share) => self.shares.get(&share).map(|named| &named.id),
         }
     }
 
-    /// The contract `instrument` stands for: NIFTY's future, or an option
-    /// listed on its options' expiry. `None` for a share and any other
-    /// underlying, which the desk does not order yet, an instrument with no
-    /// id, or a lot or expiry the engine did not give.
+    /// The contract `instrument` stands for: an underlying's nearest
+    /// future, an option listed on its nearest expiry, or a share. `None`
+    /// for an instrument with no id, or a lot or expiry the engine did not
+    /// give.
     #[must_use]
     pub fn contract(&self, instrument: Instrument) -> Option<Contract> {
-        let underlying = instrument
-            .written_on()
-            .filter(|&on| on == Underlying::NIFTY)?;
-        let chain = self.chain(underlying)?;
         let id = self.id(instrument)?.clone();
-        let underlying = underlying.as_str();
-        let (symbol, lot_size, option) = match instrument.as_option() {
-            None => {
+        let (symbol, lot_size, price_step) = match instrument {
+            Instrument::Share(share) => (
+                share.symbol.as_str().to_owned(),
+                1,
+                self.shares.get(&share)?.price_step,
+            ),
+            Instrument::Future { underlying } => {
+                let chain = self.chain(underlying)?;
                 let expiry = format_day_month_year(chain.future_expiry?);
                 (
-                    format_future_symbol(underlying, &expiry),
+                    format_future_symbol(underlying.as_str(), &expiry),
                     chain.future_lot?,
-                    false,
+                    chain.future_step,
                 )
             }
-            Some((kind, strike)) => {
+            Instrument::Call { underlying, strike } | Instrument::Put { underlying, strike } => {
+                let chain = self.chain(underlying)?;
                 let expiry = format_day_month_year(chain.option_expiry?);
+                let (kind, _) = instrument.as_option()?;
                 (
-                    format_option_symbol(underlying, &expiry, strike.price(), kind),
+                    format_option_symbol(underlying.as_str(), &expiry, strike.price(), kind),
                     chain.option_lot?,
-                    true,
+                    chain.options.get(&(kind, strike))?.1,
                 )
             }
         };
         Some(Contract {
             symbol,
-            exchange: EXCHANGE,
+            exchange: id.exchange().code(),
             lot_size,
-            option,
+            option: instrument.as_option().is_some(),
             instrument: id,
+            price_step,
         })
     }
 
@@ -388,7 +426,7 @@ pub mod testing {
                 strike: (*strike).to_owned(),
                 kind: kind.to_owned(),
                 instrument: format!("NFO:{id}"),
-                price_step: None,
+                price_step: Some("0.05".to_owned()),
             })
             .collect();
         answer
@@ -403,7 +441,7 @@ pub mod testing {
             strike: strike.to_owned(),
             kind: kind.to_owned(),
             instrument: id.to_owned(),
-            price_step: None,
+            price_step: Some("0.05".to_owned()),
         };
         PriceInstruments {
             underlying: "NIFTY".to_owned(),
@@ -414,7 +452,7 @@ pub mod testing {
                 instrument: "NFO:49229".to_owned(),
                 expiry: Date::from_calendar_date(2026, Month::December, 29).expect("day"),
                 lot_size: 65,
-                price_step: None,
+                price_step: Some("0.10".to_owned()),
             },
             options: PriceOptions {
                 expiry: Date::from_calendar_date(2026, Month::December, 22).expect("day"),
@@ -453,6 +491,11 @@ mod tests {
             serde_json::from_value(value["body"]["data"].clone()).expect("instruments");
         let mut ours = engine_answer();
         ours.options.contracts.truncate(4);
+        // Recorded before the engine gave the price steps.
+        ours.future.price_step = None;
+        for contract in &mut ours.options.contracts {
+            contract.price_step = None;
+        }
         assert_eq!(recorded, ours);
     }
 
@@ -496,6 +539,7 @@ mod tests {
                 lot_size: 65,
                 option: false,
                 instrument: id("NFO:49229"),
+                price_step: "0.10".parse().ok(),
             })
         );
         assert_eq!(
@@ -506,6 +550,7 @@ mod tests {
                 lot_size: 65,
                 option: true,
                 instrument: id("NFO:50110"),
+                price_step: "0.05".parse().ok(),
             })
         );
         assert_eq!(
@@ -577,11 +622,20 @@ mod tests {
             book.target(&id("NSE:INE154A01025")),
             Some(Target::Instrument(Instrument::Share(share)))
         );
-        // Only NIFTY's can be ordered.
-        for instrument in [call, Instrument::future(bank), Instrument::Share(share)] {
-            assert_eq!(book.contract(instrument), None);
-        }
-        assert!(book.contract(Instrument::NIFTY_FUT).is_some());
+        // Each can be ordered, in its own lot.
+        let named = |instrument| {
+            let contract = book.contract(instrument).expect("a contract");
+            (contract.symbol, contract.exchange, contract.lot_size)
+        };
+        assert_eq!(named(call), ("ITC22DEC26262.5CE".to_owned(), "NFO", 1_600));
+        assert_eq!(
+            named(Instrument::future(bank)),
+            ("BANKNIFTY29DEC26FUT".to_owned(), "NFO", 30)
+        );
+        assert_eq!(
+            named(Instrument::Share(share)),
+            ("ITC".to_owned(), "NSE", 1)
+        );
         // Showing one option streams its underlying's spot and future too.
         let shown: Shown = [call].into_iter().collect();
         let wanted: Vec<String> = book
@@ -593,6 +647,60 @@ mod tests {
             assert!(wanted.contains(&needed.to_owned()), "{needed}: {wanted:?}");
         }
         assert!(!wanted.contains(&"NFO:60000".to_owned()));
+    }
+
+    #[test]
+    fn each_contract_keeps_its_exchange_and_its_own_price_step() {
+        let step = |book: &IdBook, instrument| {
+            book.contract(instrument)
+                .expect("a contract")
+                .price_step
+                .map(|step| step.to_string())
+        };
+        // Two contracts of one underlying can move in different steps.
+        let mut book = IdBook::from_engine(&engine_answer());
+        let call = Instrument::nifty_call(26_000);
+        assert_eq!(step(&book, Instrument::NIFTY_FUT).as_deref(), Some("0.10"));
+        assert_eq!(step(&book, call).as_deref(), Some("0.05"));
+        // BSE's contracts are ordered on BSE's segment.
+        let mut sensex = answer_for("SENSEX", "BSE_INDEX:SENSEX", 800_000, &["85000"], 20);
+        for contract in &mut sensex.options.contracts {
+            contract.instrument = contract.instrument.replace("NFO", "BFO");
+        }
+        book.take_contracts(&sensex);
+        let on = Underlying::new("SENSEX").expect("index");
+        let put = Instrument::option(on, OptionKind::Put, Strike::rupees(85_000));
+        let contract = book.contract(put).expect("a contract");
+        assert_eq!(
+            (contract.symbol.as_str(), contract.exchange),
+            ("SENSEX22DEC2685000PE", "BFO")
+        );
+        // A step the engine did not give, or one that is no step, is not
+        // made up.
+        for given in [None, Some("0"), Some("-0.05"), Some("x")] {
+            let mut answer = engine_answer();
+            answer.future.price_step = given.map(str::to_owned);
+            let book = IdBook::from_engine(&answer);
+            assert_eq!(step(&book, Instrument::NIFTY_FUT), None, "{given:?}");
+        }
+        // A share's comes with its name.
+        let share = Share::new(Listed::Bse, "ITC").expect("share");
+        book.take_shares(&PriceShares {
+            shares: vec![flinttrade_view::engine::PriceShare {
+                exchange: "BSE".to_owned(),
+                symbol: "ITC".to_owned(),
+                company: "ITC Limited".to_owned(),
+                instrument: "BSE:INE154A01025".to_owned(),
+                price_step: Some("0.05".to_owned()),
+            }],
+        });
+        let contract = book.contract(Instrument::Share(share)).expect("a contract");
+        assert_eq!(
+            (contract.symbol.as_str(), contract.exchange),
+            ("ITC", "BSE")
+        );
+        assert_eq!((contract.lot_size, contract.option), (1, false));
+        assert_eq!(contract.price_step, "0.05".parse().ok());
     }
 
     #[test]

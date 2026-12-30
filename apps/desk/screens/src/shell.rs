@@ -52,7 +52,7 @@ use nsh_base::{
     button,
     dock::{
         DockArea, DockAreaApi, DockAreaLayout, DockAreaState, DockDropIndicator, DockPanel,
-        DockTab, PanelId, PanelKeys, PanelState, dock_area,
+        DockTab, DockTarget, PanelId, PanelKeys, PanelState, dock_area,
     },
     theme,
 };
@@ -218,7 +218,8 @@ pub struct LayoutChanged {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
-    /// Add it to the centre, shown in its first tab group.
+    /// Add it, shown: to the tab group [`PanelAction::beside`] names, else
+    /// to the centre's first.
     Add,
     /// Close it, as its tab's close button does.
     Close,
@@ -233,6 +234,9 @@ pub struct PanelAction {
     pub action: Action,
     /// The widget's key.
     pub panel: String,
+    /// For [`Action::Add`], a widget whose tab group it joins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 /// A layout tab pressed.
@@ -327,7 +331,19 @@ fn act(area: ComponentRef<DockArea>, action: PanelAction) {
     };
     let panel = PanelId::new(action.panel);
     match action.action {
-        Action::Add => api.add_panel(panel, None, None),
+        Action::Add => {
+            let group = action
+                .beside
+                .and_then(|beside| api.group_of(PanelId::new(beside)));
+            match group {
+                Some(group) => {
+                    let mut target = DockTarget::default();
+                    target.group = group;
+                    api.move_panel(panel, target);
+                }
+                None => api.add_panel(panel, None, None),
+            }
+        }
         Action::Close => api.close_panel(panel),
         Action::Zoom => {
             if let Some(group) = api.group_of(panel) {
@@ -909,6 +925,7 @@ mod tests {
         let action = PanelAction {
             action: Action::Zoom,
             panel: "w7".into(),
+            beside: None,
         };
         assert_eq!(
             serde_json::to_value(action).unwrap(),

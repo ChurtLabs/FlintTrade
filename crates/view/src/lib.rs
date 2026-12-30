@@ -74,5 +74,6 @@ pub mod studio;
 pub mod system;
 pub mod theme;
 pub mod training;
+pub mod upkeep;
 pub mod wire;
 pub mod words;

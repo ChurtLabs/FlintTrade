@@ -20,6 +20,8 @@ on:
       - crates/feed/**
       - crates/store/**
       - crates/automation/**
+      - crates/learn/**
+      - docs/learn/**
       - crates/strategy/**
       - crates/strategy-import/**
       - crates/studio/**

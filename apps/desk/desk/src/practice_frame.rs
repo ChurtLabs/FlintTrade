@@ -74,6 +74,7 @@ mod tests {
             "workspace.rs",
             "settings_window.rs",
             "journal_window.rs",
+            "learn_window.rs",
             "automation_window.rs",
             "evaluation_window.rs",
             "strategies_window.rs",
