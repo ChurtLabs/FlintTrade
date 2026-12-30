@@ -22,6 +22,7 @@ const HEAD: &str = r#"
   (import "wasi_snapshot_preview1" "proc_exit" (func $proc_exit (param i32)))
   (import "wasi_snapshot_preview1" "sock_accept" (func $sock_accept (param i32 i32 i32) (result i32)))
   (import "wasi_snapshot_preview1" "sock_send" (func $sock_send (param i32 i32 i32 i32 i32) (result i32)))
+  (import "host" "call" (func $ask (param i32 i32 i32 i32) (result i32)))
   (memory (export "memory") 2)
   (func $say (param $n i32)
     (i32.store (i32.const 1000) (local.get $n))
@@ -355,4 +356,90 @@ fn each_run_starts_afresh() {
     for _ in 0..3 {
         assert_eq!(numbers(&sandbox.run(&[], b"", small())), [1, 1]);
     }
+}
+
+/// Hands out the same place for every answer, and asks with the first
+/// `length` bytes at `at`.
+fn asking(at: i64, length: i64, place: i64) -> String {
+    format!(
+        r#"(data (i32.const 0) "what now?")
+           (func (export "host_alloc") (param i32) (result i32) (i32.const {place}))
+           (func (export "_start")
+             (call $say (call $ask (i32.const {at}) (i32.const {length}) (i32.const 900) (i32.const 904)))
+             (drop (call $fd_write (i32.const 1) (i32.const 900) (i32.const 1) (i32.const 1016))))"#
+    )
+}
+
+#[test]
+fn a_program_can_ask_and_hears_the_answer() {
+    let mut heard = Vec::new();
+    let outcome = sandbox(&asking(0, 9, 5000)).converse(&[], b"", small(), |question| {
+        heard.push(question.to_vec());
+        Some(b"wait".to_vec())
+    });
+    assert_eq!(outcome.ended, Ended::Finished(0));
+    assert_eq!(heard, [b"what now?"]);
+    assert_eq!(outcome.output, b"\0\0\0\0wait");
+}
+
+#[test]
+fn nobody_answers_a_program_that_is_only_run() {
+    assert_eq!(numbers(&run(&asking(0, 9, 5000))), [-1]);
+}
+
+#[test]
+fn a_question_or_answer_outside_its_memory_goes_nowhere() {
+    let end = 2 * 65536;
+    for (at, length, place) in [
+        (end - 1, 9, 5000),
+        (-1, 9, 5000),
+        (0, -1, 5000),
+        (0, 9, end - 1),
+        (0, 9, -1),
+        (0, 9, 0),
+    ] {
+        let outcome = sandbox(&asking(at, length, place))
+            .converse(&[], b"", small(), |_| Some(b"wait".to_vec()));
+        assert_eq!(numbers(&outcome), [-2], "{at} {length} {place}");
+    }
+}
+
+#[test]
+fn a_refused_question_is_heard_as_one() {
+    let outcome = sandbox(&asking(0, 9, 5000)).converse(&[], b"", small(), |_| None);
+    assert_eq!(numbers(&outcome), [-2]);
+}
+
+#[test]
+fn asking_does_not_wait_on_the_programs_time() {
+    let limits = Limits {
+        time: Duration::from_secs(1),
+        ..small()
+    };
+    let slow = |_: &[u8]| {
+        std::thread::sleep(Duration::from_millis(1500));
+        Some(Vec::new())
+    };
+    let outcome = sandbox(&asking(0, 9, 5000)).converse(&[], b"", limits, slow);
+    assert_eq!(numbers(&outcome), [0]);
+
+    let then_never_ends = r#"
+        (func (export "host_alloc") (param i32) (result i32) (i32.const 5000))
+        (func (export "_start")
+          (drop (call $ask (i32.const 0) (i32.const 9) (i32.const 900) (i32.const 904)))
+          (loop $on (br $on)))"#;
+    let outcome = sandbox(then_never_ends).converse(&[], b"", limits, slow);
+    assert_eq!(outcome.ended, Ended::OutOfTime);
+}
+
+#[test]
+fn a_program_cannot_ask_while_it_is_being_answered() {
+    let program = r#"
+        (func (export "host_alloc") (param i32) (result i32)
+          (call $say (call $ask (i32.const 0) (i32.const 1) (i32.const 900) (i32.const 904)))
+          (i32.const 5000))
+        (func (export "_start")
+          (call $say (call $ask (i32.const 0) (i32.const 1) (i32.const 900) (i32.const 904))))"#;
+    let outcome = sandbox(program).converse(&[], b"", small(), |_| Some(Vec::new()));
+    assert_eq!(numbers(&outcome), [-2, 0]);
 }

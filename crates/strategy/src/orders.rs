@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::file::Side;
 
 /// A finished candle.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Candle {
     /// When it opened.
     pub open_time: IstDateTime,
@@ -270,7 +270,7 @@ pub struct TrailLevel {
 }
 
 /// News of an order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderUpdate {
     /// The request's number. An exit set off by an entry's own levels
     /// carries the entry's number.
@@ -280,7 +280,8 @@ pub struct OrderUpdate {
 }
 
 /// What happened to an order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OrderState {
     /// Still waiting.
     Waiting,
@@ -296,7 +297,7 @@ pub enum OrderState {
 }
 
 /// A fill.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fill {
     /// When.
     pub time: IstDateTime,
