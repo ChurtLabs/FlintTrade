@@ -12,19 +12,23 @@
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
+use flinttrade_view::brief::{BriefQuestion, KeptBrief};
 use flinttrade_view::broker_sign_in::Problem;
+use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountPosition, AccountRefusal,
     AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer,
     AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue, Experiment,
     ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification,
-    ModelFilePage, OperatorStatus, OrderLimitsPage, Ping, PracticeFundsAnswer, PracticeOrders,
+    ModelFilePage, NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage, Overnight,
+    OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders,
     PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
-    Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn, StoreSummary,
-    StrategyFiles, StrategyList, StrategyLog, StrategySaved, StrategyTest, StrategyVersions,
-    TestRefusal, TickStatus, Trial, VaultAccount, VaultAccounts, route,
+    Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn,
+    StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategySaved, StrategyTest,
+    StrategyVersions, TestRefusal, TickStatus, Trial, VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
+use flinttrade_view::scanner::{ScanAsk, ScanList};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use time::Date;
@@ -128,6 +132,36 @@ pub enum PastRead {
     Later,
     /// The source does not know the instrument or wants a sign-in (404,
     /// 409), or this engine or session has no such read.
+    Never,
+}
+
+/// A read of what is known of a share's company.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompanyRead<T> {
+    /// The answer.
+    Read(T),
+    /// The source has none for this share (404).
+    None,
+    /// The source wants an Upstox account that is signed in (409).
+    SignIn,
+    /// The source is busy or did not answer.
+    Later,
+    /// This engine or session has no such read.
+    Never,
+}
+
+/// A read of NSE's shares ranked by their live prices.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScanRead {
+    /// The list.
+    Read(ScanList),
+    /// The engine is still working out a usual day's volume: ask again.
+    Preparing,
+    /// The prices want an Upstox account that is signed in (409).
+    SignIn,
+    /// The source is busy or did not answer.
+    Later,
+    /// This engine or session has no such read.
     Never,
 }
 
@@ -391,6 +425,18 @@ pub enum Listed<T> {
     NotOpen,
 }
 
+/// The parts of FlintTrade this install does not have, so the desk does not
+/// offer them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Missing {
+    /// Uploaded strategies, scheduled jobs and scan alerts.
+    pub automation: bool,
+    /// Model runs, adoptions and retraining.
+    pub evaluation: bool,
+    /// The Practice agent.
+    pub agent: bool,
+}
+
 /// Everything the Evaluation window lists, each part read on its own: the
 /// first page of model runs and of adoptions, the retraining attempts, the
 /// saved models' files and the Live qualification record.
@@ -510,6 +556,8 @@ pub struct DataSnapshot {
     pub health: Health,
     /// Tick capture: its state, counts and symbols.
     pub ticks: Part<TickStatus>,
+    /// The price recorder. `None` when this engine has none.
+    pub recorder: Option<Part<Recorder>>,
     /// The local price store, by bar length.
     pub store: Part<StoreSummary>,
     /// The recorded datasets and the native feeds.
@@ -1520,18 +1568,66 @@ impl Client {
         } else {
             self.account_send(session, method, path, body, None)?
         };
-        match answer.status {
-            200 | 202 => read::<Answer<T>>(&answer, "strategy test").map(|a| Tested::Told(a.data)),
-            401 => Err(LinkError::SessionEnded),
-            502 | 504 => Err(LinkError::NotRunning),
-            status => match serde_json::from_slice::<TestRefusal>(&answer.body) {
-                // Codes have no spaces: words come from an engine that
-                // does not know the path.
-                Ok(refusal) if !refusal.error.contains(' ') => Ok(Tested::Refused(refusal)),
-                _ if matches!(status, 404 | 405) => Ok(Tested::NotThere),
-                _ => Err(unexpected("strategy test", status)),
-            },
-        }
+        tested_of(&answer, "strategy test")
+    }
+
+    /// Today's morning brief, or `None` when none was kept.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn brief(&self, session: &Session) -> Result<Tested<Option<KeptBrief>>, LinkError> {
+        let answer = self
+            .get(route::BRIEF, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        tested_of(&answer, "brief")
+    }
+
+    /// Writes the brief's question for these NSE `shares`. The engine reads
+    /// the day's files and news for it; no model is asked.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn brief_question(
+        &self,
+        session: &Session,
+        shares: &[String],
+    ) -> Result<Tested<BriefQuestion>, LinkError> {
+        let body = serde_json::json!({ "shares": shares }).to_string();
+        let limits = self.files_limits();
+        let answer = self.send_within(
+            session,
+            Method::Post,
+            route::BRIEF_QUESTION,
+            body.as_bytes(),
+            limits,
+        )?;
+        tested_of(&answer, "brief question")
+    }
+
+    /// Hands back what `model` answered to `question`, to be checked and
+    /// kept. It reaches no order.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn brief_answer(
+        &self,
+        session: &Session,
+        question: &str,
+        model: &str,
+        text: &str,
+    ) -> Result<Tested<KeptBrief>, LinkError> {
+        let body = serde_json::json!({ "question": question, "model": model, "text": text });
+        let answer = self.send_within(
+            session,
+            Method::Post,
+            route::BRIEF_ANSWER,
+            body.to_string().as_bytes(),
+            self.broker_limits(),
+        )?;
+        tested_of(&answer, "brief answer")
     }
 
     /// Starts the test `body` describes
@@ -1588,6 +1684,51 @@ impl Client {
     ) -> Result<Tested<ScriptDownload>, LinkError> {
         let method = if fetch { Method::Post } else { Method::Get };
         self.strategy_test_ask(session, method, route::STRATEGY_TESTS_PYTHON, b"{}")
+    }
+
+    /// The overnight run: its settings, what it does and its newest report.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn overnight(&self, session: &Session) -> Result<Tested<Overnight>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, route::OVERNIGHT, b"")
+    }
+
+    /// Every overnight report kept, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn overnight_reports(
+        &self,
+        session: &Session,
+    ) -> Result<Tested<OvernightReports>, LinkError> {
+        self.strategy_test_ask(session, Method::Get, route::OVERNIGHT_REPORTS, b"")
+    }
+
+    /// Replaces the overnight run's settings. It reaches no order, and
+    /// changes no strategy.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn set_overnight(
+        &self,
+        session: &Session,
+        settings: &OvernightSettings,
+    ) -> Result<Tested<Overnight>, LinkError> {
+        let body = serde_json::json!(settings).to_string();
+        self.strategy_test_ask(session, Method::Put, route::OVERNIGHT, body.as_bytes())
+    }
+
+    /// Ends tonight's run, once the test under way is done.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn stop_overnight(&self, session: &Session) -> Result<Tested<Overnight>, LinkError> {
+        self.strategy_test_ask(session, Method::Post, route::OVERNIGHT_STOP, b"{}")
     }
 
     /// Takes strategy `id` off the list. It can be brought back.
@@ -1710,6 +1851,65 @@ impl Client {
         }
     }
 
+    /// The results of the company of `share` (`NSE:RELIANCE`), a period
+    /// `every` quarter or year.
+    pub fn price_results(
+        &self,
+        session: &Session,
+        share: &str,
+        every: Every,
+    ) -> Result<CompanyRead<CompanyResults>, LinkError> {
+        let answer = self.broker_get(&route::price_results(share, every), session)?;
+        company_read_of(&answer, "price results")
+    }
+
+    /// What NSE told of the company of its `symbol`, both days included. A
+    /// first ask can take most of a minute.
+    pub fn price_events(
+        &self,
+        session: &Session,
+        symbol: &str,
+        from: Date,
+        to: Date,
+    ) -> Result<CompanyRead<CompanyEvents>, LinkError> {
+        let answer = self.files_get(&route::price_events(symbol, from, to), session)?;
+        company_read_of(&answer, "price events")
+    }
+
+    /// How much of NSE's `symbol`'s trading was delivered, both days
+    /// included. As slow as [`Self::price_events`].
+    pub fn price_delivery(
+        &self,
+        session: &Session,
+        symbol: &str,
+        from: Date,
+        to: Date,
+    ) -> Result<CompanyRead<DeliveryDays>, LinkError> {
+        let answer = self.files_get(&route::price_delivery(symbol, from, to), session)?;
+        company_read_of(&answer, "price delivery")
+    }
+
+    /// NSE's shares as `ask` ranks them. The first ask of a day can take
+    /// some seconds.
+    pub fn price_scan(&self, session: &Session, ask: &ScanAsk) -> Result<ScanRead, LinkError> {
+        let answer = self.files_get(&route::price_scan(ask), session)?;
+        match answer.status {
+            200 => read::<Answer<ScanList>>(&answer, "scan").map(|a| ScanRead::Read(a.data)),
+            401 => Err(LinkError::SessionEnded),
+            409 => Ok(ScanRead::SignIn),
+            503 if serde_json::from_slice::<AccountRefusal>(&answer.body)
+                .ok()
+                .and_then(|refusal| refusal.error)
+                .is_some_and(|code| code == "scan_preparing") =>
+            {
+                Ok(ScanRead::Preparing)
+            }
+            429 | 500 | 502 | 503 | 504 => Ok(ScanRead::Later),
+            400 | 403 | 404 | 405 => Ok(ScanRead::Never),
+            status => Err(unexpected("scan", status)),
+        }
+    }
+
     /// The listed shares whose code or company `text` finds, best first.
     pub fn find_shares(
         &self,
@@ -1760,6 +1960,55 @@ impl Client {
     /// A GET the engine passes on to a broker, with [`Limits::BROKER`] unless
     /// the client was made with other limits for a test.
     fn broker_get(&self, path: &str, session: &Session) -> Result<Response, LinkError> {
+        self.get_within(path, session, self.broker_limits())
+    }
+
+    /// A read the engine may first have to download files for.
+    fn files_get(&self, path: &str, session: &Session) -> Result<Response, LinkError> {
+        self.get_within(path, session, self.files_limits())
+    }
+
+    /// [`Limits::FILES`] unless the client was made with other limits for a
+    /// test.
+    fn files_limits(&self) -> Limits {
+        if self.limits == Limits::DESK {
+            Limits::FILES
+        } else {
+            self.limits
+        }
+    }
+
+    /// Sends `body` with `method`, within `limits`.
+    fn send_within(
+        &self,
+        session: &Session,
+        method: Method,
+        path: &str,
+        body: &[u8],
+        limits: Limits,
+    ) -> Result<Response, LinkError> {
+        http::send(
+            self.address,
+            &Request {
+                method,
+                path,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body),
+                content_type: None,
+                practice_only: false,
+                once: None,
+            },
+            limits,
+        )
+        .map_err(link_failure)
+    }
+
+    fn get_within(
+        &self,
+        path: &str,
+        session: &Session,
+        limits: Limits,
+    ) -> Result<Response, LinkError> {
         http::send(
             self.address,
             &Request {
@@ -1771,7 +2020,7 @@ impl Client {
                 practice_only: false,
                 once: None,
             },
-            self.broker_limits(),
+            limits,
         )
         .map_err(link_failure)
     }
@@ -1991,12 +2240,58 @@ impl Client {
         self.part(route::DATASETS, "datasets", session)
     }
 
-    /// Everything the Data section shows: four reads, nothing written.
+    /// The price recorder. `None` when this engine has none.
+    pub fn recorder(&self, session: &Session) -> Result<Option<Part<Recorder>>, LinkError> {
+        let answer = self
+            .get(route::RECORDER, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if matches!(answer.status, 404 | 405) {
+            return Ok(None);
+        }
+        part_of(&answer, "price recorder").map(Some)
+    }
+
+    /// Turns the price recorder on or off, or gives it `limit` bytes; the
+    /// one not given stays. A limit under what is kept deletes the oldest
+    /// days.
+    pub fn set_recorder(
+        &self,
+        session: &Session,
+        enabled: Option<bool>,
+        limit: Option<u64>,
+    ) -> Result<Part<Recorder>, LinkError> {
+        let mut body = serde_json::Map::new();
+        if let Some(enabled) = enabled {
+            body.insert("enabled".to_owned(), enabled.into());
+        }
+        if let Some(limit) = limit {
+            body.insert("limit_bytes".to_owned(), limit.into());
+        }
+        let body = serde_json::Value::Object(body).to_string();
+        let answer = http::send(
+            self.address,
+            &Request {
+                method: Method::Put,
+                path: route::RECORDER,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(body.as_bytes()),
+                content_type: None,
+                practice_only: false,
+                once: None,
+            },
+            self.limits,
+        )
+        .map_err(link_failure)?;
+        part_of(&answer, "price recorder")
+    }
+
+    /// Everything the Data section shows: five reads, nothing written.
     /// Stops at the first failure that ends the link.
     pub fn data(&self, session: &Session, now: IstDateTime) -> Result<DataSnapshot, LinkError> {
         Ok(DataSnapshot {
             health: self.health(session)?,
             ticks: self.tick_status(session)?,
+            recorder: self.recorder(session)?,
             store: self.store_summary(session)?,
             datasets: self.datasets(session)?,
             read_at: now,
@@ -2025,6 +2320,24 @@ impl Client {
             return Ok(None);
         }
         part_of(&answer, "strategy log").map(Some)
+    }
+
+    /// Which parts this install does not have. One that does not answer, or
+    /// answers anything else, counts as there.
+    pub fn missing(&self, session: &Session) -> Missing {
+        let absent = |path: &str| {
+            self.get(path, Some(session.bearer.as_str()))
+                .is_ok_and(|answer| {
+                    answer.status == 503
+                        && serde_json::from_slice::<Refusal>(&answer.body)
+                            .is_ok_and(|r| r.message.as_deref() == Some(NOT_IN_THIS_VERSION))
+                })
+        };
+        Missing {
+            automation: absent(route::SCHEDULED_JOBS),
+            evaluation: absent(&route::page(route::ADOPTIONS, 1, 0)),
+            agent: absent(route::AGENT_STATUS),
+        }
     }
 
     /// The strategies running inside the engine.
@@ -2306,6 +2619,44 @@ fn broker_read_of<T: DeserializeOwned>(
         401 => Err(LinkError::SessionEnded),
         403 => Ok(BrokerRead::NotAllowed),
         502 | 504 => Err(LinkError::NotRunning),
+        status => Err(unexpected(what, status)),
+    }
+}
+
+/// An answer with data, or the engine's coded refusal.
+fn tested_of<T: DeserializeOwned>(answer: &Response, what: &str) -> Result<Tested<T>, LinkError> {
+    match answer.status {
+        200 | 202 => read::<Answer<T>>(answer, what).map(|a| Tested::Told(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        502 | 504 => Err(LinkError::NotRunning),
+        status => match serde_json::from_slice::<TestRefusal>(&answer.body) {
+            // Codes have no spaces: words come from an engine that does not
+            // know the path.
+            Ok(refusal) if !refusal.error.contains(' ') => Ok(Tested::Refused(refusal)),
+            _ if matches!(status, 404 | 405) => Ok(Tested::NotThere),
+            _ => Err(unexpected(what, status)),
+        },
+    }
+}
+
+/// What an answer to a read of a share's company means.
+fn company_read_of<T: DeserializeOwned>(
+    answer: &Response,
+    what: &'static str,
+) -> Result<CompanyRead<T>, LinkError> {
+    match answer.status {
+        200 => read::<Answer<T>>(answer, what).map(|a| CompanyRead::Read(a.data)),
+        401 => Err(LinkError::SessionEnded),
+        404 if serde_json::from_slice::<AccountRefusal>(&answer.body)
+            .ok()
+            .and_then(|refusal| refusal.error)
+            .is_some_and(|code| code.starts_with("no_")) =>
+        {
+            Ok(CompanyRead::None)
+        }
+        409 => Ok(CompanyRead::SignIn),
+        429 | 500 | 502 | 503 | 504 => Ok(CompanyRead::Later),
+        400 | 403 | 404 | 405 => Ok(CompanyRead::Never),
         status => Err(unexpected(what, status)),
     }
 }

@@ -204,7 +204,7 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 
 ### Tests on past candles
 
-The host's `/api/v1/strategy-tests` routes (`crates/host/src/strategy_tests.rs`, `docs/API.md`) run a saved strategy, or a script as above, on the price history. They make longer candles from those of a minute with `flinttrade_strategy::candles_of`, which leaves out what traded after the close, such as the closing auction. A strategy fills by its own test rules with no charges, so its trades can be laid beside another platform's list and compared one by one. The backtest that counts charges, slippage and lots is `StrategyReplay`, whose trades differ on purpose: it moves a trailing stop only when a candle has finished, and ignores the file's own fill rules. No screen calls these routes yet.
+The host's `/api/v1/strategy-tests` routes (`crates/host/src/strategy_tests.rs`, `docs/API.md`) run a saved strategy, or a script as above, on the price history. They make longer candles from those of a minute with `flinttrade_strategy::candles_of`, which leaves out what traded after the close, such as the closing auction. A strategy fills by its own test rules with no charges, so its trades can be laid beside another platform's list and compared one by one. The backtest that counts charges, slippage and lots is `StrategyReplay`, whose trades differ on purpose: it moves a trailing stop only when a candle has finished, and ignores the file's own fill rules. The desk's Strategies window starts a test, shows the trades and lays them beside another platform's list.
 
 ### Storage
 

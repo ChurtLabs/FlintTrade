@@ -11,6 +11,7 @@
 //! widgets panel but disabled, and a layout that names one shows a
 //! placeholder that keeps its place; today every widget is built.
 
+use flinttrade_desk_core::engine::client::Missing;
 use flinttrade_view::words::{desk, glossary};
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +43,12 @@ pub enum WidgetKind {
     Watchlists,
     /// News.
     News,
+    /// A share's results, events and delivery.
+    Company,
+    /// What a local AI makes of the day's events and news.
+    Brief,
+    /// NSE's shares ranked by their live prices.
+    Scanner,
     /// A heatmap of the market.
     Heatmap,
     /// The assistant.
@@ -106,6 +113,9 @@ impl WidgetGroup {
                 WidgetKind::Orders,
                 WidgetKind::Watchlists,
                 WidgetKind::News,
+                WidgetKind::Company,
+                WidgetKind::Brief,
+                WidgetKind::Scanner,
                 WidgetKind::Heatmap,
             ],
         ),
@@ -171,6 +181,9 @@ impl WidgetKind {
             Self::Orders => desk::WIDGET_ORDERS,
             Self::Watchlists => desk::WIDGET_WATCHLISTS,
             Self::News => desk::WIDGET_NEWS,
+            Self::Company => desk::WIDGET_COMPANY,
+            Self::Brief => desk::WIDGET_BRIEF,
+            Self::Scanner => desk::WIDGET_SCANNER,
             Self::Heatmap => desk::WIDGET_HEATMAP,
             Self::Assistant => desk::WIDGET_ASSISTANT,
             Self::Pomodoro => desk::WIDGET_POMODORO,
@@ -183,6 +196,16 @@ impl WidgetKind {
             Self::Payoff => desk::WIDGET_PAYOFF,
             Self::StrategyBuilder => desk::WIDGET_STRATEGY_BUILDER,
             Self::PnlDashboard => desk::WIDGET_PNL_DASHBOARD,
+        }
+    }
+
+    /// Whether this install has the engine part the widget shows.
+    #[must_use]
+    pub const fn there(self, missing: Missing) -> bool {
+        match self {
+            Self::Automation => !missing.automation,
+            Self::Agent => !missing.agent,
+            _ => true,
         }
     }
 
@@ -204,6 +227,9 @@ impl WidgetKind {
                 | Self::Orders
                 | Self::Watchlists
                 | Self::News
+                | Self::Company
+                | Self::Brief
+                | Self::Scanner
                 | Self::Heatmap
                 | Self::Assistant
                 | Self::Pomodoro
@@ -256,6 +282,9 @@ impl WidgetKind {
             Self::Orders => crate::panels::orders::NAME,
             Self::Watchlists => crate::panels::watchlists::NAME,
             Self::News => crate::panels::news::NAME,
+            Self::Company => crate::panels::company::NAME,
+            Self::Brief => crate::panels::brief::NAME,
+            Self::Scanner => crate::panels::scanner::NAME,
             Self::Heatmap => crate::panels::heatmap::NAME,
             Self::Assistant => crate::panels::assistant::NAME,
             Self::Pomodoro => crate::panels::pomodoro::NAME,
@@ -286,7 +315,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 24);
+        assert_eq!(listed.len(), 27);
         assert!(
             listed
                 .iter()
@@ -306,7 +335,7 @@ mod tests {
             vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
-        assert_eq!(WidgetGroup::ALL[1].1.len(), 6);
+        assert_eq!(WidgetGroup::ALL[1].1.len(), 9);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 3);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 4);

@@ -153,6 +153,15 @@ impl Limits {
         body: 1 << 20,
     };
 
+    /// For a read the engine may first have to download a month of an
+    /// exchange's daily files for: 1.5 s to connect, two minutes in all, and
+    /// 1 MiB of answer.
+    pub const FILES: Self = Self {
+        connect: Duration::from_millis(1500),
+        total: Duration::from_mins(2),
+        body: 1 << 20,
+    };
+
     /// For an act of the engine's own that can take minutes (a large
     /// backup, an update's download): 1.5 s to connect, 15 minutes in all,
     /// and 1 MiB of answer.

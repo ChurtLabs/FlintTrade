@@ -104,6 +104,7 @@ mod press {
     pub const BROKER: &str = "broker:";
     pub const BROKER_FIELD: &str = "broker-box:";
     pub const DATA_REFRESH: &str = "data-refresh";
+    pub const RECORDER: &str = "recorder:";
     pub const LIMIT: &str = "limit:";
     pub const LIMITS_PIN: &str = "limits-pin";
     pub const SAVE_LIMITS: &str = "save-limits";
@@ -932,6 +933,8 @@ impl SettingsView {
             self.press_broker(id, cx);
         } else if let Some(id) = id.strip_prefix(press::UPKEEP) {
             self.press_upkeep(id, cx);
+        } else if let Some(id) = id.strip_prefix(press::RECORDER) {
+            self.press_recorder(id, cx);
         } else if let Some(choice) = id.strip_prefix(press::AI) {
             self.choose_ai(choice, cx);
         } else if let Some(i) = id.strip_prefix(press::SOUND) {

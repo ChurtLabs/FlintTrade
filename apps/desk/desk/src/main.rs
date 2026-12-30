@@ -22,6 +22,7 @@
 //! the desk running in the tray, and quitting asks first. See README.md.
 
 mod app;
+mod ask_model;
 mod automation_view;
 mod automation_window;
 mod basket;
@@ -46,6 +47,7 @@ mod nsh_look;
 mod nsh_shell;
 mod options;
 mod order_gate;
+mod overnight;
 mod page;
 mod panels;
 mod plot_screen;
@@ -75,7 +77,7 @@ mod workspace;
 use flinttrade_desk_core::{
     analytics, calc_pad, chain_view, depth_view, feed, heatmap_view, logbook, market, news_view,
     oi_book, oi_view, orders_view, payoff_view, pin, pnl_words, pomodoro, practice_order,
-    practice_sheet, risk_limits, safety_view, scan_view, share_find, sound, straddle_view,
+    practice_sheet, risk_limits, safety_view, scan_view, share, share_find, sound, straddle_view,
     strategy_view, ticket_view, tray, underlying, watch_view,
 };
 use gpui_kit::*;

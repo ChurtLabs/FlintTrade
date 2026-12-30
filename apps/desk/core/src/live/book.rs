@@ -692,6 +692,8 @@ mod tests {
                 company: "ITC Limited".to_owned(),
                 instrument: "BSE:INE154A01025".to_owned(),
                 price_step: Some("0.05".to_owned()),
+                band: None,
+                surveillance: None,
             }],
         });
         let contract = book.contract(Instrument::Share(share)).expect("a contract");

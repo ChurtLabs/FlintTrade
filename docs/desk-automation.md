@@ -23,9 +23,8 @@ marked **Later** starts, stops, arms or changes something that can lead to an
 order, or waits on a decision or a later phase; it stays in the React terminal
 for now, because this step is read only. The reasons quote the approved plan:
 "Engine, with an Automation widget; webhooks and Telegram are cut", and the AI
-Centre's row, "Merge, Studio" (Phase 8). The overnight strategy optimisation
-job waits on an open owner decision, so it is Later and nothing of it is built
-here.
+Centre's row, "Merge, Studio" (Phase 8). The overnight tests of strategies
+have a page of their own in the Strategies window, not here.
 
 ## Where it lives
 
@@ -119,7 +118,7 @@ From the top:
 | Schedules | Each job by the terminal's name for it (Square-off warning, Post-market analysis, Scan alerts), its own description, On schedule, Paused or Off in colour, at set times or at an interval, last run in IST or Never run, runs and failures; the engine's housekeeping jobs hidden until **Show system jobs**, as the terminal hid them |
 | Scan alerts | Each alert's name, On or Off, what it scans (Nifty 50 · NSE · Daily bars), each condition (RSI (period 14) above 70; RSI between 40 and 60), how often it runs and how long it stays quiet after a match, and when it last ran in IST or Not run yet |
 | Execution log | One IST day's order and safety audit, newest first, as System words it: time, event and details; Previous day, Next day and Today; Showing 2 of 4, and **Load more** |
-| Not in the desk yet | Uploading, starting, stopping and deleting a strategy; stopping a strategy running inside the engine; pausing and resuming a job; making and changing scan alerts; conditional triggers; price alerts; the post-market report; strategy schedules; the overnight optimisation |
+| Not in the desk yet | Uploading, starting, stopping and deleting a strategy; stopping a strategy running inside the engine; pausing and resuming a job; making and changing scan alerts; conditional triggers; price alerts; the post-market report; strategy schedules |
 
 ## Inventory
 
@@ -161,16 +160,16 @@ From the top:
 | (no screen) | Make, change, switch and delete a scan alert | Keep | Later: still in the terminal's routes | A write; this step is read only |
 | (no screen) | The post-market report | Keep | Later | No route reads it yet |
 | (no screen) | Strategy schedules: start and stop a strategy at set times | Keep | Later | A write that starts strategies; no React screen used it |
-| (no screen) | Overnight strategy optimisation job | Keep | Later | The engine runs it (`/api/v1/overnight`); the desk has no screen for it |
+| (no screen) | Overnight strategy optimisation job | Keep | The Strategies window's Overnight page | The engine runs it (`/api/v1/overnight`) |
 | (no screen) | Anything that uses AI in automation | Cut | Not rebuilt here | AI Centre: Merge, Studio (Phase 8) |
 
 ## Counts
 
-Rows in the table: 38. **Keep:** 25, of which 14 are built and 11 are
+Rows in the table: 38. **Keep:** 25, of which 15 are built and 10 are
 **Later** (pausing and resuming a job; stopping a strategy running inside the
 engine; uploading, starting, and stopping or deleting a strategy; conditional
 triggers; price alerts; making and changing scan alerts; the post-market
-report; strategy schedules; the overnight optimisation). **Merge:** 6, all
+report; strategy schedules). **Merge:** 6, all
 built. **Cut:** 7, none rebuilt: skill-level sections and the guided tour,
 because the desk has one layout and no tours; the Strategy Monitor's sample
 strategies and the example jobs, because the desk never makes engine data up;
@@ -184,9 +183,6 @@ post-market report have engine code but no React screen either.
 
 ## Open items
 
-- **The overnight run.** The engine tests strategies while the markets are
-  closed and keeps a report (`/api/v1/overnight`). The desk has no screen for
-  its settings or its reports.
 - **Price alerts.** The React Alerts widget keeps its alerts in the browser
   and checks them there, so no engine route holds them. Moving them needs an
   engine store or a desk-side one; scan alerts and the desk's notices cover

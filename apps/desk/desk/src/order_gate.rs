@@ -822,7 +822,7 @@ mod tests {
         // test, and the download a script's test needs, reach no order.
         // Backups, updates and problem reports share the last one, and the
         // engine has only those three parts to name to it.
-        assert_eq!(client.matches("Method::Post").count(), 13);
+        assert_eq!(client.matches("Method::Post").count(), 16);
         assert_eq!(
             client
                 .matches("body.map_or(Method::Get, |_| Method::Post)")
@@ -835,6 +835,9 @@ mod tests {
                 .count(),
             1
         );
+        // The morning brief's question and its answer: nothing acts on one.
+        assert_eq!(client.matches("route::BRIEF_QUESTION,").count(), 1);
+        assert_eq!(client.matches("route::BRIEF_ANSWER,").count(), 1);
         assert_eq!(client.matches("if fetch { Method::Post }").count(), 1);
         assert_eq!(
             client
@@ -851,8 +854,17 @@ mod tests {
         // The kill switch, pressed and turned off.
         assert_eq!(client.matches("path: route::KILL_SWITCH").count(), 1);
         // The day's note, the order limits, AI's Live permission and a saved
-        // strategy changed, which starts nothing.
-        assert_eq!(client.matches("Method::Put").count(), 4);
+        // strategy changed, which starts nothing, and the price recorder.
+        // The overnight run's settings and its stop reach no order either.
+        assert_eq!(client.matches("Method::Put").count(), 6);
+        assert_eq!(client.matches("Method::Put, route::OVERNIGHT,").count(), 1);
+        assert_eq!(
+            client
+                .matches("Method::Post, route::OVERNIGHT_STOP")
+                .count(),
+            1
+        );
+        assert_eq!(client.matches("path: route::RECORDER").count(), 1);
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);

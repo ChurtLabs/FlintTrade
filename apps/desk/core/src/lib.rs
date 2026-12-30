@@ -60,6 +60,7 @@ pub mod oi_book;
 pub mod oi_view;
 pub mod order_gate;
 pub mod orders_view;
+pub mod overnight;
 pub mod payoff_view;
 pub mod pin;
 pub mod plot_scale;

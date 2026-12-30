@@ -46,6 +46,10 @@ is open and on **Refresh**:
   captures, and which part reported a fault. The engine's own English (its
   hint and error text) is not shown: the desk words each fault from which field
   is set.
+- `GET /api/v1/data/recorder`: the price recorder of the Rust engine, shown in
+  place of tick capture: its state, the room and days it takes, what it records
+  and any fault. `PUT` turns it on or off or changes the room it may take. A
+  limit smaller than what is kept deletes the oldest days, so it asks first.
 - `GET /v1/historify/bars/summary`: the local price store, by bar length: bars
   kept, symbols, and the first and last bar. It answers 500 when the store
   cannot be read; the section says it could not read it just now.
@@ -54,7 +58,7 @@ is open and on **Refresh**:
   feeds, which are not open yet. The answer also carries the session's scope;
   the desk does not read it.
 
-All four routes already existed and take the session the desk signs in with,
+The other four routes already existed and take the session the desk signs in with,
 so the section needs no new route, scope or sign-in change in the engine. The
 data routes also check that the session is the engine's current one and holds
 the account-reading scope; a session that may not read them shows "This engine

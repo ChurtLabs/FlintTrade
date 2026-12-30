@@ -114,9 +114,8 @@ Quit the desk first if it is running (its tray icon > **Quit**).
 
 ## Update
 
-FlintTrade can fetch and install a new version itself, from
-`GET /v1/updates` and the routes under it; the screen for it is still to
-come. It works like this:
+FlintTrade can fetch and install a new version itself, from **Settings**,
+**Updates** (`GET /v1/updates` and the routes under it). It works like this:
 
 1. Once a day it looks on GitHub for a later release. You can turn that off.
    GitHub sees your internet address, as for any download, and nothing about

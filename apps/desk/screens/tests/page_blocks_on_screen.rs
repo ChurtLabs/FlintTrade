@@ -348,6 +348,40 @@ fn a_guide_keeps_its_steps_and_buttons_around_the_page() {
 }
 
 #[test]
+fn a_story_entry_that_opens_wraps_and_posts_its_press() {
+    let long = "Cigarette duty may rise in the budget, says a ministry source. ".repeat(6);
+    let (mut app, _host, acts) = start(Page {
+        blocks: vec![Block::new(
+            "story",
+            Part::Story {
+                entries: vec![StoryEntry {
+                    what: long.clone(),
+                    press: Some("source-n1".into()),
+                    ..StoryEntry::default()
+                }],
+            },
+        )],
+        dense: true,
+        ..Page::default()
+    });
+    let words = app
+        .screen()
+        .layout(&format!("text:{long}"))
+        .expect("a selector")
+        .expect("on the screen")
+        .bounds;
+    assert!(words.bottom() - words.top() > px(40.0), "{words:?}");
+    app.press(&format!("text:{long}")).expect("open");
+    settle(&mut app);
+    let posted = acts.lock().expect("acts");
+    let id = "source-n1".to_owned();
+    assert_eq!(
+        posted.last().map(|a| &a.action),
+        Some(&Action::Press { id })
+    );
+}
+
+#[test]
 fn a_story_wraps_its_reasons_and_keeps_its_times_in_line() {
     let entry = |time: &str, what: &str, why: &str| StoryEntry {
         time: time.into(),

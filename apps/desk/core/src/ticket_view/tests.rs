@@ -683,6 +683,8 @@ fn with_itc() -> LivePrices {
             company: "ITC Limited".to_owned(),
             instrument: "NSE:INE154A01025".to_owned(),
             price_step: Some("0.05".to_owned()),
+            band: None,
+            surveillance: None,
         }],
     });
     let mut live = LivePrices::default();

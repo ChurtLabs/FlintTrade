@@ -5,10 +5,12 @@ pub mod agent;
 pub mod assistant;
 pub mod automation;
 pub mod basket;
+pub mod brief;
 pub mod calculator;
 pub mod chain;
 pub mod chart;
 pub mod coming;
+pub mod company;
 pub mod depth;
 pub mod heatmap;
 pub mod news;
@@ -21,6 +23,7 @@ pub mod portfolio;
 pub mod positions;
 pub mod safety;
 pub mod scalper;
+pub mod scanner;
 pub mod straddle;
 pub mod strategy;
 pub mod ticket;
@@ -127,6 +130,13 @@ pub fn built_widget(
             panel_handle(cx.new(|cx| watchlists::WatchlistsPanel::new(&h, saved, link, cx)))
         }
         WidgetKind::News => panel_handle(cx.new(|cx| news::NewsPanel::new(&h, saved, link, cx))),
+        WidgetKind::Company => {
+            panel_handle(cx.new(|cx| company::CompanyPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Brief => panel_handle(cx.new(|cx| brief::BriefPanel::new(&h, saved, cx))),
+        WidgetKind::Scanner => {
+            panel_handle(cx.new(|cx| scanner::ScannerPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Heatmap => {
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
         }

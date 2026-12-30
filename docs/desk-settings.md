@@ -105,7 +105,7 @@ four groups:
 | Monitoring | Order latency by broker | Merge | System, read only, read from the engine | Latency and observability: a small System panel |
 | Monitoring | Traffic stats | Cut | Not rebuilt | Traffic-log and monitoring routes: cut |
 | Presets | Workspace presets | Cut | Not rebuilt; desk layouts stay in the Layouts menu | 71 widgets and 17 layout presets: cut |
-| Updates | Shell and source updates | Cut | Not rebuilt; the signed updater and rollback come in Phase 10 | Electron: cut; Updates, backups and rollback in Phase 10 |
+| Updates | Shell and source updates | Keep | Updates: looks for a new version, installs it, and goes back to the one before | Electron: cut; the engine updates the native app |
 | Support | Report a bug with diagnostics | Cut | Not rebuilt; Logs shows the desk's log file | Support routes: cut |
 | About | Version, links, version inventory | Keep | About: version, licence, typefaces | One settings panel behind the profile menu |
 | (page) | Restart services | Cut | Not rebuilt | Server hosting: cut |
@@ -121,11 +121,11 @@ Data, and the graphics adapter under System.
 
 ## Counts
 
-Rows in the table: 44. **Keep:** 18 (3 built or already in the desk, 2 not
+Rows in the table: 44. **Keep:** 19 (4 built or already in the desk, 2 not
 built yet, 3 read from the engine with their writes still in the terminal
 (broker accounts, datasets, tick capture), and 10 waiting on the host).
 **Merge:** 12 (11 built or no longer needed, 1 going to the Studio). **Cut:**
-14, none rebuilt.
+13, none rebuilt.
 
 ## Waiting on the host
 

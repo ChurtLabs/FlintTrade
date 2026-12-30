@@ -332,7 +332,7 @@ fn rank(share: &Share, text: &str, words: &[&str]) -> Option<u8> {
                 .split(|c: char| !c.is_alphanumeric() && c != '&')
                 .any(|part| part.starts_with(word))
     };
-    if share.symbol == text {
+    if share.symbol == text || share.instrument.token() == text {
         Some(0)
     } else if share.symbol.starts_with(text) {
         Some(1)
@@ -347,7 +347,7 @@ fn rank(share: &Share, text: &str, words: &[&str]) -> Option<u8> {
     }
 }
 
-/// The shares on `lists` whose code or company `text` finds, best first, at
+/// The shares on `lists` whose code, company or ISIN `text` finds, best first, at
 /// most [`FOUND_MOST`]; NSE's before BSE's where they are as good.
 #[must_use]
 pub fn find<'a>(lists: impl IntoIterator<Item = &'a Listed>, text: &str) -> Vec<&'a Share> {

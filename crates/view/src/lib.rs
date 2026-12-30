@@ -19,9 +19,15 @@
 //! - [`system`]: the System panel's view model, built from those answers.
 //! - [`journal`]: the Journal screen's view model: the fills the engine
 //!   journalled, their scores, the calendar and the day's note.
+//! - [`brief`]: the morning brief's view model: what a local AI model made of
+//!   the day's events and news.
 //! - [`brokers`]: the Brokers section's view model: the broker accounts in
 //!   the engine's vault and their sign-in state, the brokers FlintTrade
 //!   has adapters for, and their rate limits, read only.
+//! - [`company`]: the Company widget's view model: a share's results, its
+//!   company's events, its delivery and the exchange's measures on it.
+//! - [`scanner`]: the Scanner widget's view model: NSE's shares ranked by
+//!   their live prices, and what narrows the list.
 //! - [`practice`]: Practice on the desk: whether the engine's session is
 //!   Practice, and the Practice account's funds, positions and orders.
 //! - [`evaluation`]: the Evaluation window's view model: the decision
@@ -57,8 +63,10 @@
 pub mod agent;
 pub mod assistant;
 pub mod automation;
+pub mod brief;
 pub mod broker_sign_in;
 pub mod brokers;
+pub mod company;
 pub mod data;
 pub mod decision_model;
 pub mod documents;
@@ -70,6 +78,7 @@ pub mod media;
 pub mod model;
 pub mod models;
 pub mod practice;
+pub mod scanner;
 pub mod studio;
 pub mod system;
 pub mod theme;

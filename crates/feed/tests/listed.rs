@@ -140,6 +140,9 @@ fn finds_the_best_match_first() {
     assert_eq!(codes(&find([&nse], "steel tata")), ["TATASTEEL"]);
     assert_eq!(codes(&find([&nse], "mahindra")), ["M&M"]);
     assert_eq!(codes(&find([&nse], "bees")), ["NIFTYBEES"]);
+    // An ISIN finds its own share, on each exchange that lists it.
+    let isin = found[0].instrument.token().to_lowercase();
+    assert_eq!(codes(&find([&nse], &isin)), codes(&found[..1]));
     assert!(find([&nse], "zzz").is_empty());
     assert!(find([&nse], "  ").is_empty());
 }

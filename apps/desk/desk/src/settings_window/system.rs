@@ -213,7 +213,9 @@ fn snapshot_parts(b: &mut Builder, snapshot: &Snapshot) {
     b.heading("health", sw::ENGINE_HEALTH, None)
         .line_list("health-lines", &lines);
 
-    b.heading("latency", sw::ORDER_LATENCY, None);
+    if snapshot.latency != Part::NotOpen {
+        b.heading("latency", sw::ORDER_LATENCY, None);
+    }
     match &snapshot.latency {
         Part::Read(latency) if latency.is_empty() => {
             b.quiet("latency-none", w::NO_LATENCY);
@@ -222,13 +224,14 @@ fn snapshot_parts(b: &mut Builder, snapshot: &Snapshot) {
         Part::NotAllowed => {
             b.quiet("latency-refused", w::AUDIT_NOT_ALLOWED);
         }
-        Part::NotOpen => {
-            b.quiet("latency-none", w::NO_LATENCY);
-        }
+        // This version does not measure it.
+        Part::NotOpen => {}
     }
 
-    b.heading("actions", w::ACTIONS, None)
-        .quiet("actions-detail", w::ACTIONS_DETAIL);
+    if snapshot.actions != Part::NotOpen {
+        b.heading("actions", w::ACTIONS, None)
+            .quiet("actions-detail", w::ACTIONS_DETAIL);
+    }
     match &snapshot.actions {
         Part::Read(page) if page.entries.is_empty() => {
             b.quiet("actions-none", w::NO_ACTIONS);
@@ -261,9 +264,8 @@ fn snapshot_parts(b: &mut Builder, snapshot: &Snapshot) {
         Part::NotAllowed => {
             b.quiet("actions-refused", w::AUDIT_NOT_ALLOWED);
         }
-        Part::NotOpen => {
-            b.quiet("actions-closed", w::AUDIT_NOT_OPEN);
-        }
+        // This version keeps no such log.
+        Part::NotOpen => {}
     }
 
     b.heading("audit", w::ORDER_AUDIT, None)

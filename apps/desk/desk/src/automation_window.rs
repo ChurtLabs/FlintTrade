@@ -771,7 +771,6 @@ fn later(b: &mut Builder) {
         w::LATER_PRICE_ALERTS,
         w::LATER_REPORT,
         w::LATER_SCHEDULES,
-        w::LATER_OVERNIGHT,
     ];
     b.rule("later-rule");
     section(b, "later", w::LATER_HEADING, w::LATER_DETAIL);
