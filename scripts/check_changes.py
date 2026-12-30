@@ -41,6 +41,11 @@ _TERMINAL_READ_TABLES = {
 _TERMINAL_CONTRACT_INPUTS = {"docs/INVENTORY.md"}
 
 
+# Workflows whose jobs or build settings the Test workflow uses: a change to one
+# is tried on every surface. Any other workflow runs on its own.
+_TEST_WORKFLOWS = {".github/workflows/test.yml", ".github/workflows/rust-cache.yml"}
+
+
 # The Python app loads Rust through these binding crates.
 _PYTHON_BINDING_CRATES = ("py", "backtest-py")
 
@@ -188,7 +193,23 @@ def classify_paths(paths: Sequence[str], *, full: bool = False) -> dict[str, boo
             if package in {"core/core", "integrations/gateway", "services/engine"}:
                 select("terminal")
             continue
-        # Root tests, configuration, CI, install scripts and new packages can
+        if len(parts) == 3 and path.startswith(".github/workflows/") and path not in _TEST_WORKFLOWS:
+            # Their contracts are root tests, which always run.
+            select("code", "dependencies")
+            if path == ".github/workflows/desk.yml":
+                select("desk")
+            continue
+        if len(parts) == 2 and parts[0] == "tests" and re.fullmatch(r"test_\w+\.py", parts[1]):
+            # python-invariants runs every root test whatever is selected, and
+            # nothing else imports one. Shared helpers and conftest.py do not
+            # match and still select every surface.
+            select("code", "dependencies")
+            continue
+        if len(parts) == 2 and parts[0] == "supply-chain":
+            # Read only by the supply-chain audits and root tests.
+            select("dependencies")
+            continue
+        # Shared test helpers, configuration, the Test workflow, install scripts and new packages can
         # affect contracts across languages; a guess here could hide a failure.
         return dict.fromkeys(SURFACES, True)
     return result

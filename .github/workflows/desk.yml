@@ -64,8 +64,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desk
-          # Nothing can read what a merge queue run saves.
-          save-if: ${{ github.event_name != 'merge_group' }}
+          # Only main's cache can be read by every branch. Each pull request's
+          # own copy (over 2 GB) pushed the shared caches out of the
+          # repository's 10 GB, and every Rust job then compiled from nothing.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-deny@0.22.3
