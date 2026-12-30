@@ -1,0 +1,25 @@
+[package]
+name = "flinttrade-script"
+description = "Tests a Python strategy that can't be converted: the script runs unchanged in the sealed box, and its price and order calls are answered from past candles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+flinttrade-sandbox = { path = "../sandbox" }
+flinttrade-strategy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "=0.11.3"
+tempfile = "3.27.0"
+thiserror = { workspace = true }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+wat = { workspace = true }
+
+[lints]
+workspace = true

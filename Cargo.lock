@@ -1881,6 +1881,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-script"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "flinttrade-sandbox",
+ "flinttrade-strategy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.24",
+ "wat",
+ "zip 9.10.1",
+]
+
+[[package]]
 name = "flinttrade-store"
 version = "0.0.0"
 dependencies = [

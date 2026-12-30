@@ -1,0 +1,1181 @@
+//! The Strategies window: a strategy brought in from another platform, with
+//! what became of every line of its script, and the strategies saved.
+//!
+//! A script is pasted or opened from a file, converted on this computer
+//! ([`flinttrade_desk_core::import_view`]) and never run. That needs no
+//! engine. Saving one, and the list of saved ones, go through the engine
+//! link with the session the System section signs in with.
+//!
+//! Nothing here starts a strategy or sends an order. A save is sent once;
+//! when its answer is lost the window says so and never sends it again by
+//! itself.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_desk_core::import_view::{
+    self, Ask, CANDLES, Group, MOST_BYTES, Mark, PLATFORMS, Platform, Reading, Verdict,
+};
+use flinttrade_screens::tracking::{
+    Action, Screen, Tone,
+    board::{Cell, Column, Table},
+    page::{Field, Look, MenuGroup, MenuItem, NotedField, Page, Part},
+    script::{Finding, Findings, Line, Script},
+};
+use flinttrade_strategy::file::CandleSize;
+use flinttrade_view::en_in;
+use flinttrade_view::engine::SavedStrategy;
+use flinttrade_view::words::strategies as w;
+use gpui_kit::*;
+
+use crate::{
+    app::Desk,
+    engine::{
+        EngineLink, Reader,
+        client::{Kept, LinkError},
+    },
+    page::{Builder, button, column, note, tab},
+    screen_host::{self, Mount, ScreenPanel},
+    settings_panel::Section,
+    shortcuts::{CloseStrategies, STRATEGIES_CONTEXT},
+};
+
+/// How tall the script's box is, in lines.
+const SCRIPT_LINES: u16 = 14;
+/// How tall the script and its outcome are.
+const REPORT_H: f32 = 520.0;
+/// The most entries one group lists.
+const MOST_LISTED: usize = 200;
+/// The longest script put in the box: a longer one from a file is converted
+/// whole without showing it there.
+const MOST_IN_BOX: usize = 100_000;
+
+/// What the window's menu, boxes and buttons post.
+mod press {
+    pub const IMPORT: &str = "part:import";
+    pub const SAVED: &str = "part:saved";
+    pub const SCRIPT: &str = "script";
+    pub const STEP: &str = "step";
+    pub const NAME: &str = "name";
+    pub const OPEN_FILE: &str = "open-file";
+    pub const PASTE: &str = "paste-instead";
+    pub const PLATFORM: &str = "platform:";
+    pub const CANDLE: &str = "candle:";
+    pub const CONVERT: &str = "convert";
+    pub const CHANGE: &str = "change-script";
+    pub const GROUP: &str = "group:";
+    pub const LINE: &str = "line:";
+    pub const SAVE: &str = "save";
+    pub const OPEN_SYSTEM: &str = "open-system";
+    pub const AGAIN: &str = "read-again";
+    pub const REMOVE: &str = "remove:";
+    pub const UNDO: &str = "undo";
+}
+
+/// The window's parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Saved,
+    Import,
+}
+
+/// A box's text, and when the box should take it again.
+#[derive(Debug, Default)]
+struct Typed {
+    text: String,
+    reset: u64,
+}
+
+impl Typed {
+    /// Puts `text` in the box.
+    fn put(&mut self, text: String) {
+        self.text = text;
+        self.reset += 1;
+    }
+}
+
+/// What is asked before a script is converted.
+struct Form {
+    script: Typed,
+    /// The file the script came from, when it is too long for the box.
+    file: Option<String>,
+    platform: Option<Platform>,
+    candle: CandleSize,
+    step: Typed,
+    error: Option<&'static str>,
+    /// The step is what is wrong.
+    bad_step: bool,
+    converting: bool,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            script: Typed::default(),
+            file: None,
+            platform: None,
+            candle: CandleSize::Minutes(5),
+            step: Typed::default(),
+            error: None,
+            bad_step: false,
+            converting: false,
+        }
+    }
+}
+
+impl Form {
+    fn ask(&self) -> Ask {
+        Ask {
+            source: self.script.text.clone(),
+            platform: self.platform,
+            candle: self.candle,
+            step: self.step.text.clone(),
+        }
+    }
+
+    /// Takes a script from a file.
+    fn opened(&mut self, name: &str, text: String) {
+        self.error = None;
+        self.file = (text.len() > MOST_IN_BOX).then(|| w::opened(name, text.lines().count()));
+        self.script.put(text);
+    }
+
+    fn page(&self, b: &mut Builder) {
+        b.place("import")
+            .title("title", w::IMPORT_TITLE)
+            .quiet("detail", w::IMPORT_DETAIL);
+        if let Some(file) = &self.file {
+            b.heading("file", file, None)
+                .quiet("file-detail", w::NOT_SHOWN);
+        } else {
+            b.field(
+                press::SCRIPT,
+                Field {
+                    label: Some(w::SCRIPT.to_owned()),
+                    hint: w::SCRIPT_HINT.to_owned(),
+                    value: Some(self.script.text.clone()),
+                    reset: self.script.reset,
+                    lines: Some(SCRIPT_LINES),
+                    readonly: self.converting,
+                    code: true,
+                    ..Field::default()
+                },
+            );
+        }
+        let mut from = vec![button(
+            press::OPEN_FILE,
+            w::OPEN_FILE,
+            Look::Outline,
+            self.converting,
+        )];
+        if self.file.is_some() {
+            from.push(button(press::PASTE, w::PASTE_INSTEAD, Look::Ghost, false));
+        }
+        b.controls("from", from)
+            .heading("platform-title", w::FROM, None);
+        let mut platforms = vec![tab(
+            &format!("{}any", press::PLATFORM),
+            w::WORK_IT_OUT,
+            self.platform.is_none(),
+        )];
+        platforms.extend(PLATFORMS.iter().map(|(platform, code, name)| {
+            tab(
+                &format!("{}{code}", press::PLATFORM),
+                name,
+                self.platform == Some(*platform),
+            )
+        }));
+        b.controls("platforms", platforms)
+            .heading("candle-title", w::CANDLE, None)
+            .controls(
+                "candles",
+                CANDLES
+                    .iter()
+                    .map(|candle| {
+                        tab(
+                            &format!("{}{candle}", press::CANDLE),
+                            &candle_words(*candle),
+                            self.candle == *candle,
+                        )
+                    })
+                    .chain([note(w::CANDLE_DETAIL, Tone::Muted)])
+                    .collect(),
+            )
+            .pair(
+                "options",
+                vec![NotedField {
+                    id: press::STEP.to_owned(),
+                    field: Field {
+                        label: Some(w::STEP.to_owned()),
+                        hint: "0.05".to_owned(),
+                        value: Some(self.step.text.clone()),
+                        reset: self.step.reset,
+                        numeric: true,
+                        submit: Some(press::CONVERT.to_owned()),
+                        error: self.error.filter(|_| self.bad_step).map(str::to_owned),
+                        ..Field::default()
+                    },
+                    note: Some(w::STEP_DETAIL.to_owned()),
+                }],
+            );
+        if let Some(error) = self.error.filter(|_| !self.bad_step) {
+            b.small("error", error, Tone::Bad);
+        }
+        b.controls(
+            "go",
+            vec![button(
+                press::CONVERT,
+                if self.converting {
+                    w::CONVERTING
+                } else {
+                    w::CONVERT
+                },
+                Look::Primary,
+                self.converting,
+            )],
+        );
+    }
+}
+
+/// Where a save stands.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Save {
+    #[default]
+    Ready,
+    Saving,
+    /// Not saved, and why.
+    Refused(Vec<String>),
+    /// Whether it was saved is not known.
+    Unknown,
+}
+
+/// A converted script, as it is shown.
+struct Outcome {
+    reading: Arc<Reading>,
+    groups: Vec<Group>,
+    open: Vec<bool>,
+    shown: Option<u32>,
+    name: Typed,
+    save: Save,
+}
+
+impl Outcome {
+    fn new(reading: Reading) -> Self {
+        let groups = reading.groups();
+        // What needs reading is open; what does not is folded.
+        let open = groups
+            .iter()
+            .map(|group| matches!(group.mark, Mark::NotConverted | Mark::Changed))
+            .collect();
+        let name = Typed {
+            text: reading
+                .strategy
+                .as_ref()
+                .map(|strategy| strategy.name.clone())
+                .unwrap_or_default(),
+            reset: 0,
+        };
+        Self {
+            shown: groups
+                .first()
+                .filter(|group| group.mark != Mark::Converted)
+                .and_then(|group| group.entries.first())
+                .and_then(|entry| u32::try_from(entry.first).ok()),
+            reading: Arc::new(reading),
+            groups,
+            open,
+            name,
+            save: Save::default(),
+        }
+    }
+
+    fn script(&self) -> Script {
+        Script {
+            lines: self
+                .reading
+                .report
+                .lines
+                .iter()
+                .map(|line| Line {
+                    text: line.source.replace('\t', "    "),
+                    tone: mark_tone(line.mark),
+                })
+                .collect(),
+            shown: self.shown,
+            groups: self
+                .groups
+                .iter()
+                .zip(&self.open)
+                .enumerate()
+                .map(|(i, (group, open))| Findings {
+                    id: format!("{}{i}", press::GROUP),
+                    title: mark_words(group.mark).to_owned(),
+                    count: w::lines(group.count),
+                    tone: mark_tone(group.mark),
+                    open: *open,
+                    items: if *open {
+                        self.listed(group)
+                    } else {
+                        Vec::new()
+                    },
+                    more: (*open && group.entries.len() > MOST_LISTED)
+                        .then(|| w::more(group.entries.len() - MOST_LISTED)),
+                })
+                .collect(),
+        }
+    }
+
+    fn listed(&self, group: &Group) -> Vec<Finding> {
+        group
+            .entries
+            .iter()
+            .take(MOST_LISTED)
+            .map(|entry| Finding {
+                id: format!("{}{}", press::LINE, entry.first),
+                at: w::at_lines(entry.first, entry.last),
+                text: entry.source.clone(),
+                why: entry.reasons.clone(),
+                chosen: self.shown.is_some_and(|line| line as usize == entry.first),
+            })
+            .collect()
+    }
+
+    fn page(&self, b: &mut Builder, signed_in: bool) {
+        let (headline, detail, tone) = match self.reading.verdict() {
+            Verdict::None => (w::NONE.to_owned(), w::NONE_DETAIL, Tone::Bad),
+            Verdict::Blocked(n) => (w::blocked(n), w::BLOCKED_DETAIL, Tone::Bad),
+            Verdict::Changed(n) => (w::changed(n), w::CHANGED_DETAIL, Tone::Warn),
+            Verdict::Same => (w::SAME.to_owned(), w::SAME_DETAIL, Tone::Good),
+        };
+        b.place("outcome").title("title", &headline).small(
+            "detail",
+            detail,
+            if tone == Tone::Good {
+                Tone::Muted
+            } else {
+                tone
+            },
+        );
+        let name = PLATFORMS
+            .iter()
+            .find(|(platform, _, _)| *platform == self.reading.platform)
+            .map_or("", |(_, _, name)| name);
+        b.controls(
+            "about",
+            vec![
+                button(press::CHANGE, w::CHANGE_SCRIPT, Look::Outline, false),
+                note(w::read_as(name), Tone::Muted),
+            ],
+        );
+        for (i, words) in self.reading.report.notes.iter().enumerate() {
+            b.text(&format!("note-{i}"), words, Tone::Plain);
+        }
+        b.add(
+            "script",
+            Part::Script {
+                script: Box::new(self.script()),
+                height: REPORT_H,
+            },
+        );
+        if self.reading.strategy.is_none() {
+            return;
+        }
+        if !signed_in {
+            needs_engine(b);
+            return;
+        }
+        let saving = self.save == Save::Saving;
+        b.field(
+            press::NAME,
+            Field {
+                label: Some(w::NAME.to_owned()),
+                value: Some(self.name.text.clone()),
+                reset: self.name.reset,
+                submit: Some(press::SAVE.to_owned()),
+                readonly: saving,
+                width: Some(360.0),
+                ..Field::default()
+            },
+        );
+        match &self.save {
+            Save::Refused(why) => {
+                b.small("not-saved", w::NOT_SAVED, Tone::Bad);
+                for (i, words) in why.iter().enumerate() {
+                    b.small(&format!("not-saved-{i}"), words, Tone::Bad);
+                }
+            }
+            Save::Unknown => {
+                b.warning("save-unknown", w::SAVE_UNKNOWN);
+            }
+            Save::Ready | Save::Saving => {}
+        }
+        b.controls(
+            "save-row",
+            vec![
+                button(
+                    press::SAVE,
+                    if saving { w::SAVING } else { w::SAVE },
+                    Look::Primary,
+                    saving,
+                ),
+                note(w::SAVE_DETAIL, Tone::Muted),
+            ],
+        );
+    }
+}
+
+/// The saved strategies, as last read.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum List {
+    /// No session.
+    #[default]
+    Idle,
+    Reading,
+    Read(Vec<SavedStrategy>),
+    NotKept,
+    Unread(Option<String>),
+}
+
+/// The saved part of the window.
+#[derive(Debug, Default)]
+struct Shelf {
+    list: List,
+    /// Good news over the list.
+    done: Option<String>,
+    /// The one just removed.
+    removed: Option<(i64, String)>,
+    /// What went wrong with a change.
+    fault: Option<String>,
+}
+
+impl Shelf {
+    fn page(&self, b: &mut Builder) {
+        b.place("saved").title("title", w::SAVED);
+        if let Some(done) = &self.done {
+            b.small("done", done, Tone::Good);
+        }
+        if let Some((_, name)) = &self.removed {
+            b.controls(
+                "removed",
+                vec![
+                    note(w::removed(name), Tone::Muted),
+                    button(press::UNDO, w::UNDO, Look::Outline, false),
+                ],
+            );
+        }
+        if let Some(fault) = &self.fault {
+            b.warning("fault", fault);
+        }
+        match &self.list {
+            List::Idle => needs_engine(b),
+            List::Reading => {
+                b.quiet("reading", w::READING);
+            }
+            List::NotKept => {
+                b.heading("not-kept", w::NOT_KEPT, None)
+                    .quiet("not-kept-detail", w::NOT_KEPT_DETAIL);
+            }
+            List::Unread(why) => {
+                b.heading("unread", w::UNREAD, None);
+                if let Some(why) = why {
+                    b.quiet("unread-why", why);
+                }
+                b.controls(
+                    "again",
+                    vec![button(press::AGAIN, w::TRY_AGAIN, Look::Outline, false)],
+                );
+            }
+            List::Read(list) if list.is_empty() => {
+                b.empty("none", w::NO_SAVED, w::NO_SAVED_DETAIL).controls(
+                    "go-import",
+                    vec![button(press::IMPORT, w::IMPORT_TITLE, Look::Primary, false)],
+                );
+            }
+            List::Read(list) => {
+                b.table("list", saved_table(list))
+                    .quiet("list-detail", w::SAVED_DETAIL);
+            }
+        }
+    }
+}
+
+/// Without a session: what still works, and the way to one.
+fn needs_engine(b: &mut Builder) {
+    b.heading("needs-engine", w::NEEDS_ENGINE, None)
+        .quiet("needs-engine-detail", w::NEEDS_ENGINE_DETAIL)
+        .controls(
+            "system",
+            vec![button(
+                press::OPEN_SYSTEM,
+                w::OPEN_SYSTEM,
+                Look::Outline,
+                false,
+            )],
+        );
+}
+
+fn saved_table(list: &[SavedStrategy]) -> Table {
+    let figures = |title: &str, width: f32| Column {
+        numbers: true,
+        ..column(title, width, false)
+    };
+    Table {
+        columns: vec![
+            column(w::COL_NAME, 220.0, true),
+            column(w::COL_FROM, 200.0, false),
+            figures(w::COL_VERSION, 80.0),
+            figures(w::COL_SAVED, 200.0),
+            Column {
+                end: true,
+                ..column("", 90.0, false)
+            },
+        ],
+        rows: list
+            .iter()
+            .map(|saved| {
+                let from = saved
+                    .platform
+                    .as_deref()
+                    .map_or(w::MADE_HERE, import_view::platform_name);
+                vec![
+                    Cell::plain(saved.name.clone()),
+                    Cell::toned(from, Tone::Muted),
+                    Cell::plain(saved.latest.to_string()),
+                    Cell::toned(
+                        IstDateTime::from_unix_millis(saved.updated_ms)
+                            .map(en_in::date_time)
+                            .unwrap_or_default(),
+                        Tone::Muted,
+                    ),
+                    Cell {
+                        text: w::REMOVE.to_owned(),
+                        press: Some(format!("{}{}", press::REMOVE, saved.id)),
+                        ..Cell::default()
+                    },
+                ]
+            })
+            .collect(),
+    }
+}
+
+/// The colour of a mark: none for an empty line, quiet for one with no
+/// effect on orders.
+const fn mark_tone(mark: Mark) -> Tone {
+    match mark {
+        Mark::Blank => Tone::Plain,
+        Mark::LeftOut => Tone::Muted,
+        Mark::Converted => Tone::Good,
+        Mark::Changed => Tone::Warn,
+        Mark::NotConverted => Tone::Bad,
+    }
+}
+
+const fn mark_words(mark: Mark) -> &'static str {
+    match mark {
+        Mark::NotConverted => w::MARK_BLOCKED,
+        Mark::Changed => w::MARK_CHANGED,
+        Mark::Blank | Mark::LeftOut => w::MARK_LEFT_OUT,
+        Mark::Converted => w::MARK_SAME,
+    }
+}
+
+fn candle_words(candle: CandleSize) -> String {
+    w::candle(match candle {
+        CandleSize::Minutes(minutes) => Some(minutes),
+        CandleSize::Day | CandleSize::Week => None,
+    })
+}
+
+fn menu(place: Place) -> Vec<MenuGroup> {
+    let item = |id: &str, label: &str, at| MenuItem {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        chosen: place == at,
+    };
+    vec![MenuGroup {
+        title: w::MENU.to_owned(),
+        items: vec![
+            item(press::IMPORT, w::IMPORT, Place::Import),
+            item(press::SAVED, w::SAVED, Place::Saved),
+        ],
+    }]
+}
+
+/// The text of the file at `path`, and its name.
+///
+/// # Errors
+///
+/// What to say when it is too long or is not text.
+fn read_file(path: &PathBuf) -> Result<(String, String), &'static str> {
+    let long = |size: u64| size > MOST_BYTES as u64;
+    if std::fs::metadata(path).is_ok_and(|file| long(file.len())) {
+        return Err(w::TOO_LONG);
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| w::NOT_TEXT)?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((name, text))
+}
+
+/// The Strategies window's root view.
+pub struct StrategiesView {
+    desk: Entity<Desk>,
+    focus: FocusHandle,
+    place: Place,
+    form: Form,
+    outcome: Option<Outcome>,
+    shelf: Shelf,
+    /// A script being opened or converted.
+    work: Option<Task<()>>,
+    /// The list being read.
+    reading: Option<Task<()>>,
+    /// A save, a removal or an undo on its way: never dropped for another.
+    change: Option<Task<()>>,
+    /// The link's generation the list was last read with.
+    read_with: Option<u64>,
+    /// Its NSH surface, made on the first draw.
+    mount: Option<Mount>,
+    _subs: Vec<Subscription>,
+}
+
+impl StrategiesView {
+    /// The window on the running desk.
+    pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let engine = desk.read(cx).engine.clone();
+        let appearance = desk.read(cx).appearance.clone();
+        let subs = vec![
+            cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
+            cx.observe(&appearance, |_, _, cx| cx.notify()),
+        ];
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let mut this = Self {
+            desk,
+            focus,
+            place: Place::Import,
+            form: Form::default(),
+            outcome: None,
+            shelf: Shelf::default(),
+            work: None,
+            reading: None,
+            change: None,
+            read_with: None,
+            mount: None,
+            _subs: subs
+                .into_iter()
+                .chain(crate::practice_frame::follow(cx))
+                .collect(),
+        };
+        this.follow_link(cx);
+        this
+    }
+
+    fn link(&self, cx: &App) -> Entity<EngineLink> {
+        self.desk.read(cx).engine.clone()
+    }
+
+    /// Reads the list again when the session changed, and forgets it when
+    /// there is none. The script and its outcome need no session and stay.
+    fn follow_link(&mut self, cx: &mut Context<'_, Self>) {
+        match self.link(cx).read(cx).reader() {
+            Some(reader) if self.read_with != Some(reader.generation) => {
+                self.read_with = Some(reader.generation);
+                self.read_list(cx);
+            }
+            Some(_) => {}
+            None => {
+                if self.read_with.take().is_some() {
+                    self.reading = None;
+                    self.shelf = Shelf::default();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn reader(&self, cx: &mut Context<'_, Self>) -> Option<Reader> {
+        let link = self.link(cx);
+        let reader = link.read(cx).reader();
+        if reader.is_none() {
+            link.update(cx, |link, cx| link.refresh(cx));
+        }
+        reader
+    }
+
+    fn failed(&self, generation: u64, error: &LinkError, cx: &mut Context<'_, Self>) {
+        let link = self.link(cx);
+        link.update(cx, |link, cx| link.read_failed(generation, error, cx));
+    }
+
+    fn read_list(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        if !matches!(self.shelf.list, List::Read(_)) {
+            self.shelf.list = List::Reading;
+        }
+        let generation = reader.generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.strategy_files(&reader.session) });
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading = None;
+                this.shelf.list = match result {
+                    Ok(Kept::Done(files)) => List::Read(files.strategies),
+                    Ok(Kept::NotKept) => List::NotKept,
+                    Ok(Kept::Refused(why)) => List::Unread(why),
+                    Ok(Kept::Unknown) => List::Unread(None),
+                    Err(error) => {
+                        this.failed(generation, &error, cx);
+                        List::Unread(None)
+                    }
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Asks which file to open, and reads it.
+    fn open_file(&mut self, cx: &mut Context<'_, Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(w::OPEN_FILE.into()),
+        });
+        self.work = Some(cx.spawn(async move |this, cx| {
+            let read = match picked.await {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    cx.background_executor()
+                        .spawn(async move { read_file(&path) })
+                        .await
+                }
+                // Closed without picking one.
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => Err(w::NO_PICKER),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok((name, text)) => this.form.opened(&name, text),
+                    Err(why) => {
+                        this.form.error = Some(why);
+                        this.form.bad_step = false;
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Converts the script off the window's thread.
+    fn convert(&mut self, cx: &mut Context<'_, Self>) {
+        if self.form.converting {
+            return;
+        }
+        self.form.converting = true;
+        self.form.error = None;
+        let ask = self.form.ask();
+        let job = cx
+            .background_executor()
+            .spawn(async move { import_view::read(&ask).map(Outcome::new) });
+        self.work = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.form.converting = false;
+                match result {
+                    Ok(outcome) => this.outcome = Some(outcome),
+                    Err(error) => {
+                        this.form.bad_step = error == import_view::AskError::Step;
+                        this.form.error = Some(error.words());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Saves the import, once.
+    fn save(&mut self, cx: &mut Context<'_, Self>) {
+        if self.change.is_some() {
+            return;
+        }
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        let Some(outcome) = &mut self.outcome else {
+            return;
+        };
+        let name = outcome.name.text.trim().to_owned();
+        let body = match outcome.reading.save_as(&name) {
+            Ok(Some(body)) => body,
+            Ok(None) => return,
+            Err(problems) => {
+                outcome.save = Save::Refused(
+                    problems
+                        .into_iter()
+                        .map(|problem| problem.message)
+                        .collect(),
+                );
+                cx.notify();
+                return;
+            }
+        };
+        outcome.save = Save::Saving;
+        let generation = reader.generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.save_strategy(&reader.session, &body) });
+        self.change = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.change = None;
+                let save = match result {
+                    Ok(Kept::Done(_)) => {
+                        this.outcome = None;
+                        this.form = Form::default();
+                        this.form.script.reset = 1;
+                        this.place = Place::Saved;
+                        this.shelf.done = Some(w::saved(&name));
+                        this.shelf.removed = None;
+                        this.shelf.fault = None;
+                        this.read_list(cx);
+                        return;
+                    }
+                    Ok(Kept::Refused(why)) => Save::Refused(why.into_iter().collect()),
+                    Ok(Kept::NotKept) => {
+                        Save::Refused(vec![w::NOT_KEPT.to_owned(), w::NOT_KEPT_DETAIL.to_owned()])
+                    }
+                    Ok(Kept::Unknown) => Save::Unknown,
+                    Err(error) => {
+                        this.failed(generation, &error, cx);
+                        Save::Refused(Vec::new())
+                    }
+                };
+                if let Some(outcome) = &mut this.outcome {
+                    outcome.save = save;
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Takes strategy `id` off the list, or brings it back.
+    fn keep(&mut self, id: i64, name: String, back: bool, cx: &mut Context<'_, Self>) {
+        if self.change.is_some() {
+            return;
+        }
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        self.shelf.done = None;
+        self.shelf.fault = None;
+        let generation = reader.generation;
+        let job = cx.background_executor().spawn(async move {
+            if back {
+                reader.client.restore_strategy(&reader.session, id)
+            } else {
+                reader.client.remove_strategy(&reader.session, id)
+            }
+        });
+        self.change = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.change = None;
+                match result {
+                    Ok(Kept::Done(())) => this.shelf.removed = (!back).then_some((id, name)),
+                    Ok(Kept::Refused(Some(why))) => this.shelf.fault = Some(why),
+                    Ok(_) => this.shelf.fault = Some(w::NOT_CHANGED.to_owned()),
+                    Err(error) => {
+                        this.shelf.fault = Some(w::NOT_CHANGED.to_owned());
+                        this.failed(generation, &error, cx);
+                    }
+                }
+                this.read_list(cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    fn page(&self, cx: &App) -> Page {
+        let signed_in = self.link(cx).read(cx).reader().is_some();
+        let mut b = Builder::window();
+        b.menu(menu(self.place));
+        match (self.place, &self.outcome) {
+            (Place::Saved, _) => self.shelf.page(&mut b),
+            (Place::Import, Some(outcome)) => outcome.page(&mut b, signed_in),
+            (Place::Import, None) => self.form.page(&mut b),
+        }
+        b.finish()
+    }
+
+    fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        if let Some(code) = id.strip_prefix(press::PLATFORM) {
+            self.form.platform = PLATFORMS
+                .iter()
+                .find(|(_, known, _)| *known == code)
+                .map(|(platform, _, _)| *platform);
+        } else if let Some(code) = id.strip_prefix(press::CANDLE) {
+            if let Some(candle) = CandleSize::from_code(code) {
+                self.form.candle = candle;
+            }
+        } else if let Some(i) = id.strip_prefix(press::GROUP) {
+            if let Some(open) = self
+                .outcome
+                .as_mut()
+                .zip(i.parse::<usize>().ok())
+                .and_then(|(outcome, i)| outcome.open.get_mut(i))
+            {
+                *open = !*open;
+            }
+        } else if let Some(line) = id.strip_prefix(press::LINE) {
+            if let Some(outcome) = &mut self.outcome {
+                outcome.shown = line.parse().ok();
+            }
+        } else if let Some(id) = id.strip_prefix(press::REMOVE) {
+            let found = match (&self.shelf.list, id.parse::<i64>()) {
+                (List::Read(list), Ok(id)) => list.iter().find(|saved| saved.id == id),
+                _ => None,
+            };
+            if let Some((id, name)) = found.map(|saved| (saved.id, saved.name.clone())) {
+                self.keep(id, name, false, cx);
+            }
+        } else {
+            match id {
+                press::IMPORT => self.place = Place::Import,
+                press::SAVED => {
+                    self.place = Place::Saved;
+                    self.read_list(cx);
+                }
+                press::OPEN_FILE => self.open_file(cx),
+                press::PASTE => {
+                    self.form.file = None;
+                    self.form.script.put(String::new());
+                }
+                press::CONVERT => self.convert(cx),
+                press::CHANGE if self.change.is_none() => self.outcome = None,
+                press::SAVE => self.save(cx),
+                press::OPEN_SYSTEM => self
+                    .desk
+                    .update(cx, |desk, cx| desk.open_settings_at(Section::System, cx)),
+                press::AGAIN => self.read_list(cx),
+                press::UNDO => {
+                    if let Some((id, name)) = self.shelf.removed.clone() {
+                        self.keep(id, name, true, cx);
+                    }
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl ScreenPanel for StrategiesView {
+    fn screen(&self, cx: &App) -> Screen {
+        Screen::Page(Box::new(self.page(cx)))
+    }
+
+    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        match action {
+            Action::Field { id, text } => match id.as_str() {
+                press::SCRIPT => self.form.script.text = text,
+                press::STEP => self.form.step.text = text,
+                press::NAME => {
+                    if let Some(outcome) = &mut self.outcome {
+                        outcome.name.text = text;
+                    }
+                }
+                _ => {}
+            },
+            Action::Press { id } => self.press(&id, cx),
+            _ => {}
+        }
+    }
+}
+
+impl Focusable for StrategiesView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.mount
+            .as_ref()
+            .map_or_else(|| self.focus.clone(), |m| m.focus_handle(cx))
+    }
+}
+
+impl Render for StrategiesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let appearance = self.desk.read(cx).appearance.clone();
+        let theme = appearance.read(cx).look.theme;
+        let look = crate::practice_frame::current(theme, cx);
+        let mut mount = self.mount.take();
+        let shown = screen_host::mounted(self, &mut mount, &appearance, w::TITLE, window, cx);
+        self.mount = mount;
+        let content = div()
+            .id("strategies")
+            .key_context(STRATEGIES_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(|_: &CloseStrategies, window, _| window.remove_window())
+            .size_full()
+            .child(shown)
+            .into_any_element();
+        crate::practice_frame::frame(content, look)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flinttrade_screens::tracking::page::Control;
+
+    const CROSS: &str =
+        include_str!("../../../../crates/strategy-import/tests/pine/ema_cross.pine");
+
+    fn outcome(more: &str) -> Outcome {
+        let mut form = Form::default();
+        form.script.text = format!("{CROSS}{more}");
+        Outcome::new(import_view::read(&form.ask()).expect("read"))
+    }
+
+    fn page(draw: impl FnOnce(&mut Builder)) -> Page {
+        let mut b = Builder::window();
+        draw(&mut b);
+        b.finish()
+    }
+
+    fn find<'a>(page: &'a Page, id: &str) -> Option<&'a Part> {
+        page.blocks.iter().find(|b| b.id == id).map(|b| &b.part)
+    }
+
+    fn buttons(page: &Page) -> Vec<String> {
+        page.blocks
+            .iter()
+            .filter_map(|b| match &b.part {
+                Part::Controls { controls } => Some(controls),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match c {
+                Control::Button { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn what_blocks_starting_is_open_and_shown_and_the_rest_is_folded() {
+        let outcome = outcome("strategy.risk.max_position_size(3)\n");
+        let script = outcome.script();
+        assert_eq!(script.groups[0].title, w::MARK_BLOCKED);
+        assert!(script.groups[0].open && !script.groups[0].items.is_empty());
+        let last = script.groups.last().expect("groups");
+        assert_eq!(last.title, w::MARK_SAME);
+        assert!(!last.open && last.items.is_empty());
+        assert_eq!(script.shown, Some(11));
+        assert_eq!(script.lines[10].tone, Tone::Bad);
+        let shown = page(|b| outcome.page(b, true));
+        assert!(matches!(
+            find(&shown, "title"),
+            Some(Part::Title { text }) if *text == w::blocked(1)
+        ));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_blocked_import_can_be_saved_and_nothing_offers_to_start_one() {
+        for more in ["", "strategy.risk.max_position_size(3)\n"] {
+            let shown = page(|b| outcome(more).page(b, true));
+            assert_eq!(buttons(&shown), [press::CHANGE, press::SAVE]);
+        }
+        // Signed out, the outcome still shows, with the way to sign in.
+        let shown = page(|b| outcome("").page(b, false));
+        assert!(find(&shown, "script").is_some());
+        assert_eq!(buttons(&shown), [press::CHANGE, press::OPEN_SYSTEM]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_long_file_is_kept_whole_and_not_put_in_the_box() {
+        let mut form = Form::default();
+        form.opened("short.pine", CROSS.to_owned());
+        assert!(find(&page(|b| form.page(b)), press::SCRIPT).is_some());
+        let long = "a\n".repeat(MOST_IN_BOX);
+        form.opened("long.pine", long.clone());
+        let shown = page(|b| form.page(b));
+        assert!(find(&shown, press::SCRIPT).is_none());
+        assert!(matches!(
+            find(&shown, "file"),
+            Some(Part::Heading { text, .. }) if text == "long.pine, 1,00,000 lines"
+        ));
+        assert_eq!(form.ask().source, long);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_file_that_is_not_text_or_too_long_is_refused_in_words() {
+        let folder = std::env::temp_dir().join(format!("desk-import-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let write = |name: &str, bytes: &[u8]| {
+            let path = folder.join(name);
+            std::fs::write(&path, bytes).expect("write");
+            path
+        };
+        assert_eq!(
+            read_file(&write("a.pine", b"plot(close)")),
+            Ok(("a.pine".to_owned(), "plot(close)".to_owned()))
+        );
+        assert_eq!(
+            read_file(&write("b", &[0xff, 0xfe, 0x00])),
+            Err(w::NOT_TEXT)
+        );
+        assert_eq!(
+            read_file(&write("c", &vec![b'a'; MOST_BYTES + 1])),
+            Err(w::TOO_LONG)
+        );
+        std::fs::remove_dir_all(&folder).expect("tidy");
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_saved_list_says_where_each_came_from_and_offers_only_to_remove() {
+        let saved = |id, platform: Option<&str>| SavedStrategy {
+            id,
+            name: format!("Strategy {id}"),
+            latest: 2,
+            platform: platform.map(str::to_owned),
+            created_ms: 0,
+            updated_ms: 1_798_000_000_000,
+        };
+        let shelf = Shelf {
+            list: List::Read(vec![saved(7, Some("pine")), saved(3, None)]),
+            ..Shelf::default()
+        };
+        let shown = page(|b| shelf.page(b));
+        let Some(Part::Table { table }) = find(&shown, "list") else {
+            panic!("the list");
+        };
+        assert_eq!(table.rows[0][1].text, w::PINE);
+        assert_eq!(table.rows[1][1].text, w::MADE_HERE);
+        assert_eq!(table.rows[0][4].press.as_deref(), Some("remove:7"));
+        assert!(buttons(&shown).is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_engine_that_keeps_none_is_told_apart_from_an_empty_list() {
+        let at = |list| {
+            let shelf = Shelf {
+                list,
+                ..Shelf::default()
+            };
+            page(|b| shelf.page(b))
+        };
+        assert!(find(&at(List::NotKept), "not-kept").is_some());
+        assert_eq!(buttons(&at(List::Read(Vec::new()))), [press::IMPORT]);
+        assert_eq!(buttons(&at(List::Idle)), [press::OPEN_SYSTEM]);
+    }
+}

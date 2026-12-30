@@ -19,6 +19,8 @@
 //!   [`ticket_view`] among them), the market model they read
 //!   ([`market`], [`feed`], [`quotes`], [`analytics`], [`oi_book`],
 //!   [`depth`]), the basket, the watchlists and the settings files.
+//! - [`import_view`]: another platform's script turned into a strategy,
+//!   and what became of each of its lines.
 //! - [`studio`]: the connection to Unsloth Studio and its streams.
 //! - [`signals`]: the adopted signal model's long, short and flat calls
 //!   on the chart's candles, scored on this computer.
@@ -45,6 +47,7 @@ pub mod engine;
 pub mod feed;
 pub mod first_run;
 pub mod heatmap_view;
+pub mod import_view;
 pub mod instrument;
 pub mod live;
 pub mod logbook;
