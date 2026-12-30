@@ -7,6 +7,7 @@
 use flinttrade_core::accounts::book::{Book, Unread};
 use flinttrade_core::brokers::OrderStatus;
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value};
 
 use crate::number::parse_decimal;
@@ -21,6 +22,11 @@ pub(crate) struct Row<'a>(&'a Map<String, Value>);
 impl<'a> Row<'a> {
     pub(crate) const fn new(row: &'a Map<String, Value>) -> Self {
         Self(row)
+    }
+
+    /// The row in `value`.
+    pub(crate) fn of(value: &'a Value) -> Result<Self, Stopped> {
+        value.as_object().map(Self::new).ok_or("row")
     }
 
     /// The object `name` in the row; `None` when it is absent or null.
@@ -64,6 +70,13 @@ impl<'a> Row<'a> {
         self.number(name)?.ok_or(name)
     }
 
+    /// A figure that has to be a whole number.
+    pub(crate) fn units(self, name: Stopped) -> Result<Option<i64>, Stopped> {
+        self.number(name)?
+            .map(|units| whole_units(units).ok_or(name))
+            .transpose()
+    }
+
     pub(crate) fn or_zero(self, name: Stopped) -> Result<Decimal, Stopped> {
         Ok(self.number(name)?.unwrap_or_default())
     }
@@ -97,6 +110,11 @@ impl<'a> Row<'a> {
     pub(crate) fn text(self, name: Stopped) -> Result<String, Stopped> {
         self.maybe(name).ok_or(name)
     }
+}
+
+/// `units` when it is a whole number.
+pub(crate) fn whole_units(units: Decimal) -> Option<i64> {
+    units.is_integer().then(|| units.to_i64()).flatten()
 }
 
 /// Whether an order in this status is over: what was left of it works no

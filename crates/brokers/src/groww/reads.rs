@@ -48,13 +48,17 @@ pub(super) fn funds(answer: &Value) -> Result<Funds, Stopped> {
     let row = whole(answer)?;
     let cash = row.needed("clear_cash")?;
     let pledged = row.needed("collateral_available")?;
+    // Groww's own example has 96.21 of clear cash, 1.8 of it in use and
+    // 94.41 to trade with, so what is in use is still in the cash.
+    let used = row.needed("net_margin_used")?;
+    let whole = cash.checked_add(pledged).ok_or("clear_cash")?;
     Ok(Funds {
-        available: cash.checked_add(pledged).ok_or("clear_cash")?,
+        available: whole.checked_sub(used).ok_or("net_margin_used")?,
         cash: Some(cash),
         pledged: Some(pledged),
-        used: row.number("net_margin_used")?,
+        used: Some(used),
         used_for_mtf: None,
-        opening: None,
+        opening: Some(cash),
         added: None,
         withdrawn: None,
         margin_from_pledge: None,

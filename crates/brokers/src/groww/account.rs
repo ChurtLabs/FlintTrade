@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256};
 use time::macros::time;
 use time::{Date, OffsetDateTime, Time};
 
-use super::client::{Client, Failed};
+use super::client::{CALL_LIMIT, Client, Failed, GrowwWire, SEGMENTS};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
@@ -32,22 +32,15 @@ const TOKEN_PATH: &str = "/v1/token/api/access";
 const USER_PATH: &str = "/v1/user/detail";
 const FUNDS_PATH: &str = "/v1/margins/detail/user";
 const HOLDINGS_PATH: &str = "/v1/holdings/user";
-const POSITIONS_PATH: &str = "/v1/positions/user";
-const ORDERS_PATH: &str = "/v1/order/list";
 const TRADES_PATH: &str = "/v1/order/trades/";
 const PRICE_PATH: &str = "/v1/live-data/ltp";
 const MARGIN_PATH: &str = "/v1/margins/detail/orders";
 
 /// Every token of Groww's ends at this time in India.
 const TOKENS_END: Time = time!(06:00);
-/// The segments Groww's API trades. Commodities are only in its app.
-const SEGMENTS: [&str; 2] = ["CASH", "FNO"];
-/// The most orders, fills and prices Groww gives at once.
-const ORDERS_A_PAGE: usize = 100;
+/// The most fills and prices Groww gives at once.
 const FILLS_A_PAGE: usize = 50;
 const MOST_PRICES: usize = 50;
-/// More pages than a day's orders can fill.
-const MOST_PAGES: usize = 100;
 
 const API_KEY: Field = Field {
     name: "api_key",
@@ -143,7 +136,7 @@ impl GrowwAccount {
     /// When the HTTP client cannot be made.
     pub fn new(base: &str) -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::new()?,
+            client: Client::new(CALL_LIMIT)?,
             base: base.to_owned(),
         })
     }
@@ -157,6 +150,29 @@ impl GrowwAccount {
         Self::new(API)
     }
 
+    /// The same, giving each answer up after `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn within(self, limit: std::time::Duration) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: Client::new(limit)?,
+            ..self
+        })
+    }
+
+    /// A session's calls, to write orders through a
+    /// [`GrowwAdapter`](super::GrowwAdapter).
+    #[must_use]
+    pub fn wire(&self, session: &BrokerSession) -> GrowwWire {
+        GrowwWire {
+            client: self.client.clone(),
+            base: self.base.clone(),
+            token: AccessToken::new(session.token.expose_secret().to_owned()),
+        }
+    }
+
     async fn read(
         &self,
         session: &BrokerSession,
@@ -164,79 +180,15 @@ impl GrowwAccount {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<Value, ReadError> {
-        self.client
-            .payload(&self.base, path, query, session.token.expose_secret(), body)
-            .await
-            .map_err(|failed| failed.read_error())
-    }
-
-    /// The rows under `name`, each carrying the segment it was asked for. A
-    /// row of another segment would come again with that one.
-    async fn rows(
-        &self,
-        session: &BrokerSession,
-        path: &str,
-        name: &str,
-        query: &[(&str, String)],
-        segment: &str,
-    ) -> Result<Vec<Value>, ReadError> {
-        let mut answer = self.read(session, path, query, None).await?;
-        let Some(Value::Array(mut rows)) = answer.get_mut(name).map(Value::take) else {
-            return Err(ReadError::Unreadable);
-        };
-        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-            let own = row.entry("segment").or_insert_with(|| json!(segment));
-            if !own
-                .as_str()
-                .is_some_and(|own| own.eq_ignore_ascii_case(segment))
-            {
-                return Err(ReadError::Unreadable);
-            }
-        }
-        Ok(rows)
-    }
-
-    /// Every page of a list. A page that is not full is the last. A row that
-    /// a new one pushed on to the next page, known by `id`, counts once.
-    async fn pages(
-        &self,
-        session: &BrokerSession,
-        path: &str,
-        (name, id): (&str, &str),
-        segment: &str,
-        size: usize,
-    ) -> Result<Vec<Value>, ReadError> {
-        let (mut all, mut seen) = (Vec::new(), BTreeSet::new());
-        for page in 0..MOST_PAGES {
-            let query = [
-                ("segment", segment.to_owned()),
-                ("page", page.to_string()),
-                ("page_size", size.to_string()),
-            ];
-            let rows = self.rows(session, path, name, &query, segment).await?;
-            let (full, before) = (rows.len() >= size, all.len());
-            all.extend(rows.into_iter().filter(|row| {
-                row.get(id)
-                    .is_none_or(|id| id.is_null() || seen.insert(id.to_string()))
-            }));
-            if !full {
-                return Ok(all);
-            }
-            if all.len() == before {
-                return Err(ReadError::Unreadable);
-            }
-        }
-        Err(ReadError::Unreadable)
+        let answer = self.wire(session).call(path, query, body).await;
+        answer.map_err(|failed| failed.read_error())
     }
 
     async fn day(&self, session: &BrokerSession) -> Result<Book<OrderRow>, ReadError> {
         let mut rows = Vec::new();
         for segment in SEGMENTS {
-            let names = ("order_list", "groww_order_id");
-            rows.extend(
-                self.pages(session, ORDERS_PATH, names, segment, ORDERS_A_PAGE)
-                    .await?,
-            );
+            let read = self.wire(session).orders(segment).await;
+            rows.extend(read.map_err(|failed| failed.read_error())?);
         }
         Ok(row::book(&rows, reads::order))
     }
@@ -373,17 +325,12 @@ impl AccountReads for GrowwAccount {
         })
     }
 
-    /// One segment is asked for at a time, as Groww does not say what an
-    /// answer without one covers.
     fn positions<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Position>, ReadError> {
         Box::pin(async move {
             let mut rows = Vec::new();
             for segment in SEGMENTS {
-                let query = [("segment", segment.to_owned())];
-                rows.extend(
-                    self.rows(session, POSITIONS_PATH, "positions", &query, segment)
-                        .await?,
-                );
+                let read = self.wire(session).positions(segment).await;
+                rows.extend(read.map_err(|failed| failed.read_error())?);
             }
             Ok(row::book(&rows, reads::position))
         })
@@ -404,10 +351,9 @@ impl AccountReads for GrowwAccount {
                 let (_, segment, _) = instrument(&order.instrument)?;
                 let path = format!("{TRADES_PATH}{}", encode(&order.order_id));
                 let names = ("trade_list", "groww_trade_id");
-                rows.extend(
-                    self.pages(session, &path, names, segment, FILLS_A_PAGE)
-                        .await?,
-                );
+                let wire = self.wire(session);
+                let read = wire.pages(&path, names, segment, FILLS_A_PAGE, &[]).await;
+                rows.extend(read.map_err(|failed| failed.read_error())?);
             }
             let mut book = row::book(&rows, reads::trade);
             let missing = |field| Unread { row: None, field };

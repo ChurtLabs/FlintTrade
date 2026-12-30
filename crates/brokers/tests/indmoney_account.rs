@@ -439,10 +439,12 @@ fn orders_say_what_is_filled_and_what_still_works() {
             "PARTIALLY FILLED - CANCELLED",
             &json!({"extra_info": "by you"})
         ),
-        order("DRV-3", "ABORTED", &untouched),
+        order("DRV-3", "HELD", &untouched),
         order("GTT-4", "SL-PENDING", &stop),
         order("DRV-5", "O-PENDING", &stop),
         order("GTT-6", "PENDING", &json!({"order_type": "OCO"})),
+        order("DRV-8", "PENDING", &json!({"order_type": "ICEBERG"})),
+        order("DRV-9", "ABORTED", &untouched),
         order(
             "COM-7",
             "PENDING",
@@ -451,8 +453,8 @@ fn orders_say_what_is_filled_and_what_still_works() {
     ]));
     let server = stand_in(&[(200, &answer)]);
     let book = run(server.indmoney().orders(&session())).expect("orders");
-    let [part, gone, odd, stop, legged, gold] = book.rows.as_slice() else {
-        panic!("six rows: {:?}", book.unread)
+    let [part, gone, odd, stop, legged, pair, aborted, gold] = book.rows.as_slice() else {
+        panic!("eight rows: {:?}", book.unread)
     };
     assert_eq!(part.order_id, "DRV-1");
     assert_eq!(part.exchange_order_id.as_deref(), Some("13DRV-1"));
@@ -504,7 +506,12 @@ fn orders_say_what_is_filled_and_what_still_works() {
         (gold.exchange, gold.instrument.as_str()),
         (Exchange::Mcx, "MCX_56998")
     );
-    assert_eq!(unread(&book), [(Some(5), "order_type")]);
+    assert_eq!(pair.order_type, OrderType::StopLimit);
+    assert_eq!(
+        (aborted.status, aborted.pending),
+        (Some(OrderStatus::Rejected), number("0"))
+    );
+    assert_eq!(unread(&book), [(Some(6), "order_type")]);
     assert!(server.sent()[0].starts_with("GET /order-book "));
 }
 

@@ -136,9 +136,9 @@ is by default on Linux and macOS:
   that passes its admission is handed to `engine::live_orders::LiveOrders`.
   The app binds `LiveLocked`, which answers `live_path_locked` and sends
   nothing. `flinttrade_host::brokers::orders::LiveWriter` sends to Upstox,
-  Zerodha, TradeSmart or Delta Exchange, whichever the account is at, through
-  the gate and `WriteRouter`, and the host binds it only when
-  `LIVE_ORDERS_OPEN` is true; it is `false`. One write at a time is made on
+  Zerodha, TradeSmart, Delta Exchange, Dhan, Groww, INDmoney or Kotak Neo,
+  whichever the account is at, through the gate and `WriteRouter`, and the
+  host binds it only when `LIVE_ORDERS_OPEN` is true; it is `false`. One write at a time is made on
   an account: its last checks read the account with the write before it in,
   and the kill switch is read again as a write leaves. The engine's state is
   let go while an account is read or written, so the kill switch and
@@ -205,6 +205,58 @@ is by default on Linux and macOS:
   orders stay refused; and that the cash it gives is what the day began
   with, which the daily loss limit counts from. If that cash fell during the
   day the limit would be reached sooner, never later.
+- **What Dhan's documents leave open.** Not tried with a real account: what
+  MCX and currency quantities count, so both are refused, and closing
+  everything leaves such a position open and says so; how far a market
+  order's price protection reaches and what becomes of a part that does not
+  fill; what the parts of a split order answer, so FlintTrade splits an exit
+  itself; what answers a sale of shares that still needs the holder's CDSL
+  approval; and which day the `close` of its prices is of. That last one is
+  not used, so an account holding shares or a position from an earlier day
+  has no daily loss figure, and a new order there is refused. Its prices need
+  Dhan's paid data plan, without which a new order is refused too. Dhan's
+  sign-in in Rust is not switched on, so no account reaches the sender yet.
+- **What Groww's documents leave open.** Not tried with a real account:
+  whether a short position's net is below zero, so its sign is worked out from
+  its parts; what a trigger order's list counts its month from and how long
+  one rests, so several months are read before closing everything calls them
+  gone; whether a change's quantity counts what is already filled; what
+  becomes of an order over the freeze, so FlintTrade splits an exit itself;
+  whether a fill's time without an offset is Indian time, as it is read; that
+  the clear cash is what the day began with, which the daily loss limit
+  counts from; and when its contract file is new for the day. Its prices name
+  no day for their close either, so an account holding shares or a position
+  from an earlier day has no daily loss figure, and a new order there is
+  refused.
+- **What INDmoney's documents leave open.** Not tried with a real account.
+  Its funds do not say what margin is in use, so an account there has no daily
+  loss figure and a new order is refused; closing works. It does not say
+  whether a short position's net is below zero or whether the totals bought
+  and sold count what was carried in, so both are worked out from the parts,
+  and a position whose parts disagree is left open and said. Its order book is
+  the day's: a trigger order placed on an earlier day in INDmoney's own app to
+  last until expiry may not be in it, and closing everything cannot cancel what
+  it does not see. Also open: how a trigger order that waits reads in the book;
+  whether a change's quantity counts what is already filled; whether an order
+  for exactly 75,000 shares is taken (an exit asks for 74,999 at most); how its
+  contract file writes an expiry, so one that could be read in two ways refuses
+  the file; and when that file is new for the day. INDmoney turns a market
+  order into a limit order near the price, so an exit can rest unfilled; the
+  next look at the account sees it.
+- **What Kotak Neo's documents leave open.** Not tried with a real account;
+  Kotak's own Python SDK, version 3.0.13, was read in place of documents.
+  Kotak does not say what the day began with, so the daily loss limit has
+  nothing to count from and a new order there is refused; closing works. An
+  account with shares or a position in shares from an earlier day has no
+  daily loss figure either, as Kotak values those at the previous close.
+  Also open: what a tag may hold; whether a change's quantity counts what is
+  already filled; what becomes of an order over the freeze, so FlintTrade
+  splits an exit itself; which codes mean trouble inside Kotak, so its words
+  are read too; what MCX quantities count, so those orders are refused and
+  closing everything leaves such a position open and says so; where carried
+  margin-funded shares show; and when its contract files are new for the
+  day. Where Flask runs, it still signs Kotak Neo accounts in, so none
+  reaches the sender there.
 - **What still holds back Delta Exchange.** A change that adds nothing, a
   cancel and closing everything can go; a new order is refused before it
   reaches the sender, because the checks it needs are made for Indian markets
@@ -259,7 +311,7 @@ is by default on Linux and macOS:
 | 2 | The desk sends a Practice order only on an engine reading from the last 30 seconds: Practice, Live locked, a broker connected. With no mode or in Live it sends nothing. | `desk-core::order_gate::order_gate` | `practice_orders_are_refused_unless_the_engine_confirms_practice`, `with_no_mode_or_in_live_nothing_is_sent` (`desk/src/order_gate.rs`) | matches |
 | 3 | Practice closes open MIS positions at the square-off time (shares, futures and options, and MCX each at their own); NRML and CNC are not touched. | `core::practice::PracticeConfig::square_off_due`, `PracticeBook::intraday_due`, `PracticeBook::square_off_all` | `square_off_is_due_from_its_minute` (`core/src/practice/config.rs`), `practice_squares_off_only_open_mis_positions_once_their_time_has_come` | matches |
 | 4 | A square-off price must be a tick no older than 120 seconds; a position with no fresh price stays open and is tried again. | `core::practice::PracticeBook::square_off_intraday`, `SQUARE_OFF_MARK_MAX_AGE_SECONDS` (added): on a due trading exchange it cancels the resting MIS orders and closes each MIS position at a tick no older than 120 seconds; the others are listed under `needs_price` and stay open. | `practice_square_off_needs_a_tick_no_older_than_120_seconds` | matches |
-| 5 | Live stays locked: the desk has no Live control, and only Upstox, Zerodha, TradeSmart and Delta Exchange may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. The app binds `engine::live_orders::LiveLocked`; `host::brokers::orders::LiveWriter` calls the router and is bound only when `LIVE_ORDERS_OPEN`, which is `false` (added). | `other_brokers_are_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`), `an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open` (`host/tests/brokers.rs`) | deliberate difference (`broker-write-locks`) |
+| 5 | Live stays locked: the desk has no Live control, and only Upstox, Zerodha, TradeSmart, Delta Exchange, Dhan, Groww, INDmoney and Kotak Neo may write. | `brokers::router::UNLOCKED_BROKERS`; the desk's gate sends Practice only. The app binds `engine::live_orders::LiveLocked`; `host::brokers::orders::LiveWriter` calls the router and is bound only when `LIVE_ORDERS_OPEN`, which is `false` (added). | `an_adapter_under_another_ones_name_is_locked` (`brokers/tests/router.rs`), `the_desk_sends_only_practice_orders_to_one_route` (`desk/src/order_gate.rs`), `an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open` (`host/tests/brokers.rs`) | deliberate difference (`broker-write-locks`) |
 | 6 | The mode changes only from a screen: `POST /v1/auth/mode` and `/v1/auth/live` refuse the API key and automation with 403 `mode_switch_screen_only`. | `engine::mode_switch::handle`, `screen_switch_refusal` (added): the API key and in-process automation (`InProcess`, which no HTTP request can carry) are refused before the body, PIN or session is read; the switch itself is never called. | `the_mode_switch_refuses_the_api_key_and_in_process_automation_before_reading_anything` (`engine/tests/modes.rs`) | matches |
 | 7 | A mode that cannot be read sends nothing: a missing claim is 401, an unknown one 400. | `Mode::from_code` reads only `practice` and `live`; `engine::session::order_mode`, `mode_claim` (added): no session or no claim is 401, a claim that is not text or names no mode 400, Example 403 `mode_blocked`, on place, modify, cancel and cancel-all. | `a_missing_claim_is_401_and_an_unknown_or_unreadable_one_400` (`engine/tests/modes.rs`) | matches |
 
@@ -278,7 +330,7 @@ is by default on Linux and macOS:
 | 16 | A context whose check is refused is spent too. | `verify_at_broker` takes the context by value. | `a_spent_context_cannot_be_used_twice` | deliberate difference (`gate-context-spent`) |
 | 17 | The order rules and the broker's order budget run after the gate (`OrderRuleRefused`, `OrderBudgetExceeded`). | `WriteRouter` (`admit_rules`, `check_budget`); `core::orders::rules`, `core::safety::budget::OrderBudget` | `order_budget` (`safety_guards_vectors.rs`), `the_rule_grid_matches` (`orders_vectors.rs`), `an_order_the_rules_cannot_read_is_refused` | matches |
 | 18 | An order whose symbol the rules cannot read is refused. | `WriteRouter` (`order_not_readable`) | `an_order_the_rules_cannot_read_is_refused` | deliberate difference (`broker-rules-bare-future`) |
-| 19 | The exit cap reads the broker's net position just before the write, cuts an exit to it, refuses a flat or same-side position, and refuses when the position cannot be read. | `brokers::router` (`cap_exit`). It also leaves room for exits already waiting, and refuses when they close it all (`exit_already_waiting`, added) | `an_exit_leaves_room_for_the_exits_already_waiting`, `an_exit_is_cut_to_the_open_position`, `an_exit_with_no_open_position_is_refused`, `an_exit_whose_position_cannot_be_read_is_not_sent` | matches |
+| 19 | The exit cap reads the broker's net position just before the write, cuts an exit to it, refuses a flat or same-side position, and refuses when the position cannot be read. | `brokers::router` (`cap_exit`). It also leaves room for exits already waiting in the order book (a resting trigger, such as a GTT, is not counted), and refuses when they close it all (`exit_already_waiting`, added) | `an_exit_leaves_room_for_the_exits_already_waiting`, `an_exit_is_cut_to_the_open_position`, `an_exit_with_no_open_position_is_refused`, `an_exit_whose_position_cannot_be_read_is_not_sent` | matches |
 | 20 | The algo tag is stamped and counted against its ceiling. | `WriteRouter` (`tag`), `core::safety::algo_tag::AlgoTagGuard` | `algo_tag` (`safety_guards_vectors.rs`) | matches |
 | 21 | Only then is the attempt written to the lifecycle ledger and the adapter called. | `core::safety::lifecycle::LifecycleLedger` (`prepare_dispatch`, `mark_invoked`, `acknowledge`, `mark_not_sent`); `WriteRouter` (`begin`, `finish`) after the rate cap, just before the adapter (added) | `the_attempt_is_written_to_the_ledger_before_the_adapter_is_called` | matches |
 | 22 | A Practice place never enters the broker router. | `WriteRouter` (`practice_mode`) | `practice_requests_never_reach_the_broker` | matches |

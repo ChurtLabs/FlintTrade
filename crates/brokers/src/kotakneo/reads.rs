@@ -7,7 +7,7 @@ use flinttrade_core::brokers::kotakneo::{
     KotakNeoPositionAmounts, KotakNeoPositionLegs, KotakNeoPriceFactors, from_kotakneo_exchange,
     from_kotakneo_order_status, from_kotakneo_order_type, from_kotakneo_position_prices,
     from_kotakneo_position_quantities, from_kotakneo_product, from_kotakneo_side,
-    from_kotakneo_validity, to_kotakneo_token,
+    from_kotakneo_validity, is_kotakneo_index_name, to_kotakneo_token,
 };
 use flinttrade_core::codes::Exchange;
 use rust_decimal::Decimal;
@@ -25,13 +25,22 @@ pub(super) fn instrument(key: &str) -> Option<(&str, Exchange, &str)> {
     Some((segment, exchange, to_kotakneo_token(token).ok()?))
 }
 
-fn key(row: Row<'_>, segment: &str, token: Stopped) -> Result<String, Stopped> {
+/// Whether `key` can be priced: an instrument, or an index, which Kotak
+/// prices by its name (`nse_cm|Nifty 50`).
+pub(super) fn has_price(key: &str) -> bool {
+    let is_index = |(segment, name): (&str, &str)| {
+        matches!(segment, "nse_cm" | "bse_cm") && is_kotakneo_index_name(name)
+    };
+    instrument(key).is_some() || key.split_once('|').is_some_and(is_index)
+}
+
+pub(super) fn key(row: Row<'_>, segment: &str, token: Stopped) -> Result<String, Stopped> {
     let id = row.id(token)?;
     to_kotakneo_token(&id).map_err(|_| token)?;
     Ok(format!("{}|{id}", segment.to_lowercase()))
 }
 
-fn placed(row: Row<'_>, name: Stopped) -> Result<(String, Exchange), Stopped> {
+pub(super) fn placed(row: Row<'_>, name: Stopped) -> Result<(String, Exchange), Stopped> {
     let segment = row.text(name)?;
     let exchange = from_kotakneo_exchange(&segment).map_err(|_| name)?;
     Ok((segment, exchange))

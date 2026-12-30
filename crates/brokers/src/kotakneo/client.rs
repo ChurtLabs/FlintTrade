@@ -8,16 +8,17 @@ use reqwest::redirect::Policy;
 use serde_json::Value;
 
 use crate::account::ReadError;
+use crate::secret::AccessToken;
 use crate::transport::encode;
 
-/// How long one call may take.
-const CALL_LIMIT: Duration = Duration::from_secs(20);
 /// Kotak's code for a list with nothing in it, which it words as a refusal.
 const NO_DATA: i64 = 5203;
 
 /// Why a request gave nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Failed {
+    /// Nothing reached Kotak.
+    NotSent,
     /// No answer came.
     NoAnswer,
     /// An answer came that is not one of Kotak's.
@@ -30,14 +31,25 @@ pub(super) enum Failed {
         status: i64,
         /// Its code, or empty when it gave none.
         code: String,
+        /// Its words, for the person only.
+        message: String,
     },
 }
 
 impl Failed {
+    /// A session or key that is not one of Kotak's.
+    pub(super) const fn signed_out() -> Self {
+        Self::Refused {
+            status: 401,
+            code: String::new(),
+            message: String::new(),
+        }
+    }
+
     /// What it means for a read.
     pub(super) fn read_error(&self) -> ReadError {
         let status = match self {
-            Self::NoAnswer => return ReadError::NoAnswer,
+            Self::NotSent | Self::NoAnswer => return ReadError::NoAnswer,
             Self::Unreadable => return ReadError::Unreadable,
             Self::NoData => return ReadError::Broker(BrokerErrorKind::DataError),
             Self::Refused { status, .. } => *status,
@@ -62,15 +74,17 @@ pub(super) enum Carried<'a> {
 }
 
 /// The HTTP client. It follows no redirect, which would take the token
-/// somewhere else.
+/// somewhere else, and sends nothing twice.
 #[derive(Debug, Clone)]
 pub(super) struct Client(reqwest::Client);
 
 impl Client {
-    pub(super) fn new() -> Result<Self, reqwest::Error> {
+    /// One that gives each answer up after `limit`.
+    pub(super) fn new(limit: Duration) -> Result<Self, reqwest::Error> {
         reqwest::Client::builder()
-            .timeout(CALL_LIMIT)
+            .timeout(limit)
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map(Self)
     }
@@ -98,14 +112,17 @@ impl Client {
         .header(ACCEPT, "application/json");
         for (name, value) in headers {
             // What no header can carry is not one of Kotak's.
-            let mut value = HeaderValue::from_str(value).map_err(|_| Failed::Refused {
-                status: 401,
-                code: String::new(),
-            })?;
+            let mut value = HeaderValue::from_str(value).map_err(|_| Failed::signed_out())?;
             value.set_sensitive(true);
             request = request.header(HeaderName::from_static(name), value);
         }
-        let answer = request.send().await.map_err(|_| Failed::NoAnswer)?;
+        let answer = request.send().await.map_err(|error| {
+            if error.is_connect() || error.is_builder() {
+                Failed::NotSent
+            } else {
+                Failed::NoAnswer
+            }
+        })?;
         let status = answer.status();
         let text = answer.text().await.map_err(|_| Failed::NoAnswer)?;
         let body: Option<Value> = serde_json::from_str(&text).ok();
@@ -119,7 +136,17 @@ impl Client {
                     .as_ref()
                     .and_then(|body| body["error"][0]["code"].as_str())
                     .map(ToOwned::to_owned);
+                let message = body.as_ref().and_then(|body| {
+                    let words = [
+                        &body["errMsg"],
+                        &body["emsg"],
+                        &body["message"],
+                        &body["error"][0]["message"],
+                    ];
+                    words.into_iter().find_map(Value::as_str)
+                });
                 Err(Failed::Refused {
+                    message: message.unwrap_or_default().to_owned(),
                     status: own
                         .filter(|_| status.is_success())
                         .unwrap_or_else(|| i64::from(status.as_u16())),
@@ -144,4 +171,54 @@ fn is_refusal(body: &Value) -> bool {
         || !body["Error"].is_null()
         || not("stat", "Ok")
         || not("status", "success")
+}
+
+/// One signed-in account's calls.
+pub struct KotakNeoWire {
+    pub(super) client: Client,
+    pub(super) base: String,
+    pub(super) sid: AccessToken,
+    pub(super) key: AccessToken,
+    pub(super) token: AccessToken,
+}
+
+impl std::fmt::Debug for KotakNeoWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KotakNeoWire").finish_non_exhaustive()
+    }
+}
+
+impl KotakNeoWire {
+    /// The rows of a list, none when Kotak has no data.
+    pub(super) async fn list(&self, path: &str) -> Result<Vec<Value>, Failed> {
+        let headers = [
+            ("sid", self.sid.expose_secret()),
+            ("auth", self.token.expose_secret()),
+        ];
+        let url = format!("{}{path}", self.base);
+        match self.client.ask(&url, &headers, Carried::Nothing).await {
+            Ok(answer) => rows(answer).ok_or(Failed::Unreadable),
+            Err(Failed::NoData) => Ok(Vec::new()),
+            Err(failed) => Err(failed),
+        }
+    }
+
+    /// Sends a write, once.
+    pub(super) async fn write(&self, path: &str, body: &Value) -> Result<Value, Failed> {
+        let headers = [
+            ("authorization", self.key.expose_secret()),
+            ("sid", self.sid.expose_secret()),
+            ("auth", self.token.expose_secret()),
+        ];
+        let url = format!("{}{path}", self.base);
+        self.client.ask(&url, &headers, Carried::Form(body)).await
+    }
+}
+
+/// The rows in a list's answer.
+pub(super) fn rows(mut answer: Value) -> Option<Vec<Value>> {
+    match answer.get_mut("data").map(Value::take) {
+        Some(Value::Array(rows)) => Some(rows),
+        _ => None,
+    }
 }

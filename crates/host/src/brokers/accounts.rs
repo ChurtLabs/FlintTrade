@@ -484,6 +484,14 @@ impl Accounts {
             .collect()
     }
 
+    /// A session at `broker`, whichever account's.
+    pub async fn session_at(self: &Arc<Self>, broker: Broker) -> Option<Arc<BrokerSession>> {
+        let held = self.held().await;
+        held.iter()
+            .filter(|held| held.place.adapter == broker.code())
+            .find_map(|held| self.session(&held.place))
+    }
+
     /// Forgets a session the broker no longer takes, unless a newer one has
     /// taken its place.
     pub fn ended(&self, account: &AccountRef, session: &Arc<BrokerSession>) {

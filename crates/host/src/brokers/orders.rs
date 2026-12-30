@@ -28,10 +28,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use flinttrade_brokers::delta::{DeltaAccount, DeltaAdapter};
+use flinttrade_brokers::dhan::{DhanAccount, DhanAdapter};
 use flinttrade_brokers::emergency::{
     EmergencyDispatcher, EmergencyEnv, EmergencyTarget, MtmCheck, Readiness, activate_kill_switch,
     trip_mtm_breaker,
 };
+use flinttrade_brokers::groww::{GrowwAccount, GrowwAdapter};
+use flinttrade_brokers::indmoney::{IndMoneyAccount, IndMoneyAdapter};
+use flinttrade_brokers::kotakneo::{KotakNeoAccount, KotakNeoAdapter};
 use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
     AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
@@ -75,7 +79,9 @@ use upstox_client::apis::configuration::Configuration;
 
 use super::catalogue;
 use super::live::{Desk, LiveReads};
-use super::names::{KiteKeys, TradeSmartKeys, UpstoxKeys};
+use super::names::{
+    DhanKeys, GrowwKeys, IndMoneyKeys, KiteKeys, KotakNeoKeys, TradeSmartKeys, UpstoxKeys,
+};
 
 /// Whether the app sends Live orders. Opening it is the owner's decision,
 /// once what `docs/ORDER_SAFETY_RUST.md` lists for it is done.
@@ -105,6 +111,14 @@ pub struct Doors {
     pub tradesmart: TradeSmartAccount,
     /// Delta Exchange's.
     pub delta: DeltaAccount,
+    /// Dhan's.
+    pub dhan: DhanAccount,
+    /// Groww's.
+    pub groww: GrowwAccount,
+    /// INDmoney's.
+    pub indmoney: IndMoneyAccount,
+    /// Kotak Neo's.
+    pub kotakneo: KotakNeoAccount,
 }
 
 /// The verb a whole close of an account is kept in the journal under.
@@ -151,7 +165,32 @@ macro_rules! at_the_broker {
                 }
                 Err(_) => $gone,
             },
-            _ => $gone,
+            Broker::Dhan => {
+                let keys = DhanKeys { names, at };
+                let $adapter =
+                    DhanAdapter::new($writer.dhan.wire(session), keys, session.read_only);
+                $run
+            }
+            Broker::Groww => {
+                let wire = $writer.groww.wire(session);
+                let keys = GrowwKeys { names, at };
+                let $adapter = GrowwAdapter::new(wire, keys, at.date(), session.read_only);
+                $run
+            }
+            Broker::IndMoney => {
+                let wire = $writer.indmoney.wire(session);
+                let keys = IndMoneyKeys { names, at };
+                let $adapter = IndMoneyAdapter::new(wire, keys, session.read_only);
+                $run
+            }
+            Broker::KotakNeo => match $writer.kotakneo.wire(session) {
+                Ok(wire) => {
+                    let keys = KotakNeoKeys { names, at };
+                    let $adapter = KotakNeoAdapter::new(wire, keys, session.read_only);
+                    $run
+                }
+                Err(_) => $gone,
+            },
         }
     }};
 }
@@ -209,6 +248,10 @@ pub struct LiveWriter {
     zerodha: ZerodhaAccount,
     tradesmart: TradeSmartAccount,
     delta: DeltaAccount,
+    dhan: DhanAccount,
+    groww: GrowwAccount,
+    indmoney: IndMoneyAccount,
+    kotakneo: KotakNeoAccount,
     journal: EmergencyJournal,
     secret: GateSecret,
     incarnation: String,
@@ -701,6 +744,10 @@ impl LiveWriter {
             zerodha: doors.zerodha,
             tradesmart: doors.tradesmart,
             delta: doors.delta,
+            dhan: doors.dhan,
+            groww: doors.groww,
+            indmoney: doors.indmoney,
+            kotakneo: doors.kotakneo,
             journal,
             secret,
             incarnation,

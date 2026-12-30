@@ -102,12 +102,17 @@ use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields
 use crate::live::{self, LiveBand, LiveOrder, LiveRefusal};
 use crate::number::parse_decimal;
 
-/// The brokers whose write path has passed. Every other broker is refused.
-pub const UNLOCKED_BROKERS: [BrokerId; 4] = [
+/// The brokers whose write path has passed. A new one is refused until it is
+/// added here.
+pub const UNLOCKED_BROKERS: [BrokerId; 8] = [
     BrokerId::Upstox,
     BrokerId::Zerodha,
     BrokerId::TradeSmart,
     BrokerId::Delta,
+    BrokerId::Dhan,
+    BrokerId::Groww,
+    BrokerId::IndMoney,
+    BrokerId::KotakNeo,
 ];
 
 /// Placed orders remembered so a later modify or cancel is charged to the

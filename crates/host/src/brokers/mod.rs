@@ -617,9 +617,25 @@ impl BrokerRoutes {
         account: Option<AccountRef>,
     ) -> Result<Response<Body>, Refusal> {
         let invalid = || Box::new(refused(Refused::Invalid));
-        let given = given(body.get("credentials").unwrap_or(&Value::Null)).ok_or_else(invalid)?;
-        if account.is_none() && given.is_empty() {
-            return Err(invalid());
+        let mut given =
+            given(body.get("credentials").unwrap_or(&Value::Null)).ok_or_else(invalid)?;
+        if account.is_none() {
+            if given.is_empty() {
+                return Err(invalid());
+            }
+            // Kotak Neo's client code names the account, so the form does not
+            // ask for it twice. The vault keeps it for the next sign-in.
+            let field = |name| text_field(body, name).unwrap_or_default();
+            let asks = self
+                .accounts
+                .broker(&field("adapter_id"))
+                .is_some_and(|at| {
+                    let mut fields = at.ways().iter().flat_map(|way| way.fields.iter());
+                    fields.any(|field| field.name == "ucc")
+                });
+            if asks && !given.contains_key("ucc") {
+                given.insert("ucc".to_owned(), Secret::new(field("account_id")));
+            }
         }
         let id = request.header("Idempotency-Key");
         let read_only = given

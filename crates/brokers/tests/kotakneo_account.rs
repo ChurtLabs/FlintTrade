@@ -663,6 +663,16 @@ fn a_previous_close_is_what_the_change_is_from() {
     assert!(head.contains("authorization: app-key\r\n"), "{head}");
     assert!(!head.contains("trade-token"), "{head}");
 
+    // An index goes by its name.
+    let index = json!([quote("Nifty 50", "nse_cm", "24500", "10")]).to_string();
+    let server = stand_in(&[(200, &index)]);
+    let nifty = "nse_cm|Nifty 50".to_owned();
+    let prices = run(server
+        .kotak()
+        .prices(&server.session(), std::slice::from_ref(&nifty)));
+    assert_eq!(prices.expect("prices")[&nifty].last, number("24500"));
+    assert!(server.sent()[0].contains("/neosymbol/nse_cm%7CNifty%2050/all "));
+
     // Fifty to a question.
     let many: Vec<_> = (1..52).map(|n| format!("nse_cm|{n}")).collect();
     let server = stand_in(&[(200, "[]"), (200, "[]")]);
@@ -670,13 +680,55 @@ fn a_previous_close_is_what_the_change_is_from() {
     assert!(none.is_empty());
     assert_eq!(server.sent().len(), 2);
     let session = session("http://127.0.0.1:9");
-    for odd in ["nse_com|1", "nse_cm|../x", "nse_cm", "NSE_CM|1"] {
+    for odd in [
+        "nse_com|1",
+        "nse_cm|../x",
+        "nse_cm",
+        "NSE_CM|1",
+        "nse_fo|Nifty 50",
+    ] {
         let odd = run(nobody().prices(&session, &[odd.to_owned()]));
         assert_eq!(odd.err(), Some(ReadError::Unsupported));
     }
     let server = stand_in(&[(200, r#"{"stat":"Ok"}"#)]);
     let odd = run(server.kotak().prices(&server.session(), &keys));
     assert_eq!(odd.err(), Some(ReadError::Unreadable));
+}
+
+#[test]
+fn the_days_files_are_kotaks_own() {
+    let files = |site: &str| {
+        [
+            "nse_cm_old.csv",
+            "nse_cm-v1.csv",
+            "nse_fo.csv",
+            "nse_com.csv",
+            "bse_cm-v1.csv",
+            "bse_fo.csv",
+        ]
+        .map(|name| format!("{site}/2026-12-29/transformed/{name}"))
+    };
+    let asked = |listed: &[String]| {
+        let answer = json!({"data": {"filesPaths": listed, "baseFolder": "x"}}).to_string();
+        let server = stand_in(&[(200, &answer)]);
+        let found = run(server.kotak().contract_files(&server.session()));
+        (found, server.sent())
+    };
+    let own = files("https://lapi.kotaksecurities.com/wso2-scripmaster/v1/prod");
+    let (found, sent) = asked(&own);
+    let [_, shares, contracts, _, bse, bse_contracts] = &own;
+    let four = [shares, contracts, bse, bse_contracts].map(Clone::clone);
+    assert_eq!(found, Ok(four));
+    let head = sent[0].to_ascii_lowercase();
+    assert!(head.starts_with("get /script-details/1.0/masterscrip/file-paths "));
+    assert!(head.contains("authorization: app-key\r\n"), "{head}");
+    assert!(!head.contains("trade-token"), "{head}");
+
+    let odd = Err(ReadError::Unreadable);
+    assert_eq!(asked(&own[..5]).0, odd, "one is missing");
+    for elsewhere in ["https://example.com", "http://lapi.kotaksecurities.com"] {
+        assert_eq!(asked(&files(elsewhere)).0, odd, "{elsewhere}");
+    }
 }
 
 fn asked(instrument: &str, product: Product, price: Option<&str>) -> MarginFor {

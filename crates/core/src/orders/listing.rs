@@ -7,9 +7,11 @@
 //! quantity is checked against these terms and never against a lot size or a
 //! freeze the order itself names.
 //!
-//! [`ContractListing::from_zerodha`] and [`ContractListing::from_tradesmart`]
-//! read Zerodha's and TradeSmart's, for the names their orders and positions
-//! carry.
+//! [`ContractListing::from_zerodha`], [`ContractListing::from_tradesmart`],
+//! [`ContractListing::from_dhan`], [`ContractListing::from_groww`],
+//! [`ContractListing::from_indmoney`] and [`ContractListing::from_kotakneo`]
+//! read Zerodha's, TradeSmart's, Dhan's, Groww's, INDmoney's and Kotak Neo's,
+//! for the names their orders and positions carry.
 //!
 //! Only `NSE_FO` and `BSE_FO` rows are read. Whether the file, or an order,
 //! counts a commodity or a currency contract in lots or in units is not
@@ -28,6 +30,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use time::{Date, OffsetDateTime, UtcOffset};
 
+use crate::brokers::dhan::{from_dhan_master_exchange, to_dhan_exchange};
+use crate::brokers::indmoney::{to_indmoney_exchange, to_indmoney_scrip_code};
+use crate::brokers::kotakneo::{to_kotakneo_exchange, to_kotakneo_token};
 use crate::codes::Exchange;
 use crate::instrument::symbol::{
     ContractExpiry, ContractSymbol, format_contract, normalise_symbol,
@@ -249,8 +254,9 @@ fn fields(line: &str) -> Vec<String> {
     fields
 }
 
-/// One line of Kite's file.
-struct KiteRow {
+/// One line of a file that keeps each figure in a column of its own: Kite's
+/// or Groww's.
+struct PlainRow {
     exchange: String,
     segment: String,
     symbol: String,
@@ -261,7 +267,7 @@ struct KiteRow {
     lot: String,
 }
 
-impl KiteRow {
+impl PlainRow {
     fn key(&self) -> String {
         format!("{}:{}", self.exchange, self.symbol)
     }
@@ -323,10 +329,10 @@ fn columns<const N: usize>(
 }
 
 /// The rows of Kite's file; `None` when it has not Kite's columns.
-fn kite_rows(csv: &[u8]) -> Option<impl Iterator<Item = KiteRow>> {
+fn kite_rows(csv: &[u8]) -> Option<impl Iterator<Item = PlainRow>> {
     let rows = columns(csv, KITE_COLUMNS)?;
     Some(rows.map(
-        |[exchange, segment, symbol, name, expiry, strike, kind, lot]| KiteRow {
+        |[exchange, segment, symbol, name, expiry, strike, kind, lot]| PlainRow {
             exchange,
             segment,
             symbol,
@@ -425,6 +431,337 @@ fn tradesmart_contract(
             freeze: None,
         },
         format!("{}|{token}", exchange.code()),
+        symbol,
+    ))
+}
+
+/// The columns read of Dhan's file.
+const DHAN_COLUMNS: [&str; 11] = [
+    "SEM_EXM_EXCH_ID",
+    "SEM_SEGMENT",
+    "SEM_SMST_SECURITY_ID",
+    "SEM_INSTRUMENT_NAME",
+    "SEM_TRADING_SYMBOL",
+    "SEM_LOT_UNITS",
+    "SEM_EXPIRY_DATE",
+    "SEM_STRIKE_PRICE",
+    "SEM_OPTION_TYPE",
+    "SEM_EXCH_INSTRUMENT_TYPE",
+    "SEM_SERIES",
+];
+
+/// One line of Dhan's file.
+struct DhanRow {
+    exchange: Exchange,
+    id: String,
+    instrument: String,
+    symbol: String,
+    lot: String,
+    expiry: String,
+    strike: String,
+    option: String,
+    /// `ES` for a share, `ETF`, or a bond's or fund's own.
+    kind: String,
+    series: String,
+}
+
+impl DhanRow {
+    /// `None` for a row of an exchange Dhan's documents do not name, or with
+    /// no security id.
+    fn new(row: [String; 11]) -> Option<Self> {
+        let [
+            exchange,
+            segment,
+            id,
+            instrument,
+            symbol,
+            lot,
+            expiry,
+            strike,
+            option,
+            kind,
+            series,
+        ] = row.map(|field| field.trim().to_owned());
+        let is_id = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+        is_id.then_some(Self {
+            exchange: from_dhan_master_exchange(&exchange, &segment).ok()?,
+            id,
+            instrument,
+            symbol,
+            lot,
+            expiry,
+            strike,
+            option,
+            kind,
+            series,
+        })
+    }
+
+    fn key(&self) -> Option<String> {
+        let segment = to_dhan_exchange(self.exchange).ok()?;
+        Some(format!("{segment}|{}", self.id))
+    }
+
+    /// Dhan's symbol says the contract over again
+    /// (`NIFTY-Dec2026-24500-CE`), and one that disagrees with its own row is
+    /// left out.
+    fn contract(&self) -> Option<(Key, ContractTerms)> {
+        let kind = match (self.instrument.as_str(), self.option.as_str()) {
+            ("FUTIDX" | "FUTSTK", _) => InstrumentKind::Future,
+            ("OPTIDX" | "OPTSTK", "CE") => InstrumentKind::Call,
+            ("OPTIDX" | "OPTSTK", "PE") => InstrumentKind::Put,
+            _ => return None,
+        };
+        let above_zero = |text: &str| {
+            let number = Decimal::from_str(text).ok()?;
+            Some(number.normalize()).filter(|number| *number > Decimal::ZERO)
+        };
+        let (named, strike) = if kind == InstrumentKind::Future {
+            (self.symbol.strip_suffix("-FUT")?, None)
+        } else {
+            let strike = above_zero(&self.strike)?;
+            let named = self.symbol.strip_suffix(&self.option)?.strip_suffix('-')?;
+            let (named, said) = named.rsplit_once('-')?;
+            if above_zero(said) != Some(strike) {
+                return None;
+            }
+            (named, Some(strike))
+        };
+        let day = time::macros::format_description!("[year]-[month]-[day]");
+        let expiry = Date::parse(self.expiry.get(..10)?, day).ok()?;
+        let month = time::macros::format_description!("-[month repr:short][year]");
+        let underlying = named.strip_suffix(&expiry.format(month).ok()?)?;
+        let underlying = normalise_symbol(underlying);
+        let lot_size = above_zero(&self.lot).filter(|lot| lot.fract().is_zero())?;
+        (!underlying.is_empty()).then_some((
+            Key {
+                exchange: self.exchange,
+                underlying,
+                kind,
+                strike,
+                expiry,
+            },
+            ContractTerms {
+                lot_size: lot_size.try_into().ok()?,
+                freeze: None,
+            },
+        ))
+    }
+}
+
+/// The columns read of Groww's file: a line of [`PlainRow`], and its series.
+const GROWW_COLUMNS: [&str; 9] = [
+    "exchange",
+    "segment",
+    "trading_symbol",
+    "underlying_symbol",
+    "expiry_date",
+    "strike_price",
+    "instrument_type",
+    "lot_size",
+    "series",
+];
+
+/// The columns every file of INDmoney's has. In its indices' file the segment
+/// is the index's name.
+const INDMONEY_COLUMNS: [&str; 3] = ["EXCH", "SEGMENT", "SECURITY_ID"];
+/// The columns read of its shares.
+const INDMONEY_SHARES: [&str; 5] = ["EXCH", "SEGMENT", "SECURITY_ID", "TRADING_SYMBOL", "SERIES"];
+/// The columns read of its futures and options.
+const INDMONEY_CONTRACTS: [&str; 10] = [
+    "EXCH",
+    "SEGMENT",
+    "SECURITY_ID",
+    "INSTRUMENT_NAME",
+    "TRADING_SYMBOL",
+    "SYMBOL_NAME",
+    "EXPIRY_DATE",
+    "STRIKE_PRICE",
+    "OPTION_TYPE",
+    "LOT_UNITS",
+];
+
+/// The day a contract of INDmoney's ends. Its documents say only that this is
+/// as the exchange writes it, so each way that can be read in one way only is
+/// taken, and with strokes the way its other files and its positions have it,
+/// `12/29/2026 14:30`.
+///
+/// # Errors
+///
+/// [`ListingFault::Unreadable`] for strokes that are not month first: the
+/// whole file may then be day first, and its other days be taken wrongly.
+fn indmoney_day(text: &str) -> Result<Option<Date>, ListingFault> {
+    use time::macros::format_description as as_in;
+    let day = text.split([' ', 'T']).next().unwrap_or_default();
+    if day.contains('/') {
+        let strokes = as_in!("[month]/[day]/[year]");
+        let day = Date::parse(day, strokes).map_err(|_| ListingFault::Unreadable)?;
+        return Ok(Some(day));
+    }
+    let named = as_in!("[day]-[month repr:short case_sensitive:false]-[year]");
+    let joined = as_in!("[day][month repr:short case_sensitive:false][year]");
+    let day = Date::parse(day, as_in!("[year]-[month]-[day]"))
+        .or_else(|_| Date::parse(day, named))
+        .or_else(|_| Date::parse(day, joined));
+    Ok(day.ok())
+}
+
+/// One line of INDmoney's futures and options, and its key; `None` for one
+/// that is not `exchange`'s, or whose symbol disagrees with its own row.
+fn indmoney_contract(
+    exchange: Exchange,
+    row: [String; 10],
+) -> Result<Option<(Key, ContractTerms, String)>, ListingFault> {
+    let [
+        on,
+        segment,
+        id,
+        instrument,
+        symbol,
+        name,
+        expiry,
+        strike,
+        option,
+        lot,
+    ] = row.map(|field| field.trim().to_owned());
+    if segment != "FNO" || Some((on.as_str(), "DERIVATIVE")) != to_indmoney_exchange(exchange).ok()
+    {
+        return Ok(None);
+    }
+    let Some(expiry) = indmoney_day(&expiry)? else {
+        return Ok(None);
+    };
+    let read = || {
+        let kind = match option.as_str() {
+            "CE" => InstrumentKind::Call,
+            "PE" => InstrumentKind::Put,
+            _ if instrument.to_uppercase().starts_with("FUT") => InstrumentKind::Future,
+            _ => return None,
+        };
+        let above_zero = |text: &str| {
+            let number = Decimal::from_str(text).ok()?;
+            Some(number.normalize()).filter(|number| *number > Decimal::ZERO)
+        };
+        let strike = match kind {
+            InstrumentKind::Future => None,
+            _ => Some(above_zero(&strike)?),
+        };
+        // It may be written `NIFTY26DEC24500CE` or `NIFTY 29 Dec 24500 CE`.
+        let said = symbol.replace([' ', '-'], "").to_uppercase();
+        let named = name.replace([' ', '-'], "").to_uppercase();
+        let end = strike.map(|strike| format!("{strike}{option}"));
+        if !said.starts_with(&named) || !said.ends_with(end.as_deref().unwrap_or("")) {
+            return None;
+        }
+        let underlying = normalise_symbol(&name);
+        let lot_size = above_zero(&lot).filter(|lot| lot.fract().is_zero())?;
+        (!underlying.is_empty()).then_some((
+            Key {
+                exchange,
+                underlying,
+                kind,
+                strike,
+                expiry,
+            },
+            ContractTerms {
+                lot_size: lot_size.try_into().ok()?,
+                freeze: None,
+            },
+            to_indmoney_scrip_code(exchange, &id).ok()?,
+        ))
+    };
+    Ok(read())
+}
+
+/// The columns read of Kotak Neo's shares.
+const KOTAKNEO_SHARES: [&str; 4] = ["pExchSeg", "pSymbol", "pTrdSymbol", "pGroup"];
+/// The columns read of its futures and options. The strike's heading ends in
+/// a semicolon.
+const KOTAKNEO_CONTRACTS: [&str; 8] = [
+    "pExchSeg",
+    "pSymbol",
+    "pTrdSymbol",
+    "pSymbolName",
+    "pOptionType",
+    "lExpiryDate",
+    "dStrikePrice;",
+    "lLotSize",
+];
+/// The indices Kotak Neo documents a name for: it prices one by its name, and
+/// lists none in its files.
+const KOTAKNEO_INDICES: [(Exchange, &str); 4] = [
+    (Exchange::Nse, "Nifty 50"),
+    (Exchange::Nse, "Nifty Bank"),
+    (Exchange::Bse, "SENSEX"),
+    (Exchange::Bse, "BANKEX"),
+];
+/// What Kotak Neo's own documents add to an expiry on NSE, which it counts
+/// from about 1980.
+const FROM_1980: i64 = 315_511_200;
+
+/// The day a contract of Kotak Neo's ends: of the two ways its seconds can be
+/// read, the one in the year its symbol says, which are ten years apart.
+fn kotakneo_day(seconds: &str, year: i32) -> Option<Date> {
+    let seconds: i64 = seconds.parse().ok()?;
+    let india = UtcOffset::from_hms(5, 30, 0).ok()?;
+    [0, FROM_1980].into_iter().find_map(|more| {
+        let at = OffsetDateTime::from_unix_timestamp(seconds.checked_add(more)?).ok()?;
+        let day = at.to_offset(india).date();
+        (day.year() == year).then_some(day)
+    })
+}
+
+/// One line of Kotak Neo's futures and options, its key and its trading
+/// symbol; `None` for one that is not `exchange`'s, or whose symbol disagrees
+/// with its own row.
+fn kotakneo_contract(
+    exchange: Exchange,
+    row: [String; 8],
+) -> Option<(Key, ContractTerms, String, String)> {
+    let [segment, token, symbol, name, option, expiry, strike, lot] =
+        row.map(|field| field.trim().to_owned());
+    if segment != to_kotakneo_exchange(exchange).ok()? {
+        return None;
+    }
+    let kind = match option.as_str() {
+        "CE" => InstrumentKind::Call,
+        "PE" => InstrumentKind::Put,
+        _ if symbol.ends_with("FUT") => InstrumentKind::Future,
+        _ => return None,
+    };
+    // It is given in hundredths.
+    let strike = match kind {
+        InstrumentKind::Future => None,
+        _ => Some(
+            Decimal::from_str(&strike)
+                .ok()?
+                .checked_div(Decimal::ONE_HUNDRED)
+                .filter(|strike| *strike > Decimal::ZERO)?
+                .normalize(),
+        ),
+    };
+    // `NIFTY26DEC26000CE`: the name, the year, the day in one of two ways,
+    // and the strike.
+    let said = symbol.strip_prefix(&name)?;
+    let year: i32 = said.get(..2)?.parse().ok()?;
+    let end = strike.map(|strike| format!("{strike}{option}"));
+    if !said.ends_with(end.as_deref().unwrap_or("")) {
+        return None;
+    }
+    let underlying = normalise_symbol(&name);
+    (!underlying.is_empty()).then_some((
+        Key {
+            exchange,
+            underlying,
+            kind,
+            strike,
+            expiry: kotakneo_day(&expiry, 2_000 + year)?,
+        },
+        ContractTerms {
+            lot_size: lot.parse().ok().filter(|lot| *lot > 0)?,
+            freeze: None,
+        },
+        format!("{segment}|{}", to_kotakneo_token(&token).ok()?),
         symbol,
     ))
 }
@@ -619,6 +956,252 @@ impl ContractListing {
         }
         listing.stocks_price_their_own(exchange, derivatives);
         listing.some()
+    }
+
+    /// Reads Dhan's compact instrument file, which holds every exchange in
+    /// one, for the shares, futures and options of `exchange` (NSE or BSE). A
+    /// key is Dhan's segment and security id, `NSE_FNO|43210`. The file gives
+    /// no freeze.
+    ///
+    /// Bonds and rights carry their company's symbol in it, so only what the
+    /// row calls a share or an exchange-traded fund is one.
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault`]; nothing of a refused file is kept.
+    pub fn from_dhan(exchange: Exchange, csv: &[u8]) -> Result<Self, ListingFault> {
+        let (index, derivatives) = match exchange {
+            Exchange::Nse => (Exchange::NseIndex, Exchange::Nfo),
+            Exchange::Bse => (Exchange::BseIndex, Exchange::Bfo),
+            _ => return Err(ListingFault::NoContracts),
+        };
+        let mut listing = Self::default();
+        let mut series = Vec::new();
+        let rows = columns(csv, DHAN_COLUMNS).ok_or(ListingFault::Unreadable)?;
+        for row in rows.filter_map(DhanRow::new) {
+            let Some(key) = row.key().filter(|_| !row.symbol.is_empty()) else {
+                continue;
+            };
+            if row.exchange == index {
+                let name = (derivatives, normalise_symbol(&row.symbol));
+                once(&mut listing.underlyings, name, key);
+            } else if row.exchange == exchange {
+                if row.instrument != "EQUITY" || !matches!(row.kind.as_str(), "ES" | "ETF") {
+                    continue;
+                }
+                let other = OTHER_SERIES
+                    .iter()
+                    .find(|other| other.strip_prefix('-') == Some(row.series.as_str()));
+                // BSE's series are groups of shares, not other listings.
+                if exchange == Exchange::Bse || row.series == "EQ" {
+                    let share = Listed::Share(exchange, normalise_symbol(&row.symbol));
+                    listing.name(share, &key);
+                } else if let Some(other) = other {
+                    let plain = row.symbol.strip_suffix(other).unwrap_or(&row.symbol);
+                    let whole = format!("{plain}{other}");
+                    series.push((normalise_symbol(plain), key, whole));
+                }
+            } else if row.exchange == derivatives
+                && let Some((contract, terms)) = row.contract()
+            {
+                listing.name(Listed::Contract(contract.clone()), &key);
+                once(&mut listing.contracts, contract, terms);
+            }
+        }
+        listing.name_series(exchange, series);
+        listing.stocks_price_their_own(exchange, derivatives);
+        listing.some()
+    }
+
+    /// Reads Groww's instrument file, which holds every exchange in one, for
+    /// the shares, futures and options of `exchange` (NSE or BSE). A key is
+    /// Groww's exchange, segment and trading symbol,
+    /// `NSE_FNO|NIFTY26DEC26000CE`, the names its books use. The freeze it
+    /// gives is not read: the exchange's own stands for every broker.
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault`]; nothing of a refused file is kept.
+    pub fn from_groww(exchange: Exchange, csv: &[u8]) -> Result<Self, ListingFault> {
+        let derivatives = match exchange {
+            Exchange::Nse => Exchange::Nfo,
+            Exchange::Bse => Exchange::Bfo,
+            _ => return Err(ListingFault::NoContracts),
+        };
+        let mut listing = Self::default();
+        let mut series = Vec::new();
+        for row in columns(csv, GROWW_COLUMNS).ok_or(ListingFault::Unreadable)? {
+            let [on, segment, symbol, name, expiry, strike, kind, lot, of] =
+                row.map(|field| field.trim().to_owned());
+            if on != exchange.code() || symbol.is_empty() {
+                continue;
+            }
+            let key = format!("{on}_{segment}|{symbol}");
+            match (segment.as_str(), kind.as_str()) {
+                ("CASH", "IDX") => {
+                    let name = (derivatives, normalise_symbol(&symbol));
+                    once(&mut listing.underlyings, name, key);
+                }
+                ("CASH", "EQ") => {
+                    let other = OTHER_SERIES
+                        .iter()
+                        .find(|other| other.strip_prefix('-') == Some(of.as_str()));
+                    // BSE's series are groups of shares, not other listings.
+                    if exchange == Exchange::Bse || of == "EQ" {
+                        let share = Listed::Share(exchange, normalise_symbol(&symbol));
+                        listing.name(share, &key);
+                    } else if let Some(other) = other {
+                        let plain = symbol.strip_suffix(other).unwrap_or(&symbol);
+                        let whole = format!("{plain}{other}");
+                        series.push((normalise_symbol(plain), key, whole));
+                    }
+                }
+                ("FNO", _) => {
+                    let row = PlainRow {
+                        exchange: on,
+                        segment,
+                        symbol,
+                        name,
+                        expiry,
+                        strike,
+                        kind,
+                        lot,
+                    };
+                    let Some((contract, terms)) = row.contract(derivatives) else {
+                        continue;
+                    };
+                    // One whose symbol says another strike or kind is not
+                    // guessed at.
+                    let strike = contract.strike.map(|strike| strike.to_string());
+                    let end = format!("{}{}", strike.unwrap_or_default(), row.kind);
+                    if row.symbol.starts_with(&row.name) && row.symbol.ends_with(&end) {
+                        listing.name(Listed::Contract(contract.clone()), &key);
+                        once(&mut listing.contracts, contract, terms);
+                    }
+                }
+                _ => {}
+            }
+        }
+        listing.name_series(exchange, series);
+        listing.stocks_price_their_own(exchange, derivatives);
+        listing.some()
+    }
+
+    /// Reads INDmoney's instrument files, its `equity`, `fno` and `index`
+    /// ones, for the shares, futures and options of `exchange` (NSE or BSE).
+    /// A key is INDmoney's scrip code, `NFO_43210`. The freeze it gives is not
+    /// read: the exchange's own stands for every broker.
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault`]; nothing of refused files is kept.
+    pub fn from_indmoney(
+        exchange: Exchange,
+        shares: &[u8],
+        contracts: &[u8],
+        indices: &[u8],
+    ) -> Result<Self, ListingFault> {
+        let (index, derivatives) = match exchange {
+            Exchange::Nse => (Exchange::NseIndex, Exchange::Nfo),
+            Exchange::Bse => (Exchange::BseIndex, Exchange::Bfo),
+            _ => return Err(ListingFault::NoContracts),
+        };
+        let mut listing = Self::default();
+        for row in columns(indices, INDMONEY_COLUMNS).ok_or(ListingFault::Unreadable)? {
+            let [on, name, id] = row.map(|field| field.trim().to_owned());
+            if on == exchange.code()
+                && !name.is_empty()
+                && let Ok(key) = to_indmoney_scrip_code(index, &id)
+            {
+                let name = (derivatives, normalise_symbol(&name));
+                once(&mut listing.underlyings, name, key);
+            }
+        }
+        let mut found = Vec::new();
+        for row in columns(shares, INDMONEY_SHARES).ok_or(ListingFault::Unreadable)? {
+            let [on, segment, id, symbol, of] = row.map(|field| field.trim().to_owned());
+            if on == exchange.code()
+                && segment == "E"
+                && !symbol.is_empty()
+                && let Ok(key) = to_indmoney_scrip_code(exchange, &id)
+            {
+                found.push((key, symbol, of));
+            }
+        }
+        listing.name_shares(exchange, found);
+        for row in columns(contracts, INDMONEY_CONTRACTS).ok_or(ListingFault::Unreadable)? {
+            if let Some((contract, terms, key)) = indmoney_contract(derivatives, row)? {
+                listing.name(Listed::Contract(contract.clone()), &key);
+                once(&mut listing.contracts, contract, terms);
+            }
+        }
+        listing.stocks_price_their_own(exchange, derivatives);
+        listing.some()
+    }
+
+    /// Reads Kotak Neo's instrument files of `exchange` (NSE or BSE): its
+    /// `shares`, and the futures and options on them in `contracts`. A key is
+    /// Kotak's segment and token, `nse_fo|43210`; an order takes the trading
+    /// symbol instead ([`Self::trading_symbol`]). The freeze it gives is not
+    /// read: the exchange's own stands for every broker.
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault`]; nothing of refused files is kept.
+    pub fn from_kotakneo(
+        exchange: Exchange,
+        shares: &[u8],
+        contracts: &[u8],
+    ) -> Result<Self, ListingFault> {
+        let (segment, derivatives) = match exchange {
+            Exchange::Nse => ("nse_cm", Exchange::Nfo),
+            Exchange::Bse => ("bse_cm", Exchange::Bfo),
+            _ => return Err(ListingFault::NoContracts),
+        };
+        let mut listing = Self::default();
+        for (_, index) in KOTAKNEO_INDICES.iter().filter(|(on, _)| *on == exchange) {
+            let name = (derivatives, normalise_symbol(index));
+            once(&mut listing.underlyings, name, format!("{segment}|{index}"));
+        }
+        let mut found = Vec::new();
+        for row in columns(shares, KOTAKNEO_SHARES).ok_or(ListingFault::Unreadable)? {
+            let [on, token, symbol, of] = row.map(|field| field.trim().to_owned());
+            if on == segment
+                && !symbol.is_empty()
+                && let Ok(token) = to_kotakneo_token(&token)
+            {
+                let key = format!("{segment}|{token}");
+                once(&mut listing.traded, key.clone(), symbol.clone());
+                found.push((key, symbol, of));
+            }
+        }
+        listing.name_shares(exchange, found);
+        let rows = columns(contracts, KOTAKNEO_CONTRACTS).ok_or(ListingFault::Unreadable)?;
+        for (contract, terms, key, symbol) in
+            rows.filter_map(|row| kotakneo_contract(derivatives, row))
+        {
+            once(&mut listing.traded, key.clone(), symbol);
+            listing.name(Listed::Contract(contract.clone()), &key);
+            once(&mut listing.contracts, contract, terms);
+        }
+        listing.stocks_price_their_own(exchange, derivatives);
+        listing.some()
+    }
+
+    /// Names `exchange`'s shares, each by its key, symbol and series.
+    fn name_shares(&mut self, exchange: Exchange, shares: Vec<(String, String, String)>) {
+        let mut series = Vec::new();
+        for (key, symbol, of) in shares {
+            let end = format!("-{of}");
+            let plain = symbol.strip_suffix(&end).unwrap_or(&symbol);
+            // BSE's series are groups of shares, not other listings.
+            if exchange == Exchange::Bse || of == "EQ" {
+                self.name(Listed::Share(exchange, normalise_symbol(plain)), &key);
+            } else if OTHER_SERIES.contains(&end.as_str()) {
+                series.push((normalise_symbol(plain), key, format!("{plain}{end}")));
+            }
+        }
+        self.name_series(exchange, series);
     }
 
     /// Names the shares of another series, each by its plain symbol, its key
@@ -1219,5 +1802,333 @@ BFO,863,75,SX50OPT,SENSEX5031DEC25000CE,31-DEC-2026,OPTIDX,CE,25000,0.05,
         );
         let heading = NFO_SYMBOLS.lines().next().expect("heading");
         assert_eq!(read(NSE_SYMBOLS, heading), Some(ListingFault::NoContracts));
+    }
+
+    const DHAN_HEADING: &str = "SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,\
+        SEM_INSTRUMENT_NAME,SEM_EXPIRY_CODE,SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_CUSTOM_SYMBOL,\
+        SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,SEM_TICK_SIZE,SEM_EXPIRY_FLAG,\
+        SEM_EXCH_INSTRUMENT_TYPE,SEM_SERIES,SM_SYMBOL_NAME";
+    const DHAN_ROWS: &str = "\
+NSE,I,13,INDEX,0,NIFTY,1.0,Nifty 50,,,,0.05,NA,INDEX,X,NIFTY
+BSE,I,51,INDEX,0,SENSEX,1.0,Sensex,,,,0.05,NA,INDEX,X,SENSEX
+NSE,E,3045,EQUITY,0,SBIN,1.0,State Bank,,,,0.05,NA,ES,EQ,STATE BANK
+NSE,E,603,DEBENTURE,0,SBIN,1.0,SBIN bond,,,,0.05,NA,DBT,N1,STATE BANK
+NSE,E,604,EQUITY,0,SBIN,1.0,SBIN bond,,,,0.05,NA,DBT,EQ,STATE BANK
+NSE,E,605,EQUITY,0,SBIN,1.0,SBIN block,,,,0.05,NA,ES,BL,STATE BANK
+NSE,E,16669,EQUITY,0,BAJAJ-AUTO,1.0,Bajaj Auto,,,,0.05,NA,ES,EQ,BAJAJ AUTO
+NSE,E,10576,EQUITY,0,NIFTYBEES,1.0,Nifty fund,,,,0.05,NA,ETF,EQ,NIFTY ETF
+NSE,E,9,EQUITY,0,OLD,1.0,Old,,,,0.05,NA,ES,BE,OLD
+NSE,E,10,EQUITY,0,BOTH,1.0,Both,,,,0.05,NA,ES,EQ,BOTH
+NSE,E,11,EQUITY,0,BOTH-BE,1.0,Both,,,,0.05,NA,ES,BE,BOTH
+BSE,E,500112,EQUITY,0,SBIN,1.0,State Bank,,,,0.05,NA,ES,A,STATE BANK
+NSE,D,43210,OPTIDX,0,NIFTY-Dec2026-26000-CE,65.0,\"NIFTY 29 DEC, 26000 CALL\",2026-12-29 14:30:00,26000.00000,CE,5.0000,M,OP,NA,
+NSE,D,43211,OPTIDX,0,NIFTY-Dec2026-26000.5-PE,65.0,NIFTY PUT,2026-12-22,26000.50000,PE,5.0000,W,OP,NA,
+NSE,D,43212,FUTSTK,0,BAJAJ-AUTO-Dec2026-FUT,75.0,BAJAJ-AUTO,2026-12-29 14:30:00,-0.01000,XX,5.0000,M,FUT,NA,
+NSE,D,43213,OPTIDX,0,NIFTY-Dec2026-0-CE,65.0,NIFTY,2026-12-29,0,CE,5.0000,M,OP,NA,
+NSE,D,43214,OPTIDX,0,NIFTY-Dec2026-26100-CE,65.0,NIFTY,2026-12-29,26200,CE,5.0000,M,OP,NA,
+NSE,D,43215,OPTIDX,0,NIFTY-Jan2027-26300-CE,65.0,NIFTY,2026-12-29,26300,CE,5.0000,M,OP,NA,
+NSE,D,43216,OPTIDX,0,NIFTY-Dec2026-26400-CE,65.5,NIFTY,2026-12-29,26400,CE,5.0000,M,OP,NA,
+NSE,D,x,OPTIDX,0,NIFTY-Dec2026-26500-CE,65.0,NIFTY,2026-12-29,26500,CE,5.0000,M,OP,NA,
+BSE,D,861,FUTIDX,0,SENSEX-Dec2026-FUT,20.0,SENSEX,2026-12-31,0,XX,5.0000,M,FUT,NA,
+MCX,M,500,FUTCOM,0,CRUDEOIL-Jan2027-FUT,1.0,CRUDEOIL,2027-01-19,0,XX,1.0,M,FUT,NA,
+";
+
+    #[test]
+    fn dhans_file_names_shares_and_contracts_by_segment_and_id() {
+        let file = format!("{DHAN_HEADING}\n{DHAN_ROWS}");
+        let read = |exchange| ContractListing::from_dhan(exchange, file.as_bytes()).expect("file");
+        let (nse, bse) = (read(Exchange::Nse), read(Exchange::Bse));
+        for (exchange, symbol, key) in [
+            ("NSE", "SBIN", "NSE_EQ|3045"),
+            ("NSE", "BAJAJ-AUTO", "NSE_EQ|16669"),
+            ("NSE", "NIFTYBEES", "NSE_EQ|10576"),
+            ("NSE", "OLD", "NSE_EQ|9"),
+            ("NSE", "BOTH", "NSE_EQ|10"),
+            ("NSE", "BOTH-BE", "NSE_EQ|11"),
+            ("NFO", "NIFTY29DEC2626000CE", "NSE_FNO|43210"),
+            ("NFO", "NIFTY22DEC2626000.5PE", "NSE_FNO|43211"),
+            ("NFO", "BAJAJ-AUTO29DEC26FUT", "NSE_FNO|43212"),
+            ("BSE", "SBIN", "BSE_EQ|500112"),
+            ("BFO", "SENSEX31DEC26FUT", "BSE_FNO|861"),
+        ] {
+            let file = if exchange.starts_with('B') {
+                &bse
+            } else {
+                &nse
+            };
+            assert_eq!(file.key(exchange, symbol), Some(key), "{symbol}");
+            let (named, back) = file.named(key).expect(key);
+            assert_eq!((named.code(), back.as_str()), (exchange, symbol));
+        }
+        assert_eq!((nse.len(), bse.len()), (3, 1));
+        // Bonds, a block deal's line, a strike of nothing, a symbol that
+        // says another strike or month than its row, and half a unit.
+        for id in ["EQ|603", "EQ|604", "EQ|605"] {
+            assert_eq!(nse.named(&format!("NSE_{id}")), None, "{id}");
+        }
+        for id in 43213..=43216 {
+            assert_eq!(nse.named(&format!("NSE_FNO|{id}")), None, "{id}");
+        }
+        assert_eq!(nse.underlying_key("NFO", "NIFTY"), Some("IDX_I|13"));
+        assert_eq!(
+            nse.underlying_key("NFO", "BAJAJ-AUTO"),
+            Some("NSE_EQ|16669")
+        );
+        assert_eq!(bse.underlying_key("BFO", "SENSEX"), Some("IDX_I|51"));
+        let terms = nse.terms("NFO", "BAJAJ-AUTO29DEC26FUT").expect("terms");
+        assert_eq!((terms.lot_size, terms.freeze), (75, None));
+    }
+
+    #[test]
+    fn a_file_dhan_did_not_write_is_refused() {
+        let read = |exchange, file: &str| ContractListing::from_dhan(exchange, file.as_bytes());
+        let unreadable = Err(ListingFault::Unreadable);
+        assert_eq!(read(Exchange::Nse, "<html>"), unreadable);
+        let heading = DHAN_HEADING.replace(",SEM_SERIES", "");
+        let file = format!("{heading}\n{DHAN_ROWS}");
+        assert_eq!(read(Exchange::Nse, &file), unreadable);
+        let none = Err(ListingFault::NoContracts);
+        assert_eq!(read(Exchange::Nse, DHAN_HEADING), none);
+        let file = format!("{DHAN_HEADING}\n{DHAN_ROWS}");
+        assert_eq!(read(Exchange::Mcx, &file), none);
+    }
+
+    /// The columns of Groww's documents.
+    const GROWW_HEADING: &str = "exchange,exchange_token,trading_symbol,groww_symbol,name,\
+        instrument_type,segment,series,isin,underlying_symbol,underlying_exchange_token,\
+        expiry_date,strike_price,lot_size,tick_size,freeze_quantity,is_reserved,buy_allowed,\
+        sell_allowed";
+    const GROWW_ROWS: &str = "\
+NSE,NIFTY,NIFTY,NSE-NIFTY,Nifty 50,IDX,CASH,,,,,,,,,,0,0,0
+NSE,2885,RELIANCE,NSE-RELIANCE,Reliance Industries,EQ,CASH,EQ,INE002A01018,,,,,1,5,,0,1,1
+NSE,9,OLD,NSE-OLD,\"Old, Limited\",EQ,CASH,BE,INE000000001,,,,,1,5,,0,1,1
+NSE,10,BOTH,NSE-BOTH,Both,EQ,CASH,EQ,INE000000002,,,,,1,5,,0,1,1
+NSE,11,BOTH-BE,NSE-BOTH-BE,Both,EQ,CASH,BE,INE000000002,,,,,1,5,,0,1,1
+NSE,12,RELIANCE,NSE-RELIANCE-N1,Reliance bond,EQ,CASH,N1,INE002A07018,,,,,1,5,,0,1,1
+NSE,43210,NIFTY26DEC26000CE,NSE-NIFTY-29Dec26-26000-CE,,CE,FNO,,,NIFTY,26000,2026-12-29,26000,65,0.05,1801,1,1,1
+NSE,43211,NIFTY26D2226000.5PE,NSE-NIFTY-22Dec26-26000.5-PE,,PE,FNO,,,NIFTY,26000,2026-12-22,26000.50,65,0.05,1801,1,1,1
+NSE,43212,RELIANCE26DECFUT,NSE-RELIANCE-29Dec26-FUT,,FUT,FNO,,,RELIANCE,2885,2026-12-29,,500,0.05,30001,1,1,1
+NSE,43213,NIFTY26DEC26100CE,NSE-NIFTY-29Dec26-26200-CE,,CE,FNO,,,NIFTY,26000,2026-12-29,26200,65,0.05,1801,1,1,1
+NSE,43214,NIFTY26DEC26300CE,NSE-NIFTY-29Dec26-26300-PE,,PE,FNO,,,NIFTY,26000,2026-12-29,26300,65,0.05,1801,1,1,1
+BSE,500325,RELIANCE,BSE-RELIANCE,Reliance Industries,EQ,CASH,A,INE002A01018,,,,,1,5,,0,1,1
+BSE,861,SENSEX26DECFUT,BSE-SENSEX-31Dec26-FUT,,FUT,FNO,,,SENSEX,1,2026-12-31,,20,0.05,1001,1,1,1
+MCX,500,CRUDEOIL27JANFUT,MCX-CRUDEOIL,,FUT,COMMODITY,,,CRUDEOIL,1,2027-01-19,,1,1,,1,1,1
+";
+
+    #[test]
+    fn growws_file_names_shares_and_contracts_by_its_own_symbols() {
+        let file = format!("{GROWW_HEADING}\n{GROWW_ROWS}");
+        let read = |exchange| ContractListing::from_groww(exchange, file.as_bytes()).expect("file");
+        let (nse, bse) = (read(Exchange::Nse), read(Exchange::Bse));
+        for (exchange, symbol, key) in [
+            ("NSE", "RELIANCE", "NSE_CASH|RELIANCE"),
+            ("NSE", "OLD", "NSE_CASH|OLD"),
+            ("NSE", "BOTH", "NSE_CASH|BOTH"),
+            ("NSE", "BOTH-BE", "NSE_CASH|BOTH-BE"),
+            ("NFO", "NIFTY29DEC2626000CE", "NSE_FNO|NIFTY26DEC26000CE"),
+            (
+                "NFO",
+                "NIFTY22DEC2626000.5PE",
+                "NSE_FNO|NIFTY26D2226000.5PE",
+            ),
+            ("NFO", "RELIANCE29DEC26FUT", "NSE_FNO|RELIANCE26DECFUT"),
+            ("BSE", "RELIANCE", "BSE_CASH|RELIANCE"),
+            ("BFO", "SENSEX31DEC26FUT", "BSE_FNO|SENSEX26DECFUT"),
+        ] {
+            let file = if exchange.starts_with('B') {
+                &bse
+            } else {
+                &nse
+            };
+            assert_eq!(file.key(exchange, symbol), Some(key), "{symbol}");
+            let (named, back) = file.named(key).expect(key);
+            assert_eq!((named.code(), back.as_str()), (exchange, symbol));
+        }
+        // A symbol that says another strike, and one that says another kind.
+        assert_eq!((nse.len(), bse.len()), (3, 1));
+        for (underlying, key) in [
+            ("NIFTY", "NSE_CASH|NIFTY"),
+            ("RELIANCE", "NSE_CASH|RELIANCE"),
+        ] {
+            assert_eq!(nse.underlying_key("NFO", underlying), Some(key));
+        }
+        let terms = nse.terms("NFO", "RELIANCE29DEC26FUT").expect("terms");
+        assert_eq!((terms.lot_size, terms.freeze), (500, None));
+
+        let cut = file.replace(",lot_size", ",lots");
+        let read = |exchange, file: &str| ContractListing::from_groww(exchange, file.as_bytes());
+        assert_eq!(read(Exchange::Nse, &cut), Err(ListingFault::Unreadable));
+        assert_eq!(read(Exchange::Mcx, &file), Err(ListingFault::NoContracts));
+    }
+
+    const IND_SHARES: &str = "\
+EXCH,SEGMENT,SECURITY_ID,INSTRUMENT_NAME,TRADING_SYMBOL,SERIES,SYMBOL_NAME
+NSE,E,2885,EQUITY,RELIANCE-EQ,EQ,RELIANCE
+NSE,E,9,EQUITY,OLD-BE,BE,OLD
+NSE,E,12,EQUITY,RELIANCE-N1,N1,RELIANCE
+BSE,E,500325,EQUITY,RELIANCE,A,RELIANCE
+";
+    const IND_INDICES: &str = "\
+EXCH,SEGMENT,SECURITY_ID
+NSE,NIFTY 50,40000001
+BSE,SENSEX,50000001
+";
+    const IND_CONTRACTS: &str = "\
+EXCH,SEGMENT,SECURITY_ID,INSTRUMENT_NAME,TRADING_SYMBOL,LOT_UNITS,EXPIRY_DATE,STRIKE_PRICE,OPTION_TYPE,SYMBOL_NAME,FREEZE_QTY
+NSE,FNO,43210,OPTIDX,NIFTY26DEC26000CE,65,12/29/2026 14:30,26000.00000,CE,NIFTY,1801
+NSE,FNO,43211,OPTIDX,NIFTY 22 Dec 26000.5 PE,65,2026-12-22,26000.50000,PE,NIFTY,1801
+NSE,FNO,43212,FUTSTK,RELIANCE26DECFUT,500,29-DEC-2026,-0.01000,XX,RELIANCE,30001
+NSE,FNO,43213,OPTIDX,NIFTY26DEC26100CE,65,2026-12-29,26200.00000,CE,NIFTY,1801
+NSE,FNO,43214,OPTIDX,NIFTY26DEC26300CE,65,1451347200,26300.00000,CE,NIFTY,1801
+NSE,FNO,4 5,OPTIDX,NIFTY26DEC26400CE,65,2026-12-29,26400.00000,CE,NIFTY,1801
+BSE,FNO,861,FUTIDX,SENSEX26DECFUT,20,31DEC2026,0.00000,,SENSEX,1001
+";
+
+    #[test]
+    fn indmoneys_files_name_shares_and_contracts_by_their_scrip_codes() {
+        let read = |exchange, contracts: &str| {
+            ContractListing::from_indmoney(
+                exchange,
+                IND_SHARES.as_bytes(),
+                contracts.as_bytes(),
+                IND_INDICES.as_bytes(),
+            )
+        };
+        let nse = read(Exchange::Nse, IND_CONTRACTS).expect("files");
+        let bse = read(Exchange::Bse, IND_CONTRACTS).expect("files");
+        for (exchange, symbol, key) in [
+            ("NSE", "RELIANCE", "NSE_2885"),
+            ("NSE", "OLD", "NSE_9"),
+            ("NFO", "NIFTY29DEC2626000CE", "NFO_43210"),
+            ("NFO", "NIFTY22DEC2626000.5PE", "NFO_43211"),
+            ("NFO", "RELIANCE29DEC26FUT", "NFO_43212"),
+            ("BSE", "RELIANCE", "BSE_500325"),
+            ("BFO", "SENSEX31DEC26FUT", "BFO_861"),
+        ] {
+            let file = if exchange.starts_with('B') {
+                &bse
+            } else {
+                &nse
+            };
+            assert_eq!(file.key(exchange, symbol), Some(key), "{symbol}");
+            let (named, back) = file.named(key).expect(key);
+            assert_eq!((named.code(), back.as_str()), (exchange, symbol));
+        }
+        // A symbol that says another strike, a day that cannot be read, and
+        // an id that is none.
+        assert_eq!((nse.len(), bse.len()), (3, 1));
+        for (file, exchange, underlying, key) in [
+            (&nse, "NFO", "NIFTY", "NIDX_40000001"),
+            (&nse, "NFO", "RELIANCE", "NSE_2885"),
+            (&bse, "BFO", "SENSEX", "BIDX_50000001"),
+        ] {
+            assert_eq!(file.underlying_key(exchange, underlying), Some(key));
+        }
+        let terms = nse.terms("NFO", "RELIANCE29DEC26FUT").expect("terms");
+        assert_eq!((terms.lot_size, terms.freeze), (500, None));
+
+        // A day that comes first says the file's other days may too.
+        for changed in [
+            IND_CONTRACTS.replace("12/29/2026", "29/12/2026"),
+            IND_CONTRACTS.replace("LOT_UNITS", "LOTS"),
+        ] {
+            let refused = read(Exchange::Nse, &changed);
+            assert_eq!(refused, Err(ListingFault::Unreadable));
+        }
+        let none = read(Exchange::Mcx, IND_CONTRACTS);
+        assert_eq!(none, Err(ListingFault::NoContracts));
+    }
+
+    const KOTAK_SHARES: &str = "\
+pSymbol,pGroup,pExchSeg,pInstType,pSymbolName,pTrdSymbol,pOptionType
+2885,EQ,nse_cm,,RELIANCE,RELIANCE-EQ,
+9,BE,nse_cm,,OLD,OLD-BE,
+12,N1,nse_cm,,RELIANCE,RELIANCE-N1,
+0,EQ,nse_cm,,NONE,NONE-EQ,
+500325,A,bse_cm,,RELIANCE,RELIANCE,
+";
+    /// NSE's days are counted from about 1980 and BSE's from 1970; the strike
+    /// is in hundredths.
+    const KOTAK_CONTRACTS: &str = "\
+pSymbol,pGroup,pExchSeg,pInstType,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,lLotSize ,lFreezeQty
+43210,XX,nse_fo,OPTIDX,NIFTY,NIFTY26DEC26000CE,CE,1483025400,2600000.0,65,1801
+43211,XX,nse_fo,OPTIDX,NIFTY,NIFTY26D2226000.5PE,PE,1482420600,2600050,65,1801
+43212,XX,nse_fo,FUTSTK,RELIANCE,RELIANCE26DECFUT,XX,1483025400,-1,500,30001
+43213,XX,nse_fo,OPTIDX,NIFTY,NIFTY26DEC26100CE,CE,1483025400,2620000,65,1801
+43214,XX,nse_fo,OPTIDX,NIFTY,NIFTY25DEC26300CE,CE,1483025400,2630000,65,1801
+4 5,XX,nse_fo,OPTIDX,NIFTY,NIFTY26DEC26400CE,CE,1483025400,2640000,65,1801
+43216,XX,nse_fo,OPTIDX,NIFTY,NIFTY26DEC26500CE,CE,1483025400,2650000,0,1801
+43217,XX,nse_fo,OPTIDX,NIFTY,BANKNIFTY26DEC26600CE,CE,1483025400,2660000,65,1801
+43218,XX,nse_fo,OPTIDX,NIFTY,NIFTY26DEC26700CE,XX,1483025400,2670000,65,1801
+861,IO,bse_fo,IO,SENSEX,SENSEX26DEC85000CE,CE,1798707600,8500000,20,1001
+";
+
+    #[test]
+    fn kotaks_files_name_shares_and_contracts_by_token_and_symbol() {
+        let read = |exchange, contracts: &str| {
+            ContractListing::from_kotakneo(exchange, KOTAK_SHARES.as_bytes(), contracts.as_bytes())
+        };
+        let nse = read(Exchange::Nse, KOTAK_CONTRACTS).expect("files");
+        let bse = read(Exchange::Bse, KOTAK_CONTRACTS).expect("files");
+        for (exchange, symbol, key, traded) in [
+            ("NSE", "RELIANCE", "nse_cm|2885", "RELIANCE-EQ"),
+            ("NSE", "OLD", "nse_cm|9", "OLD-BE"),
+            (
+                "NFO",
+                "NIFTY29DEC2626000CE",
+                "nse_fo|43210",
+                "NIFTY26DEC26000CE",
+            ),
+            (
+                "NFO",
+                "NIFTY22DEC2626000.5PE",
+                "nse_fo|43211",
+                "NIFTY26D2226000.5PE",
+            ),
+            (
+                "NFO",
+                "RELIANCE29DEC26FUT",
+                "nse_fo|43212",
+                "RELIANCE26DECFUT",
+            ),
+            ("BSE", "RELIANCE", "bse_cm|500325", "RELIANCE"),
+            (
+                "BFO",
+                "SENSEX31DEC2685000CE",
+                "bse_fo|861",
+                "SENSEX26DEC85000CE",
+            ),
+        ] {
+            let file = if exchange.starts_with('B') {
+                &bse
+            } else {
+                &nse
+            };
+            assert_eq!(file.key(exchange, symbol), Some(key), "{symbol}");
+            assert_eq!(file.trading_symbol(key), Some(traded));
+            let (named, back) = file.named(key).expect(key);
+            assert_eq!((named.code(), back.as_str()), (exchange, symbol));
+        }
+        // A symbol that says another strike, year, name or kind, a token that
+        // is none, and no lot.
+        assert_eq!((nse.len(), bse.len()), (3, 1));
+        for (file, exchange, underlying, key) in [
+            (&nse, "NFO", "NIFTY", "nse_cm|Nifty 50"),
+            (&nse, "NFO", "BANKNIFTY", "nse_cm|Nifty Bank"),
+            (&nse, "NFO", "RELIANCE", "nse_cm|2885"),
+            (&bse, "BFO", "SENSEX", "bse_cm|SENSEX"),
+        ] {
+            assert_eq!(file.underlying_key(exchange, underlying), Some(key));
+        }
+        for unknown in ["FINNIFTY", "SENSEX"] {
+            assert_eq!(nse.underlying_key("NFO", unknown), None, "{unknown}");
+        }
+        let terms = nse.terms("NFO", "RELIANCE29DEC26FUT").expect("terms");
+        assert_eq!((terms.lot_size, terms.freeze), (500, None));
+
+        let cut = KOTAK_CONTRACTS.replace("dStrikePrice;", "dStrikePrice");
+        assert_eq!(read(Exchange::Nse, &cut), Err(ListingFault::Unreadable));
+        let none = read(Exchange::Mcx, KOTAK_CONTRACTS);
+        assert_eq!(none, Err(ListingFault::NoContracts));
     }
 }

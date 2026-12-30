@@ -48,7 +48,10 @@ use flinttrade_host::brokers::names::Names;
 use flinttrade_host::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::engine::audit::{AuditedOrders, keep_one, loss_close};
-use flinttrade_host::engine::contracts::{ContractFiles, keep_kite_loaded, keep_tradesmart_loaded};
+use flinttrade_host::engine::contracts::{
+    ContractFiles, WholeFile, keep_indmoney_loaded, keep_kotakneo_loaded, keep_tradesmart_loaded,
+    keep_whole_loaded,
+};
 use flinttrade_host::engine::emergency::{EveryAccount, FlaskEmergency};
 use flinttrade_host::link::{
     AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret, NoFlask,
@@ -169,22 +172,25 @@ impl Upstox {
             .lock()
             .expect("seen")
             .push((path.clone(), bearer, body.clone()));
+        let meant = |to: &str| {
+            to == path
+                || to
+                    .split_once(' ')
+                    .is_some_and(|(to, word)| to == path && body.contains(word))
+        };
         // One made for a word in what was asked comes first.
         let found = {
             let answers = self.answers.lock().expect("answers");
-            let own = answers.iter().find(|(to, _)| {
-                to.split_once(' ')
-                    .is_some_and(|(to, word)| to == path && body.contains(word))
-            });
+            let own = answers.iter().find(|(to, _)| to.contains(' ') && meant(to));
             own.map(|(_, answer)| answer)
                 .or_else(|| answers.get(path.as_str()))
                 .cloned()
         };
-        let changes = self.after.lock().expect("after").remove(path.as_str());
-        self.answers
-            .lock()
-            .expect("answers")
-            .extend(changes.into_iter().flatten());
+        let mut after = self.after.lock().expect("after");
+        let asked: Vec<_> = after.keys().copied().filter(|to| meant(to)).collect();
+        let changes = asked.iter().filter_map(|to| after.remove(to)).flatten();
+        self.answers.lock().expect("answers").extend(changes);
+        drop(after);
         let (status, body) = found.ok_or_else(|| std::io::Error::other("no answer"))?;
         let mut response = Response::new(full(Bytes::from(body)));
         *response.status_mut() = status.try_into().expect("status");
@@ -197,7 +203,8 @@ impl Upstox {
         self.will_send(path, status, body.as_bytes().to_vec());
     }
 
-    /// What `path` answers once `asked` was asked.
+    /// What `path` answers once `asked` was asked; after a space, asked with
+    /// that word.
     fn will_after(&self, asked: &'static str, path: &'static str, body: &str) {
         let change = (path, (200, body.as_bytes().to_vec()));
         let mut after = self.after.lock().expect("after");
@@ -281,9 +288,19 @@ fn hands() -> Hands {
 }
 
 async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
+    desk_with(dir, upstox, clock, None).await
+}
+
+/// The host, signing in to one more broker than the app does.
+async fn desk_with(
+    dir: &Path,
+    upstox: &Upstox,
+    clock: &Hands,
+    more: Option<Arc<dyn BrokerAccount>>,
+) -> Desk {
     let seen: Seen = Arc::default();
     let flask = flask(Arc::clone(&seen)).await;
-    desk_over(dir, upstox, clock, seen, Some(flask)).await
+    desk_over(dir, upstox, clock, more, seen, Some(flask)).await
 }
 
 /// The host in front of `flask`, or with no Python at all.
@@ -291,6 +308,7 @@ async fn desk_over(
     dir: &Path,
     upstox: &Upstox,
     clock: &Hands,
+    more: Option<Arc<dyn BrokerAccount>>,
     seen: Seen,
     flask: Option<SocketAddr>,
 ) -> Desk {
@@ -322,6 +340,7 @@ async fn desk_over(
             KotakNeoAccount::new(&upstox.base).expect("client"),
         ));
     }
+    signed_in_here.extend(more);
     let (routes, link) = brokers::start(Wiring {
         lease: Arc::new(lease),
         brokers: signed_in_here,
@@ -355,8 +374,17 @@ async fn desk_over(
 
 /// A desk whose owner has set up and signed in.
 async fn owned(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
+    owned_with(dir, upstox, clock, None).await
+}
+
+async fn owned_with(
+    dir: &Path,
+    upstox: &Upstox,
+    clock: &Hands,
+    more: Option<Arc<dyn BrokerAccount>>,
+) -> Desk {
     std::fs::write(dir.join("master_password"), random_secret()).expect("password");
-    let mut desk = desk(dir, upstox, clock).await;
+    let mut desk = desk_with(dir, upstox, clock, more).await;
     desk.set_up().await;
     desk
 }
@@ -656,7 +684,7 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
 async fn without_python_the_lists_come_from_here() {
     const LISTS: [&str; 3] = [BROKERS, ACCOUNTS, STATUS];
     let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
-    let mut desk = desk_over(dir.path(), &upstox, &clock, Arc::default(), None).await;
+    let mut desk = desk_over(dir.path(), &upstox, &clock, None, Arc::default(), None).await;
     for list in LISTS {
         assert_eq!(desk.get(list).await.0, 401, "{list}");
     }
@@ -1145,7 +1173,7 @@ async fn what_is_given_says_the_way_in_and_the_same_way_is_used_again() {
     let user = json!({"status": "SUCCESS", "payload": {"ucc": "924189"}});
     stand_in.will("/v1/user/detail", 200, &user.to_string());
     let funds = json!({"status": "SUCCESS",
-        "payload": {"clear_cash": 5000, "collateral_available": 0}});
+        "payload": {"clear_cash": 5000, "net_margin_used": 0, "collateral_available": 0}});
     stand_in.will("/v1/margins/detail/user", 200, &funds.to_string());
 
     let mut asked = json!({
@@ -1323,11 +1351,95 @@ fn smart_listings() -> Arc<LoadedListings> {
     Arc::new(listings)
 }
 
+const DHAN_FILE: &str = "\
+SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_EXPIRY_CODE,\
+SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_CUSTOM_SYMBOL,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,\
+SEM_OPTION_TYPE,SEM_TICK_SIZE,SEM_EXPIRY_FLAG,SEM_EXCH_INSTRUMENT_TYPE,SEM_SERIES,SM_SYMBOL_NAME
+NSE,I,13,INDEX,0,NIFTY,1.0,Nifty 50,,,,0.05,NA,INDEX,X,NIFTY
+NSE,E,2885,EQUITY,0,RELIANCE,1.0,Reliance,,,,0.05,NA,ES,EQ,RELIANCE
+NSE,D,43210,OPTIDX,0,NIFTY-Dec2026-24500-CE,65.0,NIFTY CALL,2026-12-29 14:30:00,24500.0,CE,5.0,M,OP,NA,
+BSE,D,861,FUTIDX,0,SENSEX-Dec2026-FUT,20.0,SENSEX,2026-12-31,0,XX,5.0,M,FUT,NA,
+";
+
+/// And Dhan's.
+fn dhan_listings() -> Arc<LoadedListings> {
+    let nse = flinttrade_core::codes::Exchange::Nse;
+    let file = ContractListing::from_dhan(nse, DHAN_FILE.as_bytes());
+    let listings = LoadedListings::new();
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file.expect("listing"));
+    Arc::new(listings)
+}
+
+const GROWW_FILE: &str = "\
+exchange,exchange_token,trading_symbol,groww_symbol,name,instrument_type,segment,series,isin,\
+underlying_symbol,underlying_exchange_token,expiry_date,strike_price,lot_size,tick_size,\
+freeze_quantity,is_reserved,buy_allowed,sell_allowed
+NSE,NIFTY,NIFTY,NSE-NIFTY,Nifty 50,IDX,CASH,,,,,,,,,,0,0,0
+NSE,2885,RELIANCE,NSE-RELIANCE,Reliance,EQ,CASH,EQ,INE002A01018,,,,,1,5,,0,1,1
+NSE,43210,NIFTY26DEC24500CE,NSE-NIFTY-29Dec26-24500-CE,,CE,FNO,,,NIFTY,26000,2026-12-29,24500,65,0.05,1801,1,1,1
+BSE,861,SENSEX26DECFUT,BSE-SENSEX-31Dec26-FUT,,FUT,FNO,,,SENSEX,1,2026-12-31,,20,0.05,1001,1,1,1
+";
+
+/// And Groww's.
+fn groww_listings() -> Arc<LoadedListings> {
+    let nse = flinttrade_core::codes::Exchange::Nse;
+    let file = ContractListing::from_groww(nse, GROWW_FILE.as_bytes());
+    let listings = LoadedListings::new();
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file.expect("listing"));
+    Arc::new(listings)
+}
+
+const IND_SHARES: &str = "\
+EXCH,SEGMENT,SECURITY_ID,INSTRUMENT_NAME,TRADING_SYMBOL,SERIES,SYMBOL_NAME
+NSE,E,2885,EQUITY,RELIANCE-EQ,EQ,RELIANCE
+";
+const IND_CONTRACTS: &str = "\
+EXCH,SEGMENT,SECURITY_ID,INSTRUMENT_NAME,TRADING_SYMBOL,LOT_UNITS,EXPIRY_DATE,STRIKE_PRICE,\
+OPTION_TYPE,SYMBOL_NAME,FREEZE_QTY
+NSE,FNO,43210,OPTIDX,NIFTY26DEC24500CE,65,12/29/2026 14:30,24500.00000,CE,NIFTY,1801
+BSE,FNO,861,FUTIDX,SENSEX26DECFUT,20,12/31/2026 14:30,0.00000,,SENSEX,1001
+";
+const IND_INDICES: &str = "EXCH,SEGMENT,SECURITY_ID\nNSE,NIFTY 50,40000001\n";
+
+/// And INDmoney's.
+fn indmoney_listings() -> Arc<LoadedListings> {
+    let nse = flinttrade_core::codes::Exchange::Nse;
+    let [shares, contracts, indices] = [IND_SHARES, IND_CONTRACTS, IND_INDICES].map(str::as_bytes);
+    let file = ContractListing::from_indmoney(nse, shares, contracts, indices);
+    let listings = LoadedListings::new();
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file.expect("listing"));
+    Arc::new(listings)
+}
+
+const KOTAK_SHARES: &str = "\
+pSymbol,pGroup,pExchSeg,pInstType,pSymbolName,pTrdSymbol
+2885,EQ,nse_cm,,RELIANCE,RELIANCE-EQ
+";
+const KOTAK_CONTRACTS: &str = "\
+pSymbol,pExchSeg,pSymbolName,pTrdSymbol,pOptionType,lExpiryDate,dStrikePrice;,lLotSize
+43210,nse_fo,NIFTY,NIFTY26DEC24500CE,CE,1483025400,2450000,65
+861,bse_fo,SENSEX,SENSEX26DECFUT,XX,1798707600,-1,20
+";
+
+/// And Kotak Neo's.
+fn kotak_listings() -> Arc<LoadedListings> {
+    let nse = flinttrade_core::codes::Exchange::Nse;
+    let [shares, contracts] = [KOTAK_SHARES, KOTAK_CONTRACTS].map(str::as_bytes);
+    let file = ContractListing::from_kotakneo(nse, shares, contracts);
+    let listings = LoadedListings::new();
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file.expect("listing"));
+    Arc::new(listings)
+}
+
 fn names() -> Names {
     Names {
         upstox: listings(),
         zerodha: kite_listings(),
         tradesmart: smart_listings(),
+        dhan: dhan_listings(),
+        groww: groww_listings(),
+        indmoney: indmoney_listings(),
+        kotakneo: kotak_listings(),
     }
 }
 
@@ -1647,6 +1759,10 @@ fn writer(dir: &Path, upstox: &Upstox, reads: &Arc<LiveReads>) -> Arc<LiveWriter
             tradesmart: TradeSmartAccount::new(&upstox.base),
             delta: DeltaAccount::new(&upstox.base, || datetime!(2026-12-29 10:00 +5:30))
                 .expect("client"),
+            dhan: DhanAccount::new(&upstox.base).expect("client"),
+            groww: GrowwAccount::new(&upstox.base).expect("client"),
+            indmoney: IndMoneyAccount::new(&upstox.base, &upstox.base).expect("client"),
+            kotakneo: KotakNeoAccount::new(&upstox.base).expect("client"),
         },
         EmergencyJournal::new(dir),
         &dir.join(live_attempts::DB_NAME),
@@ -2597,9 +2713,9 @@ BFO,BFO-FUT,SENSEX26DECFUT,SENSEX,2026-12-31,0,20,FUT
     let files = ContractFiles::new("http://127.0.0.1:1").expect("client");
     let load = |names: &Arc<LoadedListings>, broker: Broker| {
         let accounts = Arc::clone(&live.desk.accounts);
-        tokio::spawn(keep_kite_loaded(
+        tokio::spawn(keep_whole_loaded(
             files.clone(),
-            format!("{}/instruments", live.upstox.base),
+            WholeFile::zerodha(&format!("{}/instruments", live.upstox.base)),
             Arc::clone(names),
             Arc::new(hands()),
             move || {
@@ -2969,6 +3085,242 @@ async fn tradesmarts_refusal_is_said_in_its_name() {
 
     let ended = json!({"stat": "Not_Ok", "emsg": "Session Expired : Invalid Session Key"});
     live.upstox.will("/PlaceOrder", 200, &ended.to_string());
+    assert_eq!(
+        live.place(call(Side::Buy, 65)).await.code(),
+        "session_expired"
+    );
+    let answer = live.place(call(Side::Buy, 65)).await;
+    assert_eq!(answer.code(), "broker_not_connected");
+    live.desk.stop().await;
+}
+
+// --------------------------------------------------- a Live order to Dhan
+
+const DHAN_ORDERS: &str = "/v2/orders";
+const DHAN_ORDER: &str = "/v2/orders/7";
+
+/// The account of [`trading`], at Dhan, with no shares.
+fn dhan_trading(dhan: &Upstox) {
+    let will = |path, answer: Value| dhan.will(path, 200, &answer.to_string());
+    will(
+        "/app/generate-consent",
+        json!({"status": "success", "consentAppId": "c-1"}),
+    );
+    will(
+        "/app/consumeApp-consent",
+        json!({"dhanClientId": "1000000001", "accessToken": "dhan-day"}),
+    );
+    will(
+        "/v2/fundlimit",
+        json!({"availabelBalance": 90000, "sodLimit": 120_000, "utilizedAmount": 30000}),
+    );
+    let call = json!({"dhanClientId": "1000000001", "tradingSymbol": "NIFTY-Dec2026-24500-CE",
+        "securityId": "43210", "exchangeSegment": "NSE_FNO", "productType": "INTRADAY"});
+    let with = |more: Value| {
+        let mut row = call.clone();
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    will(
+        "/v2/positions",
+        json!([with(
+            json!({"positionType": "SHORT", "buyAvg": 0, "buyQty": 0,
+            "costPrice": 100, "sellAvg": 100, "sellQty": 65, "netQty": -65,
+            "realizedProfit": 0, "unrealizedProfit": 650, "rbiReferenceRate": 1,
+            "multiplier": 1, "carryForwardBuyQty": 0, "carryForwardSellQty": 0,
+            "dayBuyQty": 0, "daySellQty": 65, "crossCurrency": false})
+        )]),
+    );
+    will("/v2/holdings", json!([]));
+    let order = with(json!({"orderId": "7", "orderStatus": "PENDING",
+        "transactionType": "BUY", "orderType": "LIMIT", "validity": "DAY", "quantity": 65,
+        "disclosedQuantity": 0, "price": 80, "triggerPrice": 0, "remainingQuantity": 65,
+        "averageTradedPrice": 0, "filledQty": 0, "legName": null}));
+    will(DHAN_ORDER, order.clone());
+    // Placing asks the same address as the list, with a side.
+    will(DHAN_ORDERS, json!([order]));
+    will(
+        "/v2/orders transactionType",
+        json!({"orderId": "51", "orderStatus": "PENDING"}),
+    );
+    for path in [
+        "/v2/super/orders",
+        "/v2/forever/orders",
+        "/v2/alerts/orders",
+    ] {
+        will(path, json!([]));
+    }
+    will(
+        "/v2/trades",
+        json!([with(json!({"orderId": "1", "exchangeTradeId": "9",
+            "transactionType": "SELL", "tradedQuantity": 65, "tradedPrice": 100,
+            "exchangeTime": "2026-12-29 09:31:03"}))]),
+    );
+    will(
+        "/v2/marketfeed/ltp",
+        json!({"status": "success", "data": {"NSE_FNO": {"43210": {"last_price": 90}},
+            "IDX_I": {"13": {"last_price": 24500}}}}),
+    );
+    will("/v2/margincalculator", json!({"totalMargin": 150_000}));
+}
+
+async fn dhan_writing() -> Writing {
+    let (dir, dhan, clock) = (workspace(), Upstox::new().await, hands());
+    dhan_trading(&dhan);
+    let desk = owned(dir.path(), &dhan, &clock).await;
+    let mut asked = app("main");
+    asked["adapter_id"] = json!("dhan");
+    asked["client_id"] = json!("1000000001");
+    desk.start(&asked).await;
+    assert_eq!(desk.land("tokenId=one-use").await.0, 200);
+    let reads = reads(&desk, &clock);
+    written_to("dhan:main", dir, dhan, desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhans_names_are_read_only_where_there_is_an_account_there() {
+    let live = dhan_writing().await;
+    live.upstox.will("/dhan.csv", 200, DHAN_FILE);
+    let files = ContractFiles::new("http://127.0.0.1:1").expect("client");
+    // The file must hold both exchanges, or it is not Dhan's whole one.
+    let read = files
+        .whole(&WholeFile::dhan(&format!("{}/dhan.csv", live.upstox.base)))
+        .await;
+    assert_eq!(read.expect("file").map(|(_, part)| part.len()), [1, 1]);
+    let load = |names: &Arc<LoadedListings>, broker: Broker| {
+        let accounts = Arc::clone(&live.desk.accounts);
+        tokio::spawn(keep_whole_loaded(
+            files.clone(),
+            WholeFile::dhan(&format!("{}/dhan.csv", live.upstox.base)),
+            Arc::clone(names),
+            Arc::new(hands()),
+            move || {
+                let accounts = Arc::clone(&accounts);
+                async move { accounts.any_at(broker).await }
+            },
+        ))
+    };
+    let at = Clock::now(&hands());
+    let none = Arc::new(LoadedListings::new());
+    let idle = load(&none, Broker::Groww);
+    let names = Arc::new(LoadedListings::new());
+    let loading = load(&names, Broker::Dhan);
+    for _ in 0..200 {
+        if names.key("BFO", "SENSEX31DEC26FUT", at).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let key = names.key("BFO", "SENSEX31DEC26FUT", at);
+    assert_eq!(key.as_deref(), Some("BSE_FNO|861"));
+    let key = names.key("NFO", CALL, at);
+    assert_eq!(key.as_deref(), Some("NSE_FNO|43210"));
+    assert_eq!(none.key("NFO", CALL, at), None);
+    assert_eq!(live.upstox.sent("/dhan.csv").len(), 2);
+    idle.abort();
+    loading.abort();
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dhan_orders_checks_read_the_account_in_flinttrades_names() {
+    let live = dhan_writing().await;
+    let entry = call(Side::Sell, 65);
+    let asked = entry.clone();
+    let inputs = ask(&live.reads, move |r| r.safety_inputs("dhan:main", &asked)).await;
+    let inputs = inputs.expect("inputs");
+    let held: Vec<_> = inputs
+        .positions
+        .iter()
+        .map(|p| (p.symbol.as_str(), p.product.as_str(), p.quantity.as_str()))
+        .collect();
+    assert_eq!(held, [(CALL, "MIS", "-65")]);
+    assert_eq!(inputs.ltp, Some(number("90")));
+    assert_eq!(inputs.starting_capital, Some(number("120000")));
+    assert_eq!(inputs.daily_pnl, Some(number("650")));
+    // Dhan's Greeks are not used, so they are worked out from its prices.
+    assert!(
+        (inputs.net_delta + 65.0).abs() < 1.0,
+        "{}",
+        inputs.net_delta
+    );
+    let resting = ask(&live.reads, |r| r.open_order("dhan:main", "7")).await;
+    assert_eq!(resting.map(|order| order.symbol), Some(CALL.to_owned()));
+    let margin = ask(&live.reads, move |r| r.required_margin("dhan:main", &entry)).await;
+    assert_eq!(margin, Some(number("150000")));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_order_goes_to_dhan_in_its_own_words() {
+    let live = dhan_writing().await;
+    let written = |path: &str| -> Vec<Value> {
+        live.upstox
+            .sent(path)
+            .into_iter()
+            .filter_map(|(_, body)| serde_json::from_str(&body).ok())
+            .collect()
+    };
+    let mut order = call(Side::Buy, 65);
+    order.price = number("90.05");
+    let answer = live.place(order).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "51");
+    assert_eq!(answer.body["message"], "Order sent to Dhan.");
+    let placed = written(DHAN_ORDERS);
+    assert_eq!(placed.len(), 1, "{placed:?}");
+    for (field, value) in [
+        ("dhanClientId", json!("1000000001")),
+        ("transactionType", json!("BUY")),
+        ("exchangeSegment", json!("NSE_FNO")),
+        ("securityId", json!("43210")),
+        ("quantity", json!(65)),
+        ("price", json!(90.05)),
+        ("productType", json!("INTRADAY")),
+    ] {
+        assert_eq!(placed[0][field], value, "{field}");
+    }
+
+    let mut to = call(Side::Buy, 65);
+    to.price = number("88");
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.modify(write, &resting(), &to, Some(number("90")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    let changed = written(DHAN_ORDER);
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert_eq!(changed[0]["price"], json!(88));
+    let before = live.upstox.sent(DHAN_ORDER).len();
+    let answer = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert!(live.upstox.sent(DHAN_ORDER).len() > before);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhans_refusal_is_said_in_its_name() {
+    let live = dhan_writing().await;
+    let placing = "/v2/orders transactionType";
+    let short = json!({"errorType": "Order_Error", "errorCode": "DH-906",
+        "errorMessage": "Funds short for 1000000001"});
+    live.upstox.will(placing, 400, &short.to_string());
+    let refused = live.place(call(Side::Buy, 65)).await;
+    assert!(
+        refused.body.to_string().contains("Dhan refused it"),
+        "{:?}",
+        refused.body
+    );
+    assert!(!refused.body.to_string().contains("1000000001"));
+    assert_eq!(refused.body["order_outcome"], "rejected");
+
+    let ended = json!({"errorType": "Invalid_Authentication", "errorCode": "DH-901",
+        "errorMessage": "expired"});
+    live.upstox.will(placing, 401, &ended.to_string());
     assert_eq!(
         live.place(call(Side::Buy, 65)).await.code(),
         "session_expired"
@@ -3440,4 +3792,849 @@ async fn a_bracket_waits_for_the_person_when_its_entry_has_no_clear_answer() {
     assert_eq!(all[sent]["transaction_type"], "SELL");
     assert_eq!(all[sent]["quantity"], 130);
     live.desk.stop().await;
+}
+
+// -------------------------------------------------- a Live order to Groww
+
+const GROWW_ORDERS: &str = "/v1/order/list";
+const GROWW_PLACE: &str = "/v1/order/create";
+
+fn groww_says(payload: &Value) -> String {
+    json!({"status": "SUCCESS", "payload": payload}).to_string()
+}
+
+/// The account of [`trading`], at Groww, with no shares.
+fn groww_trading(groww: &Upstox) {
+    let will = |path, answer: Value| groww.will(path, 200, &groww_says(&answer));
+    groww.will("/v1/token/api/access", 200, r#"{"token":"groww-day"}"#);
+    will("/v1/user/detail", json!({"ucc": "924189"}));
+    will(
+        "/v1/margins/detail/user",
+        json!({"clear_cash": 120_000, "net_margin_used": 30000, "collateral_available": 0}),
+    );
+    let call = json!({"trading_symbol": "NIFTY26DEC24500CE", "exchange": "NSE",
+        "segment": "FNO", "product": "MIS"});
+    let with = |more: Value| {
+        let mut row = call.clone();
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    will(
+        "/v1/positions/user segment=FNO",
+        json!({"positions": [with(json!({"quantity": -65, "credit_quantity": 0,
+            "credit_price": 0, "debit_quantity": 65, "debit_price": 100,
+            "carry_forward_credit_quantity": 0, "carry_forward_debit_quantity": 0,
+            "net_carry_forward_quantity": 0, "net_price": 100, "realised_pnl": 0}))]}),
+    );
+    will("/v1/positions/user", json!({"positions": []}));
+    will("/v1/holdings/user", json!({"holdings": []}));
+    let order = |id: &str, more: Value| {
+        let mut row = with(
+            json!({"groww_order_id": id, "validity": "DAY", "quantity": 65,
+            "order_type": "LIMIT", "trigger_price": 0, "average_fill_price": 0,
+            "created_at": "2026-12-29T09:31:00"}),
+        );
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    will(
+        "/v1/order/list segment=FNO",
+        json!({"order_list": [
+            order("7", json!({"order_status": "OPEN", "transaction_type": "BUY", "price": 80,
+                "filled_quantity": 0})),
+            order("1", json!({"order_status": "EXECUTED", "transaction_type": "SELL",
+                "price": 100, "filled_quantity": 65})),
+        ]}),
+    );
+    will(GROWW_ORDERS, json!({"order_list": []}));
+    will(
+        "/v1/order/trades/1",
+        json!({"trade_list": [with(json!({"groww_order_id": "1", "groww_trade_id": "G9",
+            "exchange_trade_id": "9", "trade_status": "EXECUTED", "transaction_type": "SELL",
+            "quantity": 65, "price": 100, "trade_date_time": "2026-12-29T09:31:03"}))]}),
+    );
+    will(
+        "/v1/live-data/ltp segment=FNO",
+        json!({"NSE_NIFTY26DEC24500CE": 90}),
+    );
+    will(
+        "/v1/live-data/ltp segment=CASH",
+        json!({"NSE_NIFTY": 24500}),
+    );
+    will(
+        "/v1/margins/detail/orders",
+        json!({"total_requirement": 150_000}),
+    );
+    will(
+        GROWW_PLACE,
+        json!({"groww_order_id": "51", "order_status": "NEW"}),
+    );
+    for path in ["/v1/order/modify", "/v1/order/cancel"] {
+        will(path, json!({"groww_order_id": "7", "order_status": "NEW"}));
+    }
+}
+
+async fn groww_writing() -> Writing {
+    let (dir, groww, clock) = (workspace(), Upstox::new().await, hands());
+    groww_trading(&groww);
+    let desk = owned(dir.path(), &groww, &clock).await;
+    let asked = json!({
+        "adapter_id": "groww", "account_id": "main", "label": "Main",
+        "credentials": {"api_key": "key", "api_secret": "groww-secret"},
+    });
+    let (status, said) = desk.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 200, "{said}");
+    let reads = reads(&desk, &clock);
+    written_to("groww:main", dir, groww, desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn growws_file_must_hold_both_exchanges() {
+    let live = groww_writing().await;
+    live.upstox.will("/groww.csv", 200, GROWW_FILE);
+    let files = ContractFiles::new("http://127.0.0.1:1").expect("client");
+    let file = WholeFile::groww(&format!("{}/groww.csv", live.upstox.base));
+    let read = files.whole(&file).await;
+    assert_eq!(read.expect("file").map(|(_, part)| part.len()), [1, 1]);
+    let half: Vec<&str> = GROWW_FILE
+        .lines()
+        .filter(|row| !row.starts_with("BSE"))
+        .collect();
+    live.upstox.will("/groww.csv", 200, &half.join("\n"));
+    assert!(files.whole(&file).await.is_none());
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_groww_orders_checks_read_the_account_in_flinttrades_names() {
+    let live = groww_writing().await;
+    let entry = call(Side::Sell, 65);
+    let asked = entry.clone();
+    let inputs = ask(&live.reads, move |r| r.safety_inputs("groww:main", &asked)).await;
+    let inputs = inputs.expect("inputs");
+    let held: Vec<_> = inputs
+        .positions
+        .iter()
+        .map(|p| (p.symbol.as_str(), p.product.as_str(), p.quantity.as_str()))
+        .collect();
+    assert_eq!(held, [(CALL, "MIS", "-65")]);
+    assert_eq!(inputs.ltp, Some(number("90")));
+    assert_eq!(inputs.starting_capital, Some(number("120000")));
+    assert_eq!(inputs.daily_pnl, Some(number("650")));
+    assert_eq!(
+        inputs.fills[0].at.as_offset(),
+        datetime!(2026-12-29 09:31:03 +5:30)
+    );
+    // Groww's Greeks are not asked for, so they are worked out from prices.
+    assert!(
+        (inputs.net_delta + 65.0).abs() < 1.0,
+        "{}",
+        inputs.net_delta
+    );
+    let resting = ask(&live.reads, |r| r.open_order("groww:main", "7")).await;
+    assert_eq!(resting.map(|order| order.symbol), Some(CALL.to_owned()));
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("groww:main", &entry)
+    })
+    .await;
+    assert_eq!(margin, Some(number("150000")));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_order_goes_to_groww_in_its_own_words() {
+    let live = groww_writing().await;
+    let written = |path: &str| -> Value {
+        let sent = live.upstox.sent(path);
+        assert_eq!(sent.len(), 1, "{path}: {sent:?}");
+        assert_eq!(sent[0].0, "Bearer groww-day");
+        serde_json::from_str(&sent[0].1).expect("json")
+    };
+    let mut order = call(Side::Buy, 65);
+    order.price = number("90.05");
+    let answer = live.place(order).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "51");
+    assert_eq!(answer.body["message"], "Order sent to Groww.");
+    let mut placed = written(GROWW_PLACE);
+    let reference = placed["order_reference_id"].take();
+    assert_eq!(reference.as_str().map(str::len), Some(20), "{reference}");
+    assert_eq!(
+        placed,
+        json!({"trading_symbol": "NIFTY26DEC24500CE", "exchange": "NSE", "segment": "FNO",
+            "transaction_type": "BUY", "quantity": 65, "price": 90.05, "product": "MIS",
+            "order_type": "LIMIT", "validity": "DAY", "order_reference_id": null})
+    );
+
+    let mut to = call(Side::Buy, 65);
+    to.price = number("88");
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.modify(write, &resting(), &to, Some(number("90")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(
+        written("/v1/order/modify"),
+        json!({"groww_order_id": "7", "segment": "FNO", "order_type": "LIMIT",
+            "quantity": 65, "price": 88})
+    );
+    let answer = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(
+        written("/v1/order/cancel"),
+        json!({"groww_order_id": "7", "segment": "FNO"})
+    );
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn growws_refusal_is_said_in_its_name() {
+    let live = groww_writing().await;
+    let refusal = |code: &str, words: &str| {
+        json!({"status": "FAILURE", "error": {"code": code, "message": words}}).to_string()
+    };
+    let short = refusal("GA001", "Insufficient margin for 924189");
+    live.upstox.will(GROWW_PLACE, 400, &short);
+    let refused = live.place(call(Side::Buy, 65)).await;
+    let body = refused.body.to_string();
+    assert!(body.contains("Groww refused it"), "{body}");
+    assert!(!body.contains("924189"));
+    assert_eq!(refused.body["order_outcome"], "rejected");
+
+    // One that got through before leaves nobody sure of this one.
+    let again = refusal("GA007", "Duplicate order reference id");
+    live.upstox.will(GROWW_PLACE, 400, &again);
+    let unsure = live.place(call(Side::Buy, 65)).await;
+    assert_ne!(
+        unsure.body["order_outcome"], "rejected",
+        "{:?}",
+        unsure.body
+    );
+    live.desk.stop().await;
+}
+
+// ----------------------------------------------- a Live order to INDmoney
+
+const IND_PLACE: &str = "/order";
+
+fn ind_says(data: &Value) -> String {
+    json!({"status": "success", "data": data}).to_string()
+}
+
+/// The account of [`trading`], at INDmoney, with no shares.
+fn ind_trading(ind: &Upstox) {
+    let will = |path, data: Value| ind.will(path, 200, &ind_says(&data));
+    ind.will(
+        "/generate/token",
+        200,
+        r#"{"token":"ind-day","expires_in":0}"#,
+    );
+    will("/user/profile", json!({"user_id": "1234567"}));
+    will(
+        "/funds",
+        json!({"sod_balance": 120_000, "detailed_avl_balance": {"future": 90000}}),
+    );
+    will("/portfolio/holdings", json!([]));
+    will(
+        "/portfolio/positions",
+        json!([{"security_id": "43210", "symbol": "NIFTY", "exchange": "NSE",
+            "segment": "DERIVATIVE", "product": "INTRADAY", "net_qty": -65, "buy_qty": 0,
+            "sell_qty": 65, "cf_buy_qty": 0, "cf_sell_qty": 0, "avg_price": 100,
+            "drv_instrument": "OPTIDX", "drv_option_type": "CE", "drv_strike_price": 24500,
+            "drv_expiry_date": "12/29/2026 14:30", "realized_profit": 0}]),
+    );
+    let order = |id: &str, more: Value| {
+        let mut row = json!({"id": id, "exch_order_id": format!("13{id}"),
+            "name": "NIFTY 29 DEC 24500 CE", "security_id": "43210", "exchange": "NSE",
+            "segment": "DERIVATIVE", "product": "INTRADAY", "order_type": "LIMIT",
+            "validity": "DAY", "requested_qty": 65, "traded_price": "",
+            "created_at": "2026-12-29T09:31:00+05:30"});
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    will(
+        "/order-book",
+        json!([
+            order(
+                "DRV-7",
+                json!({"status": "PENDING", "txn_type": "BUY",
+                "requested_price": "80", "traded_qty": 0})
+            ),
+            order(
+                "DRV-1",
+                json!({"status": "SUCCESS", "txn_type": "SELL",
+                "requested_price": "100", "traded_qty": 65})
+            ),
+        ]),
+    );
+    will(
+        "/trade-book",
+        json!([{"fill_id": 9, "exch_order_id": "13DRV-1", "quantity": 65, "price": 100,
+            "trade_date": "2026-12-29T09:31:03+05:30", "trade_serial_no": "9",
+            "scrip_code": "43210"}]),
+    );
+    will(
+        "/market/quotes/full",
+        json!({"NFO_43210": {"live_price": 90}, "NIDX_40000001": {"live_price": 24500}}),
+    );
+    will("/margin", json!({"total_margin": 150_000}));
+    will(
+        IND_PLACE,
+        json!({"order_id": "DRV-51", "order_status": "INITIATED"}),
+    );
+    for path in ["/order/modify", "/order/cancel"] {
+        will(
+            path,
+            json!({"order_id": "DRV-7", "order_status": "MODIFIED"}),
+        );
+    }
+}
+
+async fn ind_writing() -> Writing {
+    let (dir, ind, clock) = (workspace(), Upstox::new().await, hands());
+    ind_trading(&ind);
+    let desk = owned(dir.path(), &ind, &clock).await;
+    let asked = json!({
+        "adapter_id": "indmoney", "account_id": "main", "label": "Main",
+        "credentials": {"client_id": "client-1", "mpin": "2468", "totp": "123456"},
+    });
+    let (status, said) = desk.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 200, "{said}");
+    let reads = reads(&desk, &clock);
+    written_to("indmoney:main", dir, ind, desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn indmoneys_names_are_asked_for_with_a_sign_in_there() {
+    let live = ind_writing().await;
+    live.upstox
+        .will("/market/instruments source=equity", 200, IND_SHARES);
+    live.upstox
+        .will("/market/instruments source=fno", 200, IND_CONTRACTS);
+    live.upstox
+        .will("/market/instruments source=index", 200, IND_INDICES);
+    let load = |names: &Arc<LoadedListings>, broker: Broker| {
+        let accounts = Arc::clone(&live.desk.accounts);
+        tokio::spawn(keep_indmoney_loaded(
+            ContractFiles::new("http://127.0.0.1:1").expect("client"),
+            format!("{}/market/instruments", live.upstox.base),
+            Arc::clone(names),
+            Arc::new(hands()),
+            move || {
+                let accounts = Arc::clone(&accounts);
+                async move { accounts.session_at(broker).await }
+            },
+        ))
+    };
+    let at = Clock::now(&hands());
+    let none = Arc::new(LoadedListings::new());
+    let idle = load(&none, Broker::Groww);
+    let names = Arc::new(LoadedListings::new());
+    let loading = load(&names, Broker::IndMoney);
+    for _ in 0..200 {
+        if names.key("BFO", "SENSEX31DEC26FUT", at).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let key = names.key("BFO", "SENSEX31DEC26FUT", at);
+    assert_eq!(key.as_deref(), Some("BFO_861"));
+    assert_eq!(names.key("NFO", CALL, at).as_deref(), Some("NFO_43210"));
+    assert_eq!(none.key("NFO", CALL, at), None);
+    let sent = live.upstox.sent("/market/instruments");
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|(token, _)| token == "ind-day"));
+    idle.abort();
+    loading.abort();
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_indmoney_orders_checks_read_the_account_in_flinttrades_names() {
+    let live = ind_writing().await;
+    let entry = call(Side::Sell, 65);
+    let asked = entry.clone();
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("indmoney:main", &asked)
+    })
+    .await;
+    let inputs = inputs.expect("inputs");
+    let held: Vec<_> = inputs
+        .positions
+        .iter()
+        .map(|p| (p.symbol.as_str(), p.product.as_str(), p.quantity.as_str()))
+        .collect();
+    assert_eq!(held, [(CALL, "MIS", "-65")]);
+    assert_eq!(inputs.ltp, Some(number("90")));
+    assert_eq!(inputs.starting_capital, Some(number("120000")));
+    // INDmoney does not say what margin is in use, so no order that adds
+    // risk may go.
+    assert_eq!(inputs.daily_pnl, None);
+    assert_eq!(
+        inputs.fills[0].at.as_offset(),
+        datetime!(2026-12-29 09:31:03 +5:30)
+    );
+    // Its Greeks are not asked for, so they are worked out from prices.
+    assert!(
+        (inputs.net_delta + 65.0).abs() < 1.0,
+        "{}",
+        inputs.net_delta
+    );
+    let resting = ask(&live.reads, |r| r.open_order("indmoney:main", "DRV-7")).await;
+    assert_eq!(resting.map(|order| order.symbol), Some(CALL.to_owned()));
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("indmoney:main", &entry)
+    })
+    .await;
+    assert_eq!(margin, Some(number("150000")));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_order_goes_to_indmoney_in_its_own_words() {
+    let live = ind_writing().await;
+    let written = |path: &str| -> Value {
+        let sent = live.upstox.sent(path);
+        assert_eq!(sent.len(), 1, "{path}: {sent:?}");
+        assert_eq!(sent[0].0, "ind-day");
+        serde_json::from_str(&sent[0].1).expect("json")
+    };
+    let mut order = call(Side::Buy, 65);
+    order.price = number("90.05");
+    let answer = live.place(order).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "DRV-51");
+    assert_eq!(answer.body["message"], "Order sent to INDmoney.");
+    assert_eq!(
+        written(IND_PLACE),
+        json!({"txn_type": "BUY", "exchange": "NSE", "segment": "DERIVATIVE",
+            "product": "INTRADAY", "order_type": "LIMIT", "validity": "DAY",
+            "security_id": "43210", "qty": 65, "limit_price": 90.05, "is_amo": false})
+    );
+
+    let mut to = call(Side::Buy, 65);
+    to.price = number("88");
+    let mut from = resting();
+    from.order_id = "DRV-7".to_owned();
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.modify(write, &from, &to, Some(number("90")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(
+        written("/order/modify"),
+        json!({"order_id": "DRV-7", "segment": "DERIVATIVE", "qty": 65, "limit_price": 88})
+    );
+    let answer = live
+        .write(person(), false, |writer, write| {
+            writer.cancel(write, "DRV-7")
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(
+        written("/order/cancel"),
+        json!({"order_id": "DRV-7", "segment": "DERIVATIVE"})
+    );
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn indmoneys_refusal_is_said_in_its_name() {
+    let live = ind_writing().await;
+    let failure = |kind: &str| {
+        json!({"status": "error", "error_type": kind, "message": "RMS: margin of 1234567"})
+            .to_string()
+    };
+    let short = failure("RequestValidationException");
+    live.upstox.will(IND_PLACE, 400, &short);
+    let refused = live.place(call(Side::Buy, 65)).await;
+    let body = refused.body.to_string();
+    assert!(body.contains("INDmoney refused it"), "{body}");
+    assert!(!body.contains("1234567"));
+    assert_eq!(refused.body["order_outcome"], "rejected");
+
+    // Saved there, but how it stands is not known.
+    let saved = failure("InternalServerException");
+    live.upstox.will(IND_PLACE, 512, &saved);
+    let unsure = live.place(call(Side::Buy, 65)).await;
+    assert_ne!(
+        unsure.body["order_outcome"], "rejected",
+        "{:?}",
+        unsure.body
+    );
+    live.desk.stop().await;
+}
+
+// ---------------------------------------------- a Live order to Kotak Neo
+
+const KOTAK_PLACE: &str = "/quick/order/rule/ms/place";
+const KOTAK_CHANGE: &str = "/quick/order/vr/modify";
+const KOTAK_CANCEL: &str = "/quick/order/cancel";
+
+/// The account of [`trading`], at Kotak Neo, with no shares.
+fn kotak_trading(kotak: &Upstox) {
+    let will = |path, answer: Value| kotak.will(path, 200, &answer.to_string());
+    let list = |path, rows: Value| {
+        will(path, json!({"stat": "Ok", "stCode": 200, "data": rows}));
+    };
+    will(
+        "/login/1.0/tradeApiLogin",
+        json!({"data": {"token": "view", "sid": "view-sid", "status": "success"}}),
+    );
+    will(
+        "/login/1.0/tradeApiValidate",
+        json!({"data": {"token": "kotak-day", "sid": "day-sid", "status": "success",
+            "baseUrl": kotak.base, "ucc": "AB123"}}),
+    );
+    will(
+        "/quick/user/limits",
+        json!({"stat": "Ok", "stCode": 200, "Net": "90000", "MarginUsed": "30000"}),
+    );
+    will("/portfolio/v1/holdings", json!({"data": []}));
+    let call = json!({"exSeg": "nse_fo", "tok": "43210", "trdSym": "NIFTY26DEC24500CE",
+        "prod": "MIS"});
+    let row = |more: Value| {
+        let mut row = call.clone();
+        let more = more.as_object().expect("fields").clone();
+        row.as_object_mut().expect("row").extend(more);
+        row
+    };
+    list(
+        "/quick/user/positions",
+        json!([row(
+            json!({"cfBuyQty": "0", "cfSellQty": "0", "flBuyQty": "0",
+            "flSellQty": "65", "cfBuyAmt": "0", "cfSellAmt": "0", "buyAmt": "0",
+            "sellAmt": "6500"})
+        )]),
+    );
+    let order = |id: &str, more: Value| {
+        let mut order = row(json!({"nOrdNo": id, "prcTp": "L", "trgPrc": "0", "qty": 65,
+            "avgPrc": "0", "vldt": "DAY", "ordGenTp": "NA", "GuiOrdId": "NA"}));
+        let more = more.as_object().expect("fields").clone();
+        order.as_object_mut().expect("row").extend(more);
+        order
+    };
+    list(
+        "/quick/user/orders",
+        json!([
+            order(
+                "7",
+                json!({"trnsTp": "B", "ordSt": "open", "prc": "80", "fldQty": 0})
+            ),
+            order(
+                "1",
+                json!({"trnsTp": "S", "ordSt": "complete", "prc": "100", "fldQty": 65})
+            ),
+        ]),
+    );
+    list(
+        "/quick/user/trades",
+        json!([row(
+            json!({"nOrdNo": "1", "flId": "9", "trnsTp": "S", "fldQty": 65,
+            "avgPrc": "100", "exTm": "29-Dec-2026 09:31:03"})
+        )]),
+    );
+    let quote = |token: &str, segment: &str, last: &str| json!({"exchange_token": token, "exchange": segment, "ltp": last, "change": "0"});
+    let (option, index) = (
+        quote("43210", "nse_fo", "90"),
+        quote("Nifty 50", "nse_cm", "24500"),
+    );
+    will(
+        "/script-details/1.0/quotes/neosymbol/nse_fo%7C43210/all",
+        json!([option]),
+    );
+    will(
+        "/script-details/1.0/quotes/neosymbol/nse_cm%7CNifty%2050,nse_fo%7C43210/all",
+        json!([index, option]),
+    );
+    will(
+        "/quick/user/check-margin",
+        json!({"stat": "Ok", "stCode": 200, "ordMrgn": "150000"}),
+    );
+    let done = |id: &str| json!({"stat": "Ok", "nOrdNo": id, "stCode": 200});
+    will(KOTAK_PLACE, done("51"));
+    will(KOTAK_CHANGE, done("7"));
+    will(KOTAK_CANCEL, done("7"));
+}
+
+async fn kotak_writing() -> Writing {
+    let (dir, kotak, clock) = (workspace(), Upstox::new().await, hands());
+    kotak_trading(&kotak);
+    // Where Flask runs, the app leaves this sign-in to it.
+    let account = Arc::new(KotakNeoAccount::new(&kotak.base).expect("client"));
+    let desk = owned_with(dir.path(), &kotak, &clock, Some(account)).await;
+    let asked = json!({
+        "adapter_id": "kotakneo", "account_id": "main", "label": "Main",
+        "credentials": {"access_token": "app-key", "mobile_number": "9876543210",
+            "ucc": "AB123", "totp": "123456", "mpin": "2468"},
+    });
+    let (status, said) = desk.change("POST", ACCOUNTS, &asked).await;
+    assert_eq!(status, 200, "{said}");
+    let reads = reads(&desk, &clock);
+    written_to("kotakneo:main", dir, kotak, desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kotaks_form_is_in_words() {
+    let live = kotak_writing().await;
+    let (_, list) = live.desk.get("/api/v1/native/brokers").await;
+    let kotak = row(&list["data"]["brokers"], "kotakneo");
+    assert_eq!(kotak["display_name"], "Kotak Neo");
+    let fields = kotak["auth_methods"][0]["fields"]
+        .as_array()
+        .expect("fields");
+    assert_eq!(fields.len(), 4);
+    for field in fields {
+        assert_ne!(field["label"], field["name"], "a name, not words");
+    }
+
+    // The client code names the account, and is not asked for again.
+    let login = "/login/1.0/tradeApiLogin";
+    let before = live.upstox.sent(login).len();
+    let asked = json!({
+        "adapter_id": "kotakneo", "account_id": "CD456", "label": "Second",
+        "credentials": {"access_token": "app-key", "mobile_number": "9876543210",
+            "totp": "123456", "mpin": "2468"},
+    });
+    live.desk.change("POST", ACCOUNTS, &asked).await;
+    let sent = live.upstox.sent(login);
+    assert_eq!(sent.len(), before + 1);
+    assert!(format!("{:?}", sent[before]).contains("CD456"), "{sent:?}");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kotaks_names_are_asked_for_with_a_sign_in_there() {
+    let live = kotak_writing().await;
+    let files = ["nse_cm-v1", "nse_fo", "bse_cm-v1", "bse_fo"]
+        .map(|name| format!("{}/day/{name}.csv", live.upstox.base));
+    live.upstox.will(
+        "/script-details/1.0/masterscrip/file-paths",
+        200,
+        &json!({"data": {"filesPaths": files}}).to_string(),
+    );
+    for path in ["/day/nse_cm-v1.csv", "/day/bse_cm-v1.csv"] {
+        live.upstox.will(path, 200, KOTAK_SHARES);
+    }
+    for path in ["/day/nse_fo.csv", "/day/bse_fo.csv"] {
+        live.upstox.will(path, 200, KOTAK_CONTRACTS);
+    }
+    let load = |names: &Arc<LoadedListings>, broker: Broker| {
+        let accounts = Arc::clone(&live.desk.accounts);
+        tokio::spawn(keep_kotakneo_loaded(
+            ContractFiles::new("http://127.0.0.1:1").expect("client"),
+            KotakNeoAccount::new(&live.upstox.base).expect("client"),
+            Arc::clone(names),
+            Arc::new(hands()),
+            move || {
+                let accounts = Arc::clone(&accounts);
+                async move { accounts.session_at(broker).await }
+            },
+        ))
+    };
+    let at = Clock::now(&hands());
+    let none = Arc::new(LoadedListings::new());
+    let idle = load(&none, Broker::Groww);
+    let names = Arc::new(LoadedListings::new());
+    let loading = load(&names, Broker::KotakNeo);
+    for _ in 0..200 {
+        if names.key("BFO", "SENSEX31DEC26FUT", at).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let key = names.key("BFO", "SENSEX31DEC26FUT", at);
+    assert_eq!(key.as_deref(), Some("bse_fo|861"));
+    assert_eq!(names.key("NFO", CALL, at).as_deref(), Some("nse_fo|43210"));
+    assert_eq!(none.key("NFO", CALL, at), None);
+    // The files are public, so the key does not go with them.
+    let sent = live.upstox.sent("/day/nse_fo.csv");
+    assert_eq!(sent, [(String::new(), String::new())]);
+    idle.abort();
+    loading.abort();
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kotak_orders_checks_read_the_account_in_flinttrades_names() {
+    let live = kotak_writing().await;
+    let entry = call(Side::Sell, 65);
+    let asked = entry.clone();
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("kotakneo:main", &asked)
+    })
+    .await;
+    let inputs = inputs.expect("inputs");
+    let held: Vec<_> = inputs
+        .positions
+        .iter()
+        .map(|p| (p.symbol.as_str(), p.product.as_str(), p.quantity.as_str()))
+        .collect();
+    assert_eq!(held, [(CALL, "MIS", "-65")]);
+    assert_eq!(inputs.ltp, Some(number("90")));
+    assert_eq!(inputs.total_balance, number("120000"));
+    assert_eq!(inputs.daily_pnl, Some(number("650")));
+    // Kotak does not say what the day began with.
+    assert_eq!(inputs.starting_capital, None);
+    assert_eq!(
+        inputs.fills[0].at.as_offset(),
+        datetime!(2026-12-29 09:31:03 +5:30)
+    );
+    // It gives no Greeks, so they are worked out from prices, the index's by
+    // its name.
+    assert!(
+        (inputs.net_delta + 65.0).abs() < 1.0,
+        "{}",
+        inputs.net_delta
+    );
+    let resting = ask(&live.reads, |r| r.open_order("kotakneo:main", "7")).await;
+    assert_eq!(resting.map(|order| order.symbol), Some(CALL.to_owned()));
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("kotakneo:main", &entry)
+    })
+    .await;
+    assert_eq!(margin, Some(number("150000")));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_order_goes_to_kotak_in_its_own_words() {
+    let live = kotak_writing().await;
+    let written = |path: &str| -> Value {
+        let sent = live.upstox.sent(path);
+        assert_eq!(sent.len(), 1, "{path}: {sent:?}");
+        assert_eq!(sent[0].0, "app-key");
+        let form = reqwest::Url::parse(&format!("http://x/?{}", sent[0].1)).expect("form");
+        let (name, asked) = form.query_pairs().next().expect("a field");
+        assert_eq!(name, "jData");
+        serde_json::from_str(&asked).expect("json")
+    };
+    let mut order = call(Side::Buy, 65);
+    order.price = number("90.05");
+    let answer = live.place(order).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "51");
+    assert_eq!(answer.body["message"], "Order sent to Kotak Neo.");
+    assert_eq!(
+        written(KOTAK_PLACE),
+        json!({"am": "NO", "dq": "0", "es": "nse_fo", "mp": "0", "pc": "MIS",
+            "pr": "90.05", "pt": "L", "qt": "65", "rt": "DAY", "tp": "0",
+            "ts": "NIFTY26DEC24500CE", "tt": "B", "os": "NEOTRADEAPI"})
+    );
+
+    let mut to = call(Side::Buy, 65);
+    to.price = number("88");
+    let mut from = resting();
+    from.order_id = "7".to_owned();
+    let answer = live
+        .write(person(), false, move |writer, write| {
+            writer.modify(write, &from, &to, Some(number("90")))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    // A change names the order alone, not its instrument.
+    assert_eq!(
+        written(KOTAK_CHANGE),
+        json!({"am": "NO", "dq": "0", "mp": "0", "no": "7", "os": "NEOTRADEAPI", "pr": "88",
+            "pt": "L", "qt": "65", "tp": "0", "vd": "DAY"})
+    );
+    let answer = live
+        .write(person(), false, |writer, write| writer.cancel(write, "7"))
+        .await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(written(KOTAK_CANCEL), json!({"on": "7", "am": "NO"}));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kotaks_refusal_is_said_in_its_name() {
+    let live = kotak_writing().await;
+    let short = r#"{"stat":"Not_Ok","stCode":1009,"errMsg":"RMS: margin of AB123"}"#;
+    live.upstox.will(KOTAK_PLACE, 200, short);
+    let refused = live.place(call(Side::Buy, 65)).await;
+    let body = refused.body.to_string();
+    assert!(body.contains("Kotak Neo refused it"), "{body}");
+    assert!(!body.contains("AB123"));
+    assert_eq!(refused.body["order_outcome"], "rejected");
+
+    live.upstox.will(KOTAK_PLACE, 503, "<html>");
+    let unsure = live.place(call(Side::Buy, 65)).await;
+    assert_ne!(
+        unsure.body["order_outcome"], "rejected",
+        "{:?}",
+        unsure.body
+    );
+    live.desk.stop().await;
+}
+
+// -------------------------------- closing a whole account at each of them
+
+/// Closes the account [`trading`] has at a broker whose order list and
+/// positions are empty once the closing order is placed.
+async fn closes_whole(live: Writing, place: &'static str, after: &[(&'static str, Value)]) {
+    for (path, flat) in after {
+        live.upstox.will_after(place, path, &flat.to_string());
+    }
+    let answer = live
+        .write(person(), false, |writer, write| {
+            writer.exit_all(&write.reducing(true))
+        })
+        .await;
+    assert_eq!(answer.status, 200, "{place}: {:?}", answer.body);
+    assert_eq!(answer.body["complete"], true, "{place}");
+    // A list asked for at the same address has none of the units.
+    let path = place.split(' ').next().expect("path");
+    let mut sent = live.upstox.sent(path);
+    sent.retain(|(_, body)| body.contains("65"));
+    assert_eq!(sent.len(), 1, "{place}: {sent:?}");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_dhan_account_closes() {
+    let live = dhan_writing().await;
+    live.upstox.will(DHAN_ORDERS, 200, "[]");
+    let place = "/v2/orders transactionType";
+    closes_whole(live, place, &[("/v2/positions", json!([]))]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_groww_account_closes() {
+    let live = groww_writing().await;
+    let none = groww_says(&json!({"order_list": []}));
+    live.upstox.will("/v1/order/list segment=FNO", 200, &none);
+    // Not closed until the triggers that wait are known.
+    let triggers = groww_says(&json!({"orders": []}));
+    live.upstox.will("/v1/order-advance/list", 200, &triggers);
+    let flat = json!({"status": "SUCCESS", "payload": {"positions": []}});
+    closes_whole(
+        live,
+        GROWW_PLACE,
+        &[("/v1/positions/user segment=FNO", flat)],
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_indmoney_account_closes() {
+    let live = ind_writing().await;
+    let flat = json!({"status": "success", "data": []});
+    live.upstox.will("/order-book", 200, &flat.to_string());
+    closes_whole(live, IND_PLACE, &[("/portfolio/positions", flat)]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_kotak_account_closes() {
+    let live = kotak_writing().await;
+    let flat = json!({"stat": "Ok", "stCode": 200, "data": []});
+    live.upstox
+        .will("/quick/user/orders", 200, &flat.to_string());
+    closes_whole(live, KOTAK_PLACE, &[("/quick/user/positions", flat)]).await;
 }

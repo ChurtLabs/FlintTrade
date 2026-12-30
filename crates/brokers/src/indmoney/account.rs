@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use time::macros::time;
 use time::{Date, Duration, OffsetDateTime, Time};
 
-use super::client::{Client, Failed};
+use super::client::{CALL_LIMIT, Client, Failed, IndMoneyWire};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
@@ -31,8 +31,8 @@ const TOKEN_PATH: &str = "/generate/token";
 const USER_PATH: &str = "/user/profile";
 const FUNDS_PATH: &str = "/funds";
 const HOLDINGS_PATH: &str = "/portfolio/holdings";
-const POSITIONS_PATH: &str = "/portfolio/positions";
-const ORDERS_PATH: &str = "/order-book";
+pub(super) const POSITIONS_PATH: &str = "/portfolio/positions";
+pub(super) const ORDERS_PATH: &str = "/order-book";
 const TRADES_PATH: &str = "/trade-book";
 const PRICE_PATH: &str = "/market/quotes/full";
 const MARGIN_PATH: &str = "/margin";
@@ -122,10 +122,33 @@ impl IndMoneyAccount {
     /// When the HTTP client cannot be made.
     pub fn new(base: &str, tokens: &str) -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::new()?,
+            client: Client::new(CALL_LIMIT)?,
             base: base.to_owned(),
             tokens: tokens.to_owned(),
         })
+    }
+
+    /// The same, giving each answer up after `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn within(self, limit: std::time::Duration) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: Client::new(limit)?,
+            ..self
+        })
+    }
+
+    /// A session's calls, to write orders through an
+    /// [`IndMoneyAdapter`](super::IndMoneyAdapter).
+    #[must_use]
+    pub fn wire(&self, session: &BrokerSession) -> IndMoneyWire {
+        IndMoneyWire {
+            client: self.client.clone(),
+            base: self.base.clone(),
+            token: AccessToken::new(session.token.expose_secret().to_owned()),
+        }
     }
 
     /// Over INDmoney's own addresses.

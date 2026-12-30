@@ -186,6 +186,6 @@ pub(super) fn snapshot(answers: &Answers) -> Result<Snapshot, WriteError> {
         orders,
         gtt: Vec::new(),
         positions,
-        mtf_read: true,
+        read_whole: true,
     })
 }

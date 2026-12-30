@@ -362,54 +362,10 @@ fn practice_requests_never_reach_the_broker() {
 }
 
 #[test]
-fn other_brokers_are_locked() {
-    struct Dhan;
-    impl Broker for Dhan {
-        fn id(&self) -> BrokerId {
-            BrokerId::Dhan
-        }
-        fn supports_algo_tag(&self) -> bool {
-            true
-        }
-        fn read_only(&self) -> bool {
-            false
-        }
-        async fn place(
-            &self,
-            _: flinttrade_brokers::GatedPlace,
-            _: &str,
-        ) -> Result<PlaceAck, WriteError> {
-            panic!("a locked broker wrote")
-        }
-        async fn modify(&self, _: flinttrade_brokers::GatedModify) -> Result<(), WriteError> {
-            panic!("a locked broker wrote")
-        }
-        async fn cancel(&self, _: flinttrade_brokers::GatedCancel) -> Result<(), WriteError> {
-            panic!("a locked broker wrote")
-        }
-        async fn exiting_units(
-            &self,
-            _: &str,
-            _: &str,
-            _: &str,
-            _: Side,
-        ) -> Result<i64, WriteError> {
-            Ok(0)
-        }
-        async fn net_position(&self, _: &str, _: &str, _: &str) -> Result<i64, WriteError> {
-            panic!("a locked broker read")
-        }
-        async fn order_status(&self, _: &str) -> Result<OrderStatus, WriteError> {
-            panic!("a locked broker read")
-        }
-    }
+fn an_adapter_under_another_ones_name_is_locked() {
     let mut router = router();
     let mut call = Call::live();
-    call.adapter_id = "dhan";
-    let refused = place(&mut router, &Dhan, &limit_order(), &call, 16);
-    assert_eq!(refused.map_err(|r| r.code()), Err("broker_locked"));
-
-    // Upstox's adapter under another adapter's name is locked too.
+    call.adapter_id = BrokerId::KotakNeo.code();
     let mock = Mock::default();
     let refused = place(
         &mut router,

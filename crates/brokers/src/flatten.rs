@@ -169,8 +169,10 @@ pub(crate) struct Snapshot {
     /// cancel has to name.
     pub gtt: Vec<(String, Option<&'static str>)>,
     pub positions: Vec<Position>,
-    /// Whether the margin-trading positions were read.
-    pub mtf_read: bool,
+    /// Whether everything was read. Where a broker's margin-funded shares, or
+    /// Dhan's own triggers, could not be, the rest is closed and the account
+    /// never reads quiet.
+    pub read_whole: bool,
 }
 
 /// The units that orders still waiting on `side` of one instrument and
@@ -270,7 +272,7 @@ impl Snapshot {
     /// has fills the positions do not show, an exit is not in the book yet,
     /// or the margin-trading positions are not known.
     fn unsettled(&self, protected: &Protections) -> bool {
-        !self.mtf_read
+        !self.read_whole
             || self.orders.iter().any(|order| {
                 let token = &order.contract.token;
                 order.filled > 0 && !(self.style.commodity)(token) && !self.caught_up(token)

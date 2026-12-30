@@ -89,6 +89,10 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use flinttrade_brokers::delta::DeltaAccount;
+use flinttrade_brokers::dhan::DhanAccount;
+use flinttrade_brokers::groww::GrowwAccount;
+use flinttrade_brokers::indmoney::IndMoneyAccount;
+use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::live_configuration;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -116,7 +120,7 @@ use tokio::runtime::Handle;
 
 use self::audit::{AuditedOrders, ChainAudit, keep_one, loss_close};
 use self::closes::UpstoxCloses;
-use self::contracts::ContractFiles;
+use self::contracts::{ContractFiles, WholeFile};
 use self::day_limits::HostDayLimits;
 use self::emergency::{EveryAccount, FlaskEmergency};
 use self::margins::UpstoxMargins;
@@ -348,6 +352,15 @@ pub struct Wiring {
     /// Where TradeSmart's symbol files are read from
     /// ([`contracts::TRADESMART_FILES`]).
     pub tradesmart_files: String,
+    /// Where Dhan's contract file is read from
+    /// ([`contracts::DHAN_INSTRUMENTS`]).
+    pub dhan_instruments: String,
+    /// Where Groww's contract file is read from
+    /// ([`contracts::GROWW_INSTRUMENTS`]).
+    pub groww_instruments: String,
+    /// Where INDmoney's contract files are asked for
+    /// ([`contracts::INDMONEY_INSTRUMENTS`]).
+    pub indmoney_instruments: String,
     /// Where the F&O ban list is read from ([`contracts::NSE_BAN_LIST`]).
     pub ban_list: String,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
@@ -466,6 +479,10 @@ pub fn services(
                     zerodha: ZerodhaAccount::default().within(WRITE_LIMIT),
                     tradesmart: TradeSmartAccount::default().within(WRITE_LIMIT),
                     delta: DeltaAccount::live()?.within(WRITE_LIMIT)?,
+                    dhan: DhanAccount::live()?.within(WRITE_LIMIT)?,
+                    groww: GrowwAccount::live()?.within(WRITE_LIMIT)?,
+                    indmoney: IndMoneyAccount::live()?.within(WRITE_LIMIT)?,
+                    kotakneo: KotakNeoAccount::live()?.within(WRITE_LIMIT)?,
                 },
                 EmergencyJournal::new(root),
                 &root.join(live_attempts::DB_NAME),
@@ -585,17 +602,57 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
                 },
             ));
         }
-        let accounts = Arc::clone(accounts);
-        tokio::spawn(contracts::keep_kite_loaded(
+        let signed_in = Arc::clone(accounts);
+        tokio::spawn(contracts::keep_indmoney_loaded(
             files.clone(),
-            wiring.kite_instruments.clone(),
-            names.zerodha,
+            wiring.indmoney_instruments.clone(),
+            names.indmoney,
             Arc::clone(&clock),
             move || {
-                let accounts = Arc::clone(&accounts);
-                async move { accounts.any_at(Broker::Zerodha).await }
+                let accounts = Arc::clone(&signed_in);
+                async move { accounts.session_at(Broker::IndMoney).await }
             },
         ));
+        let signed_in = Arc::clone(accounts);
+        tokio::spawn(contracts::keep_kotakneo_loaded(
+            files.clone(),
+            KotakNeoAccount::live()?,
+            names.kotakneo,
+            Arc::clone(&clock),
+            move || {
+                let accounts = Arc::clone(&signed_in);
+                async move { accounts.session_at(Broker::KotakNeo).await }
+            },
+        ));
+        for (broker, file, names) in [
+            (
+                Broker::Zerodha,
+                WholeFile::zerodha(&wiring.kite_instruments),
+                names.zerodha,
+            ),
+            (
+                Broker::Dhan,
+                WholeFile::dhan(&wiring.dhan_instruments),
+                names.dhan,
+            ),
+            (
+                Broker::Groww,
+                WholeFile::groww(&wiring.groww_instruments),
+                names.groww,
+            ),
+        ] {
+            let accounts = Arc::clone(accounts);
+            tokio::spawn(contracts::keep_whole_loaded(
+                files.clone(),
+                file,
+                names,
+                Arc::clone(&clock),
+                move || {
+                    let accounts = Arc::clone(&accounts);
+                    async move { accounts.any_at(broker).await }
+                },
+            ));
+        }
     }
     tokio::spawn(contracts::keep_ban_loaded(
         files,

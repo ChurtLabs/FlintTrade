@@ -17,7 +17,7 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use time::{Date, Duration, OffsetDateTime};
 
-use super::client::{Carried, Client, Failed};
+use super::client::{Carried, Client, Failed, KotakNeoWire, rows};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
@@ -27,6 +27,9 @@ use crate::row::{self, Row};
 use crate::secret::AccessToken;
 use crate::signin::{BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required};
 use crate::transport::encode;
+
+/// How long one call may take.
+const CALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Where a person signs in. The answer says where the account itself is.
 const LOGIN: &str = "https://mis.kotaksecurities.com";
@@ -39,11 +42,15 @@ const LOGIN_PATH: &str = "/login/1.0/tradeApiLogin";
 const VALIDATE_PATH: &str = "/login/1.0/tradeApiValidate";
 const FUNDS_PATH: &str = "/quick/user/limits";
 const HOLDINGS_PATH: &str = "/portfolio/v1/holdings";
-const POSITIONS_PATH: &str = "/quick/user/positions";
-const ORDERS_PATH: &str = "/quick/user/orders";
+pub(super) const POSITIONS_PATH: &str = "/quick/user/positions";
+pub(super) const ORDERS_PATH: &str = "/quick/user/orders";
 const TRADES_PATH: &str = "/quick/user/trades";
 const MARGIN_PATH: &str = "/quick/user/check-margin";
+const FILES_PATH: &str = "/script-details/1.0/masterscrip/file-paths";
 const PRICE_PATH: &str = "/script-details/1.0/quotes/neosymbol/";
+
+/// The segments of [`KotakNeoAccount::contract_files`], in its order.
+const FILES: [&str; 4] = ["nse_cm", "nse_fo", "bse_cm", "bse_fo"];
 
 /// The longest a session is kept. Kotak does not say how long one lasts.
 const LONGEST: Duration = Duration::DAY;
@@ -117,7 +124,7 @@ fn is_word(part: &str) -> bool {
 /// with a 200; anything else leaves the outcome unknown.
 fn refused(failed: Failed) -> SignInError {
     match failed {
-        Failed::Refused { status, code } if status != 408 && !(500..600).contains(&status) => {
+        Failed::Refused { status, code, .. } if status != 408 && !(500..600).contains(&status) => {
             SignInError::Refused {
                 broker_code: if code.is_empty() {
                     status.to_string()
@@ -145,8 +152,38 @@ impl KotakNeoAccount {
     /// When the HTTP client cannot be made.
     pub fn new(login: &str) -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::new()?,
+            client: Client::new(CALL_LIMIT)?,
             login: login.to_owned(),
+        })
+    }
+
+    /// The same, giving each answer up after `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn within(self, limit: std::time::Duration) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: Client::new(limit)?,
+            ..self
+        })
+    }
+
+    /// A session's calls, to write orders through a
+    /// [`KotakNeoAdapter`](super::KotakNeoAdapter).
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::SignInNeeded`] for a session that is not one of Kotak's.
+    pub fn wire(&self, session: &BrokerSession) -> Result<KotakNeoWire, ReadError> {
+        let session = self.open(session)?;
+        let part = |part: &str| AccessToken::new(part.to_owned());
+        Ok(KotakNeoWire {
+            client: self.client.clone(),
+            base: session.base.to_owned(),
+            sid: part(session.sid),
+            key: part(session.key),
+            token: part(session.token),
         })
     }
 
@@ -172,6 +209,48 @@ impl KotakNeoAccount {
         (host.ends_with(HOME) && base == format!("https://{host}")).then_some(base)
     }
 
+    /// Where the day's files of NSE's shares, NSE's contracts, BSE's shares
+    /// and BSE's contracts are. They are public, and nothing of the session
+    /// goes there.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError`]; [`ReadError::Unreadable`] too when one of the four is
+    /// not named, or is not at one of Kotak's own sites.
+    pub async fn contract_files(&self, session: &BrokerSession) -> Result<[String; 4], ReadError> {
+        let session = self.open(session)?;
+        let answer = self
+            .client
+            .ask(
+                &format!("{}{FILES_PATH}", session.base),
+                &[("authorization", session.key)],
+                Carried::Nothing,
+            )
+            .await
+            .map_err(|failed| failed.read_error())?;
+        let listed: Vec<&str> = answer["data"]["filesPaths"]
+            .as_array()
+            .ok_or(ReadError::Unreadable)?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut files = FILES.map(|_| String::new());
+        for (file, segment) in files.iter_mut().zip(FILES) {
+            // `https://<site>/<day>/transformed/nse_cm-v1.csv`
+            let found = listed.iter().find(|address| {
+                let mut parts = address.splitn(4, '/');
+                let site = parts.by_ref().take(3).collect::<Vec<_>>().join("/");
+                let name = parts.next().and_then(|path| path.rsplit('/').next());
+                self.home(&site).is_some()
+                    && name
+                        .and_then(|name| name.strip_prefix(segment))
+                        .is_some_and(|rest| rest.starts_with(['.', '-']))
+            });
+            *file = (*found.ok_or(ReadError::Unreadable)?).to_owned();
+        }
+        Ok(files)
+    }
+
     fn open<'a>(&self, session: &'a BrokerSession) -> Result<Session<'a>, ReadError> {
         let parts: Vec<_> = session.token.expose_secret().split(' ').collect();
         let [base, sid, key, token] = parts[..] else {
@@ -192,10 +271,7 @@ impl KotakNeoAccount {
         path: &str,
         form: Option<&Value>,
     ) -> Result<Value, Failed> {
-        let session = self.open(session).map_err(|_| Failed::Refused {
-            status: 401,
-            code: String::new(),
-        })?;
+        let session = self.open(session).map_err(|_| Failed::signed_out())?;
         let headers = [("sid", session.sid), ("auth", session.token)];
         let carried = form.map_or(Carried::Nothing, Carried::Form);
         let url = format!("{}{path}", session.base);
@@ -205,10 +281,7 @@ impl KotakNeoAccount {
     /// The rows of a list, none when Kotak has no data.
     async fn list(&self, session: &BrokerSession, path: &str) -> Result<Vec<Value>, ReadError> {
         match self.read(session, path, None).await {
-            Ok(mut answer) => match answer.get_mut("data").map(Value::take) {
-                Some(Value::Array(rows)) => Ok(rows),
-                _ => Err(ReadError::Unreadable),
-            },
+            Ok(answer) => rows(answer).ok_or(ReadError::Unreadable),
             Err(Failed::NoData) => Ok(Vec::new()),
             Err(failed) => Err(failed.read_error()),
         }
@@ -417,7 +490,9 @@ impl OrderReads for KotakNeoAccount {
         Box::pin(async move {
             let mut asked = BTreeSet::new();
             for key in instruments {
-                reads::instrument(key).ok_or(ReadError::Unsupported)?;
+                if !reads::has_price(key) {
+                    return Err(ReadError::Unsupported);
+                }
                 asked.insert(key.as_str());
             }
             let session = self.open(session)?;
