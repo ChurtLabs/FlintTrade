@@ -356,6 +356,18 @@ pub mod route {
         format!("{STRATEGY_FILES}/{id}")
     }
 
+    /// Every version of a saved strategy.
+    #[must_use]
+    pub fn strategy_versions(id: i64) -> String {
+        format!("{STRATEGY_FILES}/{id}/versions")
+    }
+
+    /// One version of a saved strategy.
+    #[must_use]
+    pub fn strategy_version(id: i64, number: i64) -> String {
+        format!("{STRATEGY_FILES}/{id}/versions/{number}")
+    }
+
     /// Brings a removed strategy back.
     #[must_use]
     pub fn strategy_restore(id: i64) -> String {
@@ -2118,6 +2130,22 @@ pub struct SavedStrategy {
     pub created_ms: i64,
     /// When the latest version was saved.
     pub updated_ms: i64,
+}
+
+/// What the versions of a saved strategy are read as.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyVersions {
+    /// The newest first.
+    pub versions: Vec<StrategyVersion>,
+}
+
+/// One version of a saved strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyVersion {
+    /// Its number, from 1.
+    pub number: i64,
+    /// When it was saved.
+    pub saved_ms: i64,
 }
 
 /// What saving a strategy answers.
