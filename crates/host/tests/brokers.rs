@@ -1564,6 +1564,7 @@ fn call(side: Side, quantity: i64) -> OrderBody {
         instrument: None,
         note: String::new(),
         leverage: None,
+        part: None,
     }
 }
 

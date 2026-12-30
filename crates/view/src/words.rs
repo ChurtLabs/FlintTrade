@@ -668,6 +668,8 @@ pub mod desk {
     pub const WIDGET_DEPTH: &str = "Depth";
     /// The order ladder widget.
     pub const WIDGET_LADDER: &str = "Order ladder";
+    /// The widget that sends one order in parts.
+    pub const WIDGET_PARTS: &str = "Order in parts";
     /// The order ticket widget.
     pub const WIDGET_ORDER_TICKET: &str = "Order ticket";
     /// The positions widget.
@@ -1112,6 +1114,8 @@ pub mod desk {
     pub const FROM_PAIR: &str = "Pair";
     /// Where an order came from: a row of the order ladder.
     pub const FROM_LADDER: &str = "Ladder";
+    /// Where an order came from: a part of a larger one.
+    pub const FROM_PARTS: &str = "In parts";
     /// An order of less than one whole lot, as a count.
     pub const PART_LOT: &str = "<1";
     /// A symbol's name, as a column heading.
@@ -7467,6 +7471,148 @@ pub mod ladder {
     pub fn sold(count: &str, price: &str) -> String {
         format!("You sold {count} at {price}")
     }
+}
+
+/// Words for the Order in parts widget.
+pub mod parts {
+    /// The whole order: a box's label, for shares.
+    pub const TOTAL_SHARES: &str = "Shares in all";
+    /// The whole order: a box's label, for lots.
+    pub const TOTAL_LOTS: &str = "Lots in all";
+    /// The size of one part: a box's label.
+    pub const EACH: &str = "In each part";
+    /// The wait between two parts: a box's label.
+    pub const WAIT: &str = "Seconds between parts";
+    /// The user's own limit: a box's label.
+    pub const LIMIT: &str = "Limit price";
+    /// Each part at the market's price of its moment.
+    pub const AT_MARKET: &str = "Market price";
+    /// Every part at the user's own limit.
+    pub const AT_LIMIT: &str = "My limit";
+    /// Under a box: not a whole number above 0.
+    pub const NOT_A_COUNT: &str = "Type a whole number.";
+    /// The part is no smaller than the order.
+    pub const ONE_PART: &str = "Make each part smaller than the whole order.";
+
+    /// There are more parts than an order may have.
+    #[must_use]
+    pub fn too_many(most: u32) -> String {
+        format!("That is more than {most} parts. Make each part larger.")
+    }
+
+    /// A part is larger than one order may be.
+    #[must_use]
+    pub fn too_large(most: u32) -> String {
+        format!("One order takes {most} at most.")
+    }
+
+    /// The wait is none, or too long.
+    #[must_use]
+    pub fn not_a_wait(most: u32) -> String {
+        format!("Type 1 to {most} seconds.")
+    }
+
+    /// What will happen: `5 parts: 4 of 100 shares and a last one of 50 shares.`
+    #[must_use]
+    pub fn plan(count: u32, each: &str, rest: Option<&str>) -> String {
+        match rest {
+            Some(rest) => format!("{count} parts: {} of {each} and a last one of {rest}.", count - 1),
+            None => format!("{count} parts of {each}."),
+        }
+    }
+
+    /// How long the parts take: `The last goes 2 minutes after the first.`
+    #[must_use]
+    pub fn takes(long: &str) -> String {
+        format!("The last goes {long} after the first.")
+    }
+
+    /// A length of time: `45 seconds`, `2 minutes`, `2 min 30 sec`, `1 hr 5 min`.
+    #[must_use]
+    pub fn long(seconds: u64) -> String {
+        let (hours, minutes, left) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
+        match (hours, minutes, left) {
+            (0, 0, 1) => "1 second".to_owned(),
+            (0, 0, _) => format!("{left} seconds"),
+            (0, 1, 0) => "1 minute".to_owned(),
+            (0, _, 0) => format!("{minutes} minutes"),
+            (0, _, _) => format!("{minutes} min {left} sec"),
+            _ => format!("{hours} hr {minutes} min"),
+        }
+    }
+
+    /// The button: `BUY 450 shares in 5 parts`.
+    #[must_use]
+    pub fn send(side: &str, count: &str, parts: u32) -> String {
+        format!("{side} {count} in {parts} parts")
+    }
+
+    /// Asked once more before the first part goes.
+    #[must_use]
+    pub fn sure(side: &str, count: &str, symbol: &str, account: &str) -> String {
+        format!("{side} {count} of {symbol} in {account}? The first part goes at once.")
+    }
+
+    /// The Practice account, in that question.
+    pub const PRACTICE: &str = "Practice";
+    /// Sends the first part.
+    pub const START: &str = "Start";
+    /// Puts the question away.
+    pub const NOT_NOW: &str = "Not now";
+    /// Sends no more parts.
+    pub const STOP: &str = "Stop";
+    /// How it works.
+    pub const HOW: &str = "Each part goes on its own, through every check an order passes. A part \
+        that is refused stops the rest. The parts go only while this widget is open.";
+    /// How they count in Practice.
+    pub const COUNTS_ONCE: &str = "In Practice they count as one order for your trading limits.";
+    /// How they count in Live.
+    pub const COUNTS_EACH: &str = "In Live each part counts as an order of its own, so the wait \
+        between orders and the day's count hold for every one.";
+    /// In no mode, or signed out.
+    pub const NO_MODE: &str = "Choose Practice in the top bar to place orders.";
+
+    /// How far it has come: `2 of 5 parts placed`.
+    #[must_use]
+    pub fn placed(placed: usize, count: u32) -> String {
+        format!("{placed} of {count} parts placed")
+    }
+
+    /// What is on its way: `BUY 450 shares of RELIANCE`.
+    #[must_use]
+    pub fn order(side: &str, count: &str, symbol: &str) -> String {
+        format!("{side} {count} of {symbol}")
+    }
+
+    /// When the next part goes.
+    #[must_use]
+    pub fn next_in(long: &str) -> String {
+        format!("The next part goes in {long}.")
+    }
+
+    /// A part is on its way.
+    pub const SENDING: &str = "Sending a part.";
+    /// All parts went.
+    pub const DONE: &str = "All the parts were placed.";
+    /// The user stopped it.
+    pub const STOPPED: &str = "You stopped it. No more parts go.";
+    /// A part was refused.
+    pub const REFUSED: &str = "A part was refused, so the rest were not sent.";
+    /// The answer to a part never came.
+    pub const UNKNOWN: &str = "It is not known whether the last part was placed, so the rest were \
+        not sent. Check your orders.";
+    /// The mode or the account changed.
+    pub const CHANGED: &str = "The mode or the account changed, so the rest were not sent.";
+    /// The widget was closed.
+    pub const CLOSED: &str = "The widget was closed, so the rest were not sent.";
+    /// A table column: when a part went.
+    pub const TIME: &str = "Time";
+    /// A table column: how much it was for.
+    pub const SIZE: &str = "Size";
+    /// A table column: what became of it.
+    pub const RESULT: &str = "Result";
+    /// What was sent last, over its table.
+    pub const LAST: &str = "Last order in parts";
 }
 
 /// Words for the Arbitrage widget: a share bought and its future sold.
@@ -13830,6 +13976,7 @@ mod tests {
             desk::WIDGET_STRADDLE,
             desk::WIDGET_DEPTH,
             desk::WIDGET_LADDER,
+            desk::WIDGET_PARTS,
             desk::WIDGET_POSITIONS,
             desk::WIDGET_PORTFOLIO,
             desk::WIDGET_ORDERS,

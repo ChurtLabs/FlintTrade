@@ -36,6 +36,7 @@ use flinttrade_view::{
     words::{crypto as crypto_words, desk, live_order as live_words, practice as practice_words},
 };
 
+use crate::practice_order::Part;
 use crate::{
     crypto::CryptoOrder,
     engine::client::{AccountId, LinkError},
@@ -168,6 +169,8 @@ pub enum Source {
     Pair,
     /// A press on a row of the order ladder.
     Ladder,
+    /// One part of an order sent in parts.
+    Parts,
 }
 
 /// An order on its way to the gate. The gate, not the widget, decides
@@ -193,6 +196,8 @@ pub struct DeskOrder {
     pub closes: bool,
     /// The stop-loss and target that go with it, in Live only.
     pub exits: Exits,
+    /// The larger order it is a part of. In Live each part stands alone.
+    pub part: Option<Part>,
 }
 
 impl DeskOrder {
@@ -212,7 +217,15 @@ impl DeskOrder {
                 target: None,
                 trail: None,
             },
+            part: None,
         }
+    }
+
+    /// The same order as `part` of a larger one.
+    #[must_use]
+    pub fn as_part(mut self, part: Part) -> Self {
+        self.part = Some(part);
+        self
     }
 
     /// The same order as one that only closes what is held in `product`, at
@@ -848,7 +861,7 @@ pub(crate) fn decide(
         Some(Mode::Live) if live_open => match order.source {
             Source::Basket => return Err(Refusal::BasketInLive),
             Source::Pair => return Err(Refusal::PairInLive),
-            Source::Button | Source::Hotkey | Source::Ladder => {}
+            Source::Button | Source::Hotkey | Source::Ladder | Source::Parts => {}
         },
         _ => return Err(Refusal::NoMode),
     }
@@ -941,7 +954,9 @@ pub fn ticket_of(
     order: &DeskOrder,
     now: IstDateTime,
 ) -> Result<Ticket, PriceRefusal> {
-    let ticket = ticket_for(live, order.intent, now)?.for_product(order.product);
+    let ticket = ticket_for(live, order.intent, now)?
+        .for_product(order.product)
+        .as_part(order.part.clone());
     if !order.at_market {
         return Ok(match order.limit {
             Some(limit) => ticket.at_limit(limit),

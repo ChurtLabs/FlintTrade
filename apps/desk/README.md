@@ -1279,7 +1279,7 @@ only one leaves an empty layout and the picker). Switching layouts plays the tab
 The **Widgets** menu adds a widget to the layout shown, in six groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
-  Order ticket, Order ladder
+  Order ticket, Order ladder, Order in parts
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
   Dates, Overnight risk
@@ -1817,6 +1817,26 @@ the outer edges the user's own resting orders, in lots.
 - **A row can span** 1, 2, 5, 10 or 20 price steps; dear instruments start
   wider. Units bid between two rows count on the lower one and units offered on
   the higher one, so neither looks better than it is.
+
+## Order in parts
+
+Order in parts (Widgets > Trading) sends one order of the instrument on its
+link colour a part at a time: the whole size, the size of each part (what is
+left over goes last), the seconds between parts, and the market's price of the
+moment or one limit for all of them.
+
+- **It asks once more** before the first part goes. At most 100 parts, 1 to
+  3,600 seconds apart; the page says how many parts there are and how long they
+  take before anything is sent.
+- **Every part is an order** and passes the order gate and the engine's checks
+  as any other does. The next goes only once the engine has answered for the one
+  before.
+- **It stops by itself** when a part is refused, when the answer to one never
+  comes, when the desk's mode or account changes, and when the widget is
+  closed. **Stop** ends it at once. Parts already placed stay as they are.
+- **In Practice the parts count as one order** for the wait between orders and
+  the day's count. In Live each would count as one of its own.
+- One notice says how it ended; each part is in the Orders widget.
 
 ## Sounds
 

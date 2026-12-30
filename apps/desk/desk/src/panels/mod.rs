@@ -24,6 +24,7 @@ pub mod news;
 pub mod open_interest;
 pub mod orders;
 pub mod overnight_risk;
+pub mod parts;
 pub mod payoff;
 pub mod pnl;
 pub mod pomodoro;
@@ -136,6 +137,7 @@ pub fn built_widget(
         WidgetKind::Ladder => {
             panel_handle(cx.new(|cx| ladder::LadderPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Parts => panel_handle(cx.new(|cx| parts::PartsPanel::new(&h, saved, link, cx))),
         WidgetKind::Positions => {
             panel_handle(cx.new(|cx| positions::PositionsPanel::new(&h, saved, link, cx)))
         }
@@ -442,6 +444,17 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_order_in_parts_goes_only_through_the_gate_and_only_once_asked() {
+        let source = include_str!("parts.rs");
+        let (widget, _) = source.split_once("mod tests").expect("its tests");
+        for banned in [".fill(", "account.update", "set_mode", "submit", "http"] {
+            assert!(!widget.contains(banned), "it uses {banned}");
+        }
+        assert_eq!(widget.matches("order_gate::send(").count(), 1);
+        assert!(widget.contains("self.sure.take().filter(|_| self.going().is_none())"));
     }
 
     #[::core::prelude::v1::test]

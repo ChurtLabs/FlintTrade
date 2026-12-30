@@ -63,6 +63,15 @@ pub enum Pricing {
     Limit,
 }
 
+/// What an order says about the larger one it is a part of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// The first part of an order for so many lots.
+    First(u32),
+    /// A later part of the order whose first part has this id.
+    Of(String),
+}
+
 /// One order, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
@@ -106,6 +115,8 @@ pub struct Ticket {
     pub account: Option<AccountId>,
     /// The stop-loss and target that go with a Live order.
     pub exits: Exits,
+    /// The larger Practice order it is a part of.
+    pub part: Option<Part>,
 }
 
 /// How far past the best price the Market button's limit goes: 1%, and no
@@ -166,6 +177,10 @@ struct Body<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     exit_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    parts_total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part_of: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     broker: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     account_id: Option<&'a str>,
@@ -215,6 +230,7 @@ impl Ticket {
             unpriced: false,
             account: None,
             exits: Exits::default(),
+            part: None,
         }
     }
 
@@ -310,6 +326,13 @@ impl Ticket {
         self
     }
 
+    /// The same ticket as a part of a larger order.
+    #[must_use]
+    pub fn as_part(mut self, part: Option<Part>) -> Self {
+        self.part = part;
+        self
+    }
+
     /// The ticket, marked as one that only closes when `held`, the open
     /// Practice positions, has one on the other side at least as large as
     /// this and the `unread` lots already sent that `held` may not show.
@@ -359,6 +382,14 @@ impl Ticket {
             price_basis,
             note: &self.note,
             exit_only: self.exit_only,
+            parts_total: match &self.part {
+                Some(Part::First(lots)) => Some(u64::from(*lots) * u64::from(self.lot_size)),
+                _ => None,
+            },
+            part_of: match &self.part {
+                Some(Part::Of(first)) => Some(first),
+                _ => None,
+            },
             broker: self.account.as_ref().map(|a| a.adapter.as_str()),
             account_id: self.account.as_ref().map(|a| a.account.as_str()),
         };

@@ -53,6 +53,7 @@ use serde_json::{Value, json};
 use crate::http::Response;
 use crate::live::{OrderBody, overtrading_response};
 use crate::orders::Ready;
+use crate::parts::InParts;
 use crate::{Body, Market, Marks, TickFeed, words};
 
 /// The oldest tick, in seconds, a Practice market order fills at.
@@ -227,6 +228,8 @@ pub struct PracticeDesk {
     /// When the crypto exchange's prices were last applied: funding is paid
     /// when one of its times came since.
     pub crypto_seen: Option<IstDateTime>,
+    /// The orders being sent in parts.
+    pub in_parts: InParts,
 }
 
 /// HTTP 429 `order_rule_blocked` for the eleventh write in a second on one
@@ -598,6 +601,8 @@ impl PracticeDesk {
                 ),
             );
         }
+        let part_of = self.in_parts.counted(order, trader, now);
+        let mut entry = false;
         let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
             let exit = book.is_exit(&request);
             if !exit && !ready.admitted {
@@ -605,7 +610,10 @@ impl PracticeDesk {
             }
             let placed = if exit {
                 book.place(&request, now).map_err(EntryRefusal::Book)
+            } else if part_of == Some(true) {
+                book.place_part(&request, now)
             } else {
+                entry = true;
                 book.place_entry(&request, now)
             };
             match placed {
@@ -614,7 +622,15 @@ impl PracticeDesk {
             }
         });
         match outcome {
-            Ok(Outcome::Placed(placed)) => self.placed(order, &placed),
+            Ok(Outcome::Placed(placed)) => {
+                if part_of.is_some() {
+                    self.in_parts.took(order, entry);
+                } else if trader == Trader::User {
+                    let id = self.public_id(placed.order_id);
+                    self.in_parts.started(id, order, entry, now);
+                }
+                self.placed(order, &placed)
+            }
             Ok(Outcome::Refused(refusal)) => entry_refusal(refusal, &order.symbol),
             Ok(Outcome::NoLongerExit) => position_changed(),
             Err(_) => unavailable(),

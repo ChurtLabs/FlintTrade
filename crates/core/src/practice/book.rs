@@ -533,6 +533,23 @@ impl PracticeBook {
         self.place(request, now).map_err(EntryRefusal::Book)
     }
 
+    /// [`Self::place`] for one more part of an entry the overtrading guard has
+    /// counted already: only its pause after losing trades holds it.
+    ///
+    /// # Errors
+    ///
+    /// [`EntryRefusal`]: the guard's or the book's.
+    pub fn place_part(
+        &mut self,
+        request: &PlaceRequest,
+        now: IstDateTime,
+    ) -> Result<Placed, EntryRefusal> {
+        self.overtrading
+            .admit_part(request.trader, &clean(&request.symbol), now)
+            .map_err(EntryRefusal::Overtrading)?;
+        self.place(request, now).map_err(EntryRefusal::Book)
+    }
+
     /// Places both of `legs`, or neither. Together they are one entry for the
     /// overtrading guard, which keeps it even when the book then refuses.
     ///

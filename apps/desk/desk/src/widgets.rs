@@ -35,6 +35,8 @@ pub enum WidgetKind {
     OrderTicket,
     /// Prices a row each, to place and cancel limit orders with one press.
     Ladder,
+    /// One order sent a part at a time.
+    Parts,
     /// Open positions.
     Positions,
     /// What a broker account holds and can trade with.
@@ -134,6 +136,7 @@ impl WidgetGroup {
                 WidgetKind::Depth,
                 WidgetKind::OrderTicket,
                 WidgetKind::Ladder,
+                WidgetKind::Parts,
             ],
         ),
         (
@@ -227,6 +230,7 @@ impl WidgetKind {
             Self::Depth => desk::WIDGET_DEPTH,
             Self::OrderTicket => desk::WIDGET_ORDER_TICKET,
             Self::Ladder => desk::WIDGET_LADDER,
+            Self::Parts => desk::WIDGET_PARTS,
             Self::Positions => desk::WIDGET_POSITIONS,
             Self::Portfolio => desk::WIDGET_PORTFOLIO,
             Self::Orders => desk::WIDGET_ORDERS,
@@ -287,6 +291,7 @@ impl WidgetKind {
                 | Self::Depth
                 | Self::OrderTicket
                 | Self::Ladder
+                | Self::Parts
                 | Self::Positions
                 | Self::Portfolio
                 | Self::Orders
@@ -360,6 +365,7 @@ impl WidgetKind {
             Self::Depth => crate::panels::depth::NAME,
             Self::OrderTicket => crate::panels::ticket::NAME,
             Self::Ladder => crate::panels::ladder::NAME,
+            Self::Parts => crate::panels::parts::NAME,
             Self::Positions => crate::panels::positions::NAME,
             Self::Portfolio => crate::panels::portfolio::NAME,
             Self::Orders => crate::panels::orders::NAME,
@@ -411,7 +417,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 41);
+        assert_eq!(listed.len(), 42);
         assert!(
             listed
                 .iter()
@@ -437,7 +443,7 @@ mod tests {
                 "Tools"
             ]
         );
-        assert_eq!(WidgetGroup::ALL[0].1.len(), 8);
+        assert_eq!(WidgetGroup::ALL[0].1.len(), 9);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 15);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
