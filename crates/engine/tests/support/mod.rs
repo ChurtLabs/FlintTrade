@@ -12,12 +12,14 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractTerms;
+use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_core::safety::closed::Fill;
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
+use flinttrade_engine::day_limits::DayLimits;
 use flinttrade_engine::http::{InProcess, Request, Response};
 use flinttrade_engine::kill::{
     AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
@@ -95,6 +97,10 @@ pub struct World {
     /// The closing prices by broker key, and what was asked for.
     pub closes: BTreeMap<String, Decimal>,
     pub close_asks: Vec<(String, Date)>,
+    /// Today's price ranges, by broker key.
+    pub ranges: BTreeMap<String, (Decimal, Decimal)>,
+    /// The measures NSE's shares are under.
+    pub measures: BTreeMap<String, Measures>,
     /// The stocks in the F&O ban.
     pub banned: Vec<String>,
     /// The day's Live fills.
@@ -346,6 +352,19 @@ impl ContractListings for Shared {
     }
 }
 
+impl DayLimits for Shared {
+    fn range(&self, key: &str) -> Option<(Decimal, Decimal)> {
+        self.with(|w| {
+            w.order_of.push("range");
+            w.ranges.get(key).copied()
+        })
+    }
+
+    fn measures(&self, symbol: &str) -> Option<Measures> {
+        self.with(|w| w.measures.get(symbol).cloned())
+    }
+}
+
 impl ClosingPrices for Shared {
     fn close_on(&self, key: &str, expiry: Date, _today: Date) -> Option<Decimal> {
         self.with(|w| {
@@ -573,6 +592,7 @@ fn build(
     services.market = Box::new(shared.clone());
     services.feed = Box::new(shared.clone());
     services.contracts = Box::new(shared.clone());
+    services.day_limits = Box::new(shared.clone());
     services.margins = Box::new(shared.clone());
     services.closes = Box::new(shared.clone());
     services.mode_switch = Box::new(shared.clone());

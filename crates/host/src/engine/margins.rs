@@ -27,7 +27,7 @@ pub const UPSTOX_MARGIN: &str = "https://api.upstox.com/v2/charges/margin";
 /// How long one question may take.
 const CALL_LIMIT: Duration = Duration::from_secs(5);
 /// The most bytes read of an answer.
-const ANSWER_LIMIT: usize = 64 << 10;
+pub(super) const ANSWER_LIMIT: usize = 64 << 10;
 
 /// Upstox's margin calculator, asked with a signed-in account's token.
 pub struct UpstoxMargins {
@@ -60,7 +60,8 @@ fn question(opening: &Opening) -> Option<Value> {
     Some(json!({ "instruments": [asked] }))
 }
 
-fn rupees(value: Option<&Value>) -> Option<Decimal> {
+/// A number in rupees, exactly as the answer writes it.
+pub(super) fn rupees(value: Option<&Value>) -> Option<Decimal> {
     let text = match value? {
         Value::Number(number) => number.to_string(),
         Value::String(text) => text.trim().to_owned(),
