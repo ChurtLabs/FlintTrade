@@ -652,8 +652,14 @@ fn what_kotak_cannot_take_is_refused_before_anything_is_sent() {
         (WriteError::UnsupportedProduct, &|order| {
             order.product = "NRML".to_owned();
         }),
-        // Which shares may be funded is not documented.
+        // Funded shares are not sold before they are bought.
         (WriteError::UnsupportedProduct, &|order| {
+            order.product = "MTF".to_owned();
+            order.action = "SELL".to_owned();
+        }),
+        (WriteError::UnsupportedProduct, &|order| {
+            order.symbol = "NIFTY29DEC2626000CE".to_owned();
+            order.exchange = "NFO".to_owned();
             order.product = "MTF".to_owned();
         }),
         (WriteError::UnsupportedProduct, &|order| {
@@ -812,7 +818,13 @@ fn an_exit_over_the_freeze_goes_in_pieces() {
 }
 
 #[test]
-fn funded_shares_can_be_sold() {
+fn funded_shares_can_be_bought_and_sold() {
+    let account = Account::new();
+    let mut order = limit("SBIN", "NSE");
+    order.product = "MTF".to_owned();
+    send(&account, &Write::Place, order.payload()).unwrap();
+    assert_eq!(account.writes(), ["SBIN-EQ MTF B 10"]);
+
     let account = Account::new().holding(SHARE, "MTF", 10);
     let mut order = limit("SBIN", "NSE");
     order.action = "SELL".to_owned();

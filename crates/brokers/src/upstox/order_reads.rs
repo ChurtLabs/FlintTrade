@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::upstox::to_upstox_product;
+use flinttrade_core::codes::Product;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive as _;
 use serde_json::{Map, Number, Value, json};
 
 use super::UpstoxAccount;
 use super::account::PRICE_PATH;
+use super::mapping::is_share;
 use crate::account::{BasketMargin, Call, MarginFor, OrderReads, ReadError};
 use crate::number::parse_decimal;
 use crate::signin::BrokerSession;
@@ -36,10 +38,14 @@ fn number(row: &Map<String, Value>, name: &str) -> Option<Decimal> {
 
 /// `order` as the margin calculator takes it.
 fn asked(order: &MarginFor) -> Result<Value, ReadError> {
+    let product = match order.product {
+        Product::Mtf if is_share(&order.instrument) => "MTF",
+        product => to_upstox_product(product).map_err(|_| ReadError::Unsupported)?,
+    };
     let mut asked = json!({
         "instrument_key": order.instrument,
         "quantity": order.units,
-        "product": to_upstox_product(order.product).map_err(|_| ReadError::Unsupported)?,
+        "product": product,
         "transaction_type": order.side.code(),
     });
     if let Some(price) = order.price {

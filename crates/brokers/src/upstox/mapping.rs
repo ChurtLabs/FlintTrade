@@ -132,15 +132,34 @@ pub fn check_instrument_key(exchange: &str, key: &str) -> Result<(), WriteError>
     }
 }
 
+/// Upstox's word for `product` on the instrument `key` names. Funded shares
+/// (MTF) are bought, or sold to close a position (`allowed`): they are not
+/// sold first, and nothing but a share is funded.
+fn product_on(product: Product, key: &str, allowed: bool) -> Result<&'static str, WriteError> {
+    if product != Product::Mtf {
+        return to_upstox_product(product).map_err(|_| WriteError::UnsupportedProduct);
+    }
+    if allowed && is_share(key) {
+        Ok("MTF")
+    } else {
+        Err(WriteError::UnsupportedProduct)
+    }
+}
+
+/// Whether `key` names a share.
+pub(super) fn is_share(key: &str) -> bool {
+    from_upstox_instrument_key(key)
+        .is_ok_and(|(exchange, _)| matches!(exchange, Exchange::Nse | Exchange::Bse))
+}
+
 /// The fields every place shares (`_validated_core`), checked in its order.
 fn core(order: &PlaceFields, key: &str) -> Result<Vec<(&'static str, Field)>, WriteError> {
     let side =
         Side::from_code(&order.action.to_uppercase()).map_err(|_| WriteError::UnknownSide)?;
     let order_type = order_type(&order.pricetype)?;
     let product = Product::from_code(&order.product.to_uppercase())
-        .ok()
-        .and_then(|product| to_upstox_product(product).ok())
-        .ok_or(WriteError::UnsupportedProduct)?;
+        .map_err(|_| WriteError::UnsupportedProduct)
+        .and_then(|product| product_on(product, key, side == Side::Buy || order.exit_only))?;
     let quantity = whole(&order.quantity, 1).ok_or(WriteError::BadQuantity)?;
     let disclosed = whole(&order.disclosed_quantity, 0).ok_or(WriteError::BadDisclosedQuantity)?;
     if disclosed > quantity {
@@ -458,8 +477,6 @@ pub fn reducing_order(
 ///
 /// [`WriteError::UnsupportedProduct`] for a product Upstox does not have.
 pub fn reducing_request(order: &ReducingOrder) -> Result<Request, WriteError> {
-    // An open margin-trading position may be closed, though FlintTrade does
-    // not open one.
     let product = match Product::from_code(&order.product) {
         Ok(Product::Mtf) => "MTF",
         Ok(product) => to_upstox_product(product).map_err(|_| WriteError::UnsupportedProduct)?,

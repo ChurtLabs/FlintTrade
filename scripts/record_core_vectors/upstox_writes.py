@@ -267,7 +267,29 @@ def _record_places() -> None:
             f"{pricetype} at {price} trigger {trigger}",
             {**base, "pricetype": pricetype, "price": price, "trigger_price": trigger},
         )
-    place("product MTF refused", {**base, "product": "MTF"})
+    place(
+        "product MTF refused",
+        {**base, "product": "MTF"},
+        register="upstox-mtf-orders",
+        rust={
+            "call": "place_order",
+            "params": {
+                "instrument_token": "NSE_EQ|INE000A01011",
+                "quantity": 10,
+                "product": "MTF",
+                "validity": "DAY",
+                "price": 2500.5,
+                "order_type": "LIMIT",
+                "transaction_type": "BUY",
+                "disclosed_quantity": 0,
+                "trigger_price": 0.0,
+                "is_amo": False,
+                "tag": "",
+            },
+            "ids": ["250101000000001"],
+            "id_field": "order_ids",
+        },
+    )
     for validity in (None, "", "DAY", "IOC", "day", " ioc ", "GTT", "EOS", "GTC"):
         place(f"validity {validity!r}", {**base, "validity": validity})
     for quantity in ("1", "75", "1800", "10.0", "1e2", " 5 ", "+3", "0", "-1", "1.5", "abc", ""):

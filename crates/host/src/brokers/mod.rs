@@ -15,6 +15,8 @@
 //!   reads it;
 //! - `POST …/<broker>/<account>/basket-margin` says what several orders would
 //!   block together ([`basket`]);
+//! - `GET …/<broker>/<account>/funded-shares` lists the shares the broker lends
+//!   money to buy ([`funded`]);
 //! - `GET …/<broker>/<account>/approval` says which shares held may be sold,
 //!   `POST …/approval/pin` has the depository send the person their TPIN and
 //!   `POST …/approval/page` gives the page to approve sales on ([`approval`]);
@@ -36,6 +38,7 @@ mod approval;
 mod basket;
 pub mod brackets;
 mod catalogue;
+mod funded;
 pub mod kept;
 pub mod link;
 pub mod live;
@@ -134,6 +137,8 @@ enum Route {
     ApprovalPage(AccountRef),
     /// What several orders would block together.
     BasketMargin(AccountRef),
+    /// The shares the broker lends money to buy.
+    FundedShares(AccountRef),
     /// The depository's form, by its key.
     ApprovalForm(String),
 }
@@ -460,6 +465,7 @@ impl BrokerRoutes {
             (&Method::DELETE, None) => Some(Route::Remove(account)),
             (&Method::POST, Some("login")) => Some(Route::SignIn(account)),
             (&Method::POST, Some("basket-margin")) => Some(Route::BasketMargin(account)),
+            (&Method::GET, Some("funded-shares")) => Some(Route::FundedShares(account)),
             (&Method::GET, Some(name)) => {
                 Reading::named(name).map(|reading| Route::Read(account, reading))
             }
@@ -526,6 +532,7 @@ impl BrokerRoutes {
             Route::Approvals(account) => self.approvals(&read, &account).await,
             Route::ApprovalPin(account) => self.approval_pin(&read, &account).await,
             Route::ApprovalPage(account) => self.approval_page(&read, &account, &body).await,
+            Route::FundedShares(account) => self.funded_shares(&read, &account),
             Route::BasketMargin(account) => self.basket_margin(&read, &account, &body).await,
             Route::ApprovalForm(_) | Route::Callback | Route::List | Route::Catalogue => {
                 return flask_only();

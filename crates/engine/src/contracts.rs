@@ -214,8 +214,43 @@ impl IntradayShares {
     }
 }
 
+/// The shares Upstox lends money to buy (MTF), on both exchanges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FundedShares(BTreeSet<(Exchange, String)>);
+
+impl FundedShares {
+    /// Reads Upstox's unpacked list (`MTF.json`). `None` when it does not
+    /// read as one or names no share.
+    #[must_use]
+    pub fn from_upstox(json: &[u8]) -> Option<Self> {
+        let rows: Vec<Value> = serde_json::from_slice(json).ok()?;
+        let shares: BTreeSet<(Exchange, String)> = rows
+            .iter()
+            .filter(|row| row["mtf_enabled"] != false)
+            .filter_map(|row| {
+                let exchange = match row["segment"].as_str()? {
+                    "NSE_EQ" => Exchange::Nse,
+                    "BSE_EQ" => Exchange::Bse,
+                    _ => return None,
+                };
+                let symbol = row["trading_symbol"].as_str()?.trim();
+                (!symbol.is_empty()).then(|| (exchange, symbol.to_owned()))
+            })
+            .collect();
+        (!shares.is_empty()).then_some(Self(shares))
+    }
+
+    /// Each share's exchange and symbol.
+    pub fn iter(&self) -> impl Iterator<Item = (Exchange, &str)> {
+        self.0
+            .iter()
+            .map(|(exchange, symbol)| (*exchange, symbol.as_str()))
+    }
+}
+
 #[derive(Debug, Default)]
 struct Held {
+    funded: Option<(Date, Arc<FundedShares>)>,
     nse_intraday: Option<(Date, IntradayShares)>,
     bse_intraday: Option<(Date, IntradayShares)>,
     ban: Option<BanList>,
@@ -255,6 +290,23 @@ impl LoadedListings {
             Exchange::Bse => &mut held.bse_intraday,
         };
         *slot = Some((day, shares));
+    }
+
+    /// Takes `shares` as the ones the broker funds from `day` on, replacing
+    /// what was held.
+    pub fn load_funded(&self, day: Date, shares: FundedShares) {
+        self.held
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .funded = Some((day, Arc::new(shares)));
+    }
+
+    /// The shares the broker funds and the day its list is from, which need
+    /// not be today; `None` when no list was read.
+    #[must_use]
+    pub fn funded(&self) -> Option<(Date, Arc<FundedShares>)> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        held.funded.clone()
     }
 
     /// Takes `list` as the ban list, replacing what was held.
@@ -401,6 +453,27 @@ mod tests {
         assert_eq!(IntradayShares::from_upstox(Exchange::Bse, file), None);
         for other in [&b"[]"[..], b"{}", b"<html>", b""] {
             assert_eq!(IntradayShares::from_upstox(Exchange::Nse, other), None);
+        }
+    }
+
+    #[test]
+    fn the_shares_upstox_funds_are_read_whole_or_not_at_all() {
+        let held = LoadedListings::new();
+        assert_eq!(held.funded(), None);
+        let file = br#"[{"segment":"NSE_EQ","trading_symbol":"RELIANCE","mtf_enabled":true},
+            {"segment":"BSE_EQ","trading_symbol":"BAJAJ-AUTO","mtf_bracket":26.5},
+            {"segment":"NSE_EQ","trading_symbol":"SAIL","mtf_enabled":false},
+            {"segment":"NSE_FO","trading_symbol":"SAIL FUT 29 DEC 26"}]"#;
+        let shares = FundedShares::from_upstox(file).expect("a list");
+        held.load_funded(date!(2026 - 12 - 24), shares);
+        let (day, shares) = held.funded().expect("held");
+        assert_eq!(day, date!(2026 - 12 - 24));
+        assert_eq!(
+            shares.iter().collect::<Vec<_>>(),
+            [(Exchange::Nse, "RELIANCE"), (Exchange::Bse, "BAJAJ-AUTO")]
+        );
+        for other in [&b"[]"[..], b"{}", b"<html>", b""] {
+            assert_eq!(FundedShares::from_upstox(other), None);
         }
     }
 

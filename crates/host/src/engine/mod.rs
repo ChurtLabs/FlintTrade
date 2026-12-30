@@ -685,6 +685,11 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             Arc::clone(&clock),
         ));
     }
+    tokio::spawn(contracts::keep_funded_loaded(
+        files.clone(),
+        Arc::clone(&names.upstox),
+        Arc::clone(&clock),
+    ));
     if let Some(accounts) = &wiring.accounts {
         for exchange in [Exchange::Nse, Exchange::Bse] {
             let accounts = Arc::clone(accounts);

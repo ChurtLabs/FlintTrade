@@ -33,7 +33,7 @@ use flinttrade_core::safety::emergency::DispatchResult;
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::{Authorisation, KillSwitch};
 use flinttrade_core::safety::limits::OrderLimits;
-use flinttrade_engine::contracts::LoadedListings;
+use flinttrade_engine::contracts::{FundedShares, LoadedListings};
 use flinttrade_engine::http::Request as EngineRequest;
 use flinttrade_engine::kept::{KeptOrder, Stop, WithEntry};
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
@@ -6399,4 +6399,31 @@ async fn a_baskets_margin_is_read_with_its_hedge_counted() {
     live.desk.session = "nobody".to_owned();
     let (status, _) = live.desk.send("POST", AT, &[], &basket).await;
     assert_eq!(status, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_shares_upstox_funds_are_listed() {
+    const AT: &str = "/api/v1/native/accounts/upstox/main/funded-shares";
+    let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());
+    let mut desk = owned(dir.path(), &stand_in, &clock).await;
+    desk.sign_in().await;
+    let (status, told) = desk.get(AT).await;
+    let refused = json!({"error": "funded_shares_unavailable", "reason": "not_read"});
+    assert_eq!((status, told), (409, refused));
+
+    let file = br#"[{"segment":"NSE_EQ","trading_symbol":"RELIANCE","mtf_enabled":true}]"#;
+    let shares = FundedShares::from_upstox(file).expect("a list");
+    let listed = &desk.accounts.names().upstox;
+    listed.load_funded(date!(2026 - 12 - 24), shares);
+    let (status, told) = desk.get(AT).await;
+    assert_eq!(status, 200, "{told}");
+    let share = json!({"exchange": "NSE", "symbol": "RELIANCE"});
+    assert_eq!(
+        told["data"],
+        json!({"as_of": "2026-12-24", "shares": [share]})
+    );
+    let (_, told) = desk.get(&AT.replace("upstox", "dhan")).await;
+    assert_eq!(told["reason"], "unsupported");
+    desk.session = "nobody".to_owned();
+    assert_eq!(desk.get(AT).await.0, 401);
 }

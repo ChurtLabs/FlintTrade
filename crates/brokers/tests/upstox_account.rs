@@ -697,3 +697,23 @@ fn a_baskets_margin_has_the_hedge_taken_off() {
     );
     assert_eq!(account.most_in_basket(), 20);
 }
+
+#[test]
+fn a_margin_is_read_for_funded_shares_only() {
+    let server = stand_in(&[(
+        200,
+        r#"{"status":"success","data":{"required_margin":265,"final_margin":265}}"#,
+    )]);
+    let account = server.account();
+    let mut funded = margin_for();
+    funded.product = Product::Mtf;
+    assert_eq!(
+        run(account.margin(&session(), &funded)),
+        Err(ReadError::Unsupported),
+        "an option"
+    );
+    funded.instrument = "NSE_EQ|INE002A01018".to_owned();
+    funded.side = Side::Buy;
+    assert_eq!(run(account.margin(&session(), &funded)), Ok(number("265")));
+    assert!(server.sent()[0].contains(r#""product":"MTF""#));
+}

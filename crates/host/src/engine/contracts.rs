@@ -44,7 +44,9 @@ use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_core::codes::Exchange as Code;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::{ContractListing, ListingFault};
-use flinttrade_engine::contracts::{BanList, IntradayShares, LoadedListings, file_day};
+use flinttrade_engine::contracts::{
+    BanList, FundedShares, IntradayShares, LoadedListings, file_day,
+};
 use flinttrade_engine::market::Exchange;
 use reqwest::header::{AUTHORIZATION, HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
 use time::{Date, OffsetDateTime, Time};
@@ -616,6 +618,23 @@ pub async fn keep_intraday_loaded(
         clock,
         move |packed| IntradayShares::from_upstox(exchange, &unpacked(packed)?),
         move |day, shares| listings.load_intraday(exchange, day, shares),
+    )
+    .await;
+}
+
+/// Loads the shares Upstox funds (MTF) into `listings`, and keeps doing so,
+/// forever.
+pub async fn keep_funded_loaded(
+    files: ContractFiles,
+    listings: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+) {
+    keep(
+        files,
+        "MTF".to_owned(),
+        clock,
+        |packed| FundedShares::from_upstox(&unpacked(packed)?),
+        move |day, shares| listings.load_funded(day, shares),
     )
     .await;
 }

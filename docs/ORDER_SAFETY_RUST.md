@@ -288,6 +288,14 @@ is by default on Linux and macOS:
   back a close of the whole account: its orders are cancelled and its positions
   closed, and it is not called finished, as a trigger may still be waiting.
 
+  Funded shares (MTF) are bought at Upstox, Zerodha, TradeSmart, Dhan and
+  Kotak Neo. At Upstox and Kotak Neo they are sold only to close: FlintTrade
+  sends no funded sale that opens. Upstox publishes which shares it funds and
+  FlintTrade lists them; at the others the broker refuses one it does not. Not
+  tried with a real account: any funded order, Upstox's list at its real
+  address, and Dhan's margin of several orders, whose documents and SDK name
+  the answer's figure differently (both are read).
+
   Shares held can be sold only with the depository's approval, unless the
   person signed a DDPI or power of attorney. Dhan and Zerodha have a way in
   their APIs (`flinttrade_brokers::approval`): the person opens the page from
