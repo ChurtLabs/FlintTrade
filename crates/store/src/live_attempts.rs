@@ -12,8 +12,11 @@
 //! whose stop or target still has to be sent must not be forgotten over a
 //! restart.
 //!
+//! And what each account was last seen to hold, so that the next start can
+//! say what changed while FlintTrade was not looking.
+//!
 //! Anything unreadable is an error, never an empty list. Rust owns the schema
-//! from the start (`user_version` 1), and a commit waits for the disk.
+//! from the start (`user_version` 1; 2 added what was seen), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -21,7 +24,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use flinttrade_core::safety::lifecycle::{AttemptNotKept, AttemptRecord, DispatchAttempt};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::sqlite::{self, Durability, OpenOptions};
 
@@ -29,13 +32,14 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "live_attempts.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 1;
+pub const USER_VERSION: i64 = 2;
 
 /// How long a statement waits for a lock. An order waits with it.
 const BUSY: Duration = Duration::from_millis(200);
 
 /// The tables: one row for each attempt, whole, as JSON, and one for each
-/// account (`adapter:account`) that was sent an order and each bracket.
+/// account (`adapter:account`) that was sent an order, each bracket, and what each
+/// account was last seen to hold.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS live_attempts (
     attempt_id TEXT PRIMARY KEY,
@@ -47,6 +51,10 @@ CREATE TABLE IF NOT EXISTS live_accounts (
 CREATE TABLE IF NOT EXISTS live_brackets (
     bracket_id TEXT PRIMARY KEY,
     bracket    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_seen (
+    selector TEXT PRIMARY KEY,
+    held     TEXT NOT NULL
 );
 ";
 
@@ -179,6 +187,41 @@ impl LiveAttemptsDb {
             None => self
                 .connection
                 .execute("DELETE FROM live_brackets WHERE bracket_id = ?1", [id])?,
+        };
+        Ok(())
+    }
+
+    /// What the account `selector` was last seen to hold, as it was kept.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn seen(&self, selector: &str) -> Result<Option<String>, LiveAttemptsError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT held FROM live_seen WHERE selector = ?1",
+                [selector],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Keeps what the account `selector` holds as `text`, or forgets it.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn keep_seen(&self, selector: &str, text: Option<&str>) -> Result<(), LiveAttemptsError> {
+        match text {
+            Some(text) => self.connection.execute(
+                "INSERT INTO live_seen (selector, held) VALUES (?1, ?2)
+                 ON CONFLICT (selector) DO UPDATE SET held = excluded.held",
+                [selector, text],
+            )?,
+            None => self
+                .connection
+                .execute("DELETE FROM live_seen WHERE selector = ?1", [selector])?,
         };
         Ok(())
     }

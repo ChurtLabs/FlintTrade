@@ -36,6 +36,7 @@ use tokio::runtime::Handle;
 use super::Accounts;
 use super::loss_watch::AccountDay;
 use super::names::{Called, Names};
+use super::seen::{Comparisons, Row};
 use crate::link::AccountRef;
 use crate::prices::hub::Clock;
 
@@ -240,6 +241,16 @@ impl LiveReads {
             (format!("{}:{}", place.adapter, place.account), here)
         });
         Some(told.collect())
+    }
+
+    /// Every account signed in here, with its session.
+    pub(super) fn signed_in(&self) -> Vec<(AccountRef, Arc<BrokerSession>)> {
+        self.runtime.block_on(self.accounts.wake());
+        self.accounts.signed_in()
+    }
+
+    pub(super) fn comparisons(&self) -> &Comparisons {
+        &self.accounts.comparisons
     }
 
     pub(super) fn now(&self) -> IstDateTime {
@@ -598,6 +609,39 @@ impl LiveReads {
                 .collect(),
             waiting: books.orders.as_ref()?.iter().any(today::is_working),
         })
+    }
+
+    /// All the account holds, and the session it was read in; `None` unless
+    /// its positions, holdings and trades were read whole and agree.
+    pub(super) fn whole(&self, selector: &str) -> Option<(Arc<BrokerSession>, Vec<Row>)> {
+        let desk = self.desk(selector)?;
+        let books = self.books(&desk)?;
+        let added = books.add_up();
+        let read = books.all_positions && books.holdings.is_some() && books.trades.is_some();
+        if !read || !added.odd.is_empty() {
+            return None;
+        }
+        let at = self.clock.now();
+        let held = added.nets.iter().filter(|net| !net.now.is_zero());
+        let rows = held.map(|net| Row {
+            instrument: net.instrument.clone(),
+            symbol: Self::symbol(&desk.names, net.exchange, &net.instrument, &net.symbol, at),
+            exchange: net.exchange.code().to_owned(),
+            product: net.product.code().to_owned(),
+            quantity: net.now.normalize().to_string(),
+        });
+        Some((Arc::clone(&desk.session), rows.collect()))
+    }
+
+    /// Whether any exchange the account trades on is open.
+    pub(super) fn any_open(&self, selector: &str) -> bool {
+        // Delta Exchange never closes, and no other broker trades there.
+        let crypto = Broker::from_code(selector.split(':').next().unwrap_or_default());
+        let crypto = crypto == Some(Broker::Delta);
+        Venue::ALL
+            .iter()
+            .filter(|venue| venue.runner_schedule().always_open == crypto)
+            .any(|venue| self.open(venue.code(), None))
     }
 
     /// Whether `exchange` trades `symbol` now, or any contract when none is

@@ -64,12 +64,12 @@ fn what_does_not_read_is_an_error() {
         .expect("written");
     assert!(matches!(db.kept(), Err(LiveAttemptsError::Unreadable)));
     db.connection()
-        .execute_batch("PRAGMA user_version = 2")
+        .execute_batch("PRAGMA user_version = 3")
         .expect("newer");
     drop(db);
     assert!(matches!(
         LiveAttemptsDb::open(&path),
-        Err(LiveAttemptsError::Newer(2))
+        Err(LiveAttemptsError::Newer(3))
     ));
 }
 
@@ -101,4 +101,28 @@ fn an_account_sent_an_order_stays_listed_and_one_only_closed_is_not() {
         db.accounts().expect("read"),
         ["upstox:main", "upstox:second"]
     );
+}
+
+#[test]
+fn what_an_account_was_last_seen_to_hold_is_kept_until_it_is_removed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(DB_NAME);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    // A file from before this was kept gains the table.
+    db.connection()
+        .execute_batch("DROP TABLE live_seen; PRAGMA user_version = 1")
+        .expect("as it was");
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    assert_eq!(db.seen("upstox:main").expect("read"), None);
+    db.keep_seen("upstox:main", Some("one")).expect("kept");
+    db.keep_seen("upstox:main", Some("two")).expect("kept");
+    db.keep_seen("dhan:main", Some("other")).expect("kept");
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    let seen = db.seen("upstox:main").expect("read");
+    assert_eq!(seen.as_deref(), Some("two"));
+    db.keep_seen("upstox:main", None).expect("forgotten");
+    assert_eq!(db.seen("upstox:main").expect("read"), None);
+    assert!(db.seen("dhan:main").expect("read").is_some());
 }

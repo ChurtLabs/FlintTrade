@@ -12,7 +12,9 @@
 //!   sign in at once with a pasted token;
 //! - `DELETE …/<broker>/<account>` removes the account;
 //! - `GET …/<broker>/<account>/{funds,holdings,positions,orders,trades}`
-//!   reads it.
+//!   reads it;
+//! - `GET /api/v1/native/accounts/changes` says what changed at the brokers
+//!   while FlintTrade was not looking ([`seen`]).
 //!
 //! Flask still lists the accounts, from the same vault, but leaves out those
 //! at brokers it does not know; they are added here. Its two lists pass
@@ -32,6 +34,7 @@ pub mod live;
 pub mod loss_watch;
 pub mod names;
 pub mod orders;
+pub mod seen;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -66,6 +69,7 @@ const PREFIX: &str = "/ft-api";
 const START: &str = "/api/v1/native/oauth/start";
 const CALLBACK: &str = "/api/v1/native/oauth/callback";
 const ACCOUNTS: &str = "/api/v1/native/accounts";
+const CHANGES: &str = "/api/v1/native/accounts/changes";
 const STATUS: &str = "/api/v1/accounts/status";
 const CATALOGUE: &str = "/api/v1/native/brokers";
 const TOOLS: &str = "/api/v1/broker/mcp";
@@ -109,6 +113,7 @@ enum Route {
     Read(AccountRef, Reading),
     List,
     Catalogue,
+    Changes,
 }
 
 fn plain(path: &str) -> &str {
@@ -393,6 +398,7 @@ impl BrokerRoutes {
             (&Method::GET, CALLBACK) => return Some(Route::Callback),
             (&Method::POST, ACCOUNTS) => return Some(Route::Connect),
             (&Method::GET, ACCOUNTS | STATUS) => return Some(Route::List),
+            (&Method::GET, CHANGES) => return Some(Route::Changes),
             (&Method::GET, CATALOGUE | TOOLS) => return Some(Route::Catalogue),
             _ => {}
         }
@@ -471,6 +477,7 @@ impl BrokerRoutes {
             Route::SignIn(account) => self.connect(&read, &body, Some(account)).await,
             Route::Remove(account) => self.remove(&read, account).await,
             Route::Read(account, reading) => self.read(&read, &account, reading).await,
+            Route::Changes => self.changes(&read).await,
             Route::Callback | Route::List | Route::Catalogue => return flask_only(),
         };
         done.unwrap_or_else(|refused| *refused)
@@ -658,6 +665,20 @@ impl BrokerRoutes {
         let done = Arc::clone(&self.accounts).remove(ask).await;
         done.map(|done| receipt(&done))
             .map_err(|why| Box::new(refused(why)))
+    }
+
+    /// What changed in each account signed in since FlintTrade last looked.
+    async fn changes(
+        &self,
+        request: &flinttrade_engine::Request,
+    ) -> Result<Response<Body>, Refusal> {
+        self.allowed(request, READ_SCOPE)?;
+        self.accounts.wake().await;
+        let told = self.accounts.comparisons.told(&self.accounts.signed_in());
+        Ok(answer(
+            StatusCode::OK,
+            json!({"status": "success", "data": told}),
+        ))
     }
 
     async fn read(

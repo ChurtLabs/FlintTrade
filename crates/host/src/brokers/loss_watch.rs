@@ -23,11 +23,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::brokers::Broker;
 use flinttrade_core::safety::emergency::DispatchResult;
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::mtm::breached;
-use flinttrade_core::session::Venue;
 use flinttrade_engine::order_limits::loss_steps;
 use flinttrade_store::live_attempts::{self, LiveAttemptsDb};
 use flinttrade_store::order_limits::{self, OrderLimitsDb};
@@ -128,13 +126,7 @@ impl WatchedAccounts for LiveDesk {
     }
 
     fn any_open(&self, selector: &str) -> bool {
-        // Delta Exchange never closes, and no other broker trades there.
-        let crypto = Broker::from_code(selector.split(':').next().unwrap_or_default());
-        let crypto = crypto == Some(Broker::Delta);
-        Venue::ALL
-            .iter()
-            .filter(|venue| venue.runner_schedule().always_open == crypto)
-            .any(|venue| self.reads.open(venue.code(), None))
+        self.reads.any_open(selector)
     }
 
     fn open(&self, exchange: &str, symbol: &str) -> bool {
