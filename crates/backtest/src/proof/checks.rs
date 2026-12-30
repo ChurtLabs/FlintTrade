@@ -48,7 +48,8 @@ impl Default for Marks {
 /// One of the eight checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CheckKind {
-    /// Enough trades to spot an edge of the size measured.
+    /// Enough trades to spot an edge of the size measured. One that lost has
+    /// no edge to spot, so the fewest accepted are enough to say so.
     EnoughTrades,
     /// The later dates made money after every cost.
     ProfitAfterCosts,
@@ -211,7 +212,8 @@ pub fn examine(
     let checks = [
         (
             CheckKind::EnoughTrades,
-            trades >= marks.fewest_trades && needed.is_some_and(|needed| trades >= needed),
+            trades >= marks.fewest_trades
+                && needed.map_or(!made(real.net), |needed| trades >= needed),
         ),
         (CheckKind::ProfitAfterCosts, made(real.net)),
         (CheckKind::BothPeriods, net_halves.into_iter().all(made)),

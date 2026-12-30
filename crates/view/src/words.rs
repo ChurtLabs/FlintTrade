@@ -6570,7 +6570,7 @@ pub mod overnight {
     /// A missed check, from the engine's words for passing it.
     fn short_of(check: &str) -> String {
         match check {
-            "had enough trades" => "too few trades",
+            "had enough trades" => "too few trades to be sure of the result",
             "made money after costs" => "no profit after costs",
             "made money in both halves of the days" => "no profit in one half of the days",
             "made money with every cost doubled" => "no profit with every cost doubled",
@@ -6591,10 +6591,26 @@ pub mod overnight {
             "gave better odds than the usual share of big moves" => {
                 "no better odds than the usual share of big moves"
             }
+            "took enough trades" => "it took too few trades",
+            "made money after costs, by more than luck" => {
+                "no profit after costs that luck can't explain"
+            }
+            "did better than taking every trade, by more than luck" => {
+                "no better than taking every trade"
+            }
+            "did better than taking as many at random" => "no better than taking as many at random",
+            "gave better odds than the usual share of winners" => {
+                "no better odds than the usual share of winners"
+            }
             other => return format!("not shown that it {other}"),
         }
         .to_owned()
     }
+    /// The strategy made no trade, so nothing could be checked.
+    pub const NEVER_TRADED: &str = "Never traded";
+    /// Under it.
+    pub const NEVER_TRADED_DETAIL: &str = "The strategy made no trade on the days it was tested \
+        on, so there is nothing to judge. Its rules may never come true on these shares.";
     /// It was not tested.
     pub const BROKEN: &str = "Could not be tested";
     /// Under it: no fault of the strategy.
@@ -6620,6 +6636,10 @@ pub mod overnight {
     pub const LEARNS_PAST: &str = "learns from the days before";
     /// One that also sees how today has gone.
     pub const LEARNS_TODAY: &str = "learns from the days before and from today so far";
+    /// A chooser that goes by how far the day is expected to move.
+    pub const WIDE_OR_CALM: &str = "takes only the trades of wide days, or only those of calm days";
+    /// A chooser that learns.
+    pub const LEARNS_TRADES: &str = "learns from the strategy's past trades";
     /// One setting changed.
     #[must_use]
     pub fn changed(setting: &str, value: &str) -> String {

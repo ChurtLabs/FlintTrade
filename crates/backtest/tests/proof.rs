@@ -348,6 +348,20 @@ fn trades_on_plain_noise_do_not_pass() {
         walk_forward("noise", &cases, &versions, &plan(), &mut Memory::default()).expect("walk");
     let report = examine(&walk, &cases, &versions, &simple, &marks()).expect("report");
     assert!(!report.passed());
+    // Its trades show that it loses, so more of them would add nothing.
+    assert_eq!(report.trades_needed, None, "{report:?}");
+    assert!(report.trades >= marks().fewest_trades);
+    assert!(
+        report
+            .failed()
+            .all(|failed| failed != CheckKind::EnoughTrades)
+    );
+    let strict = Marks {
+        fewest_trades: report.trades + 1,
+        ..marks()
+    };
+    let few = examine(&walk, &cases, &versions, &simple, &strict).expect("report");
+    assert!(few.failed().any(|failed| failed == CheckKind::EnoughTrades));
     for check in [CheckKind::ManyTries, CheckKind::ProfitAfterCosts] {
         assert!(
             report.failed().any(|failed| failed == check),

@@ -8,14 +8,15 @@ use std::cell::{Cell, RefCell};
 use flinttrade_agent::ProveError;
 use flinttrade_agent::forecast::{Hours, Method as _, Weighted, questions};
 use flinttrade_agent::night::{
-    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Report, StrategyChoosers,
-    Week, Window, neighbours, run,
+    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Playbooks, Report,
+    StrategyChoosers, Week, Window, neighbours, run,
 };
 use flinttrade_backtest::playbooks::opening_range;
-use flinttrade_backtest::proof::FoldPlan;
+use flinttrade_backtest::proof::{self, FoldPlan, Marks, Seal, Version};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::tries::{TryHistory, TryRecord};
-use flinttrade_strategy::file::{Clock, Setting, SettingKind};
+use flinttrade_strategy::code;
+use flinttrade_strategy::file::{Clock, Setting, SettingKind, StrategyFile};
 use support::{FIRST_DAY, Tries, at, market};
 use time::macros::{date, time};
 use time::{Date, Duration};
@@ -318,6 +319,65 @@ fn the_choosers_of_a_saved_strategy_are_tested_on_its_own_trades() {
     let tried = &record.tried["chooser: saved strategy 3"];
     assert_eq!(tried.len(), versions.len());
     assert_eq!(record.tried.len(), 1, "the averages are not a try");
+}
+
+#[test]
+fn a_strategy_that_never_trades_is_reported_as_that() {
+    let candles = market(400, 9, |_, _| 0.002);
+    let mut file = opening_range().simple;
+    let rules = "strategy(\"Never\", candle=\"5m\", holding=\"intraday\")\n\n\
+                 def on_candle():\n    if close < 0:\n        buy(equity_percent=50)\n";
+    let never = code::read(rules).expect("rules");
+    let plan = FoldPlan {
+        train_days: 100,
+        gap_days: 5,
+        test_days: 40,
+        anchored: true,
+    };
+    let sealed = FIRST_DAY + Duration::days(390);
+    let ends = |file: &StrategyFile| -> Vec<Finding> {
+        let case = proof::Case {
+            setup: support::share("A"),
+            candles: candles.clone(),
+        };
+        let (cases, _) = Seal::close(vec![case], sealed);
+        let list: [Box<dyn Challenger>; 2] = [
+            Box::new(Playbooks {
+                name: "saved strategy 3".into(),
+                cases,
+                versions: vec![Version::of_file("as saved", file.clone())],
+                simple: Version::of_file("simple", opening_range().simple),
+                plan,
+                marks: Marks::default(),
+            }),
+            Box::new(StrategyChoosers {
+                name: "saved strategy 3".into(),
+                file: file.clone(),
+                markets: vec![(support::share("A"), candles.clone().into())],
+                questions: questions("A", &candles, &Hours::nse_cash(), None).into(),
+                plan,
+                sealed,
+            }),
+        ];
+        let mut record = Tries::default();
+        let (report, _) = night(&list, &mut record, at(NEXT, time!(01:00)), 99);
+        let ended = report.tested.into_iter().map(|tested| match tested.ending {
+            Ending::Failed(found) => found,
+            other => panic!("{other:?}"),
+        });
+        ended.collect()
+    };
+    let only = [("made a trade".to_owned(), false)];
+    let found = ends(&never);
+    assert_eq!(found[0].version, "as saved");
+    assert_eq!(found[0].checks, only);
+    assert_eq!(found[1].version, "", "no chooser had anything to choose");
+    assert_eq!(found[1].checks, only);
+
+    // One that trades gets the checks themselves.
+    file.name = "Trades".into();
+    let found = ends(&file);
+    assert_eq!((found[0].checks.len(), found[1].checks.len()), (9, 5));
 }
 
 #[test]

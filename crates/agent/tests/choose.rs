@@ -292,7 +292,8 @@ fn a_strategys_trades_become_cases_and_only_where_a_forecast_was_known() {
     ];
     // At the market once the candle that ends at 10:00 has finished.
     let at_open = code::read(AT_OPEN).expect("rules");
-    let found = raised(&setup, &candles, &at_open, &forecasts).expect("cases");
+    let found = raised(&setup, &candles, &at_open, &forecasts);
+    let found = found.expect("a replay").expect("trades");
     let days: Vec<Date> = found.iter().map(|case| case.day).collect();
     assert_eq!(days, [day, day + Duration::DAY]);
     assert_eq!(found[0].known_at, at(day, time!(10:00)));
@@ -312,11 +313,19 @@ fn a_strategys_trades_become_cases_and_only_where_a_forecast_was_known() {
         code::read(&AT_OPEN.replace("equity_percent=50", "equity_percent=50, trigger=close"));
     let stop = stop.expect("rules");
     let ran = StrategyReplay::run(&setup, &candles, &stop).expect("a replay");
-    let found = raised(&setup, &candles, &stop, &forecasts).expect("cases");
+    let found = raised(&setup, &candles, &stop, &forecasts);
+    let found = found.expect("a replay").expect("trades");
     assert!(!found.is_empty());
     for case in found {
         let opened = ran.replay.trades.iter().map(|trade| trade.opened_at);
         let opened = opened.filter(|at| at.date() == case.day).min();
         assert!(Some(case.known_at) < opened, "{case:?}");
     }
+
+    // Trades without a forecast are no cases, and no trades are not that.
+    let found = raised(&setup, &candles, &at_open, &[]).expect("a replay");
+    assert_eq!(found, Some(Vec::new()));
+    let never = code::read(&AT_OPEN.replace("equity_percent=50", "equity_percent=0.000001"));
+    let found = raised(&setup, &candles, &never.expect("rules"), &forecasts);
+    assert_eq!(found.expect("a replay"), None);
 }
