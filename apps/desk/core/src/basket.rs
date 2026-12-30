@@ -12,10 +12,12 @@
 //! Placing the basket turns every leg into an order for
 //! the desk's `order_gate::submit`, one order per leg; in Practice the gate
 //! sends each to the engine's Practice account, an option at a limit just
-//! past the best price. Only the expiry that trades now trades (the desk's options carry no
-//! expiry of their own), so a basket with a leg on a later expiry, or a leg
-//! that would carry more lots than one order may, is refused whole before
-//! any leg is sent.
+//! past the best price. The legs sold wait until every leg bought has
+//! filled ([`sells_wait`]), and a leg not sent stays in the basket until the
+//! person places it again. Only the expiry that trades now trades (the
+//! desk's options carry no expiry of their own), so a basket with a leg on a
+//! later expiry, or a leg that would carry more lots than one order may, is
+//! refused whole before any leg is sent.
 
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
@@ -23,9 +25,41 @@ use flinttrade_core::options::payoff::LegKind;
 use flinttrade_view::words::desk;
 
 use crate::instrument::Instrument;
-use crate::order_gate::{self, DeskOrder, Intent, Source};
+use crate::order_gate::{self, DeskOrder, Intent, Outcome, Source};
 pub use crate::order_gate::{MIN_LOTS, max_lots};
 use crate::underlying::{Strike, Underlying, step_along};
+
+/// One leg's order, and the leg it is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegOrder {
+    /// The leg's id in the basket.
+    pub leg: u64,
+    /// Its order.
+    pub order: DeskOrder,
+}
+
+/// Whether a leg's order is with the engine, or may be, so that sending the
+/// leg again would trade it twice.
+#[must_use]
+pub const fn went(outcome: &Outcome) -> bool {
+    !matches!(outcome, Outcome::Refused(_) | Outcome::EngineRefused(_))
+}
+
+/// Why the legs to sell wait, given what became of each leg bought: the
+/// first that has not filled, by name. `None` when they all have, or none
+/// was to be bought, and the legs to sell may go.
+#[must_use]
+pub fn sells_wait<'a>(bought: impl IntoIterator<Item = (&'a str, &'a Outcome)>) -> Option<String> {
+    bought.into_iter().find_map(|(symbol, outcome)| {
+        let why = match outcome {
+            Outcome::Filled { .. } => return None,
+            Outcome::Resting { .. } | Outcome::Accepted { .. } | Outcome::Sent => desk::HEDGE_OPEN,
+            Outcome::Refused(_) | Outcome::EngineRefused(_) => desk::HEDGE_REFUSED,
+            Outcome::Unknown => desk::HEDGE_UNKNOWN,
+        };
+        Some(format!("{symbol}: {why}"))
+    })
+}
 
 /// The most legs a basket holds.
 pub const MAX_LEGS: usize = 20;
@@ -94,6 +128,8 @@ pub enum NotAdded {
     Full,
     /// Its legs are on another index or share.
     OtherUnderlying,
+    /// It is being placed, so it holds still.
+    Placing,
 }
 
 impl NotAdded {
@@ -103,6 +139,7 @@ impl NotAdded {
         match self {
             Self::Full => desk::BASKET_FULL,
             Self::OtherUnderlying => desk::BASKET_OTHER_UNDERLYING,
+            Self::Placing => desk::PLACING_BASKET,
         }
     }
 }
@@ -137,6 +174,8 @@ pub struct Basket {
     next_id: u64,
     multiplier: u32,
     note: String,
+    placing: bool,
+    held: Option<String>,
 }
 
 impl Default for Basket {
@@ -146,11 +185,44 @@ impl Default for Basket {
             next_id: 1,
             multiplier: 1,
             note: String::new(),
+            placing: false,
+            held: None,
         }
     }
 }
 
 impl Basket {
+    /// Whether it is being placed: its legs are on their way, and those to
+    /// sell wait for the ones bought.
+    #[must_use]
+    pub const fn placing(&self) -> bool {
+        self.placing
+    }
+
+    /// Why the legs still in it were not sent, until it is placed again or
+    /// emptied.
+    #[must_use]
+    pub fn held(&self) -> Option<&str> {
+        self.held.as_deref()
+    }
+
+    /// Starts placing it.
+    pub fn start_placing(&mut self) {
+        self.placing = true;
+        self.held = None;
+    }
+
+    /// Ends placing it: the legs that `went` leave it, and the rest stay,
+    /// with `why`. The basket is emptied with the last.
+    pub fn placed(&mut self, went: &[u64], why: Option<String>) {
+        self.placing = false;
+        self.held = why;
+        self.legs.retain(|l| !went.contains(&l.id));
+        if self.legs.is_empty() {
+            self.clear();
+        }
+    }
+
     /// The legs, in the order they were added.
     #[must_use]
     pub fn legs(&self) -> &[BasketLeg] {
@@ -194,8 +266,12 @@ impl Basket {
     ///
     /// # Errors
     ///
-    /// Why it did not go in: the basket is full, or on something else.
+    /// Why it did not go in: the basket is full, on something else, or on
+    /// its way.
     pub fn add(&mut self, new: NewLeg) -> Result<u64, NotAdded> {
+        if self.placing {
+            return Err(NotAdded::Placing);
+        }
         if !self.is_empty() && self.underlying() != new.underlying {
             return Err(NotAdded::OtherUnderlying);
         }
@@ -247,6 +323,7 @@ impl Basket {
         self.legs.retain(|l| l.id != id);
         if self.legs.is_empty() {
             self.note.clear();
+            self.held = None;
         }
     }
 
@@ -255,6 +332,7 @@ impl Basket {
         self.legs.clear();
         self.multiplier = 1;
         self.note.clear();
+        self.held = None;
     }
 
     /// Buy becomes sell, sell becomes buy.
@@ -319,7 +397,7 @@ impl Basket {
     /// # Errors
     ///
     /// The [`BasketRefusal`] that says why nothing is sent.
-    pub fn orders(&self, tradable: IstDateTime) -> Result<Vec<DeskOrder>, BasketRefusal> {
+    pub fn orders(&self, tradable: IstDateTime) -> Result<Vec<LegOrder>, BasketRefusal> {
         if self.legs.is_empty() {
             return Err(BasketRefusal::Empty);
         }
@@ -342,17 +420,18 @@ impl Basket {
         let side = |side| self.legs.iter().filter(move |l| l.side == side);
         Ok(side(Side::Buy)
             .chain(side(Side::Sell))
-            .map(|l| {
-                DeskOrder::new(
+            .map(|l| LegOrder {
+                leg: l.id,
+                order: DeskOrder::new(
                     Intent::Trade {
                         instrument: l.instrument(),
                         side: l.side,
                         lots: self.order_lots(l),
                     },
-                    Source::Button,
+                    Source::Basket,
                 )
                 .with_note(&self.note)
-                .at_market(true)
+                .at_market(true),
             })
             .collect())
     }
@@ -394,7 +473,7 @@ mod tests {
         let orders = b.orders(expiry(15)).expect("orders");
         assert_eq!(orders.len(), 2);
         for order in &orders {
-            assert_eq!(order.note, "Credit spread: range day expected.");
+            assert_eq!(order.order.note, "Credit spread: range day expected.");
         }
         b.clear();
         assert_eq!(b.note(), "");
@@ -581,7 +660,7 @@ mod tests {
         .expect("added");
         b.add_multiplier(1);
         let orders = b.orders(now).expect("orders");
-        let intents: Vec<Intent> = orders.iter().map(|o| o.intent).collect();
+        let intents: Vec<Intent> = orders.iter().map(|o| o.order.intent).collect();
         assert_eq!(
             intents,
             vec![
@@ -607,7 +686,7 @@ mod tests {
         assert!(
             orders
                 .iter()
-                .all(|o| o.source == Source::Button && o.at_market)
+                .all(|o| o.order.source == Source::Basket && o.order.at_market)
         );
         // A leg on a later expiry refuses the whole basket.
         let mut later = b.clone();
@@ -628,6 +707,76 @@ mod tests {
             BasketRefusal::TooManyLots,
         ] {
             assert!(refusal.words().ends_with('.'));
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn legs_to_sell_wait_until_every_leg_bought_has_filled() {
+        let filled = Outcome::Filled {
+            order_id: "1".to_owned(),
+            warning: String::new(),
+        };
+        let resting = Outcome::Resting {
+            order_id: "2".to_owned(),
+            warning: String::new(),
+        };
+        let refused = Outcome::EngineRefused("No room.".to_owned());
+        assert_eq!(sells_wait([]), None, "nothing to buy first");
+        assert_eq!(sells_wait([("A", &filled), ("B", &filled)]), None);
+        for (outcome, why) in [
+            (&resting, desk::HEDGE_OPEN),
+            (&refused, desk::HEDGE_REFUSED),
+            (&Outcome::Unknown, desk::HEDGE_UNKNOWN),
+        ] {
+            assert_eq!(
+                sells_wait([("A", &filled), ("B", outcome)]),
+                Some(format!("B: {why}"))
+            );
+        }
+        // A leg that went, or may have, is never sent twice.
+        assert!(went(&filled) && went(&resting) && went(&Outcome::Unknown));
+        assert!(!went(&refused));
+        assert!(!went(&Outcome::Refused(order_gate::Refusal::NoMode)));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_basket_on_its_way_takes_no_leg_and_keeps_what_was_not_sent() {
+        let mut b = Basket::default();
+        let sold = b.add(call(Side::Sell, 24_000, 1)).expect("added");
+        let bought = b.add(call(Side::Buy, 24_200, 1)).expect("added");
+        b.add_multiplier(1);
+        b.set_note("Range day.");
+        b.start_placing();
+        assert_eq!(
+            b.add(call(Side::Sell, 24_000, 1)),
+            Err(NotAdded::Placing),
+            "it would sell more than its hedge covers"
+        );
+        b.placed(&[bought], Some("Not filled.".to_owned()));
+        assert_eq!(b.held(), Some("Not filled."));
+        assert_eq!(b.legs().iter().map(|l| l.id).collect::<Vec<_>>(), [sold]);
+        assert_eq!((b.multiplier(), b.note()), (2, "Range day."));
+        b.start_placing();
+        assert_eq!(b.held(), None, "it is tried again");
+        b.placed(&[sold], None);
+        assert_eq!((b.is_empty(), b.multiplier(), b.note()), (true, 1, ""));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_restart_sends_no_leg_that_was_waiting() {
+        // The basket is in memory only: closing the desk while the bought
+        // legs fill drops the ones to sell, and a new run has nothing to
+        // place until the person fills the basket again.
+        let b = Basket::default();
+        assert!(b.is_empty() && b.held().is_none());
+        for source in [
+            include_str!("basket.rs"),
+            include_str!("../../desk/src/basket.rs"),
+            include_str!("../../desk/src/panels/basket.rs"),
+        ] {
+            for kept in [concat!("Serial", "ize"), concat!("std::", "fs")] {
+                assert!(!source.contains(kept), "{kept}");
+            }
         }
     }
 }

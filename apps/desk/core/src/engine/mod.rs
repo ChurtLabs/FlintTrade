@@ -11,6 +11,7 @@
 pub mod client;
 pub mod http;
 pub mod launch;
+pub mod mode_step;
 pub mod stream;
 
 use std::sync::Arc;

@@ -248,6 +248,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             ),
             clock: Arc::new(SystemClock),
             flask: link,
+            names: brokers::names::Names::default(),
         });
         accounts = Some(routes);
         link = over;

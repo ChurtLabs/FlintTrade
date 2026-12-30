@@ -168,7 +168,10 @@ is by default on Linux and macOS:
   API key, an AI or a strategy cannot do either. The audit log keeps it as
   `ORDER_OUTCOME_SETTLED`. A broker lists only the orders still working and
   those of today, so for an order from an earlier day the answer says so
-  (`sent_before_today`), and the positions must be looked at too.
+  (`sent_before_today`), and the positions must be looked at too. The same
+  read says what the daily loss limit did to the account today
+  (`loss_close`: `done`, `unfinished` or nothing), so that the person is told
+  of a close they did not press.
 
   Exit-all on one account closes it as the kill switch's second button does,
   without turning the switch on: it cancels every waiting order, closes every

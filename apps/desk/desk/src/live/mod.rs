@@ -8,7 +8,7 @@
 //! status and the feed's status, every price an exact decimal and every
 //! time IST. The desk opens no connection to any broker.
 //!
-//! While the desk is in Practice ([`crate::practice`]), [`LiveFeed`] runs
+//! While the desk is in Practice or Live ([`crate::practice`]), [`LiveFeed`] runs
 //! the stream on its own thread ([`source::run`]): it finds the connected
 //! Upstox account in the engine's broker accounts, reads NIFTY's
 //! instruments by FlintTrade's ids (`GET /api/v1/prices/instruments`),
@@ -22,7 +22,7 @@
 //! The quotes land on the UI thread in [`crate::market::Market::live`]
 //! ([`prices::LivePrices`]).
 //!
-//! When Practice ends, the engine session ends or the desk locks, the
+//! When the mode ends, the engine session ends or the desk locks, the
 //! stream is closed and the live market cleared. Nothing here places,
 //! changes or cancels an order, and nothing here holds a broker
 //! credential: the only secret on the stream is the desk's own engine
@@ -127,14 +127,14 @@ impl LiveFeed {
         desk_shows(watched, self.links.read(cx))
     }
 
-    /// Starts in Practice, stops outside it.
+    /// Starts in Practice or Live, stops while no mode is in effect.
     fn follow(&mut self, cx: &mut Context<'_, Self>) {
-        let in_practice = self.practice.read(cx).in_practice();
+        let in_mode = self.practice.read(cx).mode().is_some();
         let reader = self.engine.read(cx).reader();
-        if !in_practice {
+        if !in_mode {
             self.ended_for = None;
         }
-        match (in_practice, reader, self.running.is_some()) {
+        match (in_mode, reader, self.running.is_some()) {
             (true, Some(reader), false) if self.ended_for != Some(reader.generation) => {
                 self.start(reader, cx);
             }

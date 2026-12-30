@@ -7,7 +7,7 @@
 
 use flinttrade_view::{
     en_in,
-    words::{self, desk, practice as practice_words, top_bar},
+    words::{self, desk, live_order, practice as practice_words, top_bar},
 };
 use time::Date;
 
@@ -48,6 +48,7 @@ fn source(source: Source) -> &'static str {
     match source {
         Source::Button => desk::FROM_BUTTON,
         Source::Hotkey => desk::FROM_HOTKEY,
+        Source::Basket => desk::FROM_BASKET,
     }
 }
 
@@ -71,6 +72,7 @@ pub fn outcome_word(outcome: &Outcome) -> &'static str {
         Outcome::Sent => practice_words::OUTCOME_SENT,
         Outcome::Filled { .. } => practice_words::OUTCOME_FILLED,
         Outcome::Resting { .. } => practice_words::OUTCOME_RESTING,
+        Outcome::Accepted { .. } => live_order::OUTCOME_ACCEPTED,
         Outcome::Unknown => practice_words::OUTCOME_UNKNOWN,
     }
 }
@@ -81,7 +83,9 @@ pub fn tone(outcome: &Outcome) -> Tone {
     match outcome {
         Outcome::Refused(_) | Outcome::EngineRefused(_) => Tone::Refused,
         Outcome::Filled { .. } => Tone::Filled,
-        Outcome::Sent | Outcome::Resting { .. } | Outcome::Unknown => Tone::Open,
+        Outcome::Sent | Outcome::Resting { .. } | Outcome::Accepted { .. } | Outcome::Unknown => {
+            Tone::Open
+        }
     }
 }
 
@@ -98,7 +102,7 @@ fn row(e: &Entry) -> Row {
         },
         outcome: outcome_word(&e.outcome),
         tone: tone(&e.outcome),
-        reason: e.outcome.words(),
+        reason: e.outcome.words(e.mode),
         source: source(e.source),
     }
 }

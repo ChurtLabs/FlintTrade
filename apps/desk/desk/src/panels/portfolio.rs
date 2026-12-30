@@ -197,25 +197,10 @@ const fn tone(tone: view::Tone) -> Tone {
     }
 }
 
-/// The widget's view as a board, `tab` the one shown.
-fn board(view: view::View, tab: Tab) -> Board {
-    let choices = |group, list: Vec<(String, bool)>| {
-        (!list.is_empty()).then(|| Choices {
-            group,
-            choices: list
-                .into_iter()
-                .map(|(label, chosen)| Choice { label, chosen })
-                .collect(),
-        })
-    };
-    let read_at = view.read_at;
-    let tabs = view
-        .tabs
-        .into_iter()
-        .zip(Tab::ALL)
-        .map(|(label, one)| (label, one == tab))
-        .collect();
-    let body = match view.sheet.body {
+/// `sheet` as a board, read at `read_at`; an empty one is drawn with `art`.
+#[must_use]
+pub fn sheet_board(sheet: view::Sheet, read_at: Option<String>, art: Art) -> Board {
+    let body = match sheet.body {
         view::Body::Table { columns, rows } => Body::Table(Table {
             columns: columns
                 .into_iter()
@@ -237,7 +222,7 @@ fn board(view: view::View, tab: Tab) -> Board {
                             text: cell.text,
                             tone: tone(cell.tone),
                             note: cell.note,
-                            press: None,
+                            press: cell.press,
                         })
                         .collect()
                 })
@@ -246,12 +231,12 @@ fn board(view: view::View, tab: Tab) -> Board {
         view::Body::Empty { heading, detail } => Body::Empty {
             heading,
             detail,
-            art: Art::Box,
+            art,
         },
         view::Body::Note(text) => Body::Note { text },
     };
     Board {
-        summary: view.sheet.summary.map(|(total, parts)| Summary {
+        summary: sheet.summary.map(|(total, parts)| Summary {
             label: total.label,
             value: total.value,
             tone: tone(total.tone),
@@ -261,11 +246,33 @@ fn board(view: view::View, tab: Tab) -> Board {
                 .map(|f| Figure::new(f.label, f.value).toned(tone(f.tone)))
                 .collect(),
         }),
+        body,
+        foot: sheet.foot,
+        ..Board::default()
+    }
+}
+
+/// The widget's view as a board, `tab` the one shown.
+fn board(view: view::View, tab: Tab) -> Board {
+    let choices = |group, list: Vec<(String, bool)>| {
+        (!list.is_empty()).then(|| Choices {
+            group,
+            choices: list
+                .into_iter()
+                .map(|(label, chosen)| Choice { label, chosen })
+                .collect(),
+        })
+    };
+    let tabs = view
+        .tabs
+        .into_iter()
+        .zip(Tab::ALL)
+        .map(|(label, one)| (label, one == tab))
+        .collect();
+    Board {
         tabs: choices(Group::Tab, tabs),
         account: choices(Group::Account, view.accounts),
-        body,
-        foot: view.sheet.foot,
-        ..Board::default()
+        ..sheet_board(view.sheet, view.read_at, Art::Box)
     }
 }
 

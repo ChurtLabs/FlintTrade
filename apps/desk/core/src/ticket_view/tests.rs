@@ -80,6 +80,8 @@ fn confirmed() -> Result<(), Blocked> {
 fn context<'a>(mode: Option<Mode>, live: &'a LivePrices, last: Option<&'a Entry>) -> Context<'a> {
     Context {
         mode,
+        live_open: false,
+        account: None,
         check: confirmed(),
         halt: None,
         held: None,
@@ -146,7 +148,7 @@ fn an_option_at_the_market_goes_just_past_the_best_price() {
     old.apply(&book, later(-31));
     assert_eq!(build(&f, &context(practice, &old, None)).price, "179.25");
     // It is for one order: another instrument or a sent order drops it.
-    let asked = order(&f, practice).expect("order");
+    let asked = order(&f, practice, false).expect("order");
     assert!(asked.at_market);
     f.sent();
     assert!(!f.at_market);
@@ -239,8 +241,8 @@ fn live_is_shown_locked_and_sends_nothing() {
         for side in [Side::Buy, Side::Sell] {
             for lots in ["1", "2", "5", "900", "x"] {
                 let f = form(instrument, side, lots);
-                assert_eq!(intent(&f, Some(Mode::Live)), Err(Block::LiveLocked));
-                assert_eq!(order(&f, Some(Mode::Live)), Err(Block::LiveLocked));
+                assert_eq!(intent(&f, Some(Mode::Live), false), Err(Block::LiveLocked));
+                assert_eq!(order(&f, Some(Mode::Live), false), Err(Block::LiveLocked));
                 // Even with the engine's word, a price in the band and no
                 // halt, the Live ticket has no button to press.
                 let mut cx = context(Some(Mode::Live), &live_prices, None);
@@ -261,10 +263,10 @@ fn live_is_shown_locked_and_sends_nothing() {
     }
     // Practice and no mode do make an order, for the gate to decide.
     let f = form(CALL, Side::Buy, "2");
-    assert!(intent(&f, Some(Mode::Practice)).is_ok());
-    assert!(intent(&f, None).is_ok());
+    assert!(intent(&f, Some(Mode::Practice), false).is_ok());
+    assert!(intent(&f, None, false).is_ok());
     // And the gate refuses a Live mode on its own as well.
-    let o = order(&f, Some(Mode::Practice)).expect("order");
+    let o = order(&f, Some(Mode::Practice), false).expect("order");
     let mut account = Account::default();
     let decided = order_gate(
         &o,
@@ -275,6 +277,56 @@ fn live_is_shown_locked_and_sends_nothing() {
         &mut account,
     );
     assert_eq!(decided, Decision::Refused(Refusal::NoMode));
+}
+
+fn upstox() -> crate::live_account::LiveAccount {
+    crate::live_account::LiveAccount {
+        id: crate::engine::client::AccountId {
+            adapter: "upstox".to_owned(),
+            account: "AB12CD".to_owned(),
+        },
+        name: "Upstox ••••12CD".to_owned(),
+    }
+}
+
+#[test]
+fn once_live_is_open_the_ticket_sends_a_limit_to_the_picked_account() {
+    let (live_prices, to) = (live(), upstox());
+    let open = |f: &Form, account| {
+        let mut cx = context(Some(Mode::Live), &live_prices, None);
+        cx.live_open = true;
+        cx.account = account;
+        cx.check = Ok(());
+        build(f, &cx)
+    };
+    for instrument in [Instrument::NIFTY_FUT, CALL] {
+        let v = open(&form(instrument, Side::Buy, "2"), Some(&to));
+        assert!(v.send_enabled && v.gate_ready, "{v:?}");
+        assert_eq!(v.send, "BUY in Live");
+        assert_eq!(v.gate, w::READY_LIVE);
+        assert_eq!(v.live.0, "Live");
+        assert!(v.live.1.contains("Upstox ••••12CD") && v.live.1.contains("real money"));
+    }
+    // With no account the gate refuses it and says so.
+    let v = open(&form(CALL, Side::Buy, "2"), None);
+    assert!(!v.gate_ready);
+    assert_eq!(v.gate, live_words::NO_ACCOUNT);
+    // A limit that does not read sends nothing.
+    let mut f = form(CALL, Side::Buy, "2");
+    f.limit = "12x".to_owned();
+    assert_eq!(
+        order(&f, Some(Mode::Live), true),
+        Err(Block::Limit(PriceProblem::NotRead))
+    );
+    assert!(!open(&f, Some(&to)).send_enabled);
+    // One that does goes with the order; Practice never takes it.
+    f.limit = "180.02".to_owned();
+    let limit = |mode, open| order(&f, Some(mode), open).expect("order").limit;
+    assert_eq!(limit(Mode::Live, true), Some(d("180.02")));
+    assert_eq!(limit(Mode::Practice, true), None);
+    // A sent order takes its limit with it.
+    f.sent();
+    assert!(f.limit.is_empty());
 }
 
 #[test]
@@ -389,7 +441,7 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
     assert_eq!(v.lots_note.as_deref(), Some(w::LOTS_HELD_HIGH));
     assert_eq!(v.lots, "900");
     assert!(matches!(
-        intent(&f, Some(Mode::Practice)),
+        intent(&f, Some(Mode::Practice), false),
         Ok(Intent::Trade { lots: 5, .. })
     ));
     assert!(f.settle(Some(d("0.05"))));
@@ -410,7 +462,7 @@ fn prices_snap_to_the_tick_and_lots_to_the_gates_limits() {
     let v = view(&f, Some(Mode::Practice));
     assert_eq!(v.problems, vec![w::LOTS_NOT_READ.to_owned()]);
     assert!(!v.send_enabled);
-    assert_eq!(intent(&f, Some(Mode::Practice)), Err(Block::Lots));
+    assert_eq!(intent(&f, Some(Mode::Practice), false), Err(Block::Lots));
     assert!(!f.settle(Some(d("0.05"))));
     assert_eq!(f.lots, "2.5");
     assert!(f.step_lots(1));
@@ -450,7 +502,7 @@ fn the_note_goes_with_the_order_and_belongs_to_its_instrument() {
     let mut f = form(CALL, Side::Buy, "1");
     assert!(f.set_note("Breakout on volume."));
     assert!(!f.set_note("Breakout on volume."));
-    let sent = order(&f, Some(Mode::Practice)).expect("order");
+    let sent = order(&f, Some(Mode::Practice), false).expect("order");
     assert_eq!(sent.note, "Breakout on volume.");
     let shown = view(&f, Some(Mode::Practice));
     assert_eq!(shown.note, "Breakout on volume.");
@@ -477,7 +529,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     let before = view(&f, None);
     assert_eq!(before.gate, w::NOT_READY_NO_MODE);
     let mut account = Account::default();
-    let o = order(&f, None).expect("order");
+    let o = order(&f, None, false).expect("order");
     let decided = order_gate(
         &o,
         None,
@@ -502,7 +554,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     let v = build(&f, &cx);
     assert_eq!(v.gate, practice_view::Blocked::NoBroker.words());
     assert!(v.send_enabled, "the gate decides, and journals its refusal");
-    let o = order(&f, Some(Mode::Practice)).expect("order");
+    let o = order(&f, Some(Mode::Practice), false).expect("order");
     order_gate(
         &o,
         Some(Mode::Practice),
@@ -520,7 +572,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     cx.halt = Some(Halt::KillSwitch);
     assert_eq!(build(&f, &cx).gate, desk::REFUSED_KILL_SWITCH);
     // One that only closes what is open still goes.
-    let shown = order(&f, Some(Mode::Practice)).expect("order");
+    let shown = order(&f, Some(Mode::Practice), false).expect("order");
     let ticket = ticket_for(&live_prices, shown.intent, now()).expect("priced");
     let units = i64::try_from(ticket.quantity()).expect("units");
     let mut held: PracticePositions = serde_json::from_value(serde_json::json!({
@@ -548,7 +600,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     assert_eq!(stale.live_price, w::PRICE_STALE);
 
     // Sent, then the engine's answer: the journal's headings.
-    let o = order(&form(CALL, Side::Sell, "2"), Some(Mode::Practice)).expect("order");
+    let o = order(&form(CALL, Side::Sell, "2"), Some(Mode::Practice), false).expect("order");
     let Decision::Send { id, .. } = order_gate(
         &o,
         Some(Mode::Practice),
@@ -601,7 +653,7 @@ fn the_ticket_shows_the_gates_own_decision() {
             for halt in [None, Some(Halt::KillSwitch)] {
                 for instrument in [Instrument::NIFTY_FUT, CALL, Instrument::nifty_call(30_000)] {
                     let f = form(instrument, Side::Buy, "3");
-                    let Ok(o) = order(&f, mode) else {
+                    let Ok(o) = order(&f, mode, false) else {
                         assert_eq!(mode, Some(Mode::Live));
                         continue;
                     };
@@ -741,7 +793,10 @@ fn a_share_is_ordered_in_shares_intraday_or_for_delivery() {
     // the share.
     assert!(f.set_product(1));
     assert!(!f.set_product(1) && !f.set_product(9));
-    assert_eq!(order(&f, practice).expect("order").product, Product::Cnc);
+    assert_eq!(
+        order(&f, practice, false).expect("order").product,
+        Product::Cnc
+    );
     let back = Form::saved(Some(&f.to_saved()));
     assert_eq!((back.product(), back.lots.as_str()), (Product::Cnc, "40"));
     // No limit on what one order may cost, only on how many shares.

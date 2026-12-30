@@ -24,7 +24,10 @@ use std::{
 
 use flinttrade_view::{
     theme::DayResult,
-    words::{automation, desk, evaluation, first_run, journal, learn, strategies, studio, system},
+    words::{
+        automation, desk, evaluation, first_run, go_live as live_words, journal, learn,
+        live_orders, strategies, studio, system,
+    },
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
@@ -39,12 +42,14 @@ use crate::{
     },
     evaluation_window::EvaluationView,
     first_run_window::FirstRunView,
+    go_live_window::GoLiveView,
     gpu::GpuCheck,
     instrument::LinkBus,
     journal_window::JournalView,
     layouts,
     learn_window::LearnView,
     live::LiveFeed,
+    live_orders_window::{LiveOrders, LiveOrdersView},
     lock::{DeskLock, Guard, IDLE_CHECK},
     logbook,
     look::{self, Appearance},
@@ -155,6 +160,8 @@ pub struct Desk {
     /// The desk's mode (Practice, or none in effect) and the engine's
     /// Practice account, read while in Practice.
     pub practice: Entity<PracticeDesk>,
+    /// The Live orders that need the person.
+    pub live_orders: Entity<LiveOrders>,
     /// The desk's connection to the Unsloth Studio the user runs, which
     /// the Studio window shows. Its key is dropped when the desk quits.
     pub studio: Entity<StudioRunner>,
@@ -205,8 +212,13 @@ pub struct Desk {
     opening_strategies: bool,
     learn: Option<AnyWindowHandle>,
     opening_learn: bool,
+    live_check: Option<AnyWindowHandle>,
+    opening_live_check: bool,
     sign_in: Option<AnyWindowHandle>,
     opening_sign_in: bool,
+    /// The Go Live window, while it is open.
+    go_live: Option<AnyWindowHandle>,
+    opening_go_live: bool,
     /// When the sign-in window opens by itself.
     sign_in_offer: Offer,
     automation: Option<AnyWindowHandle>,
@@ -501,8 +513,12 @@ impl Desk {
             opening_strategies: false,
             learn: None,
             opening_learn: false,
+            live_check: None,
+            opening_live_check: false,
             sign_in: None,
             opening_sign_in: false,
+            go_live: None,
+            opening_go_live: false,
             sign_in_offer: Offer::default(),
             automation: None,
             opening_automation: false,
@@ -516,6 +532,10 @@ impl Desk {
             settings_section: Section::FIRST,
             _own_engine: own_engine,
             engine,
+            live_orders: {
+                let practice = practice.clone();
+                cx.new(|cx| LiveOrders::new(practice, cx))
+            },
             practice,
             _live: live,
             decision_models,
@@ -741,6 +761,23 @@ impl Desk {
         cx.defer(move |cx| open_learn(desk, cx));
     }
 
+    /// Opens the Live orders window, or brings it to the front.
+    pub fn open_live_check(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.live_check {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.live_check = None;
+        }
+        if self.opening_live_check {
+            return;
+        }
+        self.opening_live_check = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_live_check(desk, cx));
+    }
+
     /// Opens the sign-in window, or brings it to the front.
     pub fn open_sign_in(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(handle) = self.sign_in {
@@ -756,6 +793,23 @@ impl Desk {
         self.opening_sign_in = true;
         let desk = cx.entity();
         cx.defer(move |cx| open_sign_in(desk, cx));
+    }
+
+    /// Opens the Go Live window, or brings it to the front.
+    pub fn open_go_live(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(handle) = self.go_live {
+            if window_open(handle, cx) {
+                bring_to_front(handle, cx);
+                return;
+            }
+            self.go_live = None;
+        }
+        if self.opening_go_live {
+            return;
+        }
+        self.opening_go_live = true;
+        let desk = cx.entity();
+        cx.defer(move |cx| open_go_live(desk, cx));
     }
 
     /// Opens the Automation window, or brings it to the front.
@@ -941,6 +995,12 @@ impl Desk {
         }
         if self.sign_in.is_some_and(|h| h.window_id() == id) {
             self.sign_in = None;
+        }
+        if self.go_live.is_some_and(|h| h.window_id() == id) {
+            self.go_live = None;
+        }
+        if self.live_check.is_some_and(|h| h.window_id() == id) {
+            self.live_check = None;
         }
         if self.automation.is_some_and(|h| h.window_id() == id) {
             self.automation = None;
@@ -1418,6 +1478,34 @@ fn open_learn(desk: Entity<Desk>, cx: &mut App) {
     .detach();
 }
 
+fn open_live_check(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(640.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", live_orders::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(640.), px(420.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| LiveOrdersView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_live_check = false;
+            match result {
+                Ok((handle, _)) => d.live_check = Some(handle),
+                Err(e) => logbook::note(&format!("live orders: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 fn open_sign_in(desk: Entity<Desk>, cx: &mut App) {
     let window_options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(460.), px(330.)), cx)),
@@ -1439,6 +1527,34 @@ fn open_sign_in(desk: Entity<Desk>, cx: &mut App) {
             match result {
                 Ok((handle, _)) => d.sign_in = Some(handle),
                 Err(e) => logbook::note(&format!("sign in: cannot open the window ({e})")),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn open_go_live(desk: Entity<Desk>, cx: &mut App) {
+    let window_options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(480.), px(540.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("{} · {}", live_words::TITLE, desk::APP_NAME).into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(400.), px(360.))),
+        ..Default::default()
+    };
+    let opened = gpui_kit::open_window(window_options, cx, {
+        let desk = desk.clone();
+        move |window, cx| cx.new(|cx| GoLiveView::new(desk, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        desk.update(cx, |d, cx| {
+            d.opening_go_live = false;
+            match result {
+                Ok((handle, _)) => d.go_live = Some(handle),
+                Err(e) => logbook::note(&format!("go live: cannot open the window ({e})")),
             }
             cx.notify();
         });

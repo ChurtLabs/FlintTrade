@@ -1,7 +1,7 @@
 //! Settings, Risk and safety: the kill switch and turning it off.
 //!
 //! The engine's switch, one for Practice and Live, takes the account's PIN,
-//! or the Live mode when Live accounts were closed with it. The PIN is
+//! or the desk in Live when Live accounts were closed with it. The PIN is
 //! masked and never sent text, held in a wiped buffer ([`SecretEntry`])
 //! until Turn off, and emptied then and whenever another section is shown.
 //! With an engine that does not share its switch, the desk's own is turned
@@ -39,6 +39,10 @@ struct KillShown {
     shared: bool,
     /// Turning it off takes the Live mode.
     needs_live: bool,
+    /// The desk is in Live.
+    in_live: bool,
+    /// Live accounts closed with it may still hold something.
+    live_left: bool,
 }
 
 impl KillForm {
@@ -79,12 +83,15 @@ impl SettingsView {
     fn kill_shown(&self, cx: &App) -> KillShown {
         let desk = self.desk.read(cx);
         let account = desk.account.read(cx);
-        let page = desk.practice.read(cx).kill_switch();
+        let practice = desk.practice.read(cx);
+        let page = practice.kill_switch();
         KillShown {
             on: account.halt() == Some(Halt::KillSwitch),
             words: safety_view::switch_words(account, page),
             shared: page.is_some(),
             needs_live: page.is_some_and(|page| page.reset_needs.as_deref() == Some("live")),
+            in_live: practice.in_live(),
+            live_left: page.is_some_and(|page| page.live_closed == Some(false)),
         }
     }
 
@@ -95,7 +102,7 @@ impl SettingsView {
         if self.desk.read(cx).desk_lock.read(cx).is_locked()
             || self.kill.asking.is_some()
             || !shown.on
-            || shown.needs_live
+            || (shown.needs_live && !shown.in_live)
         {
             return;
         }
@@ -113,9 +120,13 @@ impl SettingsView {
         self.kill.drop_pin();
         let generation = reader.generation;
         let presses = self.desk.read(cx).account.read(cx).presses();
-        let job = cx
-            .background_executor()
-            .spawn(async move { reader.client.turn_off_kill_switch(&reader.session, &pin) });
+        // The button said so.
+        let left_open = shown.needs_live && shown.live_left;
+        let job = cx.background_executor().spawn(async move {
+            reader
+                .client
+                .turn_off_kill_switch(&reader.session, &pin, left_open)
+        });
         self.kill.asking = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -177,11 +188,16 @@ fn kill_blocks(b: &mut Builder, shown: &KillShown, form: &KillForm) {
     if !shown.on {
         return;
     }
-    if shown.needs_live {
+    if shown.needs_live && !shown.in_live {
         b.warning("kill-switch-live", desk::KILL_NEEDS_LIVE);
         return;
     }
-    if shown.shared {
+    let left_open = shown.needs_live && shown.live_left;
+    if left_open {
+        b.warning("kill-switch-left", desk::KILL_LIVE_LEFT);
+    }
+    // Live was unlocked with the PIN already.
+    if shown.shared && !shown.needs_live {
         b.field(
             press::KILL_PIN,
             Field {
@@ -203,6 +219,8 @@ fn kill_blocks(b: &mut Builder, shown: &KillShown, form: &KillForm) {
             press::KILL_OFF,
             if asking {
                 w::KILL_TURNING_OFF
+            } else if left_open {
+                desk::KILL_OFF_ANYWAY
             } else {
                 desk::TURN_OFF
             },
@@ -237,6 +255,8 @@ mod tests {
             words: desk::KILL_STOPPED,
             shared,
             needs_live,
+            in_live: false,
+            live_left: false,
         };
         let off = "kill-switch-off";
         for (state, pin, button) in [
@@ -247,6 +267,17 @@ mod tests {
         ] {
             assert_eq!(has(&state, &form, press::KILL_PIN), pin);
             assert_eq!(has(&state, &form, off), button);
+        }
+        // Once in Live, a switch that closed Live accounts needs no PIN, and
+        // says so when something may still be open there.
+        for left in [false, true] {
+            let state = KillShown {
+                in_live: true,
+                live_left: left,
+                ..shown(true, true, true)
+            };
+            assert!(!has(&state, &form, press::KILL_PIN) && has(&state, &form, off));
+            assert_eq!(has(&state, &form, "kill-switch-left"), left);
         }
         form.drop_pin();
         assert!(form.pin.is_empty());

@@ -846,6 +846,17 @@ impl LiveWriter {
         Ok(false)
     }
 
+    /// What the daily loss limit did to the account today, for the person:
+    /// nothing, closed it, or began to. A record that cannot be read refuses
+    /// new orders as a close does, so it is never told as nothing.
+    fn loss_close(&self, selector: &str) -> Option<&'static str> {
+        match self.loss_latched(selector) {
+            Ok(false) => None,
+            Ok(true) if !self.loss_close_unfinished(selector) => Some("done"),
+            Ok(true) | Err(_) => Some("unfinished"),
+        }
+    }
+
     /// Whether a close for the daily loss limit began on the account and did
     /// not finish.
     #[must_use]
@@ -1306,8 +1317,15 @@ impl LiveOrders for LiveWriter {
             router.end_past_days(self.reads.now().date());
             waiting(router.lifecycle(), write.selector).next().is_none()
         };
+        let told = |unclear: &[Value]| {
+            let loss_close = self.loss_close(write.selector);
+            Response::new(
+                StatusCode::OK,
+                json!({"status": "success", "unclear": unclear, "loss_close": loss_close}),
+            )
+        };
         if none {
-            return Response::new(StatusCode::OK, json!({"status": "success", "unclear": []}));
+            return told(&[]);
         }
         // Read with the router free, so that a cancel never waits for it.
         let now = self.reads.now();
@@ -1319,10 +1337,7 @@ impl LiveOrders for LiveWriter {
         let unclear: Vec<Value> = waiting(ledger, write.selector)
             .map(|attempt| unclear_order(ledger, attempt, &book, now))
             .collect();
-        Response::new(
-            StatusCode::OK,
-            json!({"status": "success", "unclear": unclear}),
-        )
+        told(&unclear)
     }
 
     fn settle(&self, write: &LiveWrite<'_>, said: &Settle) -> Response {

@@ -132,8 +132,8 @@ pub struct Cell {
     /// A second, quiet line under it.
     #[serde(default)]
     pub note: Option<String>,
-    /// On a page ([`super::page`]): it is a button posting
-    /// [`super::Action::Press`] with this id.
+    /// It is a button posting [`super::Action::Press`] with this id: any
+    /// cell of a page ([`super::page`]), and the last of a board's row.
     #[serde(default)]
     pub press: Option<String>,
 }
@@ -205,11 +205,15 @@ pub(super) fn draw(key: String, board: Memo<Board>) -> AnyElement {
             Body::Empty { .. } => Shape::Empty,
         })
     });
+    let key_of = key.clone();
     let body = dynamic(move || match shape.get() {
-        Shape::Table => fitted(computed(move || match board.with(|b| b.body.clone()) {
-            Body::Table(t) => t,
-            _ => Table::default(),
-        })),
+        Shape::Table => fitted(
+            key_of.clone(),
+            computed(move || match board.with(|b| b.body.clone()) {
+                Body::Table(t) => t,
+                _ => Table::default(),
+            }),
+        ),
         Shape::Note => text(move || match board.with(|b| b.body.clone()) {
             Body::Note { text } => text,
             _ => String::new(),
@@ -356,7 +360,7 @@ fn summary_strip(s: Summary) -> AnyElement {
 
 /// The rows as a table where its columns fit, or else each row as two
 /// lines: its first and last cells, then the ones between by name.
-fn fitted(rows: Memo<Table>) -> AnyElement {
+fn fitted(key: String, rows: Memo<Table>) -> AnyElement {
     let room = signal(0.0_f32);
     let stacked = computed(move || {
         let needed: f32 = rows.with(|t| t.columns.iter().map(|c| c.width).sum());
@@ -367,16 +371,16 @@ fn fitted(rows: Memo<Table>) -> AnyElement {
         .on_layout(move |b: &Bounds<Points>| room.set(b.size.width.0))
         .child(dynamic(move || {
             if stacked.get() {
-                stack(rows)
+                stack(key.clone(), rows)
             } else {
-                table(rows)
+                table(key.clone(), rows)
             }
         }))
         .into_element()
 }
 
 /// The rows as two lines each.
-fn stack(rows: Memo<Table>) -> AnyElement {
+fn stack(key: String, rows: Memo<Table>) -> AnyElement {
     scroll()
         .test_id("board-stack")
         .flex_1()
@@ -385,13 +389,14 @@ fn stack(rows: Memo<Table>) -> AnyElement {
             move || rows.with(|t| (0..t.rows.len()).collect::<Vec<_>>()),
             |i: &usize| *i,
             move |i, _| {
+                let key = key.clone();
                 dynamic(move || {
                     let (names, cells) = rows.with(|t| {
                         let names: Vec<String> =
                             t.columns.iter().map(|c| c.title.clone()).collect();
                         (names, t.rows.get(i.get()).cloned().unwrap_or_default())
                     });
-                    stacked_row(names, cells)
+                    stacked_row(&key, names, cells)
                 })
             },
         ))
@@ -399,7 +404,7 @@ fn stack(rows: Memo<Table>) -> AnyElement {
 }
 
 /// One row as two lines.
-fn stacked_row(names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
+fn stacked_row(key: &str, names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
     let figure = |cell: &Cell| {
         let tone = cell.tone;
         text(cell.text.clone())
@@ -448,7 +453,13 @@ fn stacked_row(names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
                         .number_of_lines(1)
                         .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(figure(last).flex_none().font_weight(FontWeight::SEMIBOLD)),
+                .child(match last.press.clone() {
+                    Some(id) => super::page::pill(key, id, last.text.clone()),
+                    None => figure(last)
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .into_element(),
+                }),
         )
         .child(
             view()
@@ -473,7 +484,7 @@ fn stacked_row(names: Vec<String>, cells: Vec<Cell>) -> AnyElement {
 
 /// The table: NSH's `DataTable` with each cell drawn here. Nothing
 /// selects, sorts, moves or resizes, as in the widget it replaced.
-fn table(table: Memo<Table>) -> AnyElement {
+fn table(key: String, table: Memo<Table>) -> AnyElement {
     let columns = computed(move || {
         table.with(|t| {
             t.columns
@@ -536,6 +547,10 @@ fn table(table: Memo<Table>) -> AnyElement {
                 })
             };
             let (cell, look) = found();
+            let pressed = cell
+                .press
+                .clone()
+                .map(|id| super::page::pill(&key, id, cell.text.clone()));
             let tone = cell.tone;
             // In a table of two lines every figure sits on the first.
             let note = cell
@@ -552,7 +567,7 @@ fn table(table: Memo<Table>) -> AnyElement {
                 .size_full()
                 .justify_center()
                 .when(look.end, |v| v.items_end())
-                .child(figure)
+                .child(pressed.unwrap_or_else(|| figure.into_element()))
                 .children(note.map(|note| {
                     text(note)
                         .number_of_lines(1)

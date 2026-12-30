@@ -15,10 +15,13 @@ use flinttrade_view::engine::{Ai, Condition};
 use serde_json::Value;
 
 use super::client::{
-    Change, Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, NewAccount, Part, Session,
-    SetupError, SignInError,
+    AccountId, Change, Client, KillAnswer, LimitsChange, LinkError, Listed, Lookup, NewAccount,
+    Part, Session, SetupError, SignInError,
 };
 use super::http::{Address, Limits};
+use super::mode_step::StepError;
+use crate::live_check::{LiveCheck, Word};
+
 use super::{LinkState, now_ist, state_without_session};
 
 /// A recorded answer from `crates/view/tests/vectors/engine/`.
@@ -617,6 +620,7 @@ fn the_kill_switch_is_read_pressed_and_turned_off() {
         Reply::Sized(207, partial.to_owned()),
         Reply::Sized(401, wrong.to_owned()),
         recorded("session_ended"),
+        Reply::Sized(200, r#"{"status":"success","message":"Off."}"#.to_owned()),
     ]);
     let client = fake.client();
     let session = recorded_session();
@@ -631,7 +635,7 @@ fn the_kill_switch_is_read_pressed_and_turned_off() {
         client.press_kill_switch(&session, true),
         Ok(KillAnswer::Done(Some("Some are open.".to_owned())))
     );
-    let off = || client.turn_off_kill_switch(&session, b"4821");
+    let off = || client.turn_off_kill_switch(&session, b"4821", false);
     assert_eq!(
         off(),
         Ok(KillAnswer::Refused(Some(
@@ -639,8 +643,16 @@ fn the_kill_switch_is_read_pressed_and_turned_off() {
         )))
     );
     assert_eq!(off(), Err(LinkError::SessionEnded));
+    // From Live, with something maybe open there.
+    assert!(matches!(
+        client.turn_off_kill_switch(&session, b"", true),
+        Ok(KillAnswer::Done(_))
+    ));
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 5, "nothing retried");
+    assert_eq!(connections, 6, "nothing retried");
+    assert!(seen[5].ends_with(
+        r#"{"pin":"","confirm_incomplete":true,"confirmation":"RESET WITH OPEN EXPOSURE"}"#
+    ));
     assert!(seen[2].starts_with("POST /api/v1/safety/kill-switch HTTP/1.1"));
     assert!(seen[2].contains(r#""action":"close""#));
     assert!(seen[3].starts_with("DELETE /api/v1/safety/kill-switch HTTP/1.1"));
@@ -1799,7 +1811,7 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
     let client = fake.client();
     let session = recorded_session();
     assert_eq!(
-        client.place_practice_order(&session, &ticket),
+        client.place_order(&session, &ticket),
         Ok(Answer::Placed {
             order_id: "SB-7".to_owned(),
             resting: true,
@@ -1807,20 +1819,17 @@ fn a_practice_order_goes_to_the_one_place_route_marked_practice() {
         })
     );
     assert_eq!(
-        client.place_practice_order(&session, &ticket),
+        client.place_order(&session, &ticket),
         Ok(Answer::Refused(
             "X-FlintTrade-Mode does not match the authenticated mode".to_owned()
         ))
     );
     assert_eq!(
-        client.place_practice_order(&session, &ticket),
+        client.place_order(&session, &ticket),
         Err(LinkError::SessionEnded)
     );
     // It went out and the line closed: whether it was placed is not known.
-    assert_eq!(
-        client.place_practice_order(&session, &ticket),
-        Ok(Answer::Unknown)
-    );
+    assert_eq!(client.place_order(&session, &ticket), Ok(Answer::Unknown));
     let (seen, connections) = fake.finish();
     assert_eq!(connections, 4, "nothing retried");
     for request in &seen {
@@ -1875,7 +1884,7 @@ fn with_no_engine_a_practice_order_is_not_sent() {
     };
     let ticket = Ticket::new(&future, Side::Sell, 1, "26102.35".parse().expect("price"));
     assert_eq!(
-        client.place_practice_order(&recorded_session(), &ticket),
+        client.place_order(&recorded_session(), &ticket),
         Err(LinkError::NotRunning)
     );
 }
@@ -2743,4 +2752,179 @@ fn a_part_is_missing_only_when_the_host_says_this_version_has_none() {
     assert!(missing.automation);
     assert!(!missing.evaluation && !missing.agent);
     fake.finish();
+}
+
+const VAULT: &str = r#"{"status":"success","data":{"accounts":[{"adapter_id":"upstox","account_id":"AB1234567","has_session":true,"is_primary":true},{"adapter_id":"dhan","account_id":"99","has_session":false}]}}"#;
+const CATALOGUE: &str =
+    r#"{"status":"success","data":{"brokers":[{"adapter_id":"upstox","display_name":"Upstox"}]}}"#;
+
+#[test]
+fn live_orders_are_read_for_each_signed_in_account_and_a_failure_hides_nothing() {
+    let told = |status: u16, text: &str| Reply::Sized(status, text.to_owned());
+    let brackets = r#"{"status":"success","brackets":[{"id":"b","symbol":"SBIN","exchange":"NSE","exit_action":"SELL","exit":"stop_loss","price":"790","trigger_price":"800","quantity":10,"filled":10,"unprotected":10,"state":"unprotected","code":"exit_rejected"}]}"#;
+    let fake = Fake::start(vec![
+        told(200, VAULT),
+        told(200, CATALOGUE),
+        told(
+            503,
+            r#"{"status":"error","code":"orders_unavailable","message":"The orders at the broker could not be read. Try again in a moment."}"#,
+        ),
+        told(200, brackets),
+        told(200, VAULT),
+        told(200, CATALOGUE),
+        told(
+            409,
+            r#"{"status":"error","code":"live_only","message":"Practice orders always get a clear answer."}"#,
+        ),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let read = client.live_check(&session).expect("read");
+    let LiveCheck::Accounts(all) = &read else {
+        panic!("not live");
+    };
+    assert_eq!(all.len(), 1, "the one that is signed out is not asked");
+    assert_eq!(all[0].name, "Upstox ••••4567");
+    assert_eq!(
+        read.unread().map(|(_, why)| why).collect::<Vec<_>>(),
+        ["The orders at the broker could not be read. Try again in a moment."]
+    );
+    assert_eq!(read.alert().expect("shown").words(), "No stop: 10 units");
+    assert_eq!(client.live_check(&session), Ok(LiveCheck::NotLive));
+
+    let (seen, _) = fake.finish();
+    assert!(seen[2].starts_with("POST /api/v1/orders/unclear "));
+    assert!(seen[2].contains(r#""account_id":"AB1234567""#));
+    assert!(seen[3].starts_with("POST /api/v1/orders/brackets "));
+}
+
+#[test]
+fn a_word_on_an_order_is_sent_once_and_a_lost_answer_is_not_a_yes() {
+    let told = |status: u16, text: &str| Reply::Sized(status, text.to_owned());
+    let fake = Fake::start(vec![
+        told(
+            200,
+            r#"{"status":"success","message":"Settled.","still_unclear":0}"#,
+        ),
+        told(
+            409,
+            r#"{"status":"error","code":"orders_changed","message":"The orders at the broker have changed since you looked. Look again."}"#,
+        ),
+        told(200, "<html>"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let word = Word {
+        account: AccountId {
+            adapter: "upstox".into(),
+            account: "A1".into(),
+        },
+        id: "a-1".into(),
+        seen: vec!["7".into()],
+        found: None,
+    };
+    assert_eq!(
+        client.settle_order(&session, &word),
+        Ok(Some(Ok("Settled.".into())))
+    );
+    assert!(matches!(
+        client.settle_order(&session, &word),
+        Ok(Some(Err(why))) if why.contains("Look again")
+    ));
+    assert_eq!(client.settle_order(&session, &word), Ok(None));
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 3);
+    assert!(seen[0].starts_with("POST /api/v1/orders/settle "));
+    assert!(seen[0].contains(r#""found":null"#));
+}
+
+#[test]
+fn a_step_to_live_and_back_swaps_the_session_and_keeps_the_name() {
+    let live = r#"{"status":"success","data":{"token":"second","mode":"live",
+        "live_mode_unlocked":true,"expires_at":"2026-12-31T08:00:00+05:30"}}"#;
+    let back = r#"{"status":"success","data":{"token":"third","mode":"practice",
+        "live_mode_unlocked":false,"expires_at":"2026-12-31T08:00:00+05:30"}}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(200, live.to_owned()),
+        Reply::Sized(200, back.to_owned()),
+        Reply::Hang,
+    ]);
+    let client = fake.client();
+    let mut first = Session::for_tests("first");
+    first.username = Some("asha".to_owned());
+    let second = client.go_live(&first, b"4821").expect("live");
+    assert_eq!(second.username.as_deref(), Some("asha"));
+    assert!(second.expires.is_some());
+    let third = client.go_practice(&second).expect("practice");
+    assert_eq!(third.username.as_deref(), Some("asha"));
+    // The engine may have ended the session before the answer was lost.
+    assert_eq!(
+        client.go_live(&third, b"4821").map(|_| ()),
+        Err(StepError::Lost)
+    );
+    let (seen, connections) = fake.finish();
+    assert_eq!(connections, 3, "nothing retried");
+    assert!(seen[0].starts_with("POST /v1/auth/live HTTP/1.1"));
+    assert!(seen[0].contains("Bearer first"));
+    assert!(seen[0].ends_with(r#"{"pin":"4821"}"#));
+    assert!(seen[1].starts_with("POST /v1/auth/mode HTTP/1.1"));
+    assert!(seen[1].contains("Bearer second"));
+    assert!(seen[1].ends_with(r#"{"mode":"practice"}"#));
+}
+
+#[test]
+fn a_refused_step_says_what_to_do_next() {
+    let error = |status, code: &str, message: &str| {
+        let body = serde_json::json!({"status": "error", "code": code, "message": message});
+        Reply::Sized(status, body.to_string())
+    };
+    let wanted = [
+        (error(401, "", "Invalid PIN."), StepError::Wrong),
+        (error(401, "", "Session expired."), StepError::SessionEnded),
+        (error(403, "totp_required", "x"), StepError::NoAuthenticator),
+        (error(409, "pin_not_set", "x"), StepError::NoPin),
+        (error(423, "", "x"), StepError::Locked),
+        (error(429, "", "x"), StepError::TooManyTries),
+        (
+            error(503, "", "Try again."),
+            StepError::Refused(Some("Try again.".to_owned())),
+        ),
+        (Reply::Sized(502, "{}".to_owned()), StepError::Lost),
+        (Reply::Sized(200, "{}".to_owned()), StepError::Lost),
+    ];
+    let (replies, wanted): (Vec<_>, Vec<_>) = wanted.into_iter().unzip();
+    let fake = Fake::start(replies);
+    let client = fake.client();
+    let session = recorded_session();
+    for want in wanted {
+        assert_eq!(client.go_live(&session, b"4821").map(|_| ()), Err(want));
+    }
+    fake.finish();
+}
+
+#[test]
+fn a_new_authenticator_is_made_with_the_password_and_confirmed_with_a_code() {
+    let made = r#"{"status":"success","data":{
+        "totp_uri":"otpauth://totp/FlintTrade:asha?secret=ABCD2345&issuer=FlintTrade",
+        "backup_codes":["11112222","33334444"]}}"#;
+    let restarted = r#"{"status":"error","code":"password_required","message":"x"}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(200, made.to_owned()),
+        Reply::Sized(409, restarted.to_owned()),
+        Reply::Sized(200, "{}".to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let new = client
+        .new_authenticator(&session, &typed_phrase())
+        .expect("made");
+    assert_eq!(new.key.as_str(), "ABCD2345");
+    assert_eq!(new.backup_codes.len(), 2);
+    assert!(!format!("{new:?}").contains("ABCD"));
+    let confirm = || client.confirm_authenticator(&session, b"123456");
+    assert_eq!(confirm(), Err(StepError::AskPassword));
+    assert_eq!(confirm(), Ok(()));
+    let (seen, _) = fake.finish();
+    assert!(seen[2].starts_with("POST /v1/auth/totp/enable HTTP/1.1"));
+    assert!(seen[2].ends_with(r#"{"totp_code":"123456"}"#));
 }

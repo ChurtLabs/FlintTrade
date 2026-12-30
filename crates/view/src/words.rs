@@ -406,6 +406,9 @@ pub mod desk {
     /// The order panel's footnote: where the desk's orders go.
     pub const ORDERS_FOOTNOTE: &str = "In Practice, orders go to the engine's Practice \
         account. No Live order is sent from this desk.";
+    /// The footnote in Live.
+    pub const ORDERS_FOOTNOTE_LIVE: &str = "Each press sends a LIMIT just past the best price to \
+        your broker, with real money.";
     /// The label over an order's note.
     pub const ORDER_NOTE: &str = "Note for the decision model";
     /// In the empty note field.
@@ -495,6 +498,8 @@ pub mod desk {
     pub const SHORTCUT_LEARN: &str = "Open Learn";
     /// Closing it.
     pub const SHORTCUT_CLOSE_LEARN: &str = "Close Learn (in its window)";
+    /// Closes the Live orders window.
+    pub const SHORTCUT_CLOSE_LIVE_ORDERS: &str = "Close Live orders to check";
     /// The shortcut list's line for closing the Strategies window.
     pub const SHORTCUT_CLOSE_STRATEGIES: &str = "Close Strategies (in its window)";
     /// The shortcut list's line for opening the Studio window.
@@ -996,7 +1001,7 @@ pub mod desk {
     pub const NO_MARKET_DATA: &str = "No market data. Connect a broker.";
     /// Under [`NO_MARKET_DATA`].
     pub const NO_MARKET_DATA_DETAIL: &str = "This widget shows prices from a connected broker. \
-        For now live prices come from Upstox, in Practice with it connected.";
+        For now live prices come from Upstox, once it is connected.";
     /// The heading over CE, PE or FUT.
     pub const OPTION_KIND: &str = "CE/PE";
     /// The payoff's figures, beside its Greeks.
@@ -1063,13 +1068,15 @@ pub mod desk {
     /// What the orders widget shows.
     pub const ORDERS_DETAIL: &str = "Today's orders at the desk order gate, newest first: \
         the engine's answer for each one sent to the Practice account, or why the gate sent \
-        nothing. Read only.";
+        nothing.";
     /// What placed an order, as a column heading.
     pub const PLACED_WITH: &str = "From";
     /// An order placed with a button.
     pub const FROM_BUTTON: &str = "Button";
     /// An order placed with a hotkey.
     pub const FROM_HOTKEY: &str = "Hotkey";
+    /// Where an order came from: a basket.
+    pub const FROM_BASKET: &str = "Basket";
     /// A symbol's name, as a column heading.
     pub const NAME: &str = "Name";
     /// The change from the previous close.
@@ -1287,14 +1294,19 @@ pub mod desk {
         through a restart. While it is on, new orders are refused; you can still close Practice \
         positions.";
     /// What closing everything from the desk reaches.
-    pub const KILL_CLOSE_REACH: &str = "Closing from the desk closes your Practice account. Live \
-        accounts stay open: close those in the web terminal, in Live.";
+    pub const KILL_CLOSE_REACH: &str = "In Practice, closing everything closes your Practice \
+        account and Live accounts stay open. Pressed in Live, it closes those too.";
+    /// The same while the desk is in Live.
+    pub const KILL_CLOSE_REACH_LIVE: &str = "You are in Live, so closing everything also cancels \
+        the open orders and closes the positions of your Live accounts, with real money.";
     /// The button that stops new orders.
     pub const KILL_STOP: &str = "Stop new orders";
     /// The button that stops new orders and closes everything.
     pub const KILL_CLOSE: &str = "Stop and close everything";
     /// Under that button in the top bar's menu: what it reaches.
     pub const KILL_CLOSE_PRACTICE: &str = "Closes your Practice account. Live stays open.";
+    /// The same while the desk is in Live.
+    pub const KILL_CLOSE_LIVE: &str = "Closes your Live accounts and Practice.";
     /// The same button once pressed, waiting for the second press.
     pub const KILL_CLOSE_AGAIN: &str = "Press again to close everything";
     /// The kill switch is on, in the top bar.
@@ -1325,8 +1337,14 @@ pub mod desk {
         desk refuses new orders. Look at your positions, then press Stop and close everything \
         again if some are open.";
     /// Turning the switch off takes the Live mode.
-    pub const KILL_NEEDS_LIVE: &str = "Live accounts were closed with it, or may have been. Turn \
-        it off in the web terminal, in Live, unlocked with your PIN.";
+    pub const KILL_NEEDS_LIVE: &str = "Live accounts were closed with it, or may have been. Switch \
+        to Live to turn it off.";
+    /// In Live, before turning off a switch that may have left something
+    /// open there.
+    pub const KILL_LIVE_LEFT: &str = "Some Live orders or positions may still be open. Check \
+        them at your broker, or press Stop and close everything again, before you turn it off.";
+    /// Turns it off all the same.
+    pub const KILL_OFF_ANYWAY: &str = "Turn off, with Live maybe open";
     /// Shortcut: presses the kill switch's first button.
     pub const SHORTCUT_KILL_STOP: &str = "Kill switch: stop new orders";
     /// The card for the day's loss when the engine watches it.
@@ -1513,7 +1531,8 @@ pub mod desk {
     /// What the basket does.
     pub const BASKET_DETAIL: &str = "Each leg goes as its own order through the desk order \
         gate, which in Practice sends it to the engine's Practice account. Legs you buy are \
-        sent first, so a hedge goes before the leg it covers. Only the nearest \
+        sent first, and legs you sell wait until those have filled, so nothing is sold \
+        without its hedge. A leg that was not sent stays in the basket. Only the nearest \
         expiry trades. The basket \
         is kept for this run of the desk and is not saved.";
     /// A basket with nothing in it was not placed.
@@ -1526,7 +1545,21 @@ pub mod desk {
         one order may carry, so nothing was placed.";
     /// The gate refused a leg part way through.
     pub const BASKET_STOPPED: &str = "The desk order gate refused a leg, so the legs after \
-        it were not sent.";
+        it were not sent. They stay in the basket.";
+    /// A leg bought first rests at its limit, so the legs to sell wait.
+    pub const HEDGE_OPEN: &str = "This leg has not filled yet, so the legs to sell were not \
+        sent. They stay in the basket: place them once it has filled.";
+    /// A leg bought first was refused, so the legs to sell wait.
+    pub const HEDGE_REFUSED: &str = "This leg was refused, so the legs to sell were not \
+        sent. They stay in the basket.";
+    /// Nobody knows whether a leg bought first was placed.
+    pub const HEDGE_UNKNOWN: &str = "Nobody knows whether this leg was placed, so the legs to \
+        sell were not sent. Check your orders and positions before you place them.";
+    /// The engine refused a leg after the others went.
+    pub const LEG_REFUSED_STAYS: &str = "A leg that was refused stays in the basket.";
+    /// The basket's legs are on their way.
+    pub const PLACING_BASKET: &str = "Placing the basket. Legs to sell go once the legs you \
+        buy have filled.";
     /// Before the count of legs sent: "Legs sent: 3 of 3".
     pub const LEGS_SENT: &str = "Legs sent";
 
@@ -2945,7 +2978,7 @@ pub mod first_run {
     /// The mode, before a broker is connected.
     pub const MODE_WAITS: &str = "None yet: Practice starts once a broker is connected";
     /// The mode, while the desk reads it from the engine.
-    pub const MODE_READING: &str = "Practice, once the desk has read it from the engine";
+    pub const MODE_READING: &str = "Practice, once you open the desk";
     /// Closes the window on the desk.
     pub const OPEN_DESK: &str = "Open the desk";
 }
@@ -5212,6 +5245,191 @@ pub mod strategies {
     }
 }
 
+/// The Live orders window: orders with no clear answer, and stops and
+/// targets that are not at the exchange.
+pub mod live_orders {
+    use crate::live_orders::{BracketState, ExitKind};
+
+    /// The window's title, and its name in the menus.
+    pub const TITLE: &str = "Live orders to check";
+    /// Nothing needs the person.
+    pub const NONE: &str = "Nothing to check";
+    /// What would show here.
+    pub const NONE_DETAIL: &str = "Every Live order got a clear answer, and every filled order has \
+        the stop or target you attached.";
+    /// The desk is not in Live.
+    pub const NOT_LIVE: &str = "This is for Live orders";
+    /// Why it is empty.
+    pub const NOT_LIVE_DETAIL: &str =
+        "Practice orders always get a clear answer. There is nothing to check here.";
+    /// No account is signed in.
+    pub const NO_ACCOUNT: &str = "No broker account is signed in";
+    /// What to do.
+    pub const NO_ACCOUNT_DETAIL: &str = "Sign in to your broker in Settings, Brokers.";
+    /// The first read is on its way.
+    pub const READING: &str = "Reading your Live orders.";
+    /// One account could not be read.
+    pub const NOT_READ: &str = "FlintTrade could not read this account's orders. Look at your \
+        broker's own app until it can.";
+    /// Reads everything again.
+    pub const LOOK_AGAIN: &str = "Look again";
+
+    /// The orders with no clear answer.
+    pub const UNCLEAR: &str = "Orders with no clear answer";
+    /// What that means.
+    pub const UNCLEAR_DETAIL: &str = "The broker did not say what became of these. New orders on \
+        the account wait until you do. Waiting orders can still be cancelled.";
+    /// Asks which order it was.
+    pub const WHICH: &str = "Which of these orders at the broker is it?";
+    /// The broker lists none like it.
+    pub const NO_LIKE_IT: &str = "The broker lists no order like it.";
+    /// The change was to an order the broker still lists.
+    pub const STANDS: &str = "This is how that order stands at the broker now.";
+    /// Picks one order.
+    pub const THIS_ONE: &str = "This one";
+    /// It was none of them.
+    pub const NONE_OF_THESE: &str = "None of these";
+    /// There was nothing to pick from.
+    pub const NOT_PLACED: &str = "It did not reach the broker";
+    /// Agrees with how the order stands.
+    pub const SEEN: &str = "I have seen it";
+    /// It is too soon.
+    pub const TOO_SOON: &str = "It may still be on its way. You can say what became of it half a \
+        minute after it was sent.";
+    /// The broker no longer lists that day's orders.
+    pub const EARLIER_DAY: &str = "It was sent on an earlier day. The broker lists only today's \
+        orders, so check your positions too.";
+    /// What a wrong answer does.
+    pub const ASK_SURE: &str = "FlintTrade takes your word for it and lets new orders go on this \
+        account again. If you are not sure, check your broker's own app first.";
+    /// Says so.
+    pub const SETTLE: &str = "Yes, that is right";
+    /// Goes back.
+    pub const BACK: &str = "Back";
+    /// The answer was lost.
+    pub const SETTLE_LOST: &str = "FlintTrade did not hear back. The list below shows how it \
+        stands now.";
+    /// The broker's number column.
+    pub const NUMBER: &str = "Order number";
+    /// The order column.
+    pub const ORDER: &str = "Order";
+    /// The filled column.
+    pub const FILLED: &str = "Filled";
+    /// The status column.
+    pub const STATUS: &str = "At the broker";
+
+    /// The stops and targets.
+    pub const EXITS: &str = "Stops and targets";
+    /// What they are.
+    pub const EXITS_DETAIL: &str = "FlintTrade sends a stop or target as its order fills. It can \
+        do so only while FlintTrade is running.";
+    /// The stop or target column.
+    pub const EXIT: &str = "Stop or target";
+    /// The state column.
+    pub const STATE: &str = "Now";
+    /// What to do about one.
+    pub const UNPROTECTED_DETAIL: &str = "An order filled, but its stop or target did not reach the \
+        exchange. FlintTrade keeps trying. Until it goes, nothing closes these units for you: \
+        watch the price, or close them at your broker.";
+
+    /// An order that is to be settled, in words: `Buy 75 NIFTY…CE at 100.00`.
+    #[must_use]
+    pub fn order(buy: bool, quantity: &str, symbol: &str, price: Option<&str>) -> String {
+        let side = if buy { "Buy" } else { "Sell" };
+        let price = price.map(|p| format!(" at {p}")).unwrap_or_default();
+        format!("{side} {quantity} {symbol}{price}")
+    }
+
+    /// A cancel or a change of an order already at the broker.
+    #[must_use]
+    pub fn change(cancel: bool, number: &str) -> String {
+        let act = if cancel { "Cancel" } else { "Change" };
+        format!("{act} order {number}")
+    }
+
+    /// When it was sent, and on which account.
+    #[must_use]
+    pub fn sent(at: &str, account: &str) -> String {
+        format!("Sent {at} from {account}")
+    }
+
+    /// What the person is about to say.
+    #[must_use]
+    pub fn sure(order: &str, found: Option<&str>) -> String {
+        found.map_or_else(
+            || format!("{order}: it is not at the broker."),
+            |number| format!("{order}: it is order {number} at the broker."),
+        )
+    }
+
+    /// A stop or target, in words.
+    #[must_use]
+    pub fn exit(kind: ExitKind, price: &str) -> String {
+        match kind {
+            ExitKind::StopLoss => format!("Stop at {price}"),
+            ExitKind::Target => format!("Target at {price}"),
+        }
+    }
+
+    /// How a stop or target stands; `open` is the units without one.
+    #[must_use]
+    pub fn state(state: BracketState, open: &str) -> String {
+        match state {
+            BracketState::Waiting => "Waiting for the order to fill".to_owned(),
+            BracketState::Protected => "At the exchange".to_owned(),
+            BracketState::Unprotected => format!("{open} units with no stop or target"),
+            BracketState::Unclear => "No clear answer from the broker".to_owned(),
+        }
+    }
+
+    /// Why the exit did not go, for a code the desk knows.
+    #[must_use]
+    pub fn trouble(code: &str) -> &'static str {
+        match code {
+            "exit_rejected" => "The exchange refused it.",
+            "broker_not_connected" => "The account is not signed in. Sign in again in Brokers.",
+            _ => "The broker did not take it.",
+        }
+    }
+
+    /// The top bar's warning about units with no stop.
+    #[must_use]
+    pub fn alert_open(units: &str) -> String {
+        format!("No stop: {units} units")
+    }
+
+    /// The top bar's warning about an account the daily loss limit closed.
+    pub const ALERT_LOSS: &str = "Loss limit reached";
+    /// And while it is still closing it.
+    pub const ALERT_LOSS_CLOSING: &str = "Loss limit: still closing";
+
+    /// What the daily loss limit did to `account`.
+    #[must_use]
+    pub fn loss_close(account: &str, done: bool) -> String {
+        if done {
+            format!(
+                "{account} reached the day's loss limit and FlintTrade closed it. New orders on \
+                 it start again tomorrow."
+            )
+        } else {
+            format!(
+                "{account} reached the day's loss limit. FlintTrade is closing it and keeps \
+                 trying until it is done. Look at Positions, or at your broker's own app."
+            )
+        }
+    }
+
+    /// The top bar's warning about orders with no clear answer.
+    #[must_use]
+    pub fn alert_unclear(count: usize) -> String {
+        if count == 1 {
+            "1 order unclear".to_owned()
+        } else {
+            format!("{count} orders unclear")
+        }
+    }
+}
+
 /// Settings, Backup, Updates and Problem reports.
 pub mod upkeep {
     use crate::en_in;
@@ -5510,6 +5728,8 @@ pub mod upkeep {
     pub const LOOK: &str = "Look for a new version";
     /// While it does.
     pub const LOOKING: &str = "Asking GitHub";
+    /// It looked. What it found, or that it found nothing, is said above.
+    pub const LOOKED: &str = "Asked GitHub just now.";
     /// Something newer.
     #[must_use]
     pub fn found(version: &str) -> String {
@@ -5549,8 +5769,17 @@ pub mod upkeep {
     pub fn back_to(version: &str) -> String {
         format!("Go back to {version}")
     }
+    /// Over returning to the newer version, after going back.
+    pub const RETURN: &str = "Return to the newer version";
+    /// Returns to it.
+    #[must_use]
+    pub fn return_to(version: &str) -> String {
+        format!("Return to {version}")
+    }
+    /// Returns although now is not a good time.
+    pub const RETURN_ANYWAY: &str = "Return anyway";
     /// What it does.
-    pub const BACK_DETAIL: &str = "FlintTrade closes, puts the version before back and opens it.";
+    pub const BACK_DETAIL: &str = "FlintTrade closes, puts that version in place and opens it.";
     /// It needs the older files.
     pub const BACK_OLDER_FILES: &str = "That version can't read today's files, so yours go back \
         to how they were at the update. What you added since is kept aside.";
@@ -7723,6 +7952,226 @@ pub mod strategy_editor {
     ];
 }
 
+/// Going to Live: its window, and the notices on the way in and out.
+pub mod go_live {
+    /// The window's title.
+    pub const TITLE: &str = "Go Live";
+    /// The Mode menu's item that opens the window.
+    pub const MENU_ITEM: &str = "Live…";
+    /// What Live means, before anything else.
+    pub const REAL_MONEY: &str = "In Live, orders from this desk go to your broker and use real \
+        money.";
+    /// Above the accounts.
+    pub const ACCOUNT: &str = "Account for Live orders";
+    /// No account can take an order.
+    pub const NO_ACCOUNT: &str = "No broker account is signed in to trade";
+    /// What to do about it.
+    pub const NO_ACCOUNT_DETAIL: &str = "Sign in to a broker in Brokers, then open this again. \
+        A read-only token can't place orders.";
+    /// Opens the page the line above names.
+    pub const OPEN_BROKERS: &str = "Open Brokers";
+    /// More than one account, none picked.
+    pub const PICK_ACCOUNT: &str = "Pick the account your Live orders go to.";
+    /// The PIN's box.
+    pub const PIN: &str = "PIN";
+    /// Under the PIN.
+    pub const PIN_DETAIL: &str = "Live lasts until you go back to Practice, lock the desk or \
+        close FlintTrade.";
+    /// The button.
+    pub const GO_LIVE: &str = "Go Live";
+    /// While the engine is asked.
+    pub const GOING_LIVE: &str = "Going Live…";
+    /// Leaves the window.
+    pub const STAY: &str = "Stay in Practice";
+    /// While Live is locked in this version.
+    pub const LOCKED: &str = "Live is locked in this version of FlintTrade.";
+
+    // Why a step was not made.
+    /// The PIN is wrong.
+    pub const WRONG_PIN: &str = "That PIN is not right. Nothing changed.";
+    /// The password is wrong.
+    pub const WRONG_PASSWORD: &str = "That password is not right.";
+    /// The code is wrong.
+    pub const WRONG_CODE: &str = "That code is not right. Type the one the app shows now.";
+    /// The account has no PIN.
+    pub const NO_PIN: &str = "This account has no PIN yet. Set one in Settings, Security.";
+    /// The new authenticator is no longer held.
+    pub const START_AGAIN: &str = "FlintTrade was started again, so make the authenticator \
+        again and remove the one you just added from your app.";
+    /// Too many wrong tries.
+    pub const ACCOUNT_LOCKED: &str = "Too many wrong tries, so the account is locked for a while.";
+    /// Too many tries in a minute.
+    pub const TOO_MANY_TRIES: &str = "Too many tries. Wait a minute, then try again.";
+    /// The engine did not answer.
+    pub const NOT_RUNNING: &str = "The engine did not answer. Nothing changed.";
+    /// The session is over.
+    pub const SIGN_IN_AGAIN: &str = "The session ended. Sign in again; the desk opens in Practice.";
+    /// Refused without a reason.
+    pub const REFUSED: &str = "The engine refused it. Nothing changed.";
+
+    // The authenticator, once per account.
+    /// The heading.
+    pub const AUTHENTICATOR: &str = "Live needs an authenticator app";
+    /// Why, and what happens.
+    pub const AUTHENTICATOR_WHY: &str = "It shows a new code every 30 seconds, which FlintTrade \
+        asks for when you sign in. You set it up once.";
+    /// The password's box.
+    pub const PASSWORD: &str = "FlintTrade password";
+    /// Makes the authenticator.
+    pub const MAKE: &str = "Set up authenticator";
+    /// While it is made.
+    pub const MAKING: &str = "Setting up…";
+    /// Above the key.
+    pub const KEY: &str = "Setup key";
+    /// What to do with it.
+    pub const KEY_DETAIL: &str = "In your authenticator app, add an account with a setup key and \
+        type this one. Choose time-based if it asks.";
+    /// Above the backup codes.
+    pub const BACKUP_CODES: &str = "Backup codes";
+    /// What they are for.
+    pub const BACKUP_CODES_DETAIL: &str = "Write these down now; they are not shown again. Each \
+        works once in place of a code if you lose the app.";
+    /// The code's box.
+    pub const CODE: &str = "Code from the app";
+    /// Confirms it.
+    pub const CONFIRM: &str = "Confirm";
+    /// While it is confirmed.
+    pub const CONFIRMING: &str = "Confirming…";
+    /// After it.
+    pub const CONFIRMED: &str = "The authenticator is set up. Type your PIN to go Live.";
+
+    // Notices.
+    /// The notice's heading on entering Live.
+    pub const ENTERED: &str = "Live";
+    /// Its text, with the account orders go to.
+    #[must_use]
+    pub fn entered(account: &str) -> String {
+        format!("Orders from this desk now go to {account} and use real money.")
+    }
+    /// The notice's heading when the desk leaves Live by itself.
+    pub const LEFT: &str = "Left Live";
+    /// The notice's heading when going back to Practice failed.
+    pub const STILL_LIVE: &str = "Still in Live";
+    /// Its text.
+    pub const STILL_LIVE_DETAIL: &str = "The engine did not go back to Practice. Try again from \
+        the Mode menu, or lock the desk.";
+    /// The notice's heading when the engine did not confirm the new mode.
+    pub const NOT_CONFIRMED: &str = "No mode in effect";
+}
+
+/// Words for cancelling an order that has not filled.
+pub mod cancel {
+    /// The button on the order's row.
+    pub const CANCEL: &str = "Cancel";
+    /// The same once pressed, until the engine answers.
+    pub const CANCELLING: &str = "Cancelling…";
+    /// A notice's heading: it is cancelled.
+    pub const CANCELLED: &str = "Order cancelled";
+    /// A notice's heading: the broker was asked, and has not confirmed it.
+    pub const ASKED: &str = "Cancel sent to your broker";
+    /// Its text.
+    #[must_use]
+    pub fn asked(symbol: &str) -> String {
+        format!("{symbol}: it can still fill until your broker confirms. Orders shows when it has.")
+    }
+    /// A notice's heading: the order stands as it was.
+    pub const NOT_CANCELLED: &str = "Order not cancelled";
+    /// The engine refused without saying why.
+    pub const REFUSED: &str = "The engine refused it. The order stands as it was.";
+    /// The engine is not running, or the session has ended.
+    pub const NOT_ASKED: &str = "The engine did not answer. The order stands as it was.";
+    /// A notice's heading: it may or may not be cancelled.
+    pub const UNKNOWN: &str = "Cancel not confirmed";
+    /// Its text.
+    pub const UNKNOWN_DETAIL: &str = "No clear answer came. Check the order in Orders before you \
+        try again.";
+}
+
+/// Closing one open position from its row in Positions.
+pub mod close {
+    /// The button on the position's row.
+    pub const CLOSE: &str = "Close";
+    /// The same once pressed, until the account is read again.
+    pub const CLOSING: &str = "Closing…";
+}
+
+/// An order sent to the broker account from the desk.
+pub mod live_order {
+    /// An order's heading once it goes to the broker account.
+    pub const SENT: &str = "Live order sent";
+    /// Under [`SENT`].
+    pub const SENT_DETAIL: &str = "On its way to your broker.";
+    /// The heading once the broker has it.
+    pub const ACCEPTED: &str = "Your broker has the order";
+    /// Under [`ACCEPTED`].
+    pub const ACCEPTED_DETAIL: &str = "Orders shows when it fills.";
+    /// The heading of an order that was not placed.
+    pub const NOT_PLACED: &str = "Live order not placed";
+    /// The heading when nobody can say whether it was placed.
+    pub const UNKNOWN: &str = "Live order not confirmed";
+    /// Under [`UNKNOWN`].
+    pub const UNKNOWN_DETAIL: &str = "No clear answer came. Check it in Live orders to check \
+        before you send another.";
+    /// The journal's word for an order the broker has.
+    pub const OUTCOME_ACCEPTED: &str = "At the broker";
+    /// The journal's line for an order on its way.
+    pub const STATUS_SENT: &str = "Sent, waiting for your broker.";
+    /// Refused: no account to send it to.
+    pub const NO_ACCOUNT: &str = "No signed-in account is picked for Live orders. Sign in to it \
+        in Brokers, or go Live again and pick one. Nothing was sent.";
+    /// Refused: a basket in Live.
+    pub const NO_BASKET: &str = "Baskets work in Practice only for now. Nothing was sent.";
+    /// Where the ticket's orders go: `account`.
+    #[must_use]
+    pub fn real_money(account: &str) -> String {
+        format!("Orders go to {account} and use real money.")
+    }
+    /// The ticket's button.
+    #[must_use]
+    pub fn send(side: &str) -> String {
+        format!("{side} in Live")
+    }
+    /// How a typed limit, or the live price, goes.
+    pub const LIMIT_NOTE: &str = "Every Live order is a LIMIT. Leave it empty for the live price.";
+}
+
+/// Words for the broker account in Live: its positions and its orders.
+pub mod live_account {
+    /// More than one account, none picked.
+    pub const NO_ACCOUNT: &str = "No account for Live";
+    /// Under [`NO_ACCOUNT`].
+    pub const NO_ACCOUNT_DETAIL: &str = "Sign in to a broker in Brokers, or pick the account \
+        when you go Live.";
+    /// Under a broker's sign-in that has ended.
+    pub const SIGN_IN_DETAIL: &str = "The broker's sign-in has ended. What you hold there has \
+        not changed.";
+    /// Under a read that got no answer, or that the broker switched off.
+    pub const ASKS_AGAIN: &str = "The desk keeps asking. Your broker's own app shows what you \
+        hold now.";
+    /// Under [`NO_POSITIONS`](super::portfolio::NO_POSITIONS).
+    pub const NO_POSITIONS_DETAIL: &str = "Positions at your broker show here, whichever app \
+        you opened them in.";
+    /// Under [`NO_ORDERS`](super::desk::NO_ORDERS).
+    pub const NO_ORDERS_DETAIL: &str = "Orders at your broker show here, whichever app you \
+        placed them in.";
+    /// Nothing is waiting.
+    pub const NO_OPEN_ORDERS: &str = "No open orders";
+    /// Under [`NO_OPEN_ORDERS`].
+    pub const NO_OPEN_ORDERS_DETAIL: &str = "Today's orders lists the finished ones.";
+    /// The price column of an order at the market.
+    pub const MARKET: &str = "Market";
+    /// `Trigger 101.50`.
+    #[must_use]
+    pub fn trigger(price: &str) -> String {
+        format!("Trigger {price}")
+    }
+    /// Part of an order filled: `25 of 75`.
+    #[must_use]
+    pub fn part_filled(filled: &str, ordered: &str) -> String {
+        format!("{filled} of {ordered}")
+    }
+}
+
 /// Words for Practice on the desk: the Mode chip's menu, why Practice
 /// cannot be chosen, and the Practice book.
 pub mod practice {
@@ -7751,6 +8200,8 @@ pub mod practice {
     pub const BLOCKED_UNKNOWN: &str = "The engine could not confirm the session's mode.";
     /// The session is in Live.
     pub const BLOCKED_LIVE: &str = "The engine reports this session as Live, not Practice.";
+    /// The session is in Practice.
+    pub const BLOCKED_PRACTICE: &str = "The engine reports this session as Practice, not Live.";
     /// No broker session is connected.
     pub const BLOCKED_NO_BROKER: &str = "Connect a broker in Brokers to open Practice.";
 
@@ -8016,8 +8467,8 @@ pub mod ticket {
         format!("{low} to {high}")
     }
     /// No band is known.
-    pub const BAND_UNKNOWN: &str =
-        "No price band is known for this contract, so a Live order could not be priced.";
+    pub const BAND_UNKNOWN: &str = "No price range is known for this contract. The exchange can refuse a limit far from the \
+        last price.";
     /// The limit is outside the band.
     pub const OUTSIDE_BAND: &str = "NSE refuses a buy above this range or a sell below it.";
     /// The limit does not read as rupees.
@@ -8081,6 +8532,8 @@ pub mod ticket {
     /// The gate would send it now.
     pub const READY: &str = "Ready: the order gate would send this to the engine's Practice \
         account now.";
+    /// The gate would send it now, in Live.
+    pub const READY_LIVE: &str = "Ready: the order gate would send this to your broker now.";
     /// The gate would refuse it: no mode.
     pub const NOT_READY_NO_MODE: &str =
         "No mode is in effect. Choose Practice from the Mode chip in the top bar.";
@@ -10059,6 +10512,114 @@ pub mod evaluation {
         ["Walk-forward results. The engine computes them when asked and stores none."];
 }
 
+/// What an order costs before it is sent, and the brokerage of an account.
+pub mod charges {
+    /// The total's label.
+    pub const ESTIMATED: &str = "Estimated charges";
+    /// The label of the price at which closing gives the charges back.
+    pub const BREAK_EVEN: &str = "Break-even";
+    /// There is no estimate.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// Practice's estimate has no brokerage in it.
+    pub const PRACTICE_BROKERAGE: &str =
+        "Practice takes no brokerage. In Live, your broker's is added.";
+    /// The estimate uses the user's own rate.
+    pub const OWN_BROKERAGE: &str = "With your own brokerage rate.";
+    /// The engine is too old to estimate charges.
+    pub const NOT_THERE: &str = "The engine running now cannot estimate charges.";
+    /// The button beside an account, and its page's heading.
+    pub const BROKERAGE: &str = "Brokerage";
+    /// What the page is for.
+    pub const BROKERAGE_DETAIL: &str = "What your broker takes for each order, before taxes and \
+        exchange charges. If you have your own price with it, type it here. The estimates on the \
+        order ticket and the basket use it. It changes nothing at the broker.";
+    /// Leaves the page.
+    pub const BACK: &str = "Back";
+    /// While it is read.
+    pub const READING: &str = "Reading the brokerage.";
+    /// It could not be read.
+    pub const NOT_READ: &str = "The brokerage could not be read. Go back and try again.";
+    /// A change was sent and no answer came.
+    pub const NOT_SAVED: &str = "The engine did not answer. Check the rate below and try again.";
+    /// Types an own rate, or another one.
+    pub const SET_OWN: &str = "Set your own";
+    /// Changes the own rate.
+    pub const CHANGE: &str = "Change";
+    /// Goes back to the broker's rate.
+    pub const USE_BROKERS: &str = "Remove yours";
+    /// The rate is the user's own.
+    pub const YOURS: &str = "Your own rate";
+    /// No rate is known.
+    pub const UNKNOWN: &str = "Not known";
+    /// Why none is known.
+    pub const UNKNOWN_DETAIL: &str = "Your broker does not publish one. Estimates leave it out.";
+    /// A rate of nothing.
+    pub const FREE: &str = "Free";
+    /// The box for rupees an order.
+    pub const PER_ORDER: &str = "Rupees an order";
+    /// The box for a share of the value.
+    pub const PERCENT: &str = "Percent of the order's value";
+    /// The box for the least taken.
+    pub const LEAST: &str = "The least it takes, in rupees";
+    /// The box for rupees a lot.
+    pub const PER_LOT: &str = "Rupees a lot";
+    /// How the boxes work together.
+    pub const RATE_DETAIL: &str = "Fill in what applies and leave the rest empty. With both \
+        rupees and a percentage, the lower one is used. Type 0 if it is free.";
+    /// Keeps the rate typed.
+    pub const SAVE: &str = "Save rate";
+    /// While it is saved.
+    pub const SAVING: &str = "Saving";
+
+    /// `₹20.00 an order`.
+    #[must_use]
+    pub fn an_order(rupees: &str) -> String {
+        format!("{rupees} an order")
+    }
+
+    /// `0.05% of its value`.
+    #[must_use]
+    pub fn of_value(percent: &str) -> String {
+        format!("{percent} of its value")
+    }
+
+    /// `₹20.00 an order or 0.05% of its value, the lower`.
+    #[must_use]
+    pub fn the_lower(flat: &str, percent: &str) -> String {
+        format!("{flat} or {percent}, the lower")
+    }
+
+    /// `₹10.00 a lot`.
+    #[must_use]
+    pub fn a_lot(rupees: &str) -> String {
+        format!("{rupees} a lot")
+    }
+
+    /// `, at least ₹5.00`, after a rate.
+    #[must_use]
+    pub fn at_least(rate: &str, rupees: &str) -> String {
+        format!("{rate}, at least {rupees}")
+    }
+
+    /// Two rates taken together.
+    #[must_use]
+    pub fn plus(one: &str, other: &str) -> String {
+        format!("{one}, plus {other}")
+    }
+
+    /// Where a broker's rate is from.
+    #[must_use]
+    pub fn published(broker: &str, read_on: &str) -> String {
+        format!("{broker}'s own price list, read on {read_on}")
+    }
+
+    /// The broker's rate, under the user's own.
+    #[must_use]
+    pub fn broker_publishes(broker: &str, rate: &str) -> String {
+        format!("Yours. {broker} publishes {rate}")
+    }
+}
+
 /// The adopted signal model's calls on the chart and the option chain.
 pub mod signals {
     /// The chart's switch that shows the model's call on each bar.
@@ -11023,7 +11584,6 @@ mod tests {
         assert!(desk::NO_NEWS_DETAIL.contains("Practice and Live"));
         assert!(desk::NO_NEWS_DETAIL.contains("no headlines"));
         assert!(desk::NO_POSITIONS_DETAIL.contains("connected broker"));
-        assert!(desk::ORDERS_DETAIL.contains("Read only"));
         assert!(desk::ORDERS_DETAIL.contains("Practice account"));
     }
 
@@ -11076,6 +11636,7 @@ mod tests {
             desk::TRIPPED,
             desk::DAY_MTM,
             desk::DAY_LOSS_LIMIT,
+            desk::KILL_OFF_ANYWAY,
             desk::LIMIT_USED,
             desk::RISK_LIMITS,
             desk::LOTS_PER_ORDER,
@@ -11104,6 +11665,9 @@ mod tests {
             desk::KILL_CLOSING,
             desk::KILL_WAITING,
             desk::KILL_CLOSE_REACH,
+            desk::KILL_CLOSE_REACH_LIVE,
+            desk::KILL_CLOSE_LIVE,
+            desk::KILL_LIVE_LEFT,
             desk::KILL_DESK_ONLY,
             desk::KILL_LIVE_OPEN,
             desk::KILL_UNREADABLE,
@@ -11264,6 +11828,11 @@ mod tests {
             desk::BASKET_LATER_EXPIRY,
             desk::BASKET_TOO_MANY_LOTS,
             desk::BASKET_STOPPED,
+            desk::HEDGE_OPEN,
+            desk::LEG_REFUSED_STAYS,
+            desk::HEDGE_REFUSED,
+            desk::HEDGE_UNKNOWN,
+            desk::PLACING_BASKET,
             desk::EMPTY_PAYOFF_DETAIL,
             desk::PAYOFF_DETAIL,
             desk::NEAREST_IV_NOTE,

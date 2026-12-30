@@ -55,6 +55,7 @@ use gpui_kit::*;
 
 mod ai;
 mod broker_sign_in;
+mod brokerage;
 mod brokers;
 mod data;
 mod kill;
@@ -103,6 +104,8 @@ mod press {
     pub const BROKERS_REFRESH: &str = "brokers-refresh";
     pub const BROKER: &str = "broker:";
     pub const BROKER_FIELD: &str = "broker-box:";
+    pub const BROKERAGE: &str = "brokerage:";
+    pub const BROKERAGE_FIELD: &str = "brokerage-box:";
     pub const DATA_REFRESH: &str = "data-refresh";
     pub const RECORDER: &str = "recorder:";
     pub const LIMIT: &str = "limit:";
@@ -260,6 +263,8 @@ pub struct SettingsView {
     brokers: BrokersRead,
     /// The broker sign-in or removal being done there.
     sign_in: Option<broker_sign_in::SignIn>,
+    /// The account whose brokerage is shown there.
+    brokerage: Option<brokerage::Rates>,
     /// What the Data section read, and its reading loop.
     data: DataRead,
     /// What was typed over the order limits in Risk and safety.
@@ -326,6 +331,7 @@ impl SettingsView {
             system: SystemForm::new(),
             brokers: BrokersRead::default(),
             sign_in: None,
+            brokerage: None,
             data: DataRead::default(),
             risk: RiskForm::new(),
             ai: AiForm::new(),
@@ -931,6 +937,8 @@ impl SettingsView {
             }
         } else if let Some(id) = id.strip_prefix(press::BROKER) {
             self.press_broker(id, cx);
+        } else if let Some(id) = id.strip_prefix(press::BROKERAGE) {
+            self.press_brokerage(id, cx);
         } else if let Some(id) = id.strip_prefix(press::UPKEEP) {
             self.press_upkeep(id, cx);
         } else if let Some(id) = id.strip_prefix(press::RECORDER) {
@@ -1006,6 +1014,8 @@ impl ScreenPanel for SettingsView {
                         self.limit_typed(name, &text, cx);
                     } else if let Some(name) = id.strip_prefix(press::BROKER_FIELD) {
                         self.broker_typed(name, text, cx);
+                    } else if let Some(name) = id.strip_prefix(press::BROKERAGE_FIELD) {
+                        self.brokerage_typed(name, text, cx);
                     } else if let Some(name) = id.strip_prefix(press::UPKEEP_FIELD) {
                         self.upkeep_typed(name, text, cx);
                     }

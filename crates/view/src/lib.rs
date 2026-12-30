@@ -35,6 +35,8 @@
 //!   backtest and forward test side by side, an adoption with its
 //!   qualification evidence, the saved models' ONNX copies and manifests,
 //!   signal retraining and the Live qualification record, read only.
+//! - [`live_orders`]: a Live account's orders that need the person: those with
+//!   no clear answer, and those whose stop or target is not at the exchange.
 //! - [`studio`]: the Studio window's view model: the desk's connection to
 //!   the Unsloth Studio the user runs, its address and whether the key was
 //!   taken, and why not.
@@ -75,6 +77,7 @@ pub mod en_in;
 pub mod engine;
 pub mod evaluation;
 pub mod journal;
+pub mod live_orders;
 pub mod media;
 pub mod model;
 pub mod models;

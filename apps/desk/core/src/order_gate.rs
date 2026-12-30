@@ -33,11 +33,11 @@ use flinttrade_core::{
 };
 use flinttrade_view::{
     practice::Blocked,
-    words::{desk, practice as practice_words},
+    words::{desk, live_order as live_words, practice as practice_words},
 };
 
 use crate::{
-    engine::client::LinkError,
+    engine::client::{AccountId, LinkError},
     instrument::Instrument,
     live::{prices::LivePrices, prices::PriceRefusal},
     practice_order::{self, Answer, Ticket},
@@ -160,6 +160,8 @@ pub enum Source {
     Button,
     /// A scalper hotkey.
     Hotkey,
+    /// One leg of a basket, which Live does not take yet.
+    Basket,
 }
 
 /// An order on its way to the gate. The gate, not the widget, decides
@@ -178,6 +180,11 @@ pub struct DeskOrder {
     pub at_market: bool,
     /// The product a share is ordered in; everything else goes intraday.
     pub product: Product,
+    /// The limit the user typed, for a Live order. `None`: the live price.
+    pub limit: Option<Decimal>,
+    /// It only closes a position: the engine cuts it to what is open, so no
+    /// halt or size limit of the desk's holds it.
+    pub closes: bool,
 }
 
 impl DeskOrder {
@@ -190,7 +197,26 @@ impl DeskOrder {
             note: String::new(),
             at_market: false,
             product: practice_order::PRODUCT,
+            limit: None,
+            closes: false,
         }
+    }
+
+    /// The same order as one that only closes what is held in `product`, at
+    /// the market.
+    #[must_use]
+    pub const fn closing(mut self, product: Product) -> Self {
+        self.product = product;
+        self.at_market = true;
+        self.closes = true;
+        self
+    }
+
+    /// The same order at the limit the user typed.
+    #[must_use]
+    pub const fn at_limit(mut self, limit: Option<Decimal>) -> Self {
+        self.limit = limit;
+        self
     }
 
     /// The same order in `product`, which only a share's order takes.
@@ -252,9 +278,13 @@ pub const MAX_JOURNAL: usize = 5_000;
 /// Why the gate refused an order. Nothing was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// No mode is in effect: the desk is not in Practice, and Live stays
-    /// locked.
+    /// No mode is in effect, or it is Live while Live is locked.
     NoMode,
+    /// A Live order with no signed-in account to go to.
+    NoAccount,
+    /// A basket's leg in Live, which would leave half a spread if one leg
+    /// were refused.
+    BasketInLive,
     /// The lots were outside [`MIN_LOTS`]..=[`max_lots`].
     Lots(u32),
     /// The shares were outside [`MIN_LOTS`]..=[`MOST_SHARES`].
@@ -278,8 +308,15 @@ pub enum Refusal {
 pub enum Outcome {
     /// The gate refused it. Nothing was sent.
     Refused(Refusal),
-    /// Sent to the engine's Practice account; its answer has not come yet.
+    /// Sent to the engine; its answer has not come yet.
     Sent,
+    /// The broker took a Live order.
+    Accepted {
+        /// The order's id at the broker.
+        order_id: String,
+        /// What the engine warned about, or empty.
+        warning: String,
+    },
     /// The engine placed it in the Practice account and it filled.
     Filled {
         /// The Practice order's id.
@@ -312,10 +349,14 @@ pub fn and_warning(text: &str, warning: &str) -> String {
 }
 
 impl Outcome {
-    /// What became of it, in words.
+    /// What became of an order made in `mode`, in words.
     #[must_use]
-    pub fn words(&self) -> String {
+    pub fn words(&self, mode: Option<Mode>) -> String {
+        let live = mode == Some(Mode::Live);
         match self {
+            Self::Sent if live => live_words::STATUS_SENT.to_owned(),
+            Self::Unknown if live => live_words::UNKNOWN_DETAIL.to_owned(),
+            Self::Accepted { warning, .. } => and_warning(live_words::ACCEPTED_DETAIL, warning),
             Self::Refused(refusal) => refusal.words().to_owned(),
             Self::Sent => practice_words::STATUS_SENT.to_owned(),
             Self::Filled { warning, .. } => and_warning(practice_words::STATUS_FILLED, warning),
@@ -340,6 +381,7 @@ impl Outcome {
                 resting: true,
                 warning,
             } => Self::Resting { order_id, warning },
+            Answer::Accepted { order_id, warning } => Self::Accepted { order_id, warning },
             Answer::Refused(why) => Self::EngineRefused(why),
             Answer::Unknown => Self::Unknown,
         }
@@ -351,8 +393,8 @@ impl Outcome {
 pub enum Decision {
     /// Refused; nothing is sent.
     Refused(Refusal),
-    /// Send `ticket` to the engine's Practice account; its answer goes to
-    /// the journal line `id`.
+    /// Send `ticket` to the engine; its answer goes to the journal line
+    /// `id`.
     Send {
         /// The journal line.
         id: u64,
@@ -376,6 +418,8 @@ impl Refusal {
     pub const fn words(self) -> &'static str {
         match self {
             Self::NoMode => desk::REFUSED_NO_MODE,
+            Self::NoAccount => live_words::NO_ACCOUNT,
+            Self::BasketInLive => live_words::NO_BASKET,
             Self::Lots(_) => desk::REFUSED_LOTS,
             Self::Shares(_) => desk::REFUSED_SHARES,
             Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
@@ -418,6 +462,16 @@ impl Account {
         self.halt
     }
 
+    /// What stops a new order in `mode`. In Live the desk can't tell an
+    /// order that only closes a position, and the engine can: once it has
+    /// taken a press of the switch both share, it decides, and a way out is
+    /// never held up here.
+    #[must_use]
+    pub fn holds(&self, mode: Option<Mode>) -> Option<Halt> {
+        self.halt
+            .filter(|_| mode != Some(Mode::Live) || self.waiting.is_some())
+    }
+
     /// A press of the kill switch the engine has not taken yet: whether it
     /// closes everything.
     #[must_use]
@@ -445,9 +499,10 @@ impl Account {
             .filter(|e| e.instrument == instrument && e.side == side && e.product == order.product)
             .filter(|e| match e.outcome {
                 Outcome::Sent => true,
-                Outcome::Filled { .. } | Outcome::Resting { .. } | Outcome::Unknown => {
-                    e.answered.is_some_and(|at| at >= read_at)
-                }
+                Outcome::Filled { .. }
+                | Outcome::Resting { .. }
+                | Outcome::Accepted { .. }
+                | Outcome::Unknown => e.answered.is_some_and(|at| at >= read_at),
                 Outcome::Refused(_) | Outcome::EngineRefused(_) => false,
             })
             .fold(0, |lots, e| lots.saturating_add(e.lots))
@@ -564,11 +619,11 @@ pub fn breached(mtm: Decimal, limit: Decimal) -> bool {
 }
 
 /// The desk's single order function. `mode` is the mode in effect, if any,
-/// `check` whether the engine reports the session as Practice right now
-/// ([`practice_view::check`]) and `priced` the order as the engine's
+/// `check` whether the engine reports the session as that mode right now
+/// and `priced` the order as the engine's
 /// contract and live price make it ([`ticket_for`]). Checks the mode, then
 /// the engine's word, then the halt, the lots and the price, and decides:
-/// refuse, or send to the engine's Practice account. The order is
+/// refuse, or send to the engine. The order is
 /// journalled at `placed` with the decision.
 pub fn order_gate(
     order: &DeskOrder,
@@ -578,7 +633,14 @@ pub fn order_gate(
     placed: IstDateTime,
     account: &mut Account,
 ) -> Decision {
-    let decided = decide(order, mode, check, priced, account.halt);
+    let decided = decide(
+        crate::LIVE_OPEN,
+        order,
+        mode,
+        check,
+        priced,
+        account.holds(mode),
+    );
     let Intent::Trade {
         instrument,
         side,
@@ -624,24 +686,36 @@ pub fn preview(
     priced: Result<Ticket, PriceRefusal>,
     halt: Option<Halt>,
 ) -> Result<Ticket, Refusal> {
-    decide(order, mode, check, priced, halt)
+    decide(crate::LIVE_OPEN, order, mode, check, priced, halt)
 }
 
-fn decide(
+/// [`preview`], with Live open or locked as `live_open` says.
+///
+/// # Errors
+///
+/// The refusal.
+pub(crate) fn decide(
+    live_open: bool,
     order: &DeskOrder,
     mode: Option<Mode>,
     check: Result<(), Blocked>,
     priced: Result<Ticket, PriceRefusal>,
     halt: Option<Halt>,
 ) -> Result<Ticket, Refusal> {
-    // Practice is the only mode an order goes out in. Live is never the
-    // desk's mode, and no mode sends nothing.
-    if mode != Some(Mode::Practice) {
-        return Err(Refusal::NoMode);
+    // No mode sends nothing, and neither does Live while it is locked.
+    match mode {
+        Some(Mode::Practice) => {}
+        Some(Mode::Live) if live_open => {
+            if order.source == Source::Basket {
+                return Err(Refusal::BasketInLive);
+            }
+        }
+        _ => return Err(Refusal::NoMode),
     }
     check.map_err(Refusal::Practice)?;
     // What only closes a position still goes.
     if let Some(halt) = halt
+        && !order.closes
         && !priced.as_ref().is_ok_and(|ticket| ticket.closes)
     {
         return Err(Refusal::Halted(halt));
@@ -649,7 +723,12 @@ fn decide(
     let Intent::Trade {
         instrument, lots, ..
     } = order.intent;
-    if !(MIN_LOTS..=most_of(instrument)).contains(&lots) {
+    let most = if order.closes {
+        u32::MAX
+    } else {
+        most_of(instrument)
+    };
+    if !(MIN_LOTS..=most).contains(&lots) {
         return Err(if instrument.as_share().is_some() {
             Refusal::Shares(lots)
         } else {
@@ -657,14 +736,23 @@ fn decide(
         });
     }
     let mut ticket = priced.map_err(Refusal::Price)?;
-    if ticket.unpriced && !ticket.closes {
+    if ticket.unpriced && !ticket.closes && !order.closes {
         return Err(Refusal::Price(PriceRefusal::NoStep));
     }
     // The ticket is for this order and nothing else.
     if ticket.lots != lots {
         return Err(Refusal::Lots(lots));
     }
+    // And for this mode: a Live one names its account, a Practice one none.
+    if mode != Some(ticket.mode()) {
+        return Err(if mode == Some(Mode::Live) {
+            Refusal::NoAccount
+        } else {
+            Refusal::NoMode
+        });
+    }
     ticket.note.clone_from(&order.note);
+    ticket.exit_only = order.closes;
     Ok(ticket)
 }
 
@@ -712,6 +800,44 @@ pub fn ticket_of(
         .best_against(instrument, ticket.side, now)
         .unwrap_or(ticket.price);
     Ok(ticket.at_market(best))
+}
+
+/// `order` as a Live order for `account` on the live market at `now`, in its
+/// product: always a limit ([`Ticket::live`]). With no `account` it is the
+/// Practice order, which the gate refuses in Live.
+///
+/// # Errors
+///
+/// Why there is no such order to send.
+pub fn live_ticket_of(
+    live: &LivePrices,
+    order: &DeskOrder,
+    account: Option<&AccountId>,
+    now: IstDateTime,
+) -> Result<Ticket, PriceRefusal> {
+    let Some(account) = account else {
+        return ticket_of(live, order, now);
+    };
+    let Intent::Trade {
+        instrument,
+        side,
+        lots,
+    } = order.intent;
+    let contract = live
+        .book()
+        .and_then(|book| book.contract(instrument))
+        .ok_or(PriceRefusal::NoContract)?;
+    let last = live.order_price(instrument, now)?;
+    let price = if order.at_market {
+        live.best_against(instrument, side, now).unwrap_or(last)
+    } else {
+        last
+    };
+    let priced = (price, order.at_market);
+    Ok(
+        Ticket::live(&contract, (side, lots), account, order.limit, priced)
+            .for_product(order.product),
+    )
 }
 
 /// The day's loss at which the MTM breaker trips: ₹25,000.
@@ -790,6 +916,37 @@ mod tests {
         reading: Option<practice_view::ModeReading>,
     ) -> Result<(), Blocked> {
         practice_view::check(signed_in, reading.as_ref(), placed())
+    }
+
+    /// A close goes past a halt and the desk's size limit, marked for the
+    /// engine; the same order without the mark is refused.
+    #[test]
+    fn what_only_closes_goes_past_a_halt_and_the_size_limit() {
+        let lots = START_LOTS + 1;
+        let order = trade(CALL, Side::Sell, lots).closing(Product::Nrml);
+        let priced = || ticket_of(&live(), &order, placed());
+        let sent = |order: &DeskOrder, halt| {
+            decide(
+                false,
+                order,
+                Some(Mode::Practice),
+                confirmed(),
+                priced(),
+                halt,
+            )
+        };
+        set_max_lots(Some(START_LOTS));
+        for halt in [None, Some(Halt::KillSwitch), Some(Halt::Breaker)] {
+            let ticket = sent(&order, halt).expect("sent");
+            assert!(ticket.exit_only);
+            assert_eq!((ticket.lots, ticket.product), (lots, Product::Nrml));
+        }
+        let plain = trade(CALL, Side::Sell, lots);
+        assert_eq!(sent(&plain, None), Err(Refusal::Lots(lots)));
+        assert_eq!(
+            sent(&plain, Some(Halt::KillSwitch)),
+            Err(Refusal::Halted(Halt::KillSwitch))
+        );
     }
 
     fn confirmed() -> Result<(), Blocked> {
@@ -991,7 +1148,7 @@ mod tests {
         });
         assert!(
             filled
-                .words()
+                .words(Some(Mode::Practice))
                 .ends_with(" Decision model: note shows tilt or revenge.")
         );
         assert!(account.answer(1, filled.clone(), placed()));
@@ -1317,5 +1474,76 @@ mod tests {
                 .words()
                 .contains("kill switch")
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_open_live_takes_only_a_live_ticket_for_an_account() {
+        let to = AccountId {
+            adapter: "upstox".to_owned(),
+            account: "AB12CD".to_owned(),
+        };
+        let order = trade(CALL, Side::Buy, 1);
+        let live_mode = Some(Mode::Live);
+        let at = |order: &DeskOrder, to| live_ticket_of(&live(), order, to, placed());
+        let sent = decide(true, &order, live_mode, Ok(()), at(&order, Some(&to)), None);
+        let ticket = sent.expect("sent");
+        assert_eq!(ticket.account.as_ref(), Some(&to));
+        assert_eq!(ticket.pricing, practice_order::Pricing::Limit);
+        // Locked, the same order goes nowhere.
+        let locked = |priced| decide(false, &order, live_mode, Ok(()), priced, None);
+        assert_eq!(locked(at(&order, Some(&to))), Err(Refusal::NoMode));
+        // Neither mode takes the other's ticket.
+        assert_eq!(
+            decide(true, &order, live_mode, Ok(()), at(&order, None), None),
+            Err(Refusal::NoAccount)
+        );
+        let practice = Some(Mode::Practice);
+        assert_eq!(
+            decide(true, &order, practice, Ok(()), at(&order, Some(&to)), None),
+            Err(Refusal::NoMode)
+        );
+        // The engine's word, a halt and the price still count.
+        let not_live = Err(Blocked::NotLive);
+        assert_eq!(
+            decide(
+                true,
+                &order,
+                live_mode,
+                not_live,
+                at(&order, Some(&to)),
+                None
+            ),
+            Err(Refusal::Practice(Blocked::NotLive))
+        );
+        let halt = Some(Halt::KillSwitch);
+        assert_eq!(
+            decide(true, &order, live_mode, Ok(()), at(&order, Some(&to)), halt),
+            Err(Refusal::Halted(Halt::KillSwitch))
+        );
+        let later = IstDateTime::from_unix_millis(placed().unix_millis() + 31_000).expect("t");
+        let stale = live_ticket_of(&live(), &order, Some(&to), later);
+        assert_eq!(
+            decide(true, &order, live_mode, Ok(()), stale, None),
+            Err(Refusal::Price(PriceRefusal::Stale))
+        );
+        // A basket stays in Practice.
+        let mut leg = order.clone();
+        leg.source = Source::Basket;
+        assert_eq!(
+            decide(true, &leg, live_mode, Ok(()), at(&leg, Some(&to)), None),
+            Err(Refusal::BasketInLive)
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn in_live_the_engine_decides_once_it_has_the_kill_switch() {
+        let (live, practice) = (Some(Mode::Live), Some(Mode::Practice));
+        let mut account = Account::default();
+        press_kill_switch(&mut account, false);
+        // Until the engine has it, the desk stops everything itself.
+        assert_eq!(account.holds(live), Some(Halt::KillSwitch));
+        kill_switch_answered(&mut account, false);
+        assert_eq!(account.holds(live), None);
+        assert_eq!(account.holds(practice), Some(Halt::KillSwitch));
     }
 }
