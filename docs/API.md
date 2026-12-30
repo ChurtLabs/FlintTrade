@@ -461,7 +461,7 @@ Monitor widget from real positions.
 
 | Endpoint | Purpose |
 |---|---|
-| `trades/journal` (**GET**) | Recorded trades. No params → today; `start_date`+`end_date` → history window across all strategies; `+strategy` → that strategy only. `limit` defaults to 100 and caps at 1000 (oldest-first). `data.total` is the untruncated match count. Rows are keyed `timestamp` (ISO, IST), with `symbol`, `action`, `quantity`, `price`, `pnl`, `strategy`, `orderid`. Where no Python runs, the engine host answers this from the Practice account and refuses it (`503`) to a session with Live unlocked, as live trades are not kept there yet; it answers `GET` and `PUT journal/notes/<date>` too, and nothing else of the journal. |
+| `trades/journal` (**GET**) | Recorded trades. No params → today; `start_date`+`end_date` → history window across all strategies; `+strategy` → that strategy only. `limit` defaults to 100 and caps at 1000 (oldest-first). `data.total` is the untruncated match count. Rows are keyed `timestamp` (ISO, IST), with `symbol`, `action`, `quantity`, `price`, `pnl`, `strategy`, `orderid`. Where no Python runs, the engine host answers this: `mode=practice` gives the Practice account's trades and `mode=live` those made at the brokers, each with its `account`; left out, it follows the session. It answers `GET` and `PUT journal/notes/<date>` too, and nothing else of the journal. |
 
 ### Safety (`/api/v1/safety/*`)
 

@@ -55,6 +55,8 @@ _DATABASES = frozenset(
         "order_exposure_reservations.sqlite",
         "emergency_intents.sqlite",
         "live_attempts.sqlite",
+        # The Rust host's journal of broker fills, which its own backup covers.
+        "broker_trades.sqlite",
         "daily_pnl_state.sqlite",
         "order_limits.sqlite",
         "action_center.duckdb",

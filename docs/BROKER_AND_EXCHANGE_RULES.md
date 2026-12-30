@@ -145,6 +145,21 @@ intraday position itself, and Delta Exchange's fees.
 - These are the prices on the day read. A backtest of an earlier year uses them
   too, because brokers do not publish their old prices.
 
+The engine works out an order's charges, and the price at which it breaks even,
+before it is sent. It asks no broker and holds no order back:
+
+- `POST /v1/charges/estimate` takes an `account` (`practice` or
+  `upstox:main`) and up to 50 `legs`. Practice takes no brokerage, as its fills
+  do not. What is not known is named in `left_out`, and the total of several
+  orders is empty when one of them can't be estimated.
+- `GET /v1/charges/account/upstox:main` gives the brokerage in use for each kind
+  of trade: the broker's published one or the user's own.
+- `POST /v1/charges/rate` sets the user's own, and `POST /v1/charges/rate/back`
+  goes back to the broker's.
+
+An estimate takes the order as one that fills whole at its price. It leaves out
+interest on MTF, and it charges a fund as a share.
+
 The state's and the exchanges' charges are in `indian_charges.json`, each with
 the dates it applies from and to. Checked on 29 December 2026:
 

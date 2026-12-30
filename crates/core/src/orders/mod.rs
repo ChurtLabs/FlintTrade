@@ -38,6 +38,7 @@
 
 pub mod brokerage;
 pub mod charges;
+pub mod cost;
 pub mod expiry;
 pub mod expiry_history;
 pub mod freeze;

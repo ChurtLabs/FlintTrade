@@ -47,6 +47,7 @@ use flinttrade_host::brokers::loss_watch::{LiveDesk, LossWatch};
 use flinttrade_host::brokers::names::Names;
 use flinttrade_host::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::seen::Seen as Look;
+use flinttrade_host::brokers::trades::TradeKeeper;
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::engine::audit::{AuditedOrders, keep_one, loss_close};
 use flinttrade_host::engine::contracts::{
@@ -61,6 +62,7 @@ use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::proxy::full;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::{Host, bind_loopback};
+use flinttrade_store::broker_trades::{self, BrokerTradesDb};
 use flinttrade_store::emergency_journal::{
     EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource, NewIntent,
 };
@@ -1546,6 +1548,63 @@ async fn reading(dir: &Path, upstox: &Upstox, clock: &Hands) -> (Desk, Arc<LiveR
     let desk = owned(dir, upstox, clock).await;
     let reads = reads(&desk, clock);
     (desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_days_trades_are_kept_for_the_journal() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    let keeper = TradeKeeper::new(Arc::clone(&reads), dir.path());
+    let keeper = Arc::new(Mutex::new(keeper));
+    let round = async |minutes: u64| {
+        let keeper = Arc::clone(&keeper);
+        let now = std::time::Duration::from_secs(minutes * 60);
+        let round = move || keeper.lock().expect("keeper").round(now);
+        tokio::task::spawn_blocking(round).await.expect("round")
+    };
+    let kept = || {
+        let path = dir.path().join(broker_trades::DB_NAME);
+        let mut db = BrokerTradesDb::open(&path).expect("open");
+        let day = date!(2026 - 12 - 29);
+        db.journal(day, day).expect("read")
+    };
+    assert_eq!(round(0).await, 0, "not signed in");
+    desk.sign_in().await;
+    // A trade list with yesterday's fill in it is not today's.
+    *clock.0.lock().expect("clock") = datetime!(2026-12-30 09:05 +5:30);
+    assert_eq!(round(0).await, 0);
+    *clock.0.lock().expect("clock") = datetime!(2026-12-29 08:59 +5:30);
+    assert_eq!(round(0).await, 0, "too early");
+    *clock.0.lock().expect("clock") = datetime!(2026-12-29 10:00 +5:30);
+    assert_eq!(round(0).await, 1);
+    assert_eq!(round(4).await, 0, "not due yet");
+    assert_eq!(round(5).await, 1);
+
+    let trades = kept();
+    assert_eq!(trades.len(), 1, "read twice, kept once");
+    let sold = &trades[0];
+    assert_eq!(
+        (sold.symbol.as_str(), sold.exchange.as_str()),
+        (CALL, "NFO")
+    );
+    assert_eq!((sold.action.as_str(), sold.quantity), ("SELL", 65));
+    assert_eq!(sold.account, "upstox:main");
+    assert_eq!(sold.pnl, None, "it opened a position");
+    assert!(sold.fees.is_some());
+
+    // One book unread: nothing is guessed, and it is tried again next round.
+    // The books just read are used again for a second.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    upstox.will(HOLDINGS_PATH, 500, "{}");
+    *clock.0.lock().expect("clock") = datetime!(2026-12-29 16:00 +5:30);
+    assert_eq!(round(400).await, 0);
+    trading(&upstox);
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    assert_eq!(round(401).await, 1);
+    assert_eq!(round(430).await, 0, "half an hour in the evening");
+    assert_eq!(round(431).await, 1);
+    drop((keeper, reads));
+    desk.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

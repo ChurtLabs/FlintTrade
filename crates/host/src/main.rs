@@ -27,6 +27,7 @@ use flinttrade_host::address::{self, AddressRoutes};
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
 use flinttrade_host::brokers;
+use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
@@ -395,6 +396,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     if let Some(rules) = &rules {
         host = host.with_updates(UpdateRoutes::new(&workspace, rules.clone()));
     }
+    host = host.with_charges(ChargeRoutes::new(&workspace));
     host = host.with_address(AddressRoutes::new(&workspace, address::SERVICE));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
     let mut gateways = Vec::new();

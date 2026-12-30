@@ -39,6 +39,7 @@ pub mod loss_watch;
 pub mod names;
 pub mod orders;
 pub mod seen;
+pub mod trades;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

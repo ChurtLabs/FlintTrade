@@ -1,5 +1,6 @@
 //! What the journal and the safety log read, where no Flask runs: the
-//! Practice account's fills, the note of each day and the audit log. The
+//! Practice account's fills, those made at the brokers, the note of each day
+//! and the audit log. The
 //! answers have the shape of Flask's.
 //!
 //! What can't be read is refused, never answered as an empty list.
@@ -14,11 +15,13 @@ use flinttrade_engine::session::Session;
 use flinttrade_engine::signin::scopes;
 use flinttrade_store::Workspace;
 use flinttrade_store::audit_chain::AuditChain;
+use flinttrade_store::broker_trades::{self, BrokerTradesDb};
 use flinttrade_store::journal::JournalDb;
 use flinttrade_store::practice::{journal_fills, practice_path};
 use flinttrade_store::pyjson;
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
+use serde::Serialize;
 use serde_json::{Value, json};
 use time::macros::format_description;
 use time::{Date, OffsetDateTime};
@@ -194,27 +197,41 @@ fn day(text: &str) -> Result<Date, Refused> {
         .ok_or_else(|| bad("Date must be in YYYY-MM-DD format"))
 }
 
-/// The Practice account's fills. Without a first day, today's; without a last
-/// one, the first day's.
+/// The Practice account's fills, or with `mode=live` those made at the
+/// brokers, which a session with Live unlocked is given unasked. Without a
+/// first day, today's; without a last one, the first day's.
 fn fills(root: &Path, session: &Session, asked: &Asked, today: Date) -> Result<Value, Refused> {
-    // Practice results are never shown among real ones, and nothing here
-    // keeps the real ones yet.
-    if session.live_unlocked() {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Live trades are not in the journal in this version yet".to_owned(),
-        ));
-    }
+    // Practice results are never shown among real ones.
+    let live = match asked.text("mode") {
+        None => session.live_unlocked(),
+        Some("live") => true,
+        Some("practice") => false,
+        Some(_) => return Err(bad("mode must be live or practice")),
+    };
     let (first, last) = match (asked.day("start_date")?, asked.day("end_date")?) {
         (None, _) => (today, today),
         (Some(first), last) => (first, last.unwrap_or(first)),
     };
     let limit = asked.count("limit", 100, 0, 1000)?;
-    let mut fills = journal_fills(&practice_path(root), first, last, asked.text("strategy"))
+    let strategy = asked.text("strategy");
+    if live {
+        let fills = BrokerTradesDb::open(&root.join(broker_trades::DB_NAME))
+            .and_then(|mut db| db.journal(first, last))
+            .map_err(|error| unavailable("Your brokers' trades can't be read", &error))?;
+        // No broker says which strategy a trade came from.
+        return Ok(page(fills, limit, |_| strategy.is_none()));
+    }
+    let fills = journal_fills(&practice_path(root), first, last, strategy)
         .map_err(|error| unavailable("The Practice trades can't be read", &error))?;
+    Ok(page(fills, limit, |_| true))
+}
+
+/// The first `limit` of the `fills` to show, and how many there are.
+fn page<T: Serialize>(mut fills: Vec<T>, limit: usize, shown: impl Fn(&T) -> bool) -> Value {
+    fills.retain(shown);
     let total = fills.len();
     fills.truncate(limit);
-    Ok(json!({"trades": fills, "total": total}))
+    json!({"trades": fills, "total": total})
 }
 
 fn journal(root: &Path) -> Result<JournalDb, Refused> {
@@ -298,6 +315,8 @@ fn event(record: &pyjson::Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use flinttrade_core::codes::Side;
+    use flinttrade_store::broker_trades::{AccountDay, BrokerFill, Opening};
     use flinttrade_store::pyjson::Value as Kept;
     use flinttrade_view::engine::{AuditDay, DailyNote, JournalPage};
     use time::macros::{date, datetime};
@@ -419,8 +438,63 @@ mod tests {
         let folder = tempfile::tempdir().expect("tempdir");
         with_practice(folder.path());
         let live = session(json!({"mode": "live", "live_mode_unlocked": true}));
-        let told = ask_as(folder.path(), &live, Method::GET, FILLS, "");
-        assert_eq!(refusal(told).0, 503);
+        let range = format!("{FILLS}?start_date=2020-01-01&end_date=2030-01-01");
+        let told = ask_as(folder.path(), &live, Method::GET, &range, "").expect("answered");
+        assert_eq!(told, json!({"trades": [], "total": 0}));
+        let practice = format!("{range}&mode=practice");
+        let told = ask_as(folder.path(), &live, Method::GET, &practice, "").expect("answered");
+        assert_ne!(told["total"], 0);
+        let wrong = refusal(ask(
+            folder.path(),
+            Method::GET,
+            &format!("{FILLS}?mode=paper"),
+            "",
+        ));
+        assert_eq!(wrong.0, 400);
+    }
+
+    #[test]
+    fn it_lists_what_was_traded_at_the_brokers() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let root = folder.path();
+        with_practice(root);
+        let contract = ["NSE", "SBIN", "MIS"].map(ToOwned::to_owned);
+        let fill = |id: &str, side, price: i64, at| BrokerFill {
+            trade_id: id.to_owned(),
+            order_id: id.to_owned(),
+            contract: contract.clone(),
+            side,
+            quantity: 10,
+            price: price.into(),
+            at: IstDateTime::from_offset(at),
+            lot: None,
+        };
+        let look = AccountDay {
+            day: TODAY,
+            fills: vec![
+                fill("1", Side::Buy, 800, datetime!(2026-12-30 10:00 +5:30)),
+                fill("2", Side::Sell, 810, datetime!(2026-12-30 11:00 +5:30)),
+            ],
+            openings: vec![Opening {
+                contract: contract.clone(),
+                quantity: 0,
+                average: None,
+            }],
+            ended: false,
+        };
+        BrokerTradesDb::open(&root.join(broker_trades::DB_NAME))
+            .and_then(|mut db| db.keep("upstox:main", &look))
+            .expect("kept");
+
+        let told: JournalPage = get(root, &format!("{FILLS}?mode=live"));
+        assert_eq!(told.total, 2);
+        assert_eq!(told.trades[1].symbol, "SBIN");
+        assert_eq!(told.trades[1].pnl, Some(100.into()));
+        assert!(told.trades[1].fees.is_some());
+        let first: JournalPage = get(root, &format!("{FILLS}?mode=live&limit=1"));
+        assert_eq!((first.trades.len(), first.total), (1, 2));
+        let named: JournalPage = get(root, &format!("{FILLS}?mode=live&strategy=Breakout"));
+        assert_eq!(named.total, 0);
     }
 
     #[test]
