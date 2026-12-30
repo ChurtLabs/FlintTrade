@@ -77,29 +77,8 @@
     },
     {
       "name": "certifi",
-      "version": "2025.11.12",
-      "vulns": [
-        {
-          "id": "PYSEC-2026-4320",
-          "fix_versions": [
-            "2026.10.18"
-          ],
-          "aliases": [
-            "GHSA-6q48-6c7w-9gw2"
-          ],
-          "description": "certifi bundles emSign root CAs with compromised intermediate CA keys"
-        },
-        {
-          "id": "PYSEC-2026-4320",
-          "fix_versions": [
-            "2026.10.18"
-          ],
-          "aliases": [
-            "GHSA-6q48-6c7w-9gw2"
-          ],
-          "description": "certifi bundles emSign root CAs with compromised intermediate CA keys"
-        }
-      ]
+      "version": "2026.11.20",
+      "vulns": []
     },
     {
       "name": "cffi",
@@ -163,12 +142,12 @@
     },
     {
       "name": "duckdb",
-      "version": "1.5.6",
+      "version": "2.0.1",
       "vulns": []
     },
     {
       "name": "filelock",
-      "version": "4.3.1",
+      "version": "4.5.3",
       "vulns": []
     },
     {
@@ -272,11 +251,6 @@
       "vulns": []
     },
     {
-      "name": "lightgbm",
-      "version": "4.7.0",
-      "vulns": []
-    },
-    {
       "name": "limits",
       "version": "5.8.0",
       "vulns": []
@@ -338,7 +312,7 @@
     },
     {
       "name": "packaging",
-      "version": "26.3",
+      "version": "26.4",
       "vulns": []
     },
     {
@@ -354,7 +328,16 @@
     {
       "name": "pillow",
       "version": "13.0.0",
-      "vulns": []
+      "vulns": [
+        {
+          "id": "CVE-2026-137940",
+          "fix_versions": [],
+          "aliases": [
+            "GHSA-rr9w-vmjp-9cg9"
+          ],
+          "description": "Pillow: ImageMath integer division and modulo can trigger a hardware exception"
+        }
+      ]
     },
     {
       "name": "platformdirs",
@@ -596,9 +579,9 @@
   "_meta": {
     "schema": "flinttrade-pip-audit-v1",
     "source": "online-osv-snapshot",
-    "generated_at": "2026-11-27T01:03:03.176195Z",
-    "audited_at": "2026-11-27T01:03:03.176195Z",
-    "requirements_lock_sha256": "aebb1fcf94874834ac06390be7624453ae4c7203fbd776feb8356d007a9b2131",
+    "generated_at": "2026-12-30T04:35:27.217201Z",
+    "audited_at": "2026-12-30T04:35:27.217201Z",
+    "requirements_lock_sha256": "3eb4d5d4c4f6404aed486538e4f52ed6075a99c9bfe0469a4d41167adaac8f26",
     "pip_audit_exit_code": 1
   }
 }
