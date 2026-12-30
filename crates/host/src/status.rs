@@ -1,5 +1,5 @@
 //! What the desk asks to know how the engine stands, where no Flask runs:
-//! the signed-in user's mode and the kill switch, and how this computer and
+//! the signed-in user's mode, the kill switch and the decision model, and how this computer and
 //! its broker sessions are doing. The answers have the shape of Flask's.
 //!
 //! What can't be read is said to be unknown, never fine.
@@ -19,6 +19,7 @@ use sysinfo::{MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate
 
 use crate::brokers::accounts::Accounts;
 use crate::engine;
+use crate::engine::studio::StudioModel;
 use crate::local::{SignedIn, refuse};
 use crate::proxy::Body;
 
@@ -33,6 +34,7 @@ pub struct StatusRoutes {
     root: PathBuf,
     accounts: Option<Arc<Accounts>>,
     signed_in: SignedIn,
+    decision_model: Option<Arc<StudioModel>>,
 }
 
 impl std::fmt::Debug for StatusRoutes {
@@ -49,7 +51,15 @@ impl StatusRoutes {
             root: workspace.root().to_path_buf(),
             accounts,
             signed_in: SignedIn::new(workspace.root()),
+            decision_model: None,
         }
+    }
+
+    /// Also says how `model` stands.
+    #[must_use]
+    pub fn with_decision_model(mut self, model: Arc<StudioModel>) -> Self {
+        self.decision_model = Some(model);
+        self
     }
 
     /// Whether `path` is one of these.
@@ -83,7 +93,11 @@ impl StatusRoutes {
         .await
         .ok()
         .flatten();
-        json!({"status": "success", "data": operator(session, stopped)})
+        let mut data = operator(session, stopped);
+        if let Some(model) = &self.decision_model {
+            data["decision_model"] = model.told();
+        }
+        json!({"status": "success", "data": data})
     }
 
     async fn health(&self) -> (StatusCode, Value) {

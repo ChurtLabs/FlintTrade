@@ -643,15 +643,23 @@ screen, never for the REST API key:
 - `PUT` with `address`, `model` (the exact name) and `created_key` (Unsloth
   Studio's own answer to making the `FlintTrade orders` key) connects it. The
   user's full key is never sent there, and a key Unsloth Studio did not make
-  inference-only is refused.
-- `GET` says whether one is connected, its model and its state.
+  inference-only is refused. With `folder`, the full path of the pinned Laya
+  folder on this computer, the host hashes the model's files before it asks
+  the model anything. It is taken only for that model, in an Unsloth Studio
+  on this computer.
+- `GET` says whether one is connected, its model, its state and its `files`:
+  `unchecked` (no folder given), `checking`, `pinned`, or why not: `missing`,
+  `extra`, `wrong` or `changed`.
 - `DELETE` takes it back.
 
 No answer holds the key. It lives in the host's memory only, so after a
 restart new AI orders are refused until it is handed over again. A model is
 ready once a warm-up decision came back; until then the host asks again every
 5 seconds. An order waits at most 3 seconds, and an answer that shows the
-model down takes it out of use at once. **The desk does not hand the
+model down takes it out of use at once. So do files that are not the pinned
+ones, or that change later, until it is handed over again; the files are
+compared at every order. `GET /api/v1/operator/status` says whether the model
+is ready, and if not, why. **The desk does not hand the
 connection over yet**, so with the switch on every new AI entry is still
 refused as down. On the Rust order routes the model stops AI orders only. It warns on
 the user's own order, which goes on, and is not asked about one with no note.

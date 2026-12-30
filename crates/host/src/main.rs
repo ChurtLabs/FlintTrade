@@ -351,10 +351,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?);
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
+    let mut status = alone.then(|| StatusRoutes::new(&workspace, signed_in.clone()));
     if alone {
-        host = host
-            .with_status(StatusRoutes::new(&workspace, signed_in.clone()))
-            .with_journal(JournalRoutes::new(&workspace));
+        host = host.with_journal(JournalRoutes::new(&workspace));
     }
     if rust_sign_in {
         let mut routes = SignInRoutes::open(workspace.root())?;
@@ -392,8 +391,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             workspace.root(),
             Arc::new(SystemClock),
         ));
+        status = status.map(|status| status.with_decision_model(routes.decision_model()));
         host = host.with_engine(routes);
         println!("FLINTTRADE_HOST_RUST_ORDER_ROUTES on");
+    }
+    if let Some(status) = status {
+        host = host.with_status(status);
     }
     host = host.with_backups(BackupRoutes::of(&workspace));
     let sender =

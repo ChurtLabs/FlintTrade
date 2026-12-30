@@ -78,6 +78,7 @@ pub mod contracts;
 pub mod day_limits;
 pub mod emergency;
 pub mod margins;
+pub mod model_files;
 pub mod studio;
 pub mod ticks;
 mod zip;
@@ -203,6 +204,12 @@ impl EngineRoutes {
     #[must_use]
     pub fn engine(&self) -> &Arc<Engine> {
         &self.engine
+    }
+
+    /// The decision model's connection.
+    #[must_use]
+    pub fn decision_model(&self) -> Arc<StudioModel> {
+        Arc::clone(&self.studio)
     }
 
     /// Whether `method` on `path` is the engine's.
