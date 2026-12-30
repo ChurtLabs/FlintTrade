@@ -181,6 +181,7 @@ mod tests {
                 serde_json::from_value(json!({ "positions": positions })).expect("positions"),
             ),
             orders: Part::NotOpen,
+            groups: Part::NotOpen,
             read_at: at(time!(10:00)),
         }
     }

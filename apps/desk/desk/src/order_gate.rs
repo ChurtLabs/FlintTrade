@@ -937,7 +937,8 @@ mod tests {
     fn the_desk_sends_only_practice_orders_to_one_route() {
         // The client sends one order, to the one place route. It carries
         // the Practice mode header, and so do the Practice agent's start
-        // and stop and a saved strategy's; no other request does.
+        // and stop, a saved strategy's and a group's stop; no other request
+        // does.
         let client = include_str!("../../core/src/engine/client.rs");
         // Besides that order: the engine's sign-in and sign-out, the kill
         // switch, a broker account signed in, by its page or without, the
@@ -973,7 +974,7 @@ mod tests {
         assert_eq!(stops.matches(".leave_exit(").count(), 1);
         assert_eq!(stops.matches(".cancel_kept(").count(), 1);
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
-        assert_eq!(client.matches("Method::Post").count(), 20);
+        assert_eq!(client.matches("Method::Post").count(), 21);
         assert_eq!(client.matches("self.local_send(").count(), 3);
         for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE"] {
             assert_eq!(client.matches(&format!("route::{told};")).count(), 1);
@@ -1016,7 +1017,7 @@ mod tests {
         // strategy changed, which starts nothing, and the price recorder.
         // The overnight run's settings and its stop reach no order either.
         // The decision model's connection asks for no order.
-        assert_eq!(client.matches("Method::Put").count(), 7);
+        assert_eq!(client.matches("Method::Put").count(), 8);
         assert_eq!(client.matches("Method::Put, &body)").count(), 2);
         assert_eq!(client.matches("route::DECISION_STUDIO").count(), 2);
         assert_eq!(client.matches("Method::Put, route::OVERNIGHT,").count(), 1);
@@ -1030,7 +1031,13 @@ mod tests {
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
-        assert_eq!(client.matches("mode: Some(Mode::Practice)").count(), 2);
+        // One stop for a group, set, changed or taken off: marked Practice,
+        // which is all the engine takes it for, and asked for from its
+        // widget alone.
+        assert_eq!(client.matches("GroupChange::Set(body) =>").count(), 1);
+        let group = include_str!("panels/group_stop.rs");
+        assert_eq!(group.matches(".change_group_stop(").count(), 1);
+        assert_eq!(client.matches("mode: Some(Mode::Practice)").count(), 3);
         // The order says the mode its ticket was made for.
         assert_eq!(client.matches("mode: Some(ticket.mode())").count(), 1);
         // A saved strategy's start and stop share one sender, marked

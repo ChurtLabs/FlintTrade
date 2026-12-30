@@ -55,6 +55,8 @@ pub enum WidgetKind {
     OvernightRisk,
     /// Calls to sell against held shares.
     CoveredCalls,
+    /// Rebalancing a list of shares.
+    Rebalance,
     /// The assistant.
     Assistant,
     /// A pomodoro timer.
@@ -67,6 +69,8 @@ pub enum WidgetKind {
     Safety,
     /// The strategies running and the scan alerts.
     Automation,
+    /// One loss or profit at which several positions close together.
+    GroupStop,
     /// The engine's Practice agent: what it does, and why.
     Agent,
     /// Legs gathered to be placed together.
@@ -137,6 +141,7 @@ impl WidgetGroup {
             Self::Control,
             &[
                 WidgetKind::Safety,
+                WidgetKind::GroupStop,
                 WidgetKind::Automation,
                 WidgetKind::Agent,
             ],
@@ -148,6 +153,7 @@ impl WidgetGroup {
                 WidgetKind::Payoff,
                 WidgetKind::StrategyBuilder,
                 WidgetKind::CoveredCalls,
+                WidgetKind::Rebalance,
                 WidgetKind::PnlDashboard,
             ],
         ),
@@ -193,6 +199,8 @@ impl WidgetKind {
             Self::Heatmap => desk::WIDGET_HEATMAP,
             Self::OvernightRisk => desk::WIDGET_OVERNIGHT,
             Self::CoveredCalls => desk::WIDGET_COVERED,
+            Self::Rebalance => desk::WIDGET_REBALANCE,
+            Self::GroupStop => desk::WIDGET_GROUP_STOP,
             Self::Assistant => desk::WIDGET_ASSISTANT,
             Self::Pomodoro => desk::WIDGET_POMODORO,
             Self::Calculator => desk::WIDGET_CALCULATOR,
@@ -241,6 +249,8 @@ impl WidgetKind {
                 | Self::Heatmap
                 | Self::OvernightRisk
                 | Self::CoveredCalls
+                | Self::Rebalance
+                | Self::GroupStop
                 | Self::Assistant
                 | Self::Pomodoro
                 | Self::Calculator
@@ -263,6 +273,8 @@ impl WidgetKind {
         !matches!(
             self,
             Self::Portfolio
+                | Self::GroupStop
+                | Self::Rebalance
                 | Self::Pomodoro
                 | Self::Calculator
                 | Self::Video
@@ -298,6 +310,8 @@ impl WidgetKind {
             Self::Heatmap => crate::panels::heatmap::NAME,
             Self::OvernightRisk => crate::panels::overnight_risk::NAME,
             Self::CoveredCalls => crate::panels::covered_calls::NAME,
+            Self::Rebalance => crate::panels::rebalance::NAME,
+            Self::GroupStop => crate::panels::group_stop::NAME,
             Self::Assistant => crate::panels::assistant::NAME,
             Self::Pomodoro => crate::panels::pomodoro::NAME,
             Self::Calculator => crate::panels::calculator::NAME,
@@ -327,7 +341,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 29);
+        assert_eq!(listed.len(), 31);
         assert!(
             listed
                 .iter()
@@ -349,8 +363,8 @@ mod tests {
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 10);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
-        assert_eq!(WidgetGroup::ALL[3].1.len(), 3);
-        assert_eq!(WidgetGroup::ALL[4].1.len(), 5);
+        assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
+        assert_eq!(WidgetGroup::ALL[4].1.len(), 6);
     }
 
     #[::core::prelude::v1::test]
@@ -380,11 +394,13 @@ mod tests {
                 WidgetKind::Calculator,
                 WidgetKind::Video,
                 WidgetKind::Safety,
+                WidgetKind::GroupStop,
                 WidgetKind::Automation,
                 WidgetKind::Agent,
                 WidgetKind::Basket,
                 WidgetKind::Payoff,
                 WidgetKind::StrategyBuilder,
+                WidgetKind::Rebalance,
                 WidgetKind::PnlDashboard,
             ]
         );

@@ -418,7 +418,13 @@ impl Desk {
             .new(|cx| DecisionModels::new(studio.clone(), training.clone(), assistant.clone(), cx));
         let ai_orders = cx.new(|cx| {
             let engine = practice.read(cx).engine().clone();
-            AiOrders::new(studio.clone(), decision_models.clone(), engine, cx)
+            AiOrders::new(
+                studio.clone(),
+                decision_models.clone(),
+                engine,
+                prefs.decision_folder.clone(),
+                cx,
+            )
         });
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
@@ -1260,6 +1266,8 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Heatmap,
         WidgetKind::OvernightRisk,
         WidgetKind::CoveredCalls,
+        WidgetKind::Rebalance,
+        WidgetKind::GroupStop,
         WidgetKind::Assistant,
         WidgetKind::Pomodoro,
         WidgetKind::Calculator,

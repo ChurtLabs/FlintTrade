@@ -666,7 +666,11 @@ model is chosen and after the engine started again. It then revokes the
 `FlintTrade orders` keys made before, and no other key. **Disconnect** takes
 the connection back from the engine; closing the desk leaves it. The Decision
 model tab says under **For AI's orders** whether the model answers, and a
-notice says so when a model that was ready stops answering. A key Unsloth
+notice says so when a model that was ready stops answering. For the pinned
+Laya model in an Unsloth Studio on this computer the tab also has a box for
+the model's folder. **Check the files** saves its path with the desk's
+settings and hands the connection over again with it, and the line **The
+model's files** says what the engine found. A key Unsloth
 Studio refuses is not made again until the next **Connect**, so two computers
 sharing one Studio do not take the connection from each other without end.
 On the Rust order routes the model stops AI orders only. It warns on

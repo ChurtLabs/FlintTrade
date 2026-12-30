@@ -47,6 +47,8 @@ use crate::live::book::Contract;
 /// The product a desk Practice order uses unless the user picks another:
 /// intraday.
 pub const PRODUCT: Product = Product::Mis;
+/// The product shares are kept in.
+pub const DELIVERY: Product = Product::Cnc;
 
 /// The most characters of the engine's sentence the desk shows.
 const MOST_WORDS: usize = 300;

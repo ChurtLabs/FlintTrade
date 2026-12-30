@@ -347,7 +347,7 @@ impl Sent {
 
 /// Runs `act` in the window `shown`, or with none once it has closed, so
 /// that what is said has somewhere to show.
-fn in_window<R>(
+pub(super) fn in_window<R>(
     shown: AnyWindowHandle,
     cx: &mut AsyncApp,
     act: impl FnOnce(Option<&mut Window>, &mut App) -> R,

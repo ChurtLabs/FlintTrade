@@ -16,6 +16,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use flinttrade_core::safety::decision_model::{PINNED_LAYA, PINNED_LAYA_FOLDER};
 use sha2::{Digest as _, Sha256};
 
 /// A checkpoint's name in Studio and the sha256 of each file read from it.
@@ -40,8 +41,8 @@ impl Pin {
 /// Laya English at revision `55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851` of
 /// `convaiinnovations/laya`, as the Python engine's `laya_policy.toml` pins it.
 pub const LAYA: Pin = Pin {
-    model: "laya-ft:flinttrade-laya-55cf4c4e",
-    folder: "flinttrade-laya-55cf4c4e",
+    model: PINNED_LAYA,
+    folder: PINNED_LAYA_FOLDER,
     files: &[
         (
             "model.safetensors",

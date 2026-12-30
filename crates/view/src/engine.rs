@@ -266,6 +266,9 @@ pub mod route {
     pub const KEPT_EXIT: &str = "/api/v1/orders/kept-exit";
     /// Cancels one the broker keeps (POST).
     pub const KEPT_EXIT_CANCEL: &str = "/api/v1/orders/kept-exit-cancel";
+    /// One stop for a group of Practice positions: the groups (GET), and one
+    /// more (POST).
+    pub const GROUP_STOPS: &str = "/api/v1/group-stops";
     /// New versions of FlintTrade, as [`BACKUPS`].
     pub const UPDATES: &str = "/v1/updates";
     /// Problem and crash reports, as [`BACKUPS`].
@@ -3394,6 +3397,10 @@ pub struct DecisionLink {
     /// How the model stands, `ready` or why not; `None` with no Studio.
     #[serde(default)]
     pub state: Option<String>,
+    /// How its files on this computer stand: `unchecked`, `checking`,
+    /// `pinned`, or why they are not the ones FlintTrade expects.
+    #[serde(default)]
+    pub files: Option<String>,
 }
 
 impl DecisionLink {

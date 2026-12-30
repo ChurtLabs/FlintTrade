@@ -13,6 +13,7 @@ pub mod coming;
 pub mod company;
 pub mod covered_calls;
 pub mod depth;
+pub mod group_stop;
 pub mod heatmap;
 pub mod news;
 pub mod open_interest;
@@ -23,6 +24,7 @@ pub mod pnl;
 pub mod pomodoro;
 pub mod portfolio;
 pub mod positions;
+pub mod rebalance;
 pub mod safety;
 pub mod scalper;
 pub mod scanner;
@@ -150,6 +152,10 @@ pub fn built_widget(
         }
         WidgetKind::CoveredCalls => {
             panel_handle(cx.new(|cx| covered_calls::CoveredCallsPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::GroupStop => panel_handle(cx.new(|cx| group_stop::GroupStopPanel::new(&h, cx))),
+        WidgetKind::Rebalance => {
+            panel_handle(cx.new(|cx| rebalance::RebalancePanel::new(&h, saved, cx)))
         }
         WidgetKind::Assistant => {
             panel_handle(cx.new(|cx| assistant::AssistantPanel::new(&h, saved, link, cx)))
@@ -283,6 +289,8 @@ mod tests {
             ("pnl", include_str!("pnl.rs")),
             ("portfolio", include_str!("portfolio.rs")),
             ("agent", include_str!("agent.rs")),
+            ("rebalance", include_str!("rebalance.rs")),
+            ("group stop", include_str!("group_stop.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -324,6 +332,15 @@ mod tests {
                 assert_eq!(source.matches("order_gate").count(), 1);
                 assert!(source.contains("crate::order_gate::submit(order, window, cx)"));
                 assert!(source.contains(".and_then(|held| closer.order(held))"));
+                continue;
+            }
+            // Rebalancing asks the gate about each order, then hands it each
+            // once, the shares bought only after those sold.
+            if *name == "rebalance" {
+                assert!(!source.contains("order_gate::submit("));
+                assert_eq!(source.matches("order_gate::send(").count(), 1);
+                assert!(source.contains("order_gate::would_take(order, cx)"));
+                assert!(source.contains("buys_wait("));
                 continue;
             }
             // The orders widget asks the gate to cancel one, and no more.
