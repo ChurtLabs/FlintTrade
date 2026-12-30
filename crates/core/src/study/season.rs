@@ -52,7 +52,7 @@ impl Season {
 }
 
 fn change(from: f64, to: f64) -> Option<f64> {
-    (from > 0.0 && to > 0.0).then(|| (to / from - 1.0) * 100.0)
+    (from > 0.0 && to > 0.0).then_some((to / from - 1.0) * 100.0)
 }
 
 /// January to December; `None` for a month never seen whole. `today` tells
