@@ -48,7 +48,7 @@ use flinttrade_screens::tracking::{
 };
 use flinttrade_view::{
     theme::{InterfaceFace, LinkColour, NumbersFace, TextSize, ThemeId},
-    words::{self, desk, settings as w},
+    words::{self, desk, settings as w, voice},
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
@@ -82,6 +82,7 @@ use crate::{
     shortcuts::{self, CloseSettings, SETTINGS_CONTEXT},
     sign_in_window,
     sound::Cue,
+    voice::Aloud,
 };
 
 /// The idle-lock lengths offered as one-click choices, in minutes.
@@ -99,6 +100,8 @@ mod press {
     pub const LOOK: &str = "look:";
     pub const PREF: &str = "pref:";
     pub const SOUND: &str = "sound:";
+    pub const ALOUD: &str = "aloud:";
+    pub const HEAR: &str = "hear";
     pub const COPY_PATH: &str = "copy-path";
     pub const OPEN_FOLDER: &str = "open-folder";
     pub const OPEN_SYSTEM: &str = "open-system";
@@ -756,6 +759,31 @@ impl SettingsView {
                 })
                 .collect(),
         );
+        section_heading(b, "aloud", voice::HEADING);
+        b.controls(
+            "aloud-choice",
+            choices(Aloud::ALL.iter().enumerate().map(|(i, &choice)| {
+                let name = match choice {
+                    Aloud::Off => voice::OFF,
+                    Aloud::Notices => voice::NOTICES,
+                    Aloud::Everything => voice::EVERYTHING,
+                };
+                (
+                    format!("{}{i}", press::ALOUD),
+                    name,
+                    choice == d.prefs.aloud,
+                )
+            })),
+        )
+        .quiet("aloud-detail", voice::DETAIL);
+        let found = d.voice_available();
+        if !found {
+            b.quiet("aloud-unavailable", voice::UNAVAILABLE);
+        }
+        b.controls(
+            "aloud-try",
+            vec![button(press::HEAR, voice::TRY, ButtonLook::Outline, !found)],
+        );
     }
 
     fn logs(&self, b: &mut Builder, cx: &App) {
@@ -953,6 +981,16 @@ impl SettingsView {
             self.press_recorder(id, cx);
         } else if let Some(choice) = id.strip_prefix(press::AI) {
             self.choose_ai(choice, cx);
+        } else if let Some(i) = id.strip_prefix(press::ALOUD) {
+            if let Some(&aloud) = parse(i).and_then(|i| Aloud::ALL.get(i)) {
+                self.desk.update(cx, |d, cx| {
+                    let prefs = Prefs {
+                        aloud,
+                        ..d.prefs.clone()
+                    };
+                    d.set_prefs(prefs, cx);
+                });
+            }
         } else if let Some(i) = id.strip_prefix(press::SOUND) {
             if let Some(&cue) = parse(i).and_then(|i| Cue::ALL.get(i))
                 && self.desk.read(cx).sounds_available()
@@ -962,6 +1000,7 @@ impl SettingsView {
         } else {
             let minutes = self.desk.read(cx).prefs.idle_lock_minutes;
             match id {
+                press::HEAR => self.desk.read(cx).hear(),
                 press::SAVE_NAME => self.save_name(cx),
                 press::LOCK => {
                     if self.desk.read(cx).desk_lock.read(cx).has_pin() {

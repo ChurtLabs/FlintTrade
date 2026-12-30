@@ -294,7 +294,8 @@ changes how or whether an order is sent.
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
 - **Sounds:** sound effects on or off (on by default), and a button to play
-  each one, with the rule for the safety alert.
+  each one, with the rule for the safety alert; and what the computer's voice
+  reads aloud (off by default), see [Read aloud](#read-aloud).
 - **Window:** when the main window is closed, **Keep running in the tray**
   (the default) or **Ask to quit**. With no tray icon on the system, closing
   always asks, and the section says so.
@@ -1872,6 +1873,17 @@ Windows, and `paplay`, `pw-play` or `aplay` on Linux. With no player the desk
 stays silent and Settings says so. **Settings > Sounds** turns them off and
 plays each one. While Live is on, the safety alert cannot be turned off;
 Live stays locked on this desk. `--bench` is always silent.
+
+## Read aloud
+
+**Settings > Sounds > Read aloud** has the computer's own voice read notices:
+off (the default), notices (orders, refusals and safety), or those and saved
+scans' matches. The words go to the system's program and nowhere else: `say` on
+a Mac, PowerShell's speech on Windows, `spd-say`, `espeak-ng` or `espeak` on
+Linux. With none, Settings says so. The newest notice cuts off the one being
+read, except a safety notice, which is let finish. Short forms are read as
+words (`NIFTY05JAN2724300CE` as "NIFTY 24300 call 05 JAN"). While the desk is
+locked, the voice says only that there is a notice.
 
 ## Graphics check
 

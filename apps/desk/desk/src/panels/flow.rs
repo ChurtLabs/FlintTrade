@@ -414,18 +414,12 @@ fn by_price(b: &mut Builder, flow: &FlowRead, sight: &Sight<'_>, size: impl Fn(u
         .iter()
         .fold(Traded::default(), |all, one| all.with(one.traded));
     let more = all.difference();
-    let tone = if more < 0 { Tone::Down } else { Tone::Up };
     let brief = |units: u64| en_in::brief(size(units));
     b.figure(
         "more",
-        &signed(more, size).text,
-        &format!(
-            "{} {}. {}",
-            unit(sight),
-            w::more(more >= 0, "").trim(),
-            w::split(&brief(all.bought), &brief(all.sold))
-        ),
-        if more == 0 { Tone::Muted } else { tone },
+        &format!("{} {}", signed(more, size).text, unit(sight).to_lowercase()),
+        &w::split(more, &brief(all.bought), &brief(all.sold)),
+        signed(more, size).tone,
     );
     let most = shown
         .iter()
@@ -822,7 +816,7 @@ mod tests {
         let strengths: Vec<_> = rows[1].cells[0].parts.iter().map(|p| p.strength).collect();
         assert_eq!(strengths, [3, 2]);
         let text = format!("{:?}", page.blocks);
-        assert!(text.contains("Shares more sold than bought. Bought 2K · Sold 3.1K"));
+        assert!(text.contains("More sold than bought: 2K bought, 3.1K sold."));
         assert!(text.contains(w::ESTIMATE) && text.contains("Counted since 10:12:00 IST today."));
         assert!(!text.contains("more traded while"));
     }

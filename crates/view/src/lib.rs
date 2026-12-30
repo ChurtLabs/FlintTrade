@@ -56,6 +56,7 @@
 //!   quantisations, their fit on the graphics card, a download with its
 //!   progress, loading one for the Assistant, and llama.cpp's updates,
 //!   which never run in market hours.
+//! - [`spoken`]: a notice as a voice should read it;
 //! - [`media`]: the Studio window's Media tab: the speech models on
 //!   Studio's computer, loading one on the processor, a recorded journal
 //!   note turned into text, and which image, video and speech models
@@ -92,6 +93,7 @@ pub mod model;
 pub mod models;
 pub mod practice;
 pub mod scanner;
+pub mod spoken;
 pub mod studio;
 pub mod system;
 pub mod theme;

@@ -7620,6 +7620,56 @@ pub mod parts {
     pub const LAST: &str = "Last order in parts";
 }
 
+/// Words the voice reads in place of short forms, and Settings' for it.
+pub mod voice {
+    /// `BUY`.
+    pub const BUY: &str = "Buy";
+    /// `SELL`.
+    pub const SELL: &str = "Sell";
+    /// `CE`.
+    pub const CALL: &str = "call";
+    /// `PE`.
+    pub const PUT: &str = "put";
+    /// `FUT`.
+    pub const FUTURE: &str = "future";
+    /// `MIS`.
+    pub const INTRADAY: &str = "intraday";
+    /// `NRML`.
+    pub const CARRY_FORWARD: &str = "carry forward";
+    /// `CNC`.
+    pub const DELIVERY: &str = "delivery";
+    /// `P&L`.
+    pub const PROFIT_AND_LOSS: &str = "profit and loss";
+    /// `%`, after the figure.
+    pub const PERCENT: &str = " percent";
+    /// A minus sign.
+    pub const MINUS: &str = "minus";
+    /// `₹`, after the figure.
+    pub const RUPEES: &str = "rupees";
+
+    /// The settings' heading.
+    pub const HEADING: &str = "Read aloud";
+    /// Nothing is read.
+    pub const OFF: &str = "Off";
+    /// What shows a notice is read.
+    pub const NOTICES: &str = "Notices";
+    /// Those and saved scans' matches.
+    pub const EVERYTHING: &str = "Notices and scan matches";
+    /// What it does.
+    pub const DETAIL: &str = "This computer's own voice reads your orders, refusals and safety \
+        notices. Nothing is sent anywhere. While the desk is locked it says only that there is \
+        a notice.";
+    /// The button that tries it.
+    pub const TRY: &str = "Hear the voice";
+    /// What it says then.
+    pub const SAMPLE: &str = "BUY 65 NIFTY FUT at ₹24,305.40. Order filled.";
+    /// No voice was found.
+    pub const UNAVAILABLE: &str = "The desk found no voice on this computer. On Linux it uses \
+        spd-say or espeak-ng.";
+    /// Said for any notice while the desk is locked.
+    pub const LOCKED: &str = "There is a notice on the desk.";
+}
+
 /// Words for the Order flow widget: what was bought and sold at each price.
 pub mod flow {
     /// The desk is not signed in.
@@ -7701,17 +7751,15 @@ pub mod flow {
         format!("{size} more traded while no price came in, and are not in these figures.")
     }
 
-    /// How the difference reads.
+    /// What stands beside the difference: which side it is on, and both.
     #[must_use]
-    pub fn more(bought: bool, size: &str) -> String {
-        let what = if bought { "bought than sold" } else { "sold than bought" };
-        format!("{size} more {what}")
-    }
-
-    /// The share of what traded that was bought.
-    #[must_use]
-    pub fn split(bought: &str, sold: &str) -> String {
-        format!("{BOUGHT} {bought} · {SOLD} {sold}")
+    pub fn split(difference: i64, bought: &str, sold: &str) -> String {
+        let what = match difference {
+            1.. => "More bought than sold",
+            0 => "As much bought as sold",
+            _ => "More sold than bought",
+        };
+        format!("{what}: {bought} bought, {sold} sold.")
     }
 }
 

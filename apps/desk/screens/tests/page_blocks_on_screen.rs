@@ -12,7 +12,7 @@ use flinttrade_screens::tracking::{
     ACT_POST, Act, Action, SCREEN_EVENT, Screen, Shown, Tone,
     page::{
         BarRow, Block, Choice, Control, Day, Field, Guide, Look, MenuGroup, MenuItem, Month,
-        NotedField, Page, Part, StoryEntry,
+        NotedField, Page, Part, Shade, ShadeCell, ShadeHead, ShadeRow, StoryEntry,
     },
 };
 use nsh_core::{Size, prelude::px};
@@ -472,4 +472,61 @@ fn a_windows_parts_stay_beside_the_part_shown_and_open_with_a_press() {
             .iter()
             .any(|act| matches!(&act.action, Action::Press { id } if id == "part:2"))
     );
+}
+
+#[test]
+fn a_shaded_grid_keeps_its_cells_under_their_heads() {
+    let cell = |parts: &[(&str, u8)]| ShadeCell {
+        parts: parts
+            .iter()
+            .map(|(text, strength)| Shade {
+                text: (*text).into(),
+                tone: Tone::Up,
+                strength: *strength,
+            })
+            .collect(),
+        ringed: false,
+    };
+    let row = |label: &str, cells| ShadeRow {
+        label: label.into(),
+        marked: false,
+        apart: false,
+        cells,
+    };
+    let head = |text: &str, over| ShadeHead {
+        text: text.into(),
+        over,
+    };
+    let (app, _host, _acts) = start(Page {
+        blocks: vec![Block::new(
+            "grid",
+            Part::Shades {
+                heads: vec![head("10:40", 2), head("10:45", 1)],
+                rows: vec![
+                    row(
+                        "1,386.00",
+                        vec![cell(&[("11", 1), ("12", 3)]), cell(&[]), cell(&[("13", 2)])],
+                    ),
+                    row(
+                        "1,385.50",
+                        vec![cell(&[("21", 1), ("", 0)]), cell(&[]), cell(&[("23", 2)])],
+                    ),
+                ],
+            },
+        )],
+        ..Page::default()
+    });
+    let at = |words: &str| {
+        app.screen()
+            .layout(&format!("text:{words}"))
+            .expect("a selector")
+            .unwrap_or_else(|| panic!("{words} is not on the screen"))
+            .bounds
+    };
+    // An empty part keeps its room, so a figure stays in its column.
+    assert!((at("11").center().x - at("21").center().x).abs() < px(1.0));
+    assert!((at("13").center().x - at("23").center().x).abs() < px(1.0));
+    assert!(at("12").left() > at("11").right() && at("12").right() < at("10:45").left());
+    assert!(at("13").left() >= at("10:45").left());
+    assert!(at("21").top() >= at("11").bottom());
 }

@@ -393,6 +393,12 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
     out
 }
 
+/// How long the cue lasts.
+#[must_use]
+pub fn length(cue: Cue) -> std::time::Duration {
+    std::time::Duration::from_secs_f64(recipe(cue).length)
+}
+
 /// Something that plays the desk's sounds.
 pub trait SoundOut {
     /// Plays `cue` without waiting for it to finish.
@@ -423,7 +429,7 @@ pub struct Player {
 }
 
 /// Finds `name` on `path`, the way a shell would.
-fn find_on(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+pub(crate) fn find_on(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     std::env::split_paths(path)
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
