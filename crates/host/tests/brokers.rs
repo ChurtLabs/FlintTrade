@@ -6402,6 +6402,71 @@ async fn a_baskets_margin_is_read_with_its_hedge_counted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_upstox_lent_on_funded_shares_is_worked_out() {
+    const AT: &str = "/api/v1/native/accounts/upstox/main/mtf-loans";
+    let mut live = writing().await;
+    let share = |quantity: i64, price: Value| {
+        json!({"exchange": "NSE", "instrument_token": "NSE_EQ|INE002A01018", "product": "MTF",
+            "trading_symbol": "RELIANCE", "quantity": quantity, "average_price": price})
+    };
+    live.upstox.will(POSITIONS_PATH, 200, &data(&json!([])));
+    let (status, told) = live.desk.get(AT).await;
+    assert_eq!(status, 200, "{told}");
+    assert_eq!(told["data"]["loan"], "0");
+    assert_eq!(told["data"]["interest_a_day"], "0");
+    assert_eq!(told["data"]["positions"], json!([]));
+
+    let held = json!([share(40, json!(2500)), share(0, json!(2500))]);
+    live.upstox.will(MTF_PATH, 200, &data(&held));
+    let margin = json!({"required_margin": 25000.5, "final_margin": 25000.5});
+    live.upstox.will(MARGIN_PATH, 200, &data(&margin));
+    let (status, told) = live.desk.get(AT).await;
+    assert_eq!(status, 200, "{told}");
+    let read = &told["data"];
+    assert_eq!(read["estimate"], true);
+    assert_eq!(read["positions"].as_array().map(Vec::len), Some(1));
+    for figures in [read, &read["positions"][0]] {
+        assert_eq!(figures["value"], "100000", "{told}");
+        assert_eq!(figures["own"], "25000.5");
+        assert_eq!(figures["loan"], "74999.5");
+    }
+    assert_eq!(read["positions"][0]["symbol"], "RELIANCE");
+    assert_eq!(read["positions"][0]["reason"], Value::Null);
+    // Two parts of 40,000, the second begun.
+    assert_eq!(read["interest_a_day"], "40");
+    let page = "https://upstox.com/brokerage-charges/";
+    assert_eq!(
+        read["rate"],
+        json!({"source": page, "read_on": "2026-12-30"})
+    );
+    let sent = live.upstox.sent(MARGIN_PATH);
+    assert!(sent[0].1.contains(r#""product":"MTF""#), "{}", sent[0].1);
+
+    // One the broker gives no price for leaves the whole account unknown.
+    let held = json!([share(40, json!(2500)), share(5, Value::Null)]);
+    live.upstox.will(MTF_PATH, 200, &data(&held));
+    let (_, told) = live.desk.get(AT).await;
+    let read = &told["data"];
+    assert_eq!(read["positions"][0]["loan"], "74999.5");
+    assert_eq!(read["positions"][1]["loan"], Value::Null);
+    assert_eq!(read["positions"][1]["reason"], "price_not_given");
+    assert_eq!(read["loan"], Value::Null);
+    assert_eq!(read["interest_a_day"], Value::Null);
+
+    // A calculator that asks for nothing has not answered.
+    live.upstox
+        .will(MTF_PATH, 200, &data(&json!([share(40, json!(2500))])));
+    let margin = json!({"required_margin": 0, "final_margin": 0});
+    live.upstox.will(MARGIN_PATH, 200, &data(&margin));
+    let (_, told) = live.desk.get(AT).await;
+    assert_eq!(told["data"]["positions"][0]["reason"], "unreadable");
+    assert_eq!(told["data"]["loan"], Value::Null);
+
+    live.desk.session = "nobody".to_owned();
+    assert_eq!(live.desk.get(AT).await.0, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_shares_upstox_funds_are_listed() {
     const AT: &str = "/api/v1/native/accounts/upstox/main/funded-shares";
     let (dir, stand_in, clock) = (workspace(), Upstox::new().await, hands());

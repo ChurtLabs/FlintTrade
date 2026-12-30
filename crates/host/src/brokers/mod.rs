@@ -42,6 +42,7 @@ mod funded;
 pub mod kept;
 pub mod link;
 pub mod live;
+mod loans;
 pub mod loss_exit;
 pub mod loss_watch;
 pub mod names;
@@ -139,6 +140,8 @@ enum Route {
     BasketMargin(AccountRef),
     /// The shares the broker lends money to buy.
     FundedShares(AccountRef),
+    /// What the broker has lent on margin-funded shares.
+    MtfLoans(AccountRef),
     /// The depository's form, by its key.
     ApprovalForm(String),
 }
@@ -466,6 +469,7 @@ impl BrokerRoutes {
             (&Method::POST, Some("login")) => Some(Route::SignIn(account)),
             (&Method::POST, Some("basket-margin")) => Some(Route::BasketMargin(account)),
             (&Method::GET, Some("funded-shares")) => Some(Route::FundedShares(account)),
+            (&Method::GET, Some("mtf-loans")) => Some(Route::MtfLoans(account)),
             (&Method::GET, Some(name)) => {
                 Reading::named(name).map(|reading| Route::Read(account, reading))
             }
@@ -533,6 +537,7 @@ impl BrokerRoutes {
             Route::ApprovalPin(account) => self.approval_pin(&read, &account).await,
             Route::ApprovalPage(account) => self.approval_page(&read, &account, &body).await,
             Route::FundedShares(account) => self.funded_shares(&read, &account),
+            Route::MtfLoans(account) => self.mtf_loans(&read, &account).await,
             Route::BasketMargin(account) => self.basket_margin(&read, &account, &body).await,
             Route::ApprovalForm(_) | Route::Callback | Route::List | Route::Catalogue => {
                 return flask_only();
