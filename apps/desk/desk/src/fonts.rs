@@ -47,6 +47,54 @@ pub const EMBEDDED: [Embedded; 7] = [
     embedded!("GeistMono-Bold.ttf", type_faces::GEIST_MONO, 700),
 ];
 
+/// The face that stands in for a missing one. GPUI ends the program when it
+/// is asked for a family the computer lacks and none of its own second
+/// choices ([`SECOND_CHOICES`]) is there either, which is how a Linux
+/// computer with no fonts installed starts.
+pub const STAND_IN: Embedded = embedded!("IBMPlexSans-Regular.ttf", "IBM Plex Sans", 400);
+
+/// The families GPUI tries, in turn, for one the computer lacks. They are
+/// GPUI's own list (its `TextSystem::new`): compare the two when GPUI is
+/// updated.
+pub const SECOND_CHOICES: [&str; 10] = [
+    "Lilex",
+    STAND_IN.family,
+    "Helvetica",
+    "Segoe UI",
+    "Ubuntu",
+    "Adwaita Sans",
+    "Cantarell",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Arial",
+];
+
+/// Whether a computer with the font families `installed` has none of GPUI's
+/// second choices, so [`STAND_IN`] is needed.
+#[must_use]
+pub fn needs_stand_in<S: AsRef<str>>(installed: &[S]) -> bool {
+    !installed
+        .iter()
+        .any(|name| SECOND_CHOICES.contains(&name.as_ref()))
+}
+
+/// Registers [`STAND_IN`] where the computer needs it, and says whether it
+/// did. Only Linux can be without every second choice: macOS and Windows
+/// ship theirs, and listing their fonts is slow.
+///
+/// # Errors
+///
+/// The text system's error, as text, when it cannot take the font.
+pub fn register_stand_in(cx: &App) -> Result<bool, String> {
+    if !cfg!(target_os = "linux") || !needs_stand_in(&cx.text_system().all_font_names()) {
+        return Ok(false);
+    }
+    cx.text_system()
+        .add_fonts(vec![Cow::Borrowed(STAND_IN.bytes)])
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// Hands every embedded font to GPUI's text system. Call once, before the
 /// first window opens; the look then names the families.
 ///
@@ -108,8 +156,26 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn a_computer_with_none_of_the_second_choices_gets_the_stand_in() {
+        let none: [&str; 0] = [];
+        assert!(needs_stand_in(&none));
+        // What the desk itself registers is not one of them.
+        assert!(needs_stand_in(&EMBEDDED.map(|f| f.family)));
+        assert!(needs_stand_in(&["WenQuanYi Zen Hei", "FreeSans"]));
+        for family in SECOND_CHOICES {
+            assert!(!needs_stand_in(&["FreeSans", family]), "{family}");
+        }
+        assert!(!needs_stand_in(&[STAND_IN.family]));
+    }
+
+    /// Every file the desk embeds, the stand-in too.
+    fn every_file() -> impl Iterator<Item = Embedded> {
+        EMBEDDED.into_iter().chain([STAND_IN])
+    }
+
+    #[::core::prelude::v1::test]
     fn every_file_is_truetype_and_matches_fonts_md() {
-        for f in EMBEDDED {
+        for f in every_file() {
             // A TrueType outline file starts 00 01 00 00; an OpenType one with
             // CFF outlines starts OTTO. GPUI takes either; WOFF and WOFF2 it
             // does not.
@@ -132,7 +198,7 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("| `") && l.contains(".ttf`"))
             .count();
-        assert_eq!(rows, EMBEDDED.len());
+        assert_eq!(rows, every_file().count());
         // Modest: well under 2 MB in all.
         assert!(total_bytes() < 2 * 1024 * 1024, "{}", total_bytes());
     }
@@ -142,7 +208,7 @@ mod tests {
     /// style, so the names the look asks for find these faces.
     #[::core::prelude::v1::test]
     fn the_text_system_reads_each_file_as_its_family_and_weight() {
-        for f in EMBEDDED {
+        for f in every_file() {
             let mut db = fontdb::Database::new();
             db.load_font_data(f.bytes.to_vec());
             let faces: Vec<_> = db.faces().collect();
@@ -227,13 +293,14 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn the_licence_names_both_families() {
+    fn the_licence_names_every_family() {
         assert!(OFL.contains("SIL OPEN FONT LICENSE Version 1.1"));
         assert!(OFL.contains("Copyright 2017 The Barlow Project Authors"));
         assert!(OFL.contains("Copyright 2024 The Geist Project Authors"));
+        assert!(OFL.contains("Copyright © 2017 IBM Corp. with Reserved Font Name"));
         // Each file's own copyright notice is in the licence file, and each
         // file says it is under the OFL.
-        for f in EMBEDDED {
+        for f in every_file() {
             let notice = name(&f, StringId::COPYRIGHT_NOTICE);
             let holder = notice.split(" (").next().unwrap_or_default().trim();
             assert!(!holder.is_empty(), "{}", f.file);

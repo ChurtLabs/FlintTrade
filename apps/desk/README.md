@@ -1196,7 +1196,7 @@ gate read the live prices for Practice orders (see [Practice](#practice)).
 
 ## Typefaces
 
-The desk embeds seven font files in its binary (about 1 MB) and registers
+The desk embeds its font files in its binary (about 1.3 MB) and registers
 them with GPUI before the first window opens, so it looks the same on every
 computer whether or not the fonts are installed:
 
@@ -1206,6 +1206,8 @@ computer whether or not the fonts are installed:
   width, so columns of prices line up.
 - **Geist Mono** (Regular, Medium, Bold) for numbers when Settings >
   Appearance says so.
+- **IBM Plex Sans** (Regular) only where a Linux computer has none of the
+  usual fonts. GPUI needs one to fall back on, and ends the program without.
 
 Settings > Appearance can switch either one to the system's own font. The
 choice is the theme's font family and monospace family; the panels read the
@@ -1213,7 +1215,7 @@ numbers family through `flinttrade_ui::widgets::numbers_family`. If the
 fonts cannot be registered the log says so and the desk uses the system's
 fonts.
 
-The files are TrueType, unchanged from the upstream font projects, in
+The files are TrueType, from the upstream font projects, in
 `desk/assets/fonts` with [FONTS.md](desk/assets/fonts/FONTS.md) (each file's
 source, version and SHA-256) and the licence in
 [OFL.txt](desk/assets/fonts/OFL.txt). Roboto Flex is not shipped: it is a
