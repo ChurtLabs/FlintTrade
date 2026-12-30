@@ -372,6 +372,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             prices,
             holidays,
             contract_files: engine::contracts::UPSTOX_FILES.to_owned(),
+            kite_instruments: engine::contracts::KITE_INSTRUMENTS.to_owned(),
+            tradesmart_files: engine::contracts::TRADESMART_FILES.to_owned(),
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),
             quotes: engine::day_limits::UPSTOX_QUOTES.to_owned(),

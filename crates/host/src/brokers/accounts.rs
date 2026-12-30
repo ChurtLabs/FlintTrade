@@ -17,6 +17,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flinttrade_brokers::signin::{Given, Secret, SignInError, Step, Way};
 use flinttrade_brokers::{AccessToken, BrokerAccount, BrokerSession};
+use flinttrade_core::brokers::Broker;
 use flinttrade_store::WorkspaceLease;
 use flinttrade_store::account::vault_password;
 use flinttrade_store::audit_chain::AuditChain;
@@ -434,6 +435,12 @@ impl Accounts {
             Ok(ours.collect())
         })
         .await
+    }
+
+    /// Whether an account at `broker` is held.
+    pub async fn any_at(self: &Arc<Self>, broker: Broker) -> bool {
+        let held = self.held().await;
+        held.iter().any(|held| held.place.adapter == broker.code())
     }
 
     /// The account's session, while it lasts. [`wake`](Self::wake) first.

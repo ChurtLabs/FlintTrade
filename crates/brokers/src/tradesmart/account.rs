@@ -8,7 +8,7 @@ use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, 
 use flinttrade_core::accounts::today::{Greek, Price as LastPrice};
 use flinttrade_core::brokers::Broker;
 use flinttrade_core::brokers::tradesmart::{from_tradesmart_key, tradesmart_error_kind};
-use flinttrade_core::codes::{Exchange, Product, Side};
+use flinttrade_core::codes::Exchange;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use time::{Date, OffsetDateTime, Time};
@@ -17,6 +17,7 @@ use tradesmart::{
     OrderMarginParams, Price, build_authorize_url,
 };
 
+use super::orders::{product_of, side_of};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
@@ -135,6 +136,25 @@ impl TradeSmartAccount {
         }
     }
 
+    /// The same, giving each answer up after `limit`.
+    #[must_use]
+    pub fn within(mut self, limit: Duration) -> Self {
+        self.config.read_timeout = limit;
+        self.clients = Arc::default();
+        self
+    }
+
+    /// The SDK's client for a session, to write orders through a
+    /// [`TradeSmartAdapter`](super::TradeSmartAdapter).
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::SignInNeeded`] for a token that cannot be sent. Nothing
+    /// has been sent.
+    pub fn wire(&self, session: &BrokerSession) -> Result<AsyncTradeSmart, ReadError> {
+        self.client(session)
+    }
+
     fn client(&self, session: &BrokerSession) -> Result<AsyncTradeSmart, ReadError> {
         let mut clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((token, client)) = clients.get(&session.user_id)
@@ -209,7 +229,7 @@ impl TradeSmartAccount {
     }
 }
 
-fn exchange_of(exchange: Exchange) -> Result<tradesmart::Exchange, ReadError> {
+pub(super) fn exchange_of(exchange: Exchange) -> Result<tradesmart::Exchange, ReadError> {
     match exchange {
         Exchange::Nse => Ok(tradesmart::Exchange::Nse),
         Exchange::Bse => Ok(tradesmart::Exchange::Bse),
@@ -404,16 +424,8 @@ impl OrderReads for TradeSmartAccount {
                 exchange_of(exchange)?,
                 reads::text(&quote, "tsym")?,
                 order.units,
-                match order.product {
-                    Product::Cnc => tradesmart::Product::Cnc,
-                    Product::Mis => tradesmart::Product::Mis,
-                    Product::Nrml => tradesmart::Product::Nrml,
-                    Product::Mtf => tradesmart::Product::Mtf,
-                },
-                match order.side {
-                    Side::Buy => tradesmart::TransactionType::Buy,
-                    Side::Sell => tradesmart::TransactionType::Sell,
-                },
+                product_of(order.product),
+                side_of(order.side),
                 if order.price.is_some() {
                     tradesmart::OrderType::Limit
                 } else {

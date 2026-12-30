@@ -19,7 +19,7 @@ const MONEY: [&str; 3] = ["USD", "USDT", "INR"];
 
 /// Delta has no product codes. Its contracts are carried until they are
 /// closed, and its spot pairs (`BTC_INR`) are bought outright.
-fn product(symbol: &str) -> Product {
+pub(super) fn product(symbol: &str) -> Product {
     if symbol.contains('_') {
         Product::Cnc
     } else {

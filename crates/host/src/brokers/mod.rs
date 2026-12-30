@@ -28,6 +28,7 @@ pub mod accounts;
 mod catalogue;
 pub mod link;
 pub mod live;
+pub mod names;
 pub mod orders;
 
 use std::collections::BTreeMap;

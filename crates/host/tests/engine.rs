@@ -191,6 +191,8 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
                 .expect("holidays"),
             ),
             contract_files: format!("http://{flask_addr}/files"),
+            kite_instruments: format!("http://{flask_addr}/files/instruments"),
+            tradesmart_files: format!("http://{flask_addr}/files/tradesmart"),
             ban_list: format!("http://{flask_addr}/files/fo_secban.csv"),
             margins: format!("http://{flask_addr}/margin"),
             quotes: format!("http://{flask_addr}/quotes"),
