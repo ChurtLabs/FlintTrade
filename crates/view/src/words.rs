@@ -8675,16 +8675,14 @@ pub mod study {
     /// To the one after.
     pub const AFTER: &str = "Later";
     /// How often it rose.
-    pub const ROSE: &str = "Rose";
+    #[must_use]
+    pub fn rose(share: &str) -> String {
+        format!("rose {share}")
+    }
     /// Out of how many.
     #[must_use]
     pub fn times(rose: usize, of: usize) -> String {
         format!("{rose} of {of}")
-    }
-    /// How many there were.
-    #[must_use]
-    pub fn counted(times: &str) -> String {
-        format!("{times} read")
     }
     /// The middle change.
     pub const USUAL: &str = "Middle";
@@ -8851,7 +8849,7 @@ pub mod study {
         format!("4 weeks ago: {place}")
     }
     /// It stands where it stood.
-    pub const SINCE_BEFORE: &str = "4 weeks or longer";
+    pub const SINCE_BEFORE: &str = "4 weeks ago: the same";
     /// What the figures mean.
     pub const ROTATION_MEANS: &str = "Against the Nifty 50, measured by each sector's own past \
         year: 100 is its usual. Press a sector for its weeks.";

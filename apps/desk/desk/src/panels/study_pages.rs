@@ -134,8 +134,8 @@ pub fn seasons(b: &mut Builder, of: &Seasons, by_day: bool, at: usize) {
         (&of.months, &w::MONTHS)
     };
     let at = at.min(names.len() - 1);
-    b.heading("one", names[at], None);
     let season = all[at].as_ref();
+    b.heading("one", names[at], season.map(|s| w::rose(&share(s))));
     match season.and_then(|s| Some((s, s.best()?, s.worst()?))) {
         None => {
             b.quiet("none", w::NONE_WHOLE);
@@ -149,12 +149,6 @@ pub fn seasons(b: &mut Builder, of: &Seasons, by_day: bool, at: usize) {
                 }
             };
             let tiles = vec![
-                tile(
-                    w::ROSE,
-                    share(season),
-                    Tone::Plain,
-                    w::counted(&counted(season.times.len())),
-                ),
                 tile(
                     w::USUAL,
                     fine(season.middle, by_day),
@@ -392,7 +386,7 @@ pub fn pair(b: &mut Builder, one: &str, other: &str, of: &Pair) {
             let at = last * quarter / 4;
             #[expect(clippy::cast_precision_loss, reason = "a few hundred days")]
             let slot = at as f64;
-            Some((slot, en_in::day_month(of.gaps.get(at)?.0)))
+            Some((slot, en_in::date(of.gaps.get(at)?.0)))
         })
         .collect();
     let plot = PlotSpec::lines(
@@ -623,7 +617,7 @@ mod tests {
         of.months[4] = Some(season(&[4.0, -2.0, 1.0], 1.0));
         of.months[5] = Some(season(&[-2.0], -2.0));
         let may = made(|b| seasons(b, &of, false, 4));
-        assert_eq!(tiles(&may), ["2 of 3", "+1.0%", "+4.0%", "-2.0%"]);
+        assert_eq!(tiles(&may), ["+1.0%", "+4.0%", "-2.0%"]);
         let Some(Part::Bars { rows }) = part(&may, "all") else {
             panic!("no bars");
         };
@@ -636,7 +630,9 @@ mod tests {
         // A weekday counts in the hundreds, so it is a percentage.
         of.weekdays[4] = Some(season(&[1.0; 60], 0.04));
         let friday = made(|b| seasons(b, &of, true, 9));
-        assert_eq!(tiles(&friday)[..2], ["100%", "+0.04%"]);
+        assert_eq!(tiles(&friday)[0], "+0.04%");
+        assert!(matches!(part(&friday, "one"),
+            Some(Part::Heading { aside: Some(aside), .. }) if aside == "rose 100%"));
     }
 
     #[::core::prelude::v1::test]
