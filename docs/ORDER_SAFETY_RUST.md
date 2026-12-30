@@ -306,8 +306,10 @@ is by default on Linux and macOS:
 - **AI's Live permission.** `engine::ai_permission` keeps which AI may trade
   Live, on which account and until when, given on the desk with the PIN and
   ended by the kill switch; `engine::orders` checks it before and after the
-  other checks. The Python has nothing like it. No AI is connected to these
-  routes yet, and the rules under AI orders below are still to come.
+  other checks. Who gave or ended it, and when, is kept in the same file in
+  the same step (`ai_permission_log`). The Python has nothing like it. No AI
+  is connected to these routes yet, and the rules under AI orders below are
+  still to come.
 - **The mode change in Rust, behind its own switch.** With
   `FLINTTRADE_RUST_SIGN_IN` on (off by default), the host makes the session
   itself (`engine::signin`): Live needs a screen, the PIN and a confirmed

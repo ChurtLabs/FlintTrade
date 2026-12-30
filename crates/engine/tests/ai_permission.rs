@@ -297,6 +297,64 @@ fn the_kill_switch_ends_it_for_good() {
     );
 }
 
+/// The history, as event and account, newest first.
+fn history(engine: &Engine) -> Vec<(String, String)> {
+    let page = read(engine);
+    let lines = page["history"].as_array().expect("history");
+    lines
+        .iter()
+        .map(|line| {
+            let text = |key: &str| line[key].as_str().expect("text").to_owned();
+            (text("event"), text("account_id"))
+        })
+        .collect()
+}
+
+#[test]
+fn it_keeps_a_history_of_who_gave_and_ended_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("order_limits.sqlite");
+    let (engine, _world) = engine_keeping(&path);
+    assert!(history(&engine).is_empty());
+    let mut wrong = given(3);
+    wrong["pin"] = json!("0000");
+    assert_eq!(ask(&engine, Method::PUT, &wrong).code(), "pin_wrong");
+    give(&engine, 3);
+    let mut other = given(5);
+    other["account_id"] = json!("B2");
+    assert!(ask(&engine, Method::PUT, &other).status.is_success());
+    for _ in 0..2 {
+        let stopped = ask(&engine, Method::DELETE, &json!({}));
+        assert!(stopped.status.is_success(), "{:?}", stopped.body);
+    }
+    give(&engine, 3);
+    let owner = practice_token();
+    let stop = json!({"action": "stop"});
+    let press = engine.handle(&request(Method::POST, KILL, Some(&owner), &[], &stop));
+    assert!(press.status.is_success(), "{:?}", press.body);
+    drop(engine);
+
+    // It outlives a restart.
+    let (engine, _world) = engine_keeping(&path);
+    let line = |event: &str, account: &str| (event.to_owned(), account.to_owned());
+    assert_eq!(
+        history(&engine),
+        [
+            line("kill_switch", "A1"),
+            line("given", "A1"),
+            line("stopped", "B2"),
+            line("given", "B2"),
+            line("given", "A1"),
+        ]
+    );
+    for line in read(&engine)["history"].as_array().expect("history") {
+        assert_eq!(line["ai"], "codex");
+        assert_eq!(line["broker"], "upstox");
+        assert_eq!(line["at_ms"], open_market().unix_millis(), "{line}");
+        assert!(!line["by"].as_str().expect("by").is_empty(), "{line}");
+    }
+}
+
 #[test]
 fn a_stop_while_the_model_is_asked_holds_the_order() {
     let (engine, world) = engine();

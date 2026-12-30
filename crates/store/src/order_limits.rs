@@ -16,12 +16,15 @@
 //!   journal's to say ([`crate::EmergencyJournal`]).
 //! - `ai_permission`: the one AI allowed to trade Live, on which account and
 //!   until when.
+//! - `ai_permission_log`: every permission given and every one ended early,
+//!   by whom and why. Written with the change itself, so neither is there
+//!   without the other.
 //! - `guard_state`: each account's overtrading guard
 //!   ([`GuardRecord`]), so a restart does not end a wait or a day's count.
 //!
 //! Anything unreadable is an error, never a default: the caller then refuses
 //! new entries. Times come from the caller. Rust owns the schema from the
-//! start (`user_version` 2), and a commit waits for the disk.
+//! start (`user_version` 3), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -44,7 +47,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "order_limits.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 2;
+pub const USER_VERSION: i64 = 3;
 
 /// How long a statement waits for another process's lock. An order or a tick
 /// waits with it, so it is short.
@@ -84,6 +87,15 @@ CREATE TABLE IF NOT EXISTS ai_permission (
     until    TEXT NOT NULL,
     given_ms INTEGER NOT NULL,
     presses  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_permission_log (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ended   TEXT CHECK (ended IN ('stopped', 'kill_switch')),
+    ai      TEXT NOT NULL,
+    account TEXT NOT NULL,
+    until   TEXT NOT NULL,
+    at_ms   INTEGER,
+    by      TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS guard_state (
     account TEXT PRIMARY KEY,
@@ -162,6 +174,62 @@ pub struct AiPermission {
     /// The newest kill switch press in the emergency journal when it was
     /// given; any other there now ends it.
     pub presses: i64,
+}
+
+/// What ended an AI permission before its last day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiEnd {
+    /// The person took it away.
+    Stopped,
+    /// The kill switch was pressed.
+    KillSwitch,
+}
+
+impl AiEnd {
+    /// Its name in the file and on the route.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::KillSwitch => "kill_switch",
+        }
+    }
+
+    fn from_code(code: &str) -> Option<Self> {
+        [Self::Stopped, Self::KillSwitch]
+            .into_iter()
+            .find(|end| end.code() == code)
+    }
+}
+
+/// How an AI permission was ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiEnding {
+    /// What ended it.
+    pub end: AiEnd,
+    /// When, in milliseconds since the Unix epoch; `None` for a kill switch
+    /// pressed in another program.
+    pub at_ms: Option<i64>,
+    /// The signed-in subject who did it, or empty when not known.
+    pub by: String,
+}
+
+/// One line of the AI permission's history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiPermissionChange {
+    /// What ended it, or `None` when it was given. One given while another
+    /// stood took its place.
+    pub ended: Option<AiEnd>,
+    /// The AI.
+    pub ai: AiSource,
+    /// The account, as `broker:account`.
+    pub account: String,
+    /// The last day it was given for (IST).
+    pub until: Date,
+    /// When, in milliseconds since the Unix epoch, where known.
+    pub at_ms: Option<i64>,
+    /// The signed-in subject who did it, or empty when not known.
+    pub by: String,
 }
 
 /// The order limits' database.
@@ -488,18 +556,31 @@ impl OrderLimitsDb {
     /// # Errors
     ///
     /// When SQLite fails; the earlier one stays.
-    pub fn save_ai_permission(&self, permission: &AiPermission) -> Result<()> {
-        self.connection.execute(
+    pub fn save_ai_permission(&mut self, permission: &AiPermission, by: &str) -> Result<()> {
+        let until = permission.until.to_string();
+        let change = self.connection.transaction()?;
+        change.execute(
             "INSERT OR REPLACE INTO ai_permission (id, ai, account, until, given_ms, presses)
              VALUES (1, ?, ?, ?, ?, ?)",
             rusqlite::params![
                 permission.ai.code(),
                 permission.account,
-                permission.until.to_string(),
+                until,
                 permission.given_ms,
                 permission.presses
             ],
         )?;
+        change.execute(
+            "INSERT INTO ai_permission_log (ai, account, until, at_ms, by) VALUES (?, ?, ?, ?, ?)",
+            rusqlite::params![
+                permission.ai.code(),
+                permission.account,
+                until,
+                permission.given_ms,
+                by
+            ],
+        )?;
+        change.commit()?;
         Ok(())
     }
 
@@ -508,9 +589,46 @@ impl OrderLimitsDb {
     /// # Errors
     ///
     /// When SQLite fails.
-    pub fn end_ai_permission(&self) -> Result<()> {
-        self.connection.execute("DELETE FROM ai_permission", [])?;
+    pub fn end_ai_permission(&mut self, ending: &AiEnding) -> Result<()> {
+        let change = self.connection.transaction()?;
+        change.execute(
+            "INSERT INTO ai_permission_log (ended, ai, account, until, at_ms, by)
+             SELECT ?, ai, account, until, ?, ? FROM ai_permission",
+            rusqlite::params![ending.end.code(), ending.at_ms, ending.by],
+        )?;
+        change.execute("DELETE FROM ai_permission", [])?;
+        change.commit()?;
         Ok(())
+    }
+
+    /// The newest `most` lines of the AI permission's history, newest first.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or a line does not read.
+    pub fn ai_permission_log(&self, most: u32) -> Result<Vec<AiPermissionChange>> {
+        let mut read = self.connection.prepare(
+            "SELECT ended, ai, account, until, at_ms, by FROM ai_permission_log
+             ORDER BY id DESC LIMIT ?",
+        )?;
+        let mut rows = read.query([most])?;
+        let mut changes = Vec::new();
+        while let Some(row) = rows.next()? {
+            let unreadable = || OrderLimitsError::Unreadable("AI permission");
+            let ended = row
+                .get::<_, Option<String>>(0)?
+                .map(|code| AiEnd::from_code(&code).ok_or_else(unreadable))
+                .transpose()?;
+            changes.push(AiPermissionChange {
+                ended,
+                ai: AiSource::from_code(&row.get::<_, String>(1)?).ok_or_else(unreadable)?,
+                account: row.get(2)?,
+                until: parse_date(&row.get::<_, String>(3)?).ok_or_else(unreadable)?,
+                at_ms: row.get(4)?,
+                by: row.get(5)?,
+            });
+        }
+        Ok(changes)
     }
 
     /// The overtrading guard saved for each account.

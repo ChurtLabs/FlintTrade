@@ -503,8 +503,8 @@ impl Engine {
             return match *method {
                 Method::GET => with(ai_permission::read),
                 // Nor for this one's PIN.
-                Method::PUT => ai_permission::give(services, request, |permission| {
-                    self.with_state(|state| ai_permission::save(state, services, permission))
+                Method::PUT => ai_permission::give(services, request, |permission, by| {
+                    self.with_state(|state| ai_permission::save(state, services, permission, by))
                 }),
                 Method::DELETE => with(ai_permission::stop),
                 _ => not_allowed(),

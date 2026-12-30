@@ -7,7 +7,8 @@ use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::overtrading::{GuardRecord, SymbolRecord};
 use flinttrade_store::order_limits::{
-    AiPermission, DB_NAME, KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits, ai_account,
+    AiEnd, AiEnding, AiPermission, DB_NAME, KillPress, OrderLimitsDb, OrderLimitsError,
+    SavedLimits, USER_VERSION, ai_account,
 };
 use time::macros::date;
 
@@ -127,12 +128,12 @@ fn a_newer_file_is_refused() {
     let (_dir, path) = file();
     let db = OrderLimitsDb::open(&path).expect("open");
     db.connection()
-        .execute_batch("PRAGMA user_version = 3")
+        .execute_batch(&format!("PRAGMA user_version = {}", USER_VERSION + 1))
         .expect("write");
     drop(db);
     assert!(matches!(
         OrderLimitsDb::open(&path),
-        Err(OrderLimitsError::Newer(3))
+        Err(OrderLimitsError::Newer(newer)) if newer == USER_VERSION + 1
     ));
 }
 
@@ -179,7 +180,7 @@ fn a_press_of_the_kill_switch_is_kept_until_it_is_turned_off() {
 #[test]
 fn the_ai_permission_is_the_last_one_given_until_it_is_ended() {
     let (_dir, path) = file();
-    let db = OrderLimitsDb::open(&path).expect("open");
+    let mut db = OrderLimitsDb::open(&path).expect("open");
     assert_eq!(db.ai_permission().expect("read"), None);
     let mut given = AiPermission {
         ai: AiSource::Codex,
@@ -188,15 +189,38 @@ fn the_ai_permission_is_the_last_one_given_until_it_is_ended() {
         given_ms: 1,
         presses: 7,
     };
-    db.save_ai_permission(&given).expect("give");
+    db.save_ai_permission(&given, "owner").expect("give");
     given.ai = AiSource::Studio;
     given.given_ms = 2;
-    db.save_ai_permission(&given).expect("give another");
+    db.save_ai_permission(&given, "owner")
+        .expect("give another");
     drop(db);
-    let db = OrderLimitsDb::open(&path).expect("open again");
+    let mut db = OrderLimitsDb::open(&path).expect("open again");
     assert_eq!(db.ai_permission().expect("read"), Some(given));
-    db.end_ai_permission().expect("end");
+    let ending = AiEnding {
+        end: AiEnd::Stopped,
+        at_ms: Some(3),
+        by: "owner".to_owned(),
+    };
+    db.end_ai_permission(&ending).expect("end");
     assert_eq!(db.ai_permission().expect("read"), None);
+    // Ending what is not there leaves no line.
+    db.end_ai_permission(&ending).expect("end again");
+
+    let log = db.ai_permission_log(10).expect("log");
+    let lines: Vec<_> = log
+        .iter()
+        .map(|line| (line.ended, line.ai, line.at_ms, line.by.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (Some(AiEnd::Stopped), AiSource::Studio, Some(3), "owner"),
+            (None, AiSource::Studio, Some(2), "owner"),
+            (None, AiSource::Codex, Some(1), "owner"),
+        ]
+    );
+    assert_eq!(db.ai_permission_log(1).expect("log"), log[..1]);
 }
 
 #[test]
@@ -208,7 +232,9 @@ fn a_file_from_before_the_ai_permission_is_brought_up_to_date() {
     db.save_limits(&limits, 1, date!(2026 - 07 - 28))
         .expect("save");
     db.connection()
-        .execute_batch("DROP TABLE ai_permission; PRAGMA user_version = 1")
+        .execute_batch(
+            "DROP TABLE ai_permission; DROP TABLE ai_permission_log; PRAGMA user_version = 1",
+        )
         .expect("as it was");
     drop(db);
     let db = OrderLimitsDb::open(&path).expect("open again");
