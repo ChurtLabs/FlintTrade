@@ -25,6 +25,7 @@ use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::address::{self, AddressRoutes};
 use flinttrade_host::backups::{self, BackupRoutes};
+use flinttrade_host::brief::BriefRoutes;
 use flinttrade_host::brokers;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::daily_backup::DailyBackup;
@@ -314,6 +315,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_history(HistoryRoutes::new(history, workspace.root()));
     host = host.with_scan(ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
+        (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    host = host.with_brief(BriefRoutes::new(
+        UPSTOX_API,
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
         Arc::new(SystemClock),
         workspace.root(),

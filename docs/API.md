@@ -559,6 +559,43 @@ Refused with `400 test_invalid`, `strategy_mistakes`, `bad_setting`,
 fails with a price history error (see `prices/history`), `strategy_stopped`,
 `test_too_slow` or `test_failed`.
 
+### Morning brief (`/api/v1/brief`)
+
+Source: `crates/host/src/brief.rs`. An AI model of the user's choice reads the
+day's planned events and news before trading. Its brief can only add pauses,
+raise the risk or switch a saved strategy off for the day. Nothing in the app
+acts on the brief yet, and it reaches no order. FlintTrade writes the question
+and checks the answer; the caller shows the user what leaves the computer,
+sends it to the model and hands the answer back. A full signed-in session is
+needed.
+
+| Endpoint | Purpose |
+|---|---|
+| `brief` (**GET**) | Today's brief, or `null`. |
+| `brief/question` (**POST**) | `{"shares": ["ITC"]}`, at most 30 codes from `prices/shares` on NSE. Answers `question` (its name), `day`, `name`, `system`, `user` and `schema` to send to the model, the `sources` it can name, each with `title`, `symbols` and a `link` for news, and `missing`. The first ask downloads NSE's files of the last 30 days, which can take 40 seconds. |
+| `brief/answer` (**POST**) | `{"question": "...", "model": "...", "text": "..."}`, the model's whole answer. Answers what is kept: `brief`, `sources` and `missing`. |
+
+The brief: `version` (the model and the wording of the question), `day`,
+`known_at`, `risk` (`usual`, `raised` or `high`), `summary`, `pauses` (`from`,
+`until`, `symbols`, `reason`, `sources`; no symbols means every one) and
+`playbooks`, the saved strategies that may run. FlintTrade adds its own pauses
+whatever the model says: a share whose board meets today on its results is
+paused all day.
+
+The events are NSE's board meetings and ex-dates of these shares, and the
+expiry of their options and of NIFTY's, BANKNIFTY's and SENSEX's. The news is
+Upstox's, of the last three days. `missing` always has `economic_calendar`, as
+FlintTrade has no source for the days of rate decisions or the budget. It can
+also have `company_events` when a day's file could not be read, and one of
+`news_sign_in` (no Upstox account is signed in), `news_busy` or `news`.
+
+Errors: `400 brief_invalid`; `409 brief_market_closed` at the weekend and from
+15:30; `409 brief_question_old` for an answer to any but the last question, on
+another day or from 15:30; `422 brief_not_usable` with a `message` when the
+answer is not the JSON asked for or names something it was not given;
+`503 brief_unavailable` or `price_shares_unavailable`. The last 100 briefs are
+kept, in the workspace's `briefs` folder.
+
 ### Overnight run (`/api/v1/overnight`)
 
 Source: `crates/host/src/overnight.rs`. While the markets are closed, tests

@@ -19,7 +19,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::data::nse_events::{Term, Terms};
 use flinttrade_core::data::nse_year_range::{self, YearRange};
 use flinttrade_core::instrument::InstrumentId as RulesInstrument;
 use flinttrade_core::ist::IstDateTime;
@@ -38,7 +37,7 @@ use time::Date;
 use crate::engine;
 use crate::link::decode;
 use crate::listed::{ListedBook, refuse, success};
-use crate::nse_days::DailyRoutes;
+use crate::nse_days::{DailyRoutes, changes_shares};
 use crate::nse_lists::NseArchive;
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
@@ -137,24 +136,6 @@ fn quotes(answer: &[u8]) -> Option<HashMap<String, Day>> {
         Some((key.to_owned(), Day::read(quote)?))
     };
     Some(quotes.filter_map(named).collect())
-}
-
-/// Whether an action changes what one share is, and so its price and volume.
-/// One whose words name nothing known may.
-fn changes_shares(purpose: &str) -> bool {
-    let does = Terms::read(purpose).does;
-    does.is_empty()
-        || does.iter().any(|term| {
-            matches!(
-                term,
-                Term::Split
-                    | Term::Consolidation
-                    | Term::Bonus
-                    | Term::Rights
-                    | Term::CapitalReduction
-                    | Term::Restructure
-            )
-        })
 }
 
 fn changed(actions: Vec<(String, String)>) -> HashSet<String> {

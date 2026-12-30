@@ -365,7 +365,7 @@ Still to come in Phase 8: trading datasets, Laya and decision training, evaluati
 
 ### The trading agent
 
-`flinttrade-agent` holds the three models that work together and the overnight run that tests new versions of them. It has no clock, files, network or keys, and it can't place an order. The host runs the overnight run (`/api/v1/overnight`, `docs/API.md`); nothing in the app calls the rest yet.
+`flinttrade-agent` holds the three models that work together and the overnight run that tests new versions of them. It has no clock, files, network or keys, and it can't place an order. The host runs the overnight run (`/api/v1/overnight`, `docs/API.md`), and writes the reader's question and keeps its brief (`/api/v1/brief`); nothing in the app calls the rest yet.
 
 - **The forecaster** (`forecast`) says how much a price will move until the close, never which way: the expected range, how sure it is, and the odds of a big move. It is asked the evening before and once an hour in the day. The two simple averages it must beat are the exponentially weighted one and the average of the last day, week and month (HAR). A learned version is trained with Perpetual, through `flinttrade_models::regress`.
 - **The chooser** (`choose`) takes or skips each trade a playbook raises. It never raises one. It must take enough trades, make money after costs, beat taking every trade and taking as many at random, and give odds that say more than the usual share of winners. A trade teaches it nothing until the day after it ended.
