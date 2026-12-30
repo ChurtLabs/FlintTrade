@@ -675,7 +675,8 @@ A report has the night it `began`, when it was `updated`, whether it `finished`,
 the first `sealed_from` day, the user's `names` for the ideas, and
 
 - `tested`: each `idea`, its `versions`, and its `ending`: `ready`, with the
-  version that waits for the user; `failed`, with each of the `checks`; or
+  version that waits for the user; `failed`, with each of the `checks`, or
+  only `made a trade` when a strategy never traded; or
   `broken`, with the reason it could not be tested, such as missing prices;
 - `left`: each idea that was not tested, and why: `stopped`, `no_time`,
   `week_full`, or `nothing_new` since the last test of the same versions,

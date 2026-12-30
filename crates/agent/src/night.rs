@@ -93,6 +93,10 @@ pub struct Finding {
     pub checks: Vec<(String, bool)>,
 }
 
+/// The one check of a strategy that never traded: with no trade, the others
+/// have nothing to judge.
+const TRADED: &str = "made a trade";
+
 impl Finding {
     /// Whether it passed every check. A test without checks passes nothing.
     #[must_use]
@@ -444,7 +448,8 @@ impl StrategyChoosers {
         ]
     }
 
-    fn cases(&self) -> Result<Vec<choose::Case>, ProveError> {
+    /// The trades to choose from. `None` when the strategy never traded.
+    fn cases(&self) -> Result<Option<Vec<choose::Case>>, ProveError> {
         let mut forecasts: BTreeMap<String, Vec<forms::Forecast>> = BTreeMap::new();
         for made in forecast::averages(&self.questions, &AVERAGES, self.sealed)? {
             forecasts.entry(made.symbol.clone()).or_default().push(made);
@@ -458,7 +463,8 @@ impl StrategyChoosers {
                 choose::raised(setup, candles, &self.file, known).map_err(proof::ProofError::from)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(raised.into_iter().flatten().collect())
+        let traded: Vec<_> = raised.into_iter().flatten().collect();
+        Ok((!traded.is_empty()).then(|| traded.into_iter().flatten().collect()))
     }
 }
 
@@ -473,9 +479,12 @@ impl Challenger for StrategyChoosers {
     }
 
     fn test(&self, record: &mut dyn TryRecord) -> Result<Finding, ProveError> {
+        let Some(cases) = self.cases()? else {
+            return Ok(Finding::of(None, &[(TRADED, false)]));
+        };
         Choosers {
             name: self.name.clone(),
-            cases: self.cases()?,
+            cases,
             versions: self.methods(),
             plan: self.plan,
             sealed: self.sealed,
@@ -544,14 +553,18 @@ impl Challenger for Playbooks {
             &self.simple,
             &self.marks,
         )?;
+        let version = walk.picks.last().map(|pick| &self.versions[pick.version]);
+        let version = version.map(proof::Version::name);
+        if report.trades == 0 {
+            return Ok(Finding::of(version, &[(TRADED, false)]));
+        }
         let mut checks: Vec<(&str, bool)> = report
             .checks
             .iter()
             .map(|check| (words(check.kind), check.passed))
             .collect();
         checks.push(("did better than the simple rule", report.beats_simple));
-        let version = walk.picks.last().map(|pick| &self.versions[pick.version]);
-        Ok(Finding::of(version.map(proof::Version::name), &checks))
+        Ok(Finding::of(version, &checks))
     }
 }
 

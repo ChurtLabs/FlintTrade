@@ -118,7 +118,7 @@ fn main() -> Result<(), Failure> {
         .ok_or("the playbook has no such version")?;
     let mut all = Vec::new();
     for case in &open {
-        let found = raised(&case.setup, &case.candles, &file, &forecasts)?;
+        let found = raised(&case.setup, &case.candles, &file, &forecasts)?.unwrap_or_default();
         println!(
             "{}: {} trades with a forecast",
             case.setup.instrument.symbol,

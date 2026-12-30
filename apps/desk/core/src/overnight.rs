@@ -208,6 +208,14 @@ pub fn name(report: &OvernightReport, idea: &str) -> String {
 /// setting it changed, `days 25 (1a2b3c4d)`.
 #[must_use]
 pub fn version(name: &str) -> String {
+    // A chooser's name ends in the id of the rules whose trades it chooses.
+    if let Some((chooser, _)) = name.split_once(", for rules ") {
+        return match chooser.split(", budget ").next() {
+            Some("wide or calm days") => w::WIDE_OR_CALM.to_owned(),
+            Some("Perpetual") => w::LEARNS_TRADES.to_owned(),
+            _ => chooser.to_owned(),
+        };
+    }
     let short = name
         .strip_suffix(')')
         .and_then(|name| name.rsplit_once(" ("))
@@ -251,6 +259,11 @@ pub fn ending(
             w::passed(finding.checks.len()),
             vec![w::waits(&version(&finding.version))],
         ),
+        OvernightEnding::Failed(finding) if never_traded(finding) => (
+            Mark::Missed,
+            w::NEVER_TRADED.to_owned(),
+            vec![w::NEVER_TRADED_DETAIL.to_owned()],
+        ),
         OvernightEnding::Failed(finding) => {
             let missed: Vec<&str> = finding
                 .checks
@@ -272,6 +285,12 @@ pub fn ending(
             vec![w::broken(&broken(why, share))],
         ),
     }
+}
+
+/// Whether the strategy made no trade at all, which the engine tells by its
+/// one check.
+fn never_traded(finding: &OvernightFinding) -> bool {
+    matches!(&finding.checks[..], [(check, false)] if check == "made a trade")
 }
 
 fn best(finding: &OvernightFinding) -> Option<String> {
@@ -437,6 +456,41 @@ mod tests {
             w::LEARNS_TODAY
         );
         assert_eq!(version("fast days 25 (99887766)"), "fast days set to 25");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_chooser_is_named_without_the_id_of_its_rules() {
+        assert_eq!(
+            version("wide or calm days, for rules 7e2dc083"),
+            w::WIDE_OR_CALM
+        );
+        assert_eq!(
+            version("Perpetual, budget 0.5, for rules 7e2dc083"),
+            w::LEARNS_TRADES
+        );
+        assert_eq!(version("another way, for rules 7e2dc083"), "another way");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_strategy_that_never_traded_is_told_so() {
+        let ended = |checks: &[(&str, bool)]| {
+            let checks = checks.iter().map(|(check, on)| ((*check).to_owned(), *on));
+            let finding = OvernightFinding {
+                version: "as saved (1a2b3c4d)".into(),
+                checks: checks.collect(),
+            };
+            ending(&OvernightEnding::Failed(finding), str::to_owned)
+        };
+        assert_eq!(
+            ended(&[("made a trade", false)]),
+            (
+                Mark::Missed,
+                w::NEVER_TRADED.to_owned(),
+                vec![w::NEVER_TRADED_DETAIL.to_owned()]
+            )
+        );
+        let few = ended(&[("had enough trades", false), ("made a trade", true)]);
+        assert_eq!(few.1, w::failed(1, 2));
     }
 
     fn report() -> OvernightReport {

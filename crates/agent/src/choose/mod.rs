@@ -179,6 +179,7 @@ pub fn cases(
 /// The cases behind the trades a saved strategy would have made over
 /// `candles`, of its own size and shorter than a day. `forecasts` are those
 /// [`cases`] asks for, and are for the symbol of the setup's instrument.
+/// `None` when the strategy never traded.
 ///
 /// # Errors
 ///
@@ -188,11 +189,11 @@ pub fn raised(
     candles: &[Candle],
     file: &StrategyFile,
     forecasts: &[Forecast],
-) -> Result<Vec<Case>, PlayError> {
+) -> Result<Option<Vec<Case>>, PlayError> {
     let ran = StrategyReplay::run(setup, candles, file)?;
     let trades = &ran.replay.trades;
     let Some(first) = trades.first() else {
-        return Ok(Vec::new());
+        return Ok(ran.replay.unfinished.map(|_| Vec::new()));
     };
     // Only a limit or stop order ever waits. A strategy that sent one may
     // have entered inside a candle.
@@ -205,7 +206,8 @@ pub fn raised(
     // Known beforehand, since it depends on the price alone.
     let cost = to_f64(first.charges) / (to_f64(first.entry) * first.units as f64);
     let symbol = &setup.instrument.symbol;
-    Ok(cases(symbol, trades, candles, forecasts, entries, cost))
+    let cases = cases(symbol, trades, candles, forecasts, entries, cost);
+    Ok(Some(cases))
 }
 
 /// What a chooser says about one trade.
