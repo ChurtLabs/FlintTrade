@@ -375,6 +375,9 @@ fn rejected_words(kind: BrokerErrorKind, broker: &str) -> String {
     }
 }
 
+/// Zerodha's answer to a sale the depository has no approval for.
+const UNAPPROVED: u16 = 428;
+
 /// A refusal the broker's own pages explain, in FlintTrade's words. The
 /// broker's words are not shown, as they can name the account. Where each is
 /// from: `docs/BROKER_AND_EXCHANGE_RULES.md`.
@@ -435,6 +438,7 @@ fn broker_answer(error: &WriteError, broker: &str) -> Response {
         WriteError::Broker {
             kind,
             broker_code,
+            status: said,
             message,
             ..
         } if error.refused() => {
@@ -443,9 +447,17 @@ fn broker_answer(error: &WriteError, broker: &str) -> Response {
             } else {
                 StatusCode::BAD_REQUEST
             };
-            let said = explained(broker, broker_code, message)
-                .unwrap_or_else(|| rejected_words(*kind, broker));
-            let mut answer = Response::coded(status, kind.code(), &said);
+            let mut answer = if *said == UNAPPROVED {
+                let words = format!(
+                    "{broker} needs your approval to sell these shares. Approve the sale, \
+                     then send the order again."
+                );
+                Response::coded(status, "sell_approval_needed", &words)
+            } else {
+                let words = explained(broker, broker_code, message)
+                    .unwrap_or_else(|| rejected_words(*kind, broker));
+                Response::coded(status, kind.code(), &words)
+            };
             answer.body["order_outcome"] = json!("rejected");
             answer.body["retry_safe"] = json!(false);
             let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte);

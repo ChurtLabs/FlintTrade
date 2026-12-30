@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
 use super::names::Names;
+use super::seen::{self, Comparisons};
 use crate::link::AccountRef;
 use crate::prices::hub::Clock;
 
@@ -184,6 +185,8 @@ pub struct Accounts {
     vault: Mutex<Option<Arc<Vault>>>,
     waiting: Mutex<HashMap<String, Waiting>>,
     sessions: RwLock<BTreeMap<AccountRef, Arc<BrokerSession>>>,
+    /// What the first look at each account gave.
+    pub(super) comparisons: Comparisons,
     /// Held for the whole of a change, so two never cross.
     changing: tokio::sync::Mutex<()>,
 }
@@ -337,6 +340,7 @@ impl Accounts {
             vault: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
             sessions: RwLock::new(BTreeMap::new()),
+            comparisons: Comparisons::default(),
             changing: tokio::sync::Mutex::new(()),
         }
     }
@@ -955,6 +959,11 @@ impl Accounts {
                     .write()
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(&ask.account);
+                if let Err(error) = seen::forget(this.lease.workspace().root(), &ask.account) {
+                    eprintln!(
+                        "flinttrade-host: what a removed account held is still kept: {error}"
+                    );
+                }
                 ledger.release(id)?;
                 this.report(&ledger);
                 Ok(receipt)

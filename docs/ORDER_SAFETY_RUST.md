@@ -210,6 +210,24 @@ is by default on Linux and macOS:
   back a close of the whole account: its orders are cancelled and its positions
   closed, and it is not called finished, as a trigger may still be waiting.
 
+  Shares held can be sold only with the depository's approval, unless the
+  person signed a DDPI or power of attorney. Dhan and Zerodha have a way in
+  their APIs (`flinttrade_brokers::approval`): the person opens the page from
+  FlintTrade and approves there, and FlintTrade reads what was approved. At
+  the other brokers they approve in the broker's own app. Zerodha refuses a
+  sale with no approval with HTTP 428, which is told as
+  `sell_approval_needed`; what the others answer is not documented. Closing
+  an account with the kill switch cannot give the approval: such a sale is
+  refused and the account reads as not closed.
+
+  At a start, and at each new sign-in, what an account holds is compared with
+  what it held when FlintTrade last looked (`flinttrade_host::brokers::seen`),
+  and `GET /api/v1/native/accounts/changes` lists what differs. What it holds
+  is kept in `live_attempts.sqlite` every minute while a market is open, and
+  only from books read whole. It tells the person and changes nothing. An
+  order that filled in the last minute before FlintTrade was shut is listed
+  too, as nothing proves who made a change.
+
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
   that settle an order and for a bracket whose units are unprotected; the
   desk's own way into Live (the switch with the PIN and authenticator, and its

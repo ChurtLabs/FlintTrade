@@ -10,6 +10,7 @@ use flinttrade_core::codes::{Exchange, Product, Side};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
+use crate::approval::Approved;
 use crate::row::{self, Row, Stopped, is_over};
 
 struct Named {
@@ -99,6 +100,15 @@ fn holding(row: Row<'_>) -> Result<Holding, Stopped> {
         last_price: row.number("lastTradedPrice")?,
         close_price: None,
         pnl: None,
+    })
+}
+
+/// How many of a share are approved for sale.
+pub(super) fn approved(row: Row<'_>) -> Result<Approved, Stopped> {
+    Ok(Approved {
+        isin: row.text("isin")?,
+        held: row.needed("totalQty")?,
+        approved: row.needed("aprvdQty")?,
     })
 }
 

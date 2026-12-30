@@ -13,11 +13,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade, Unread};
 use flinttrade_core::brokers::Broker;
 use serde_json::Value;
-use time::{OffsetDateTime, Time};
+use time::{Date, OffsetDateTime, Time};
 use upstox_client::apis::configuration::Configuration;
 
 use super::{SdkTransport, mapping, reads};
 use crate::account::{AccountReads, Call, ReadError};
+use crate::approval::{self, Approvals, SellApproval};
 use crate::error::WriteError;
 use crate::secret::AccessToken;
 use crate::signin::{
@@ -28,6 +29,7 @@ use crate::transport::{Method, Request, Response, Transport as _, encode_query};
 const DIALOG_PATH: &str = "/v2/login/authorization/dialog";
 const TOKEN_PATH: &str = "/v2/login/authorization/token";
 const FUNDS_PATH: &str = "/v3/user/get-funds-and-margin";
+const PROFILE_PATH: &str = "/v2/user/profile";
 const HOLDINGS_PATH: &str = "/v2/portfolio/long-term-holdings";
 pub(super) const PRICE_PATH: &str = "/v3/market-quote/ltp";
 const TRADES_PATH: &str = "/v2/order/trades/get-trades-for-day";
@@ -325,6 +327,25 @@ impl BrokerSignIn for UpstoxAccount {
                 .map(|(_, code)| code.as_str())
                 .ok_or(SignInError::Cancelled)?;
             self.exchange(given, redirect, code, now).await
+        })
+    }
+}
+
+/// Approving a sale is for Upstox's own app; its API says whether a DDPI or
+/// power of attorney makes it needless.
+impl SellApproval for UpstoxAccount {
+    fn approvals<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        _today: Date,
+    ) -> Call<'a, Approvals, ReadError> {
+        Box::pin(async move {
+            let user = self.read(&session.token, PROFILE_PATH).await?;
+            let told = |name: &str| user["data"][name].as_bool();
+            Ok(Approvals {
+                needed: approval::needed(&[told("poa"), told("ddpi")]),
+                ..Approvals::default()
+            })
         })
     }
 }

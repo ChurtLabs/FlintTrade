@@ -46,6 +46,7 @@ use flinttrade_host::brokers::live::LiveReads;
 use flinttrade_host::brokers::loss_watch::{LiveDesk, LossWatch};
 use flinttrade_host::brokers::names::Names;
 use flinttrade_host::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter};
+use flinttrade_host::brokers::seen::Seen as Look;
 use flinttrade_host::brokers::trades::TradeKeeper;
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::engine::audit::{AuditedOrders, keep_one, loss_close};
@@ -65,7 +66,7 @@ use flinttrade_store::broker_trades::{self, BrokerTradesDb};
 use flinttrade_store::emergency_journal::{
     EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource, NewIntent,
 };
-use flinttrade_store::live_attempts;
+use flinttrade_store::live_attempts::{self, LiveAttemptsDb};
 use flinttrade_store::order_limits::{self, OrderLimitsDb};
 use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
 use http::{HeaderMap, Method, Request, Response};
@@ -87,6 +88,7 @@ const ACCOUNTS: &str = "/api/v1/native/accounts";
 const BROKERS: &str = "/api/v1/native/brokers";
 const STATUS: &str = "/api/v1/accounts/status";
 const MAIN: &str = "/api/v1/native/accounts/upstox/main";
+const CHANGES: &str = "/api/v1/native/accounts/changes";
 const TOKEN_PATH: &str = "/v2/login/authorization/token";
 const FUNDS_PATH: &str = "/v3/user/get-funds-and-margin";
 const PRICE_PATH: &str = "/v3/market-quote/ltp";
@@ -2933,6 +2935,17 @@ async fn zerodhas_refusal_is_said_in_its_name() {
     assert!(refused.body.to_string().contains("Zerodha refused it"));
     assert!(!refused.body.to_string().contains("ZR1234"));
 
+    // Its documents name the status only, not the kind that comes with it.
+    let unapproved = json!({"status": "error", "error_type": "PermissionException",
+        "message": "10 quantity needs authorisation at the demat depository", "data": null});
+    live.upstox
+        .will("/orders/regular", 428, &unapproved.to_string());
+    let refused = live.place(call(Side::Buy, 65)).await;
+    assert_eq!(refused.code(), "sell_approval_needed");
+    let words = refused.body.to_string();
+    assert!(words.contains("needs your approval"), "{words}");
+    assert_eq!(refused.body["order_outcome"], "rejected");
+
     let ended = json!({"status": "error", "error_type": "TokenException", "message": "x"});
     live.upstox.will("/orders/regular", 403, &ended.to_string());
     assert_eq!(
@@ -4797,4 +4810,279 @@ async fn a_whole_kotak_account_closes() {
     live.upstox
         .will("/quick/user/orders", 200, &flat.to_string());
     closes_whole(live, KOTAK_PLACE, &[("/quick/user/positions", flat)]).await;
+}
+
+/// One start of the check that compares positions, and its rounds.
+struct Looking(Arc<Look>);
+
+impl Looking {
+    fn start(dir: &Path, desk: &Desk, clock: &Hands) -> Self {
+        Self(Arc::new(Look::new(reads(desk, clock), dir)))
+    }
+
+    async fn round(&self) {
+        let seen = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || seen.round())
+            .await
+            .expect("round");
+    }
+}
+
+/// The one account's row of the comparison.
+async fn compared(desk: &Desk) -> Value {
+    let (status, mut told) = desk.get(CHANGES).await;
+    assert_eq!(status, 200, "{told}");
+    let mut rows = std::mem::take(&mut told["data"]["accounts"]);
+    assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
+    rows[0].take()
+}
+
+fn carried(token: &str, name: &str, product: &str, quantity: i64) -> Value {
+    let exchange = if token.starts_with("NSE_EQ") {
+        "NSE"
+    } else {
+        "NFO"
+    };
+    json!({
+        "exchange": exchange, "instrument_token": token, "product": product,
+        "trading_symbol": name, "quantity": quantity, "overnight_quantity": quantity,
+        "average_price": 100, "last_price": 90, "multiplier": 1.0
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_says_what_changed_at_the_broker_since_the_last_look() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    trading(&upstox);
+    let desk1 = owned(dir.path(), &upstox, &clock).await;
+    let looking = Looking::start(dir.path(), &desk1, &clock);
+    desk1.sign_in().await;
+    let row = compared(&desk1).await;
+    assert_eq!(row["state"], "waiting", "nothing was read yet");
+    looking.round().await;
+    let row = compared(&desk1).await;
+    assert_eq!(
+        (&row["adapter_id"], &row["account_id"], &row["state"]),
+        (&json!("upstox"), &json!("main"), &json!("first_look"))
+    );
+    assert_eq!((&row["since"], &row["changes"]), (&json!(null), &json!([])));
+
+    // Later in the same run a change is only kept: it is on the desk anyway.
+    upstox.will(TRADES_PATH, 200, &data(&json!([])));
+    upstox.will(
+        POSITIONS_PATH,
+        200,
+        &data(&json!([carried(
+            "NSE_FO|35000",
+            "NIFTY 24500 CE 29 DEC 26",
+            "D",
+            -65
+        )])),
+    );
+    *clock.0.lock().expect("clock") += Duration::minutes(2);
+    // The books are read again once they are a second old.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    looking.round().await;
+    assert_eq!(compared(&desk1).await["changes"], json!([]));
+    let session = desk1.session.clone();
+    drop(looking);
+    desk1.stop().await;
+
+    // While FlintTrade was shut, half the shares went and the call grew.
+    let half = json!([{"isin": "INE002A01018", "exchange": "NSE", "quantity": 5,
+        "instrument_token": "NSE_EQ|INE002A01018", "trading_symbol": "RELIANCE",
+        "t1_quantity": 0, "average_price": 2400, "product": "D"}]);
+    upstox.will(HOLDINGS_PATH, 200, &data(&half));
+    upstox.will(
+        POSITIONS_PATH,
+        200,
+        &data(&json!([carried(
+            "NSE_FO|35000",
+            "NIFTY 24500 CE 29 DEC 26",
+            "D",
+            -130
+        )])),
+    );
+    *clock.0.lock().expect("clock") += Duration::hours(1);
+    let mut desk2 = desk(dir.path(), &upstox, &clock).await;
+    desk2.session = session;
+    let looking = Looking::start(dir.path(), &desk2, &clock);
+    // One book missing: nothing is compared, and nothing is forgotten.
+    upstox.will(HOLDINGS_PATH, 500, "{}");
+    looking.round().await;
+    assert_eq!(compared(&desk2).await["state"], "waiting");
+    upstox.will(HOLDINGS_PATH, 200, &data(&half));
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    looking.round().await;
+    let row = compared(&desk2).await;
+    assert_eq!(row["state"], "compared");
+    assert_eq!(row["since"], "2026-12-29T10:02:00+05:30");
+    assert_eq!(row["checked_at"], "2026-12-29T11:02:00+05:30");
+    assert_eq!(
+        row["changes"],
+        json!([
+            {"symbol": "RELIANCE", "exchange": "NSE", "product": "CNC", "was": "10", "now": "5"},
+            {"symbol": CALL, "exchange": "NFO", "product": "NRML", "was": "-65", "now": "-130"},
+        ])
+    );
+
+    // Taking the account away takes what it held with it.
+    let (status, gone) = desk2.change("DELETE", MAIN, &json!({})).await;
+    assert_eq!(status, 200, "{gone}");
+    let kept = LiveAttemptsDb::open(&dir.path().join(live_attempts::DB_NAME)).expect("open");
+    assert_eq!(kept.seen("upstox:main").expect("read"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_ended_by_itself_is_not_called_a_change() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    trading(&upstox);
+    let desk = owned(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    // An intraday short, and an option carried to its last day.
+    upstox.will(TRADES_PATH, 200, &data(&json!([])));
+    let both = json!([
+        carried("NSE_FO|35000", "NIFTY 24500 CE 29 DEC 26", "D", 65),
+        carried("NSE_EQ|INE009A01021", "INFY", "I", -10),
+    ]);
+    upstox.will(POSITIONS_PATH, 200, &data(&both));
+    Looking::start(dir.path(), &desk, &clock).round().await;
+    assert_eq!(compared(&desk).await["state"], "first_look");
+
+    upstox.will(POSITIONS_PATH, 200, &data(&json!([])));
+    *clock.0.lock().expect("clock") += Duration::days(1);
+    upstox.will_sign_in("AB1234", "tok-two");
+    desk.sign_in().await;
+    Looking::start(dir.path(), &desk, &clock).round().await;
+    let row = compared(&desk).await;
+    assert_eq!(
+        (&row["state"], &row["changes"]),
+        (&json!("compared"), &json!([]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_changes_are_for_a_signed_in_owner_only() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let mut desk = owned(dir.path(), &upstox, &clock).await;
+    let (status, told) = desk.get(CHANGES).await;
+    assert_eq!((status, &told["data"]["accounts"]), (200, &json!([])));
+    desk.session = "nobody".to_owned();
+    let (status, _) = desk.get(CHANGES).await;
+    assert_eq!(status, 401);
+    assert!(!desk.flask_saw(CHANGES));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_persons_account_or_a_record_that_does_not_read_compares_nothing() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    trading(&upstox);
+    let desk = owned(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let path = dir.path().join(live_attempts::DB_NAME);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    let other = json!({"by": "someone else", "at": "2026-12-28T15:00:00+05:30", "held": []});
+    for (held, state) in [
+        (other.to_string(), "first_look"),
+        ("{".to_owned(), "unreadable"),
+    ] {
+        db.keep_seen("upstox:main", Some(&held)).expect("kept");
+        // As at a new sign-in.
+        upstox.will_sign_in("AB1234", "tok-two");
+        desk.sign_in().await;
+        Looking::start(dir.path(), &desk, &clock).round().await;
+        let row = compared(&desk).await;
+        assert_eq!(
+            (&row["state"], &row["changes"]),
+            (&json!(state), &json!([]))
+        );
+        let kept = db.seen("upstox:main").expect("read").expect("kept");
+        assert!(kept.contains("RELIANCE"), "the next start has this look");
+        assert!(!kept.contains("AB1234"), "no broker user in the clear");
+    }
+}
+
+/// A share as it is asked for in an approval.
+fn to_sell(isin: &str, quantity: i64) -> Value {
+    json!({"shares": [{"isin": isin, "quantity": quantity}]})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_approves_selling_shares_on_the_depositorys_page() {
+    const AT: &str = "/api/v1/native/accounts/dhan/main/approval";
+    let mut live = dhan_writing().await;
+    let one = json!({"isin": "INE001A01036", "totalQty": "10", "aprvdQty": "4"});
+    live.upstox
+        .will("/v2/edis/inquire/ALL", 200, &one.to_string());
+    let (status, told) = live.desk.get(AT).await;
+    assert_eq!(status, 200, "{told}");
+    let share = json!({"isin": "INE001A01036", "held": "10", "approved": "4"});
+    assert_eq!(
+        told["data"],
+        json!({"needed": null, "way": "page", "pin": true,
+            "shares": {"rows": [share], "unread": []}})
+    );
+
+    live.upstox.will("/v2/edis/tpin", 202, "");
+    let none = json!({});
+    let (status, sent) = (live.desk)
+        .send("POST", &format!("{AT}/pin"), &[], &none)
+        .await;
+    assert_eq!((status, &sent["data"]["sent"]), (200, &json!(true)));
+
+    let form = "<form action=\"https://edis.example/\"></form>";
+    let answer = json!({"edisFormHtml": form}).to_string();
+    live.upstox.will("/v2/edis/bulkform", 200, &answer);
+    let page = format!("{AT}/page");
+    for wrong in [
+        json!({"shares": []}),
+        to_sell("INE001A01036", 0),
+        to_sell("INE001A01036", -1),
+        to_sell("ine001a01036", 1),
+        to_sell("INE001", 1),
+    ] {
+        let (status, _) = live.desk.send("POST", &page, &[], &wrong).await;
+        assert_eq!(status, 400, "{wrong}");
+    }
+    assert!(live.upstox.sent("/v2/edis/bulkform").is_empty());
+    let asked = to_sell("INE001A01036", 3);
+    let (status, told) = live.desk.send("POST", &page, &[], &asked).await;
+    assert_eq!(status, 200, "{told}");
+
+    // The person's browser opens it with no session of FlintTrade's.
+    let path = told["data"]["url"].as_str().expect("url").to_owned();
+    let address = format!("http://{}{path}", live.desk.addr);
+    let browser = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client");
+    let shown = browser.get(&address).send().await.expect("page");
+    assert_eq!(shown.status(), 200);
+    let header = |name: &str| shown.headers()[name].to_str().expect("text").to_owned();
+    let policy = header("content-security-policy");
+    assert!(policy.starts_with("sandbox "), "{policy}");
+    assert!(!policy.contains("allow-same-origin"), "{policy}");
+    assert_eq!(header("cache-control"), "no-store");
+    assert_eq!(shown.text().await.expect("text"), form);
+    let wrong = format!("http://{}{path}0", live.desk.addr);
+    let shown = browser.get(&wrong).send().await.expect("answer");
+    assert_eq!(shown.status(), 404);
+
+    let session = std::mem::replace(&mut live.desk.session, "nobody".to_owned());
+    for (method, path) in [
+        ("GET", AT.to_owned()),
+        ("POST", page),
+        ("POST", format!("{AT}/pin")),
+    ] {
+        let (status, _) = live.desk.send(method, &path, &[], &asked).await;
+        assert_eq!(status, 401, "{path}");
+    }
+    live.desk.session = session;
+    assert_eq!(live.upstox.sent("/v2/edis/tpin").len(), 1);
+    live.upstox.will("/v2/edis/inquire/ALL", 500, "{}");
+    let (status, told) = live.desk.get(AT).await;
+    assert_eq!(
+        (status, &told["error"]),
+        (409, &json!("account_approval_unavailable"))
+    );
 }

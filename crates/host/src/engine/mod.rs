@@ -132,6 +132,7 @@ use crate::brokers::live::LiveReads;
 use crate::brokers::loss_watch::{self, LiveDesk, LossWatch};
 use crate::brokers::names::Names;
 use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
+use crate::brokers::seen::{self, Seen};
 use crate::brokers::trades::{self, TradeKeeper};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
@@ -420,6 +421,19 @@ async fn watch_losses(desk: LiveDesk) {
     }
 }
 
+/// Compares each account with what it last held, and keeps what it holds.
+async fn watch_seen(seen: Seen) {
+    let seen = Arc::new(seen);
+    let mut every = tokio::time::interval(seen::EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let seen = Arc::clone(&seen);
+        // A round that panicked must not end the watch.
+        let _ = tokio::task::spawn_blocking(move || seen.round()).await;
+    }
+}
+
 /// Keeps what was traded at the brokers for the journal, for as long as the
 /// app runs.
 async fn keep_trades(keeper: TradeKeeper) {
@@ -538,6 +552,7 @@ pub fn services(
                 }),
             )));
         }
+        runtime.spawn(watch_seen(Seen::new(Arc::clone(&reads), root)));
         services.live = Box::new(reads);
     }
     services.margins = Box::new(UpstoxMargins::new(

@@ -19,6 +19,7 @@ use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
+use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::number::json_number;
 use crate::row;
 use crate::secret::AccessToken;
@@ -33,6 +34,9 @@ const FUNDS_PATH: &str = "/v2/fundlimit";
 pub(super) const POSITIONS_PATH: &str = "/v2/positions";
 pub(super) const ORDERS_PATH: &str = "/v2/orders";
 const TRADES_PATH: &str = "/v2/trades";
+const PIN_PATH: &str = "/v2/edis/tpin";
+const APPROVAL_PATH: &str = "/v2/edis/bulkform";
+const APPROVED_PATH: &str = "/v2/edis/inquire/ALL";
 const PRICE_PATH: &str = "/v2/marketfeed/ltp";
 const MARGIN_PATH: &str = "/v2/margincalculator";
 
@@ -422,6 +426,64 @@ impl MarketReads for DhanAccount {
         _today: Date,
     ) -> Call<'a, IndexContracts, ReadError> {
         Box::pin(async { Err(ReadError::Unsupported) })
+    }
+}
+
+impl SellApproval for DhanAccount {
+    fn approvals<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        _today: Date,
+    ) -> Call<'a, Approvals, ReadError> {
+        Box::pin(async move {
+            // Dhan shows the answer for one share, and not whether `ALL`
+            // gives a list of them.
+            let rows = match self.read(session, APPROVED_PATH).await? {
+                Value::Array(rows) => rows,
+                row @ Value::Object(_) => vec![row],
+                _ => return Err(ReadError::Unreadable),
+            };
+            Ok(Approvals {
+                needed: None,
+                way: ApprovalWay::Page,
+                pin: true,
+                shares: Some(row::book(&rows, reads::approved)),
+            })
+        })
+    }
+
+    fn send_pin<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, (), ReadError> {
+        Box::pin(async move { self.read(session, PIN_PATH).await.map(|_| ()) })
+    }
+
+    /// Dhan's form approves each share asked for; it takes no quantity.
+    fn approval_page<'a>(
+        &'a self,
+        session: &'a BrokerSession,
+        shares: &'a [ToApprove],
+    ) -> Call<'a, ApprovalPage, ReadError> {
+        Box::pin(async move {
+            let isins: Vec<&str> = shares.iter().map(|share| share.isin.as_str()).collect();
+            let body = json!({
+                "isin": isins,
+                "exchange": "ALL",
+                "segment": "EQ",
+                "bulk": isins.len() > 1,
+            });
+            let answer = self.ask(session, APPROVAL_PATH, &body).await?;
+            let form = answer.get("edisFormHtml").and_then(Value::as_str);
+            // Dhan escapes the page inside the text; its own SDK drops the
+            // backslashes.
+            let form = form.unwrap_or_default();
+            let form = ["\\n", "\\r", "\\t"]
+                .iter()
+                .fold(form.to_owned(), |form, gap| form.replace(gap, " "))
+                .replace('\\', "");
+            if form.trim().is_empty() {
+                return Err(ReadError::Unreadable);
+            }
+            Ok(ApprovalPage::Html(form))
+        })
     }
 }
 
