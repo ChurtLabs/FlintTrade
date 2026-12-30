@@ -144,6 +144,9 @@ pub struct AccountDay {
     pub fills: Vec<BrokerFill>,
     /// What each contract traded or held began the day with.
     pub openings: Vec<Opening>,
+    /// The contracts above that FlintTrade had no name for, under the
+    /// broker's own: its contract file was not here, or does not list them.
+    pub unnamed: Vec<Contract>,
     /// The markets for shares and their contracts had closed, so nothing
     /// more fills there.
     pub ended: bool,
@@ -239,10 +242,11 @@ impl BrokerTradesDb {
             change.execute(
                 "INSERT INTO fills (account, day, exchange, trade_id, order_id, symbol, product,
                                     side, quantity, price, at_ms, lot)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT DO UPDATE SET
                      quantity = excluded.quantity, price = excluded.price,
-                     at_ms = excluded.at_ms, symbol = excluded.symbol,
+                     at_ms = excluded.at_ms,
+                     symbol = CASE WHEN ?13 THEN excluded.symbol ELSE symbol END,
                      lot = COALESCE(excluded.lot, lot)",
                 params![
                     account,
@@ -257,6 +261,8 @@ impl BrokerTradesDb {
                     fill.price.to_string(),
                     fill.at.unix_millis(),
                     fill.lot.and_then(|lot| i64::try_from(lot).ok()),
+                    // A name FlintTrade gave it before is the better one.
+                    !look.unnamed.contains(&fill.contract),
                 ],
             )?;
         }

@@ -57,6 +57,7 @@ fn look(day: Date, began: (i64, Option<i64>), fills: Vec<BrokerFill>) -> Account
             quantity: began.0,
             average: began.1.map(Decimal::from),
         }],
+        unnamed: Vec::new(),
         ended: true,
     }
 }
@@ -103,6 +104,27 @@ fn a_day_opened_and_closed_has_its_result() {
     assert_eq!(told[0].timestamp, "2026-12-28T04:31:00");
     assert_eq!((told[0].mode, told[0].account.as_str()), ("live", MAIN));
     assert!(told.iter().all(|fill| fill.fees > Some(Decimal::ZERO)));
+}
+
+#[test]
+fn a_look_that_lacks_the_names_does_not_lose_them() {
+    let mut kept = kept();
+    let mut early = look(MONDAY, (0, None), vec![fill(MONDAY, 1, Buy, 65, 100)]);
+    let named = early.clone();
+    let theirs = contract("NIFTY 26000 CE 05 JAN 27", "NFO", "NRML");
+    early.fills[0].contract.clone_from(&theirs);
+    early.fills[0].lot = None;
+    early.openings[0].contract.clone_from(&theirs);
+    early.unnamed = vec![theirs.clone()];
+    // The broker's own name until there is a better one, and never after.
+    kept.keep(&early);
+    assert_eq!(kept.from(MONDAY)[0].symbol, theirs[1]);
+    kept.keep(&named);
+    let best = kept.from(MONDAY);
+    assert_eq!(best[0].symbol, call()[1]);
+    assert!(best[0].fees > Some(Decimal::ZERO));
+    kept.keep(&early);
+    assert_eq!(kept.from(MONDAY), best);
 }
 
 #[test]

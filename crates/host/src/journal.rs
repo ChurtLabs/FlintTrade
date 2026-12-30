@@ -480,6 +480,7 @@ mod tests {
                 quantity: 0,
                 average: None,
             }],
+            unnamed: Vec::new(),
             ended: false,
         };
         BrokerTradesDb::open(&root.join(broker_trades::DB_NAME))

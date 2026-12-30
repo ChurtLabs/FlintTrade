@@ -738,12 +738,16 @@ impl LiveReads {
             return None;
         }
         let now = self.clock.now();
-        let contract = |exchange: Exchange, key: &str, theirs: &str, product: Product| {
-            [
-                exchange.code().to_owned(),
-                Self::symbol(&desk.names, exchange, key, theirs, now),
-                product.code().to_owned(),
-            ]
+        let mut unnamed = Vec::new();
+        let mut contract = |exchange: Exchange, key: &str, theirs: &str, product: Product| {
+            let ours = desk.names.symbol(exchange.code(), key, now);
+            let known = ours.is_some();
+            let symbol = ours.unwrap_or_else(|| theirs.to_owned());
+            let contract = [exchange.code(), &symbol, product.code()].map(str::to_owned);
+            if !known {
+                unnamed.push(contract.clone());
+            }
+            contract
         };
         let fills = books.trades.as_ref()?.iter().map(|trade| {
             let (key, theirs) = (&trade.instrument, &trade.symbol);
@@ -761,6 +765,7 @@ impl LiveReads {
                 lot: terms.map(|terms| terms.lot_size),
             })
         });
+        let fills = fills.collect::<Option<_>>()?;
         let openings = added.nets.iter().map(|net| {
             Some(Opening {
                 contract: contract(net.exchange, &net.instrument, &net.symbol, net.product),
@@ -768,10 +773,12 @@ impl LiveReads {
                 average: net.opening_average,
             })
         });
+        let openings = openings.collect::<Option<_>>()?;
         Some(TradedDay {
             day: now.date(),
-            fills: fills.collect::<Option<_>>()?,
-            openings: openings.collect::<Option<_>>()?,
+            fills,
+            openings,
+            unnamed,
             ended,
         })
     }

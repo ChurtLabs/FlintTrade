@@ -1332,7 +1332,7 @@ fn data(rows: &Value) -> String {
 }
 
 /// The day's contract file: one NIFTY call and one share.
-fn listings() -> Arc<LoadedListings> {
+fn nse_file() -> ContractListing {
     let file = json!([
         {"segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
          "expiry": datetime!(2026-12-29 23:59:59 +5:30).unix_timestamp() * 1_000,
@@ -1341,9 +1341,12 @@ fn listings() -> Arc<LoadedListings> {
         {"segment": "NSE_EQ", "instrument_type": "EQ", "trading_symbol": "RELIANCE",
          "instrument_key": "NSE_EQ|INE002A01018"},
     ]);
-    let file = ContractListing::from_upstox(file.to_string().as_bytes()).expect("listing");
+    ContractListing::from_upstox(file.to_string().as_bytes()).expect("listing")
+}
+
+fn listings() -> Arc<LoadedListings> {
     let listings = LoadedListings::new();
-    listings.load(Exchange::Nse, date!(2026 - 12 - 29), file);
+    listings.load(Exchange::Nse, date!(2026 - 12 - 29), nse_file());
     Arc::new(listings)
 }
 
@@ -1575,6 +1578,45 @@ async fn reading(dir: &Path, upstox: &Upstox, clock: &Hands) -> (Desk, Arc<LiveR
     let desk = owned(dir, upstox, clock).await;
     let reads = reads(&desk, clock);
     (desk, reads)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trades_read_before_the_contract_file_get_their_names_soon_after() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    trading(&upstox);
+    let desk = owned(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let late = Arc::new(LoadedListings::new());
+    let reads = Arc::new(LiveReads::new(
+        Arc::clone(&desk.accounts),
+        Names {
+            upstox: Arc::clone(&late),
+            ..names()
+        },
+        market(),
+        Arc::new(clock.clone()),
+        tokio::runtime::Handle::current(),
+    ));
+    let keeper = TradeKeeper::new(Arc::clone(&reads), dir.path());
+    let keeper = Arc::new(Mutex::new(keeper));
+    let round = async |seconds: u64| {
+        let keeper = Arc::clone(&keeper);
+        let now = std::time::Duration::from_secs(seconds);
+        let round = move || keeper.lock().expect("keeper").round(now);
+        assert_eq!(tokio::task::spawn_blocking(round).await.expect("round"), 1);
+        let path = dir.path().join(broker_trades::DB_NAME);
+        let mut db = BrokerTradesDb::open(&path).expect("open");
+        let day = date!(2026 - 12 - 29);
+        db.journal(day, day).expect("read").remove(0)
+    };
+    assert_eq!(round(0).await.symbol, "NIFTY 24500 CE 29 DEC 26");
+    late.load(Exchange::Nse, date!(2026 - 12 - 29), nse_file());
+    // The very next round, not five minutes later.
+    let named = round(30).await;
+    assert_eq!(named.symbol, CALL);
+    assert!(named.fees.is_some());
+    drop((keeper, reads));
+    desk.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

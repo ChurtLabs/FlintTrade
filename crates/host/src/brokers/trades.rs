@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use flinttrade_core::brokers::Broker;
-use flinttrade_store::broker_trades::{BrokerTradesDb, DB_NAME};
+use flinttrade_store::broker_trades::{AccountDay, BrokerTradesDb, DB_NAME};
 use time::Time;
 use time::macros::time;
 
@@ -32,6 +32,15 @@ const BY_EVENING: Duration = Duration::from_secs(30 * 60);
 const BEGINS: Time = time!(9:00);
 /// From here nothing more fills in shares and their contracts.
 const ENDED: Time = time!(16:00);
+
+/// Whether FlintTrade named every contract of `day` that its files list. As
+/// the app starts they may not be here yet, so such a day is read again at
+/// the next round. Commodities and currencies are in no file.
+fn named(day: &AccountDay) -> bool {
+    let listed = ["NSE", "NFO", "BSE", "BFO"];
+    let mut unnamed = day.unnamed.iter();
+    !unnamed.any(|[exchange, ..]| listed.contains(&exchange.as_str()))
+}
 
 /// The keeper, between its rounds.
 #[derive(Debug)]
@@ -79,7 +88,9 @@ impl TradeKeeper {
                 continue;
             }
             let wait = if ended { BY_EVENING } else { BY_DAY };
-            self.due.insert(selector, now.saturating_add(wait));
+            if named(&day) {
+                self.due.insert(selector, now.saturating_add(wait));
+            }
             kept += 1;
         }
         kept
