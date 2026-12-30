@@ -121,6 +121,7 @@ const LOCAL_FAMILIES: &[&str] = &[
     "/v1/backups",
     "/v1/reports",
     "/v1/address",
+    "/v1/charges",
     "/v1/services",
     "/v1/updates",
     "/v1/knowledge",

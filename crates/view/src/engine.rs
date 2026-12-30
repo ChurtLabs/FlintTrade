@@ -239,6 +239,19 @@ pub mod route {
     pub const REPORTS: &str = "/v1/reports";
     /// This computer's internet address, and the ones registered with brokers.
     pub const ADDRESS: &str = "/v1/address";
+    /// What orders cost before they are sent. Posted
+    /// a [`crate::charges::ChargeQuestion`]; asks no broker and holds nothing back.
+    pub const CHARGES_ESTIMATE: &str = "/v1/charges/estimate";
+    /// The brokerage in use for one account, whose selector follows
+    /// (`upstox:main`).
+    pub const CHARGES_ACCOUNT: &str = "/v1/charges/account/";
+    /// Sets the user's own brokerage. Posted `account`, `segment` and one or
+    /// more of `flat`, `pct`, `minimum` and `per_lot`; answers as
+    /// [`CHARGES_ACCOUNT`] does.
+    pub const CHARGES_RATE: &str = "/v1/charges/rate";
+    /// Goes back to the broker's own brokerage. Posted `account` and
+    /// `segment`; answers as [`CHARGES_ACCOUNT`] does.
+    pub const CHARGES_RATE_BACK: &str = "/v1/charges/rate/back";
     /// The most log lines one read returns.
     pub const STRATEGY_LOG_LINES: u32 = 100;
     /// The strategies registered with the engine's in-process scheduler, with

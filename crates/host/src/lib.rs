@@ -26,6 +26,7 @@ pub mod address;
 pub mod backups;
 pub mod brief;
 pub mod brokers;
+pub mod charges;
 pub mod child;
 pub mod daily_backup;
 pub mod engine;
@@ -68,6 +69,7 @@ use crate::address::AddressRoutes;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
+use crate::charges::ChargeRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
@@ -97,6 +99,7 @@ pub struct Host {
     backups: Option<Arc<BackupRoutes>>,
     reports: Option<Arc<ReportRoutes>>,
     address: Option<Arc<AddressRoutes>>,
+    charges: Option<Arc<ChargeRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
@@ -134,6 +137,7 @@ impl Host {
             backups: None,
             reports: None,
             address: None,
+            charges: None,
             sign_in: None,
             recorder: None,
             brokers: None,
@@ -183,6 +187,13 @@ impl Host {
     #[must_use]
     pub fn with_reports(mut self, routes: ReportRoutes) -> Self {
         self.reports = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves what an order costs, and the user's own brokerage, too.
+    #[must_use]
+    pub fn with_charges(mut self, routes: ChargeRoutes) -> Self {
+        self.charges = Some(Arc::new(routes));
         self
     }
 
@@ -345,6 +356,11 @@ impl Host {
             && UpdateRoutes::serves(request.uri().path())
         {
             return updates.handle(request, peer).await;
+        }
+        if let Some(charges) = &self.charges
+            && ChargeRoutes::serves(request.uri().path())
+        {
+            return charges.handle(request, peer).await;
         }
         if let Some(address) = &self.address
             && AddressRoutes::serves(request.uri().path())
