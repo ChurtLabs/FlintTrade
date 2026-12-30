@@ -964,8 +964,11 @@ mod tests {
         // A stop left with the broker for days and its cancel share one
         // sender, marked Live. The engine takes one only for a position it
         // closes. Both go from the Stops window alone, after a second press.
-        assert_eq!(client.matches("self.kept_send(").count(), 2);
-        for told in ["KEPT_EXIT,", "KEPT_EXIT_CANCEL,"] {
+        // So does turning the broker's own daily loss exit on or off, which
+        // the engine sets for the person; it is read unmarked.
+        assert_eq!(client.matches("self.kept_send(").count(), 3);
+        assert_eq!(client.matches("Method::Post, route::LOSS_EXIT").count(), 1);
+        for told in ["KEPT_EXIT,", "KEPT_EXIT_CANCEL,", "LOSS_EXIT,"] {
             let told = format!("self.kept_send(session, route::{told}");
             assert_eq!(client.matches(&told).count(), 1, "{told}");
         }
@@ -973,8 +976,9 @@ mod tests {
         let stops = include_str!("kept_stops_window.rs");
         assert_eq!(stops.matches(".leave_exit(").count(), 1);
         assert_eq!(stops.matches(".cancel_kept(").count(), 1);
+        assert_eq!(stops.matches(".turn_loss_exit(").count(), 1);
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
-        assert_eq!(client.matches("Method::Post").count(), 21);
+        assert_eq!(client.matches("Method::Post").count(), 22);
         assert_eq!(client.matches("self.local_send(").count(), 3);
         for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE"] {
             assert_eq!(client.matches(&format!("route::{told};")).count(), 1);
@@ -1062,11 +1066,12 @@ mod tests {
             "kept-exits",
             "kept-exit",
             "kept-exit-cancel",
+            "loss-exit",
         ] {
             let one = format!("\"/api/v1/orders/{one}\"");
             assert_eq!(routes.matches(&one).count(), 1, "{one}");
         }
-        assert_eq!(routes.matches("/api/v1/orders").count(), 8);
+        assert_eq!(routes.matches("/api/v1/orders").count(), 9);
         for (name, text) in [("routes", routes), ("client", client), ("order", order)] {
             for route in [
                 "placeorder",

@@ -359,7 +359,9 @@ pub(super) fn choices(key: &str, row: Choices) -> AnyElement {
         return view().into_element();
     }
     match group {
+        // No wider than its panel, or the last of five would be cut off.
         Group::Tab => view()
+            .max_w_full()
             .flex_row()
             .flex_wrap()
             .children(row.choices.into_iter().enumerate().map(|(index, c)| {

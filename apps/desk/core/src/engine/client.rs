@@ -22,7 +22,7 @@ use flinttrade_view::engine::{
     AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
     Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue,
     DecisionLink, Experiment, ExperimentPage, Health, JobList, JournalPage, KillSwitchPage,
-    Latency, LiveQualification, ModelFilePage, NOT_IN_THIS_VERSION, OperatorStatus,
+    Latency, LiveQualification, ModelFilePage, MtfLoans, NOT_IN_THIS_VERSION, OperatorStatus,
     OrderLimitsPage, Overnight, OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer,
     PracticeOrders, PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits,
     ReadingRefused, Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload,
@@ -46,6 +46,7 @@ use crate::cancel_order::{self, Cancel, CancelAnswer};
 use crate::group_stops::GroupChange;
 use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
+use crate::loss_exit::{self, Told, Turn};
 use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
 use crate::selling::{Selling, ToApprove, page_address};
 
@@ -389,6 +390,9 @@ pub struct AccountHeld {
     pub holdings: Held<AccountList<AccountHolding>>,
     /// Its positions.
     pub positions: Held<AccountList<AccountPosition>>,
+    /// What the broker has lent on its margin-funded shares; `None` when it
+    /// has none.
+    pub loans: Option<Held<MtfLoans>>,
 }
 
 /// The positions and today's orders of the account Live orders go to.
@@ -1778,7 +1782,7 @@ impl Client {
                 let name = account
                     .label
                     .clone()
-                    .filter(|label| !label.trim().is_empty())
+                    .filter(|label| !label.trim().is_empty() && *label != id.adapter)
                     .unwrap_or_else(|| format!("{broker} {}", masked_id(&id.account)));
                 (id, name)
             })
@@ -1800,9 +1804,49 @@ impl Client {
                 LiveTold::NotLive => return Ok(KeptCheck::NotLive),
                 LiveTold::Refused(why) => Err(why),
             };
-            all.push(KeptAccount { id, name, read });
+            let loss_exit = self.loss_exit(session, &id)?;
+            all.push(KeptAccount {
+                id,
+                name,
+                read,
+                loss_exit,
+            });
         }
         Ok(KeptCheck::Accounts(all))
+    }
+
+    /// How the broker's own daily loss exit on `account` stands. A failure
+    /// is said beside it: the stops matter more.
+    fn loss_exit(&self, session: &Session, account: &AccountId) -> Result<Told, LinkError> {
+        let ask = loss_exit::body(account, None);
+        match self.account_send(session, Method::Post, route::LOSS_EXIT, &ask, None) {
+            Ok(answer) => {
+                loss_exit::read_answer(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
+            }
+            Err(_) => Ok(Told::Refused(
+                flinttrade_view::words::loss_exit::FAILED.to_owned(),
+            )),
+        }
+    }
+
+    /// Turns the broker's own daily loss exit on or off, once. `None` when
+    /// the answer was lost.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was changed.
+    pub fn turn_loss_exit(
+        &self,
+        session: &Session,
+        turn: &Turn,
+    ) -> Result<Option<Told>, LinkError> {
+        let body = loss_exit::body(&turn.account, Some(turn.on));
+        let Some(answer) = self.kept_send(session, route::LOSS_EXIT, &body)? else {
+            return Ok(None);
+        };
+        loss_exit::read_answer(answer.status, &answer.body)
+            .map(Some)
+            .ok_or(LinkError::SessionEnded)
     }
 
     /// Asks the engine to leave a stop or target with the broker, once.
@@ -1835,7 +1879,7 @@ impl Client {
         cancel_order::read_answer(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
     }
 
-    /// Sends one write about a kept exit, marked Live. `None` when it went
+    /// Sends one write about what the broker keeps, marked Live. `None` when it went
     /// out and its answer was lost.
     fn kept_send(
         &self,
@@ -2751,12 +2795,29 @@ impl Client {
                 account: a.account_id.clone(),
             });
         let held = match shown {
-            Some(id) => Some(AccountHeld {
-                funds: self.held(session, &id, "funds")?,
-                holdings: self.held(session, &id, "holdings")?,
-                positions: self.held(session, &id, "positions")?,
-                id,
-            }),
+            Some(id) => {
+                let funds = self.held(session, &id, "funds")?;
+                let holdings = self.held(session, &id, "holdings")?;
+                let positions: Held<AccountList<AccountPosition>> =
+                    self.held(session, &id, "positions")?;
+                // The engine asks the broker once for each such share, so
+                // only where there is one.
+                let funded = positions
+                    .read()
+                    .is_some_and(|list| list.rows.iter().any(AccountPosition::is_funded));
+                let loans = if funded {
+                    Some(self.held(session, &id, route::MTF_LOANS)?)
+                } else {
+                    None
+                };
+                Some(AccountHeld {
+                    id,
+                    funds,
+                    holdings,
+                    positions,
+                    loans,
+                })
+            }
             None => None,
         };
         Ok(PortfolioSnapshot {

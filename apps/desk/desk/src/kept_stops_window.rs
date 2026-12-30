@@ -15,13 +15,14 @@ use flinttrade_desk_core::kept_stops::{
     CancelKept, Cover, Faults, Form, KeptAccount, KeptCheck, Leave, LeaveAnswer, cover, key, until,
     wakes, would_wake,
 };
+use flinttrade_desk_core::loss_exit::{self, Told, Turn};
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Table},
     page::{Field, Look, NotedField, Page},
 };
 use flinttrade_view::live_orders::{CoveredPosition, Keeps, KeptExits, WaitingState};
-use flinttrade_view::{en_in, words::kept_stops as w};
+use flinttrade_view::{en_in, words::kept_stops as w, words::loss_exit as lw};
 use gpui_kit::*;
 
 use crate::{
@@ -31,7 +32,7 @@ use crate::{
         client::{AccountId, LinkError},
     },
     logbook,
-    page::{Builder, button, column, noted},
+    page::{Builder, button, column, noted, state_tone},
     practice::PracticeDesk,
     screen_host::{self, Mount, ScreenPanel},
     shortcuts::{CloseLiveOrders, LIVE_ORDERS_CONTEXT},
@@ -65,6 +66,7 @@ pub struct KeptStops {
 enum Send {
     Leave(Leave),
     Cancel(CancelKept),
+    LossExit(Turn),
 }
 
 impl KeptStops {
@@ -191,19 +193,28 @@ impl KeptStops {
         logbook::note(match what {
             Send::Leave(_) => "stops: asked to leave one with the broker",
             Send::Cancel(_) => "stops: asked to cancel one at the broker",
+            Send::LossExit(_) => "stops: asked to turn the broker's daily loss exit on or off",
         });
-        let job = cx.background_executor().spawn(async move {
-            match what {
-                Send::Leave(leave) => reader
-                    .client
-                    .leave_exit(&reader.session, &leave)
-                    .map(told_of_leave),
-                Send::Cancel(cancel) => reader
-                    .client
-                    .cancel_kept(&reader.session, &cancel)
-                    .map(told_of_cancel),
-            }
-        });
+        let job =
+            cx.background_executor().spawn(async move {
+                match what {
+                    Send::Leave(leave) => reader
+                        .client
+                        .leave_exit(&reader.session, &leave)
+                        .map(told_of_leave),
+                    Send::Cancel(cancel) => reader
+                        .client
+                        .cancel_kept(&reader.session, &cancel)
+                        .map(told_of_cancel),
+                    Send::LossExit(turn) => reader
+                        .client
+                        .turn_loss_exit(&reader.session, &turn)
+                        .map(|answer| {
+                            let (words, done) = loss_exit::told_of_turn(turn.on, answer);
+                            (vec![words], done)
+                        }),
+                }
+            });
         self.sending = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -258,6 +269,9 @@ mod press {
     pub const ADD: &str = "add:";
     pub const CANCEL: &str = "cancel:";
     pub const DROP: &str = "drop:";
+    /// The broker's own daily loss exit, on and off.
+    pub const LOSS_ON: &str = "loss-on:";
+    pub const LOSS_OFF: &str = "loss-off:";
     pub const REVIEW: &str = "review";
     pub const SEND: &str = "send";
     pub const BACK: &str = "back";
@@ -337,6 +351,23 @@ fn picked(check: &KeptCheck, id: &str, turn: u64) -> Option<Step> {
         says: w::cancel_sure(&words),
         back: Box::new(Step::List),
     };
+    for (prefix, on) in [(press::LOSS_ON, true), (press::LOSS_OFF, false)] {
+        if let Some(a) = id.strip_prefix(prefix) {
+            let account = check.accounts().get(a.parse::<usize>().ok()?)?;
+            return Some(Step::Sure {
+                send: Send::LossExit(Turn {
+                    account: account.id.clone(),
+                    on,
+                }),
+                says: if on {
+                    lw::sure_on(&account.name)
+                } else {
+                    lw::sure_off(&account.name)
+                },
+                back: Box::new(Step::List),
+            });
+        }
+    }
     if let Some((a, row)) = places(id, press::ADD) {
         let (account, read) = account_at(check, a)?;
         let p = read.positions.get(row)?;
@@ -403,15 +434,18 @@ fn page(from: &Shown<'_>, step: &Step) -> Page {
         }
         Step::Sure { send, says, .. } => {
             b.text("says", says.as_str(), Tone::Plain);
-            let yes = if let Send::Leave(leave) = send {
-                let can = check.of(&leave.account).map(|read| read.can);
-                if leave.stop.is_some() && can.is_some_and(|can| !can.own_limit) {
-                    b.warning("no-room", w::NO_ROOM);
+            let yes = match send {
+                Send::Leave(leave) => {
+                    let can = check.of(&leave.account).map(|read| read.can);
+                    if leave.stop.is_some() && can.is_some_and(|can| !can.own_limit) {
+                        b.warning("no-room", w::NO_ROOM);
+                    }
+                    b.quiet("alone", w::ALONE);
+                    w::LEAVE
                 }
-                b.quiet("alone", w::ALONE);
-                w::LEAVE
-            } else {
-                w::CANCEL_YES
+                Send::Cancel(_) => w::CANCEL_YES,
+                Send::LossExit(turn) if turn.on => lw::YES_ON,
+                Send::LossExit(_) => lw::YES_OFF,
             };
             b.controls(
                 "sure",
@@ -516,6 +550,7 @@ fn list(b: &mut Builder, check: &KeptCheck, from: &Shown<'_>) {
             Ok(read) => read,
             Err(why) => {
                 b.warning(&id("unread"), why.as_str());
+                daily_loss(b, a, account, from.busy);
                 continue;
             }
         };
@@ -533,11 +568,40 @@ fn list(b: &mut Builder, check: &KeptCheck, from: &Shown<'_>) {
             b.text(&id("kept-heading"), w::KEPT, Tone::Plain)
                 .table(&id("kept"), kept);
         }
+        daily_loss(b, a, account, from.busy);
     }
     if kept_any {
         b.quiet("alone", w::ALONE);
     }
     again(b, from.busy);
+}
+
+/// The broker's own daily loss exit on the account in the place `a`, where
+/// the broker has one.
+fn daily_loss(b: &mut Builder, a: usize, account: &KeptAccount, busy: bool) {
+    let id = |part: &str| format!("{part}-{a}");
+    let told = match &account.loss_exit {
+        Told::None => return,
+        Told::Refused(why) => {
+            b.text(&id("loss-title"), lw::TITLE, Tone::Plain)
+                .warning(&id("loss"), why.as_str());
+            return;
+        }
+        Told::Stands(told) => told,
+    };
+    let (words, tone) = loss_exit::standing(told);
+    let (label, press) = if told.asked_for {
+        (lw::TURN_OFF, press::LOSS_OFF)
+    } else {
+        (lw::TURN_ON, press::LOSS_ON)
+    };
+    b.text(&id("loss-title"), lw::TITLE, Tone::Plain)
+        .text(&id("loss"), words, state_tone(tone))
+        .quiet(&id("loss-detail"), lw::DETAIL)
+        .controls(
+            &id("loss-turn"),
+            vec![button(&format!("{press}{a}"), label, Look::Outline, busy)],
+        );
 }
 
 fn positions(a: usize, read: &KeptExits, busy: bool) -> Table {
@@ -822,6 +886,7 @@ impl Render for KeptStopsView {
 mod tests {
     use super::*;
     use flinttrade_screens::tracking::page::{Control, Part};
+    use flinttrade_view::live_orders::LossExitTold;
     use serde_json::{Value, json};
 
     fn read(can: Value) -> KeptCheck {
@@ -850,6 +915,7 @@ mod tests {
             },
             name: "Main".into(),
             read: Ok(serde_json::from_value(answer).expect("read")),
+            loss_exit: Told::None,
         }])
     }
 
@@ -923,6 +989,31 @@ mod tests {
         let none = read(json!({"one": false}));
         assert!(has(&drawn(&none, &Step::List, false), "cannot-0"));
         assert_eq!(picked(&none, "add:0:0", 1), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_brokers_loss_exit_turns_after_a_second_press_and_shows_only_where_there_is_one() {
+        assert!(!has(&drawn(&upstox(), &Step::List, false), "loss-0"));
+        for on in [true, false] {
+            let KeptCheck::Accounts(mut all) = upstox() else {
+                panic!("the accounts");
+            };
+            all[0].loss_exit = Told::Stands(LossExitTold {
+                asked_for: !on,
+                read: true,
+                ..LossExitTold::default()
+            });
+            let check = KeptCheck::Accounts(all);
+            let list = drawn(&check, &Step::List, false);
+            let id = if on { "loss-on:0" } else { "loss-off:0" };
+            assert!(open_buttons(&list).contains(&id.to_owned()));
+            let step = picked(&check, id, 1).expect("asked");
+            assert!(
+                matches!(&step, Step::Sure { send: Send::LossExit(turn), .. } if turn.on == on)
+            );
+            assert_eq!(open_buttons(&drawn(&check, &step, false)), ["send", "back"]);
+        }
+        assert_eq!(picked(&upstox(), "loss-on:7", 1), None);
     }
 
     #[::core::prelude::v1::test]

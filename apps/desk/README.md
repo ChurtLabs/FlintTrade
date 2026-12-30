@@ -66,7 +66,11 @@ One window holds, inside a dock layout:
   holdings with their haircuts. It asks the broker through the engine every 30
   seconds (`GET /api/v1/native/accounts/<broker>/<account>/{funds,holdings,positions}`).
   A figure the broker leaves out reads "Not given", never zero, and a holding
-  without a price is left out of the totals and counted under them.
+  without a price is left out of the totals and counted under them. **MTF**
+  shows what the broker has lent on margin-funded shares and what a day of it
+  costs (`…/mtf-loans`, asked only while there are such shares). No broker says
+  either, so every figure there is called an estimate, and one that can't be
+  worked out is not given, with why.
 - **Agent:** the engine's Practice agent, in Practice only. **Start in
   Practice** takes the NSE shares it may trade, the most shares in one
   position, entries a day, stop-loss, target and the day's loss it stops at;
@@ -838,6 +842,11 @@ live prices. Nothing reaches a broker.
   reading older than the last press or failed says so and is never shown as
   "no stop". Nobody makes these stops smaller while FlintTrade is closed, and
   the window says so. An engine without these routes shows none of this.
+  Under an account at Dhan is also the broker's own daily loss exit, which
+  closes every position at a loss even while this computer is off: whether it
+  is on, at what loss, or why not, with a switch that asks once more
+  (`POST /api/v1/orders/loss-exit`). One set in the broker's own app is shown
+  and left alone.
 - **Charges.** The ticket and the basket show what the order should cost in
   brokerage, taxes and exchange charges, and the ticket the price at which it
   breaks even once it is closed (`POST /api/v1/charges/estimate`, asked at most
@@ -1425,8 +1434,11 @@ its link colour and its own settings in the saved layout.
 - **Company.** The share on its link colour, or the one its contract is
   written on: the company's results by quarter or year against a year
   earlier, what NSE told of it in the last month (dividends, splits, bonuses,
-  board meetings, and apart from them what NSE changed or took back), and how
-  much of each day's trading was delivered. Over them stand its price band,
+  board meetings, and apart from them what NSE changed or took back), how
+  much of each day's trading was delivered, and how far it moves when results
+  come: the next results day NSE named, what the call and the put at the money
+  price in by the first expiry after it, and the moves on the last four
+  quarters' results days. Over them stand its price band,
   its price step and any surveillance it is under. Results come from Upstox
   and need an account signed in; the rest comes from NSE's daily files, whose
   first download can take most of a minute. A figure that was not given is

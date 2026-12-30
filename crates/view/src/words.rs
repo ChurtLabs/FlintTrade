@@ -4520,6 +4520,51 @@ pub mod portfolio {
     pub const PLEDGED_NOTE: &str = "Pledge and unpledge with your broker. The broker's \
         haircuts can change any day.";
 
+    /// The shares bought with the broker's money.
+    pub const FUNDED: &str = "MTF";
+    /// What the broker has lent on them, estimated.
+    pub const LOAN_ABOUT: &str = "Broker's loan, about";
+    /// What was paid for them.
+    pub const PAID: &str = "Paid for them";
+    /// The person's own part of it, estimated.
+    pub const OWN_ABOUT: &str = "Your money, about";
+    /// What a day of the loan costs, estimated.
+    pub const INTEREST_ABOUT: &str = "Interest a day, about";
+    /// The column of what was paid.
+    pub const PAID_SHORT: &str = "Paid";
+    /// The column of the person's own part.
+    pub const OWN_SHORT: &str = "Your money";
+    /// The column of the broker's part.
+    pub const LOAN_SHORT: &str = "Loan";
+    /// Under the loans: how they are worked out.
+    pub const LOANS_NOTE: &str = "Estimates: your broker does not say what it has lent. Your \
+        money is what it asks today for the same shares at the price you paid, which may have \
+        been different on the day. Interest charged so far is not known.";
+    /// Added when the broker's interest depends on the plan.
+    pub const NO_RATE: &str = "This broker's interest depends on your plan, so look in its app.";
+    /// Added to say where the interest is from; `day` as `28 Dec 2026`.
+    #[must_use]
+    pub fn rate_read(day: &str) -> String {
+        format!("The interest is from your broker's page as it was on {day}.")
+    }
+    /// Why the loan on a share isn't known, from the engine's code.
+    #[must_use]
+    pub fn loan_unknown(code: &str) -> &'static str {
+        match code {
+            "price_not_given" => "No price paid given",
+            "unsupported" => "No margin figure here",
+            _ => "Broker didn't answer",
+        }
+    }
+    /// No margin-funded shares.
+    pub const NO_FUNDED: &str = "No margin-funded shares";
+    /// Under [`NO_FUNDED`].
+    pub const NO_FUNDED_DETAIL: &str = "Shares you buy with your broker's money (MTF) show here, \
+        with about what it has lent you and what a day of that costs.";
+    /// Under [`NO_FUNDED`], at a broker whose API leaves them out.
+    pub const FUNDED_NOT_SHOWN: &str = "Groww does not tell other apps about margin-funded \
+        shares, so look for them in its own app.";
+
     /// No holdings.
     pub const NO_HOLDINGS: &str = "No holdings";
     /// Under [`NO_HOLDINGS`].
@@ -5537,6 +5582,101 @@ pub mod live_orders {
     }
 }
 
+/// The broker's own daily loss exit, in the Stops at your broker window.
+pub mod loss_exit {
+    /// The heading over it.
+    pub const TITLE: &str = "Your broker's own daily loss exit";
+    /// What it is for.
+    pub const DETAIL: &str = "It closes your positions at a loss today even when this computer has \
+        stopped. FlintTrade sets it a quarter beyond your daily loss limit, so that the two never \
+        close the same position twice.";
+    /// Off, and none at the broker.
+    pub const OFF: &str =
+        "Off. FlintTrade's own daily loss limit works only while FlintTrade runs.";
+    /// Asked for, with nothing set yet and no reason known.
+    pub const SOON: &str = "Asked for. FlintTrade sets it while a market is open, within 30 seconds \
+        of a Live order sent from here.";
+    /// The broker did not say.
+    pub const NOT_READ: &str = "Your broker did not say whether it has one. Look in its own app.";
+    /// Turns it on.
+    pub const TURN_ON: &str = "Turn it on";
+    /// Ends it.
+    pub const TURN_OFF: &str = "Turn it off";
+    /// The second press that turns it on.
+    pub const YES_ON: &str = "Yes, turn it on";
+    /// The second press that ends it.
+    pub const YES_OFF: &str = "Yes, turn it off";
+    /// Told once it was turned on.
+    pub const TURNED_ON: &str = "FlintTrade sets your broker's daily loss exit each trading day from \
+        now on. Look below for whether it is on.";
+    /// Told once it was turned off.
+    pub const TURNED_OFF: &str =
+        "Your broker's daily loss exit is off, and FlintTrade no longer sets it.";
+    /// The answer was lost.
+    pub const LOST: &str = "FlintTrade did not hear back, so your broker's daily loss exit may have \
+        changed or not. Look below for how it stands.";
+    /// Not read, and no reason given.
+    pub const FAILED: &str = "Whether your broker has a daily loss exit could not be read.";
+
+    /// Asked before it is turned on at `account`.
+    #[must_use]
+    pub fn sure_on(account: &str) -> String {
+        format!(
+            "Let {account} close every position by itself when today's loss is a quarter beyond \
+                your daily loss limit? FlintTrade asks it again each trading day until you turn \
+                this off."
+        )
+    }
+
+    /// Asked before it is turned off at `account`.
+    #[must_use]
+    pub fn sure_off(account: &str) -> String {
+        format!(
+            "Turn off the daily loss exit at {account}? Then no daily loss limit works while this \
+                computer is stopped. Stops you left at the broker stay."
+        )
+    }
+
+    /// Set by FlintTrade at a loss of `loss`, as rupees.
+    #[must_use]
+    pub fn on(loss: &str) -> String {
+        format!("On today, at a loss of {loss}.")
+    }
+
+    /// One the person set in the broker's app.
+    #[must_use]
+    pub fn elsewhere(loss: Option<&str>, profit: Option<&str>) -> String {
+        let at = match (loss, profit) {
+            (Some(loss), Some(profit)) => {
+                format!(", at a loss of {loss} or a profit of {profit}")
+            }
+            (Some(loss), None) => format!(", at a loss of {loss}"),
+            (None, Some(profit)) => format!(", at a profit of {profit}"),
+            (None, None) => String::new(),
+        };
+        format!("Set in your broker's own app{at}. FlintTrade leaves it as it is.")
+    }
+
+    /// Why the one asked for is not on, from the engine's code.
+    #[must_use]
+    pub fn waiting(code: &str) -> &'static str {
+        match code {
+            "limit_off" => "Not on: your daily loss limit is off. Set one in Settings, Risk.",
+            "limit_unknown" => {
+                "Not on: your daily loss limit is a share of money the broker has not given yet."
+            }
+            "loss_beyond" => "Not on: today's loss is past it already, so it could close at once.",
+            "set_elsewhere" => {
+                "Not on: your broker's app has one already, and FlintTrade leaves that as it is."
+            }
+            "not_read" => "Not known to be on: your broker did not say what it has.",
+            "not_confirmed" => "Not known to be on: your broker did not confirm it.",
+            "not_saved" => "Not on: FlintTrade could not save it. It tries again.",
+            _ => "Not known to be on.",
+        }
+    }
+}
+
 /// The stops and targets a broker keeps for days.
 pub mod kept_stops {
     /// The window's title, and its name in the menus.
@@ -5545,8 +5685,8 @@ pub mod kept_stops {
     pub const DETAIL: &str = "A stop or target left with your broker waits there for days and works \
         while FlintTrade is closed.";
     /// What FlintTrade does not do while it is closed.
-    pub const ALONE: &str = "While FlintTrade is closed, nobody makes these smaller or cancels them. \
-        If you close a position in your broker's own app then, cancel its stop there too, or it can \
+    pub const ALONE: &str = "While FlintTrade is closed, nobody makes these stops smaller or \
+        cancels them. If you close a position in your broker's own app then, cancel its stop there too, or it can \
         open a new position when its price comes.";
     /// The desk is not in Live.
     pub const NOT_LIVE: &str = "This is for Live positions";
@@ -6868,6 +7008,81 @@ pub mod company {
     pub const TAB_EVENTS: &str = "Events";
     /// How much was delivered.
     pub const TAB_DELIVERY: &str = "Delivery";
+    /// How far it moves when results come.
+    pub const TAB_MOVES: &str = "Moves";
+
+    // How far it moves when results come.
+    /// The day the next results are planned for.
+    #[must_use]
+    pub fn next_results(day: Date) -> String {
+        format!("Results on {}", en_in::date(day))
+    }
+    /// No such day is known.
+    pub const NO_NEXT: &str = "No results day told yet";
+    /// Under it.
+    pub const NO_NEXT_DETAIL: &str = "NSE lists the board meeting for results some days before it. \
+        This looks through the last month's lists.";
+    /// Under the day.
+    pub const NEXT_DETAIL: &str = "The day of the board meeting. Results often come after the \
+        market closes, so the price can move the next day.";
+    /// How far its options are priced to move it.
+    pub const PRICED: &str = "Options price in";
+    /// The day they end.
+    #[must_use]
+    pub fn priced_by(day: Date) -> String {
+        format!("either way by {}", en_in::day_month(day))
+    }
+    /// The middle of its past moves.
+    pub const USUAL_MOVE: &str = "Usual on results";
+    /// How many it is the middle of.
+    #[must_use]
+    pub fn middle_of(count: usize) -> String {
+        if count == 1 {
+            "only one known".to_owned()
+        } else {
+            format!("the middle of the last {count}")
+        }
+    }
+    /// The largest of them.
+    pub const LARGEST_MOVE: &str = "Largest";
+    /// It has no options.
+    pub const NO_OPTIONS: &str = "This share has no options on NSE, so there is no expected move to \
+        show beside its past ones.";
+    /// Its options have no price yet.
+    pub const NOT_PRICED: &str = "The move its options price in shows once the call and the put at \
+        the money have a price.";
+    /// No expiry listed ends after the results.
+    pub const NO_EXPIRY: &str = "No listed expiry ends after the results day.";
+    /// Over the past days.
+    pub const PAST_MOVES: &str = "On past results days";
+    /// The day results came.
+    pub const RESULTS_DAY: &str = "Results came";
+    /// Its move on that day.
+    pub const THAT_DAY: &str = "That day";
+    /// Its move on the next.
+    pub const NEXT_DAY: &str = "Next day";
+    /// Over both.
+    pub const BOTH_DAYS: &str = "Both";
+    /// While they are looked for.
+    #[must_use]
+    pub fn looking(done: usize, of: usize) -> String {
+        format!("Looking for past results days in NSE's files: {done} of {of} months read.")
+    }
+    /// The first time takes long.
+    pub const LOOKING_DETAIL: &str = "The first time can take some minutes. After that the files \
+        are kept on this computer, for every share.";
+    /// None was found.
+    pub const NONE_FOUND: &str = "NSE's files of the last year name no day this company sent its \
+        results in.";
+    /// Some files could not be read.
+    pub const SOME_UNREAD: &str = "Some of NSE's files could not be read, so a results day may be \
+        missing.";
+    /// The prices could not be read.
+    pub const NO_CLOSES: &str = "The share's past prices could not be read now.";
+    /// How they are worked out.
+    pub const MOVES_NOTE: &str = "From close to close. What options price in is the cost of the \
+        call and the put at the money, as a part of the share's price. It covers every day until \
+        they end, not the results alone, and it says nothing of which way.";
 
     // Why there is nothing to show.
     /// Without the engine.

@@ -17,6 +17,7 @@ use time::{Date, OffsetDateTime, macros::format_description};
 
 use crate::engine::client::AccountId;
 use crate::live_check::price_words;
+use crate::loss_exit;
 use crate::portfolio_view::{Cell, Tone};
 
 /// The most positions the quit question names.
@@ -31,6 +32,8 @@ pub struct KeptAccount {
     pub name: String,
     /// What was read, or why not.
     pub read: Result<KeptExits, String>,
+    /// The broker's own daily loss exit.
+    pub loss_exit: loss_exit::Told,
 }
 
 /// Every signed-in account's, as last read.
@@ -552,6 +555,7 @@ pub(crate) mod testing {
             id: account(),
             name: "Main".to_owned(),
             read: read.map(|read| serde_json::from_value(read).expect("kept")),
+            loss_exit: loss_exit::Told::None,
         }])
     }
 }
