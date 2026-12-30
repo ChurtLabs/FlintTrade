@@ -631,12 +631,9 @@ fn practice_admit(
         now,
     );
     let exchange = (!order.exchange.is_empty()).then_some(order.exchange.as_str());
-    if let Err(refused) = state
+    state
         .practice
-        .spend_rate(exchange, "place", services.clock.monotonic())
-    {
-        return Err(refused);
-    }
+        .spend_rate(exchange, "place", services.clock.monotonic())?;
     let mut request = PlaceRequest {
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
@@ -653,9 +650,7 @@ fn practice_admit(
         unit_margin: None,
         trader,
     };
-    if let Err(refused) = state.practice.sync(now) {
-        return Err(refused);
-    }
+    state.practice.sync(now)?;
     // No larger than what is open, it is an exit, whatever else rests to
     // close it: it is cut to what is left when it fills, and never opens.
     if state.practice.book.reduces(&request) {
@@ -721,10 +716,8 @@ fn practice_admit(
     let admitted = !state.practice.book.is_exit(&request);
     if admitted {
         let proposal = order.proposal(Mode::Practice, trader);
-        match state.unlocked(|| decision_check(services.decision.as_ref(), &proposal)) {
-            Ok(warned) => warnings.model = warned,
-            Err(refused) => return Err(refused),
-        }
+        warnings.model =
+            state.unlocked(|| decision_check(services.decision.as_ref(), &proposal))?;
     }
     if let Some(until) = waited {
         while !state
@@ -737,9 +730,7 @@ fn practice_admit(
     }
     // The book and the time may have moved while the model was asked.
     let now = services.clock.now();
-    if let Err(refused) = state.practice.sync(now) {
-        return Err(refused);
-    }
+    state.practice.sync(now)?;
     let exit = state.practice.book.is_exit(&request);
     let unit_margin = if commodity && units > 0 {
         commodity_margin(state, &order)

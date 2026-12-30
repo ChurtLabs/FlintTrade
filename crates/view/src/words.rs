@@ -7210,6 +7210,8 @@ pub mod arbitrage {
         the interest your money would have earned. The % a year is before that interest.";
     /// The held pairs.
     pub const HELD: &str = "You hold in Practice";
+    /// How many of them.
+    pub const UNITS: &str = "Shares";
     /// The share's price.
     pub const BUY_AT: &str = "Buy the share at";
     /// The future's.
@@ -7253,7 +7255,8 @@ pub mod arbitrage {
     /// The held future is not the nearest one.
     pub const CLOSE_ELSEWHERE: &str = "This future is not the nearest one. Close it in Positions.";
     /// What Practice does with the press.
-    pub const PRACTICE_NOTE: &str = "Practice places both or neither.";
+    pub const PRACTICE_NOTE: &str = "Practice places both or neither. It needs the shares' cost and \
+        the future's margin.";
     /// Why Live has no button.
     pub const LIVE_NOTE: &str = "FlintTrade places both at once in Practice only. A broker can \
         fill one and not the other, and then you hold one side alone.";

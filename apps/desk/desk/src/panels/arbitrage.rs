@@ -476,10 +476,13 @@ fn shown(b: &mut Builder, table: &ArbitrageTable, view: &View<'_>, now: IstDateT
         let rows = view.held.iter().map(|held| {
             let mut name = Cell::plain(held.symbol.as_str());
             name.press = Some(format!("{}{}", press::ONE, held.symbol));
-            vec![name, Cell::plain(w::shares(&count(held.units)))]
+            vec![name, Cell::plain(count(held.units))]
         });
         let rows = Table {
-            columns: vec![column(w::SHARE, 170.0, true), column(w::LOT, 130.0, false)],
+            columns: vec![
+                column(w::SHARE, 170.0, true),
+                column(w::UNITS, 130.0, false),
+            ],
             rows: rows.collect(),
         };
         b.table("held-list", rows);
@@ -581,7 +584,8 @@ fn one(
     }
     if let Some(held) = held {
         b.heading("mine", w::HELD, Some(w::shares(&count(held.units))));
-        act(b, "close-both", (press::CLOSE, w::CLOSE), view.close, view);
+        let close = (press::CLOSE, w::CLOSE, Look::Primary);
+        act(b, "close-both", close, view.close, view);
         if view.place == Place::Practice && view.close == Trade::OtherMonth {
             b.quiet("close-note", w::CLOSE_ELSEWHERE);
         }
@@ -591,7 +595,19 @@ fn one(
     };
     match view.place {
         Place::Practice => {
-            act(b, "open-both", (press::OPEN, w::OPEN), view.open, view);
+            // One button stands out: the one that ends what is held.
+            let look = if held.is_some() {
+                Look::Outline
+            } else {
+                Look::Primary
+            };
+            act(
+                b,
+                "open-both",
+                (press::OPEN, w::OPEN, look),
+                view.open,
+                view,
+            );
             b.quiet(
                 "place",
                 match view.open {
@@ -640,13 +656,19 @@ fn one(
 
 /// The button, in Practice alone. It keeps its place while it can't be
 /// pressed.
-fn act(b: &mut Builder, id: &str, (action, label): (&str, &str), trade: Trade, view: &View<'_>) {
+fn act(
+    b: &mut Builder,
+    id: &str,
+    (action, label, look): (&str, &str, Look),
+    trade: Trade,
+    view: &View<'_>,
+) {
     if view.place != Place::Practice || trade == Trade::OtherMonth {
         return;
     }
     let label = if view.sending { w::SENDING } else { label };
     let off = view.sending || trade != Trade::Ready;
-    b.controls(id, vec![button(action, label, Look::Primary, off)]);
+    b.controls(id, vec![button(action, label, look, off)]);
 }
 
 /// The days before `end` that change the share itself or pay for holding it.
