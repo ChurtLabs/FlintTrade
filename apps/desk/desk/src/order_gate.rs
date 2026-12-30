@@ -801,13 +801,20 @@ mod tests {
         // switch, a broker account signed in, by its page or without, the
         // four steps of a first setup, which share one sender, and the
         // Practice agent's start and stop, which share another.
-        assert_eq!(client.matches("Method::Post").count(), 8);
+        // A strategy saved and one brought back start nothing.
+        assert_eq!(client.matches("Method::Post").count(), 10);
+        assert_eq!(
+            client
+                .matches("Method::Post, route::STRATEGY_FILES")
+                .count(),
+            1
+        );
         assert_eq!(client.matches("self.setup_post(route::SETUP").count(), 4);
         assert_eq!(
             client.matches("Method::Post, route::BROKER_PAGE").count(),
             1
         );
-        assert_eq!(client.matches("Method::Post, &path").count(), 1);
+        assert_eq!(client.matches("Method::Post, &path").count(), 2);
         // The kill switch, pressed and turned off.
         assert_eq!(client.matches("path: route::KILL_SWITCH").count(), 1);
         // The day's note, the order limits and AI's Live permission.
