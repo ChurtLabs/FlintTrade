@@ -442,7 +442,7 @@ fn a_backup_can_be_made_while_flinttrade_writes() {
                 round += 1;
                 db.execute("INSERT INTO notes VALUES (?1)", [round.to_string()])
                     .expect("insert");
-                // Two halves that must match, and never do for long.
+                // Two halves that must match, and rarely do for long.
                 pc.write("action_center.duckdb", round.to_string());
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -451,16 +451,19 @@ fn a_backup_can_be_made_while_flinttrade_writes() {
         stop.store(true, Ordering::Relaxed);
         let made = made.expect("make");
         let missing: Vec<&str> = made.missing.iter().map(|l| l.path.as_str()).collect();
-        assert_eq!(missing, ["action_center.duckdb"]);
         assert_eq!(backups.last_try().expect("last").missing, made.missing);
         let manifest = backups.check(&made.path, &passphrase()).expect("check");
-        // Never the log without its database.
-        assert!(
-            !manifest
-                .files
-                .iter()
-                .any(|f| f.path.contains("action_center"))
-        );
+        // The writer may have paused for long enough, so it is in with its log
+        // or is named as missing; never one half alone.
+        let halves = manifest
+            .files
+            .iter()
+            .filter(|f| f.path.contains("action_center"))
+            .count();
+        match missing[..] {
+            [] => assert_eq!(halves, 2),
+            _ => assert_eq!((&missing[..], halves), (&["action_center.duckdb"][..], 0)),
+        }
     });
     drop(running);
 }

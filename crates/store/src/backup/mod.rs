@@ -731,6 +731,11 @@ impl Work<'_> {
 
     /// Copy a file, and DuckDB's log beside it, as they were at one moment.
     fn copy(&self, source: &Source) -> Result<Copied> {
+        self.copy_waiting(source, &|| std::thread::sleep(COPY_WAIT))
+    }
+
+    /// The same, with `wait` for the time between two looks at the file.
+    fn copy_waiting(&self, source: &Source, wait: &dyn Fn()) -> Result<Copied> {
         let copy = self.dir.join("file");
         match sqlite::is_sqlite_file(&source.at) {
             Ok(true) => {
@@ -753,7 +758,7 @@ impl Work<'_> {
         let log_copy = self.dir.join("file.wal");
         for attempt in 0..COPY_TRIES {
             if attempt > 0 {
-                std::thread::sleep(COPY_WAIT);
+                wait();
             }
             let before = (stamp(&source.at), stamp(&log));
             if before.0.is_none() {
@@ -768,7 +773,7 @@ impl Work<'_> {
             });
             // A write in the last moments may not show in the file's time yet.
             if [before.0, before.1].into_iter().flatten().any(is_recent) {
-                std::thread::sleep(COPY_WAIT);
+                wait();
             }
             // On Windows a database that is open elsewhere cannot be read.
             if copied.is_ok() && before == (stamp(&source.at), stamp(&log)) {
@@ -886,7 +891,52 @@ fn fresh_dir(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use time::macros::datetime;
+
+    #[test]
+    fn a_file_that_keeps_changing_is_left_out_and_one_that_stops_is_whole() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let at = dir.path().join("action_center.duckdb");
+        let log = sibling(&at, ".wal");
+        fs::write(&log, "log").expect("log");
+        let source = Source {
+            name: "workspace/action_center.duckdb".to_owned(),
+            at: at.clone(),
+            path: "action_center.duckdb".to_owned(),
+            kind: Kind::Own,
+        };
+        // Another program writes each time the backup waits, `writes` times.
+        // Times to come always count as recent, however slow the computer is.
+        let copy = |writes: u64| {
+            let round = Cell::new(0);
+            let write = || {
+                if round.get() <= writes {
+                    fs::write(&at, round.get().to_string()).expect("write");
+                    let when = SystemTime::now() + Duration::from_secs(3600 + round.get());
+                    let file = fs::OpenOptions::new().write(true).open(&at).expect("open");
+                    file.set_modified(when).expect("time");
+                    round.set(round.get() + 1);
+                }
+            };
+            write();
+            let work = Work {
+                dir: dir.path(),
+                draft: dir.path(),
+            };
+            work.copy_waiting(&source, &write).expect("copy")
+        };
+        assert!(matches!(copy(u64::MAX), Copied::Restless));
+        assert!(!dir.path().join("file").exists());
+        let Copied::Whole(copies) = copy(3) else {
+            panic!("it stopped changing");
+        };
+        let bodies: Vec<_> = copies
+            .iter()
+            .map(|(_, copy, _)| fs::read_to_string(copy).expect("copy"))
+            .collect();
+        assert_eq!(bodies, ["3", "log"]);
+    }
 
     #[test]
     fn names_say_when_and_why() {
