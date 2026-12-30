@@ -190,6 +190,23 @@ impl<'de> Deserialize<'de> for Strike {
     }
 }
 
+/// The strike `steps` places along `listed` (lowest first) from `from`, up
+/// or down, held to the ends. One not listed first moves to its neighbour.
+#[must_use]
+pub fn step_along(listed: &[Strike], from: Strike, steps: i64) -> Strike {
+    let far = usize::try_from(steps.unsigned_abs()).unwrap_or(usize::MAX);
+    let next = if steps > 0 {
+        let above = &listed[listed.partition_point(|&s| s <= from)..];
+        above.get(far - 1).or(above.last())
+    } else if steps < 0 {
+        let below = &listed[..listed.partition_point(|&s| s < from)];
+        below.iter().rev().nth(far - 1).or(below.first())
+    } else {
+        None
+    };
+    next.copied().unwrap_or(from)
+}
+
 /// A strike held as a float, as the desk writes it: `24,000`, `262.50`.
 #[must_use]
 pub fn strike_label(strike: f64) -> String {
@@ -280,5 +297,23 @@ mod tests {
         assert_eq!(offered(Underlying::NIFTY), INDICES);
         let itc = Underlying::new("ITC").expect("share");
         assert_eq!(offered(itc)[..2], [itc, Underlying::NIFTY]);
+    }
+
+    #[test]
+    fn a_strike_steps_along_the_listed_ones() {
+        let listed = [40_000, 40_250, 40_500].map(Strike);
+        let step = |from, steps| step_along(&listed, Strike(from), steps).paise();
+        assert_eq!(step(40_000, 1), 40_250);
+        assert_eq!(step(40_500, -2), 40_000);
+        assert_eq!(step(40_250, 0), 40_250);
+        // Held to the ends.
+        assert_eq!(step(40_250, 9), 40_500);
+        assert_eq!(step(40_500, 1), 40_500);
+        assert_eq!(step(40_000, -1), 40_000);
+        // One not listed moves to its neighbour.
+        assert_eq!(step(40_300, 1), 40_500);
+        assert_eq!(step(40_300, -1), 40_250);
+        // Nothing listed: it stays.
+        assert_eq!(step_along(&[], Strike(5), 1), Strike(5));
     }
 }

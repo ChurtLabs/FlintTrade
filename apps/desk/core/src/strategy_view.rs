@@ -1,6 +1,6 @@
 //! What the strategy builder offers: ten common option strategies in four
 //! outlooks, each built as basket legs around the at-the-money strike of a
-//! chosen expiry. Nothing here draws or places an order; the widget prices
+//! chosen expiry, on any index or share. Nothing here draws or places an order; the widget prices
 //! the legs with [`crate::payoff_view`] and puts them in the basket.
 
 use flinttrade_core::codes::Side;
@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::basket::{Basket, NewLeg};
-use crate::feed::{EXPIRIES, STRIKE_STEP};
+use crate::feed::EXPIRIES;
+use crate::underlying::{Strike, Underlying, step_along};
 
 /// Strikes between a strategy's legs a new widget uses.
 pub const DEFAULT_GAP: u32 = 4;
@@ -99,6 +100,19 @@ pub enum Preset {
 /// many lots for each lot of the strategy.
 type Shape = (Side, LegKind, i32, u32);
 
+/// The options a strategy is built from: an underlying's, on one expiry.
+#[derive(Clone, Copy, Debug)]
+pub struct Around<'a> {
+    /// What the options are written on.
+    pub underlying: Underlying,
+    /// The strikes listed, lowest first.
+    pub listed: &'a [Strike],
+    /// The listed strike at the money.
+    pub atm: Strike,
+    /// Their expiry.
+    pub expiry: IstDateTime,
+}
+
 impl Preset {
     /// Its name.
     #[must_use]
@@ -151,34 +165,52 @@ impl Preset {
         }
     }
 
-    /// Its legs as basket legs: around `atm` on `expiry`, `gap` strikes
-    /// apart, `lots` lots of the strategy. A strike that would fall below
-    /// one strike step is held there.
+    /// The widest strike gap the listed strikes leave room for, up to
+    /// [`MAX_GAP`]; none when even one strike either side is not listed.
     #[must_use]
-    pub fn legs(self, atm: u32, gap: u32, expiry: IstDateTime, lots: u32) -> Vec<NewLeg> {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let step = STRIKE_STEP as i64;
-        let gap = i64::from(gap.clamp(1, MAX_GAP));
+    pub fn widest_gap(self, on: &Around<'_>) -> u32 {
+        let at = on.listed.partition_point(|&s| s < on.atm);
+        let above = on.listed.len().saturating_sub(at + 1);
         self.shape()
             .iter()
-            .map(|&(side, kind, gaps, per)| {
-                let strike = (i64::from(atm) + i64::from(gaps) * gap * step).max(step);
-                NewLeg {
-                    side,
-                    kind,
-                    strike: u32::try_from(strike).unwrap_or(atm),
-                    expiry,
-                    lots: lots.saturating_mul(per),
-                }
+            .filter_map(|&(_, _, gaps, _)| {
+                let room = if gaps < 0 { at } else { above };
+                room.checked_div(usize::try_from(gaps.unsigned_abs()).ok()?)
+            })
+            .min()
+            .and_then(|room| u32::try_from(room).ok())
+            .map_or(MAX_GAP, |room| room.min(MAX_GAP))
+    }
+
+    /// The legs on the options of `on`, `gap` listed strikes apart (or as
+    /// far as they are listed), `lots` lots of each; none when the
+    /// strategy's strikes are not listed.
+    #[must_use]
+    pub fn legs(self, on: &Around<'_>, gap: u32, lots: u32) -> Vec<NewLeg> {
+        let widest = self.widest_gap(on);
+        if widest == 0 || on.listed.binary_search(&on.atm).is_err() {
+            return Vec::new();
+        }
+        let gap = i64::from(gap.clamp(1, widest));
+        self.shape()
+            .iter()
+            .map(|&(side, kind, gaps, per)| NewLeg {
+                underlying: on.underlying,
+                side,
+                kind,
+                strike: step_along(on.listed, on.atm, i64::from(gaps) * gap),
+                expiry: on.expiry,
+                lots: lots.saturating_mul(per),
             })
             .collect()
     }
 
     /// Its legs in a basket of their own, for pricing.
     #[must_use]
-    pub fn basket(self, atm: u32, gap: u32, expiry: IstDateTime, lots: u32) -> Basket {
+    pub fn basket(self, on: &Around<'_>, gap: u32, lots: u32) -> Basket {
         let mut basket = Basket::default();
-        basket.add_all(&self.legs(atm, gap, expiry, lots));
+        // A strategy has four legs at the most.
+        let _ = basket.add_all(&self.legs(on, gap, lots));
         basket
     }
 }
@@ -189,6 +221,8 @@ impl Preset {
 pub struct StrategySettings {
     /// The outlook shown.
     pub outlook: Outlook,
+    /// What the options are written on, while the widget is not linked.
+    pub underlying: Underlying,
     /// The strategy picked.
     pub preset: Preset,
     /// The expiry, by its place in the chain's list.
@@ -203,6 +237,7 @@ impl Default for StrategySettings {
     fn default() -> Self {
         Self {
             outlook: Outlook::default(),
+            underlying: Underlying::NIFTY,
             preset: Preset::default(),
             expiry: 0,
             gap: DEFAULT_GAP,
@@ -249,11 +284,25 @@ mod tests {
         )
     }
 
+    /// 23,000 to 25,000, 50 apart.
+    fn ladder() -> Vec<Strike> {
+        (0..=40).map(|i| Strike::rupees(23_000 + 50 * i)).collect()
+    }
+
+    fn around(listed: &[Strike], atm: Strike) -> Around<'_> {
+        Around {
+            underlying: Underlying::NIFTY,
+            listed,
+            atm,
+            expiry: expiry(),
+        }
+    }
+
     fn legs(preset: Preset) -> Vec<(Side, LegKind, u32, u32)> {
         preset
-            .legs(24_000, 4, expiry(), 1)
+            .legs(&around(&ladder(), Strike::rupees(24_000)), 4, 1)
             .iter()
-            .map(|l| (l.side, l.kind, l.strike, l.lots))
+            .map(|l| (l.side, l.kind, l.strike.whole().expect("rupees"), l.lots))
             .collect()
     }
 
@@ -312,15 +361,46 @@ mod tests {
             ]
         );
         // Lots and the gap scale; every leg is on the chosen expiry.
-        let wide = Preset::LongCallButterfly.legs(24_000, 2, expiry(), 3);
+        let wide = Preset::LongCallButterfly.legs(&around(&ladder(), Strike::rupees(24_000)), 2, 3);
         assert_eq!(
-            wide.iter().map(|l| (l.strike, l.lots)).collect::<Vec<_>>(),
+            wide.iter()
+                .map(|l| (l.strike.whole().expect("rupees"), l.lots))
+                .collect::<Vec<_>>(),
             [(23_900, 3), (24_000, 6), (24_100, 3)]
         );
         assert!(wide.iter().all(|l| l.expiry == expiry()));
-        // A strike never falls below one step.
-        let low = Preset::IronCondor.legs(100, 4, expiry(), 1);
-        assert!(low.iter().all(|l| l.strike >= 50));
+    }
+
+    #[::core::prelude::v1::test]
+    fn legs_stay_on_the_strikes_a_share_lists() {
+        let strikes: Vec<Strike> = ["255", "257.5", "260", "262.5", "265", "270"]
+            .iter()
+            .map(|s| Strike::new(s.parse().expect("price")).expect("strike"))
+            .collect();
+        let itc = Underlying::new("ITC").expect("share");
+        let on = |listed, atm: usize| Around {
+            underlying: itc,
+            atm: strikes[atm],
+            ..around(listed, strikes[atm])
+        };
+        // Two strikes either side of 260 leave a condor one apart, whatever
+        // gap was asked for.
+        let condor = on(&strikes, 2);
+        assert_eq!(Preset::IronCondor.widest_gap(&condor), 1);
+        let legs = Preset::IronCondor.legs(&condor, 4, 1);
+        let at: Vec<String> = legs.iter().map(|l| l.strike.label()).collect();
+        assert_eq!(at, ["262.50", "265", "257.50", "255"]);
+        assert!(legs.iter().all(|l| l.underlying == itc));
+        // At the edge there is no strike for the wing, so there are no legs.
+        assert_eq!(Preset::BullPutSpread.widest_gap(&on(&strikes, 0)), 0);
+        assert!(
+            Preset::BullPutSpread
+                .legs(&on(&strikes, 0), 1, 1)
+                .is_empty()
+        );
+        // A straddle needs only the strike at the money, and that listed.
+        assert_eq!(Preset::ShortStraddle.legs(&on(&strikes, 0), 1, 1).len(), 2);
+        assert!(Preset::ShortStraddle.legs(&on(&[], 0), 1, 1).is_empty());
     }
 
     #[::core::prelude::v1::test]
@@ -348,7 +428,7 @@ mod tests {
         assert_eq!(Preset::LongStrangle.outlook(), Outlook::Others);
         assert_eq!(
             Preset::BullPutSpread
-                .basket(24_000, 4, expiry(), 1)
+                .basket(&around(&ladder(), Strike::rupees(24_000)), 4, 1)
                 .legs()
                 .len(),
             2
@@ -365,6 +445,7 @@ mod tests {
             s,
             StrategySettings {
                 outlook: Outlook::Neutral,
+                underlying: Underlying::NIFTY,
                 preset: Preset::IronCondor,
                 expiry: EXPIRIES - 1,
                 gap: 1,

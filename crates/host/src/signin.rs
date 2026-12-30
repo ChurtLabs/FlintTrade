@@ -5,13 +5,14 @@
 //! sign-in, PIN, authenticator, mode and sign-out routes here, on the same
 //! workspace files, so a session made here is good on Flask's routes too.
 //! Opening the vault, the password reset by email and the brokers' own
-//! sign-in stay with Flask.
+//! sign-in stay with Flask. With no Flask, setup opens the vault here too
+//! ([`SignInRoutes::without_flask`]).
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use flinttrade_engine::signin::{SignIn, SignInError};
+use flinttrade_engine::signin::{SETUP_VAULT_PATH, SignIn, SignInError};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 
@@ -26,7 +27,10 @@ const PREFIX: &str = "/ft-api";
 
 /// The sign-in routes on the host's workspace.
 #[derive(Debug)]
-pub struct SignInRoutes(Arc<SignIn>);
+pub struct SignInRoutes {
+    routes: Arc<SignIn>,
+    flask: bool,
+}
 
 fn plain(path: &str) -> &str {
     path.strip_prefix(PREFIX).unwrap_or(path)
@@ -40,13 +44,25 @@ impl SignInRoutes {
     ///
     /// When a file of the workspace cannot be opened.
     pub fn open(root: &Path) -> Result<Self, SignInError> {
-        SignIn::open(root).map(|routes| Self(Arc::new(routes)))
+        SignIn::open(root).map(|routes| Self {
+            routes: Arc::new(routes),
+            flask: true,
+        })
+    }
+
+    /// The routes where no Flask runs, which keep the vault's password too.
+    /// Flask must keep it itself, because it unlocks its own process with it.
+    #[must_use]
+    pub fn without_flask(mut self) -> Self {
+        self.flask = false;
+        self
     }
 
     /// Whether `method` on `path` is answered here.
     #[must_use]
-    pub fn serves(method: &Method, path: &str) -> bool {
-        SignIn::routes(method, plain(path))
+    pub fn serves(&self, method: &Method, path: &str) -> bool {
+        let path = plain(path);
+        SignIn::routes(method, path) && !(self.flask && path == SETUP_VAULT_PATH)
     }
 
     /// Answers a sign-in route for a client at `peer`.
@@ -56,7 +72,7 @@ impl SignInRoutes {
             Err(refused) => return *refused,
         };
         request.path = plain(&request.path).to_owned();
-        let routes = Arc::clone(&self.0);
+        let routes = Arc::clone(&self.routes);
         // Checking a password takes a moment on purpose, so off the runtime.
         match tokio::task::spawn_blocking(move || routes.handle(&request)).await {
             Ok(response) => engine::answer(response),

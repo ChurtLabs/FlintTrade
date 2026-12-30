@@ -72,3 +72,34 @@ fn a_day_without_trading_is_not_asked_for_again() {
     store.save(date!(2026 - 12 - 27), now, &[]).unwrap();
     assert_eq!(store.missing(days).unwrap(), [DAY, NEXT]);
 }
+
+#[test]
+fn a_usual_day_is_the_average_of_the_days_with_trading() {
+    let folder = TempDir::new().unwrap();
+    let mut store = Deliveries::open(folder.path()).unwrap();
+    let row = |symbol: &str, series: &str, traded| Delivery {
+        symbol: symbol.to_owned(),
+        series: series.to_owned(),
+        ..itc(traded, None)
+    };
+    let first = date!(2026 - 12 - 24);
+    let now = IstDateTime::new(date!(2026 - 12 - 30), time!(9:00));
+    store
+        .save(
+            first,
+            now,
+            &[itc(100, None), row("ITC", "BE", 50), row("IOC", "EQ", 7)],
+        )
+        .unwrap();
+    store
+        .save(DAY, now, &[itc(9_999, None), row("IOC", "EQ", 0)])
+        .unwrap();
+    let later = IstDateTime::new(date!(2026 - 12 - 30), time!(10:00));
+    // Corrected.
+    store.save(DAY, later, &[itc(250, None)]).unwrap();
+    let usual = |days, least| store.usual(days, least, later).unwrap();
+    let itc = ("ITC".to_owned(), 200);
+    assert_eq!(usual((first, DAY), 2), std::slice::from_ref(&itc));
+    assert_eq!(usual((first, DAY), 1), [("IOC".to_owned(), 7), itc]);
+    assert_eq!(usual((DAY, DAY), 1), [("ITC".to_owned(), 250)]);
+}

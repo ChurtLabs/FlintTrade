@@ -29,8 +29,8 @@ use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, Palette, Rgba, TextSize, ThemeId, palette},
     words::{
-        self, automation, desk, evaluation, journal, practice as practice_words, settings as w,
-        strategies, studio,
+        self, automation, desk, evaluation, journal, learn, practice as practice_words,
+        settings as w, strategies, studio, system,
     },
 };
 use gpui_kit::component::{
@@ -57,9 +57,10 @@ use crate::{
     settings_panel::{self, Section},
     settings_window::avatar,
     shortcuts::{
-        LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenSettings, OpenStrategies,
-        OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
+        LockDesk, OpenAutomation, OpenEvaluation, OpenJournal, OpenLearn, OpenSettings,
+        OpenStrategies, OpenStudio, QuitDesk, StopNewOrders, ToggleNotices,
     },
+    sign_in_window::can_sign_in,
     widgets::WidgetKind,
     workspace::Workspace,
 };
@@ -405,6 +406,9 @@ impl TopBarView {
             Feed::Closed => palette.ink_3,
         };
         let height = px(24. * scale);
+        let engine = d.engine.read(cx);
+        let signed_out = engine.need().is_none() && can_sign_in(engine.state());
+        let desk = self.desk.clone();
         let status = [
             bar.live_lock,
             bar.market,
@@ -447,6 +451,21 @@ impl TopBarView {
                     .tooltip(bar.mode_detail)
                     .dropdown_menu(move |menu, _, cx| mode_menu(menu, &practice, cx)),
             )
+            // The PIN alone opens the desk; the engine wants the password.
+            .when(signed_out, |this| {
+                this.child(
+                    Button::new("sign-in")
+                        .primary()
+                        .label(system::SIGN_IN)
+                        .xsmall()
+                        .rounded(height / 2.)
+                        .h(height)
+                        .px_2p5()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .tooltip(system::SIGN_IN_WHY)
+                        .on_click(move |_, _, cx| desk.update(cx, Desk::open_sign_in)),
+                )
+            })
             .child(
                 Button::new("desk-status")
                     .custom(pill_look(
@@ -662,6 +681,7 @@ impl TopBarView {
                     Desk::open_strategies,
                 ))
                 .item(row(studio::TITLE, Box::new(OpenStudio), Desk::open_studio))
+                .item(row(learn::TITLE, Box::new(OpenLearn), Desk::open_learn))
                 .separator()
                 .item(ticker)
                 .item(row(
@@ -1054,6 +1074,21 @@ fn menu_body(
             .on_click(move |_, window, cx| {
                 popover.update(cx, |p, cx| p.dismiss(window, cx));
                 desk.update(cx, |d, cx| d.open_strategies(cx));
+            })
+        })
+        .child({
+            let desk = desk.clone();
+            let popover = popover.clone();
+            menu_row(
+                "profile-open-learn",
+                IconName::BookOpen,
+                learn::TITLE,
+                None,
+                cx,
+            )
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                desk.update(cx, |d, cx| d.open_learn(cx));
             })
         })
         .child({

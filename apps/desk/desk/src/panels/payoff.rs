@@ -135,11 +135,18 @@ pub fn plot(view: &PayoffView) -> Plot {
             right: false,
         })
         .collect();
-    let labels = round_prices(&view.prices)
+    let round = round_prices(&view.prices);
+    // A share at a low price has labels between whole rupees.
+    let places = if round.iter().all(|p| p.fract().abs() < 1e-9) {
+        0
+    } else {
+        2
+    };
+    let labels = round
         .into_iter()
         .filter_map(|p| {
             let at = payoff_view::slot_of(&view.prices, p)?;
-            Some((at, en_in::number(decimal(p), 0)))
+            Some((at, en_in::number(decimal(p), places)))
         })
         .collect();
     let axis = |v: f64| pnl_words::pnl_axis(decimal(v));
@@ -233,13 +240,14 @@ pub fn no_market_data() -> Screen {
     })
 }
 
-/// `market`'s prices as the widgets that price legs read them: the live
-/// ones, or the test market's.
+/// `market`'s prices of `underlying`'s contracts as the widgets that price
+/// legs read them: the live ones, or the test market's, which has only
+/// NIFTY's.
 #[must_use]
-pub fn prices(market: &Market) -> Option<Prices<'_>> {
+pub fn prices(market: &Market, underlying: Underlying) -> Option<Prices<'_>> {
     match market.feed.as_ref() {
-        Some(feed) => Some(feed.into()),
-        None => Prices::live(&market.live, crate::top_bar::now()),
+        Some(feed) => underlying.is_nifty().then(|| feed.into()),
+        None => Prices::live(&market.live, underlying, crate::top_bar::now()),
     }
 }
 
@@ -285,20 +293,20 @@ impl Following {
         }
     }
 
-    /// Asks the stream for the strikes near the money and for `legs`', for
-    /// widget `id`.
+    /// Asks the stream for `underlying`'s strikes near the money and for
+    /// `legs`', for widget `id`.
     pub fn ask(
         &mut self,
         h: &WidgetHandles,
         id: EntityId,
-        legs: impl IntoIterator<Item = u32>,
+        underlying: Underlying,
+        legs: impl IntoIterator<Item = Strike>,
         cx: &mut App,
     ) {
         let market = h.market.read(cx);
         if market.feed.is_some() {
             return;
         }
-        let underlying = Underlying::NIFTY;
         let live = &market.live;
         let chain = live.book().and_then(|book| book.chain(underlying));
         self.streamed = match (chain, live.atm_strike(underlying)) {
@@ -308,7 +316,7 @@ impl Following {
             _ => BTreeSet::new(),
         };
         let mut asked = self.streamed.clone();
-        asked.extend(legs.into_iter().map(Strike::rupees));
+        asked.extend(legs);
         let wanted = wanted(underlying, &asked);
         h.links
             .update(cx, |l, cx| l.chain_shows(id.as_u64(), Some(wanted), cx));
@@ -327,7 +335,7 @@ impl Following {
 
 /// The strikes of the options among `legs`.
 #[must_use]
-pub fn option_strikes(legs: &[BasketLeg]) -> Vec<u32> {
+pub fn option_strikes(legs: &[BasketLeg]) -> Vec<Strike> {
     legs.iter()
         .filter(|l| l.kind.option_kind().is_some())
         .map(|l| l.strike)
@@ -381,10 +389,12 @@ impl PayoffPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
-        let strikes: Vec<u32> = option_strikes(self.h.basket.read(cx).basket.legs());
-        self.follows.ask(&self.h, cx.entity_id(), strikes, cx);
         let basket = &self.h.basket.read(cx).basket;
-        let (days, view) = prices(self.h.market.read(cx)).map_or_else(
+        let (underlying, strikes) = (basket.underlying(), option_strikes(basket.legs()));
+        self.follows
+            .ask(&self.h, cx.entity_id(), underlying, strikes, cx);
+        let basket = &self.h.basket.read(cx).basket;
+        let (days, view) = prices(self.h.market.read(cx), underlying).map_or_else(
             || (Vec::new(), None),
             |prices| {
                 let days = payoff_view::reference_expiry(&prices, basket.legs())
@@ -561,12 +571,14 @@ mod tests {
         let mut b = Basket::default();
         for kind in [LegKind::Call, LegKind::Put] {
             b.add(NewLeg {
+                underlying: Underlying::NIFTY,
                 side: Side::Sell,
                 kind,
-                strike: atm,
+                strike: Strike::rupees(atm),
                 expiry: feed.expiry,
                 lots: 1,
-            });
+            })
+            .expect("added");
         }
         b
     }

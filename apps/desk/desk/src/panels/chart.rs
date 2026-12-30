@@ -33,7 +33,6 @@ use gpui_kit::component::{
     WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     menu::PopupMenu,
-    notification::Notification,
 };
 use gpui_kit::*;
 use serde_json::Value;
@@ -49,7 +48,6 @@ use crate::{
     screen_host::{self, Mount, ScreenPanel},
     signals::SignalDesk,
     stats::FrameStats,
-    underlying::Underlying,
 };
 
 /// The name the layout knows this panel by.
@@ -223,17 +221,8 @@ impl ChartPanel {
         let Some(leg) = basket_leg(self.market.read(cx), self.shown(cx), trade) else {
             return;
         };
-        let added = self.basket.update(cx, |b, cx| {
-            let mut added = None;
-            b.change(cx, |basket| added = basket.add(leg));
-            added
-        });
-        let notice = if added.is_some() {
-            Notification::info(words_desk::LEG_ADDED)
-        } else {
-            Notification::warning(words_desk::BASKET_FULL)
-        };
-        window.push_notification(notice, cx);
+        let added = self.basket.update(cx, |b, cx| b.add(leg, cx));
+        window.push_notification(super::basket::added_notice(added), cx);
     }
 
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
@@ -249,27 +238,23 @@ impl ChartPanel {
     }
 }
 
-/// One lot of `shown` for the basket, bought or sold as `trade` says: a
-/// NIFTY option on the expiry that trades, the only one the basket takes
-/// from a chart.
+/// One lot of `shown` for the basket, bought or sold as `trade` says: an
+/// option, on the expiry that trades.
 fn basket_leg(market: &Market, shown: Instrument, trade: TradeSide) -> Option<NewLeg> {
-    if shown.written_on() != Some(Underlying::NIFTY) {
-        return None;
-    }
+    let underlying = shown.written_on()?;
     let (kind, strike) = shown.as_option()?;
-    let strike = f64::from(strike.whole()?);
     let expiry = match market.feed.as_ref() {
         Some(feed) => feed.expiry,
         None => {
-            let chain = market.live.book()?.chain(Underlying::NIFTY)?;
+            let chain = market.live.book()?.chain(underlying)?;
             chain_view::expiry_cutoff(chain.option_expiry?)
         }
     };
-    Some(chain_view::leg_for(trade, kind, strike, expiry, 1))
+    Some(chain_view::leg_for(underlying, trade, kind, strike, expiry))
 }
 
 /// The best prices of `shown` for the chart's corner, when it has both. On
-/// a NIFTY option a press adds that side to the basket, where the chart
+/// an option a press adds that side to the basket, where the chart
 /// takes a `press`; elsewhere they only show the prices.
 pub fn quotes(market: &Market, shown: Instrument, press: bool) -> Option<Quotes> {
     let (Some(bid), Some(ask)) = market.live.detail(shown)?.best() else {
@@ -499,7 +484,7 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn only_a_nifty_option_can_be_added_to_the_basket_from_the_chart() {
+    fn only_an_option_can_be_added_to_the_basket_from_the_chart() {
         use flinttrade_core::options::payoff::LegKind;
 
         let mut market = Market::empty();
@@ -514,7 +499,12 @@ mod tests {
         let leg = basket_leg(&market, call, TradeSide::Sell).expect("a leg");
         assert_eq!(
             (leg.kind, leg.strike, leg.lots, leg.side),
-            (LegKind::Call, 24_000, 1, TradeSide::Sell)
+            (
+                LegKind::Call,
+                crate::underlying::Strike::rupees(24_000),
+                1,
+                TradeSide::Sell
+            )
         );
         for other in [Instrument::NIFTY_FUT, Instrument::test_share(0)] {
             assert!(basket_leg(&market, other, TradeSide::Buy).is_none());

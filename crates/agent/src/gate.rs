@@ -1,12 +1,13 @@
 //! What happens to a candidate when a model is slow, missing or broken: it is
-//! skipped. Positions already open keep their stops, which no model's answer
-//! can hold up.
+//! skipped. A trade already open is kept with its stop, which no model's answer
+//! can hold up or move away.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
 
-use crate::forms::{Brief, Candidate, Decision, Forecast, Pause, Skip, id};
+use crate::forms::{Act, Brief, Candidate, Decision, Forecast, Held, Keep, Pause, Skip, Step, id};
+use crate::keep::{beyond, nearer};
 
 /// What the reader has said about the day.
 #[derive(Debug, Clone, Copy)]
@@ -45,11 +46,7 @@ pub fn decide(
     deadline: IstDateTime,
 ) -> Decision {
     let name = id(candidate);
-    let forecast = forecast.filter(|forecast| {
-        forecast.symbol == candidate.symbol
-            && forecast.day == now.date()
-            && forecast.known_at <= now
-    });
+    let forecast = forecast.filter(|forecast| current(forecast, &candidate.symbol, now));
     let brief = match reading {
         Reading::Calendar(_) | Reading::Reader(None) => None,
         Reading::Reader(Some(brief)) => {
@@ -97,6 +94,70 @@ pub fn decide(
         at: now,
         skip,
     }
+}
+
+/// A model's answer about one open trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Care {
+    /// The [`id`] of the open trade it is about.
+    pub held: String,
+    /// What it would do.
+    pub act: Act,
+    /// When the answer came.
+    pub at: IstDateTime,
+}
+
+/// Puts an answer about an open trade through everything that can stop it,
+/// and answers with the step to log. Anything late, missing or odd leaves the
+/// trade and its stop as they were. `version` names the model, and an answer
+/// after `deadline` is no answer.
+#[must_use]
+pub fn mind(
+    version: &str,
+    held: &Held,
+    forecast: Option<&Forecast>,
+    answer: Option<&Care>,
+    now: IstDateTime,
+    deadline: IstDateTime,
+) -> Step {
+    let name = id(held);
+    let forecast = forecast.filter(|forecast| current(forecast, &held.symbol, now));
+    let sound = held.stop > Decimal::ZERO
+        && held.known_at <= now
+        && beyond(held.side, held.price, held.stop);
+    let checked = if !sound {
+        Err(Keep::AtStop)
+    } else if held.changed {
+        Err(Keep::AlreadyChanged)
+    } else if forecast.is_none() {
+        Err(Keep::NoForecast)
+    } else {
+        match answer {
+            None => Err(Keep::NoAnswer),
+            Some(answer) if answer.at > deadline || now > deadline => Err(Keep::NoAnswer),
+            Some(answer) if answer.held != name => Err(Keep::BadAnswer),
+            Some(answer) if answer.act == Act::Tighten => {
+                nearer(held.side, held.price, held.stop, held.tick)
+                    .map(|stop| (Act::Tighten, stop))
+                    .ok_or(Keep::NoRoom)
+            }
+            Some(answer) => Ok((answer.act, held.stop)),
+        }
+    };
+    let (act, stop) = checked.unwrap_or((Act::Hold, held.stop));
+    Step {
+        version: version.to_owned(),
+        held: name,
+        forecast: forecast.map(id),
+        at: now,
+        act,
+        stop,
+        kept: checked.err(),
+    }
+}
+
+fn current(forecast: &Forecast, symbol: &str, now: IstDateTime) -> bool {
+    forecast.symbol == symbol && forecast.day == now.date() && forecast.known_at <= now
 }
 
 fn good_stop(candidate: &Candidate) -> bool {

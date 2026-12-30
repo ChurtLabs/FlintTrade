@@ -28,6 +28,8 @@ pub enum Val {
     Side(Side),
     /// One side or the other.
     SideIf(Box<Expr>, Side, Side),
+    /// The sides entries may take: whether it may buy, and sell.
+    Sides(Box<Expr>, Box<Expr>),
     /// Several values at once.
     Tuple(Vec<Val>),
     Moment(Moment),
@@ -46,6 +48,8 @@ pub enum Val {
     ChartCandle,
     /// The chart's instrument.
     ChartInstrument,
+    /// The chart's instrument on Heikin Ashi candles.
+    HeikinAshi,
     /// Something only drawing uses.
     Style,
 }
@@ -199,6 +203,20 @@ pub fn choose(when: Expr, then: Expr, otherwise: Expr) -> Expr {
         when: Box::new(when),
         then: Box::new(then),
         otherwise: Box::new(otherwise),
+    }
+}
+
+/// One answer or the other, without a choice the file has no need of.
+pub fn choose_truth(when: &Expr, then: Expr, otherwise: Expr) -> Expr {
+    match (then, otherwise) {
+        (then, otherwise) if then == otherwise => then,
+        (Expr::Truth(true), Expr::Truth(false)) => when.clone(),
+        (Expr::Truth(false), Expr::Truth(true)) => not(when.clone()),
+        (Expr::Truth(true), otherwise) => either(when.clone(), otherwise),
+        (Expr::Truth(false), otherwise) => both(not(when.clone()), otherwise),
+        (then, Expr::Truth(true)) => either(not(when.clone()), then),
+        (then, Expr::Truth(false)) => both(when.clone(), then),
+        (then, otherwise) => choose(when.clone(), then, otherwise),
     }
 }
 

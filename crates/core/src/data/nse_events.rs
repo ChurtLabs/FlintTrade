@@ -90,6 +90,18 @@ pub struct Event {
     pub purpose: String,
 }
 
+impl Event {
+    /// Whether it is a board meeting about results.
+    #[must_use]
+    pub fn is_for_results(&self) -> bool {
+        self.kind == EventKind::Meeting
+            && self
+                .purpose
+                .to_ascii_lowercase()
+                .contains("financial results")
+    }
+}
+
 /// Reads one day's three files, each given as its text.
 ///
 /// # Errors

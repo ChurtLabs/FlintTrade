@@ -30,7 +30,10 @@
 //! for and their rate limits, with account ids masked; it signs an account
 //! in, signs it in again and removes it ([`broker_sign_in`]). Data
 //! reads it too ([`data`]): the engine's stores and disk, tick capture, the
-//! local price store and the recorded datasets, read only.
+//! local price store and the recorded datasets, read only. Backup, Updates
+//! and Problem reports ([`upkeep`]) look after FlintTrade itself: an
+//! encrypted backup and its restore, a new version and the way back, and
+//! reports the user reads before they go.
 //!
 //! The window's contents are an NSH page ([`crate::screen_host`]) inside
 //! the GPUI Kit window, which keeps its Practice frame and its Close
@@ -57,6 +60,7 @@ mod data;
 mod kill;
 mod risk;
 mod system;
+mod upkeep;
 
 use ai::AiForm;
 use brokers::BrokersRead;
@@ -64,16 +68,17 @@ use data::DataRead;
 use kill::KillForm;
 use risk::RiskForm;
 use system::SystemForm;
+use upkeep::UpkeepForm;
 
 use crate::{
     app::Desk,
-    engine::entry::Kind,
     logbook,
     page::{Builder, button, column, note},
     screen_host::{self, Mount, ScreenPanel},
     settings::{Look, Prefs, clamp_idle_minutes},
     settings_panel::{self, NameEdit, Owner, Row, Section},
     shortcuts::{self, CloseSettings, SETTINGS_CONTEXT},
+    sign_in_window,
     sound::Cue,
 };
 
@@ -108,13 +113,12 @@ mod press {
     pub const AI_STOP: &str = "ai-live-stop";
     pub const KILL_PIN: &str = "kill-pin";
     pub const KILL_OFF: &str = "kill-off";
-    pub const ENGINE_PASSWORD: &str = "engine-password";
-    pub const ENGINE_CODE: &str = "engine-code";
-    pub const ENGINE_SIGN_IN: &str = "engine-sign-in";
     pub const ENGINE_SIGN_OUT: &str = "engine-sign-out";
     pub const ENGINE_REFRESH: &str = "engine-refresh";
     pub const SET_UP: &str = "set-up";
     pub const MAKER: &str = "maker";
+    pub const UPKEEP: &str = "upkeep:";
+    pub const UPKEEP_FIELD: &str = "upkeep-box:";
 }
 
 /// The desk's own on-or-off settings.
@@ -263,6 +267,8 @@ pub struct SettingsView {
     ai: AiForm,
     /// What was typed to turn the kill switch off.
     kill: KillForm,
+    /// What was read and typed in Backup, Updates and Problem reports.
+    upkeep: UpkeepForm,
     /// Its NSH surface, made on the first draw.
     mount: Option<Mount>,
     _subs: Vec<Subscription>,
@@ -288,6 +294,7 @@ impl SettingsView {
                 this.sync_data_poll(cx);
                 this.sync_ai(cx);
                 this.sync_risk(cx);
+                this.sync_upkeep(cx);
                 cx.notify();
             }),
             cx.observe(&account, |_, _, cx| cx.notify()),
@@ -295,11 +302,13 @@ impl SettingsView {
                 this.follow_brokers(cx);
                 this.follow_ai(cx);
                 this.follow_data(cx);
+                this.follow_upkeep(cx);
                 cx.notify();
             }),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&desk_lock, |this, _, cx| {
                 this.lock_sign_in(cx);
+                this.lock_upkeep(cx);
                 cx.notify();
             }),
         ];
@@ -320,6 +329,7 @@ impl SettingsView {
             risk: RiskForm::new(),
             ai: AiForm::new(),
             kill: KillForm::new(),
+            upkeep: UpkeepForm::new(),
             mount: None,
             _subs: subs
                 .into_iter()
@@ -331,6 +341,7 @@ impl SettingsView {
         this.sync_data_poll(cx);
         this.sync_ai(cx);
         this.sync_risk(cx);
+        this.sync_upkeep(cx);
         this
     }
 
@@ -350,6 +361,7 @@ impl SettingsView {
         self.sync_data_poll(cx);
         self.sync_ai(cx);
         self.sync_risk(cx);
+        self.sync_upkeep(cx);
         cx.notify();
     }
 
@@ -848,7 +860,13 @@ impl SettingsView {
         // The other sections of the engine's say how they stand themselves.
         let says = matches!(
             current,
-            Section::Risk | Section::Brokers | Section::Data | Section::System
+            Section::Risk
+                | Section::Brokers
+                | Section::Data
+                | Section::System
+                | Section::Backup
+                | Section::Updates
+                | Section::Reports
         );
         if current.owner() == Owner::Engine && !says {
             b.quiet("in-the-engine", w::IN_THE_ENGINE);
@@ -865,6 +883,9 @@ impl SettingsView {
             Section::Risk => self.risk_page(&mut b, cx),
             Section::Data => self.data(&mut b, cx),
             Section::System => self.system_page(&mut b, cx),
+            Section::Backup | Section::Updates | Section::Reports => {
+                self.upkeep_page(&mut b, cx);
+            }
             Section::Logs => self.logs(&mut b, cx),
             Section::About => Self::about(&mut b),
         }
@@ -909,6 +930,8 @@ impl SettingsView {
             }
         } else if let Some(id) = id.strip_prefix(press::BROKER) {
             self.press_broker(id, cx);
+        } else if let Some(id) = id.strip_prefix(press::UPKEEP) {
+            self.press_upkeep(id, cx);
         } else if let Some(choice) = id.strip_prefix(press::AI) {
             self.choose_ai(choice, cx);
         } else if let Some(i) = id.strip_prefix(press::SOUND) {
@@ -937,7 +960,7 @@ impl SettingsView {
                 press::AI_GIVE => self.give_ai(cx),
                 press::AI_STOP => self.stop_ai(cx),
                 press::KILL_OFF => self.turn_kill_off(cx),
-                press::ENGINE_SIGN_IN => self.submit_sign_in(cx),
+                sign_in_window::press::SIGN_IN => self.submit_sign_in(cx),
                 press::MAKER => cx.open_url(w::MAKER_SITE),
                 press::SET_UP => self.desk.update(cx, |d, cx| d.open_first_run(cx)),
                 press::ENGINE_SIGN_OUT => self.sign_out_engine(cx),
@@ -960,15 +983,18 @@ impl ScreenPanel for SettingsView {
 
     fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
         match action {
-            Action::Field { id, text } => match id.as_str() {
+            Action::Field { id, mut text } => match id.as_str() {
                 press::NAME => {
                     self.name = text;
                     if self.name_note.take().is_some() {
                         cx.notify();
                     }
                 }
-                press::ENGINE_PASSWORD => self.secret_typed(Kind::Password, text, cx),
-                press::ENGINE_CODE => self.secret_typed(Kind::Code, text, cx),
+                sign_in_window::press::PASSWORD | sign_in_window::press::CODE => {
+                    self.system.sign_in.typed(&id, &mut text);
+                    // Sign in's rule follows what is typed.
+                    cx.notify();
+                }
                 press::LIMITS_PIN => self.limits_pin_typed(text, cx),
                 press::AI_PIN => self.ai_pin_typed(text, cx),
                 press::KILL_PIN => self.kill_pin_typed(text, cx),
@@ -977,6 +1003,8 @@ impl ScreenPanel for SettingsView {
                         self.limit_typed(name, &text, cx);
                     } else if let Some(name) = id.strip_prefix(press::BROKER_FIELD) {
                         self.broker_typed(name, text, cx);
+                    } else if let Some(name) = id.strip_prefix(press::UPKEEP_FIELD) {
+                        self.upkeep_typed(name, text, cx);
                     }
                 }
             },

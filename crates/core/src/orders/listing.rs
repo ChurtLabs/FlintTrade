@@ -1,4 +1,5 @@
-//! Each contract's lot size and freeze, from the broker's daily contract file.
+//! Each contract's lot size, freeze and price step, from the broker's daily
+//! contract file.
 //!
 //! [`ContractListing::from_upstox`] reads Upstox's instrument file for one
 //! exchange (`NSE.json`, `BSE.json`) and keeps the lot size and the quantity
@@ -18,8 +19,8 @@
 //! listed twice with different terms, and a month's spelling
 //! (`NIFTYDEC2626000CE`) whose contracts of that month differ.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
@@ -76,7 +77,7 @@ impl ListingFault {
 }
 
 /// The contracts one file lists, by exchange, underlying, kind, strike and
-/// expiry, and the broker's key of each contract and share.
+/// expiry, and the broker's key and the price step of each contract and share.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ContractListing {
     /// `None` marks a contract listed twice with different terms.
@@ -87,7 +88,11 @@ pub struct ContractListing {
     /// The broker's key of each contract and share. `None` marks one listed
     /// under two keys.
     keys: HashMap<Listed, Option<String>>,
-    /// The same the other way. `None` marks a key on two instruments.
+    /// The step in rupees that prices of each contract and share move in.
+    /// `None` marks one listed with two.
+    steps: HashMap<Listed, Option<Decimal>>,
+    /// The same as `keys`, the other way. `None` marks a key on two
+    /// instruments.
     names: HashMap<String, Option<Listed>>,
     /// What an order calls the instrument under a key, for a broker whose
     /// orders take another name. `None` marks a key with two.
@@ -114,6 +119,7 @@ struct Row {
     strike_price: Value,
     lot_size: Value,
     freeze_quantity: Value,
+    tick_size: Value,
     instrument_key: Value,
     trading_symbol: Value,
 }
@@ -148,6 +154,11 @@ fn expiry_date(value: &Value) -> Option<Date> {
 }
 
 impl Row {
+    /// Whether it is in the series ordinary shares trade in.
+    fn is_ordinary(&self) -> bool {
+        self.instrument_type.as_str() == Some("EQ")
+    }
+
     /// A share, by the symbol it trades under.
     fn share(&self) -> Option<Listed> {
         let exchange = match self.segment.as_str()? {
@@ -432,6 +443,25 @@ fn once<K: Eq + std::hash::Hash, V: PartialEq>(map: &mut HashMap<K, Option<V>>, 
     }
 }
 
+/// The contract or share FlintTrade spells `symbol` on `exchange`.
+fn listed(exchange: &str, symbol: &str) -> Option<Listed> {
+    let exchange = Exchange::from_code(exchange).ok()?;
+    if matches!(exchange, Exchange::Nse | Exchange::Bse) {
+        return Some(Listed::Share(exchange, normalise_symbol(symbol)));
+    }
+    let contract = parse_symbol(SymbolStyle::Canonical, symbol)?;
+    let ContractExpiry::Date(expiry) = contract.expiry else {
+        return None;
+    };
+    Some(Listed::Contract(Key {
+        exchange,
+        underlying: normalise_symbol(&contract.underlying),
+        kind: contract.kind,
+        strike: contract.strike.map(|strike| strike.normalize()),
+        expiry,
+    }))
+}
+
 impl ContractListing {
     /// Reads Upstox's instrument file for one exchange: a JSON array with
     /// one object per instrument. Rows that are not equity or index futures
@@ -444,12 +474,26 @@ impl ContractListing {
     pub fn from_upstox(json: &[u8]) -> Result<Self, ListingFault> {
         let rows: Vec<Row> = serde_json::from_slice(json).map_err(|_| ListingFault::Unreadable)?;
         let mut listing = Self::default();
+        // A warrant or a partly paid share can carry its share's own symbol,
+        // which then names the share.
+        let shares: HashSet<Listed> = rows
+            .iter()
+            .filter(|row| row.is_ordinary())
+            .filter_map(Row::share)
+            .collect();
         for row in &rows {
             let contract = row.contract();
             let listed = match &contract {
                 Some((key, _)) => Some(Listed::Contract(key.clone())),
-                None => row.share(),
+                None => row
+                    .share()
+                    .filter(|share| row.is_ordinary() || !shares.contains(share)),
             };
+            // The file gives it in paise.
+            let step = positive(&row.tick_size).map(|paise| paise / Decimal::ONE_HUNDRED);
+            if let (Some(listed), Some(step)) = (&listed, step) {
+                once(&mut listing.steps, listed.clone(), step);
+            }
             let key = row.instrument_key.as_str().filter(|key| !key.is_empty());
             if let (Some(listed), Some(key)) = (listed, key) {
                 listing.name(listed, key);
@@ -626,26 +670,17 @@ impl ContractListing {
     /// a month alone.
     #[must_use]
     pub fn key(&self, exchange: &str, symbol: &str) -> Option<&str> {
-        let exchange = Exchange::from_code(exchange).ok()?;
-        let listed = if matches!(exchange, Exchange::Nse | Exchange::Bse) {
-            Listed::Share(exchange, normalise_symbol(symbol))
-        } else {
-            let contract = parse_symbol(SymbolStyle::Canonical, symbol)?;
-            let ContractExpiry::Date(expiry) = contract.expiry else {
-                return None;
-            };
-            Listed::Contract(Key {
-                exchange,
-                underlying: normalise_symbol(&contract.underlying),
-                kind: contract.kind,
-                strike: contract.strike.map(|strike| strike.normalize()),
-                expiry,
-            })
-        };
-        let key = self.keys.get(&listed)?.as_deref()?;
+        let key = self.keys.get(&listed(exchange, symbol)?)?.as_deref()?;
         // One that names two instruments names neither.
         self.names.get(key)?.as_ref()?;
         Some(key)
+    }
+
+    /// The step in rupees that prices of `symbol` on `exchange` move in;
+    /// `None` when it is not known. A contract is named as for [`Self::key`].
+    #[must_use]
+    pub fn price_step(&self, exchange: &str, symbol: &str) -> Option<Decimal> {
+        self.steps.get(&listed(exchange, symbol)?).copied()?
     }
 
     /// FlintTrade's exchange and symbol for the broker's `key`; `None` when
@@ -855,6 +890,65 @@ mod tests {
         assert_eq!(listing.key("NFO", "NIFTY29DEC2626000PE"), None);
         assert_eq!(listing.named("NSE_FO|1"), None);
         assert_eq!(listing.len(), 2, "a share is no contract");
+    }
+
+    #[test]
+    fn a_price_step_is_read_in_rupees_from_the_files_paise() {
+        let stepped = |mut row: Value, step: Value| {
+            row["tick_size"] = step;
+            row
+        };
+        let share = |symbol: &str| json!({"segment": "NSE_EQ", "instrument_type": "EQ", "trading_symbol": symbol});
+        let listing = listing(&[
+            stepped(row("NSE_FO", "CE", "NIFTY", DEC_29, 65), json!(5.0)),
+            stepped(row("NSE_FO", "FUT", "NIFTY", DEC_29, 65), json!(10)),
+            stepped(row("NSE_FO", "FUT", "SBIN", DEC_29, 0), json!(5.0)),
+            stepped(share("RELIANCE"), json!(10.0)),
+            stepped(share("IDEA"), json!(1.0)),
+            stepped(share("ZERO"), json!(0.0)),
+            stepped(share("TEXT"), json!("5.0")),
+            share("NONE"),
+            stepped(share("TWICE"), json!(1.0)),
+            stepped(share("TWICE"), json!(5.0)),
+        ]);
+        let step = |text: &str| Some(text.parse::<Decimal>().expect("decimal"));
+        for (exchange, symbol, wanted) in [
+            ("NFO", "NIFTY29DEC2626000CE", step("0.05")),
+            ("NFO", "NIFTY29DEC26FUT", step("0.10")),
+            ("NSE", "RELIANCE", step("0.10")),
+            ("NSE", "IDEA", step("0.01")),
+            ("NFO", "NIFTY29DEC2626000PE", None),
+            ("NFO", "SBIN29DEC26FUT", None),
+            ("BSE", "RELIANCE", None),
+            ("NSE", "ZERO", None),
+            ("NSE", "TEXT", None),
+            ("NSE", "NONE", None),
+            ("NSE", "TWICE", None),
+        ] {
+            assert_eq!(listing.price_step(exchange, symbol), wanted, "{symbol}");
+        }
+    }
+
+    #[test]
+    fn a_share_is_told_from_a_warrant_of_the_same_symbol() {
+        let share = |series: &str, key: &str, step: f64| {
+            json!({"segment": "NSE_EQ", "instrument_type": series, "tick_size": step,
+                   "trading_symbol": "MOTHERSON", "instrument_key": key})
+        };
+        let (own, other) = (share("EQ", "NSE_EQ|1", 1.0), share("D1", "NSE_EQ|2", 5.0));
+        let future = row("NSE_FO", "FUT", "NIFTY", DEC_29, 65);
+        for rows in [
+            [own.clone(), other.clone(), future.clone()],
+            [other, own, future],
+        ] {
+            let listing = listing(&rows);
+            assert_eq!(listing.key("NSE", "MOTHERSON"), Some("NSE_EQ|1"));
+            assert_eq!(
+                listing.price_step("NSE", "MOTHERSON"),
+                Some(Decimal::new(1, 2))
+            );
+            assert_eq!(listing.named("NSE_EQ|2"), None);
+        }
     }
 
     #[test]

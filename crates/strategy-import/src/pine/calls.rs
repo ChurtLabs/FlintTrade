@@ -14,6 +14,8 @@ use super::{Block, Bound, Read, Reader, larger, names, words};
 pub const NO_LISTS: &str =
     "it uses arrays, maps or types of its own, which FlintTrade's strategies can't hold yet";
 
+const ANOTHER: &str = "it reads another instrument, which FlintTrade's strategies can't do yet";
+
 /// How deeply functions may call each other.
 const MOST_CALLS: u32 = 20;
 
@@ -109,6 +111,11 @@ impl Reader<'_> {
             (None, None) => return Err(format!("{} is missing its {input}", given.of)),
         };
         if self.is_fixed(&value) {
+            let is_period = input.to_lowercase().ends_with("length") || input == "atrPeriod";
+            if is_period && self.version < 6 && !self.is_whole(&value) {
+                self.note(format!("its {input} is cut to a whole number, as in Pine"));
+                return Ok(call("floor", [value]));
+            }
             Ok(value)
         } else {
             Err(format!(
@@ -196,6 +203,15 @@ impl Reader<'_> {
                     x
                 }
             }
+            "string" | "str.tostring" if args.len() == 1 => {
+                return match self.number(&args[0].value)? {
+                    Expr::Text(text) => Ok(Expr::Text(text).into()),
+                    Expr::Number(number) if number.fract() == 0.0 => {
+                        Ok(Expr::Text(format!("{number:.0}")).into())
+                    }
+                    _ => Err("it makes text while it runs".to_owned()),
+                };
+            }
             "string" | "str.tostring" | "str.format" => {
                 return Err("it makes text while it runs".to_owned());
             }
@@ -232,6 +248,21 @@ impl Reader<'_> {
                 self.one_trade(args)?;
                 name("entry_price")
             }
+            "strategy.closedtrades.profit" => {
+                self.last_trade(args)?;
+                name("last_profit")
+            }
+            "strategy.closedtrades.exit_bar_index" => {
+                self.last_trade(args)?;
+                sub(name("candle_number"), name("candles_since_exit"))
+            }
+            "ticker.heikinashi" => {
+                let mut given = self.given(&word, args, &["symbol"])?;
+                return match given.need("symbol")? {
+                    Val::ChartInstrument => Ok(Val::HeikinAshi),
+                    _ => Err(ANOTHER.to_owned()),
+                };
+            }
             word if names::is_drawing(word) || word.starts_with("color.") => {
                 return Ok(Val::Style);
             }
@@ -249,6 +280,17 @@ impl Reader<'_> {
             return Err("it asks about one of several open entries".to_owned());
         }
         Ok(())
+    }
+
+    /// Checks that a question about a closed trade means the last one.
+    fn last_trade(&mut self, args: &[CallArg]) -> Read<()> {
+        let mut given = self.given("strategy.closedtrades", args, &["trade_num"])?;
+        let which = given.need("trade_num")?;
+        if self.expr(which)? == sub(name("closed_trades"), num(1.0)) {
+            Ok(())
+        } else {
+            Err("it asks about a trade other than the last closed trade".to_owned())
+        }
     }
 
     /// Whether a value is always a whole number.
@@ -333,11 +375,9 @@ impl Reader<'_> {
         };
         let own = |text: &str| Val::Expr(Expr::Text(text.to_owned()));
         let symbol = self.value(symbol)?;
-        if symbol != Val::ChartInstrument && symbol != own("") {
-            return Err(
-                "it reads another instrument, which FlintTrade's strategies can't do yet"
-                    .to_owned(),
-            );
+        let on_heikin_ashi = symbol == Val::HeikinAshi;
+        if !on_heikin_ashi && symbol != Val::ChartInstrument && symbol != own("") {
+            return Err(ANOTHER.to_owned());
         }
         let frame = self.value(frame)?;
         let code = match &frame {
@@ -359,7 +399,12 @@ impl Reader<'_> {
             _ => return Err("its candle size changes".to_owned()),
         };
         if code.is_empty() || self.is_chart_candle(&code) {
-            return self.value(expression);
+            let value = self.value(expression)?;
+            return if on_heikin_ashi {
+                self.on_heikin_ashi(value)
+            } else {
+                Ok(value)
+            };
         }
         let candle = larger::candle(&code, self.options.candle)?;
         let gaps = input("gaps").map(is_on);
@@ -371,7 +416,10 @@ impl Reader<'_> {
             Some(ahead) => is_on(ahead).ok_or("whether it looks ahead changes")?,
             None => self.version < 3,
         };
-        let value = self.value(expression)?;
+        let mut value = self.value(expression)?;
+        if on_heikin_ashi {
+            value = self.on_heikin_ashi(value)?;
+        }
         self.on_larger(value, candle, ahead)
     }
 

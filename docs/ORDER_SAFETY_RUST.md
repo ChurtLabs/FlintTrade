@@ -69,6 +69,13 @@ is by default on Linux and macOS:
   (`engine::contracts`, `core::orders::listing`). A `lot_size` or `freeze_qty`
   in the request is ignored, and an entry whose lot is not in the file is
   refused.
+- **An order's prices sit on the exchange's price step.** The step comes from
+  the same contract file, on its own day only. A limit price or a stop's
+  trigger between two steps is refused with 400 `price_step`, in Practice too,
+  and the message names the prices on either side; nothing is rounded for the
+  trader. A changed order is checked when a price changes. An order that only
+  reduces a position goes on, and so does any order whose step is not known:
+  the exchange still refuses it when its price is wrong.
 - **A stock in the F&O ban takes only orders that reduce a position.** The
   list is NSE's own, read each day and used for its trade date only
   (`engine::contracts::BanList`). Any other order on that stock's futures and

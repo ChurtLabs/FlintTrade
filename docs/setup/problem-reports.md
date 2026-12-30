@@ -3,9 +3,9 @@
 When FlintTrade crashes, or something goes wrong, it can write a short report
 that says what failed and nothing about you.
 
-**Nothing is sent today.** The project's page that will receive reports does
-not exist yet, so reports stay on your computer. You can open one as a GitHub
-issue yourself. An issue is public and shows your GitHub name.
+**Nothing is sent unless you agree.** Reports go to a small page the project
+runs, and only the project reads them. You can open one as a GitHub issue
+instead. An issue is public and shows your GitHub name.
 
 ## What a report holds
 
@@ -38,7 +38,8 @@ name, so read the note first.
 | Send without asking | Crash reports go by themselves. Anything you write still waits for you. |
 | Never | FlintTrade writes no crash reports and deletes those that wait. |
 
-A screen for this in Settings is still to come.
+You choose this, write a report and read the ones that wait in
+**Settings > Problem reports**.
 
 Reports are kept in `logs/problem-reports` in FlintTrade's settings folder:
 `~/.config/FlintTrade` on Linux, `~/Library/Application Support/FlintTrade` on
@@ -46,6 +47,14 @@ macOS and `%APPDATA%\FlintTrade` on Windows. Backups leave them out.
 
 A crash that ends the program at once, such as one inside a graphics driver,
 leaves no report.
+
+## After you send one
+
+The page keeps the report's text and the date, and deletes both after 90 days.
+It does not look at, keep or log who sent it. The page runs on Cloudflare,
+which sees your internet address while it passes the report on, as it does for
+any website it serves. Cloudflare's own database backup can hold a deleted
+report for up to 30 more days.
 
 For a security problem, use the private form in
 [SECURITY.md](../../SECURITY.md) instead.

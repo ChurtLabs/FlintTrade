@@ -14,7 +14,9 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::{
     ModifyRequest, PlaceRequest, PracticeBook, PracticeConfig, PracticeStatus, PriceSource, Refusal,
 };
-use flinttrade_store::practice::{Mark, PracticeRead, PracticeStore, PracticeStoreError, read};
+use flinttrade_store::practice::{
+    Mark, PracticeRead, PracticeStore, PracticeStoreError, journal_fills, read,
+};
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde_json::Value;
@@ -481,4 +483,122 @@ fn an_account_changed_here_is_kept_for_python() {
         .sync(&mut book, at(15, 30, 0))
         .expect("sync");
     assert_eq!(book.trades.len(), 15);
+}
+
+/// One share's fills, a minute apart from the end of 9 October in IST, and the quantity
+/// the account says it holds, as the journal reads them.
+fn journalled(fills: &[(&str, i64, f64)], net: i64) -> Vec<(Option<f64>, Option<f64>)> {
+    let account = account();
+    let db = Connection::open(&account.path).expect("open");
+    db.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM trades; DELETE FROM positions;")
+        .expect("emptied");
+    for (minute, (action, quantity, price)) in fills.iter().enumerate() {
+        db.execute(
+            "INSERT INTO trades (trade_id, order_id, symbol, exchange, action, quantity, price,
+                    product, strategy, traded_at, charges)
+             VALUES (?1, 'P-1', 'INFY', 'NSE', ?2, ?3, ?4, 'MIS', '', ?5, 1.5)",
+            rusqlite::params![
+                format!("T-{minute}"),
+                action,
+                quantity,
+                price,
+                1_760_034_540.0 + 60.0 * f64::from(u32::try_from(minute).expect("minute"))
+            ],
+        )
+        .expect("fill");
+    }
+    db.execute(
+        "INSERT INTO positions (position_id, symbol, exchange, product, net_qty, updated_at)
+         VALUES ('N-1', 'INFY', 'NSE', 'MIS', ?1, 1760034540.0)",
+        [net],
+    )
+    .expect("position");
+    journal_fills(
+        &account.path,
+        date!(2025 - 10 - 01),
+        date!(2025 - 10 - 31),
+        None,
+    )
+    .expect("read")
+    .into_iter()
+    .map(|fill| (fill.entry_price, fill.pnl))
+    .collect()
+}
+
+// The cases of packages/core/data/tests/test_practice_journal.py.
+#[test]
+fn the_journal_puts_the_result_on_the_closing_fill() {
+    let results = |fills: &[(&str, i64, f64)], net| -> Vec<Option<f64>> {
+        journalled(fills, net)
+            .into_iter()
+            .map(|(_, pnl)| pnl)
+            .collect()
+    };
+    let (buy, sell) = ("BUY", "SELL");
+    assert_eq!(
+        results(&[(buy, 10, 100.0), (buy, 10, 110.0), (sell, 20, 108.0)], 0),
+        [None, None, Some(60.0)]
+    );
+    assert_eq!(
+        results(
+            &[(sell, 10, 100.0), (sell, 10, 110.0), (buy, 5, 100.0)],
+            -15
+        ),
+        [None, None, Some(25.0)]
+    );
+    // Through flat: the part that closes has a result, the rest opens at
+    // the fill's price.
+    assert_eq!(
+        results(&[(buy, 10, 100.0), (sell, 15, 90.0), (buy, 5, 80.0)], 0),
+        [None, Some(-100.0), Some(50.0)]
+    );
+    assert_eq!(
+        results(&[(sell, 10, 100.0), (buy, 15, 90.0), (sell, 5, 95.0)], 0),
+        [None, Some(100.0), Some(25.0)]
+    );
+    // The fills do not explain the position: no result is made up.
+    assert_eq!(
+        journalled(&[(sell, 5, 90.0), (buy, 2, 80.0)], 7),
+        [(None, None); 2]
+    );
+}
+
+#[test]
+fn the_journal_reads_ist_days_and_adds_up_to_the_account() {
+    let mut account = account();
+    let now = at(10, 0, 0);
+    let day = now.date();
+    for (side, quantity, price) in [
+        (Side::Buy, 10, "100"),
+        (Side::Buy, 6, "104"),
+        (Side::Sell, 12, "99"),
+        (Side::Sell, 4, "107"),
+    ] {
+        let mut order = PlaceRequest::market("WIPRO", "NSE", side, quantity, d(price));
+        order.strategy = "momentum".to_owned();
+        account.place(now, &order);
+    }
+    let read =
+        |first, last, strategy| journal_fills(&account.path, first, last, strategy).expect("read");
+    let fills = read(day, day, Some("momentum"));
+    assert_eq!(fills.len(), 4);
+    assert_eq!(fills[0].timestamp, "2026-12-24T04:30:00");
+    let results: f64 = fills.iter().filter_map(|fill| fill.pnl).sum();
+    let db = Connection::open(&account.path).expect("open");
+    let realised: f64 = db
+        .query_row(
+            "SELECT realised_pnl FROM positions WHERE symbol = 'WIPRO' AND product = 'MIS'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("position");
+    assert!((results - realised).abs() < 1e-9, "{results} {realised}");
+    let tomorrow = day.next_day().expect("day");
+    assert!(read(tomorrow, tomorrow, None).is_empty());
+    let none = account.path.with_file_name("none.sqlite");
+    assert!(
+        journal_fills(&none, day, day, None)
+            .expect("none")
+            .is_empty()
+    );
 }

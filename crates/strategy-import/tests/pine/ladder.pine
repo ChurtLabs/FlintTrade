@@ -1,0 +1,15 @@
+//@version=6
+strategy("Ladder", overlay=true, pyramiding=4, initial_capital=10000000)
+rungs = input.int(4, "Rungs")
+step = input.float(0.4, "Apart (%)") / 100
+var float last = na
+turned = ta.crossover(ta.rsi(close, 14), 45)
+if strategy.position_size == 0 and turned
+    strategy.entry("E1", strategy.long, qty=1)
+    last := close
+for i = 2 to rungs
+    if strategy.opentrades == i - 1 and close < last * (1 - step)
+        strategy.entry("E" + str.tostring(i), strategy.long, qty=i)
+        last := close
+if strategy.position_size > 0 and close > strategy.position_avg_price * 1.004
+    strategy.close_all()

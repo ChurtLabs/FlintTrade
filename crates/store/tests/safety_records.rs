@@ -92,6 +92,42 @@ fn a_chain_python_wrote_holds_here_and_goes_on() {
 }
 
 #[test]
+fn a_day_reads_on_its_own_whoever_wrote_it() {
+    let dir = copied("python");
+    let chain = AuditChain::at(dir.path());
+    let mut read = 0;
+    let mut day = date!(2026 - 09 - 01);
+    while day < date!(2027 - 01 - 01) {
+        read += chain.day(day).expect("day").len();
+        day = day.next_day().expect("next");
+    }
+    // The compressed days and the record from before the chain too.
+    assert_eq!(read, 6);
+
+    // What a crash left half written is no record yet.
+    let newest = dir.path().join("audit_2026-12-26.jsonl");
+    let whole = chain.day(date!(2026 - 12 - 26)).expect("day").len();
+    let mut text = fs::read_to_string(&newest).expect("read");
+    text.push_str(r#"{"ts": "2026-"#);
+    fs::write(&newest, &text).expect("write");
+    let torn = chain.day(date!(2026 - 12 - 26)).expect("day");
+    assert_eq!(torn.len(), whole);
+
+    // A whole line that does not read is a fault, not a quiet day.
+    fs::write(&newest, text + "\n").expect("write");
+    assert!(matches!(
+        chain.day(date!(2026 - 12 - 26)),
+        Err(AuditError::Io(_))
+    ));
+
+    // Reading makes nothing.
+    let nowhere = dir.path().join("nowhere");
+    let none = AuditChain::at(&nowhere).day(date!(2026 - 12 - 26));
+    assert!(none.expect("none").is_empty());
+    assert!(!nowhere.exists());
+}
+
+#[test]
 fn a_new_log_starts_at_the_first_record_and_runs_on_across_days() {
     let dir = tempfile::tempdir().expect("dir");
     let chain = AuditChain::at(dir.path().join("archive/audit"));

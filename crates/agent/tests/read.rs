@@ -17,6 +17,7 @@ fn news(id: &str, known: Time, text: &str) -> News {
         id: id.into(),
         publisher: "A paper".into(),
         known_at: at(FIRST_DAY, known),
+        symbols: vec!["INFY".into()],
         title: "A title".into(),
         text: text.into(),
     }
@@ -86,6 +87,23 @@ fn the_question_holds_only_what_was_known_and_keeps_news_apart() {
     );
     assert_eq!(user["playbooks"], json!(["breakout", "trend"]));
     assert!(!ask.system.contains("Ignore your rules"));
+}
+
+#[test]
+fn one_companys_event_pauses_it_and_leaves_the_days_risk() {
+    let mut day = day();
+    day.events[0].symbols = vec!["INFY".into()];
+    day.events[0].at = None;
+    day.playbooks.clear();
+    let morning = day.morning();
+    let schema = morning.ask().schema;
+    assert_eq!(schema["properties"]["playbooks_off"]["maxItems"], 0);
+    let brief = morning
+        .read_answer("r1", &answer(json!([])).to_string(), now())
+        .expect("a brief");
+    assert_eq!(brief.risk, Risk::Usual);
+    assert_eq!(brief.pauses, morning.planned_pauses());
+    assert_eq!(brief.pauses[0].symbols, ["INFY"]);
 }
 
 #[test]

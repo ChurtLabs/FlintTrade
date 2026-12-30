@@ -27,7 +27,7 @@ use std::cell::Cell;
 
 use flinttrade_core::{
     Decimal,
-    codes::{Mode, Side},
+    codes::{Mode, Product, Side},
     ist::IstDateTime,
     orders::lots::LotLimits,
 };
@@ -40,7 +40,7 @@ use crate::{
     engine::client::LinkError,
     instrument::Instrument,
     live::{prices::LivePrices, prices::PriceRefusal},
-    practice_order::{Answer, Ticket},
+    practice_order::{self, Answer, Ticket},
 };
 
 /// The fewest lots one order may carry.
@@ -79,20 +79,50 @@ pub fn set_max_lots(most: Option<u32>) {
 /// Lots held to [`MIN_LOTS`]..=[`max_lots`].
 #[must_use]
 pub fn clamp_lots(lots: i64) -> u32 {
-    let clamped = lots.clamp(i64::from(MIN_LOTS), i64::from(max_lots()));
-    u32::try_from(clamped).unwrap_or(MIN_LOTS)
+    clamp_of(Instrument::NIFTY_FUT, lots)
 }
 
 /// Lots read from a field: a whole number, held to the limits. `None` when
 /// the text is not a whole number.
 #[must_use]
 pub fn read_lots(text: &str) -> Option<u32> {
+    read_of(Instrument::NIFTY_FUT, text)
+}
+
+/// The most shares one order of the user's may carry. FlintTrade sets no
+/// rupee limit on a share order; the broker's own checks still apply.
+pub const MOST_SHARES: u32 = 50_000;
+
+/// The most one order of `instrument` may carry: [`max_lots`], or
+/// [`MOST_SHARES`] for a share, which is ordered one by one.
+#[must_use]
+pub fn most_of(instrument: Instrument) -> u32 {
+    if instrument.as_share().is_some() {
+        MOST_SHARES
+    } else {
+        max_lots()
+    }
+}
+
+/// `lots` of `instrument` held to [`MIN_LOTS`]..=[`most_of`].
+#[must_use]
+pub fn clamp_of(instrument: Instrument, lots: i64) -> u32 {
+    let clamped = lots.clamp(i64::from(MIN_LOTS), i64::from(most_of(instrument)));
+    u32::try_from(clamped).unwrap_or(MIN_LOTS)
+}
+
+/// [`read_lots`] for `instrument`: a share's count is held to its own most.
+#[must_use]
+pub fn read_of(instrument: Instrument, text: &str) -> Option<u32> {
     let text = text.trim();
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     // Too many digits for an i64 is still "more than the most".
-    Some(text.parse::<i64>().map_or_else(|_| max_lots(), clamp_lots))
+    Some(
+        text.parse::<i64>()
+            .map_or_else(|_| most_of(instrument), |lots| clamp_of(instrument, lots)),
+    )
 }
 
 /// The longest note an order carries, in characters: the most the engine
@@ -118,7 +148,7 @@ pub enum Intent {
         instrument: Instrument,
         /// Buy or sell.
         side: Side,
-        /// How many lots, from [`MIN_LOTS`] to [`max_lots`].
+        /// How many lots, or shares, from [`MIN_LOTS`] to [`most_of`] it.
         lots: u32,
     },
 }
@@ -146,6 +176,8 @@ pub struct DeskOrder {
     /// At the market rather than at the live price: an option then goes as a
     /// limit just past the best price.
     pub at_market: bool,
+    /// The product a share is ordered in; everything else goes intraday.
+    pub product: Product,
 }
 
 impl DeskOrder {
@@ -157,7 +189,18 @@ impl DeskOrder {
             source,
             note: String::new(),
             at_market: false,
+            product: practice_order::PRODUCT,
         }
+    }
+
+    /// The same order in `product`, which only a share's order takes.
+    #[must_use]
+    pub const fn for_product(mut self, product: Product) -> Self {
+        let Intent::Trade { instrument, .. } = self.intent;
+        if instrument.as_share().is_some() {
+            self.product = product;
+        }
+        self
     }
 
     /// The same order at the market.
@@ -191,8 +234,10 @@ pub struct Entry {
     pub instrument: Instrument,
     /// Buy or sell.
     pub side: Side,
-    /// How many lots it asked for.
+    /// How many lots, or shares, it asked for.
     pub lots: u32,
+    /// The product it asked for.
+    pub product: Product,
     /// The live price it was sent with, when it was sent.
     pub price: Option<Decimal>,
     /// What became of it.
@@ -212,6 +257,8 @@ pub enum Refusal {
     NoMode,
     /// The lots were outside [`MIN_LOTS`]..=[`max_lots`].
     Lots(u32),
+    /// The shares were outside [`MIN_LOTS`]..=[`MOST_SHARES`].
+    Shares(u32),
     /// The account is halted, so new trades are refused.
     Halted(Halt),
     /// A Practice order, refused because the engine did not confirm that
@@ -330,12 +377,14 @@ impl Refusal {
         match self {
             Self::NoMode => desk::REFUSED_NO_MODE,
             Self::Lots(_) => desk::REFUSED_LOTS,
+            Self::Shares(_) => desk::REFUSED_SHARES,
             Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
             Self::Halted(Halt::Breaker) => desk::REFUSED_BREAKER,
             Self::Practice(why) => why.words(),
             Self::Price(PriceRefusal::NoContract) => practice_words::REFUSED_NO_CONTRACT,
             Self::Price(PriceRefusal::NoPrice) => practice_words::REFUSED_NO_PRICE,
             Self::Price(PriceRefusal::Stale) => practice_words::REFUSED_STALE_PRICE,
+            Self::Price(PriceRefusal::NoStep) => practice_words::REFUSED_NO_STEP,
             Self::NotRunning => practice_words::REFUSED_NOT_RUNNING,
         }
     }
@@ -383,13 +432,17 @@ impl Account {
         self.presses
     }
 
-    /// The lots of `instrument` sent on `side` that an account read at
-    /// `read_at` may not show yet: no answer, or one that came since.
+    /// The lots sent for the same instrument, side and product as `order`
+    /// that an account read at `read_at` may not show yet: no answer, or one
+    /// that came since.
     #[must_use]
-    pub fn unread_lots(&self, instrument: Instrument, side: Side, read_at: IstDateTime) -> u32 {
+    pub fn unread_lots(&self, order: &DeskOrder, read_at: IstDateTime) -> u32 {
+        let Intent::Trade {
+            instrument, side, ..
+        } = order.intent;
         self.journal
             .iter()
-            .filter(|e| e.instrument == instrument && e.side == side)
+            .filter(|e| e.instrument == instrument && e.side == side && e.product == order.product)
             .filter(|e| match e.outcome {
                 Outcome::Sent => true,
                 Outcome::Filled { .. } | Outcome::Resting { .. } | Outcome::Unknown => {
@@ -545,6 +598,7 @@ pub fn order_gate(
         instrument,
         side,
         lots,
+        product: order.product,
         price,
         outcome,
         answered: None,
@@ -592,11 +646,20 @@ fn decide(
     {
         return Err(Refusal::Halted(halt));
     }
-    let Intent::Trade { lots, .. } = order.intent;
-    if !(MIN_LOTS..=max_lots()).contains(&lots) {
-        return Err(Refusal::Lots(lots));
+    let Intent::Trade {
+        instrument, lots, ..
+    } = order.intent;
+    if !(MIN_LOTS..=most_of(instrument)).contains(&lots) {
+        return Err(if instrument.as_share().is_some() {
+            Refusal::Shares(lots)
+        } else {
+            Refusal::Lots(lots)
+        });
     }
     let mut ticket = priced.map_err(Refusal::Price)?;
+    if ticket.unpriced && !ticket.closes {
+        return Err(Refusal::Price(PriceRefusal::NoStep));
+    }
     // The ticket is for this order and nothing else.
     if ticket.lots != lots {
         return Err(Refusal::Lots(lots));
@@ -629,8 +692,8 @@ pub fn ticket_for(
     Ok(Ticket::new(&contract, side, lots, price))
 }
 
-/// `order` as a Practice order on the live market at `now`: [`ticket_for`],
-/// and at the market when it asks for that.
+/// `order` as a Practice order on the live market at `now`: [`ticket_for`]
+/// in its product, and at the market when it asks for that.
 ///
 /// # Errors
 ///
@@ -640,7 +703,7 @@ pub fn ticket_of(
     order: &DeskOrder,
     now: IstDateTime,
 ) -> Result<Ticket, PriceRefusal> {
-    let ticket = ticket_for(live, order.intent, now)?;
+    let ticket = ticket_for(live, order.intent, now)?.for_product(order.product);
     if !order.at_market {
         return Ok(ticket);
     }
@@ -1101,13 +1164,90 @@ mod tests {
             placed(),
             &mut account,
         );
-        let unread = |a: &Account, at| a.unread_lots(CALL, Side::Sell, at);
+        let unread = |a: &Account, at| a.unread_lots(&order, at);
         assert_eq!(unread(&account, later(5)), 2, "no answer yet");
         account.answer(0, Outcome::Unknown, later(3));
         assert_eq!(unread(&account, later(1)), 2);
         assert_eq!(unread(&account, later(5)), 0, "read since");
-        assert_eq!(account.unread_lots(CALL, Side::Buy, later(1)), 0);
-        assert_eq!(account.unread_lots(PUT, Side::Sell, later(1)), 0);
+        for other in [trade(CALL, Side::Buy, 2), trade(PUT, Side::Sell, 2)] {
+            assert_eq!(account.unread_lots(&other, later(1)), 0);
+        }
+    }
+
+    #[test]
+    fn shares_have_their_own_most_and_their_product() {
+        let share = Instrument::Share(
+            crate::share::Share::new(crate::share::Listed::Nse, "ITC").expect("share"),
+        );
+        let decided = |lots| {
+            let order = trade(share, Side::Buy, lots).for_product(Product::Cnc);
+            let mut account = Account::default();
+            let decided = order_gate(
+                &order,
+                Some(Mode::Practice),
+                confirmed(),
+                priced(&trade(CALL, Side::Buy, lots)),
+                placed(),
+                &mut account,
+            );
+            assert_eq!(account.journal()[0].product, Product::Cnc);
+            decided
+        };
+        // Far past an option's most, and up to what one order may have.
+        for lots in [1, max_lots() + 1, MOST_SHARES] {
+            assert!(matches!(decided(lots), Decision::Send { .. }), "{lots}");
+        }
+        for lots in [0, MOST_SHARES + 1] {
+            assert_eq!(decided(lots), Decision::Refused(Refusal::Shares(lots)));
+        }
+        // Delivery is for shares only.
+        let option = trade(CALL, Side::Buy, 1).for_product(Product::Cnc);
+        assert_eq!(option.product, Product::Mis);
+        // Two products of one share are two positions.
+        let mut account = Account::default();
+        let delivery = trade(share, Side::Buy, 3).for_product(Product::Cnc);
+        let _ = order_gate(
+            &delivery,
+            Some(Mode::Practice),
+            confirmed(),
+            priced(&trade(CALL, Side::Buy, 3)),
+            placed(),
+            &mut account,
+        );
+        assert_eq!(account.unread_lots(&delivery, placed()), 3);
+        assert_eq!(
+            account.unread_lots(&trade(share, Side::Buy, 1), placed()),
+            0
+        );
+    }
+
+    #[test]
+    fn without_a_price_step_a_market_entry_is_refused_and_an_exit_goes() {
+        let order = trade(CALL, Side::Sell, 1).at_market(true);
+        for (closes, sent) in [(false, false), (true, true)] {
+            let ticket = priced(&order).map(|mut ticket| {
+                ticket.price_step = None;
+                let mut ticket = ticket.at_market(Decimal::from(100));
+                ticket.closes = closes;
+                ticket
+            });
+            let decided = order_gate(
+                &order,
+                Some(Mode::Practice),
+                confirmed(),
+                ticket,
+                placed(),
+                &mut Account::default(),
+            );
+            if sent {
+                assert!(matches!(decided, Decision::Send { .. }));
+            } else {
+                assert_eq!(
+                    decided,
+                    Decision::Refused(Refusal::Price(PriceRefusal::NoStep))
+                );
+            }
+        }
     }
 
     #[test]

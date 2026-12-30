@@ -3,7 +3,7 @@
 //! The tables are chosen once in a program's life, so what changes that is in
 //! one test, and the others only build and refuse sets of files.
 
-use flinttrade_core::orders::rule_files::{NAMES, RuleFiles, built_in};
+use flinttrade_core::orders::rule_files::{NAMES, Published, RuleFiles, built_in, built_in_number};
 use flinttrade_core::orders::{OrderError, charges, lots, rules};
 use serde_json::{Value, json};
 
@@ -38,6 +38,20 @@ fn the_built_in_files_are_a_whole_set() {
     let mut more = unchanged();
     more.push(("later.json".to_owned(), "?".to_owned()));
     assert!(RuleFiles::new(more).is_ok());
+}
+
+#[test]
+fn a_published_set_is_one_file_with_its_number() {
+    assert!(built_in_number().unwrap() >= 1);
+    let files: Value = unchanged()
+        .into_iter()
+        .map(|(name, text)| (name, json!(text)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let published: Published =
+        serde_json::from_value(json!({"number": 7, "files": files})).unwrap();
+    assert_eq!(published.number, 7);
+    assert!(RuleFiles::new(published.files).is_ok());
 }
 
 #[test]

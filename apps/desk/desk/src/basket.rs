@@ -13,6 +13,17 @@ pub struct BasketStore {
 }
 
 impl BasketStore {
+    /// Adds `leg` and tells every widget that watches the basket.
+    ///
+    /// # Errors
+    ///
+    /// Why the basket did not take it.
+    pub fn add(&mut self, leg: NewLeg, cx: &mut Context<'_, Self>) -> Result<u64, NotAdded> {
+        let added = self.basket.add(leg);
+        cx.notify();
+        added
+    }
+
     /// Changes the basket and tells every widget that watches it.
     pub fn change(&mut self, cx: &mut Context<'_, Self>, edit: impl FnOnce(&mut Basket)) {
         edit(&mut self.basket);

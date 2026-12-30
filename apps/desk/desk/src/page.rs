@@ -11,6 +11,7 @@ use flinttrade_screens::tracking::{
         Block, Choice, Control, Field, LogLine, Look, MenuGroup, NotedField, Page, Part,
         StoryEntry, Tile,
     },
+    prose::Para,
 };
 use flinttrade_view::system::{Line, Tone as StateTone};
 
@@ -207,6 +208,11 @@ impl Builder {
     /// What happened and why, newest first.
     pub fn story(&mut self, id: &str, entries: Vec<StoryEntry>) -> &mut Self {
         self.add(id, Part::Story { entries })
+    }
+
+    /// Text to read.
+    pub fn prose(&mut self, id: &str, paras: Vec<Para>) -> &mut Self {
+        self.add(id, Part::Prose { paras })
     }
 
     /// Log lines.

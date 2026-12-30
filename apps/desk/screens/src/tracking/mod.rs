@@ -54,6 +54,7 @@ pub mod page;
 pub mod payoff;
 pub mod plot;
 pub mod pomodoro;
+pub mod prose;
 pub mod safety;
 pub mod scalper;
 pub mod script;

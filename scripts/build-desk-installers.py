@@ -5,9 +5,10 @@ The release version comes from ``VERSION`` (``vX.Y.Z``), the repository's one
 version source; the desk's crates stay at 0.0.0 like every other crate. The
 cargo-packager settings are in ``apps/desk/packaging/installers.toml``.
 
-This builds the desk and the engine it starts (``flinttrade-host``) once in
-release mode (``--locked``). For each format it then runs ``cargo packager`` (pinned to 0.11.8, see ``PACKAGER_VERSION``) into a
-fresh folder, and copies the one installer it makes to the output folder
+This builds the desk, the engine it starts (``flinttrade-host``) and the
+program that tests Python strategies (``flinttrade-script``) once in
+release mode (``--locked``). For each format it then runs ``cargo packager``
+(pinned to 0.11.8, see ``PACKAGER_VERSION``) into a fresh folder, and copies the one installer it makes to the output folder
 under its canonical name::
 
     FlintTrade-Desk-<version>-linux-x64.deb
@@ -57,6 +58,9 @@ VERSION_FILE = ROOT / "VERSION"
 BINARY = "flinttrade-desk"
 # The engine, from the root workspace. The desk starts it from beside itself.
 ENGINE = "flinttrade-host"
+# What tests a Python strategy, from the root workspace too. The engine starts
+# it from beside itself.
+TESTER = "flinttrade-script"
 ARTEFACT_PREFIX = "FlintTrade-Desk"
 # cargo-packager, pinned exactly. The workflow installs this version.
 PACKAGER_VERSION = "0.11.8"
@@ -168,9 +172,9 @@ def target_dir(workspace: Path) -> Path:
 
 
 def build_binaries(triple: str, into: Path) -> None:
-    """Build the desk and the engine for *triple* and copy both to *into*."""
+    """Build the desk and the programs beside it for *triple* and copy them to *into*."""
     suffix = ".exe" if target_os(triple) == "windows" else ""
-    for name, workspace in ((BINARY, DESK), (ENGINE, ROOT)):
+    for name, workspace in ((BINARY, DESK), (ENGINE, ROOT), (TESTER, ROOT)):
         subprocess.run(
             ["cargo", "build", "--release", "--locked", "-p", name, "--target", triple],
             cwd=workspace, check=True,

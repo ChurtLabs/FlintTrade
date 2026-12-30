@@ -18,7 +18,7 @@
 //! at brokers it does not know; they are added here. Its two lists pass
 //! through here so that they say which accounts have a session here, and its
 //! lists of brokers so that they offer the brokers signed in to here
-//! ([`catalogue`]).
+//! ([`catalogue`]). Where no Flask runs, the lists are made here whole.
 //!
 //! No route here can place, change or cancel an order; [`orders`] could, for
 //! the engine, and is not used while Live is locked. A token, key or
@@ -426,6 +426,12 @@ impl BrokerRoutes {
         let Some(route) = self.route(request.method(), request.uri().path()) else {
             return flask.forward(request).await;
         };
+        if flask.addr().is_none() && matches!(route, Route::List | Route::Catalogue) {
+            let path = plain(request.uri().path()).to_owned();
+            if path != TOOLS {
+                return self.list(request, peer, &path).await;
+            }
+        }
         match route {
             Route::List => {
                 // Reading the vault also brings its sessions back.
@@ -466,6 +472,40 @@ impl BrokerRoutes {
             Route::Callback | Route::List | Route::Catalogue => return flask_only(),
         };
         done.unwrap_or_else(|refused| *refused)
+    }
+
+    /// The list at `path`, when there is no Flask to ask for one.
+    async fn list(
+        &self,
+        request: Request<Incoming>,
+        peer: SocketAddr,
+        path: &str,
+    ) -> Response<Body> {
+        let read = match engine::read(request, &peer.ip().to_string()).await {
+            Ok(read) => read,
+            Err(refused) => return *refused,
+        };
+        if let Err(refused) = self.allowed(&read, READ_SCOPE) {
+            return *refused;
+        }
+        let data = match path {
+            CATALOGUE => json!({"brokers": []}),
+            STATUS => json!({"accounts": [], "summary": {
+                "total": 0, "connected": 0, "authenticated": 0, "needs_reauth": 0,
+            }}),
+            _ => json!({"accounts": []}),
+        };
+        let mut list = json!({"status": "success", "data": data});
+        if path == CATALOGUE {
+            catalogue::tell(&mut list, self.accounts.brokers(), self.accounts.redirect());
+        } else {
+            // A vault not made yet is not an empty one.
+            match self.accounts.read_held().await {
+                Ok(held) => self.tell(&mut list, &held),
+                Err(why) => return refused(why),
+            };
+        }
+        answer(StatusCode::OK, list)
     }
 
     fn allowed(

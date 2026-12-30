@@ -640,3 +640,65 @@ fn the_secret_is_made_once_and_private() {
     flinttrade_engine::jwt::ensure_secret(&root).expect("kept");
     assert_eq!(std::fs::read_to_string(&file).expect("read"), first);
 }
+
+#[test]
+fn setup_keeps_the_vaults_password_once() {
+    let (desk, data) = Desk::with_account();
+    let session = token(&data);
+    let file = desk.dir.path().join("master_password");
+    let first = json!({"master_password": "0123456789abcdef"});
+
+    refused(
+        &desk.post("setup/vault", None, &first),
+        StatusCode::UNAUTHORIZED,
+        "A setup session is required.",
+    );
+    let daily = desk.post("login", None, &json!({"password": desk.password}));
+    refused(
+        &desk.post("setup/vault", Some(&token(&daily.body["data"])), &first),
+        StatusCode::UNAUTHORIZED,
+        "A setup session is required.",
+    );
+    for unfit in ["", "seven77", " 0123456789", &"x".repeat(4097)] {
+        refused(
+            &desk.post(
+                "setup/vault",
+                Some(&session),
+                &json!({"master_password": unfit}),
+            ),
+            StatusCode::BAD_REQUEST,
+            "Enter a master password of at least 8 characters.",
+        );
+        *desk.now.lock().expect("clock") += 61.0;
+    }
+    assert!(!file.exists());
+
+    let kept = desk.post("setup/vault", Some(&session), &first);
+    assert_eq!(
+        kept.body["data"],
+        json!({"opened": true, "already_present": false})
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&file).expect("file").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the user's own");
+    }
+
+    let other = json!({"master_password": "another-password"});
+    let again = desk.post("setup/vault", Some(&session), &other);
+    assert_eq!(again.body["data"]["already_present"], true);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("file"),
+        "0123456789abcdef"
+    );
+
+    // One that is there but can't be read is never written over.
+    std::fs::write(&file, [0xff_u8; 12]).expect("spoil");
+    refused(
+        &desk.post("setup/vault", Some(&session), &other),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "The vault could not be opened.",
+    );
+    assert_eq!(std::fs::read(&file).expect("file"), [0xff_u8; 12]);
+}

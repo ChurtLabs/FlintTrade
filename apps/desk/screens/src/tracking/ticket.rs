@@ -120,6 +120,10 @@ pub struct TicketForm {
     pub product_label: String,
     /// The product: `MIS · Intraday`.
     pub product: String,
+    /// The products to choose from, as `product` words them; none when the
+    /// instrument has one only.
+    #[serde(default)]
+    pub products: Vec<String>,
     /// The order type's label.
     pub order_type_label: String,
     /// The order types this layout offers: `LIMIT`.
@@ -204,6 +208,11 @@ pub enum TicketAction {
     },
     /// Chose the order type at `index` of [`TicketForm::order_types`].
     OrderType {
+        /// Its place in the list.
+        index: usize,
+    },
+    /// Chose the product at `index` of [`TicketForm::products`].
+    Product {
         /// Its place in the list.
         index: usize,
     },
@@ -426,8 +435,38 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
         ));
 
     // The product and the order types this layout offers.
-    let product = line(get(|t| t.product_label.clone()), get(|t| t.product.clone()))
-        .test_id("ticket-product");
+    let products_key = key.clone();
+    let product = dynamic(move || {
+        let (products, chosen) = shown.with(|t| (t.products.clone(), t.product.clone()));
+        if products.len() < 2 {
+            return line(get(|t| t.product_label.clone()), get(|t| t.product.clone()))
+                .test_id("ticket-product");
+        }
+        view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .test_id("ticket-product")
+            .child(
+                label(get(|t| t.product_label.clone()))
+                    .w(px(96.0))
+                    .flex_none(),
+            )
+            .child(view().flex_row().flex_wrap().flex_1().gap_1().children(
+                products.into_iter().enumerate().map(|(index, name)| {
+                    let on = name == chosen;
+                    chip(
+                        products_key.clone(),
+                        &format!("ticket-product-{index}"),
+                        move || name.clone(),
+                        move || on,
+                        || theme().primary,
+                        TicketAction::Product { index },
+                    )
+                    .into_element()
+                }),
+            ))
+    });
     let types_key = key.clone();
     let order_type = view()
         .flex_row()

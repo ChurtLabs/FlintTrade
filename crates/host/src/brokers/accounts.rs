@@ -407,8 +407,18 @@ impl Accounts {
     /// The accounts the vault holds at the brokers signed in to here, oldest
     /// first; none when it cannot be read.
     pub async fn held(self: &Arc<Self>) -> Vec<Held> {
+        self.read_held().await.unwrap_or_default()
+    }
+
+    /// The accounts the vault holds at the brokers signed in to here, oldest
+    /// first.
+    ///
+    /// # Errors
+    /// [`Refused::VaultClosed`] when the vault cannot be read, or Setup has
+    /// not made it yet.
+    pub async fn read_held(self: &Arc<Self>) -> Result<Vec<Held>, Refused> {
         let this = Arc::clone(self);
-        let read = blocking(move || {
+        blocking(move || {
             let accounts = this.open_vault()?.accounts();
             let accounts = accounts.map_err(|_| Refused::VaultClosed)?;
             let ours = accounts.into_iter().filter_map(|account| {
@@ -423,8 +433,8 @@ impl Accounts {
                 })
             });
             Ok(ours.collect())
-        });
-        read.await.unwrap_or_default()
+        })
+        .await
     }
 
     /// Whether an account at `broker` is held.

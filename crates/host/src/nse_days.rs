@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::data::nse_delivery::{self, Delivery};
-use flinttrade_core::data::nse_events::{self, Event, EventKind, Terms};
+use flinttrade_core::data::nse_events::{self, Event, EventKind, Term, Terms};
 use flinttrade_core::data::nse_settlement::{self, Settlement};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::nse_daily::DailyFileError;
@@ -395,6 +395,24 @@ fn parse(text: Option<&str>, key: &str, today: Date) -> Option<(String, (Date, D
     fits.then_some((named, (from, to)))
 }
 
+/// Whether an action changes what one share is, and so its price and volume.
+/// One whose words name nothing known may.
+pub(crate) fn changes_shares(purpose: &str) -> bool {
+    let does = Terms::read(purpose).does;
+    does.is_empty()
+        || does.iter().any(|term| {
+            matches!(
+                term,
+                Term::Split
+                    | Term::Consolidation
+                    | Term::Bonus
+                    | Term::Rights
+                    | Term::CapitalReduction
+                    | Term::Restructure
+            )
+        })
+}
+
 /// The routes.
 #[derive(Clone)]
 pub struct DailyRoutes {
@@ -426,6 +444,73 @@ impl DailyRoutes {
             events: Arc::new(Figures::new(base, clock, root)?),
             verifier: Arc::new(engine::verifier(root)),
         })
+    }
+
+    /// How many shares of each company are traded in a usual day: the average
+    /// of the days of `days` it traded on, `least` at the fewest. `None` when
+    /// the store refuses.
+    pub(crate) async fn usual_volumes(
+        &self,
+        days: (Date, Date),
+        least: usize,
+    ) -> Option<Vec<(String, u64)>> {
+        self.delivery.fill(days).await?;
+        let as_of = self.delivery.clock.now();
+        self.delivery
+            .with_store(move |store| store.usual(days, least, as_of))
+            .await
+    }
+
+    /// What NSE told of these companies on the days `told`, and the days with
+    /// no file. `None` when the store refuses.
+    pub(crate) async fn told(
+        &self,
+        symbols: Vec<String>,
+        told: (Date, Date),
+    ) -> Option<(Vec<Told>, Vec<Date>)> {
+        self.events.fill(told).await?;
+        let as_of = self.events.clock.now();
+        self.events
+            .with_store(move |store| {
+                let mut found = Vec::new();
+                for symbol in &symbols {
+                    found.extend(store.read(symbol, told, as_of)?);
+                }
+                Ok((found, store.missing(told)?))
+            })
+            .await
+    }
+
+    /// The corporate actions with a day in `days`, as told on the days
+    /// `told`. `None` when nothing can be said.
+    pub(crate) async fn actions(
+        &self,
+        days: (Date, Date),
+        told: (Date, Date),
+    ) -> Option<Vec<(String, String)>> {
+        self.events.fill(told).await?;
+        self.events
+            .with_store(move |store| store.actions(days, told))
+            .await?
+    }
+
+    /// What NSE wrote of `day` that moves the price of `symbol` for no one's
+    /// loss or gain; `None` when that day's file is not to be had.
+    pub(crate) async fn breaks(&self, symbol: &str, day: Date) -> Option<Vec<String>> {
+        self.events.fill((day, day)).await?;
+        let as_of = self.events.clock.now();
+        let symbol = symbol.to_owned();
+        let read = move |events: &mut Events| {
+            let is_kept = events.missing((day, day))?.is_empty();
+            Ok(is_kept.then(|| flinttrade_lab::breaks(events, &symbol, (day, day), as_of)))
+        };
+        let mut found = self
+            .events
+            .with_store(read)
+            .await??
+            .inspect_err(|error| eprintln!("flinttrade-host: {error}"))
+            .ok()?;
+        Some(found.remove(&day).unwrap_or_default())
     }
 
     /// Whether `method` on `path` is answered here.
@@ -552,7 +637,7 @@ fn told(found: &Told) -> Value {
         }
         EventKind::Meeting => json!({
             "moved_from": day(event.moved_from),
-            "for_results": event.purpose.to_ascii_lowercase().contains("financial results"),
+            "for_results": event.is_for_results(),
         }),
         EventKind::Results => json!({}),
     };

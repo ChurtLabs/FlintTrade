@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_engine::Response as Answer;
@@ -25,59 +24,33 @@ use hyper::body::Incoming;
 use serde_json::{Value, json};
 
 use crate::engine;
-use crate::link::{AccessToken, decode};
+use crate::link::decode;
 use crate::listed::{ListedBook, named, refuse, success};
 use crate::prices::{PriceService, query};
 use crate::proxy::Body;
+use crate::upstox::{Fault, Upstox, number};
 
 /// The figures' path.
 pub const RESULTS_PATH: &str = "/api/v1/prices/results";
-/// How long one ask may take.
-const CALL_LIMIT: Duration = Duration::from_secs(15);
 /// The most bytes read of an answer.
 const ANSWER_LIMIT: usize = 1 << 20;
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Why there are no figures to give.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fault {
-    /// Upstox did not answer, or not in its shape.
-    Unavailable,
-    /// No Upstox account is signed in, or Upstox refused it.
-    SignIn,
-    /// Upstox's limit on asks is reached.
-    TooMany,
-    /// There are none for this share.
-    None,
-}
-
-impl Fault {
-    fn answer(self) -> Answer {
-        let (status, code) = match self {
-            Self::Unavailable => (StatusCode::BAD_GATEWAY, "results_unavailable"),
-            Self::SignIn => (StatusCode::CONFLICT, "results_sign_in_needed"),
-            Self::TooMany => (StatusCode::TOO_MANY_REQUESTS, "results_busy"),
-            Self::None => (StatusCode::NOT_FOUND, "no_results"),
-        };
-        refuse(status, code)
-    }
+fn refused(fault: Fault) -> Answer {
+    let (status, code) = match fault {
+        Fault::Unavailable => (StatusCode::BAD_GATEWAY, "results_unavailable"),
+        Fault::SignIn => (StatusCode::CONFLICT, "results_sign_in_needed"),
+        Fault::TooMany => (StatusCode::TOO_MANY_REQUESTS, "results_busy"),
+        Fault::None => (StatusCode::NOT_FOUND, "no_results"),
+    };
+    refuse(status, code)
 }
 
 /// One period's figures, by [`FIGURES`]' order.
 type Figures = [Option<Decimal>; 3];
 const FIGURES: [&str; 3] = ["revenue", "operating_profit", "net_profit"];
-
-fn number(value: &Value) -> Option<Decimal> {
-    let Value::Number(number) = value else {
-        return None;
-    };
-    let text = number.to_string();
-    text.parse()
-        .ok()
-        .or_else(|| Decimal::from_scientific(&text).ok())
-}
 
 /// The month a period ended in, `(2026, 9)` for `Sep 2026`.
 fn ended(period: &str) -> Option<(u16, usize)> {
@@ -114,10 +87,8 @@ fn read(answer: &[u8]) -> Option<BTreeMap<(u16, usize), Figures>> {
 /// The figures' route.
 #[derive(Clone)]
 pub struct ResultsRoutes {
-    base: String,
-    http: reqwest::Client,
+    upstox: Upstox,
     book: Arc<ListedBook>,
-    prices: Arc<PriceService>,
     verifier: Arc<JwtVerifier>,
 }
 
@@ -141,13 +112,8 @@ impl ResultsRoutes {
         root: &Path,
     ) -> anyhow::Result<Self> {
         Ok(Self {
-            base: base.trim_end_matches('/').to_owned(),
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(CALL_LIMIT)
-                .build()?,
+            upstox: Upstox::new(base, prices)?,
             book,
-            prices,
             verifier: Arc::new(engine::verifier(root)),
         })
     }
@@ -208,7 +174,7 @@ impl ResultsRoutes {
             return refuse(StatusCode::SERVICE_UNAVAILABLE, "price_shares_unavailable");
         };
         let Some(share) = listed.share(symbol) else {
-            return Fault::None.answer();
+            return refused(Fault::None);
         };
         let path = format!(
             "/v2/fundamentals/{}/income-statement?type={statement}&time_period={period}",
@@ -224,49 +190,18 @@ impl ResultsRoutes {
                 "unit": "crore",
                 "results": periods.iter().map(row).collect::<Vec<_>>(),
             })),
-            Err(fault) => fault.answer(),
+            Err(fault) => refused(fault),
         }
     }
 
     async fn figures(&self, path: &str) -> Result<BTreeMap<(u16, usize), Figures>, Fault> {
-        let token = self
-            .prices
-            .hubs()
-            .into_iter()
-            .find_map(|(_, hub)| hub.usable_token())
-            .ok_or(Fault::SignIn)?;
-        let periods = read(&self.get(path, &token).await?).ok_or(Fault::Unavailable)?;
+        let token = self.upstox.token()?;
+        let answer = self.upstox.get(path, &token, ANSWER_LIMIT).await?;
+        let periods = read(&answer).ok_or(Fault::Unavailable)?;
         if periods.is_empty() {
             return Err(Fault::None);
         }
         Ok(periods)
-    }
-
-    async fn get(&self, path: &str, token: &AccessToken) -> Result<Vec<u8>, Fault> {
-        let mut bearer = http::HeaderValue::from_str(&format!("Bearer {}", token.expose()))
-            .map_err(|_| Fault::SignIn)?;
-        bearer.set_sensitive(true);
-        let request = self
-            .http
-            .get(format!("{}{path}", self.base))
-            .header(http::header::AUTHORIZATION, bearer)
-            .header(http::header::ACCEPT, "application/json");
-        let mut response = request.send().await.map_err(|_| Fault::Unavailable)?;
-        match response.status() {
-            StatusCode::OK => {}
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Fault::SignIn),
-            StatusCode::TOO_MANY_REQUESTS => return Err(Fault::TooMany),
-            StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND => return Err(Fault::None),
-            _ => return Err(Fault::Unavailable),
-        }
-        let mut answer = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| Fault::Unavailable)? {
-            if answer.len() + chunk.len() > ANSWER_LIMIT {
-                return Err(Fault::Unavailable);
-            }
-            answer.extend_from_slice(&chunk);
-        }
-        Ok(answer)
     }
 }
 

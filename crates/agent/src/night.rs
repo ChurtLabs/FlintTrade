@@ -28,6 +28,8 @@ pub const NEW_A_WEEK: usize = 5;
 /// When the report is due, in India.
 pub const REPORT_DUE: Time = time::macros::time!(07:00);
 
+/// How long an idea with no new version rests before it is tested again on the
+/// days that came since.
 const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// When the run may start tests.
@@ -139,6 +141,8 @@ pub enum Left {
     Stopped,
     /// It would have tried too many new versions this week.
     WeekFull,
+    /// It has no new version and was tested less than seven days ago.
+    NothingNew,
 }
 
 /// What the night did, for the user to read in the morning.
@@ -163,6 +167,8 @@ pub struct Night<'a> {
     /// The most new versions an idea may try in seven days, such as
     /// [`NEW_A_WEEK`].
     pub new_a_week: usize,
+    /// When an idea was last tested to the end, if ever.
+    pub last_tested: &'a dyn Fn(&str) -> Option<IstDateTime>,
     /// The time now.
     pub now: &'a dyn Fn() -> IstDateTime,
     /// Whether the user pressed stop.
@@ -199,10 +205,18 @@ pub fn run(
             Some(Left::Stopped)
         } else if !night.window.holds(now) {
             Some(Left::NoTime)
-        } else if week_full(&*record, &idea, &versions, now, night.new_a_week)? {
-            Some(Left::WeekFull)
         } else {
-            None
+            let week = Week::of(&*record, &idea, now, night.new_a_week)?;
+            let new: BTreeSet<&String> = versions.iter().filter(|v| !week.knows(v)).collect();
+            let rested = (night.last_tested)(&idea)
+                .is_none_or(|at| now.unix_millis() - at.unix_millis() >= WEEK_MS);
+            if new.len() > week.room {
+                Some(Left::WeekFull)
+            } else if new.is_empty() && !versions.is_empty() && !rested {
+                Some(Left::NothingNew)
+            } else {
+                None
+            }
         };
         if let Some(left) = left {
             report.left.push((idea, left));
@@ -232,23 +246,54 @@ pub fn run(
     Ok(report)
 }
 
-/// Whether these versions would take an idea past its new versions a week.
-/// Trying an old version again costs nothing, since it is counted already.
-fn week_full(
-    record: &dyn TryHistory,
-    idea: &str,
-    versions: &[String],
-    now: IstDateTime,
-    most: usize,
-) -> Result<bool, RecordError> {
-    let tried = record.first_tries(idea)?;
-    let since = now.unix_millis() - WEEK_MS;
-    let recent = tried.iter().filter(|(_, at)| *at > since).count();
-    let new: BTreeSet<&String> = versions
-        .iter()
-        .filter(|version| !tried.iter().any(|(old, _)| old == *version))
-        .collect();
-    Ok(!new.is_empty() && recent + new.len() > most)
+/// What an idea has tried, and how much it may still try this week.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Week {
+    known: BTreeSet<String>,
+    /// How many new versions it may still try. Trying an old one again costs
+    /// nothing, since it is counted already.
+    pub room: usize,
+}
+
+impl Week {
+    /// Looks `idea` up in the record, at `most` new versions in seven days.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError`] when the record can't be read.
+    pub fn of(
+        record: &dyn TryHistory,
+        idea: &str,
+        now: IstDateTime,
+        most: usize,
+    ) -> Result<Self, RecordError> {
+        let tried = record.first_tries(idea)?;
+        let since = now.unix_millis() - WEEK_MS;
+        let recent = tried.iter().filter(|(_, at)| *at > since).count();
+        Ok(Self {
+            known: tried.into_iter().map(|(version, _)| version).collect(),
+            room: most.saturating_sub(recent),
+        })
+    }
+
+    /// Whether the idea has tried `version` before.
+    #[must_use]
+    pub fn knows(&self, version: &str) -> bool {
+        self.known.contains(version)
+    }
+
+    /// `versions` without the new ones there is no room for. They wait for
+    /// another week, in the same order.
+    #[must_use]
+    pub fn fit<T>(&self, versions: Vec<(String, T)>) -> Vec<(String, T)> {
+        let mut room = self.room;
+        versions
+            .into_iter()
+            .filter(|(name, _)| {
+                self.knows(name) || room.checked_sub(1).map(|left| room = left).is_some()
+            })
+            .collect()
+    }
 }
 
 /// The record a challenger sees. It takes only the versions the challenger

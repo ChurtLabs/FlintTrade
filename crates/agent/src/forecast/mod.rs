@@ -19,7 +19,7 @@ use std::fmt;
 
 pub use days::{Answer, Hours, MONTH, Question, question_now, questions};
 pub use methods::{DayWeekMonth, ForecastError, Inputs, Learned, Method, Rule, Trees, Weighted};
-pub(crate) use prove::idea;
+pub use prove::idea;
 pub use prove::{Proof, Rivals, Scored, prove, sealed_check};
 
 use crate::forms::Forecast;

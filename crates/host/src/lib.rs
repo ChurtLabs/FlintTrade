@@ -24,25 +24,32 @@
 
 pub mod address;
 pub mod backups;
+pub mod brief;
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
 pub mod engine;
 pub mod history;
 pub mod holidays;
+pub mod journal;
 pub mod link;
 pub mod listed;
 mod local;
 pub mod nse_days;
 pub mod nse_lists;
+pub mod overnight;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
 pub mod reports;
 pub mod results;
+pub mod scan;
 pub mod signin;
+pub mod status;
 pub mod strategy_tests;
 pub mod terminal;
+pub mod updates;
+mod upstox;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -59,20 +66,26 @@ use tokio::sync::watch;
 
 use crate::address::AddressRoutes;
 use crate::backups::BackupRoutes;
+use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
+use crate::journal::JournalRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::listed::ListedRoutes;
 use crate::nse_days::DailyRoutes;
+use crate::overnight::Overnight;
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
 use crate::reports::ReportRoutes;
 use crate::results::ResultsRoutes;
+use crate::scan::ScanRoutes;
 use crate::signin::SignInRoutes;
+use crate::status::StatusRoutes;
 use crate::strategy_tests::StrategyTests;
 use crate::terminal::{Route, Terminal};
+use crate::updates::UpdateRoutes;
 
 /// What the host answers with.
 #[derive(Clone)]
@@ -87,11 +100,17 @@ pub struct Host {
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
+    updates: Option<Arc<UpdateRoutes>>,
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
+    scan: Option<ScanRoutes>,
+    brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
+    overnight: Option<Overnight>,
+    status: Option<Arc<StatusRoutes>>,
+    journal: Option<Arc<JournalRoutes>>,
 }
 
 impl Host {
@@ -118,11 +137,17 @@ impl Host {
             sign_in: None,
             recorder: None,
             brokers: None,
+            updates: None,
             listed: None,
             history: None,
             daily: None,
             results: None,
+            scan: None,
+            brief: None,
             strategy_tests: None,
+            overnight: None,
+            status: None,
+            journal: None,
         }
     }
 
@@ -174,6 +199,28 @@ impl Host {
         self.upstream.clone()
     }
 
+    /// Serves the update routes too.
+    #[must_use]
+    pub fn with_updates(mut self, routes: UpdateRoutes) -> Self {
+        self.updates = Some(Arc::new(routes));
+        self
+    }
+
+    /// Answers how the engine stands with `routes` instead of Flask.
+    #[must_use]
+    pub fn with_status(mut self, routes: StatusRoutes) -> Self {
+        self.status = Some(Arc::new(routes));
+        self
+    }
+
+    /// Answers the trade journal and the audit log with `routes` instead of
+    /// Flask.
+    #[must_use]
+    pub fn with_journal(mut self, routes: JournalRoutes) -> Self {
+        self.journal = Some(Arc::new(routes));
+        self
+    }
+
     /// Serves the live price routes from `prices` too.
     #[must_use]
     pub fn with_prices(mut self, prices: Arc<PriceService>) -> Self {
@@ -209,6 +256,20 @@ impl Host {
         self
     }
 
+    /// Writes the morning brief's question and keeps its answer.
+    #[must_use]
+    pub fn with_brief(mut self, routes: BriefRoutes) -> Self {
+        self.brief = Some(routes);
+        self
+    }
+
+    /// Ranks NSE's shares by their live prices.
+    #[must_use]
+    pub fn with_scan(mut self, routes: ScanRoutes) -> Self {
+        self.scan = Some(routes);
+        self
+    }
+
     /// Serves companies' result figures.
     #[must_use]
     pub fn with_results(mut self, routes: ResultsRoutes) -> Self {
@@ -220,6 +281,13 @@ impl Host {
     #[must_use]
     pub fn with_strategy_tests(mut self, routes: StrategyTests) -> Self {
         self.strategy_tests = Some(routes);
+        self
+    }
+
+    /// Tests versions of strategies and models while the markets are closed.
+    #[must_use]
+    pub fn with_overnight(mut self, routes: Overnight) -> Self {
+        self.overnight = Some(routes);
         self
     }
 
@@ -254,7 +322,7 @@ impl Host {
         request.headers_mut().remove(LINK_HEADER);
         // Before the engine, which would hand a mode change on to Flask.
         if let Some(sign_in) = &self.sign_in
-            && SignInRoutes::serves(request.method(), request.uri().path())
+            && sign_in.serves(request.method(), request.uri().path())
         {
             return sign_in.handle(request, peer).await;
         }
@@ -273,10 +341,25 @@ impl Host {
         {
             return reports.handle(request, peer).await;
         }
+        if let Some(updates) = &self.updates
+            && UpdateRoutes::serves(request.uri().path())
+        {
+            return updates.handle(request, peer).await;
+        }
         if let Some(address) = &self.address
             && AddressRoutes::serves(request.uri().path())
         {
             return address.handle(request, peer).await;
+        }
+        if let Some(status) = &self.status
+            && StatusRoutes::serves(request.uri().path())
+        {
+            return status.handle(request, peer).await;
+        }
+        if let Some(journal) = &self.journal
+            && JournalRoutes::serves(request.uri().path())
+        {
+            return journal.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())
@@ -303,10 +386,25 @@ impl Host {
         {
             return results.handle(request, peer).await;
         }
+        if let Some(brief) = &self.brief
+            && BriefRoutes::serves(request.uri().path())
+        {
+            return brief.handle(request, peer).await;
+        }
+        if let Some(scan) = &self.scan
+            && ScanRoutes::serves(request.method(), request.uri().path())
+        {
+            return scan.handle(request, peer).await;
+        }
         if let Some(tests) = &self.strategy_tests
             && StrategyTests::serves(request.uri().path())
         {
             return tests.handle(request, peer).await;
+        }
+        if let Some(overnight) = &self.overnight
+            && Overnight::serves(request.uri().path())
+        {
+            return overnight.handle(request, peer).await;
         }
         if let Some(listed) = &self.listed
             && listed.serves(request.method(), request.uri())

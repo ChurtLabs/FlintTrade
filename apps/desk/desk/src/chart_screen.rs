@@ -20,7 +20,7 @@
 //! cannot be turned on.
 
 use flinttrade_desk_core::chart_view::{
-    self, ChartState, INTERVALS, SPANS, Shape, Study, Style, Tool,
+    self, ChartState, DAY, INTERVALS, Shape, Span, Study, Style, Tool,
 };
 use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
 use flinttrade_screens::tracking::Choice;
@@ -44,7 +44,9 @@ pub struct LiveChart {
     name: String,
     /// The market's one-minute candles.
     minutes: Series,
-    /// The same in candles of the length the chart is set to.
+    /// The market's daily candles.
+    days: Series,
+    /// Those of the length the chart is set to.
     series: Series,
     cache: OptionCandles,
     /// Whether the market had prices for what it shows.
@@ -126,6 +128,7 @@ impl LiveChart {
                 bar_seconds: 60,
                 ..Series::default()
             },
+            days: Series::default(),
             series: Series {
                 bar_seconds: 60,
                 ..Series::default()
@@ -195,7 +198,11 @@ impl LiveChart {
     /// ([`series_for`]).
     pub fn show(&mut self, market: &Market, instrument: Instrument) {
         let (series, priced) = series_for(market, instrument, &mut self.cache);
-        self.series = series.grouped(self.state.setup().minutes);
+        self.days = market.day_series(instrument, &series);
+        self.series = match self.state.setup().minutes {
+            DAY => self.days.clone(),
+            minutes => series.grouped(minutes),
+        };
         self.minutes = series;
         self.priced = priced;
         self.name = instrument.symbol();
@@ -286,7 +293,11 @@ impl LiveChart {
                     return Changed::default();
                 };
                 state.set_minutes(minutes);
-                self.series = self.minutes.grouped(minutes);
+                self.series = if minutes == DAY {
+                    self.days.clone()
+                } else {
+                    self.minutes.grouped(minutes)
+                };
                 Changed::BOTH
             }
             ChartInput::Style { index } => {
@@ -304,7 +315,8 @@ impl LiveChart {
                 Changed::BOTH
             }
             ChartInput::Span { index } => {
-                let Some(&span) = SPANS.get(index) else {
+                let offered = Span::offered(series.is_daily());
+                let Some(&(span, _)) = offered.get(index) else {
                     return Changed::default();
                 };
                 state.show_span(series, span);
@@ -441,11 +453,9 @@ impl LiveChart {
                 words::LATEST,
                 self.state.right_offset().abs() > f32::EPSILON,
             ),
-            spans: SPANS
+            spans: Span::offered(self.series.is_daily())
                 .into_iter()
-                .map(|span| {
-                    span.map_or_else(|| words::EVERY_CANDLE.to_owned(), words::minutes_short)
-                })
+                .map(|(_, name)| name.to_owned())
                 .collect(),
             signals: self
                 .offer

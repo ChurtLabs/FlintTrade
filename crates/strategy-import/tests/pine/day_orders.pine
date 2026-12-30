@@ -1,0 +1,9 @@
+//@version=6
+strategy("Day orders", overlay=true, initial_capital=100000)
+maxidf = input(4, "Max orders a day")
+strategy.risk.max_intraday_filled_orders(maxidf)
+late = hour >= 15
+if strategy.position_size == 0 and close > open and not late
+    strategy.entry("L", strategy.long)
+if strategy.position_size > 0 and close < open or late
+    strategy.close("L")

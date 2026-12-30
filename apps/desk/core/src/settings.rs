@@ -12,6 +12,7 @@
 //! A file that cannot be read is ignored and the default used.
 
 use std::{
+    collections::BTreeSet,
     io,
     path::{Path, PathBuf},
 };
@@ -113,6 +114,9 @@ pub struct Prefs {
     /// key is never saved here: the desk holds it in memory only.
     #[serde(default)]
     pub studio_url: String,
+    /// The Learn lessons marked as read, by their ids.
+    #[serde(default)]
+    pub lessons_read: BTreeSet<String>,
 }
 
 /// The engine's address until the settings file names another.
@@ -150,6 +154,7 @@ impl Default for Prefs {
             close_to_tray: true,
             engine_url: default_engine_url(),
             studio_url: String::new(),
+            lessons_read: BTreeSet::new(),
         }
     }
 }
@@ -501,6 +506,7 @@ mod tests {
                     close_to_tray: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),
                     studio_url: String::new(),
+                    lessons_read: BTreeSet::new(),
                     ticker: true,
                 },
                 "{text}"

@@ -17,8 +17,11 @@ use crate::chrome::token;
 use crate::look::LOOK_TOKENS;
 
 /// What the widget draws.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Straddle {
+    /// What the options are written on.
+    #[serde(default)]
+    pub underlyings: Option<Choices>,
     /// The straddle at the money or custom.
     pub strategies: Choices,
     /// The views.
@@ -66,6 +69,7 @@ pub(super) fn draw(key: String, straddle: Memo<Straddle>) -> AnyElement {
     let controls = computed(move || {
         straddle.with(|s| {
             (
+                s.underlyings.clone(),
                 s.strategies.clone(),
                 s.tabs.clone(),
                 s.expiry.clone(),
@@ -84,17 +88,19 @@ pub(super) fn draw(key: String, straddle: Memo<Straddle>) -> AnyElement {
         .size_full()
         .flex_col()
         .child(dynamic(move || {
-            let (strategies, tabs, expiry, legs, sides, lots) = controls.get();
+            let (underlyings, strategies, tabs, expiry, legs, sides, lots) = controls.get();
             options::controls()
                 .child(
                     options::row()
+                        .children(underlyings.map(|u| options::choices(&key, u)))
                         .child(options::choices(&key, strategies))
                         .child(options::pick(&key, tabs))
                         .children(expiry.map(|e| options::choices(&key, e)))
                         .children(legs.into_iter().map(|s| options::stepper(&key, s)))
                         .child(view().flex_1())
                         .child(options::choices(&key, sides))
-                        .child(options::stepper(&key, lots)),
+                        // No lots to set while there are no prices.
+                        .children((!lots.label.is_empty()).then(|| options::stepper(&key, lots))),
                 )
                 .into_element()
         }))
@@ -243,6 +249,7 @@ mod tests {
             }],
         };
         let s = Straddle {
+            underlyings: Some(Choices::default()),
             strategies: choices(Group::Strategy),
             tabs: choices(Group::Tab),
             legs: Vec::new(),

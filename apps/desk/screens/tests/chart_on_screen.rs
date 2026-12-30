@@ -590,7 +590,7 @@ fn scalper(hotkeys: bool) -> Screen {
 }
 
 #[test]
-fn the_scalper_shows_its_charts_cards_and_mode() {
+fn the_past_shows_its_charts_cards_and_mode() {
     let (mut app, _, _, _) = start(scalper(false));
     for words in [
         "Practice: orders go to the engine's Practice account.",

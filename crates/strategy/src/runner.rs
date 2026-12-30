@@ -51,7 +51,7 @@ pub struct Skipped {
 }
 
 /// Why an order was not asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipReason {
     /// Its size was missing, zero or below, or bought less than one lot.
@@ -62,10 +62,12 @@ pub enum SkipReason {
     NoEquity,
     /// As many entries are open as the strategy allows.
     TooManyOpen,
-    /// The day's entries are used up.
+    /// The day's entries or orders are used up.
     TooManyToday,
     /// It is past the time for new entries.
     TooLate,
+    /// The strategy lost as much as its limits allow.
+    LostTooMuch,
 }
 
 /// Why a strategy was stopped.
@@ -229,8 +231,72 @@ struct Progress {
     entries_today: u32,
     /// Entries, and parts of entries, closed so far.
     closed_trades: u64,
+    #[serde(default)]
+    results: Results,
     /// When the open position was opened, and the candles since.
     trade: Option<(IstDateTime, u64)>,
+    /// Orders filled on the day of the last candle.
+    #[serde(default)]
+    orders_today: u32,
+    /// The money at the last candle, and its highest of the day and in all.
+    #[serde(default)]
+    money: Option<Decimal>,
+    #[serde(default)]
+    day_best: Option<Decimal>,
+    #[serde(default)]
+    best: Option<Decimal>,
+    /// Whether a limit ended the day, and the strategy.
+    #[serde(default)]
+    day_over: Option<SkipReason>,
+    #[serde(default)]
+    is_over: bool,
+}
+
+/// How closed trades went, before charges.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Results {
+    /// Entries still open: their numbers, prices and units.
+    open: Vec<(u64, Decimal, Decimal)>,
+    won: u64,
+    lost: u64,
+    profit: Decimal,
+    last: Option<Decimal>,
+    /// When the last one closed, and the candles since.
+    closed: Option<(IstDateTime, u64)>,
+}
+
+impl Results {
+    fn read(&mut self, updates: &[OrderUpdate]) {
+        for update in updates {
+            let OrderState::Filled(fill) = &update.state else {
+                continue;
+            };
+            if fill.reason == FillReason::Entry {
+                self.open.push((fill.entry, fill.price, fill.units));
+                continue;
+            }
+            self.closed = Some((fill.time, 0));
+            let Some(at) = self.open.iter().position(|open| open.0 == fill.entry) else {
+                continue;
+            };
+            let (_, entry, units) = &mut self.open[at];
+            // The closing order sells what was bought.
+            let gain = match fill.side {
+                Side::Sell => fill.price.checked_sub(*entry),
+                Side::Buy => entry.checked_sub(fill.price),
+            };
+            let gain = gain.and_then(|gain| gain.checked_mul(fill.units));
+            *units -= fill.units.min(*units);
+            if units.is_zero() {
+                self.open.remove(at);
+            }
+            let Some(gain) = gain else { continue };
+            self.won += u64::from(gain > Decimal::ZERO);
+            self.lost += u64::from(gain < Decimal::ZERO);
+            self.profit = self.profit.saturating_add(gain);
+            self.last = Some(gain);
+        }
+    }
 }
 
 /// A run set aside, to carry on after a restart.
@@ -348,9 +414,11 @@ impl Runner {
         self.start(candle)?;
         self.read_account(candle, account, updates);
         self.carry_remembered();
+        let shut = self.limits(account, updates);
         let mut turn = Turn {
             candle,
             account,
+            shut,
             asked: Decision::default(),
         };
         // The rules are lent out while they run, so they can change the
@@ -359,6 +427,9 @@ impl Runner {
         let ran = self.block(&rules, &mut turn);
         self.program.rules = rules;
         ran?;
+        if self.progress.is_over || self.progress.day_over.is_some() {
+            self.flatten(&mut turn);
+        }
         self.square_off(&mut turn);
         self.end()?;
         Ok(turn.asked)
@@ -433,6 +504,9 @@ impl Runner {
         let new_day = progress.last_candle.is_none_or(|last| last.date() != date);
         if new_day {
             progress.entries_today = 0;
+            progress.orders_today = 0;
+            progress.day_best = progress.money;
+            progress.day_over = None;
         }
         progress.first_candle.get_or_insert(candle.open_time);
         progress.last_candle = Some(candle.open_time);
@@ -481,6 +555,31 @@ impl Runner {
         #[allow(clippy::cast_precision_loss)] // far below 2^53
         let closed = self.progress.closed_trades as f64;
         self.table.set(EQUITY_COLUMN + 1, Value::Number(closed));
+        let results = &mut self.progress.results;
+        if let Some((closed_at, candles)) = &mut results.closed {
+            *candles += u64::from(candle.open_time > *closed_at);
+        }
+        results.read(updates);
+        if let Some((closed_at, candles)) = &mut results.closed
+            && *candles == 0
+        {
+            *candles = u64::from(candle.open_time > *closed_at);
+        }
+        #[allow(clippy::cast_precision_loss)] // far below 2^53
+        let words = [
+            Some(results.won as f64),
+            Some(results.lost as f64),
+            Some(to_f64(results.profit)),
+            results.last.map(to_f64),
+            results.closed.map(|(_, candles)| candles as f64),
+            Some(f64::from(
+                account.position.as_ref().map_or(0, |p| p.entries),
+            )),
+        ];
+        for (offset, value) in words.into_iter().enumerate() {
+            let value = Value::from_number(value);
+            self.table.set(EQUITY_COLUMN + 2 + offset, value);
+        }
         let Some(position) = &account.position else {
             self.progress.trade = None;
             self.table.set(ACCOUNT_COLUMN, Value::Number(0.0));
@@ -624,6 +723,9 @@ impl Runner {
     }
 
     fn enter(&mut self, entry: &Enter, turn: &mut Turn<'_>) -> Result<(), SkipReason> {
+        if let Some(reason) = turn.shut {
+            return Err(reason);
+        }
         let rules = &self.program.exits;
         let now = minute_of(turn.candle.close_time);
         // The candle's day, not the clock's: one closing at midnight is late.
@@ -785,15 +887,69 @@ impl Runner {
         if !late && minute_of(turn.candle.close_time) < clock.minutes() {
             return;
         }
-        if !turn.account.waiting.is_empty() {
-            self.ask(turn, Ask::Cancel { id: None });
+        self.flatten(turn);
+    }
+
+    /// Follows the account against the strategy's limits, and answers why no
+    /// entry may be taken on this candle, if so.
+    fn limits(&mut self, account: &Account, updates: &[OrderUpdate]) -> Option<SkipReason> {
+        let limits = &self.program.limits;
+        let progress = &mut self.progress;
+        let day = progress.last_candle.map(|candle| candle.date());
+        progress.orders_today += count_orders(updates, day);
+        let most = |code: &Code| code.value(&self.table).number().and_then(to_decimal);
+        if let Some(code) = &limits.orders_per_day
+            && most(code).is_none_or(|most| Decimal::from(progress.orders_today) >= most)
+        {
+            progress.day_over.get_or_insert(SkipReason::TooManyToday);
+        }
+        if limits.day_loss.is_none() && limits.drawdown.is_none() {
+            return progress.day_over;
+        }
+        let Some(money) = account.equity else {
+            return Some(SkipReason::NoEquity);
+        };
+        progress.money = Some(money);
+        let day_best = progress.day_best.map_or(money, |best| best.max(money));
+        let best = progress.best.map_or(money, |best| best.max(money));
+        progress.day_best = Some(day_best);
+        progress.best = Some(best);
+        // A limit that can't be worked out counts as reached.
+        let is_reached = |limit: &Option<(bool, Code)>, best: Decimal| {
+            limit.as_ref().is_some_and(|(is_percent, code)| {
+                let most = most(code).and_then(|most| {
+                    if *is_percent {
+                        most.checked_mul(best)?.checked_div(Decimal::ONE_HUNDRED)
+                    } else {
+                        Some(most)
+                    }
+                });
+                let lost = best.checked_sub(money);
+                most.zip(lost).is_none_or(|(most, lost)| lost >= most)
+            })
+        };
+        if is_reached(&limits.day_loss, day_best) {
+            progress.day_over = Some(SkipReason::LostTooMuch);
+        }
+        progress.is_over |= is_reached(&limits.drawdown, best);
+        if progress.is_over {
+            return Some(SkipReason::LostTooMuch);
+        }
+        progress.day_over
+    }
+
+    /// Cancels every waiting entry and closes the position, whatever the
+    /// rules asked for.
+    fn flatten(&mut self, turn: &mut Turn<'_>) {
+        let nothing = Ask::Cancel { id: None };
+        if !turn.account.waiting.is_empty() && !turn.has_asked(&nothing) {
+            self.ask(turn, nothing);
         }
         let all = Ask::Close {
             id: None,
             part: None,
         };
-        let closing = |request: &OrderRequest| request.ask == all;
-        if turn.account.position.is_some() && !turn.asked.requests.iter().any(closing) {
+        if turn.account.position.is_some() && !turn.has_asked(&all) {
             self.ask(turn, all);
         }
     }
@@ -803,6 +959,8 @@ impl Runner {
 struct Turn<'a> {
     candle: &'a Candle,
     account: &'a Account,
+    /// Why no entry may be taken, if so.
+    shut: Option<SkipReason>,
     asked: Decision,
 }
 
@@ -813,6 +971,10 @@ impl Turn<'_> {
         self.account.position.is_some()
             || !self.account.waiting.is_empty()
             || self.entry_ids().next().is_some()
+    }
+
+    fn has_asked(&self, ask: &Ask) -> bool {
+        self.asked.requests.iter().any(|r| r.ask == *ask)
     }
 
     fn entry_ids(&self) -> impl Iterator<Item = &str> {
@@ -894,6 +1056,25 @@ fn count_entries(updates: &[OrderUpdate], day: Date) -> u32 {
             if fill.reason == FillReason::Entry && fill.time.date() == day)
     });
     u32::try_from(entries.count()).unwrap_or(u32::MAX)
+}
+
+/// Orders filled on `day`. An entry the other way fills once, though it also
+/// closes, and so does one close of several entries.
+fn count_orders(updates: &[OrderUpdate], day: Option<Date>) -> u32 {
+    let mut closes = Vec::new();
+    let orders = updates.iter().filter(|update| match &update.state {
+        OrderState::Filled(fill) if Some(fill.time.date()) == day => match fill.reason {
+            FillReason::Reverse => false,
+            FillReason::Close => {
+                let is_new = !closes.contains(&update.number);
+                closes.push(update.number);
+                is_new
+            }
+            _ => true,
+        },
+        _ => false,
+    });
+    u32::try_from(orders.count()).unwrap_or(u32::MAX)
 }
 
 /// Entries, or parts of them, that were closed.

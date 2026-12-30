@@ -428,6 +428,7 @@ fn local_only_families_are_refused_for_every_method() {
         "/v1/services/connections",
         "/v1/backups/restore",
         "/v1/reports/send",
+        "/v1/updates/install",
         "/v1/address/look",
         "/v1/knowledge/x",
         "/api/v1/decision-model/studio",

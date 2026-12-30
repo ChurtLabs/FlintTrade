@@ -8,11 +8,10 @@
 //!
 //! Every figure is worked out by `flinttrade-core` in
 //! [`crate::straddle_view`]; this only draws. Nothing here places an order.
-//! There is one underlying, so the widget reads the same on every link
-//! colour; its colour is kept for when there are more. In Practice with
-//! Upstox connected it reads the candles the desk has built from the live
-//! prices since it first asked for these strikes. Its screen is NSH's
-//! ([`crate::screen_host`]).
+//! The options are those of the underlying its link colour follows, or of its
+//! own while it is not linked. In Practice with Upstox connected it reads the
+//! day's candles from the open for the strikes near the money, and the live
+//! prices after them. Its screen is NSH's ([`crate::screen_host`]).
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -40,17 +39,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::SaveRequest;
-use super::open_interest::{LIVE_EVERY, live_due};
+use super::open_interest::{LIVE_EVERY, live_due, shown_underlying, underlying_choices};
 use crate::{
     chain_view::{streamed_strikes, wanted},
-    feed::STRIKE_STEP,
-    instrument::LinkBus,
+    instrument::{Instrument, LinkBus},
     look::Appearance,
     market::Market,
     plot_screen::{PlotSpec, per_slot},
     screen_host::{self, Mount, ScreenPanel},
     straddle_view::{self, Legs, Now, Session, StraddleView, Strategy},
-    underlying::{Strike, Underlying},
+    underlying::{Strike, Underlying, offered, step_along, strike_label},
 };
 
 /// The name the layout knows this panel by.
@@ -99,9 +97,15 @@ pub struct Settings {
     /// The at-the-money straddle or the custom legs.
     #[serde(default)]
     pub strategy: Strategy,
+    /// What the options are written on, while the widget is not linked.
+    #[serde(default = "default_underlying")]
+    pub underlying: Underlying,
     /// The custom legs; none until first picked.
     #[serde(default)]
     pub legs: Option<Legs>,
+    /// What the custom legs were picked on.
+    #[serde(default = "default_underlying")]
+    pub legs_on: Underlying,
     /// Short or long, for the day P&L.
     #[serde(default = "default_side")]
     pub side: Side,
@@ -117,6 +121,10 @@ pub struct Settings {
     /// A ring where the strike at the money moved.
     #[serde(default = "default_moves")]
     pub moves: bool,
+}
+
+const fn default_underlying() -> Underlying {
+    Underlying::NIFTY
 }
 
 const fn default_moves() -> bool {
@@ -136,7 +144,9 @@ impl Default for Settings {
         Self {
             tab: Tab::default(),
             strategy: Strategy::default(),
+            underlying: default_underlying(),
             legs: None,
+            legs_on: default_underlying(),
             side: default_side(),
             lots: default_lots(),
             future: false,
@@ -158,31 +168,15 @@ impl Settings {
         s
     }
 
-    /// The custom legs, or a straddle at `atm` when none were picked.
+    /// The custom legs, or a straddle at the money when none were picked on
+    /// this underlying or its options no longer have those strikes.
     #[must_use]
-    pub fn legs_or(self, atm: u32) -> Legs {
-        self.legs.unwrap_or(Legs::straddle(atm))
+    pub fn legs_for(self, now: &Now) -> Legs {
+        let listed = |strike| now.listed.binary_search(&strike).is_ok();
+        self.legs
+            .filter(|l| self.legs_on == now.underlying && listed(l.call) && listed(l.put))
+            .unwrap_or_else(|| Legs::straddle(now.atm()))
     }
-}
-
-/// `strike` moved `steps` strikes, kept on the chain.
-#[must_use]
-pub fn step_strike(strike: u32, steps: i32, lowest: u32, highest: u32) -> u32 {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let step = STRIKE_STEP as i64;
-    let moved = i64::from(strike) + i64::from(steps) * step;
-    u32::try_from(moved.clamp(i64::from(lowest), i64::from(highest))).unwrap_or(strike)
-}
-
-/// The lowest and highest strikes with a price `now`, and the strike at
-/// the money.
-fn strikes(now: &Now) -> (u32, u32, u32) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let whole = |s: f64| s.round() as u32;
-    let atm = whole((now.future / STRIKE_STEP).round() * STRIKE_STEP);
-    let lowest = now.quotes.first().map_or(atm, |q| whole(q.0));
-    let highest = now.quotes.last().map_or(atm, |q| whole(q.0));
-    (lowest, highest, atm)
 }
 
 /// The straddle panel.
@@ -206,6 +200,10 @@ pub struct StraddlePanel {
     held: Option<Task<()>>,
     /// The strikes the live prices are asked for.
     streamed: BTreeSet<Strike>,
+    /// The strikes whose candles since the open are asked for.
+    past: BTreeSet<Strike>,
+    /// What the widget shows the options of.
+    underlying: Underlying,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -254,10 +252,18 @@ impl StraddlePanel {
         let id = cx.entity_id().as_u64();
         let bus = links.downgrade();
         cx.on_release(move |_, cx| {
-            let _ = bus.update(cx, |l, cx| l.chain_shows(id, None, cx));
+            let _ = bus.update(cx, |l, cx| {
+                l.chain_shows(id, None, cx);
+                l.past_shows(id, None, cx);
+            });
         })
         .detach();
         let on_look = cx.observe(&appearance, |_, _, cx| cx.notify());
+        let on_links = cx.observe(&links, |this: &mut Self, _, cx| {
+            if this.follow(cx) {
+                this.rebuild(cx);
+            }
+        });
         let mut panel = Self {
             market,
             appearance,
@@ -272,22 +278,32 @@ impl StraddlePanel {
             live_at: None,
             held: None,
             streamed: BTreeSet::new(),
+            past: BTreeSet::new(),
+            underlying: settings.underlying,
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_look],
+            _subs: vec![on_tick, on_look, on_links],
         };
+        panel.follow(cx);
         panel.rebuild(cx);
         panel
     }
 
+    /// Follows the link colour's underlying; `true` when it changed.
+    fn follow(&mut self, cx: &App) -> bool {
+        let shown = shown_underlying(self.links.read(cx), self.link, self.settings.underlying);
+        let changed = shown != self.underlying;
+        self.underlying = shown;
+        changed
+    }
+
     /// The view of `now` with `settings`, on `session` brought up to it.
     fn work_out(session: &Session, now: &Now, settings: Settings) -> StraddleView {
-        let (_, _, atm) = strikes(now);
         straddle_view::build(
             session,
             now,
             settings.strategy,
-            settings.legs_or(atm),
+            settings.legs_for(now),
             settings.side,
             settings.lots,
         )
@@ -295,17 +311,18 @@ impl StraddlePanel {
 
     fn rebuild(&mut self, cx: &mut Context<'_, Self>) {
         let market = self.market.read(cx);
-        let legs = |now: &Now| self.settings.legs_or(strikes(now).2);
-        let now = if let Some(feed) = market.feed.as_ref() {
+        let underlying = self.underlying;
+        let legs = |now: &Now| self.settings.legs_for(now);
+        let test = market.feed.as_ref().filter(|_| underlying.is_nifty());
+        let now = if let Some(feed) = test {
             let now = Now::from_feed(feed);
             self.session.update(feed, legs(&now));
             Some(now)
         } else {
             let live = &market.live;
-            let underlying = Underlying::NIFTY;
             let now = Now::from_live(live, underlying, crate::top_bar::now());
             if let Some(now) = &now {
-                self.session.follow(live, underlying, legs(now), now);
+                self.session.follow(live, legs(now), now);
             }
             self.live_at = Some(Instant::now());
             // The strikes near the money, and the custom legs.
@@ -317,13 +334,27 @@ impl StraddlePanel {
                 _ => BTreeSet::new(),
             };
             self.streamed.clone_from(&streamed);
-            if let (Strategy::Custom, Some(legs)) = (self.settings.strategy, self.settings.legs) {
-                streamed.extend([legs.call, legs.put].map(Strike::rupees));
+            // The day is read from the open for the nearest of them.
+            let mut past: BTreeSet<Strike> = match (chain, live.atm_strike(underlying)) {
+                (Some(chain), Some(centre)) => {
+                    streamed_strikes(&chain.strikes(), centre, PAST_EACH_SIDE, &self.past)
+                }
+                _ => BTreeSet::new(),
+            };
+            self.past.clone_from(&past);
+            if let (Strategy::Custom, Some(now)) = (self.settings.strategy, &now) {
+                let legs = legs(now);
+                streamed.extend([legs.call, legs.put]);
+                past.extend([legs.call, legs.put]);
             }
+            let mut past = wanted(underlying, &past);
+            past.insert(Instrument::future(underlying));
             let wanted = wanted(underlying, &streamed);
             let id = cx.entity_id().as_u64();
-            self.links
-                .update(cx, |l, cx| l.chain_shows(id, Some(wanted), cx));
+            self.links.update(cx, |l, cx| {
+                l.chain_shows(id, Some(wanted), cx);
+                l.past_shows(id, Some(past), cx);
+            });
             now
         };
         // A straddle is shown once both legs at the money have had a price.
@@ -387,7 +418,11 @@ impl Panel for StraddlePanel {
         let this = cx.entity().downgrade();
         super::link_menu(menu, self.link, move |link, cx| {
             let _ = this.update(cx, |p, cx| {
+                p.settings.underlying = p.underlying;
                 p.link = link;
+                if p.follow(cx) {
+                    p.rebuild(cx);
+                }
                 p.save.update(cx, |_, cx| cx.notify());
                 cx.notify();
             });
@@ -408,6 +443,9 @@ const LEAST_MINUTES: usize = 30;
 
 /// Strikes either side of the money the live prices are asked for.
 const EACH_SIDE: usize = 8;
+
+/// Strikes either side of the money whose candles since the open are read.
+const PAST_EACH_SIDE: usize = 5;
 
 fn number(value: f64) -> String {
     en_in::number(flinttrade_desk_core::candles::decimal(value), 2)
@@ -547,10 +585,7 @@ pub fn chart(v: &StraddleView, settings: Settings, forward: f64) -> Chart {
             let labels = strikes
                 .iter()
                 .enumerate()
-                .map(|(i, k)| {
-                    let k = Decimal::try_from(*k).unwrap_or_default().round_dp(0);
-                    (i as f64, en_in::number(k, 0))
-                })
+                .map(|(i, k)| (i as f64, strike_label(*k)))
                 .collect();
             PlotSpec::lines(
                 points.len(),
@@ -575,7 +610,6 @@ pub fn chart(v: &StraddleView, settings: Settings, forward: f64) -> Chart {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn screen(v: &StraddleView, settings: Settings, now: &Now) -> Straddle {
-    let (lowest, highest, atm) = strikes(now);
     let tone = |up: Option<bool>| match up {
         Some(true) => Tone::Up,
         Some(false) => Tone::Down,
@@ -591,13 +625,13 @@ pub fn screen(v: &StraddleView, settings: Settings, now: &Now) -> Straddle {
             })
             .collect(),
     };
-    let legs = settings.legs_or(atm);
-    let leg = |dial: Dial, label: &str, kind: OptionKind, strike: u32| Stepper {
+    let legs = settings.legs_for(now);
+    let leg = |dial: Dial, label: &str, kind: OptionKind, strike: Strike| Stepper {
         dial,
         label: format!("{label} ({})", words::option_kind(kind)),
-        value: en_in::number(Decimal::from(strike), 0),
-        down: step_strike(strike, -1, lowest, highest) != strike,
-        up: step_strike(strike, 1, lowest, highest) != strike,
+        value: strike.label(),
+        down: step_along(&now.listed, strike, -1) != strike,
+        up: step_along(&now.listed, strike, 1) != strike,
         names: None,
     };
     let [(call, call_price), (put, put_price)] = v.legs_now.clone();
@@ -681,6 +715,7 @@ pub fn screen(v: &StraddleView, settings: Settings, now: &Now) -> Straddle {
         }],
     };
     Straddle {
+        underlyings: Some(underlying_choices(now.underlying)),
         strategies: row(
             Group::Strategy,
             vec![
@@ -724,7 +759,7 @@ pub fn screen(v: &StraddleView, settings: Settings, now: &Now) -> Straddle {
             names: None,
         },
         expiry: Some(expiry),
-        title: format!("{} \u{b7} {}", Underlying::NIFTY.as_str(), v.name),
+        title: format!("{} \u{b7} {}", now.underlying.as_str(), v.name),
         change: (settings.tab == Tab::Premium)
             .then(|| (format!("{} {}", v.change, v.since), tone(v.up))),
         figures,
@@ -734,15 +769,32 @@ pub fn screen(v: &StraddleView, settings: Settings, now: &Now) -> Straddle {
     }
 }
 
-/// `settings` after `action`, on a chain of `(lowest, highest, atm)`
-/// strikes; `None` when the press changes nothing.
+/// The screen while there are no prices for `underlying`'s straddle, so
+/// another can be chosen: why, by whether its options are known.
 #[must_use]
-pub fn acted(
-    settings: Settings,
-    action: &Action,
-    (lowest, highest, atm): (u32, u32, u32),
-) -> Option<Settings> {
-    let legs = settings.legs_or(atm);
+pub fn without_prices(underlying: Underlying, known: bool) -> Straddle {
+    let (heading, detail) = if known {
+        (desk::NO_LEG_PRICES, desk::NO_LEG_PRICES_DETAIL)
+    } else {
+        (desk::NO_CONTRACTS, desk::NO_CONTRACTS_DETAIL)
+    };
+    Straddle {
+        underlyings: Some(underlying_choices(underlying)),
+        title: underlying.as_str().to_owned(),
+        chart: Chart::Unavailable {
+            heading: heading.to_owned(),
+            detail: Some(detail.to_owned()),
+        },
+        ..Straddle::default()
+    }
+}
+
+/// `settings` after `action`, on the market `now`; `None` when the press
+/// changes nothing.
+#[must_use]
+pub fn acted(settings: Settings, action: &Action, now: &Now) -> Option<Settings> {
+    let legs = settings.legs_for(now);
+    let moved = |strike, by: i32| step_along(&now.listed, strike, i64::from(by.signum()));
     let next = match *action {
         Action::Choose {
             group: Group::Tab,
@@ -758,6 +810,7 @@ pub fn acted(
             strategy: *[Strategy::Atm, Strategy::Custom].get(index)?,
             // Custom starts on the straddle at the money.
             legs: Some(legs),
+            legs_on: now.underlying,
             ..settings
         },
         Action::Choose {
@@ -772,9 +825,10 @@ pub fn acted(
             by,
         } => Settings {
             legs: Some(Legs {
-                call: step_strike(legs.call, by.signum(), lowest, highest),
+                call: moved(legs.call, by),
                 ..legs
             }),
+            legs_on: now.underlying,
             ..settings
         },
         Action::Nudge {
@@ -782,9 +836,10 @@ pub fn acted(
             by,
         } => Settings {
             legs: Some(Legs {
-                put: step_strike(legs.put, by.signum(), lowest, highest),
+                put: moved(legs.put, by),
                 ..legs
             }),
+            legs_on: now.underlying,
             ..settings
         },
         Action::Nudge {
@@ -821,20 +876,48 @@ pub fn acted(
 }
 
 impl ScreenPanel for StraddlePanel {
-    fn screen(&self, _: &App) -> Screen {
+    fn screen(&self, cx: &App) -> Screen {
+        let market = self.market.read(cx);
         match (self.view.as_ref(), self.now.as_ref()) {
             (Some(v), Some(now)) => Screen::Straddle(Box::new(screen(v, self.settings, now))),
-            _ => super::payoff::no_market_data(),
+            _ if !market.has_prices() => super::payoff::no_market_data(),
+            _ => {
+                let known = market
+                    .live
+                    .book()
+                    .is_some_and(|book| book.chain(self.underlying).is_some());
+                Screen::Straddle(Box::new(without_prices(self.underlying, known)))
+            }
         }
     }
 
     fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(chain) = self.now.as_ref().map(strikes) else {
+        if let Action::Choose {
+            group: Group::Underlying,
+            index,
+        } = action
+        {
+            let Some(&underlying) = offered(self.underlying).get(index) else {
+                return;
+            };
+            let link = self.link;
+            self.links
+                .update(cx, |l, cx| l.set(link, Instrument::future(underlying), cx));
+            self.settings.underlying = underlying;
+            self.save.update(cx, |_, cx| cx.notify());
+            if self.follow(cx) {
+                self.rebuild(cx);
+            }
+            return;
+        }
+        let Some(next) = self
+            .now
+            .as_ref()
+            .and_then(|now| acted(self.settings, &action, now))
+        else {
             return;
         };
-        if let Some(next) = acted(self.settings, &action, chain) {
-            self.change(next, cx);
-        }
+        self.change(next, cx);
     }
 }
 
@@ -871,8 +954,8 @@ mod tests {
             tab: Tab::Smile,
             strategy: Strategy::Custom,
             legs: Some(Legs {
-                call: 24_200,
-                put: 23_800,
+                call: Strike::rupees(24_200),
+                put: Strike::rupees(23_800),
             }),
             side: Side::Buy,
             lots: 3,
@@ -892,49 +975,80 @@ mod tests {
             Settings::saved(Some(&json!({ "strategy": "butterfly" }))),
             Settings::default()
         );
-        assert_eq!(d.legs_or(24_000), Legs::straddle(24_000));
-        assert_eq!(
-            s.legs_or(24_000),
-            Legs {
-                call: 24_200,
-                put: 23_800
-            }
-        );
+    }
+
+    fn market() -> Now {
+        Now::from_feed(&crate::feed::Feed::test_market(
+            5,
+            time::Date::from_calendar_date(2026, time::Month::December, 14).expect("date"),
+        ))
+    }
+
+    #[::core::prelude::v1::test]
+    fn custom_legs_hold_on_the_underlying_they_were_picked_on() {
+        let now = market();
+        let atm = Legs::straddle(now.atm());
+        assert_eq!(Settings::default().legs_for(&now), atm);
+        let picked = Legs {
+            call: now.listed[2],
+            put: now.listed[1],
+        };
+        let s = Settings {
+            legs: Some(picked),
+            ..Settings::default()
+        };
+        assert_eq!(s.legs_for(&now), picked);
+        // Another underlying's, or a strike no longer listed: at the money.
+        let bank = Settings {
+            legs_on: Underlying::new("BANKNIFTY").expect("index"),
+            ..s
+        };
+        assert_eq!(bank.legs_for(&now), atm);
+        let gone = Settings {
+            legs: Some(Legs::straddle(Strike::rupees(1))),
+            ..s
+        };
+        assert_eq!(gone.legs_for(&now), atm);
     }
 
     #[::core::prelude::v1::test]
     fn presses_change_the_settings_within_the_chain() {
-        let chain = (23_000, 25_000, 24_000);
+        let now = market();
+        let atm = now.atm();
+        let top = *now.listed.last().expect("strikes");
         let s = Settings::default();
         let choose = |group, index| Action::Choose { group, index };
         let nudge = |dial, by| Action::Nudge { dial, by };
         assert_eq!(
-            acted(s, &choose(Group::Tab, 3), chain).map(|s| s.tab),
+            acted(s, &choose(Group::Tab, 3), &now).map(|s| s.tab),
             Some(Tab::Smile)
         );
         // Custom starts on the straddle at the money.
-        let custom = acted(s, &choose(Group::Strategy, 1), chain).expect("custom");
+        let custom = acted(s, &choose(Group::Strategy, 1), &now).expect("custom");
         assert_eq!(custom.strategy, Strategy::Custom);
-        assert_eq!(custom.legs, Some(Legs::straddle(24_000)));
-        let up = acted(custom, &nudge(Dial::CallStrike, 1), chain).expect("a strike up");
-        assert_eq!(up.legs.map(|l| (l.call, l.put)), Some((24_050, 24_000)));
+        assert_eq!(custom.legs, Some(Legs::straddle(atm)));
+        let up = acted(custom, &nudge(Dial::CallStrike, 1), &now).expect("a strike up");
         assert_eq!(
-            acted(s, &choose(Group::Side, 1), chain).map(|s| s.side),
+            up.legs.map(|l| (l.call, l.put)),
+            Some((step_along(&now.listed, atm, 1), atm))
+        );
+        assert_eq!(
+            acted(s, &choose(Group::Side, 1), &now).map(|s| s.side),
             Some(Side::Buy)
         );
         // Out of range or unchanged: nothing.
-        assert_eq!(acted(s, &nudge(Dial::Lots, -1), chain), None);
-        assert_eq!(acted(s, &choose(Group::Tab, 9), chain), None);
-        let top = Settings {
+        assert_eq!(acted(s, &nudge(Dial::Lots, -1), &now), None);
+        assert_eq!(acted(s, &choose(Group::Tab, 9), &now), None);
+        let last = Settings {
             legs: Some(Legs {
-                call: 25_000,
-                put: 24_000,
+                call: top,
+                put: atm,
             }),
             ..custom
         };
-        assert_eq!(acted(top, &nudge(Dial::CallStrike, 1), chain), None);
+        assert_eq!(acted(last, &nudge(Dial::CallStrike, 1), &now), None);
         assert_eq!(
-            acted(s, &nudge(Dial::Lots, 1), chain).map(|s| s.lots),
+            acted(s, &nudge(Dial::Lots, 1), &now).map(|s| s.lots),
             Some(2)
         );
     }
@@ -979,11 +1093,14 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn strikes_step_on_the_chain() {
-        assert_eq!(step_strike(24_000, 1, 23_000, 25_000), 24_050);
-        assert_eq!(step_strike(24_000, -3, 23_000, 25_000), 23_850);
-        assert_eq!(step_strike(24_950, 4, 23_000, 25_000), 25_000);
-        assert_eq!(step_strike(23_050, -4, 23_000, 25_000), 23_000);
+    fn another_underlying_can_be_chosen_while_one_has_no_prices() {
+        let bank = Underlying::new("BANKNIFTY").expect("index");
+        for (known, heading) in [(true, desk::NO_LEG_PRICES), (false, desk::NO_CONTRACTS)] {
+            let shown = without_prices(bank, known);
+            let choices = shown.underlyings.expect("underlyings").choices;
+            assert!(choices.iter().any(|c| c.chosen && c.label == "BANKNIFTY"));
+            assert!(matches!(shown.chart, Chart::Unavailable { heading: h, .. } if h == heading));
+        }
     }
 
     #[::core::prelude::v1::test]

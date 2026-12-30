@@ -440,6 +440,7 @@ fn practice_frames_the_window_and_the_host_adds_widgets() {
         serde_json::to_value(PanelAction {
             action: Action::Add,
             panel: "w9".into(),
+            beside: None,
         })
         .unwrap(),
     )
@@ -448,6 +449,24 @@ fn practice_frames_the_window_and_the_host_adds_widgets() {
     let changed: LayoutChanged =
         serde_json::from_value(wait_for_post(&mut app, &posts, LAYOUT_POST)).unwrap();
     assert!(keys(&changed.state).contains(&"w9".to_owned()));
+
+    // One asked for beside a widget joins that widget's own tab group.
+    host.send(
+        PANEL_EVENT,
+        serde_json::to_value(PanelAction {
+            action: Action::Add,
+            panel: "w10".into(),
+            beside: Some("w3".into()),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    app.wait_for("id:tab-w10").expect("the second widget's tab");
+    let changed: LayoutChanged =
+        serde_json::from_value(wait_for_post(&mut app, &posts, LAYOUT_POST)).unwrap();
+    let all = keys(&changed.state);
+    let at = |key: &str| all.iter().position(|k| k == key).expect("in the dock");
+    assert_eq!(at("w10"), at("w3") + 1);
 
     // An empty layout shows the picker in place of the dock.
     let mut empty = state(None);

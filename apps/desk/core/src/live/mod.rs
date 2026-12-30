@@ -3,6 +3,7 @@
 //!
 //! - [`book`]: the engine's instruments by FlintTrade's ids, and what the
 //!   desk asks to stream.
+//! - [`history`]: the past candles a chart opens with.
 //! - [`prices`]: the streamed quotes, candles and depth, as the widgets
 //!   read them.
 //! - [`source`]: the prices thread: it finds the account, reads the
@@ -13,6 +14,7 @@
 
 pub mod baseline;
 pub mod book;
+pub mod history;
 pub mod prices;
 pub mod source;
 

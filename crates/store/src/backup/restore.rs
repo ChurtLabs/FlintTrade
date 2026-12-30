@@ -9,18 +9,20 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use super::archive::{self, Opened};
 use super::kinds::{self, Kind, SAFETY};
 use super::{
-    BackupError, Backups, DESK_PART, FORMAT, KEEP_DAILY, Manifest, Result, Settings, WORK,
+    BackupError, Backups, DESK_PART, FORMAT, KEEP_DAILY, Manifest, Reason, Result, Settings, WORK,
     WORKSPACE_PART, fresh_dir, io_error, is_desk_file, rfc3339,
 };
-use time::OffsetDateTime;
-
 use crate::lease::WorkspaceLease;
 use crate::pyjson::{self, Value};
-use crate::snapshot::{private_new_file, slash_path, workspace_files};
+use crate::snapshot::{
+    Snapshot, SnapshotFile, copy_private, create_private_dir_all, private_new_file, safe_relative,
+    slash_path, workspace_files,
+};
 use crate::sqlite;
 use crate::swap::{self, Change};
 use crate::vault::VAULT_FILE;
@@ -277,6 +279,83 @@ impl Backups {
     pub fn last_restore(&self) -> Option<LastRestore> {
         let body = fs::read(self.own_dir().join(LAST_RESTORE)).ok()?;
         serde_json::from_slice(&body).ok()
+    }
+
+    /// The leased workspace's files as they are before an update, without the
+    /// prices, which can be downloaded again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Snapshot::take`].
+    pub fn before_update(lease: &WorkspaceLease, version: &str) -> Result<Snapshot> {
+        let prices = |path: &str| kinds::kind(path) == Kind::Prices;
+        Ok(Snapshot::take_without(lease, version, &prices)?)
+    }
+
+    /// Put a snapshot's files back as a backup's are: keys, prices and safety
+    /// records stay as they are now. This is for going back to an older
+    /// version after some days, which cannot read the newer files.
+    ///
+    /// # Errors
+    ///
+    /// As [`Backups::restore`].
+    pub fn restore_snapshot(
+        &self,
+        lease: &WorkspaceLease,
+        snapshot: &Snapshot,
+    ) -> Result<RestoredBackup> {
+        snapshot.verify()?;
+        let here = Self::new(lease.workspace(), None);
+        let _lock = here.lock()?;
+        let work = here.own_dir().join(WORK);
+        let done = fresh_dir(&work).and_then(|()| here.restore_copy(lease, snapshot, &work));
+        let _ = fs::remove_dir_all(&work);
+        done
+    }
+
+    fn restore_copy(
+        &self,
+        lease: &WorkspaceLease,
+        snapshot: &Snapshot,
+        work: &Path,
+    ) -> Result<RestoredBackup> {
+        let copy = work.join(WORKSPACE_PART);
+        let mut files = Vec::new();
+        for file in snapshot.files() {
+            let Some(path) = safe_relative(&file.path) else {
+                continue;
+            };
+            if matches!(kinds::kind(&file.path), Kind::Key | Kind::Prices) {
+                continue;
+            }
+            let target = copy.join(&path);
+            if let Some(parent) = target.parent() {
+                create_private_dir_all(parent)?;
+            }
+            copy_private(&snapshot.dir().join(&path), &target)?;
+            files.push(SnapshotFile {
+                path: format!("{WORKSPACE_PART}/{}", file.path),
+                ..file.clone()
+            });
+        }
+        let manifest = Manifest {
+            format: FORMAT,
+            version: snapshot.tag().to_owned(),
+            created_utc: snapshot.created_utc().to_owned(),
+            reason: Reason::BeforeUpdate,
+            files,
+            left_out: Vec::new(),
+        };
+        let accounts = self.settle_settings(&copy)?;
+        let (changes, restored, kept) = self.plan(&manifest, work)?;
+        let (replaced_dir, _) = swap::swap(lease, &changes)?;
+        Ok(RestoredBackup {
+            manifest,
+            restored,
+            kept,
+            replaced_dir,
+            accounts,
+        })
     }
 
     fn restore_from(

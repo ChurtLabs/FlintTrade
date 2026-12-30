@@ -20,24 +20,32 @@
 //! rests in the Practice account until a price reaches it, unless the live
 //! price has already met it when it arrives. At the market
 //! ([`Ticket::at_market`]) its limit is just past the best price instead,
-//! so it fills at once. The quantity is the lots times the lot. Prices go as exact decimal text.
+//! so it fills at once. A share goes at market as the future does, one
+//! share a lot, for the day (MIS) or for delivery (CNC). The quantity is the
+//! lots times the lot. Prices go as exact decimal text.
+//!
+//! Limits move in the contract's own step, as the engine names it
+//! ([`Contract::price_step`]). When it named none, a price goes as it came;
+//! at the market, where the limit is the desk's own sum, the order gate
+//! refuses a new order ([`Ticket::unpriced`]) and one that only closes a
+//! position goes at the best price itself.
 //!
 //! [`read_answer`] turns the engine's answer into an [`Answer`]: placed
 //! (filled or resting), refused with the engine's own sentence, or unknown
 //! when the desk cannot tell whether the engine placed it.
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::Side;
+use flinttrade_core::codes::{Product, Side};
 use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{PracticePositions, route};
 use serde::Serialize;
 
 use crate::live::book::Contract;
-use crate::ticket_view::TICK;
 
-/// The product every desk Practice order uses: intraday.
-pub const PRODUCT: &str = "MIS";
+/// The product a desk Practice order uses unless the user picks another:
+/// intraday.
+pub const PRODUCT: Product = Product::Mis;
 
 /// The most characters of the engine's sentence the desk shows.
 const MOST_WORDS: usize = 300;
@@ -67,6 +75,10 @@ pub struct Ticket {
     pub lots: u32,
     /// Units in one lot.
     pub lot_size: u32,
+    /// The product: intraday, or delivery for a share.
+    pub product: Product,
+    /// The step its prices move in, when the engine named one.
+    pub price_step: Option<Decimal>,
     /// At market or a limit.
     pub pricing: Pricing,
     /// The live price it goes with: the market order's fill price, or the
@@ -79,24 +91,29 @@ pub struct Ticket {
     /// engine decides that for itself; the desk lets such an order through
     /// while new ones are stopped.
     pub closes: bool,
+    /// It asked for the market, and its limit could not be worked out: the
+    /// price step is not known.
+    pub unpriced: bool,
 }
 
 /// How far past the best price the Market button's limit goes: 1%, and no
-/// less than two ticks.
+/// less than two price steps.
 const PAST_BEST: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 
 /// The Market button's limit on `side` when `best` is the best price on the
-/// other side of the book: just past it, on the tick, so it fills at once
-/// unless the price runs away. FlintTrade sends no plain market order on an
-/// option.
+/// other side of the book: just past it, on a whole `step`, so it fills at
+/// once unless the price runs away. FlintTrade sends no plain market order on
+/// an option. `None` when `step` is no step or the price is too large.
 #[must_use]
-pub fn market_limit(side: Side, best: Decimal) -> Decimal {
-    let past = (best * PAST_BEST).max(TICK + TICK);
+pub fn market_limit(side: Side, best: Decimal, step: Decimal) -> Option<Decimal> {
+    let past = (best * PAST_BEST).max(step + step);
     let (limit, way) = match side {
         Side::Buy => (best + past, TickRounding::Up),
         Side::Sell => (best - past, TickRounding::Down),
     };
-    round_to_tick(limit, TICK, way).unwrap_or(limit).max(TICK)
+    round_to_tick(limit, step, way)
+        .ok()
+        .map(|limit| limit.max(step))
 }
 
 /// The body the engine reads.
@@ -119,9 +136,18 @@ struct Body<'a> {
 
 impl Ticket {
     /// `lots` lots of `contract` on `side` at `price`, the contract's last
-    /// live price.
+    /// live price. A limit moves to the nearest whole price step.
     #[must_use]
     pub fn new(contract: &Contract, side: Side, lots: u32, price: Decimal) -> Self {
+        let price = contract
+            .price_step
+            .filter(|_| contract.option)
+            .and_then(|step| {
+                round_to_tick(price, step, TickRounding::Nearest)
+                    .ok()
+                    .map(|on| on.max(step))
+            })
+            .unwrap_or(price);
         Self {
             symbol: contract.symbol.clone(),
             instrument: contract.instrument.clone(),
@@ -129,6 +155,8 @@ impl Ticket {
             side,
             lots,
             lot_size: contract.lot_size,
+            product: PRODUCT,
+            price_step: contract.price_step,
             pricing: if contract.option {
                 Pricing::Limit
             } else {
@@ -137,15 +165,28 @@ impl Ticket {
             price,
             note: String::new(),
             closes: false,
+            unpriced: false,
         }
     }
 
+    /// The same ticket for `product`.
+    #[must_use]
+    pub const fn for_product(mut self, product: Product) -> Self {
+        self.product = product;
+        self
+    }
+
     /// The ticket at the market: a limit just past `best`, the best price on
-    /// the other side of the book, in place of one at the live price.
+    /// the other side of the book, in place of one at the live price. With no
+    /// price step known it is at `best` itself and [`Self::unpriced`].
     #[must_use]
     pub fn at_market(mut self, best: Decimal) -> Self {
         if self.pricing == Pricing::Limit {
-            self.price = market_limit(self.side, best);
+            let limit = self
+                .price_step
+                .and_then(|step| market_limit(self.side, best, step));
+            self.unpriced = limit.is_none();
+            self.price = limit.unwrap_or(best);
         }
         self
     }
@@ -166,7 +207,7 @@ impl Ticket {
                 other_side
                     && open.symbol == self.symbol
                     && open.exchange == self.exchange
-                    && open.product == PRODUCT
+                    && open.product == self.product.code()
                     && open.net_qty.saturating_abs() >= quantity
             })
         });
@@ -193,7 +234,7 @@ impl Ticket {
             action: self.side.code(),
             quantity: self.quantity(),
             lot_size: self.lot_size,
-            product: PRODUCT,
+            product: self.product.code(),
             order_type,
             price: self.price.to_string(),
             price_basis,
@@ -332,6 +373,7 @@ mod tests {
             lot_size: 75,
             option: false,
             instrument: "NFO:49229".parse().expect("id"),
+            price_step: "0.05".parse().ok(),
         }
     }
 
@@ -342,6 +384,7 @@ mod tests {
             lot_size: 75,
             option: true,
             instrument: "NFO:50110".parse().expect("id"),
+            price_step: "0.05".parse().ok(),
         }
     }
 
@@ -537,21 +580,103 @@ mod tests {
             (Side::Sell, "2.05", "1.95"),
             (Side::Sell, "0.05", "0.05"),
         ] {
-            assert_eq!(market_limit(side, d(best)), d(limit), "{side:?} {best}");
+            assert_eq!(
+                market_limit(side, d(best), d("0.05")),
+                Some(d(limit)),
+                "{side:?} {best}"
+            );
         }
+        // On the contract's own step, whatever it is.
+        assert_eq!(
+            market_limit(Side::Buy, d("118"), d("0.10")),
+            Some(d("119.20"))
+        );
+        assert_eq!(
+            market_limit(Side::Buy, d("118.50"), d("0.10")),
+            Some(d("119.70"))
+        );
+        assert_eq!(
+            market_limit(Side::Sell, d("2.05"), d("0.01")),
+            Some(d("2.02"))
+        );
+        assert_eq!(market_limit(Side::Buy, d("118"), d("0")), None);
         let option = Ticket::new(&call(), Side::Buy, 1, d("117")).at_market(d("118"));
         assert_eq!(json(&option)["order_type"], "LIMIT");
         assert_eq!(json(&option)["price"], "119.20");
         // The future already goes at market.
         let future = Ticket::new(&future(), Side::Buy, 1, d("24000")).at_market(d("24001"));
         assert_eq!(future.price, d("24000"));
+        assert!(!future.unpriced);
+    }
+
+    #[::core::prelude::v1::test]
+    fn with_no_step_known_a_price_goes_as_it_came() {
+        let unknown = Contract {
+            price_step: None,
+            ..call()
+        };
+        let at_live = Ticket::new(&unknown, Side::Buy, 1, d("117.03"));
+        assert_eq!((at_live.price, at_live.unpriced), (d("117.03"), false));
+        let at_market = at_live.at_market(d("118.02"));
+        assert_eq!((at_market.price, at_market.unpriced), (d("118.02"), true));
+        // With one, a limit moves onto it.
+        let coarse = Contract {
+            price_step: Some(d("0.10")),
+            ..call()
+        };
+        assert_eq!(
+            Ticket::new(&coarse, Side::Buy, 1, d("117.03")).price,
+            d("117.00")
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_share_goes_by_its_code_intraday_or_for_delivery() {
+        let share = Contract {
+            symbol: "ITC".to_owned(),
+            exchange: "NSE",
+            lot_size: 1,
+            option: false,
+            instrument: "NSE:INE154A01025".parse().expect("id"),
+            price_step: Some(d("0.05")),
+        };
+        let day = Ticket::new(&share, Side::Buy, 40, d("263.45"));
+        let sent = json(&day);
+        for (key, value) in [
+            ("symbol", "ITC"),
+            ("exchange", "NSE"),
+            ("product", "MIS"),
+            ("order_type", "MARKET"),
+            ("price_basis", "ltp"),
+            ("price", "263.45"),
+        ] {
+            assert_eq!(sent[key], value, "{key}");
+        }
+        assert_eq!(sent["quantity"], 40);
+        assert_eq!(sent["lot_size"], 1);
+        let keep = day.for_product(Product::Cnc);
+        assert_eq!(json(&keep)["product"], "CNC");
+        // A delivery sale closes shares held for delivery, not the day's.
+        let held = |product: &str| -> PracticePositions {
+            serde_json::from_value(serde_json::json!({
+                "positions": [{
+                    "symbol": "ITC", "exchange": "NSE", "product": product,
+                    "net_qty": 40, "avg_price": "250", "realised_pnl": "0",
+                    "unrealised_pnl": "0", "updated_at": "",
+                }],
+            }))
+            .expect("positions")
+        };
+        let sale = Ticket::new(&share, Side::Sell, 40, d("263.45")).for_product(Product::Cnc);
+        assert!(sale.clone().against(Some(&held("CNC")), 0).closes);
+        assert!(!sale.against(Some(&held("MIS")), 0).closes);
     }
 
     #[::core::prelude::v1::test]
     fn a_second_exit_counts_the_one_already_sent() {
         let held: PracticePositions = serde_json::from_value(serde_json::json!({
             "positions": [{
-                "symbol": "NIFTY29DEC26FUT", "exchange": "NFO", "product": PRODUCT,
+                "symbol": "NIFTY29DEC26FUT", "exchange": "NFO", "product": PRODUCT.code(),
                 "net_qty": 150, "avg_price": "100", "realised_pnl": "0",
                 "unrealised_pnl": "0", "updated_at": "",
             }],

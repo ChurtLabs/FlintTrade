@@ -191,4 +191,15 @@ The tables in `crates/core/data/orders` are built into the app.
 start. It refuses a set that is not whole, that holds something this version
 does not know, or that has lost a rule, a charge, a broker or a message this
 version relies on; the built-in tables then stay. So a rule that ends is given
-an end date and is never deleted. Nothing fetches a newer set yet.
+an end date and is never deleted.
+
+After changing a table, run `python scripts/rule_files.py --number` and commit
+`set.json` with it. When the change is merged, `rule-files.yml` packs the
+tables into one file with that number, GitHub signs where it was made, and both
+go on the `rule-files` branch. An installed FlintTrade looks there once a day,
+unless the user turned looking off. It keeps a set only if the signature says
+it was made by that workflow on main and its number is higher than the one in
+use, and uses it from its next start. `GET /v1/updates` says which set is in
+use, which one waits for the next start, and whether newer rules need a newer
+FlintTrade. A FlintTrade that runs beside the Python backend keeps the built-in
+tables.

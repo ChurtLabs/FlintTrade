@@ -1,9 +1,8 @@
 //! The problem and crash report routes, for the desk on this computer only.
 //!
 //! `flinttrade_report` decides what a report may hold. This shows the reports
-//! that wait and sends one when the user says so. [`RECEIVER`] is empty until
-//! the project's receiving page exists, so until then nothing leaves this
-//! computer; the user can open a report as a GitHub issue instead.
+//! that wait and sends one to [`RECEIVER`] when the user says so. The user can
+//! open a report as a GitHub issue instead.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -20,8 +19,10 @@ use crate::engine;
 use crate::local::{SignedIn, refuse};
 use crate::proxy::Body;
 
-/// Where reports are sent. None yet.
-pub const RECEIVER: Option<&str> = None;
+/// Where reports are sent: the project's receiving page, whose code is in
+/// `reports/` of the website's repository. It refuses a line it does not know,
+/// so a change to `Report::text` goes there first.
+pub const RECEIVER: Option<&str> = Some("https://flinttrade-reports.churtlabs.workers.dev/");
 
 const SEND_WITHIN: Duration = Duration::from_secs(20);
 /// How often to look for a crash report to send, when the user chose that.

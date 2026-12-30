@@ -17,8 +17,9 @@ use std::sync::Arc;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_desk_core::import_view::{
-    self, Answer, Ask, CANDLES, Found, Group, MOST_BYTES, Mark, Origin, Reading, Verdict,
+    self, Answer, Ask, CANDLES, Found, Group, MOST_BYTES, Mark, Origin, Platform, Reading, Verdict,
 };
+use flinttrade_desk_core::strategy_test::Target;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Column, Table},
@@ -28,7 +29,7 @@ use flinttrade_screens::tracking::{
 use flinttrade_strategy::{StrategyFile, file::CandleSize};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::SavedStrategy;
-use flinttrade_view::words::{strategies as w, strategy_editor as ew};
+use flinttrade_view::words::{strategies as w, strategy_editor as ew, strategy_test as tw};
 use gpui_kit::*;
 
 use crate::{
@@ -43,6 +44,7 @@ use crate::{
     settings_panel::Section,
     shortcuts::{CloseStrategies, STRATEGIES_CONTEXT},
     strategy_editor::{self, Editor, Versions, Wants},
+    strategy_tester::{self, Tester},
 };
 
 /// How tall the script's box is, in lines.
@@ -80,6 +82,10 @@ mod press {
     pub const UNDO: &str = "undo";
     pub const EDITOR: &str = "part:editor";
     pub const NEW: &str = "new-strategy";
+    pub const TESTER: &str = "part:test";
+    pub const TEST_SAVED: &str = "try:";
+    pub const TEST_THIS: &str = "try-this";
+    pub const TEST_SCRIPT: &str = "try-script";
     pub const CHANGE_SAVED: &str = "change:";
     pub const KEEP: &str = "keep-editing";
     pub const DISCARD: &str = "discard-changes";
@@ -91,6 +97,7 @@ enum Place {
     Saved,
     Import,
     Editor,
+    Test,
 }
 
 /// What waits for the person to say what becomes of unsaved changes.
@@ -344,6 +351,12 @@ struct Outcome {
 }
 
 impl Outcome {
+    /// What a test of the converted strategy runs, by its name.
+    fn target(&self) -> Option<(String, Target)> {
+        let strategy = self.reading.strategy.clone()?;
+        Some((strategy.name.clone(), Target::Unsaved(Box::new(strategy))))
+    }
+
     fn new(reading: Reading) -> Self {
         let groups = reading.groups();
         // What needs reading is open; what does not is folded.
@@ -447,17 +460,32 @@ impl Outcome {
             },
         );
         let from = import_view::platform_name(self.reading.platform.code());
-        b.controls(
-            "about",
-            vec![
-                button(press::CHANGE, w::CHANGE_SCRIPT, Look::Outline, false),
-                if is_draft {
-                    note(from, Tone::Warn)
-                } else {
-                    note(w::read_as(&from), Tone::Muted)
-                },
-            ],
-        );
+        let mut about = vec![button(
+            press::CHANGE,
+            w::CHANGE_SCRIPT,
+            Look::Outline,
+            false,
+        )];
+        if signed_in && self.reading.strategy.is_some() {
+            about.push(button(press::TEST_THIS, tw::TEST, Look::Outline, false));
+        }
+        if signed_in
+            && self.reading.platform == Origin::Read(Platform::Python)
+            && !matches!(self.reading.verdict(), Verdict::Same | Verdict::Changed(_))
+        {
+            about.push(button(
+                press::TEST_SCRIPT,
+                tw::TEST_SCRIPT,
+                Look::Outline,
+                false,
+            ));
+        }
+        about.push(if is_draft {
+            note(from, Tone::Warn)
+        } else {
+            note(w::read_as(&from), Tone::Muted)
+        });
+        b.controls("about", about);
         for (i, words) in self.reading.report.notes.iter().enumerate() {
             b.text(&format!("note-{i}"), words, Tone::Plain);
         }
@@ -542,6 +570,16 @@ struct Shelf {
 }
 
 impl Shelf {
+    /// The number and the name of the saved strategy with this id.
+    fn find(&self, id: &str) -> Option<(i64, String)> {
+        let (List::Read(list), Ok(id)) = (&self.list, id.parse::<i64>()) else {
+            return None;
+        };
+        list.iter()
+            .find(|saved| saved.id == id)
+            .map(|saved| (saved.id, saved.name.clone()))
+    }
+
     fn page(&self, b: &mut Builder) {
         b.place("saved").title("title", w::SAVED);
         if let Some(done) = &self.done {
@@ -634,6 +672,10 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
             },
             Column {
                 end: true,
+                ..column("", 70.0, false)
+            },
+            Column {
+                end: true,
                 ..column("", 90.0, false)
             },
         ],
@@ -657,6 +699,11 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
                     Cell {
                         text: w::EDIT.to_owned(),
                         press: Some(format!("{}{}", press::CHANGE_SAVED, saved.id)),
+                        ..Cell::default()
+                    },
+                    Cell {
+                        text: tw::TEST.to_owned(),
+                        press: Some(format!("{}{}", press::TEST_SAVED, saved.id)),
                         ..Cell::default()
                     },
                     Cell {
@@ -699,7 +746,7 @@ pub fn candle_words(candle: CandleSize) -> String {
     })
 }
 
-fn menu(place: Place, editing: Option<&str>) -> Vec<MenuGroup> {
+fn menu(place: Place, editing: Option<&str>, testing: bool) -> Vec<MenuGroup> {
     let item = |id: &str, label: &str, at| MenuItem {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -710,6 +757,7 @@ fn menu(place: Place, editing: Option<&str>) -> Vec<MenuGroup> {
         item(press::SAVED, w::SAVED, Place::Saved),
     ];
     items.extend(editing.map(|name| item(press::EDITOR, name, Place::Editor)));
+    items.extend(testing.then(|| item(press::TESTER, tw::TEST, Place::Test)));
     vec![MenuGroup {
         title: w::MENU.to_owned(),
         items,
@@ -721,7 +769,7 @@ fn menu(place: Place, editing: Option<&str>) -> Vec<MenuGroup> {
 /// # Errors
 ///
 /// What to say when it is too long or is not text.
-fn read_file(path: &PathBuf) -> Result<(String, Found), &'static str> {
+pub fn read_file(path: &PathBuf) -> Result<(String, Found), &'static str> {
     let long = |size: u64| size > MOST_BYTES as u64;
     if std::fs::metadata(path).is_ok_and(|file| long(file.len())) {
         return Err(w::TOO_LONG);
@@ -776,6 +824,8 @@ pub struct StrategiesView {
     shelf: Shelf,
     /// The strategy open in the editor.
     editor: Option<Editor>,
+    /// The test page.
+    tester: Entity<Tester>,
     /// Counts the strategies opened, so an answer for one never lands in
     /// another.
     opened: u64,
@@ -802,9 +852,11 @@ impl StrategiesView {
     pub fn new(desk: Entity<Desk>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let engine = desk.read(cx).engine.clone();
         let appearance = desk.read(cx).appearance.clone();
+        let tester = cx.new(|_| Tester::new(desk.clone()));
         let subs = vec![
             cx.observe(&engine, |this, _, cx| this.follow_link(cx)),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
+            cx.observe(&tester, |_, _, cx| cx.notify()),
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -822,6 +874,7 @@ impl StrategiesView {
             draft: None,
             shelf: Shelf::default(),
             editor: None,
+            tester,
             opened: 0,
             leaving: None,
             fetch: None,
@@ -1311,10 +1364,20 @@ impl StrategiesView {
     fn page(&self, cx: &App) -> Page {
         let signed_in = self.link(cx).read(cx).reader().is_some();
         let mut b = Builder::window();
-        b.menu(menu(self.place, self.editor.as_ref().map(Editor::name)));
+        let tester = self.tester.read(cx);
+        b.menu(menu(
+            self.place,
+            self.editor.as_ref().map(Editor::name),
+            tester.is_open(),
+        ));
         match (self.leaving, &self.editor, self.place, &self.outcome) {
             (Some(leaving), Some(editor), ..) => leaving.page(editor.name(), &mut b),
             (_, Some(editor), Place::Editor, _) => editor.page(&mut b, signed_in, self.height),
+            (_, _, Place::Test, _) if signed_in => tester.page(&mut b),
+            (_, _, Place::Test, _) => {
+                b.place("test");
+                needs_engine(&mut b);
+            }
             (_, _, Place::Import, Some(outcome)) => outcome.page(&mut b, signed_in),
             (_, _, Place::Import, None) => match &self.draft {
                 Some((ask, _)) => ask.read(cx).page(&mut b, cx),
@@ -1323,6 +1386,21 @@ impl StrategiesView {
             (_, _, Place::Saved | Place::Editor, _) => self.shelf.page(&mut b),
         }
         b.finish()
+    }
+
+    /// Shows the test page for `target`.
+    fn test(&mut self, name: String, target: Target, cx: &mut Context<'_, Self>) {
+        self.place = Place::Test;
+        self.tester
+            .update(cx, |tester, cx| tester.open(name, target, cx));
+    }
+
+    /// The script as it was given.
+    fn script_text(&self) -> String {
+        self.outcome.as_ref().map_or_else(
+            || self.form.script.text.clone(),
+            |outcome| outcome.reading.source.clone(),
+        )
     }
 
     /// Goes on with what waited for the unsaved changes, without them.
@@ -1354,6 +1432,13 @@ impl StrategiesView {
             if wants == Some(draft_ask::Wants::Studio) {
                 self.desk.update(cx, |desk, cx| desk.open_studio(cx));
             }
+        } else if let Some(id) = id.strip_prefix(strategy_tester::PREFIX) {
+            let action = Action::Press { id: id.to_owned() };
+            self.tester.update(cx, |tester, cx| tester.act(action, cx));
+        } else if let Some(id) = id.strip_prefix(press::TEST_SAVED) {
+            if let Some((id, name)) = self.shelf.find(id) {
+                self.test(name, Target::Saved(id), cx);
+            }
         } else if let Some(id) = id.strip_prefix(press::CHANGE_SAVED) {
             if let Ok(id) = id.parse() {
                 self.open(Some(id), cx);
@@ -1378,11 +1463,7 @@ impl StrategiesView {
                 outcome.shown = line.parse().ok();
             }
         } else if let Some(id) = id.strip_prefix(press::REMOVE) {
-            let found = match (&self.shelf.list, id.parse::<i64>()) {
-                (List::Read(list), Ok(id)) => list.iter().find(|saved| saved.id == id),
-                _ => None,
-            };
-            if let Some((id, name)) = found.map(|saved| (saved.id, saved.name.clone())) {
+            if let Some((id, name)) = self.shelf.find(id) {
                 self.keep(id, name, false, cx);
             }
         } else {
@@ -1394,6 +1475,24 @@ impl StrategiesView {
                 }
                 press::EDITOR | press::KEEP => self.place = Place::Editor,
                 press::NEW => self.open(None, cx),
+                press::TESTER => self.place = Place::Test,
+                press::TEST_THIS => {
+                    let found = self.outcome.as_ref().and_then(|outcome| {
+                        let missing = match outcome.reading.verdict() {
+                            Verdict::Blocked(n) => n,
+                            _ => 0,
+                        };
+                        Some((outcome.target()?, missing))
+                    });
+                    if let Some(((name, target), missing)) = found {
+                        self.test(name, target, cx);
+                        self.tester.update(cx, |tester, _| tester.missing = missing);
+                    }
+                }
+                press::TEST_SCRIPT => {
+                    let target = Target::Script(self.script_text(), self.form.candle);
+                    self.test(tw::YOUR_SCRIPT.to_owned(), target, cx);
+                }
                 press::DISCARD => self.leave(window, cx),
                 press::OPEN_FILE => self.open_file(cx),
                 press::PASTE => {
@@ -1436,6 +1535,11 @@ impl ScreenPanel for StrategiesView {
                     if let Some(outcome) = &mut self.outcome {
                         outcome.name.text = text;
                     }
+                }
+                id if id.starts_with(strategy_tester::PREFIX) => {
+                    let id = id[strategy_tester::PREFIX.len()..].to_owned();
+                    let action = Action::Field { id, text };
+                    self.tester.update(cx, |tester, cx| tester.act(action, cx));
                 }
                 id => {
                     if let Some((id, editor)) = id
@@ -1562,7 +1666,10 @@ mod tests {
     fn a_blocked_import_can_be_saved_and_nothing_offers_to_start_one() {
         for more in ["", "strategy.risk.max_position_size(3)\n"] {
             let shown = page(|b| outcome(more).page(b, true));
-            assert_eq!(buttons(&shown), [press::CHANGE, press::SAVE]);
+            assert_eq!(
+                buttons(&shown),
+                [press::CHANGE, press::TEST_THIS, press::SAVE]
+            );
         }
         // Signed out, the outcome still shows, with the way to sign in.
         let shown = page(|b| outcome("").page(b, false));
@@ -1669,8 +1776,9 @@ mod tests {
         assert_eq!(table.rows[1][1].text, w::MADE_HERE);
         assert_eq!(table.rows[2][1].text, w::drafted_from(w::EXCEL));
         assert_eq!(table.rows[0][4].press.as_deref(), Some("change:7"));
-        assert_eq!(table.rows[0][5].press.as_deref(), Some("remove:7"));
-        assert_eq!(table.rows[0].len(), 6);
+        assert_eq!(table.rows[0][5].press.as_deref(), Some("try:7"));
+        assert_eq!(table.rows[0][6].press.as_deref(), Some("remove:7"));
+        assert_eq!(table.rows[0].len(), 7);
         assert_eq!(buttons(&shown), [press::NEW]);
     }
 

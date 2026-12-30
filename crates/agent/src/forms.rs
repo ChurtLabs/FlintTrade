@@ -1,4 +1,4 @@
-//! The six forms the models pass to each other and to the gate.
+//! The eight forms the models pass to each other and to the gate.
 //!
 //! The models never talk to each other. Each fills in one form, which carries
 //! the time its facts were known, the exact version that made it and the
@@ -254,4 +254,83 @@ pub struct Outcome {
     pub net: Decimal,
     /// When it was over. Nothing may learn from it before then.
     pub closed_at: IstDateTime,
+}
+
+/// What to do with an open trade. There is no way to say "add", "reverse" or
+/// "move the stop away".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    /// Leave it alone.
+    Hold,
+    /// Close it.
+    Leave,
+    /// Bring its stop nearer to the price.
+    Tighten,
+}
+
+/// An open trade: from FlintTrade to the model that looks after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Held {
+    /// The [`id`] of the decision that opened it.
+    pub decision: String,
+    /// What is held.
+    pub symbol: String,
+    /// Buy for a long trade, sell for a short one.
+    pub side: Side,
+    /// The price it entered at.
+    pub entry: Decimal,
+    /// Its stop now.
+    pub stop: Decimal,
+    /// The last price.
+    pub price: Decimal,
+    /// The price step.
+    pub tick: Decimal,
+    /// When it was opened.
+    pub opened_at: IstDateTime,
+    /// When the last price was known.
+    pub known_at: IstDateTime,
+    /// Whether a model has changed it before. It may do so once.
+    pub changed: bool,
+}
+
+/// Why an open trade was left as it was, whatever the model said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Keep {
+    /// The price is at or past the stop, which is closing the trade already,
+    /// or a figure makes no sense.
+    AtStop,
+    /// A model has changed it once.
+    AlreadyChanged,
+    /// There is no forecast for this symbol and day.
+    NoForecast,
+    /// The model gave no answer, or gave it too late.
+    NoAnswer,
+    /// The answer was about something else.
+    BadAnswer,
+    /// No price step lies between the stop and the price.
+    NoRoom,
+}
+
+/// What happens to an open trade: from the gate to the limits. Its stop is
+/// never further from the price than it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// The model's exact version.
+    pub version: String,
+    /// The [`id`] of the open trade.
+    pub held: String,
+    /// The [`id`] of the forecast it used.
+    pub forecast: Option<String>,
+    /// When it was made.
+    pub at: IstDateTime,
+    /// What to do.
+    pub act: Act,
+    /// The stop from now on, which stays until the trade is closed.
+    pub stop: Decimal,
+    /// Why the trade was kept as it was without the model's say.
+    pub kept: Option<Keep>,
 }

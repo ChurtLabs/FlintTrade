@@ -1279,6 +1279,167 @@ pub fn read(path: &Path, what: PracticeRead, now: IstDateTime) -> Result<Value> 
     })
 }
 
+/// One fill as the trade journal shows it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct JournalFill {
+    /// When it filled: ISO 8601 in UTC, with no offset.
+    pub timestamp: String,
+    /// The order's id.
+    pub orderid: String,
+    /// The symbol as the exchange writes it.
+    pub symbol: String,
+    /// The exchange segment.
+    pub exchange: String,
+    /// BUY or SELL.
+    pub action: String,
+    /// Units.
+    pub quantity: i64,
+    /// The fill price.
+    pub price: f64,
+    /// The product.
+    pub product: String,
+    /// The strategy, or `manual`.
+    pub strategy: String,
+    /// The average price of what a closing fill closed.
+    pub entry_price: Option<f64>,
+    /// The closing fill's price.
+    pub exit_price: Option<f64>,
+    /// What a closing fill made or lost, before charges.
+    pub pnl: Option<f64>,
+    /// Practice measures none.
+    pub slippage: Option<f64>,
+    /// The estimated charges.
+    pub fees: f64,
+    /// Always `practice`.
+    pub mode: &'static str,
+}
+
+/// The fills of the IST days `first` to `last`, both included, oldest first,
+/// of one strategy when `strategy` names one. None when the account has not
+/// been made yet.
+///
+/// The account keeps no result for each fill. It is worked out by running
+/// every fill again with the average cost the account itself uses, and left
+/// out for a contract whose fills do not add up to the position held (part
+/// of a restored one, say): no result rather than a wrong one.
+///
+/// # Errors
+///
+/// When the account could not be read.
+pub fn journal_fills(
+    path: &Path,
+    first: Date,
+    last: Date,
+    strategy: Option<&str>,
+) -> Result<Vec<JournalFill>> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let mut connection = sqlite::open(
+        path,
+        OpenOptions {
+            strict_existing: true,
+            cache_size_kib: 2_048,
+            ..OpenOptions::default()
+        },
+    )?;
+    let view = connection.transaction()?;
+    let mut books: BTreeMap<[String; 3], (i64, f64)> = BTreeMap::new();
+    let mut fills = rows(
+        &view,
+        "SELECT order_id, symbol, exchange, action, quantity, price, product, strategy,
+                traded_at, charges
+         FROM trades ORDER BY traded_at, rowid",
+        |row| {
+            Ok(JournalFill {
+                timestamp: String::new(),
+                orderid: row.get(0)?,
+                symbol: row.get(1)?,
+                exchange: row.get(2)?,
+                action: row.get(3)?,
+                quantity: row.get(4)?,
+                price: row.get(5)?,
+                product: row.get(6)?,
+                strategy: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                entry_price: None,
+                exit_price: None,
+                pnl: None,
+                slippage: None,
+                fees: row.get::<_, Option<f64>>(9)?.unwrap_or_default(),
+                mode: "practice",
+            })
+            .and_then(|fill| Ok((fill, row.get::<_, f64>(8)?)))
+        },
+        |(mut fill, traded_at)| {
+            let at = moment(traded_at, "fill")?;
+            // As the account's own times are written, less the offset.
+            fill.timestamp = iso(at.to_offset(UtcOffset::UTC)).replace("+00:00", "");
+            if fill.strategy.is_empty() {
+                "manual".clone_into(&mut fill.strategy);
+            }
+            let book = books.entry(contract(&fill)).or_default();
+            run_again(book, &mut fill)?;
+            Ok((fill, IstDateTime::from_offset(at).date()))
+        },
+    )?;
+    let held: BTreeMap<[String; 3], i64> = rows(
+        &view,
+        "SELECT symbol, exchange, product, net_qty FROM positions",
+        |row| Ok(([row.get(0)?, row.get(1)?, row.get(2)?], row.get(3)?)),
+        Ok,
+    )?
+    .into_iter()
+    .collect();
+    fills.retain(|(fill, day)| {
+        (first..=last).contains(day) && strategy.is_none_or(|only| only == fill.strategy)
+    });
+    Ok(fills
+        .into_iter()
+        .map(|(mut fill, _)| {
+            let contract = contract(&fill);
+            let explained = books.get(&contract).map_or(0, |book| book.0);
+            if explained != held.get(&contract).copied().unwrap_or_default() {
+                (fill.entry_price, fill.exit_price, fill.pnl) = (None, None, None);
+            }
+            fill
+        })
+        .collect())
+}
+
+fn contract(fill: &JournalFill) -> [String; 3] {
+    [&fill.symbol, &fill.exchange, &fill.product].map(Clone::clone)
+}
+
+/// Puts `fill` on its contract's net quantity and average price, and its
+/// result on the fill when it closes something.
+#[allow(clippy::cast_precision_loss)]
+fn run_again((net, average): &mut (i64, f64), fill: &mut JournalFill) -> Result<()> {
+    let signed = match Side::from_code(&fill.action) {
+        Ok(Side::Buy) => fill.quantity,
+        Ok(Side::Sell) => -fill.quantity,
+        Err(_) => return Err(Unreadable("fill")),
+    };
+    let after = net.checked_add(signed).ok_or(Unreadable("fill"))?;
+    let against = net.signum() * signed.signum() < 0;
+    if against {
+        let closing = fill.quantity.min(net.abs()) as f64;
+        fill.entry_price = Some(*average);
+        fill.exit_price = Some(fill.price);
+        fill.pnl = Some(closing * (fill.price - *average) * net.signum() as f64);
+        // Through flat: the rest opens at this price.
+        if net.signum() * after.signum() < 0 {
+            *average = fill.price;
+        }
+    } else if after == 0 {
+        *average = fill.price;
+    } else {
+        *average =
+            (net.abs() as f64 * *average + fill.quantity as f64 * fill.price) / after.abs() as f64;
+    }
+    *net = after;
+    Ok(())
+}
+
 /// The time as the routes write it: ISO 8601 in UTC.
 fn stamp(seconds: f64) -> Result<String> {
     moment(seconds, "time").map(|at| iso(at.to_offset(UtcOffset::UTC)))

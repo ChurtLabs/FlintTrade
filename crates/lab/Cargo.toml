@@ -1,0 +1,22 @@
+[package]
+name = "flinttrade-lab"
+description = "Backtests and model tests on the prices kept in the workspace, each price as it was known at one moment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flinttrade-backtest = { workspace = true }
+flinttrade-core = { workspace = true }
+flinttrade-store = { workspace = true, features = ["duckdb"] }
+thiserror = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+flinttrade-agent = { path = "../agent" }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

@@ -1,8 +1,10 @@
 //! The Scalper widget: call, spot and put charts side by side over a
 //! two-sided order panel.
 //!
-//! The call and the put start at the at-the-money strike of the future and
-//! stay there until moved with the strike buttons. Each side has Buy and
+//! It trades the options of the index or share its link colour follows, or
+//! its own when it is not linked. The call and the put start at the listed
+//! strike nearest the future and stay there until moved along the listed
+//! strikes with the strike buttons. Each side has Buy and
 //! Sell buttons and its own lots field, from 1 to the limit. With the hotkeys on
 //! in Settings, Shift with an arrow key buys or sells while the widget has
 //! focus. Every order, from a button or a key, goes through the desk's one
@@ -17,6 +19,8 @@
 //! press of Buy or Sell, or a hotkey, comes back here as a request and goes
 //! to the order gate from here, the hotkeys only while they are on in
 //! Settings.
+
+use std::collections::BTreeSet;
 
 use flinttrade_core::{
     Decimal,
@@ -35,19 +39,22 @@ use flinttrade_view::{
     words::{self, desk, glossary, practice as practice_words, prices as prices_words, top_bar},
 };
 use gpui_kit::component::{
+    WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     menu::PopupMenu,
+    notification::Notification,
 };
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::SaveRequest;
+use super::{SaveRequest, open_interest::shown_underlying};
 use crate::{
     app::Desk,
+    chain_view::wanted,
     chart_screen::{Changed, LiveChart},
-    feed::{LOT, STRIKE_STEP},
+    feed::LOT,
     hotkeys::hotkey_for,
-    instrument::Instrument,
+    instrument::{Instrument, LinkBus},
     look::Appearance,
     market::Market,
     order_gate::{self, DeskOrder, Intent, MIN_LOTS, Source, max_lots, read_lots},
@@ -55,7 +62,7 @@ use crate::{
     screen_host::{self, Mount, ScreenPanel},
     shortcuts,
     stats::FrameStats,
-    underlying::Underlying,
+    underlying::{Strike, Underlying, step_along},
 };
 
 /// The name the layout knows this widget by.
@@ -71,14 +78,6 @@ pub fn value_line(lots: u32, lot: u32, price: Decimal) -> String {
     format!("{} {}", desk::VALUE, en_in::rupees(units * price, 2))
 }
 
-/// The strike `steps` strikes away from `strike`, never below the first.
-#[must_use]
-pub fn step_strike(strike: u32, steps: i32) -> u32 {
-    let step = STRIKE_STEP as i64;
-    let next = i64::from(strike) + i64::from(steps) * step;
-    u32::try_from(next.max(step)).unwrap_or(strike)
-}
-
 /// The lots each side saved, held to the limits; one where none was saved.
 #[must_use]
 pub fn saved_lots(saved: Option<&Value>, side: &str) -> u32 {
@@ -87,10 +86,11 @@ pub fn saved_lots(saved: Option<&Value>, side: &str) -> u32 {
         .map_or(MIN_LOTS, order_gate::clamp_lots)
 }
 
-/// The at-the-money strike of the future, in rupees, when the market has
-/// prices.
-fn atm_of(market: &Entity<Market>, cx: &App) -> Option<u32> {
-    market.read(cx).atm_strike(Underlying::NIFTY)?.whole()
+/// The underlying a scalper saved as its own; NIFTY where none was.
+fn saved_underlying(saved: Option<&Value>) -> Underlying {
+    saved
+        .and_then(|v| serde_json::from_value(v.get("underlying")?.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// The prices the widget shows: the future, the options' expiry, each
@@ -103,28 +103,30 @@ struct Quotes {
     lot: Option<u32>,
 }
 
-/// The quotes for `legs` on `market`: the test market in the tests, else
-/// the live prices; `None` with no prices at all.
-fn quotes_of(market: &Market, legs: [Instrument; 2]) -> Option<Quotes> {
-    if let Some(feed) = market.feed.as_ref() {
+/// The quotes for `underlying`'s future and `legs` on `market`: the test
+/// market in the tests, which has NIFTY's, else the live prices; `None` with
+/// no prices at all.
+fn quotes_of(
+    market: &Market,
+    underlying: Underlying,
+    legs: [Option<Instrument>; 2],
+) -> Option<Quotes> {
+    if let Some(feed) = market.feed.as_ref().filter(|_| underlying.is_nifty()) {
         return Some(Quotes {
             spot: Some(decimal(feed.ltp)),
             expiry: Some(en_in::date_time(feed.expiry)),
-            legs: legs.map(|leg| Some(decimal(feed.price(leg)))),
+            legs: legs.map(|leg| leg.map(|leg| decimal(feed.price(leg)))),
             lot: Some(LOT),
         });
     }
     if !market.live.has_prices() {
         return None;
     }
-    let book = market
-        .live
-        .book()
-        .and_then(|book| book.chain(Underlying::NIFTY));
+    let book = market.live.book().and_then(|book| book.chain(underlying));
     Some(Quotes {
-        spot: market.quote(Instrument::NIFTY_FUT).map(|q| q.last),
+        spot: market.quote(Instrument::future(underlying)).map(|q| q.last),
         expiry: book.and_then(|b| b.option_expiry).map(en_in::date),
-        legs: legs.map(|leg| market.quote(leg).map(|q| q.last)),
+        legs: legs.map(|leg| market.quote(leg?).map(|q| q.last)),
         lot: book.and_then(|b| b.option_lot),
     })
 }
@@ -132,14 +134,23 @@ fn quotes_of(market: &Market, legs: [Instrument; 2]) -> Option<Quotes> {
 /// One side of the scalper: the call or the put.
 struct Leg {
     kind: OptionKind,
-    strike: u32,
+    /// `None` until the market has said where the money is.
+    strike: Option<Strike>,
     lots: u32,
     live: LiveChart,
 }
 
 impl Leg {
-    fn instrument(&self) -> Instrument {
-        Instrument::nifty(self.kind, self.strike)
+    fn instrument(&self, underlying: Underlying) -> Option<Instrument> {
+        Some(Instrument::option(underlying, self.kind, self.strike?))
+    }
+
+    /// The option by name: `24,000 CE`, or `ATM CE` before it has a strike.
+    fn name(&self, underlying: Underlying) -> String {
+        self.instrument(underlying).map_or_else(
+            || format!("{} {}", desk::ATM, words::option_kind(self.kind)),
+            Instrument::short,
+        )
     }
 }
 
@@ -180,9 +191,14 @@ pub const fn order_of(
 pub struct ScalperPanel {
     market: Entity<Market>,
     appearance: Entity<Appearance>,
+    links: Entity<LinkBus>,
     save: Entity<SaveRequest>,
     stats: Entity<FrameStats>,
     link: LinkColour,
+    /// Its own underlying, for while it is not linked.
+    own: Underlying,
+    /// The one it shows.
+    underlying: Underlying,
     spot: LiveChart,
     legs: [Leg; 2],
     /// The chart last drawn on, which Undo and Redo are for.
@@ -197,9 +213,11 @@ pub struct ScalperPanel {
 
 impl ScalperPanel {
     /// A Scalper restored from `saved`, or a new one on `default_link`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         market: Entity<Market>,
         appearance: Entity<Appearance>,
+        links: Entity<LinkBus>,
         save: Entity<SaveRequest>,
         stats: Entity<FrameStats>,
         saved: Option<&Value>,
@@ -208,18 +226,32 @@ impl ScalperPanel {
     ) -> Self {
         let chart_state = |name: &str| saved.and_then(|v| v.get("charts")?.get(name));
         let scale = appearance.read(cx).text_scale();
-        // With no prices the strikes start at nothing; they move to the
-        // money once the market has prices.
-        let atm = atm_of(&market, cx).unwrap_or_default();
         let spot = LiveChart::new(chart_state("spot"), scale);
         let leg = |kind: OptionKind, key: &str| Leg {
             kind,
-            strike: atm,
+            strike: None,
             lots: saved_lots(saved, key),
             live: LiveChart::new(chart_state(key), scale),
         };
         let legs = [leg(OptionKind::Call, "call"), leg(OptionKind::Put, "put")];
-        let mut subs = vec![cx.observe(&market, |this, _, cx| this.refresh(cx))];
+        // The live prices stop streaming its options once it closes.
+        let id = cx.entity_id().as_u64();
+        let bus = links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| {
+                l.chain_shows(id, None, cx);
+                l.past_shows(id, None, cx);
+            });
+        })
+        .detach();
+        let mut subs = vec![
+            cx.observe(&market, |this, _, cx| this.refresh(cx)),
+            cx.observe(&links, |this, _, cx| {
+                if this.follow(cx) {
+                    this.refresh(cx);
+                }
+            }),
+        ];
         if let Some(practice) = PracticeDesk::global(cx) {
             subs.push(cx.observe(&practice, |_, _, cx| cx.notify()));
         }
@@ -235,12 +267,16 @@ impl ScalperPanel {
         if let Some(desk) = Desk::try_global(cx) {
             subs.push(cx.observe(&desk, |_, _, cx| cx.notify()));
         }
+        let own = saved_underlying(saved);
         let mut this = Self {
             market,
             appearance,
+            links,
             save,
             stats,
             link: super::saved_link(saved, default_link),
+            own,
+            underlying: own,
             spot,
             legs,
             drew: 1,
@@ -249,8 +285,23 @@ impl ScalperPanel {
             focus: cx.focus_handle(),
             _subs: subs,
         };
+        this.follow(cx);
         this.refresh(cx);
         this
+    }
+
+    /// Shows what its colour follows; another underlying's strikes start at
+    /// its own money. Returns whether that changed anything.
+    fn follow(&mut self, cx: &App) -> bool {
+        let shown = shown_underlying(self.links.read(cx), self.link, self.own);
+        let changed = shown != self.underlying;
+        if changed {
+            self.underlying = shown;
+            for leg in &mut self.legs {
+                leg.strike = None;
+            }
+        }
+        changed
     }
 
     fn leg(&self, kind: OptionKind) -> &Leg {
@@ -268,20 +319,30 @@ impl ScalperPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        let underlying = self.underlying;
+        let market = self.market.read(cx);
         // Strikes that started with no prices go to the money.
-        if let Some(atm) = atm_of(&self.market, cx) {
-            for leg in &mut self.legs {
-                if leg.strike == 0 {
-                    leg.strike = atm;
-                }
+        let atm = market.atm_strike(underlying);
+        self.spot.show(market, Instrument::future(underlying));
+        for leg in &mut self.legs {
+            leg.strike = leg.strike.or(atm);
+            if let Some(instrument) = leg.instrument(underlying) {
+                leg.live.show(market, instrument);
             }
         }
-        let market = self.market.read(cx);
-        self.spot.show(market, Instrument::NIFTY_FUT);
-        for leg in &mut self.legs {
-            let instrument = leg.instrument();
-            leg.live.show(market, instrument);
-        }
+        // Its two options and the future they are written on.
+        let strikes: BTreeSet<Strike> = self.legs.iter().filter_map(|leg| leg.strike).collect();
+        let (id, wanted) = (cx.entity_id().as_u64(), wanted(underlying, &strikes));
+        let charts: BTreeSet<Instrument> = self
+            .legs
+            .iter()
+            .filter_map(|leg| leg.instrument(underlying))
+            .chain([Instrument::future(underlying)])
+            .collect();
+        self.links.update(cx, |l, cx| {
+            l.chain_shows(id, Some(wanted), cx);
+            l.past_shows(id, Some(charts), cx);
+        });
         cx.notify();
     }
 
@@ -292,12 +353,15 @@ impl ScalperPanel {
 
     /// Moves `kind`'s strike `steps` strikes, or back to the money for none.
     fn move_strike(&mut self, kind: OptionKind, steps: i32, cx: &mut Context<'_, Self>) {
-        let atm = atm_of(&self.market, cx);
+        let market = self.market.read(cx);
+        let atm = market.atm_strike(self.underlying);
+        let listed = market.strikes(self.underlying);
         let leg = self.leg_mut(kind);
-        leg.strike = match (steps, atm) {
-            (0, Some(atm)) => atm,
-            (0, None) => leg.strike,
-            _ => step_strike(leg.strike, steps),
+        leg.strike = if steps == 0 {
+            atm.or(leg.strike)
+        } else {
+            leg.strike
+                .map(|strike| step_along(&listed, strike, i64::from(steps)))
         };
         self.refresh(cx);
     }
@@ -323,8 +387,13 @@ impl ScalperPanel {
         cx: &mut Context<'_, Self>,
     ) {
         let leg = self.leg(kind);
+        // With no strike yet there is nothing to order.
+        let Some(instrument) = leg.instrument(self.underlying) else {
+            window.push_notification(Notification::warning(prices_words::NO_LIVE_PRICE), cx);
+            return;
+        };
         let intent = Intent::Trade {
-            instrument: leg.instrument(),
+            instrument,
             side,
             lots: leg.lots,
         };
@@ -334,7 +403,12 @@ impl ScalperPanel {
     }
 
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
+        // Leaving a colour keeps what it showed as the widget's own.
+        self.own = self.underlying;
         self.link = link;
+        if self.follow(cx) {
+            self.refresh(cx);
+        }
         self.save.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -379,9 +453,15 @@ impl ScalperPanel {
     }
 }
 
-/// One side's card on the screen: its option, `price` and `lot` when the
+/// One side's card on the screen: `underlying`'s option, `price` and `lot` when the
 /// market has them, with the hotkeys' keys while they are `hotkeys`.
-fn card(leg: &Leg, price: Option<Decimal>, lot: Option<u32>, hotkeys: bool) -> Card {
+fn card(
+    leg: &Leg,
+    underlying: Underlying,
+    price: Option<Decimal>,
+    lot: Option<u32>,
+    hotkeys: bool,
+) -> Card {
     let kind = leg.kind;
     let (buy, sell, side) = match kind {
         OptionKind::Call => (desk::BUY_CALL, desk::SELL_CALL, ScreenLeg::Call),
@@ -391,7 +471,7 @@ fn card(leg: &Leg, price: Option<Decimal>, lot: Option<u32>, hotkeys: bool) -> C
     let keys = |s: Side| hotkeys.then(|| shortcuts::display(hotkey_for(kind, s).keys, mac));
     Card {
         leg: side,
-        name: leg.instrument().short(),
+        name: leg.name(underlying),
         price: price.map_or_else(|| desk::NOT_AVAILABLE.to_owned(), |p| en_in::rupees(p, 2)),
         buy: buy.to_owned(),
         sell: sell.to_owned(),
@@ -421,8 +501,9 @@ fn card(leg: &Leg, price: Option<Decimal>, lot: Option<u32>, hotkeys: bool) -> C
 
 impl ScreenPanel for ScalperPanel {
     fn screen(&self, cx: &App) -> Screen {
-        let legs = self.legs.each_ref().map(Leg::instrument);
-        let Some(quotes) = quotes_of(self.market.read(cx), legs) else {
+        let on = self.underlying;
+        let legs = self.legs.each_ref().map(|leg| leg.instrument(on));
+        let Some(quotes) = quotes_of(self.market.read(cx), on, legs) else {
             return super::payoff::no_market_data();
         };
         let practice = PracticeDesk::global(cx);
@@ -436,8 +517,8 @@ impl ScreenPanel for ScalperPanel {
         // The charts show the options' best prices; the cards place orders.
         let market = self.market.read(cx);
         let corner = |id: usize| match id {
-            0 => super::chart::quotes(market, legs[0], false),
-            2 => super::chart::quotes(market, legs[1], false),
+            0 => super::chart::quotes(market, legs[0]?, false),
+            2 => super::chart::quotes(market, legs[1]?, false),
             _ => None,
         };
         let column = |label: String, side: &str, live: &LiveChart, id: usize| ScalperChart {
@@ -460,7 +541,7 @@ impl ScreenPanel for ScalperPanel {
             bar: self.toolbar(overlay),
             charts: vec![
                 column(
-                    format!("{} · {}", call.instrument().short(), shown(quotes.legs[0])),
+                    format!("{} · {}", call.name(on), shown(quotes.legs[0])),
                     desk::CALL_CHART,
                     &call.live,
                     0,
@@ -469,7 +550,7 @@ impl ScreenPanel for ScalperPanel {
                     format!(
                         "{} · {} · {}",
                         desk::SPOT,
-                        Instrument::NIFTY_FUT.symbol(),
+                        Instrument::future(on).symbol(),
                         shown(quotes.spot)
                     ),
                     desk::SPOT,
@@ -477,15 +558,15 @@ impl ScreenPanel for ScalperPanel {
                     1,
                 ),
                 column(
-                    format!("{} · {}", put.instrument().short(), shown(quotes.legs[1])),
+                    format!("{} · {}", put.name(on), shown(quotes.legs[1])),
                     desk::PUT_CHART,
                     &put.live,
                     2,
                 ),
             ],
             cards: vec![
-                card(call, quotes.legs[0], quotes.lot, hotkeys),
-                card(put, quotes.legs[1], quotes.lot, hotkeys),
+                card(call, on, quotes.legs[0], quotes.lot, hotkeys),
+                card(put, on, quotes.legs[1], quotes.lot, hotkeys),
             ],
             mode: mode.map_or(top_bar::NO_MODE, words::mode).to_owned(),
             mode_detail: mode
@@ -573,6 +654,7 @@ impl BasePanel for ScalperPanel {
         let mut state = PanelState::new(self.panel_name());
         state.info = PanelInfo::panel(super::with_link(
             json!({
+                "underlying": self.own,
                 "lots": { "call": self.legs[0].lots, "put": self.legs[1].lots },
                 "charts": {
                     "call": self.legs[0].live.saved_state(),
@@ -587,7 +669,12 @@ impl BasePanel for ScalperPanel {
 }
 impl Panel for ScalperPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        super::title(desk::SCALPER, self.link, &self.appearance, cx)
+        super::title(
+            format!("{} · {}", desk::SCALPER, self.underlying.as_str()),
+            self.link,
+            &self.appearance,
+            cx,
+        )
     }
     fn tab_name(&self, _: &App) -> Option<SharedString> {
         Some(desk::SCALPER.into())
@@ -655,12 +742,13 @@ mod tests {
     fn the_cards_say_what_the_market_has_and_never_make_up_a_price() {
         let leg = Leg {
             kind: OptionKind::Call,
-            strike: 24_000,
+            strike: Some(Strike::rupees(24_000)),
             lots: 2,
             live: LiveChart::new(None, 1.0),
         };
-        let shown = card(&leg, Some(d("112.35")), Some(75), false);
+        let shown = card(&leg, Underlying::NIFTY, Some(d("112.35")), Some(75), false);
         assert_eq!(shown.leg, ScreenLeg::Call);
+        assert_eq!(shown.name, "24,000 CE");
         assert_eq!(shown.price, "₹112.35");
         assert_eq!(shown.value, "Value ₹16,852.50");
         assert_eq!(shown.lots, "2");
@@ -670,7 +758,7 @@ mod tests {
             "no keys while the hotkeys are off"
         );
         // No price and no lot: words, never a figure.
-        let bare = card(&leg, None, None, true);
+        let bare = card(&leg, Underlying::NIFTY, None, None, true);
         assert_eq!(bare.price, desk::NOT_AVAILABLE);
         assert_eq!(bare.value, "");
         assert!(
@@ -680,16 +768,30 @@ mod tests {
         assert!(bare.buy_keys.is_some());
         let one = Leg {
             lots: MIN_LOTS,
+            strike: None,
             ..leg
         };
-        assert!(!card(&one, None, None, false).fewer);
+        assert!(!card(&one, Underlying::NIFTY, None, None, false).fewer);
     }
 
     #[::core::prelude::v1::test]
-    fn strikes_step_by_the_chain_and_stay_above_zero() {
-        assert_eq!(step_strike(24_000, 1), 24_050);
-        assert_eq!(step_strike(24_000, -3), 23_850);
-        assert_eq!(step_strike(100, -5), 50);
+    fn a_scalper_keeps_its_own_underlying() {
+        assert_eq!(saved_underlying(None), Underlying::NIFTY);
+        // One saved before there were others.
+        let old = json!({ "lots": { "call": 1 } });
+        assert_eq!(saved_underlying(Some(&old)), Underlying::NIFTY);
+        let itc = json!({ "underlying": "ITC" });
+        assert_eq!(saved_underlying(Some(&itc)).as_str(), "ITC");
+        // Before its strike is known, a side has no option to order.
+        let leg = Leg {
+            kind: OptionKind::Put,
+            strike: None,
+            lots: 1,
+            live: LiveChart::new(None, 1.0),
+        };
+        let on = saved_underlying(Some(&itc));
+        assert_eq!(leg.instrument(on), None);
+        assert_eq!(leg.name(on), "ATM PE");
     }
 
     #[::core::prelude::v1::test]

@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 
-use flinttrade_core::codes::{Mode, Side};
+use flinttrade_core::codes::{Mode, Product, Side};
 use flinttrade_view::{
     theme::LinkColour,
     words::{self, desk, glossary, ticket as w},
@@ -45,6 +45,27 @@ use crate::{
 
 /// The name the layout knows this widget by.
 pub const NAME: &str = "OrderTicket";
+
+/// A product as the ticket writes it: `MIS · Intraday`.
+fn product_text(product: Product) -> String {
+    format!(
+        "{} · {}",
+        words::product(product),
+        words::product_detail(product)
+    )
+}
+
+/// What a ticket showing `shown` has streamed in detail: an option, for the
+/// best bid and ask the Market button uses, and the future it is written
+/// on, which says where the money is.
+fn streamed(shown: Instrument) -> Option<BTreeSet<Instrument>> {
+    let future = shown.underlying().map(Instrument::future);
+    if shown.is_future() || future.is_none() {
+        return None;
+    }
+    let option = shown.as_option().map(|_| shown);
+    Some(option.into_iter().chain(future).collect())
+}
 
 /// `view` as the NSH screen draws it.
 #[must_use]
@@ -78,7 +99,12 @@ pub fn form_of(view: &TicketView) -> TicketForm {
             Side::Sell => SideChoice::Sell,
         },
         product_label: w::PRODUCT.to_owned(),
-        product: view.product.clone(),
+        product: product_text(view.product),
+        products: if view.products.len() > 1 {
+            view.products.iter().copied().map(product_text).collect()
+        } else {
+            Vec::new()
+        },
         order_type_label: w::ORDER_TYPE.to_owned(),
         order_types: view
             .order_types
@@ -86,12 +112,27 @@ pub fn form_of(view: &TicketView) -> TicketForm {
             .map(|&t| words::order_type(t).to_owned())
             .collect(),
         order_type: words::order_type(view.order_type).to_owned(),
-        lots_label: glossary::LOTS.to_owned(),
+        lots_label: if view.shares {
+            w::SHARES
+        } else {
+            glossary::LOTS
+        }
+        .to_owned(),
         lots: view.lots.clone(),
         units: view.units.clone(),
         lots_note: view.lots_note.clone(),
-        fewer_lots: w::FEWER_LOTS.to_owned(),
-        more_lots: w::MORE_LOTS.to_owned(),
+        fewer_lots: if view.shares {
+            w::FEWER_SHARES
+        } else {
+            w::FEWER_LOTS
+        }
+        .to_owned(),
+        more_lots: if view.shares {
+            w::MORE_SHARES
+        } else {
+            w::MORE_LOTS
+        }
+        .to_owned(),
         price_label: glossary::PRICE.to_owned(),
         price: view.price.clone(),
         price_editable: view.price_editable,
@@ -208,9 +249,7 @@ impl TicketPanel {
         let id = cx.entity_id().as_u64();
         self.h.links.update(cx, |l, cx| {
             l.chart_shows(id, Some(shown), cx);
-            // An option's best bid and ask, which the Market button uses.
-            let option = shown.as_option().is_some();
-            l.chain_shows(id, option.then(|| BTreeSet::from([shown])), cx);
+            l.chain_shows(id, streamed(shown), cx);
         });
         cx.notify();
     }
@@ -275,10 +314,15 @@ impl TicketPanel {
                 let layout = ticket_view::Layout::of(self.h.practice.read(cx).mode());
                 self.form.set_order_type(layout, index)
             }
+            TicketAction::Product { index } => self.form.set_product(index),
             TicketAction::Lots { text } => self.form.set_lots(&text),
             TicketAction::StepLots { by } => self.form.step_lots(i64::from(by)),
             TicketAction::Price { text } => self.form.set_limit(&text),
-            TicketAction::Settle => self.form.settle(),
+            TicketAction::Settle => {
+                let market = self.h.market.read(cx);
+                let contract = market.live.book().and_then(|book| book.contract(shown));
+                self.form.settle(contract.and_then(|c| c.price_step))
+            }
             TicketAction::Send => {
                 self.send(window, cx);
                 false

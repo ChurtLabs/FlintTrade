@@ -52,6 +52,7 @@ fn practice_call() -> TicketForm {
         side: SideChoice::Buy,
         product_label: "Product".into(),
         product: "MIS · Intraday".into(),
+        products: Vec::new(),
         order_type_label: "Order type".into(),
         order_types: vec!["LIMIT".into()],
         order_type: "LIMIT".into(),
@@ -331,6 +332,18 @@ fn lots_are_typed_and_stepped_and_the_hosts_snapping_shown() {
         !actions.iter().any(|a| matches!(a, Action::Price { .. })),
         "{actions:?}"
     );
+}
+
+#[test]
+fn a_share_offers_its_products_and_a_press_picks_one() {
+    let mut form = practice_call();
+    let mut s = Screen::start(&form);
+    assert!(!s.texts().iter().any(|t| t == "CNC · Delivery"));
+    form.products = vec!["MIS · Intraday".into(), "CNC · Delivery".into()];
+    s.send(&form);
+    s.shows("CNC · Delivery");
+    s.app.press("id:ticket-product-1").expect("delivery");
+    assert_eq!(s.actions(1), [Action::Product { index: 1 }]);
 }
 
 #[test]

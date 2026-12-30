@@ -50,7 +50,7 @@ flinttrade-desktop-backend = "flinttrade_core.desktop:main"
 #   uv sync --extra migration
 migration = [
     "duckdb==2.0.1",
-    "pyarrow==26.0.0",
+    "pyarrow==26.0.1",
 ]
 
 [build-system]

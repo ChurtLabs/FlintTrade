@@ -182,8 +182,8 @@ catalogued native broker is evidence-gated.
 
 | Endpoint | Current behaviour |
 |---|---|
-| `native/brokers` (**GET**) | Native broker catalogue with connectability, native-connect blocker reasons, static-outbound-IP requirement, login-method schemas, OAuth/postback URLs, and MCP metadata. |
-| `native/accounts` (**GET**) | Vault-backed native account list (metadata only). Not a live session refresh. |
+| `native/brokers` (**GET**) | Native broker catalogue with connectability, native-connect blocker reasons, static-outbound-IP requirement, login-method schemas, OAuth/postback URLs, and MCP metadata. Without Python the engine host answers with the brokers it signs in to itself. |
+| `native/accounts` (**GET**) | Vault-backed native account list (metadata only). Not a live session refresh. Without Python the engine host answers this and `accounts/status`; both are `503` `account_setup_vault_closed` until setup has made the vault. |
 | `native/accounts` (**POST**) | Connect a Dhan or Kotak Neo account, or an Upstox account with a pasted `access_token`. Needs an operator session with `admin.accounts.write` and an `Idempotency-Key` header holding a UUIDv4. Body `{adapter_id, account_id, label?, credentials, is_primary?}`. Returns the durable `receipt` and `runtimeStatus`; the same key returns the same receipt without calling the broker again. Any other broker returns `503`. |
 | `native/oauth/start` (**POST**) | Open the broker's own sign-in page, for Upstox. Needs an operator session with `admin.accounts.write`. Body `{adapter_id, account_id, label?, api_key?, api_secret?}`; without the keys, the ones the vault keeps for the account are used. Returns `{auth_url, state, redirect_uri}`. The page is good for ten minutes and one use. Any other broker returns `503`. |
 | `native/oauth/callback` (**GET**) | Where the broker sends the person back. Finishes the sign-in that `state` belongs to and answers a small page that says how it went. |
@@ -211,6 +211,7 @@ Served by `flinttrade-host` itself, not Flask. The host runs Upstox's market dat
 | `prices/settlement?contract=<name>&from=<day>&to=<day>` | An NSE or BSE future's or option's settlement price by day, both days included, at most 31: `{"status": "ok", "data": {"contract": "NFO:NIFTY:2026-12-29:26000:CE", "days": [{"day": "2026-12-28", "price": "0.05", "lot": 65, "final_level": null, "underlying": "25390.65"}], "missing": []}}`, `Cache-Control: no-store`. A future is `NFO:NIFTY:2026-12-29:FUT`, and BSE's are `BFO:SENSEX:2026-12-31:85000:CE`; BSE's weekday holidays stay in `missing`, as BSE does not say why it has no file; expired contracts are found too. On a contract's last day `final_level` is the level it was finally settled at, and an option's `price` is what it was worth at that level. `lot` is how many units one lot was that day. `underlying` is the price of the index or share it is on, which is not always the final level. A month's first ask can take 40 seconds; days already in stay when an ask is given up. `missing` and downloads are as for `prices/delivery`. Errors: `400 settlement_invalid`, `404 no_settlement` for a contract that is neither NSE's (`NFO:`) nor BSE's (`BFO:`), `500 settlement_not_kept`. |
 | `prices/events?symbol=<code>&from=<day>&to=<day>` | What NSE told of a company on these days, both included, at most 31: dividends, splits, bonuses and other corporate actions, board meetings, and the days it sent its results in. `{"status": "ok", "data": {"symbol": "BOSCHLTD", "events": [...], "replaced": [...], "missing": []}}`, `Cache-Control: no-store`, by the day each happens, which can be weeks after it was told; those with no day come last. Every event has `kind`, `day`, `purpose` (NSE's own words) and `told_first` and `told_last`, the first and last day NSE listed it, of the days downloaded so far. An `action` (`day` is the ex-day) adds `record_day`, `does` (`dividend`, `distribution`, `split`, `consolidation`, `bonus`, `rights`, `buy_back`, `capital_reduction`, `restructure`, `shareholders_meeting`), `pays`, the rupees paid for one share or unit, and `shares` (`{"before": "2", "after": "10"}`: 2 shares become 10). These two are null when the action has none **or its text could not be read**, so check `does`. A `meeting` adds `for_results` and `moved_from`. `results` says only that they were sent in, not the figures. A few companies' announcements do not name their results, so one can be missing, and those sent in after about 17:00 have the next session's day. `replaced` holds, apart, what NSE changed or took back: an action gone from its list by its day, such as a dividend whose amount was corrected, and a meeting that was moved. An action there with nothing in its place may still have happened: NSE dropped one demerger a day early. Never add these to the others. NSE lists a meeting once and an action daily until its ex-day, so ask for the last weeks to see what is coming. `missing` and downloads are as for `prices/delivery`. Errors: `400 events_invalid`, `500 events_not_kept`. |
 | `prices/results?share=NSE:RELIANCE&every=<quarter\|year>&statement=<consolidated\|standalone>` | A company's result figures from Upstox, asked with an Upstox account that is signed in: `{"status": "ok", "data": {"exchange", "symbol", "company", "statement": "consolidated", "every": "quarter", "unit": "crore", "results": [{"ended": "2026-09", "revenue": "20350.25", "operating_profit": "6500.1", "net_profit": "-12.5"}]}}`, `Cache-Control: no-store`, the oldest first. `every` is `quarter` and `statement` is `consolidated` when left out. A figure Upstox does not give is null, never 0. `ended` is the month the period ended in. The figures are as they stand today and carry no day they were told, so never use them to test a past day; `prices/events` has the day results were sent in. Errors: `400 results_invalid`, `404 no_results` for a share with none, `409 results_sign_in_needed` while no Upstox account is signed in, `429 results_busy`, `502 results_unavailable`, also for an answer in another unit, `503 price_shares_unavailable`. |
+| `prices/scan?list=<list>&among=<all\|derivatives>&lowest_price=&highest_price=&least_turnover=&rows=<1 to 200>` | NSE's shares ranked by their live prices, asked with an Upstox account that is signed in: `{"status": "ok", "data": {"list": "gainers", "day": "2026-12-30", "as_of": "2026-12-30T10:30:00+05:30", "shares": 2400, "rows": [...], "left_out": {"untraded": 2, "unknown": 1, "filtered": 0}, "year_range_for": null, "missing": []}}`, `Cache-Control: no-store`. `list` is `gainers`, `losers`, `gap_up`, `gap_down`, `unusual_volume`, `turnover`, `near_day_high`, `near_day_low`, `near_year_high` or `near_year_low`; the rest can be left out (every share, no filter, 50 rows). `derivatives` keeps only shares with futures and options, and `least_turnover` is in rupees. A row has `exchange`, `symbol`, `company`, `instrument`, `figure` (what the list is ordered by: percent, rupees for `turnover`, and how many usual whole days for `unusual_volume`), `last`, `change_percent`, `previous_close`, `open`, `high`, `low`, `volume`, `lower_limit` and `upper_limit`, with `year_high` and `year_low` on the year's lists and `usual_volume` on that one. What is not known is null, never 0. Prices are at most 15 seconds old and shared by every screen, so asking more often gives the same ones. `day` is the last day any share traded; `untraded` counts the shares that did not trade on it. A share that splits, gives a bonus or otherwise changes that day has no change in percent and is counted as `unknown`, so a split is never shown as a fall. The year's range is NSE's own for the session `year_range_for`, with that day's high and low added. `missing` names what could not be had: `corporate_actions` (a split may then show as a fall), `year_range` or `usual_volume`. A usual day is the average of the last 30 days, for shares that traded on 10 or more of them; its files are downloaded the first time, which can take a minute, and until then that list answers `503 scan_preparing`: ask again. The first ask of a day can take some seconds. Errors: `400 scan_invalid`, `409 scan_sign_in_needed`, `429 scan_busy`, `502 scan_unavailable`, `503 price_shares_unavailable`. |
 
 ### Price recorder (`/api/v1/data/recorder`; the engine host)
 
@@ -456,7 +457,7 @@ Monitor widget from real positions.
 
 | Endpoint | Purpose |
 |---|---|
-| `trades/journal` (**GET**) | Recorded trades. No params → today; `start_date`+`end_date` → history window across all strategies; `+strategy` → that strategy only. `limit` defaults to 100 and caps at 1000 (oldest-first). `data.total` is the untruncated match count. Rows are keyed `timestamp` (ISO, IST), with `symbol`, `action`, `quantity`, `price`, `pnl`, `strategy`, `orderid`. |
+| `trades/journal` (**GET**) | Recorded trades. No params → today; `start_date`+`end_date` → history window across all strategies; `+strategy` → that strategy only. `limit` defaults to 100 and caps at 1000 (oldest-first). `data.total` is the untruncated match count. Rows are keyed `timestamp` (ISO, IST), with `symbol`, `action`, `quantity`, `price`, `pnl`, `strategy`, `orderid`. Where no Python runs, the engine host answers this from the Practice account and refuses it (`503`) to a session with Live unlocked, as live trades are not kept there yet; it answers `GET` and `PUT journal/notes/<date>` too, and nothing else of the journal. |
 
 ### Safety (`/api/v1/safety/*`)
 
@@ -536,8 +537,16 @@ shorter than a day, at most 1,100 at a time, and to January 2000 for longer ones
 The `result` has `trades` (`side`, `units`, `entry_time`, `entry_price`,
 `exit_time`, `exit_price`, `exit_reason`; each time is the opening of the
 candle it happened in), the units still open at the end in `open_units`, how
-often an order was `refused` or an entry `skipped` and why, and the
-`comparison`: `label` (`matches`, `matches_except`, `does_not_match`,
+often an order was `refused` or an entry `skipped` and why, and
+`prices`: the moment they were read `as_of`, and how many of the kept candles
+were `rescaled` for a later split or bonus, `corrected` later (the first value
+is used, as a trader saw it) or `stretched` to hold their own open and close.
+Falls after a dividend, a rights issue or a demerger stay in the prices, so for
+a share `breaks` names the days it was held into that opened 5% or more from
+the last close and for which NSE's files give such a cause: `found` (`day`,
+`causes`), and `not_checked`, the days whose file could not be read (at most 20
+days are looked up, the largest moves first). The
+`comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
 `differences`, and the likely `reason`. A script's result also has how it
 `ended` (`finished`, `failed`, `too_slow`, or `not_possible` with what it asked
@@ -549,6 +558,81 @@ Refused with `400 test_invalid`, `strategy_mistakes`, `bad_setting`,
 `409 test_running`, `python_not_installed` or `script_program_missing`. A test
 fails with a price history error (see `prices/history`), `strategy_stopped`,
 `test_too_slow` or `test_failed`.
+
+### Morning brief (`/api/v1/brief`)
+
+Source: `crates/host/src/brief.rs`. An AI model of the user's choice reads the
+day's planned events and news before trading. Its brief can only add pauses,
+raise the risk or switch a saved strategy off for the day. Nothing in the app
+acts on the brief yet, and it reaches no order. FlintTrade writes the question
+and checks the answer; the caller shows the user what leaves the computer,
+sends it to the model and hands the answer back. A full signed-in session is
+needed.
+
+| Endpoint | Purpose |
+|---|---|
+| `brief` (**GET**) | Today's brief, or `null`. |
+| `brief/question` (**POST**) | `{"shares": ["ITC"]}`, at most 30 codes from `prices/shares` on NSE. Answers `question` (its name), `day`, `name`, `system`, `user` and `schema` to send to the model, the `sources` it can name, each with `title`, `symbols` and a `link` for news, and `missing`. The first ask downloads NSE's files of the last 30 days, which can take 40 seconds. |
+| `brief/answer` (**POST**) | `{"question": "...", "model": "...", "text": "..."}`, the model's whole answer. Answers what is kept: `brief`, `sources` and `missing`. |
+
+The brief: `version` (the model and the wording of the question), `day`,
+`known_at`, `risk` (`usual`, `raised` or `high`), `summary`, `pauses` (`from`,
+`until`, `symbols`, `reason`, `sources`; no symbols means every one) and
+`playbooks`, the saved strategies that may run. FlintTrade adds its own pauses
+whatever the model says: a share whose board meets today on its results is
+paused all day.
+
+The events are NSE's board meetings and ex-dates of these shares, and the
+expiry of their options and of NIFTY's, BANKNIFTY's and SENSEX's. The news is
+Upstox's, of the last three days. `missing` always has `economic_calendar`, as
+FlintTrade has no source for the days of rate decisions or the budget. It can
+also have `company_events` when a day's file could not be read, and one of
+`news_sign_in` (no Upstox account is signed in), `news_busy` or `news`.
+
+Errors: `400 brief_invalid`; `409 brief_market_closed` at the weekend and from
+15:30; `409 brief_question_old` for an answer to any but the last question, on
+another day or from 15:30; `422 brief_not_usable` with a `message` when the
+answer is not the JSON asked for or names something it was not given;
+`503 brief_unavailable` or `price_shares_unavailable`. The last 100 briefs are
+kept, in the workspace's `briefs` folder.
+
+### Overnight run (`/api/v1/overnight`)
+
+Source: `crates/host/src/overnight.rs`. While the markets are closed, tests
+versions of the user's saved strategies, and new forecasters, on past candles,
+and keeps a report for the morning. It is off until the user turns it on. It
+never puts a version to use: it changes no saved strategy and reaches no order.
+A full signed-in session is needed.
+
+| Endpoint | Purpose |
+|---|---|
+| `overnight` (**GET**) | `settings`, the `state` (`waiting`, `prices` while candles are read or downloaded, or `testing`), whether it is `stopping`, and the `latest` report or `null`. |
+| `overnight` (**PUT**) | Replace the settings. Turning it off also stops a run. `400 overnight_invalid` with a `message`. |
+| `overnight/stop` (**POST**) | Stop tonight's run. The test under way is finished first. `409 not_running`. |
+| `overnight/reports` (**GET**) | `reports`, the newest first. The last 100 are kept, in the workspace's `overnight` folder. |
+
+The settings: `{ "on": true, "start": "18:00", "shares": ["NSE:INE154A01025"],
+"strategies": [3], "forecaster": false, "broker": "zerodha", "money": "100000" }`.
+`start` is in India and 16:00 at the earliest. `shares` are at most 20 shares or
+funds on NSE or BSE, `strategies` at most 10 saved ones by id. The trades pay
+the published price of `broker`, and start with `money` rupees for each share.
+
+A run starts no test after 07:00. One that was cut short, as when the computer
+was turned off, starts again that night. The newest six to nine months are
+sealed: no test is given them, and the first sealed day moves only at the start
+of a quarter. Tests go back three years before it, or ten with daily
+candles. A strategy is tested as it was saved and with each of its settings one
+step up and down, at most five new versions in seven days.
+
+A report has the night it `began`, when it was `updated`, whether it `finished`,
+the first `sealed_from` day, the user's `names` for the ideas, and
+
+- `tested`: each `idea`, its `versions`, and its `ending`: `ready`, with the
+  version that waits for the user; `failed`, with each of the `checks`; or
+  `broken`, with the reason it could not be tested, such as missing prices;
+- `left`: each idea that was not tested, and why: `stopped`, `no_time`,
+  `week_full`, or `nothing_new` since the last test of the same versions,
+  shares, money, broker and sealed days.
 
 ### Cron / Schedules (`/api/v1/cron/*`)
 
@@ -744,7 +828,7 @@ The terminal has two development proxy namespaces:
 |---|---|
 | `GET /api/v1/versions` | Authenticated (session JWT or API key), read-only version information. Responses use `Cache-Control: no-store`. |
 | `GET /api/v1/versions/ollama` | Authenticated (session JWT or API key), read-only. Returns `configured`, `reported`, and `status`. It does not start Ollama or run a model. Responses use `Cache-Control: no-store`. |
-| `/api/v1/health` | Aggregated backend health used by the Settings monitoring panel. |
+| `/api/v1/health` | Aggregated backend health used by the Settings monitoring panel. Where no Python runs, the host answers: it wants a session, says nothing about the DuckDB files, and calls broker accounts to sign in to again `degraded`, never `error`. |
 | `/api/v1/traffic/stats` | Request count, request rate, error rate, average latency, and top paths. |
 | `/api/v1/traffic/recent` | Recent request records for operator forensics. |
 | `/api/v1/latency/stats` | Per-broker order latency percentiles. Fed by the gated order dispatch, which records each order's round-trip latency. |
@@ -754,9 +838,9 @@ The terminal has two development proxy namespaces:
 | `/health`, `/health/detail` | Process health. Not public: a session JWT or `FLINTTRADE_API_KEY` is required. `/health` returns `status` (`healthy`, `degraded`, or `unhealthy`) and `timestamp`. `/health/detail` includes per-check detail. |
 | `/healthz`, `/readyz` | Public process probes. The body is status only: `/healthz` is HTTP 200 `{"status": "ok"}`; `/readyz` is HTTP 200 `{"status": "ready"}` or HTTP 503 `{"status": "not_ready"}`. Signed-out probes use these, not `/health`. |
 | `GET /api/v1/ping` | Process liveness. The body includes Live-facing `decision_model`, sidecar `decision_model_practice`, and `decision_model_live_qualified`. |
-| `GET /api/v1/operator/status` | Authenticated, read-only status for the signed-in operator. `Cache-Control: no-store`. Query `exchange` selects the session (NSE when omitted). Optional `symbol` is passed to that same session decision. Connected (read) is a broker status, not a mode. The document reports `mode` and `live_unlocked` from the session, `connected_read` from broker read status, the decision model (`decision_model.status`, `decision_model.reason_code`, `decision_model.live_qualified`), the kill switch (`active`, `reason`), the session (`exchange`, `phase`, `order_entry`, `order_close`, `square_off`, `reason`), broker account status per selector, dispatch counts (`outcome_unknown`, `non_terminal`), strategy rows (`kind`, `id`, `status`, `reason`, `lifecycle`, `ownership_retained`), and `migration_blocked`. A section whose source cannot be read is `unknown` with reason `unavailable` or `unscoped`. The other sections are still returned. Unknown is never filled in as Ready, unlocked, connected, or an empty healthy count. Account rows and dispatch counts include only that operator's selectors. An API key with no session does not receive account or dispatch detail. The route does not place or cancel an order, latch or reset the kill switch, start or stop a strategy, write the order ledger, or refresh a broker token. |
+| `GET /api/v1/operator/status` | Authenticated, read-only status for the signed-in operator. `Cache-Control: no-store`. Query `exchange` selects the session (NSE when omitted). Optional `symbol` is passed to that same session decision. Connected (read) is a broker status, not a mode. The document reports `mode` and `live_unlocked` from the session, `connected_read` from broker read status, the decision model (`decision_model.status`, `decision_model.reason_code`, `decision_model.live_qualified`), the kill switch (`active`, `reason`), the session (`exchange`, `phase`, `order_entry`, `order_close`, `square_off`, `reason`), broker account status per selector, dispatch counts (`outcome_unknown`, `non_terminal`), strategy rows (`kind`, `id`, `status`, `reason`, `lifecycle`, `ownership_retained`), and `migration_blocked`. A section whose source cannot be read is `unknown` with reason `unavailable` or `unscoped`. The other sections are still returned. Unknown is never filled in as Ready, unlocked, connected, or an empty healthy count. Account rows and dispatch counts include only that operator's selectors. An API key with no session does not receive account or dispatch detail. The route does not place or cancel an order, latch or reset the kill switch, start or stop a strategy, write the order ledger, or refresh a broker token. Where no Python runs, the host answers with `mode`, `live_unlocked` and the kill switch, and says `unknown` to the rest. |
 | `/v1/admin/system` | CPU, memory, disk, network, uptime, and process metrics for the Admin system panel. |
-| `/v1/audit/*` | Scoped audit trail (`admin.audit.read` where required). |
+| `/v1/audit/*` | Scoped audit trail (`admin.audit.read` where required). Where no Python runs, the engine host answers `events` only; a day that cannot be read is `503`, never an empty list. |
 | `/api/v1/admin/activity` | Operator activity feed. |
 | `/api/v1/audit/logs` | Audit-log read on the operations blueprint (not `/v1/operations/…`). |
 

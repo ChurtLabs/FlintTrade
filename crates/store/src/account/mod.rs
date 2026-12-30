@@ -30,7 +30,7 @@ mod password;
 mod totp;
 
 use std::fs;
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -50,6 +50,8 @@ pub const ACCOUNT_FILE: &str = "auth.db";
 const MASTER_PASSWORD_FILE: &str = "master_password";
 /// The longest master password read, in bytes.
 const LONGEST_MASTER_PASSWORD: u64 = 4096;
+/// The fewest characters a new one has.
+const SHORTEST_MASTER_PASSWORD: usize = 8;
 /// Failed tries within [`LOCKOUT_SECONDS`] that lock the account.
 pub const MOST_FAILURES: i64 = 5;
 /// How long a failed try counts.
@@ -663,21 +665,89 @@ pub fn vault_open(root: &Path) -> bool {
 /// `None` when there is none or it cannot be read.
 #[must_use]
 pub fn vault_password(root: &Path) -> Option<String> {
+    kept_vault_password(root).ok().flatten()
+}
+
+/// As [`vault_password`], but an error for one that is there and cannot be
+/// read, so that nothing is ever written over it.
+fn kept_vault_password(root: &Path) -> io::Result<Option<String>> {
     let path = root.join(MASTER_PASSWORD_FILE);
-    if !matches!(
-        files::check_file(&path),
-        Ok(true) | Err(files::FileProblem::NotHardened)
-    ) {
-        return None;
+    match files::check_file(&path) {
+        Ok(true) | Err(files::FileProblem::NotHardened) => {}
+        Ok(false) => return Ok(None),
+        Err(files::FileProblem::Unsafe) => return Err(io::ErrorKind::InvalidInput.into()),
+        Err(files::FileProblem::Io(error)) => return Err(error),
     }
     let mut text = String::new();
-    let read = fs::File::open(&path).and_then(|file| {
-        file.take(LONGEST_MASTER_PASSWORD + 1)
-            .read_to_string(&mut text)
-    });
-    let read = matches!(read, Ok(length) if length as u64 <= LONGEST_MASTER_PASSWORD);
+    let length = fs::File::open(&path)?
+        .take(LONGEST_MASTER_PASSWORD + 1)
+        .read_to_string(&mut text)?;
+    if length as u64 > LONGEST_MASTER_PASSWORD {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let password = text.trim();
-    (read && !password.is_empty()).then(|| password.to_owned())
+    Ok((!password.is_empty()).then(|| password.to_owned()))
+}
+
+/// Writes the file whole or not at all.
+fn write_vault_password(root: &Path, password: &str) -> io::Result<()> {
+    let saving = root.join(format!("{MASTER_PASSWORD_FILE}.saving"));
+    match fs::remove_file(&saving) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let write = || {
+        files::create_private(&saving)?;
+        let mut file = fs::OpenOptions::new().write(true).open(&saving)?;
+        file.write_all(password.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&saving, root.join(MASTER_PASSWORD_FILE))?;
+        #[cfg(unix)]
+        fs::File::open(root)?.sync_all()?;
+        Ok(())
+    };
+    write().inspect_err(|_: &io::Error| {
+        let _ = fs::remove_file(&saving);
+    })
+}
+
+/// What [`keep_vault_password`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultPassword {
+    /// The workspace had none, and now keeps this one.
+    Kept,
+    /// The workspace already had one, which stays.
+    AlreadyThere,
+    /// The workspace has none, and this one is too short, too long, or has
+    /// space around it.
+    Unfit,
+}
+
+/// Keeps `password` as the credential vault's master password in the
+/// workspace at `root`, in a file of the user's own, unless one is there.
+///
+/// # Errors
+///
+/// When the one that is there cannot be read, which leaves it as it is, or
+/// this one cannot be written.
+pub fn keep_vault_password(root: &Path, password: &str) -> io::Result<VaultPassword> {
+    // Two setups at once must not each write their own.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept_vault_password(root)?.is_some() {
+        return Ok(VaultPassword::AlreadyThere);
+    }
+    if password != password.trim()
+        || password.chars().count() < SHORTEST_MASTER_PASSWORD
+        || password.len() as u64 > LONGEST_MASTER_PASSWORD
+    {
+        return Ok(VaultPassword::Unfit);
+    }
+    write_vault_password(root, password)?;
+    if kept_vault_password(root)?.as_deref() != Some(password) {
+        return Err(io::Error::other("the vault's password was not kept"));
+    }
+    Ok(VaultPassword::Kept)
 }
 
 fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {

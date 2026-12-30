@@ -898,19 +898,18 @@ pub fn heatmap(view: &ChainView) -> Vec<[Heat; 8]> {
         .collect()
 }
 
-/// The basket leg a click on the `kind` price at `strike` adds: `side`, on
-/// `expiry`, for `lots`.
+/// The basket leg a click on the price of `underlying`'s `kind` option at
+/// `strike` adds: `side`, on `expiry`, for one lot.
 #[must_use]
-pub fn leg_for(
+pub const fn leg_for(
+    underlying: Underlying,
     side: TradeSide,
     kind: OptionKind,
-    strike: f64,
+    strike: Strike,
     expiry: IstDateTime,
-    lots: u32,
 ) -> NewLeg {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let strike = strike.round().max(0.0) as u32;
     NewLeg {
+        underlying,
         side,
         kind: match kind {
             OptionKind::Call => LegKind::Call,
@@ -918,7 +917,7 @@ pub fn leg_for(
         },
         strike,
         expiry,
-        lots,
+        lots: 1,
     }
 }
 
@@ -1286,10 +1285,17 @@ mod tests {
     fn a_click_adds_a_leg_on_the_chosen_side() {
         let feed = feed();
         let mut s = ChainSettings::default();
-        let leg = leg_for(s.click_side(), OptionKind::Put, 24_050.0, feed.expiry, 2);
+        let strike = Strike::rupees(24_050);
+        let leg = leg_for(
+            Underlying::NIFTY,
+            s.click_side(),
+            OptionKind::Put,
+            strike,
+            feed.expiry,
+        );
         assert_eq!(
             (leg.side, leg.kind, leg.strike, leg.expiry, leg.lots),
-            (TradeSide::Buy, LegKind::Put, 24_050, feed.expiry, 2)
+            (TradeSide::Buy, LegKind::Put, strike, feed.expiry, 1)
         );
         s.click_sells = true;
         assert_eq!(s.click_side(), TradeSide::Sell);

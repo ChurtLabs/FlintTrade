@@ -148,7 +148,7 @@ pub fn built_widget(
         WidgetKind::Basket => panel_handle(cx.new(|cx| basket::BasketPanel::new(&h, cx))),
         WidgetKind::Payoff => panel_handle(cx.new(|cx| payoff::PayoffPanel::new(&h, saved, cx))),
         WidgetKind::StrategyBuilder => {
-            panel_handle(cx.new(|cx| strategy::StrategyPanel::new(&h, saved, cx)))
+            panel_handle(cx.new(|cx| strategy::StrategyPanel::new(&h, saved, link, cx)))
         }
         WidgetKind::PnlDashboard => panel_handle(cx.new(|cx| pnl::PnlPanel::new(&h, cx))),
         _ => return None,

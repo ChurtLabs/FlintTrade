@@ -146,6 +146,15 @@ impl ListedBook {
         }
     }
 
+    /// The code NSE's files give the share with `isin`; `None` when NSE does
+    /// not list it, or its list has not come.
+    pub(crate) fn symbol_of(&self, isin: &str) -> Option<String> {
+        self.list(Exchange::Nse)?
+            .shares()
+            .find(|share| share.instrument.token() == isin)
+            .map(|share| share.symbol.clone())
+    }
+
     /// A lasting name for `instrument`: its own id for a share or an index,
     /// and the contract's terms for a future or an option, whose token is
     /// used again. `None` when no list new enough has it.

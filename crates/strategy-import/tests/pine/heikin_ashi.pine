@@ -1,0 +1,9 @@
+//@version=5
+strategy("Heikin Ashi", overlay=true, initial_capital=1000000)
+smoothed = ticker.heikinashi(syminfo.tickerid)
+[o, h, l, c] = request.security(smoothed, timeframe.period, [open, high, low, close])
+fast = request.security(ticker.heikinashi(syminfo.tickerid), timeframe.period, ta.ema(close, 5))
+if c > o and l == o and close > fast
+    strategy.entry("L", strategy.long)
+if c < o and h == o
+    strategy.close("L")

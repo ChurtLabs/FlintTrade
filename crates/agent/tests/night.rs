@@ -8,8 +8,8 @@ use std::cell::{Cell, RefCell};
 use flinttrade_agent::ProveError;
 use flinttrade_agent::forecast::{Hours, Method as _, Weighted, questions};
 use flinttrade_agent::night::{
-    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Report, Window, neighbours,
-    run,
+    Challenger, Ending, Finding, Forecasters, Left, NEW_A_WEEK, Night, Report, Week, Window,
+    neighbours, run,
 };
 use flinttrade_backtest::playbooks::opening_range;
 use flinttrade_backtest::proof::FoldPlan;
@@ -70,12 +70,22 @@ fn window() -> Window {
     Window::between(at(FIRST_DAY, time!(23:55)), at(NEXT, time!(09:00))).expect("a night")
 }
 
-/// Runs with a clock that moves on an hour each time a test ends.
 fn night(
     challengers: &[Box<dyn Challenger>],
     record: &mut dyn TryHistory,
     start: IstDateTime,
     stop_after: usize,
+) -> (Report, Vec<Report>) {
+    night_after(challengers, record, start, stop_after, &|_| None)
+}
+
+/// Runs with a clock that moves on an hour each time a test ends.
+fn night_after(
+    challengers: &[Box<dyn Challenger>],
+    record: &mut dyn TryHistory,
+    start: IstDateTime,
+    stop_after: usize,
+    last_tested: &dyn Fn(&str) -> Option<IstDateTime>,
 ) -> (Report, Vec<Report>) {
     let saved = RefCell::new(Vec::new());
     let done = Cell::new(0_usize);
@@ -90,6 +100,7 @@ fn night(
         Night {
             window: window(),
             new_a_week: NEW_A_WEEK,
+            last_tested,
             now: &now,
             stopped: &|| done.get() >= stop_after,
             save: &mut |report| {
@@ -177,6 +188,44 @@ fn an_idea_gets_five_new_versions_a_week() {
     let left = |idea: &str| (idea.to_owned(), Left::WeekFull);
     assert_eq!(report.left, [left("one"), left("three")]);
     assert_eq!(report.tested.len(), 3);
+}
+
+#[test]
+fn an_idea_with_nothing_new_rests_for_a_week() {
+    let start = at(NEXT, time!(01:00));
+    let days = |days: i64| {
+        IstDateTime::from_unix_millis(start.unix_millis() - days * 24 * 3_600_000).expect("a time")
+    };
+    let mut record = Tries {
+        now_ms: days(6).unix_millis(),
+        ..Tries::default()
+    };
+    for idea in ["one", "two", "three"] {
+        record.record(idea, &["a"]).expect("record");
+    }
+    let list = [
+        made("one", &["a"], good),
+        made("two", &["a"], good),
+        made("three", &["a", "b"], good),
+    ];
+    let last = |idea: &str| Some(days(if idea == "two" { 7 } else { 6 }));
+    let (report, _) = night_after(&list, &mut record, start, 99, &last);
+    assert_eq!(report.left, [("one".to_owned(), Left::NothingNew)]);
+    assert_eq!(report.tested.len(), 2);
+}
+
+#[test]
+fn only_the_new_versions_with_room_are_kept() {
+    let now = at(NEXT, time!(01:00));
+    let mut record = Tries {
+        now_ms: now.unix_millis() - 3_600_000,
+        ..Tries::default()
+    };
+    record.record("one", &["a", "b", "c"]).expect("record");
+    let week = Week::of(&record, "one", now, NEW_A_WEEK).expect("read");
+    let versions = ["d", "a", "e", "f", "c"].map(|name| (name.to_owned(), ()));
+    let kept: Vec<_> = week.fit(versions.into()).into_iter().map(|v| v.0).collect();
+    assert_eq!(kept, ["d", "a", "e", "c"]);
 }
 
 #[test]

@@ -55,6 +55,9 @@ four groups:
 | Trading | Brokers | Engine, read from it once signed in |
 | Data and system | Data | Desk files and engine |
 | Data and system | System | Desk (graphics) and engine |
+| Data and system | Backup | Engine, changed here |
+| Data and system | Updates | Engine, changed here |
+| Data and system | Problem reports | Engine, changed here |
 | Data and system | Logs | Desk |
 | Data and system | About | Desk |
 

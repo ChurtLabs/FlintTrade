@@ -7,12 +7,14 @@ use flinttrade_core::Decimal;
 use flinttrade_strategy::code;
 use flinttrade_strategy::file::{Side, StrategyFile};
 use flinttrade_strategy::orders::{
-    Account, Ask, ExitLevel, Fill, FillReason, Filler, OrderState, Quantity,
+    Account, Ask, Candle, ExitLevel, Fill, FillReason, Filler, OrderState, Quantity,
 };
 use flinttrade_strategy::plain::{
     NOTHING_TO_CLOSE, PART_LOT, PlainFiller, PlainRules, TOO_LARGE, trades,
 };
-use flinttrade_strategy::runner::{RestoreError, RunError, Runner, SavedRun, SkipReason, replay};
+use flinttrade_strategy::runner::{
+    Decision, RestoreError, RunError, Runner, SavedRun, SkipReason, replay,
+};
 
 fn fills(ran: &Ran) -> Vec<(FillReason, Side, String)> {
     ran.updates
@@ -143,6 +145,53 @@ fn the_account_s_money_and_closed_trades_can_be_read() {
     let rules = PlainRules::of(&file, Decimal::ONE, None);
     let ran = run_with(&file, rules, &flat(&["10", "11"]));
     assert_eq!(ran.decisions[0].skipped[0].reason, SkipReason::NoSize);
+}
+
+#[test]
+fn how_past_trades_went_can_be_read() {
+    let words = "    if position == 0:
+        buy(units=2 if candle_number > 3 else 1)
+    else:
+        close_position(units=1)
+    sell(units=1 + won_trades, limit=900, id=\"w\")
+    sell(units=1 + lost_trades, limit=900, id=\"l\")
+    sell(units=100 + closed_profit, limit=900, id=\"p\")
+    sell(units=100 + or_else(last_profit, 50), limit=900, id=\"r\")
+    sell(units=1 + open_trades, limit=900, id=\"o\")
+    sell(units=1 + or_else(candles_since_exit, 50), limit=900, id=\"s\")";
+    let file = strategy("exits(open_entries=1)", words);
+    let asked = |id: &str| -> Vec<String> {
+        // Bought at 11, sold at 14; in and out at 14; bought 2 at 15, sold
+        // one at 12 and one at 15.
+        let ran = run(
+            &file,
+            &flat(&["10", "11", "14", "14", "14", "15", "12", "15", "15"]),
+        );
+        let units = ran.decisions.iter().filter_map(|decision| {
+            decision
+                .requests
+                .iter()
+                .find_map(|request| match &request.ask {
+                    Ask::Enter {
+                        id: named,
+                        quantity: Quantity::Units(units),
+                        ..
+                    } if named == id => Some(units.normalize().to_string()),
+                    _ => None,
+                })
+        });
+        units.collect()
+    };
+    assert_eq!(asked("w"), ["1", "1", "2", "2", "2", "2", "2", "2", "2"]);
+    assert_eq!(asked("l"), ["1", "1", "1", "1", "1", "1", "2", "2", "2"]);
+    let profit = [
+        "100", "100", "103", "103", "103", "103", "100", "100", "100",
+    ];
+    assert_eq!(asked("p"), profit);
+    let last = ["150", "150", "103", "103", "100", "100", "97", "100", "100"];
+    assert_eq!(asked("r"), last);
+    assert_eq!(asked("o"), ["1", "2", "1", "2", "1", "2", "2", "1", "2"]);
+    assert_eq!(asked("s"), ["51", "51", "1", "2", "1", "2", "1", "1", "2"]);
 }
 
 #[test]
@@ -376,6 +425,145 @@ fn square_off_and_entry_limits_hold_whatever_the_rules_ask() {
         fills(&run(&file, &two_days)).len(),
         3,
         "a new day starts again"
+    );
+}
+
+/// Runs with Rs 1,000 to start with.
+fn run_with_money(file: &StrategyFile, prices: &[Candle]) -> Ran {
+    let rules = PlainRules::of(file, dec("1"), Some(dec("1000")));
+    run_with(file, rules, prices)
+}
+
+/// How many entries each candle turned away, and that it was for `reason`.
+fn turned_away(ran: &Ran, reason: SkipReason) -> Vec<usize> {
+    let count = |decision: &Decision| {
+        assert!(decision.skipped.iter().all(|s| s.reason == reason));
+        decision.skipped.len()
+    };
+    ran.decisions.iter().map(count).collect()
+}
+
+#[test]
+fn a_days_loss_closes_everything_until_the_next_day() {
+    // Bought at 100 on the second candle; Rs 50 are gone from the day's best
+    // at the fifth.
+    let mut prices = flat(&["100", "100", "104", "101", "99", "98", "97"]);
+    prices.push(candle(OPEN + 86_400_000, ["90"; 4], "1"));
+    prices.push(candle(OPEN + 87_300_000, ["91"; 4], "1"));
+    let rules = "    if position == 0:\n        buy(units=10)";
+    for limit in ["day_loss=50", "day_loss_percent=half"] {
+        let before = format!("half = setting(4.8)\nexits({limit})");
+        let ran = run_with_money(&strategy(&before, rules), &prices);
+        assert_eq!(
+            fills(&ran),
+            [
+                filled(FillReason::Entry, Side::Buy, "100"),
+                filled(FillReason::Close, Side::Sell, "98"),
+                filled(FillReason::Entry, Side::Buy, "91"),
+            ],
+            "{limit}"
+        );
+        let away = turned_away(&ran, SkipReason::LostTooMuch);
+        assert_eq!(away, [0, 0, 0, 0, 0, 1, 1, 0, 0], "{limit}");
+    }
+}
+
+#[test]
+fn a_loss_overnight_counts_for_the_new_day() {
+    let mut prices = flat(&["100", "100", "100"]);
+    prices.push(candle(OPEN + 86_400_000, ["94"; 4], "1"));
+    prices.push(candle(OPEN + 87_300_000, ["95"; 4], "1"));
+    let file = strategy(
+        "exits(day_loss=60)",
+        "    if position == 0:\n        buy(units=10)",
+    );
+    let ran = run_with_money(&file, &prices);
+    assert_eq!(fills(&ran)[1], filled(FillReason::Close, Side::Sell, "95"));
+}
+
+#[test]
+fn a_fall_from_the_best_ends_a_strategy_for_good() {
+    let mut prices = flat(&["100", "100", "110", "100", "99"]);
+    prices.push(candle(OPEN + 86_400_000, ["100"; 4], "1"));
+    prices.push(candle(OPEN + 87_300_000, ["100"; 4], "1"));
+    let rules =
+        "    if position == 0:\n        buy(units=10)\n    sell(units=1, trigger=50, id=\"S\")";
+    let ran = run_with_money(&strategy("exits(drawdown_percent=9)", rules), &prices);
+    assert_eq!(
+        fills(&ran),
+        [
+            filled(FillReason::Entry, Side::Buy, "100"),
+            filled(FillReason::Close, Side::Sell, "99"),
+        ]
+    );
+    let asked = ran.decisions[3].requests.iter().map(|r| &r.ask);
+    assert!(
+        asked
+            .into_iter()
+            .any(|ask| *ask == Ask::Cancel { id: None })
+    );
+    assert_eq!(ran.decisions[6].skipped[0].reason, SkipReason::LostTooMuch);
+
+    // A run set aside keeps the best it saw.
+    let file = strategy("exits(drawdown=100)", rules);
+    let mut runner = Runner::new(&file, instrument()).unwrap();
+    let account = |equity| Account {
+        position: None,
+        waiting: Vec::new(),
+        equity: Some(dec(equity)),
+        lot_size: dec("1"),
+    };
+    runner.on_candle(&prices[0], &account("1000"), &[]).unwrap();
+    let saved = serde_json::to_string(&runner.save()).unwrap();
+    let saved: SavedRun = serde_json::from_str(&saved).unwrap();
+    let mut runner = Runner::restore(&saved, instrument(), &prices[..1]).unwrap();
+    let asked = runner.on_candle(&prices[1], &account("900"), &[]).unwrap();
+    assert_eq!(asked.skipped.len(), 2);
+}
+
+#[test]
+fn a_loss_limit_that_cannot_be_checked_lets_nothing_in() {
+    let prices = flat(&["100", "101"]);
+    for (limit, reason) in [
+        ("day_loss=50", SkipReason::NoEquity),
+        ("drawdown_percent=5", SkipReason::NoEquity),
+        ("orders_per_day=None", SkipReason::TooManyToday),
+    ] {
+        let file = strategy(&format!("exits({limit})"), "    buy(units=1)");
+        let ran = run(&file, &prices);
+        assert_eq!(turned_away(&ran, reason), [1, 1], "{limit}");
+    }
+    let file = strategy("exits(day_loss=None)", "    buy(units=1)");
+    let ran = run_with_money(&file, &prices);
+    assert_eq!(turned_away(&ran, SkipReason::LostTooMuch), [1, 1]);
+}
+
+#[test]
+fn a_days_filled_orders_close_everything_until_the_next_day() {
+    // An entry the other way is one order, though it also closes.
+    let mut prices = flat(&["100", "101", "102", "103", "104", "105"]);
+    prices.push(candle(OPEN + 86_400_000, ["106"; 4], "1"));
+    prices.push(candle(OPEN + 87_300_000, ["107"; 4], "1"));
+    let file = strategy(
+        "most = setting(3)\nexits(orders_per_day=most)",
+        "    if position > 0:\n        sell(units=1)\n    else:\n        buy(units=1)",
+    );
+    let ran = run(&file, &prices);
+    assert_eq!(
+        fills(&ran),
+        [
+            filled(FillReason::Entry, Side::Buy, "101"),
+            filled(FillReason::Reverse, Side::Sell, "102"),
+            filled(FillReason::Entry, Side::Sell, "102"),
+            filled(FillReason::Reverse, Side::Buy, "103"),
+            filled(FillReason::Entry, Side::Buy, "103"),
+            filled(FillReason::Close, Side::Sell, "104"),
+            filled(FillReason::Entry, Side::Buy, "107"),
+        ]
+    );
+    assert_eq!(
+        turned_away(&ran, SkipReason::TooManyToday),
+        [0, 0, 0, 1, 1, 1, 0, 0]
     );
 }
 

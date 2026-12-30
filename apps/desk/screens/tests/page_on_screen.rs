@@ -12,9 +12,15 @@ use flinttrade_screens::tracking::{
     board::{Cell, Column, Table},
     page::{Block, Control, Field, LogLine, Look, Page, Part, Tile},
 };
-use nsh_core::{Size, prelude::px};
+use nsh_core::{Size, geometry::point, platform::Os, prelude::px};
 use nsh_engine::{EngineConfig, HostChannel};
 use nsh_testing::Headless;
+
+struct HostWindows;
+
+impl nsh_core::desktop::WindowBackend for HostWindows {
+    fn command(&self, _: nsh_core::NodeId, _: &nsh_core::desktop::DesktopCommand) {}
+}
 
 type Acts = Arc<Mutex<Vec<Act>>>;
 
@@ -30,6 +36,10 @@ fn start(page: Page) -> (Headless, HostChannel, Acts) {
     show(&host, page);
     let mut config = EngineConfig::new(flinttrade_screens::tracking::root());
     config.host = host.clone();
+    // A Linux desktop, where a view can keep the wheel for itself, with the
+    // root drawn inline as the desk embeds it.
+    config.environment.os = Os::Linux;
+    config.windows = Some(Arc::new(HostWindows));
     config.viewport = Size::new(px(720.0), px(900.0));
     let mut app = Headless::start(config).expect("engine starts");
     app.first_render().expect("first render");
@@ -306,4 +316,39 @@ fn return_in_a_field_presses_its_submit() {
             id: "connect".into()
         })
     );
+}
+
+#[test]
+fn a_wheel_over_a_table_scrolls_the_page() {
+    let rows = 60;
+    let table = Table {
+        columns: vec![Column {
+            title: "Name".into(),
+            width: 200.0,
+            grow: true,
+            ..Column::default()
+        }],
+        rows: (0..rows)
+            .map(|i| vec![Cell::plain(format!("Row {i}"))])
+            .collect(),
+    };
+    let (mut app, _host, _acts) = start(Page {
+        blocks: vec![Block::new("table", Part::Table { table })],
+        ..Page::default()
+    });
+    app.wait_for("text:Row 3").expect("the rows");
+    let top = |app: &Headless| {
+        let nodes = app.screen().layout_nodes();
+        nodes
+            .iter()
+            .find(|n| n.test_id.as_deref() == Some("page-table"))
+            .expect("the table")
+            .bounds
+            .origin
+            .y
+    };
+    let before = top(&app);
+    app.wheel("text:Row 3", point(px(0.0), px(60.0)))
+        .expect("a wheel");
+    assert!(top(&app) < before);
 }
