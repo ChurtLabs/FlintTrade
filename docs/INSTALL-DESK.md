@@ -15,8 +15,9 @@ release at a time, with a `SHA256SUMS.txt` over all five:
 for example `0.1.0`. The Linux files are built on Ubuntu 22.04, so they need
 its C library (glibc 2.35) or a newer one.
 
-Each installer holds the desk and FlintTrade's engine (`flinttrade-host`), and
-needs no Python. The desk starts the engine when it opens, on
+Each installer holds the desk, FlintTrade's engine (`flinttrade-host`) and the
+program the engine tests Python strategies in (`flinttrade-script`), and needs
+no Python. The desk starts the engine when it opens, on
 `127.0.0.1:5100`, and the engine stops when the desk does. If another
 FlintTrade already runs there, the desk uses that one.
 

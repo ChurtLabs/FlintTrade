@@ -31,6 +31,7 @@ from pathlib import Path
 
 DESK = "flinttrade-desk"
 ENGINE = "flinttrade-host"
+TESTER = "flinttrade-script"
 READY = "FLINTTRADE_HOST_READY listen="
 WAIT_SECONDS = 60
 
@@ -83,13 +84,15 @@ INSTALL: dict[str, dict[str, Callable]] = {
 
 
 def programs(root: Path, suffix: str = "") -> tuple[Path, Path]:
-    """The desk and the engine under *root*, which must be side by side."""
+    """The desk and the engine under *root*, side by side with the tester."""
     engines = [path for path in root.rglob(f"{ENGINE}{suffix}") if path.is_file()]
     if len(engines) != 1:
         raise RuntimeError(f"expected one {ENGINE}{suffix}, found {len(engines)}")
     desk = engines[0].with_name(f"{DESK}{suffix}")
     if not desk.is_file():
         raise RuntimeError(f"{desk.name} is not beside {engines[0].name}")
+    if not engines[0].with_name(f"{TESTER}{suffix}").is_file():
+        raise RuntimeError(f"{TESTER}{suffix} is not beside {engines[0].name}")
     return desk, engines[0]
 
 

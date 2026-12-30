@@ -178,6 +178,7 @@ def test_packager_config_is_unsigned_and_absolute(tmp_path: Path) -> None:
     assert config["binaries"] == [
         {"path": "flinttrade-desk", "main": True},
         {"path": "flinttrade-host", "main": False},
+        {"path": "flinttrade-script", "main": False},
     ]
     launch = (ROOT / "apps" / "desk" / "core" / "src" / "engine" / "launch.rs").read_text(encoding="utf-8")
     assert 'const PROGRAM: &str = "flinttrade-host";' in launch
@@ -345,6 +346,9 @@ def test_the_engine_must_be_beside_the_desk(tmp_path: Path) -> None:
         trial.programs(tmp_path)
     desk = engine.with_name("flinttrade-desk")
     desk.write_bytes(b"")
+    with pytest.raises(RuntimeError, match="flinttrade-script is not beside"):
+        trial.programs(tmp_path)
+    engine.with_name("flinttrade-script").write_bytes(b"")
     assert trial.programs(tmp_path) == (desk, engine)
 
 
