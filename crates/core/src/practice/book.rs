@@ -216,23 +216,35 @@ fn may_sell_first(product: Product, exchange: &str) -> bool {
 }
 
 /// The tick a slipped price is moved onto, against the trader: ₹0.01 for a
-/// share under ₹250, ₹0.05 for the rest.
-fn slip_tick(exchange: &str, price: Decimal) -> Decimal {
+/// share under ₹250, the exchange's own step for a commodity's future and
+/// for currency, ₹0.05 for the rest.
+fn slip_tick(exchange: &str, symbol: &str, price: Decimal) -> Decimal {
+    if let Some(dated) = Dated::read(exchange, symbol)
+        && (exchange == "CDS" || parse_option_symbol(symbol).is_none())
+    {
+        return dated.commodity.price_step();
+    }
     let cheap = matches!(exchange, "NSE" | "BSE") && price < Decimal::from(250);
     Decimal::new(if cheap { 1 } else { 5 }, 2)
 }
 
-/// `price` on `exchange` moved by `slippage` against `side`, onto a tick no
-/// better for it.
-fn slipped(price: Decimal, exchange: &str, side: Side, slippage: Decimal) -> Decimal {
+/// `price` of `symbol` on `exchange` moved by `slippage` against `side`,
+/// onto a tick no better for it. Currency moves by a tenth of it: its whole
+/// day is often a few tenths of a percent, and its spread a step or two.
+fn slipped(price: Decimal, exchange: &str, symbol: &str, side: Side, slippage: Decimal) -> Decimal {
     if slippage <= Decimal::ZERO || price <= Decimal::ZERO {
         return price;
     }
+    let slippage = if exchange == "CDS" {
+        slippage / Decimal::TEN
+    } else {
+        slippage
+    };
     let (moved, way) = match side {
         Side::Buy => (Decimal::ONE + slippage, TickRounding::Up),
         Side::Sell => (Decimal::ONE - slippage, TickRounding::Down),
     };
-    let tick = slip_tick(exchange, price);
+    let tick = slip_tick(exchange, symbol, price);
     round_to_tick(price * moved, tick, way)
         .unwrap_or(price)
         .max(tick.min(price))
@@ -486,11 +498,12 @@ impl PracticeBook {
     pub fn crossing_fill(
         &self,
         exchange: &str,
+        symbol: &str,
         side: Side,
         limit: Decimal,
         ltp: Decimal,
     ) -> Option<Decimal> {
-        let market = slipped(ltp, &clean(exchange), side, self.slippage);
+        let market = slipped(ltp, &clean(exchange), &clean(symbol), side, self.slippage);
         match side {
             Side::Buy => (ltp <= limit).then(|| market.min(limit)),
             Side::Sell => (ltp >= limit).then(|| market.max(limit)),
@@ -532,7 +545,7 @@ impl PracticeBook {
         }
         let mut quantity = quantity_of(request.quantity)?;
         let price = if order_type == OrderType::Market {
-            slipped(request.price, &exchange, side, self.slippage)
+            slipped(request.price, &exchange, &symbol, side, self.slippage)
         } else {
             request.price
         };
@@ -754,7 +767,15 @@ impl PracticeBook {
                     } else {
                         ltp <= order.trigger_price
                     };
-                    reached.then(|| slipped(ltp, &order.exchange, order.side, self.slippage))
+                    reached.then(|| {
+                        slipped(
+                            ltp,
+                            &order.exchange,
+                            &order.symbol,
+                            order.side,
+                            self.slippage,
+                        )
+                    })
                 }
                 OrderType::Market => None,
             };
@@ -1372,7 +1393,7 @@ impl PracticeBook {
                 &symbol,
                 product,
                 net,
-                slipped(price, &exchange, side, self.slippage),
+                slipped(price, &exchange, &symbol, side, self.slippage),
                 strategy,
                 Some(PriceSource::Ltp),
                 Charging::Estimate,

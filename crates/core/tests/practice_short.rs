@@ -396,6 +396,38 @@ fn a_cheap_share_slips_by_paise() {
 }
 
 #[test]
+fn a_commodity_or_currency_slips_onto_a_price_it_trades_at() {
+    let mut book = book();
+    book.slippage = d("0.001");
+    for (symbol, exchange, side, units, price, filled) in [
+        ("CRUDEOIL19JAN27FUT", "MCX", Side::Buy, 100, "5843", "5849"),
+        ("CRUDEOIL19JAN27FUT", "MCX", Side::Sell, 100, "5843", "5837"),
+        (
+            "USDINR27JAN27FUT",
+            "CDS",
+            Side::Buy,
+            1000,
+            "94.345",
+            "94.355",
+        ),
+        (
+            "USDINR27JAN27FUT",
+            "CDS",
+            Side::Sell,
+            1000,
+            "94.345",
+            "94.335",
+        ),
+    ] {
+        let request = PlaceRequest::market(symbol, exchange, side, units, d(price));
+        let order = place(&mut book, &request);
+        assert_eq!(order.price, d(filled), "{symbol} {side:?}");
+    }
+    let option = |ltp| book.crossing_fill("CDS", "USDINR27JAN2794CE", Side::Buy, d("0.6"), d(ltp));
+    assert_eq!(option("0.59"), Some(d("0.5925")));
+}
+
+#[test]
 fn a_stop_larger_than_what_an_exit_left_still_closes_the_rest() {
     let mut book = book();
     place(&mut book, &buy(65, "100"));

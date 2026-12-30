@@ -69,6 +69,15 @@ impl Kind {
         }
     }
 
+    /// A price with the decimals all of its have.
+    fn price(self, price: Decimal) -> String {
+        let places = match self {
+            Self::Commodities => 2,
+            Self::Currency => 4,
+        };
+        en_in::number(price, places)
+    }
+
     const fn title(self) -> &'static str {
         match self {
             Self::Commodities => desk::WIDGET_COMMODITIES,
@@ -329,7 +338,7 @@ pub fn page(
             "back",
             vec![button(press::BACK, of.back, Look::Outline, false)],
         );
-        one_commodity(&mut b, &of, one, prices.get(&one.code), linked, now);
+        one_commodity(&mut b, kind, one, prices.get(&one.code), linked, now);
         return b.finish();
     }
     b.quiet("hours", day(&of, list, now));
@@ -346,7 +355,7 @@ pub fn page(
         );
         name.press = Some(format!("{}{}", press::ONE, one.code));
         let quote = prices.get(&one.code);
-        let price = quote.map_or_else(|| desk::NO_VALUE.to_owned(), Quote::last_text);
+        let price = quote.map_or_else(|| desk::NO_VALUE.to_owned(), |quote| kind.price(quote.last));
         Some(vec![
             name,
             noted(price, Some(w::per(&one.per)), Tone::Plain),
@@ -391,16 +400,17 @@ fn day(of: &w::Of, list: &PriceCommodities, now: IstDateTime) -> String {
 
 fn one_commodity(
     b: &mut Builder,
-    of: &w::Of,
+    kind: Kind,
     one: &ListedCommodity,
     quote: Option<&Quote>,
     linked: bool,
     now: IstDateTime,
 ) {
+    let of = kind.words();
     b.heading("who", &one.name, Some(one.code.clone()));
     b.figure(
         "price",
-        &quote.map_or_else(|| desk::NO_VALUE.to_owned(), Quote::last_text),
+        &quote.map_or_else(|| desk::NO_VALUE.to_owned(), |quote| kind.price(quote.last)),
         &quote.map_or_else(
             || w::per(&one.per),
             |quote| format!("{} · {}", quote.change_pct_text(), w::per(&one.per)),
@@ -777,12 +787,12 @@ mod tests {
             }],
         }));
         let quote = Quote {
-            last: Decimal::new(938_625, 4),
+            last: Decimal::new(9_386, 2),
             prev_close: None,
         };
         let prices = BTreeMap::from([("USDINR".to_owned(), quote)]);
         let list = page(Kind::Currency, Some(&known), &prices, None, true, now());
-        assert_eq!(rows(&list, "list")[0][1].text, "93.8625");
+        assert_eq!(rows(&list, "list")[0][1].text, "93.8600");
         assert!(format!("{list:?}").contains("currency market closed at 17:00"));
         let one = page(
             Kind::Currency,

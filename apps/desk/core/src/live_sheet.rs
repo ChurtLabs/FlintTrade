@@ -193,7 +193,7 @@ fn row(order: &AccountOrder, asked: &[String]) -> Vec<Cell> {
     let (cancel, press) = cancel_order::button(&order.order_id, is_open(order), asked);
     let known = status(order);
     let given = |price: Option<Decimal>| price.filter(|p| *p > Decimal::ZERO);
-    let number = |price: Decimal| view::amount(Some(price)).text;
+    let number = |price: Decimal| view::price_on(&order.exchange, Some(price)).text;
     let ordered = view::quantity(order.quantity);
     let under: Vec<&str> = [time(order), Some(&order.product), Some(&order.exchange)]
         .into_iter()

@@ -58,7 +58,7 @@ use crate::{Body, Market, Marks, TickFeed, words};
 pub const MARKET_TICK_MAX_AGE_SECONDS: i64 = 30;
 
 /// What a market fill gives away against the trader, as the backtests count
-/// it: 0.1% of the price.
+/// it: 0.1% of the price, and a tenth of that for currency.
 pub const MARKET_SLIPPAGE: Decimal = Decimal::from_parts(1, 0, 0, false, 3);
 
 /// How long a market order waits for the first price of a contract nothing
@@ -626,9 +626,13 @@ impl PracticeDesk {
                 MARKET_TICK_MAX_AGE_SECONDS,
             )
         {
-            request.fill_price =
-                self.book
-                    .crossing_fill(&order.exchange, order.side, order.price, ltp);
+            request.fill_price = self.book.crossing_fill(
+                &order.exchange,
+                &order.symbol,
+                order.side,
+                order.price,
+                ltp,
+            );
             request.price_source = request.fill_price.map(|_| PriceSource::Ltp);
         }
         // One left resting needs prices to fill from. Without them nothing is

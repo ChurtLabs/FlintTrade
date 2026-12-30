@@ -296,7 +296,7 @@ fn position_row(p: &PracticePosition) -> PositionRow {
         exchange: p.exchange.trim().to_uppercase(),
         product: p.product.trim().to_uppercase(),
         net: en_in::quantity(p.net_qty),
-        average: en_in::rupees(p.avg_price, 2),
+        average: en_in::rupees(p.avg_price, en_in::places_on(&p.exchange)),
         realised: en_in::signed(p.realised_pnl, 2),
         open: en_in::signed(open, 2),
         tone: pnl_tone(open),
@@ -354,15 +354,16 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
     );
     let order_type = o.order_type.trim().to_uppercase();
     let limit = o.price;
+    let places = en_in::places_on(&o.exchange);
     let price = if order_type == w::MARKET || limit.is_zero() {
         w::MARKET.to_owned()
     } else {
-        en_in::rupees(limit, 2)
+        en_in::rupees(limit, places)
     };
     let filled_at = o
         .avg_fill_px
         .filter(|p| p.is_sign_positive() && !p.is_zero())
-        .map(|p| en_in::rupees(p, 2));
+        .map(|p| en_in::rupees(p, places));
     OrderRow {
         id: o.order_id.trim().to_owned(),
         time: crate::system::engine_time(&o.created_at)
