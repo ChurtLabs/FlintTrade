@@ -65,6 +65,12 @@ pub fn masked_id(id: &str) -> String {
     format!("••••{tail}")
 }
 
+/// Whether the broker with FlintTrade's id `adapter` holds dollars.
+#[must_use]
+pub fn holds_dollars(adapter: &str) -> bool {
+    adapter == "delta"
+}
+
 /// `text` with every whole copy of `id` in it masked.
 fn mask_in(text: &str, id: &str) -> String {
     let id = id.trim();
@@ -110,6 +116,8 @@ pub struct BrokerRow {
     pub tone: Tone,
     /// Tags: the fixed outbound address, when the broker needs one.
     pub tags: Vec<&'static str>,
+    /// Whether nobody has confirmed its orders with real money.
+    pub untried: bool,
     /// What still keeps sign-in closed, in the engine's words.
     pub waiting_on: Vec<String>,
     /// The ways to sign in, by name.
@@ -323,6 +331,26 @@ impl Brokers<'_> {
             .map_or_else(|| CONNECTED_READ.contains(&broker), |b| b.connectable)
     }
 
+    /// The brokers with an account here whose orders nobody has confirmed
+    /// with real money, each once. None before the catalogue was read.
+    #[must_use]
+    pub fn untried(&self) -> Vec<&str> {
+        let held = |id: &str| {
+            let vault = self.accounts.map(|list| &list.accounts);
+            vault.is_some_and(|all| all.iter().any(|a| a.adapter_id == id))
+                || self
+                    .status
+                    .is_some_and(|page| page.accounts.iter().any(|s| s.broker == id))
+        };
+        self.catalogue.map_or_else(Vec::new, |catalogue| {
+            let brokers = catalogue.brokers.iter();
+            brokers
+                .filter(|b| !b.tried_with_real_money && held(&b.adapter_id))
+                .map(|b| b.display_name.as_str())
+                .collect()
+        })
+    }
+
     /// Every broker in the catalogue, in its order.
     #[must_use]
     pub fn broker_rows(&self) -> Vec<BrokerRow> {
@@ -369,6 +397,7 @@ impl Brokers<'_> {
                     } else {
                         Vec::new()
                     },
+                    untried: !b.tried_with_real_money,
                     waiting_on: if b.connectable {
                         Vec::new()
                     } else {
@@ -587,6 +616,35 @@ mod tests {
             "Main ••••4821"
         );
         assert_eq!(mask_in("Main", ""), "Main");
+    }
+
+    #[test]
+    fn a_broker_is_untried_until_the_engine_says_otherwise() {
+        let catalogue: BrokerCatalogue = serde_json::from_value(serde_json::json!({"brokers": [
+            {"adapter_id": "dhan", "display_name": "Dhan"},
+            {"adapter_id": "upstox", "display_name": "Upstox", "tried_with_real_money": true},
+            {"adapter_id": "groww", "display_name": "Groww", "tried_with_real_money": false},
+        ]}))
+        .unwrap();
+        let account = |id: &str| serde_json::json!({"adapter_id": id, "account_id": "A1"});
+        let accounts: VaultAccounts = serde_json::from_value(serde_json::json!({
+            "accounts": [account("dhan"), account("upstox"), account("dhan")],
+        }))
+        .unwrap();
+        let mut read = Brokers {
+            catalogue: Some(&catalogue),
+            accounts: Some(&accounts),
+            ..Brokers::default()
+        };
+        let rows: Vec<bool> = read.broker_rows().iter().map(|row| row.untried).collect();
+        assert_eq!(rows, [true, false, true]);
+        assert_eq!(read.untried(), ["Dhan"]);
+        assert_eq!(
+            w::not_tried_here(&read.untried()),
+            "Not yet tried with real money: Dhan."
+        );
+        read.catalogue = None;
+        assert!(read.untried().is_empty(), "nothing is claimed unread");
     }
 
     #[test]

@@ -3414,6 +3414,29 @@ pub mod brokers {
     pub const SIGN_IN_OPEN: &str = "Sign-in open";
     /// A tag: live API orders need a fixed outbound address.
     pub const STATIC_IP: &str = "Static IP for live API orders";
+    /// A tag: nobody has confirmed the broker's orders with real money.
+    pub const NOT_TRIED: &str = "Not yet tried with real money";
+    /// The same under the accounts, of their brokers.
+    #[must_use]
+    pub fn not_tried_here(brokers: &[&str]) -> String {
+        format!("{NOT_TRIED}: {}.", brokers.join(", "))
+    }
+    /// The same of a broker just chosen or connected.
+    #[must_use]
+    pub fn not_tried(broker: &str) -> String {
+        format!(
+            "{NOT_TRIED}: nobody has told FlintTrade yet that its Live orders work at {broker}. \
+             When you go Live, start with a small one."
+        )
+    }
+    /// Of a broker whose accounts hold dollars.
+    #[must_use]
+    pub fn in_dollars(broker: &str) -> String {
+        format!(
+            "{broker} holds your money in dollars, so your limits in rupees are not used there. \
+             The ones in percent, lots and orders are."
+        )
+    }
     /// The label before what keeps sign-in closed.
     pub const WAITING_ON: &str = "Waiting on";
     /// The label before the login methods.
@@ -9402,7 +9425,8 @@ pub mod decision_model {
     pub const ABOUT: &str = "The decision model reads each new order's note and answers \
         a few questions about it before the order goes on. Any model Unsloth Studio's \
         Decision API serves can be the decision model, your own fine-tuned ones included. \
-        Laya is the starting choice.";
+        Laya is the starting choice. FlintTrade has Unsloth Studio make a second key for it, \
+        which can ask models and nothing more, and gives that key to the engine.";
     /// What it never touches.
     pub const CLOSING_NOTE: &str = "Closing a position, reduce-only orders, the square-off \
         and the kill switch never wait for the decision model.";
@@ -9429,6 +9453,8 @@ pub mod decision_model {
     /// No models listed.
     pub const NO_MODELS: &str = "Unsloth Studio listed no decision models. Press Refresh list, \
         or check its Decision API settings.";
+    /// Studio is not connected.
+    pub const NOT_READ: &str = "Connect Unsloth Studio to see the models it can serve.";
     /// Asking Studio.
     pub const READING: &str = "Asking Unsloth Studio for its decision models";
     /// Changing the model.
@@ -9439,31 +9465,51 @@ pub mod decision_model {
     // Size and fit.
     /// The size is not known.
     pub const SIZE_UNKNOWN: &str = "Size not given";
+    /// The columns' headings.
+    pub const HEADINGS: [&str; 6] = [
+        "Model",
+        "Size",
+        "Graphics card",
+        "Runs on",
+        "Licence",
+        "Now",
+    ];
     /// Fits an 8 GB graphics card.
-    pub const FITS: &str = "Fits an 8 GB graphics card";
+    pub const FITS: &str = "Fits in 8 GB";
     /// Fits with a smaller context.
-    pub const TIGHT: &str = "Tight on an 8 GB graphics card: lower its context first";
+    pub const TIGHT: &str = "Tight in 8 GB";
     /// Does not fit.
-    pub const TOO_BIG: &str = "Too big for an 8 GB graphics card";
+    pub const TOO_BIG: &str = "Too big for 8 GB";
     /// Needs a Mac.
     pub const APPLE_ONLY: &str = "Needs Apple Silicon";
     /// No size known.
-    pub const FIT_UNKNOWN: &str = "Fit on an 8 GB graphics card not known";
+    pub const FIT_UNKNOWN: &str = "Not known";
 
     // Where it runs.
     /// On the processor.
-    pub const ON_CPU: &str = "Runs on the processor: training and chat never push it out";
+    pub const ON_CPU: &str = "The processor";
     /// On the GPU, free.
-    pub const ON_GPU: &str = "Runs on the graphics card";
+    pub const ON_GPU: &str = "The graphics card";
     /// On the GPU, blocked by training.
-    pub const GPU_TRAINING: &str = "Blocked now: a training run is using the graphics card, so \
-        decisions wait and new orders are refused until it ends";
+    pub const GPU_TRAINING: &str = "Blocked by training";
     /// On the GPU, beside chat.
-    pub const GPU_CHAT: &str = "Shares the graphics card with chat, which can push it out";
+    pub const GPU_CHAT: &str = "Shared with chat";
+
+    /// The line that says where the model in use runs.
+    pub const RUNS_ON: &str = "Runs on";
+    /// What each means for the model in use.
+    pub const ON_CPU_MEANS: &str = "Training and chat never push it out.";
+    /// Blocked by training.
+    pub const GPU_TRAINING_MEANS: &str = "Decisions wait, and AI's new orders are refused, until \
+        the training run ends.";
+    /// Beside chat.
+    pub const GPU_CHAT_MEANS: &str = "Chat can push it out of the graphics card.";
 
     // Licence.
+    /// The line about the model in use's licence.
+    pub const LICENCE: &str = "Licence";
     /// A licence the catalog does not mark.
-    pub const LICENCE_NOT_MARKED: &str = "Licence: see the model's own card";
+    pub const LICENCE_NOT_MARKED: &str = "See the model's card";
     /// Never a default.
     pub const NOT_DEFAULT: &str = "Never chosen for you";
 
@@ -9475,22 +9521,74 @@ pub mod decision_model {
     /// The starting choice, when none is chosen.
     pub const STARTING: &str = "Starting choice";
     /// The Decision API is off.
-    pub const API_OFF: &str = "The Decision API is off in Unsloth Studio. New orders are \
-        refused until a model is chosen here.";
+    pub const API_OFF: &str = "The Decision API is off in Unsloth Studio";
+
+    // The connection AI's orders use, which the engine holds.
+    /// The line's label.
+    pub const AI_ORDERS: &str = "For AI's orders";
+    /// The model answers.
+    pub const AI_READY: &str = "Ready";
+    /// The desk is handing the connection to the engine.
+    pub const AI_CONNECTING: &str = "Connecting it to the engine";
+    /// Not connected.
+    pub const AI_NOT_CONNECTED: &str = "Not connected";
+    /// The model does not answer.
+    pub const AI_DOWN: &str = "Down";
+    /// What any of those means for orders.
+    pub const AI_MEANS: &str = "AI's new orders are refused until it is ready.";
+    /// The desk is not signed in to the engine.
+    pub const AI_NO_ENGINE: &str = "Sign in to the engine to connect it.";
+    /// No Studio is connected.
+    pub const AI_NO_STUDIO: &str = "Connect Unsloth Studio and choose a model.";
+    /// The hand-over did not go through.
+    pub const AI_REFUSED: &str = "The engine did not take it. FlintTrade tries again in a minute.";
+    /// Studio did not make the key.
+    pub const AI_NO_KEY: &str = "Unsloth Studio did not make the key. FlintTrade tries again in a \
+        minute.";
+    /// The engine no longer holds the connection.
+    pub const AI_LOST: &str = "The engine lost its connection.";
+    /// The notice when a model that was ready no longer is.
+    pub const DOWN: &str = "Decision model is down";
+    /// What that means, after why.
+    pub const DOWN_MEANS: &str = "AI's new orders are refused until it answers again. Your own \
+        orders go on with a warning, and closing never waits for it.";
+
+    /// Why the model does not answer, from the engine's code.
+    #[must_use]
+    pub fn down_because(code: &str) -> &'static str {
+        match code {
+            "studio_down" => "Unsloth Studio does not answer.",
+            "api_off" => "The Decision API is off in Unsloth Studio.",
+            "key_refused" => {
+                "Unsloth Studio refused FlintTrade's key for orders. Connect Unsloth Studio \
+                    again."
+            }
+            "not_ready" => "The model has not answered yet.",
+            "still_loading" => "The model is still loading.",
+            "wrong_model" => "Another model is chosen in Unsloth Studio.",
+            "gpu_busy" => "The graphics card is busy.",
+            "failed" => "The model could not answer.",
+            _ => "The model does not answer.",
+        }
+    }
+    /// What the Decision API being off means.
+    pub const API_OFF_MEANS: &str = "AI's new orders are refused until a model is chosen here.";
     /// The note limit.
     pub const NOTE_LIMIT: &str = "Note limit";
     /// The note limit is not given.
-    pub const NOTE_LIMIT_UNKNOWN: &str = "Not given by Unsloth Studio for this model. Unsloth \
-        Studio refuses a note that is too long, and Live stays closed on this model.";
+    pub const NOTE_LIMIT_UNKNOWN: &str = "Not given for this model";
+    /// What that means.
+    pub const NOTE_LIMIT_UNKNOWN_MEANS: &str = "Unsloth Studio refuses a note that is too long, \
+        and Live stays closed on this model.";
     /// Live.
     pub const LIVE: &str = "Live";
     /// Live is closed on a model whose files cannot be checked.
-    pub const LIVE_UNVERIFIED: &str = "Closed on this model: Unsloth Studio does not say which \
-        files it loaded, so the desk cannot check them against the pinned digest. Practice \
-        works.";
+    pub const LIVE_UNVERIFIED: &str = "Closed on this model";
+    /// Why.
+    pub const LIVE_UNVERIFIED_MEANS: &str = "Unsloth Studio does not say which files it loaded, \
+        so FlintTrade cannot check them. Practice works.";
     /// After a change.
-    pub const REQUALIFY: &str = "A changed model must pass the Live qualification again before \
-        Live takes it.";
+    pub const REQUALIFY: &str = "Closed until this model passes the Live qualification";
 
     // Why a change was refused.
     /// Market hours.
@@ -9511,10 +9609,10 @@ pub mod decision_model {
         format!("{gb} GB")
     }
 
-    /// `Non-commercial licence (CC BY-NC 4.0)`.
+    /// `Non-commercial (CC BY-NC 4.0)`.
     #[must_use]
     pub fn non_commercial(licence: &str) -> String {
-        format!("Non-commercial licence ({licence}). Never chosen for you.")
+        format!("Non-commercial ({licence})")
     }
 
     /// `About 1,056 characters (a 512-token window)`.

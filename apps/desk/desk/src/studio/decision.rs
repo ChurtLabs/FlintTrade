@@ -164,6 +164,15 @@ impl DecisionModels {
         self.reach == Reach::Ready
     }
 
+    /// The model that serves decisions now, by its exact name; `None` while
+    /// it is being changed, is off or is not known.
+    pub fn serving(&self) -> Option<String> {
+        if self.reach != Reach::Ready || self.activity == Activity::Switching {
+            return None;
+        }
+        self.settings.as_ref().filter(|s| s.enabled)?.model.clone()
+    }
+
     /// What the picker is doing.
     pub const fn activity(&self) -> Activity {
         self.activity

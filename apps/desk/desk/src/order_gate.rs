@@ -1015,7 +1015,10 @@ mod tests {
         // The day's note, the order limits, AI's Live permission and a saved
         // strategy changed, which starts nothing, and the price recorder.
         // The overnight run's settings and its stop reach no order either.
-        assert_eq!(client.matches("Method::Put").count(), 6);
+        // The decision model's connection asks for no order.
+        assert_eq!(client.matches("Method::Put").count(), 7);
+        assert_eq!(client.matches("Method::Put, &body)").count(), 2);
+        assert_eq!(client.matches("route::DECISION_STUDIO").count(), 2);
         assert_eq!(client.matches("Method::Put, route::OVERNIGHT,").count(), 1);
         assert_eq!(
             client

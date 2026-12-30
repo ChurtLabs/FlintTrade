@@ -207,19 +207,36 @@ pub fn picker_lines(models: &[PickerModel], state: &PickerState) -> Vec<Line> {
         .into_iter()
         .map(|(label, value, tone)| Line {
             label,
+            detail: meaning(&value).map(str::to_owned),
             value,
-            detail: None,
             tone,
         })
         .collect()
 }
 
+/// What `value` means for the model in use, where that needs saying.
+fn meaning(value: &str) -> Option<&'static str> {
+    Some(match value {
+        w::API_OFF => w::API_OFF_MEANS,
+        w::ON_CPU => w::ON_CPU_MEANS,
+        w::GPU_TRAINING => w::GPU_TRAINING_MEANS,
+        w::GPU_CHAT => w::GPU_CHAT_MEANS,
+        w::NOTE_LIMIT_UNKNOWN => w::NOTE_LIMIT_UNKNOWN_MEANS,
+        w::LIVE_UNVERIFIED => w::LIVE_UNVERIFIED_MEANS,
+        _ => return None,
+    })
+}
+
 fn lines_of(models: &[PickerModel], state: &PickerState) -> Vec<(&'static str, String, Tone)> {
     let mut lines = Vec::with_capacity(5);
+    // With Studio not read, nothing is known of its settings.
+    if !state.connected {
+        return lines;
+    }
     let chosen = state.configured.as_deref().filter(|_| state.enabled);
     let Some(name) = chosen else {
         lines.push((w::CHOSEN, w::NONE_CHOSEN.to_owned(), Tone::Bad));
-        lines.push((w::CHOSEN, w::API_OFF.to_owned(), Tone::Bad));
+        lines.push(("", w::API_OFF.to_owned(), Tone::Bad));
         if let Some(start) = starting_choice(models) {
             lines.push((w::STARTING, start, Tone::Plain));
         }
@@ -239,7 +256,7 @@ fn lines_of(models: &[PickerModel], state: &PickerState) -> Vec<(&'static str, S
     };
     lines.push((w::CHOSEN, w::chosen(&title, state_word), Tone::Plain));
     let (device, tone) = device_word(name, state);
-    lines.push((w::CHOSEN, device.to_owned(), tone));
+    lines.push((w::RUNS_ON, device.to_owned(), tone));
     match state.window_tokens {
         Some(window) => {
             let limit = NoteLimit::of_window(window);
@@ -255,7 +272,7 @@ fn lines_of(models: &[PickerModel], state: &PickerState) -> Vec<(&'static str, S
         None => lines.push((w::NOTE_LIMIT, w::NOTE_LIMIT_UNKNOWN.to_owned(), Tone::Warn)),
     }
     if let Licence::NonCommercial(licence) = rules::licence_of(name) {
-        lines.push((w::CHOSEN, w::non_commercial(licence), Tone::Warn));
+        lines.push((w::LICENCE, w::non_commercial(licence), Tone::Warn));
     }
     // Only the Laya folder FlintTrade hashed itself can ever be checked;
     // Studio names no file for any other model.
@@ -379,6 +396,18 @@ mod tests {
             change(&mut state);
             assert!(picker_rows(&list(), &state).iter().all(|r| !r.can_use));
         }
+    }
+
+    #[test]
+    fn nothing_is_said_of_a_studio_that_was_not_read() {
+        assert!(picker_lines(&[], &PickerState::default()).is_empty());
+        let off = PickerState {
+            connected: true,
+            ..PickerState::default()
+        };
+        let lines = picker_lines(&list(), &off);
+        assert_eq!(lines[0].value, w::NONE_CHOSEN);
+        assert_eq!(lines[1].detail.as_deref(), Some(w::API_OFF_MEANS));
     }
 
     #[test]

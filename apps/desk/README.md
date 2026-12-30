@@ -395,7 +395,11 @@ kept, merged or cut.
   Connected, Coming soon, Needs a fresh sign-in, Retry later, No live
   session), with when the session ends; each broker, open or coming soon,
   with what keeps it closed, how it signs in, its exchanges and its SDK; and
-  the order, data and quote limits by broker.
+  the order, data and quote limits by broker. A broker whose Live orders
+  nobody has confirmed with real money says so in the list, under the
+  accounts and while signing in, going by the engine's
+  `tried_with_real_money`; one that holds dollars (Delta Exchange) says that
+  limits in rupees are not used there.
 - **Signing in.** **Connect** beside a broker asks for what that broker needs,
   one form for each of its ways in. Where the broker has its own page, the desk
   opens it in the browser and moves on by itself once the person has signed in.
@@ -720,8 +724,7 @@ private network such as Tailscale. The key is held in memory only: never
 written to disk or to a log. It moves to FlintTrade's vault once the desk
 opens the vault; until then, paste it again after each start. The address is
 saved with the desk's settings. The desk does not install, start, stop or
-watch Unsloth Studio, places no order and never talks to the engine from this
-window. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
+watch Unsloth Studio, and this window places no order. [Desk Unsloth Studio](../../docs/desk-studio.md) has the details.
 
 The **Train** tab fine-tunes a model in Unsloth Studio from a dataset file
 on this computer or one Unsloth Studio already holds (**Use**). Its last
@@ -744,7 +747,11 @@ serve, your own fine-tunes included, with size, fit on an 8 GB graphics card,
 where each runs and whether training or chat holds the graphics card now,
 and its licence; non-commercial models are never chosen for you. **Use this
 model** changes the model in Unsloth Studio, outside market hours only; a
-changed model needs the Live qualification again.
+changed model needs the Live qualification again. While Unsloth Studio is
+connected and a model is chosen, the desk also connects the engine to it, so
+the model can check AI's orders: it has Unsloth Studio make a second key that
+can only ask models, gives that to the engine and never your own. **For AI's
+orders** says whether the model answers, and a notice says when it stops.
 [Desk Unsloth Studio](../../docs/desk-studio.md#decision-model) has the rules.
 
 The **Documents** tab lists Unsloth Studio's knowledge bases with how many

@@ -22,6 +22,7 @@
 //! the desk running in the tray, and quitting asks first. See README.md.
 
 mod account_changes;
+mod ai_orders;
 mod app;
 mod ask_model;
 mod automation_view;

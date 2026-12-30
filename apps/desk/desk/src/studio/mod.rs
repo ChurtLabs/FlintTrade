@@ -143,6 +143,12 @@ impl StudioRunner {
         self.connection
     }
 
+    /// Counts the Connects and Disconnects, so what was done for one is not
+    /// taken for another.
+    pub const fn round(&self) -> u64 {
+        self.round
+    }
+
     /// Whether the Assistant and training can reach Studio.
     pub const fn reach(&self) -> Reach {
         match self.connection {

@@ -659,9 +659,17 @@ ready once a warm-up decision came back; until then the host asks again every
 model down takes it out of use at once. So do files that are not the pinned
 ones, or that change later, until it is handed over again; the files are
 compared at every order. `GET /api/v1/operator/status` says whether the model
-is ready, and if not, why. **The desk does not hand the
-connection over yet**, so with the switch on every new AI entry is still
-refused as down. On the Rust order routes the model stops AI orders only. It warns on
+is ready, and if not, why. The desk hands
+it over by itself while it is connected to Unsloth Studio, signed in to the
+engine and a decision model is chosen: after each **Connect**, after another
+model is chosen and after the engine started again. It then revokes the
+`FlintTrade orders` keys made before, and no other key. **Disconnect** takes
+the connection back from the engine; closing the desk leaves it. The Decision
+model tab says under **For AI's orders** whether the model answers, and a
+notice says so when a model that was ready stops answering. A key Unsloth
+Studio refuses is not made again until the next **Connect**, so two computers
+sharing one Studio do not take the connection from each other without end.
+On the Rust order routes the model stops AI orders only. It warns on
 the user's own order, which goes on, and is not asked about one with no note.
 An AI order with no note is uncertain, which Practice allows and Live refuses.
 The model sets no size limit: the engine's own is 5 lots per order.
