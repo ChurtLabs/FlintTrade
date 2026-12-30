@@ -212,6 +212,29 @@ fn only_a_start_makes_the_workspace() {
     WorkspaceLease::acquire_to_run(&workspace).expect("a later start");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_workspace_folder_made_before_the_first_start_is_closed_to_others() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().expect("tempdir");
+    let folder = home.path().join("workspace");
+    let mode = || fs::metadata(&folder).expect("folder").permissions().mode() & 0o7777;
+    let give = |mode| {
+        fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).expect("permissions");
+    };
+    fs::create_dir(&folder).expect("the desk's own folder");
+    give(0o755);
+    let workspace = Workspace::at(&folder).expect("workspace");
+    let lease = WorkspaceLease::acquire_to_run(&workspace).expect("first start");
+    assert_eq!(mode(), 0o700);
+    flinttrade_store::vault::Vault::open(&lease, "a password").expect("the vault opens");
+    drop(lease);
+
+    give(0o1777);
+    WorkspaceLease::acquire_to_run(&workspace).expect("a shared folder");
+    assert_eq!(mode(), 0o1777);
+}
+
 #[test]
 fn pending_maintenance_blocks_the_lease() {
     let dir = tempfile::tempdir().expect("tempdir");
