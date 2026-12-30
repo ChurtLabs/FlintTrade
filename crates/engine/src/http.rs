@@ -22,6 +22,9 @@ pub enum InProcess {
     /// An AI on its own, with no session of the person's: it names its mode
     /// in `X-FlintTrade-Mode`, and Live needs the permission given to it.
     Ai(AiSource),
+    /// One of the user's strategies at work on the Practice account. Nothing
+    /// it sends reaches Live.
+    PracticeStrategy,
 }
 
 /// One HTTP request, as the routes read it.
