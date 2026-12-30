@@ -601,6 +601,8 @@ fn upstoxs_waiting_orders_are_listed_side_by_side() {
             ("GTT-2", Side::Sell, vec![number("690"), number("760")]),
         ]
     );
+    let ends = book.rows[0].expires_at.as_deref();
+    assert_eq!(ends, Some("2026-12-30 00:00:00"), "not in milliseconds");
     assert_eq!(book.unread.len(), 1);
 }
 

@@ -4491,14 +4491,14 @@ async fn a_kept_exit_with_no_answer_is_found_at_the_broker_and_never_sent_again(
     // Too soon to say it never arrived.
     hold(&kept, &[0]).await;
     assert_eq!(live.told(&kept).await["waiting"][0]["state"], "unclear");
-    *clock.0.lock().expect("clock") += Duration::seconds(31);
+    // Once it is seen there it is this one, and not one from elsewhere too.
     shares(&live, 10, &[("GTT-1", 10)], "GTT-2");
-    hold(&kept, &[0, 3]).await;
     let told = live.told(&kept).await;
     assert_eq!(
         (&told["waiting"], &told["kept"][0]["placed_here"]),
         (&json!([]), &json!(true))
     );
+    *clock.0.lock().expect("clock") += Duration::seconds(31);
     let shown = live.through(&kept, |kept, write| kept.unclear(write)).await;
     let unclear = &shown.body["unclear"][0];
     assert_eq!(unclear["operation"], "place_kept_exit", "{:?}", shown.body);

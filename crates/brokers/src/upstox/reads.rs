@@ -10,8 +10,10 @@ use flinttrade_core::brokers::upstox::{
     from_upstox_product, from_upstox_side, from_upstox_validity,
 };
 use flinttrade_core::codes::{Exchange, Product, Side};
+use flinttrade_core::ist::IstDateTime;
 use rust_decimal::Decimal;
 use serde_json::{Map, Value};
+use time::macros::format_description;
 
 use super::mapping;
 use crate::account::ReadError;
@@ -117,6 +119,14 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
     })
 }
 
+/// A moment Upstox writes in milliseconds, in Indian time:
+/// `2026-12-30 09:15:00`. `None` when it is no moment.
+fn moment(millis: Decimal) -> Option<String> {
+    let at = IstDateTime::from_unix_millis(i64::try_from(millis).ok()?)?;
+    let as_written = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    at.as_offset().format(as_written).ok()
+}
+
 /// A GTT order as Upstox lists it: its rules, those of a side together. One
 /// that opens a position holds rules of both sides.
 pub(super) fn kept(row: Row<'_>) -> Result<Vec<Kept>, Stopped> {
@@ -127,8 +137,7 @@ pub(super) fn kept(row: Row<'_>) -> Result<Vec<Kept>, Stopped> {
         product(row, exchange)?,
     );
     let quantity = row.needed("quantity")?;
-    // Upstox writes a moment as milliseconds.
-    let expires_at = row.number("expires_at")?.map(|at| at.to_string());
+    let expires_at = row.number("expires_at")?.and_then(moment);
     let mut kept: Vec<Kept> = Vec::new();
     for rule in row.parts("rules")? {
         let (side, trigger) = (side(rule)?, rule.needed("trigger_price")?);
