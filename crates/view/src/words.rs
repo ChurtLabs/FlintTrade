@@ -8627,6 +8627,8 @@ pub mod study {
 
     /// In an empty box.
     pub const HINT: &str = "A share or an index, such as TCS or NIFTY";
+    /// In one of two boxes side by side.
+    pub const SHORT_HINT: &str = "Code, such as TCS";
     /// It can't be one.
     pub const NOT_A_CODE: &str = "That is not a share or an index.";
     /// Over the first box of a pair.

@@ -223,7 +223,12 @@ impl CodeBox {
             id: id.to_owned(),
             field: Field {
                 label: label.map(ToOwned::to_owned),
-                hint: w::HINT.to_owned(),
+                hint: if label.is_some() {
+                    w::SHORT_HINT
+                } else {
+                    w::HINT
+                }
+                .to_owned(),
                 value: Some(self.text.clone()),
                 error: self.wrong.then(|| w::NOT_A_CODE.to_owned()),
                 submit: Some(format!("{id}-go")),
@@ -918,6 +923,27 @@ mod tests {
         for (code, _) in w::SECTORS {
             assert_eq!(resolve_index(code).map(|index| index.code), Some(code));
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_index_has_no_open_interest_and_still_reads() {
+        let candles: Vec<PastCandle> = serde_json::from_value(serde_json::json!([
+            [
+                "2026-12-29T00:00:00+05:30",
+                "1",
+                "3",
+                "1",
+                "2.5",
+                null,
+                null
+            ],
+            ["2026-12-30T00:00:00+05:30", "0", "0", "0", "0", "10", "0"],
+        ]))
+        .expect("candles");
+        // A close of nothing is no price.
+        let read = closes(&candles);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].day, date!(2026 - 12 - 29));
     }
 
     #[::core::prelude::v1::test]

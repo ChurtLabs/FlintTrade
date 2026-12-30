@@ -1377,7 +1377,8 @@ pub struct PriceHistory {
 }
 
 /// One past candle: when it opened, its open, high, low and close, its
-/// volume and the open interest at its end.
+/// volume and the open interest at its end. The last two are zero where there
+/// are none, as an index has no open interest.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PastCandle(
     pub flinttrade_core::ist::IstDateTime,
@@ -1385,9 +1386,13 @@ pub struct PastCandle(
     pub Decimal,
     pub Decimal,
     pub Decimal,
-    pub Decimal,
-    pub Decimal,
+    #[serde(deserialize_with = "or_zero")] pub Decimal,
+    #[serde(deserialize_with = "or_zero")] pub Decimal,
 );
+
+fn or_zero<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Decimal, D::Error> {
+    Option::<Decimal>::deserialize(from).map(Option::unwrap_or_default)
+}
 
 /// One message of [`route::PRICE_STREAM`]: the `data` of one server-sent
 /// event, JSON tagged by `type`. A type this crate does not know reads as
