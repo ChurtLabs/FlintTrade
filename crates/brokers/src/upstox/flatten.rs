@@ -137,8 +137,8 @@ fn orders_of(answer: &Value) -> Result<Vec<BookOrder>, WriteError> {
         .collect()
 }
 
-/// Reads the order book, GTT book and positions answers. `mtf` is the
-/// margin-trading positions, `None` when they could not be read.
+/// Reads the order book, positions and GTT book answers. `mtf` is the
+/// margin-trading positions; each is `None` when it could not be read.
 ///
 /// # Errors
 ///
@@ -146,7 +146,7 @@ fn orders_of(answer: &Value) -> Result<Vec<BookOrder>, WriteError> {
 /// account that cannot be read whole is not planned for.
 pub(super) fn snapshot(
     orders: &Value,
-    gtt: &Value,
+    gtt: Option<&Value>,
     positions: &Value,
     mtf: Option<&Value>,
 ) -> Result<Snapshot, WriteError> {
@@ -154,15 +154,15 @@ pub(super) fn snapshot(
     if !ids_are_distinct(&orders) {
         return Err(WriteError::ReadInvalid);
     }
-    let gtt = rows(gtt)?
-        .iter()
-        .map(|row| match row.get("gtt_order_id") {
-            Some(Value::String(id)) if is_gtt_order_id(id) && is_canonical_order_id(id) => {
-                Ok((id.clone(), None))
-            }
-            _ => Err(WriteError::ReadInvalid),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let triggers = gtt.and_then(|answer| rows(answer).ok());
+    let gtt: Vec<_> = triggers
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("gtt_order_id")?.as_str())
+        .filter(|id| is_gtt_order_id(id) && is_canonical_order_id(id))
+        .map(|id| (id.to_owned(), None))
+        .collect();
+    let gtt_read = triggers.is_some_and(|rows| rows.len() == gtt.len());
     let mut held = positions_of(positions)?;
     let mtf = mtf.and_then(|answer| positions_of(answer).ok());
     if let Some(mtf) = &mtf {
@@ -175,7 +175,7 @@ pub(super) fn snapshot(
         orders,
         gtt,
         positions: held,
-        read_whole: mtf.is_some(),
+        read_whole: gtt_read && mtf.is_some(),
     })
 }
 

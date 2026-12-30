@@ -13,7 +13,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use time::{Date, Month, Weekday};
 
-use super::symbol::month_number;
+use super::freeze::{ContractUnderlying, contract_underlying};
+use super::symbol::{month_number, parse_future_symbol, parse_option_symbol};
 use super::{OrderError, rule_files};
 
 const TABLE_NAME: &str = "expiry_weekdays.json";
@@ -143,6 +144,49 @@ pub fn contract_expiry_date(expiry: &str, exchange: &str) -> Result<Option<Date>
     Ok(last_weekday_of_month(first.year(), first.month(), *weekday))
 }
 
+/// A stock's future or option on NSE or BSE: at its expiry the shares
+/// themselves are given or taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveredContract {
+    /// The share.
+    pub underlying: String,
+    /// The expiry its symbol gives; a holiday can only make it earlier.
+    pub expiry: Date,
+    /// `CE` or `PE`; `None` for a future.
+    pub option_type: Option<String>,
+}
+
+impl DeliveredContract {
+    /// The contract `symbol` on `exchange` names; `None` for one that settles
+    /// in cash, and for anything that does not read as a contract.
+    #[must_use]
+    pub fn read(symbol: &str, exchange: &str) -> Option<Self> {
+        if !matches!(exchange, "NFO" | "BFO")
+            || contract_underlying(symbol).ok()? != ContractUnderlying::Stock
+        {
+            return None;
+        }
+        let (underlying, code, option_type) = if let Some(option) = parse_option_symbol(symbol) {
+            (option.underlying, option.expiry, Some(option.option_type))
+        } else {
+            let future = parse_future_symbol(symbol)?;
+            (future.underlying, future.expiry, None)
+        };
+        Some(Self {
+            underlying,
+            expiry: contract_expiry_date(&code, exchange).ok()??,
+            option_type,
+        })
+    }
+
+    /// Whether the buyer (or, for `bought` false, the seller) takes the
+    /// shares and pays for them, rather than hands them over.
+    #[must_use]
+    pub fn takes_shares(&self, bought: bool) -> bool {
+        bought != (self.option_type.as_deref() == Some("PE"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +207,32 @@ mod tests {
             contract_expiry_date("25NOV26", ""),
             Ok(Some(date!(2026 - 11 - 25)))
         );
+    }
+
+    #[test]
+    fn a_stocks_contracts_settle_in_shares_and_an_indexs_do_not() {
+        let read = DeliveredContract::read;
+        let call = read("RELIANCE29DEC262500CE", "NFO").expect("a stock's option");
+        assert_eq!(call.underlying, "RELIANCE");
+        assert_eq!(call.expiry, date!(2026 - 12 - 29));
+        assert!(call.takes_shares(true) && !call.takes_shares(false));
+        let put = read("RELIANCE29DEC262500PE", "NFO").expect("a stock's option");
+        assert!(!put.takes_shares(true) && put.takes_shares(false));
+        let future = read("RELIANCEDEC26FUT", "NFO").expect("a stock's future");
+        assert_eq!(
+            (future.expiry, future.option_type.clone()),
+            (call.expiry, None)
+        );
+        assert!(future.takes_shares(true) && !future.takes_shares(false));
+        for (symbol, exchange) in [
+            ("NIFTY29DEC2624500CE", "NFO"),
+            ("NIFTYDEC26FUT", "NFO"),
+            ("RELIANCE", "NSE"),
+            ("RELIANCE", "NFO"),
+            ("GOLD05FEB27FUT", "MCX"),
+        ] {
+            assert_eq!(read(symbol, exchange), None, "{symbol}");
+        }
     }
 
     #[test]

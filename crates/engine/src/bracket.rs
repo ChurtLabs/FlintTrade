@@ -35,7 +35,7 @@ use crate::gtt;
 use crate::http::{Request, Response};
 use crate::live::{Check, OrderBody, live_target, price_of, with_warnings};
 use crate::mode_switch::trader;
-use crate::orders::{admit_live, identity, rate_identity, send, step};
+use crate::orders::{add_day_limits, admit_live, identity, rate_identity, send, step};
 use crate::session::{ModeClaim, header_mismatch, mode_claim, session};
 use crate::{Held, Services};
 
@@ -252,7 +252,7 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         services,
         &selector,
         &exit_order,
-        Check::Layers,
+        Check::BracketExit,
         trader,
         None,
     ) {
@@ -299,5 +299,10 @@ pub fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         orders.bracket(write, &entry_order, admitted.last, &exit_order)
     });
     answer.body["legs"] = json!(["entry", if stop { "stop_loss" } else { "target" }]);
-    with_warnings(answer, admitted.warnings)
+    // The account's next order needn't wait for the range.
+    let mut warnings = admitted.finish();
+    if answer.status.is_success() {
+        add_day_limits(state, services, &entry_order, &mut warnings);
+    }
+    with_warnings(answer, warnings)
 }

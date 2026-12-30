@@ -100,6 +100,8 @@ struct Account {
     /// The next sliced exits have every slice refused.
     no_slices: Cell<u32>,
     holdings_unread: Cell<bool>,
+    /// The resting triggers cannot be read.
+    triggers_unread: Cell<bool>,
     books_unread: Cell<bool>,
     millis: Cell<u64>,
 }
@@ -280,6 +282,9 @@ impl Account {
                     })
                 })
                 .collect()),
+            ("GET", "/gtt/triggers") if self.triggers_unread.get() => {
+                Err(refused(503, "NetworkException"))
+            }
             ("GET", "/gtt/triggers") => Ok(self
                 .triggers
                 .borrow()
@@ -884,4 +889,22 @@ fn a_commodity_position_is_left_and_said() {
         .holding(CALL, "NRML", 65);
     assert!(!close_everything(&account).complete());
     assert_eq!(account.writes(), ["NFO:NIFTY26DEC26000CE NRML SELL 65"]);
+}
+
+#[test]
+fn triggers_that_cannot_be_read_do_not_hold_back_the_close() {
+    let account = Account::default()
+        .holding(CALL, "NRML", 65)
+        .resting("1", SHARE, "regular");
+    account.triggers.borrow_mut().push((112_127, "active"));
+    account.triggers_unread.set(true);
+    // One may still be waiting, so it is not called finished.
+    assert!(!close_everything(&account).complete());
+    assert_eq!(
+        account.writes(),
+        [
+            "DELETE /orders/regular/1",
+            "NFO:NIFTY26DEC26000CE NRML SELL 65"
+        ]
+    );
 }

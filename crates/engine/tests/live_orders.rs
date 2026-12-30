@@ -670,3 +670,21 @@ fn only_a_person_in_live_sees_the_brackets_not_done_yet() {
     assert_eq!(practice.code(), "live_only");
     assert_eq!(world.with(|w| w.sent.len()), 1);
 }
+
+#[test]
+fn an_options_bracket_stop_has_the_room_the_exchange_gives_it() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.ltp = Some(d("118")));
+    let mut entry = call_buy(65);
+    entry["product"] = json!("NRML");
+    let answer = ask(
+        &engine,
+        &world,
+        BRACKET,
+        &bracket_body(&json!({"entry": entry, "stoploss": "100"})),
+    );
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let exit = world.with(|w| w.sent.remove(0)).exit.expect("exit");
+    // 20% under its trigger, where the price guard would stop at 5%.
+    assert_eq!((exit.trigger_price, exit.price), (d("100"), d("80")));
+}

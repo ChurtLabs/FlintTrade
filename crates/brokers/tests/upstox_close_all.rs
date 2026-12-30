@@ -131,6 +131,8 @@ struct Account {
     junk: Cell<bool>,
     /// The margin-trading positions cannot be read.
     mtf_unread: Cell<bool>,
+    /// Reads of the resting triggers that fail.
+    gtt_unread: Cell<u32>,
     millis: Cell<u64>,
 }
 
@@ -353,6 +355,10 @@ impl Account {
                     }));
                 }
                 success(rows.into())
+            }
+            (Method::Get, "/v3/order/gtt") if self.gtt_unread.get() > 0 => {
+                self.gtt_unread.set(self.gtt_unread.get() - 1);
+                Ok((400, json!({"status": "error", "errors": []})))
             }
             (Method::Get, "/v3/order/gtt") => success(
                 self.gtt
@@ -920,4 +926,31 @@ fn a_row_about_nothing_open_does_not_stop_the_close() {
     account.failed_reads.set(12);
     let result = close_everything(&account);
     assert!(result.complete(), "{:?}", result.failure_codes());
+}
+
+#[test]
+fn triggers_that_cannot_be_read_do_not_hold_back_the_close() {
+    let trigger = || "GTT-C25010100000001".to_owned();
+    let account = Account::default()
+        .holding(NIFTY_CALL, "D", 75)
+        .resting("R1", SHARE);
+    account.gtt.borrow_mut().push(trigger());
+    account.gtt_unread.set(u32::MAX);
+    // One may still be waiting, so it is not called finished.
+    assert!(!close_everything(&account).complete());
+    assert_eq!(account.net(NIFTY_CALL), 0);
+    assert!(account.orders.borrow().iter().all(|o| o.status != "open"));
+
+    // One failed read is only asked again: the triggers go first.
+    let account = Account::default().holding(NIFTY_CALL, "D", 75);
+    account.gtt.borrow_mut().push(trigger());
+    account.gtt_unread.set(1);
+    let result = close_everything(&account);
+    assert!(result.complete(), "{:?}", result.failure_codes());
+    let sent = account.sent.borrow();
+    let first = sent.iter().find(|request| request.method != Method::Get);
+    assert_eq!(
+        first.map(|request| request.path),
+        Some("/v3/order/gtt/cancel")
+    );
 }

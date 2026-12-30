@@ -20,15 +20,16 @@ Paths are short: `core` is `crates/core`, `brokers` is `crates/brokers`,
 `*_vectors` replays golden vectors recorded from the Python. The tests in
 `core/tests/order_safety_rules.rs` state one rule each on a plain order.
 
-Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safety rules and the engine's order routes (#659) on top.
+Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safety rules and the engine's order routes (#659) on top. The rows on AI orders were checked again on
+30 Dec 2026.
 
 ## Summary
 
 | Status | Rules |
 |---|---|
-| matches | 60 |
-| deliberate difference | 28 |
-| missing | 14 |
+| matches | 64 |
+| deliberate difference | 30 |
+| missing | 8 |
 | **Total** | **102** |
 
 Rules this check added to the Rust, each stricter than before. Those the
@@ -84,6 +85,13 @@ is by default on Linux and macOS:
   asked for after the order, so it never delays one. The exchange can widen a
   range in the day and has the last word. An exit is not warned, and nothing
   is said when no range or list is known (`engine::day_limits`).
+- **A stock's future or option near its expiry is warned about.** On NSE and BSE
+  it settles in shares, not cash. From four trading days before the expiry an
+  entry carried overnight, in Practice or Live, carries `delivery` in its
+  answer: whether the shares must be paid for or handed over, that brokers ask
+  for more margin each day, and that they can refuse new orders or close it.
+  Nothing is refused here; an exit and an intraday order are not warned
+  (`engine::day_limits::delivery_warning`).
 - **A share that settles by delivery takes no intraday entry.** Those are
   NSE's series BE, BZ, ST and SZ in the same list. The entry is refused with
   400 `delivery_only`, in Practice too; delivery orders and exits go on.
@@ -194,7 +202,13 @@ is by default on Linux and macOS:
   until the next start. An order with no clear answer is never sent again: the
   bracket waits until the person settles it. `POST /api/v1/orders/brackets`
   lists a Live account's brackets not done yet and how many units are
-  unprotected.
+  unprotected. The price guard does not measure a bracket's stop, as it does
+  not measure the stop of an open position: the exchange's own gap between
+  trigger and limit holds it, and an option's needs that room to fill.
+
+  Resting triggers (GTT orders) that cannot be read, asked twice, do not hold
+  back a close of the whole account: its orders are cancelled and its positions
+  closed, and it is not called finished, as a trigger may still be waiting.
 
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
   that settle an order and for a bracket whose units are unprotected; the
@@ -428,13 +442,13 @@ is by default on Linux and macOS:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 83 | AI is off by default. | None (in review in #648). | none | missing |
-| 84 | Every AI order runs the AI policy, the five layers and the gate, then the router; no step is skipped. | None (in review in #648). | none | missing |
-| 85 | AI's own daily loss limit is half the account's cap and can only be lowered; an unreadable P&L refuses. | None (in review in #648). | none | missing |
-| 86 | One lot per AI order by default, in whole lots, never above the account's per-order limit. | None (in review in #648). | none | missing |
-| 87 | At most 5 new AI orders per symbol per day, on listed instruments only (none by default), MIS only. | None (in review in #648). | none | missing |
+| 83 | AI is off by default. | `engine::ai_permission`: an AI sends no Live order without a permission given on the desk with the PIN, for one AI, one account and an end date; none is given by default. Practice needs none. | `it_is_given_only_from_a_screen_with_the_pin`, `an_ai_trades_live_only_where_it_was_allowed` (`engine/tests/ai_permission.rs`) | matches |
+| 84 | Every AI order runs the AI policy, the five layers and the gate, then the router; no step is skipped. | `engine::orders::by_ai`: the permission, then the same admission as a person's order with AI's limits (`OrderLimits::for_trader`), then the permission again and the sender, which signs the gate and calls the router. | `an_ai_trades_live_only_where_it_was_allowed`, `an_ai_changes_an_order_only_as_it_could_place_it`, `a_stop_while_the_model_is_asked_holds_the_order` (`engine/tests/ai_permission.rs`) | matches |
+| 85 | AI's own daily loss limit is half the account's cap and can only be lowered; an unreadable P&L refuses. | AI stops at the account's own first loss step, and at the starting 3% when the user has switched theirs off (`OrderLimits::for_trader`, `State::keep_check`). An unreadable P&L refuses. | `with_the_loss_steps_off_a_losing_day_stops_ai_and_closes_nothing`, `ai_reaching_its_own_loss_step_stops_and_closes_nothing_of_the_users` (`engine/tests/order_limits.rs`) | deliberate difference (`ai-order-limits`) |
+| 86 | One lot per AI order by default, in whole lots, never above the account's per-order limit. | `core::orders::lots`, `engine::live::quantity_refusal`: one lot unless the user raises it, whole lots, never above the user's own limit or the freeze. | `an_order_from_automation_is_held_to_one_lot` (`engine/tests/lots.rs`), `an_ai_cannot_reprice_an_order_over_its_own_lots` (`engine/tests/ai_permission.rs`) | matches |
+| 87 | At most 5 new AI orders per symbol per day, on listed instruments only (none by default), MIS only. | The account's own count of entries in one contract, 10 a day, which holds AI also when the user has switched it off. No list of instruments and any product: the permission names the account instead. | `ai_keeps_the_starting_value_of_a_limit_the_user_switched_off` (`core/src/safety/limits.rs`) | deliberate difference (`ai-order-limits`) |
 | 88 | Every Live AI order is a LIMIT in the band; MARKET is refused. | `brokers::live::check` refuses MARKET and SL-M on Live for every actor. | `live_market_orders_are_refused_before_anything_is_sent`, `market_orders_are_refused` (`brokers/src/live.rs`) | matches |
-| 89 | The intent source is `ai:codex` or `ai:studio`, signed into the gate. | The gate signs any intent source; the two values are not enforced (in review in #648). | none | missing |
+| 89 | The intent source is `ai:codex` or `ai:studio`, signed into the gate. | `engine::orders::ai_identity` signs the source of the AI that asked; the sender lets no other agent write (`core::ai_orders::is_bound`). | `an_ai_trades_live_only_where_it_was_allowed` | matches |
 
 ## Rust order path
 

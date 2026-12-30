@@ -45,7 +45,8 @@ const MTF: &str = "MTF";
 /// The answers one look at the account is made of.
 pub(super) struct Answers {
     pub orders: Vec<Value>,
-    pub alerts: Vec<Value>,
+    /// The resting alerts; `None` when they could not be read.
+    pub alerts: Option<Vec<Value>>,
     pub positions: Vec<Value>,
     /// The margin-funded holdings; `None` when they could not be read.
     pub funded: Option<Vec<Value>>,
@@ -302,7 +303,13 @@ pub(super) fn snapshot<R: InstrumentResolver>(
     if !ids_are_distinct(&orders) {
         return Err(WriteError::ReadInvalid);
     }
-    let gtt = answers.alerts.iter().map(alert).collect::<Result<_, _>>()?;
+    let alerts = answers.alerts.as_deref();
+    let gtt: Vec<_> = alerts
+        .into_iter()
+        .flatten()
+        .filter_map(|row| alert(row).ok())
+        .collect();
+    let gtt_read = alerts.is_some_and(|rows| rows.len() == gtt.len());
     let mut held = positions_of(&answers.positions, names)?;
     let mut with_funded = held.clone();
     let mtf_read = answers
@@ -317,7 +324,7 @@ pub(super) fn snapshot<R: InstrumentResolver>(
         orders,
         gtt,
         positions: held,
-        read_whole: mtf_read,
+        read_whole: gtt_read && mtf_read,
     })
 }
 
