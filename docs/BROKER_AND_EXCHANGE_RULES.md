@@ -114,12 +114,28 @@ used where the exchange's own page could not be opened.
 | `dhan-mcx-square-off*` | [Dhan, 6 November 2026](https://dhan.co/blog/stock-market/what-are-the-latest-auto-square-off-timings/). |
 
 MCX also refuses an algo order that is Immediate or Cancel. FlintTrade does
-not check an order's validity against this table yet.
+not check an order's validity against this table yet. It sends no commodity
+order in Live, so the check is needed before it does. Kotak Neo has taken no
+MCX orders from its API since 1 April 2026
+([notice](https://www.kotakneo.com/bulletins/api-orders-disabled-mcx-1-april-2026/)).
 
 Once a week, a GitHub job looks for these figures on the pages listed in
 `scripts/rule_sources.json`. It opens an issue when a figure is gone or nobody
 has read a page for 120 days. It does not change a rule: a person reads the page
 and corrects it. Notices never change, so they are not listed there.
+
+## When a broker refuses an order
+
+FlintTrade does not show the broker's own words, which can name the account. It
+explains these refusals itself, from pages read on 30 December 2026:
+
+| Broker | Refusal | Source |
+|---|---|---|
+| Kotak Neo | Code 100008: the order came from an address not registered with it. Code 1037: the address changed after signing in. | [Kotak Neo](https://www.kotakneo.com/platform/kotak-neo-trade-api/static-ip-details/), from 1 April 2026 |
+| Dhan | The strike is out of range, or open interest is below 10 lots. | [Dhan's help page](https://dhan.co/support/orders-and-positions/order-rejections/why-was-my-order-rejected-with-the-reason-strike-price-is-not-within-range-or-oi-is-below-specified-value/) and [risk policy](https://dhan.co/risk-management-policy/) |
+| Dhan | The contract expires more than 18 months from now. Dhan's refusal text for this is not published, so FlintTrade adds it when Dhan refuses such a contract without a reason FlintTrade knows. | [Dhan's risk policy](https://dhan.co/risk-management-policy/) |
+
+None of these is checked before sending, as the broker decides.
 
 ## Checked by the broker
 

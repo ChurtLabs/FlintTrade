@@ -1360,6 +1360,7 @@ SEM_OPTION_TYPE,SEM_TICK_SIZE,SEM_EXPIRY_FLAG,SEM_EXCH_INSTRUMENT_TYPE,SEM_SERIE
 NSE,I,13,INDEX,0,NIFTY,1.0,Nifty 50,,,,0.05,NA,INDEX,X,NIFTY
 NSE,E,2885,EQUITY,0,RELIANCE,1.0,Reliance,,,,0.05,NA,ES,EQ,RELIANCE
 NSE,D,43210,OPTIDX,0,NIFTY-Dec2026-24500-CE,65.0,NIFTY CALL,2026-12-29 14:30:00,24500.0,CE,5.0,M,OP,NA,
+NSE,D,43999,OPTIDX,0,NIFTY-Jun2030-24500-CE,65.0,NIFTY CALL,2030-06-25 14:30:00,24500.0,CE,5.0,M,OP,NA,
 BSE,D,861,FUTIDX,0,SENSEX-Dec2026-FUT,20.0,SENSEX,2026-12-31,0,XX,5.0,M,FUT,NA,
 ";
 
@@ -3246,7 +3247,7 @@ async fn dhans_names_are_read_only_where_there_is_an_account_there() {
     let read = files
         .whole(&WholeFile::dhan(&format!("{}/dhan.csv", live.upstox.base)))
         .await;
-    assert_eq!(read.expect("file").map(|(_, part)| part.len()), [1, 1]);
+    assert_eq!(read.expect("file").map(|(_, part)| part.len()), [2, 1]);
     let load = |names: &Arc<LoadedListings>, broker: Broker| {
         let accounts = Arc::clone(&live.desk.accounts);
         tokio::spawn(keep_whole_loaded(
@@ -3386,6 +3387,53 @@ async fn dhans_refusal_is_said_in_its_name() {
     );
     let answer = live.place(call(Side::Buy, 65)).await;
     assert_eq!(answer.code(), "broker_not_connected");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_expiry_dhan_refused_is_explained() {
+    let live = dhan_writing().await;
+    let refusal = json!({"errorType": "Order_Error", "errorCode": "DH-906",
+        "errorMessage": "RMS rejected"});
+    for (symbol, far) in [("NIFTY25JUN3024500CE", true), (CALL, false)] {
+        let mut order = call(Side::Buy, 65);
+        order.symbol = symbol.to_owned();
+        live.upstox
+            .will("/v2/orders transactionType", 400, &refusal.to_string());
+        let refused = live.place(order).await;
+        let body = refused.body.to_string();
+        assert_eq!(refused.body["order_outcome"], "rejected", "{body}");
+        assert_eq!(body.contains("18 months"), far, "{symbol}: {body}");
+    }
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dhans_own_limits_are_said_in_words() {
+    let live = dhan_writing().await;
+    let placing = "/v2/orders transactionType";
+    let order = call(Side::Buy, 65);
+    let cases = [
+        ("DH-905", "Invalid IP 203.0.113.9", "registered"),
+        ("DH-903", "", "or this market is not switched on"),
+        (
+            "DH-906",
+            "Strike price is not within range or OI is below specified value",
+            "10 lots",
+        ),
+    ];
+    for (code, message, said) in cases {
+        let refusal = json!({"errorType": "Order_Error", "errorCode": code,
+            "errorMessage": message});
+        live.upstox.will(placing, 400, &refusal.to_string());
+        let refused = live.place(order.clone()).await;
+        let body = refused.body.to_string();
+        assert!(body.contains(said), "{code}: {body}");
+        assert!(!body.contains("ended this account's sign-in"), "{body}");
+        assert!(!body.contains("203.0.113.9"), "{body}");
+        assert_eq!(refused.body["order_outcome"], "rejected");
+        assert_eq!(refused.body["broker_code"], code);
+    }
     live.desk.stop().await;
 }
 
@@ -4630,6 +4678,29 @@ async fn kotaks_refusal_is_said_in_its_name() {
         "{:?}",
         unsure.body
     );
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kotaks_address_refusals_are_said_in_words() {
+    let live = kotak_writing().await;
+    let cases = [
+        (
+            r#"{"stat":"Not_Ok","stCode":100008,"errMsg":"unauthorized"}"#,
+            "registered with it",
+        ),
+        (
+            r#"{"stat":"Not_Ok","stCode":1037,"errMsg":"session ip doesnt match with reqest ip"}"#,
+            "changed since you signed in",
+        ),
+    ];
+    for (refusal, said) in cases {
+        live.upstox.will(KOTAK_PLACE, 200, refusal);
+        let refused = live.place(call(Side::Buy, 65)).await;
+        let body = refused.body.to_string();
+        assert!(body.contains(said), "{body}");
+        assert_eq!(refused.body["order_outcome"], "rejected");
+    }
     live.desk.stop().await;
 }
 
