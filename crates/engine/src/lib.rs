@@ -461,9 +461,9 @@ impl Engine {
             return false;
         };
         match rest {
-            "place" | "modify" | "cancel" | "cancel-all" | "unclear" | "settle" | "bracket"
-            | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel" | "loss-exit"
-            | "smart-route" | "options-strategy" => true,
+            "place" | "pair" | "modify" | "cancel" | "cancel-all" | "unclear" | "settle"
+            | "bracket" | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel"
+            | "loss-exit" | "smart-route" | "options-strategy" => true,
             _ => rest.split_once('/').is_some_and(|(broker, action)| {
                 !broker.is_empty()
                     && broker

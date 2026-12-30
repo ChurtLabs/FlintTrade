@@ -5,7 +5,8 @@ use flinttrade_core::Decimal;
 use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::{
-    ModifyRequest, PlaceRequest, Placed, PracticeBook, PracticeConfig, PracticeStatus, Refusal,
+    EntryRefusal, ModifyRequest, PlaceRequest, Placed, PracticeBook, PracticeConfig,
+    PracticeStatus, Refusal,
 };
 use time::macros::datetime;
 
@@ -449,4 +450,43 @@ fn a_stop_larger_than_what_an_exit_left_still_closes_the_rest() {
         (order.status, order.filled_qty),
         (PracticeStatus::Complete, 25)
     );
+}
+
+#[test]
+fn a_pair_is_placed_whole_or_not_at_all() {
+    let mut book = PracticeBook::new(PracticeConfig::with_capital(d("600000"))).expect("book");
+    let share = PlaceRequest {
+        product: Product::Cnc,
+        ..PlaceRequest::market("RELIANCE", "NSE", Side::Buy, 500, d("1000"))
+    };
+    let future = |unit_margin| PlaceRequest {
+        product: Product::Nrml,
+        unit_margin: Some(d(unit_margin)),
+        ..PlaceRequest::market("RELIANCE29DEC26FUT", "NFO", Side::Sell, 500, d("1008"))
+    };
+    let before = book.clone();
+    // The shares fit alone; the future's margin beside them does not.
+    let refused = book.place_pair([&share, &future("300")], now());
+    assert!(
+        matches!(
+            refused,
+            Err((1, EntryRefusal::Book(Refusal::InsufficientCapital { .. })))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(book.positions, before.positions);
+    assert_eq!(book.orders, before.orders);
+    assert_eq!(book.capital, before.capital);
+    assert!(
+        book.place_pair([&share, &future("100")], now()).is_err(),
+        "the refused one was an entry, so the next one waits"
+    );
+    let later = datetime!(2026-12-21 10:02);
+    let later = IstDateTime::new(later.date(), later.time());
+    let placed = book
+        .place_pair([&share, &future("100")], later)
+        .expect("both");
+    assert_eq!(placed.map(|one| one.status), [PracticeStatus::Complete; 2]);
+    let net: Vec<i64> = book.positions.iter().map(|held| held.net_qty).collect();
+    assert_eq!(net, [500, -500]);
 }

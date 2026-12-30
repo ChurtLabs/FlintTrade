@@ -42,16 +42,12 @@ use crate::nse_lists::NseArchive;
 use crate::prices::hub::Clock;
 use crate::prices::{PriceService, query};
 use crate::proxy::Body;
-use crate::upstox::{Fault, Upstox, number};
+use crate::upstox::{Fault, Upstox, price, traded};
 
 /// The lists' path.
 pub const SCAN_PATH: &str = "/api/v1/prices/scan";
 /// How long prices serve before they are read again.
 const FRESH: time::Duration = time::Duration::seconds(15);
-/// The most shares Upstox takes in one ask.
-const ASK_MOST: usize = 500;
-/// The most bytes read of one answer.
-const ANSWER_LIMIT: usize = 8 << 20;
 /// The rows given when none is asked for, and the most.
 const ROWS: usize = 50;
 const ROWS_MOST: usize = 200;
@@ -81,22 +77,11 @@ struct Day {
     limits: Option<(Decimal, Decimal)>,
 }
 
-/// A price above zero, on the paisa: Upstox sends `76.58999633789062`.
-fn price(value: Option<&Value>) -> Option<Decimal> {
-    number(value?)
-        .map(|price| price.round_dp(2))
-        .filter(|price| *price > Decimal::ZERO)
-}
-
 impl Day {
     /// One share in Upstox's answer; `None` when it never traded or its last
     /// trade does not read.
     fn read(quote: &Value) -> Option<Self> {
-        let traded = match quote.get("last_trade_time")? {
-            Value::String(text) => text.parse().ok()?,
-            other => other.as_i64()?,
-        };
-        let traded = IstDateTime::from_unix_millis(traded)?.date();
+        let traded = traded(quote)?;
         let ohlc = |name| price(quote.get("ohlc")?.get(name));
         let limits =
             price(quote.get("lower_circuit_limit")).zip(price(quote.get("upper_circuit_limit")));
@@ -123,19 +108,6 @@ struct Taken {
     days: HashMap<String, Day>,
     /// The day they are of: the last one any share traded on.
     day: Option<Date>,
-}
-
-fn quotes(answer: &[u8]) -> Option<HashMap<String, Day>> {
-    let answer: Value = serde_json::from_slice(answer).ok()?;
-    if !["success", "partial_success"].contains(&answer.get("status")?.as_str()?) {
-        return None;
-    }
-    let quotes = answer.get("data")?.as_object()?.values();
-    let named = |quote: &Value| {
-        let key = quote.get("instrument_token")?.as_str()?;
-        Some((key.to_owned(), Day::read(quote)?))
-    };
-    Some(quotes.filter_map(named).collect())
 }
 
 fn changed(actions: Vec<(String, String)>) -> HashSet<String> {
@@ -309,6 +281,16 @@ impl ScanRoutes {
     }
 }
 
+/// The answer when Upstox's prices could not be read.
+pub(crate) fn unread(fault: Fault) -> Answer {
+    let (status, code) = match fault {
+        Fault::SignIn => (StatusCode::CONFLICT, "scan_sign_in_needed"),
+        Fault::TooMany => (StatusCode::TOO_MANY_REQUESTS, "scan_busy"),
+        Fault::Unavailable | Fault::None => (StatusCode::BAD_GATEWAY, "scan_unavailable"),
+    };
+    refuse(status, code)
+}
+
 impl Shared {
     async fn answer(self: &Arc<Self>, ask: &Ask) -> Answer {
         let Some(listed) = self.book.list(Exchange::Nse) else {
@@ -316,16 +298,7 @@ impl Shared {
         };
         let taken = match self.take(&listed).await {
             Ok(taken) => taken,
-            Err(fault) => {
-                let (status, code) = match fault {
-                    Fault::SignIn => (StatusCode::CONFLICT, "scan_sign_in_needed"),
-                    Fault::TooMany => (StatusCode::TOO_MANY_REQUESTS, "scan_busy"),
-                    Fault::Unavailable | Fault::None => {
-                        (StatusCode::BAD_GATEWAY, "scan_unavailable")
-                    }
-                };
-                return refuse(status, code);
-            }
+            Err(fault) => return unread(fault),
         };
         let Some(day) = taken.day else {
             return refuse(StatusCode::BAD_GATEWAY, "scan_unavailable");
@@ -388,13 +361,7 @@ impl Shared {
             .shares()
             .filter_map(|share| key_for(&share.instrument).ok())
             .collect();
-        let mut days = HashMap::new();
-        for keys in keys.chunks(ASK_MOST) {
-            let keys = keys.join(",").replace('|', "%7C");
-            let path = format!("/v3/market-quote/quotes?instrument_key={keys}");
-            let answer = self.upstox.get(&path, &token, ANSWER_LIMIT).await?;
-            days.extend(quotes(&answer).ok_or(Fault::Unavailable)?);
-        }
+        let mut days = self.upstox.quotes(&keys, &token, Day::read).await?;
         // A trade dated tomorrow is a fault, not the newest day.
         days.retain(|_, day| day.traded <= now.date());
         let day = days.values().map(|day| day.traded).max();

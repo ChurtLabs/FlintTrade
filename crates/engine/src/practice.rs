@@ -52,6 +52,7 @@ use serde_json::{Value, json};
 
 use crate::http::Response;
 use crate::live::{OrderBody, overtrading_response};
+use crate::orders::Ready;
 use crate::{Body, Market, Marks, TickFeed, words};
 
 /// The oldest tick, in seconds, a Practice market order fills at.
@@ -240,6 +241,21 @@ pub fn rate_refusal(action: &str) -> Response {
             "retry_safe": false,
             "rule_results": [result],
         }),
+    )
+}
+
+fn entry_refusal(refusal: EntryRefusal, symbol: &str) -> Response {
+    match refusal {
+        EntryRefusal::Overtrading(refusal) => overtrading_response(refusal, symbol),
+        EntryRefusal::Book(refusal) => book_refusal(&refusal, symbol),
+    }
+}
+
+fn position_changed() -> Response {
+    Response::coded(
+        StatusCode::CONFLICT,
+        "practice_position_changed",
+        "Not placed. The position changed while the order was being placed. Check it and try again.",
     )
 }
 
@@ -551,23 +567,109 @@ impl PracticeDesk {
     /// tick, the overtrading guard for an entry, the book, then a feed
     /// subscription for an order left resting.
     ///
-    /// `exit` is whether the book proves the order an exit, and `admitted`
-    /// whether the decision model let it in as an entry. An order let past
-    /// the model as an exit is not placed if the position it closed is gone.
-    /// `unit_margin` is the broker's margin for each unit it opens, for a
-    /// contract sold first or a future.
-    #[allow(clippy::too_many_arguments)]
+    /// An order let past the decision model as an exit is not placed if the
+    /// position it closed is gone.
     pub fn place(
         &mut self,
-        order: &OrderBody,
-        exit: bool,
-        admitted: bool,
-        unit_margin: Option<Decimal>,
+        ready: &Ready,
         trader: Trader,
         market: &dyn Market,
         feed: &dyn TickFeed,
         now: IstDateTime,
     ) -> Response {
+        let order = &ready.order;
+        let request = match self.request(ready, trader, market, now) {
+            Ok(request) => request,
+            Err(refused) => return refused,
+        };
+        // One left resting needs prices to fill from. Without them nothing is
+        // placed, so no entry is counted either.
+        let rests = order.order_type != OrderType::Market && request.fill_price.is_none();
+        if rests && !feed.subscribe(&order.exchange, &order.symbol, order.instrument.as_deref()) {
+            return Response::coded(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "practice_prices_unavailable",
+                &format!(
+                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that Upstox is signed in, then try again.",
+                    order.symbol
+                ),
+            );
+        }
+        let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
+            let exit = book.is_exit(&request);
+            if !exit && !ready.admitted {
+                return Outcome::NoLongerExit;
+            }
+            let placed = if exit {
+                book.place(&request, now).map_err(EntryRefusal::Book)
+            } else {
+                book.place_entry(&request, now)
+            };
+            match placed {
+                Ok(placed) => Outcome::Placed(placed),
+                Err(refusal) => Outcome::Refused(refusal),
+            }
+        });
+        match outcome {
+            Ok(Outcome::Placed(placed)) => self.placed(order, &placed),
+            Ok(Outcome::Refused(refusal)) => entry_refusal(refusal, &order.symbol),
+            Ok(Outcome::NoLongerExit) => position_changed(),
+            Err(_) => unavailable(),
+        }
+    }
+
+    /// Places two admitted market orders, or neither. They count as one entry
+    /// for the overtrading guard.
+    ///
+    /// # Errors
+    ///
+    /// The leg that was refused, 0 or 1, and its refusal; the book is as it
+    /// was.
+    pub fn place_pair(
+        &mut self,
+        legs: &[Ready; 2],
+        trader: Trader,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> Result<[Response; 2], (usize, Response)> {
+        let request = |leg: usize| {
+            self.request(&legs[leg], trader, market, now)
+                .map_err(|refused| (leg, refused))
+        };
+        let requests = [request(0)?, request(1)?];
+        let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
+            let gone = |(leg, ready): (usize, &Ready)| {
+                (!ready.admitted && !book.is_exit(&requests[leg])).then_some(leg)
+            };
+            if let Some(leg) = legs.iter().enumerate().find_map(gone) {
+                return Err((leg, None));
+            }
+            book.place_pair([&requests[0], &requests[1]], now)
+                .map_err(|(leg, refusal)| (leg, Some(refusal)))
+        });
+        match outcome {
+            Ok(Ok([first, second])) => Ok([
+                self.placed(&legs[0].order, &first),
+                self.placed(&legs[1].order, &second),
+            ]),
+            Ok(Err((leg, Some(refusal)))) => {
+                Err((leg, entry_refusal(refusal, &legs[leg].order.symbol)))
+            }
+            Ok(Err((leg, None))) => Err((leg, position_changed())),
+            Err(_) => Err((0, unavailable())),
+        }
+    }
+
+    /// What the book is asked for `ready`, at the live price where that is
+    /// what it fills at.
+    fn request(
+        &self,
+        ready: &Ready,
+        trader: Trader,
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> Result<PlaceRequest, Response> {
+        let order = &ready.order;
         let mut request = PlaceRequest {
             symbol: order.symbol.clone(),
             exchange: order.exchange.clone(),
@@ -581,14 +683,14 @@ impl PracticeDesk {
             price_source: None,
             exit_only: order.exit_only,
             fill_price: None,
-            unit_margin,
+            unit_margin: ready.unit_margin,
             trader,
         };
         if order.order_type == OrderType::Market {
             if parse_option_symbol(&order.symbol).is_some()
                 && !market.session_open(&order.exchange, &order.symbol, now)
             {
-                return Response::error(StatusCode::BAD_REQUEST, OPTION_PRICE_STALE);
+                return Err(Response::error(StatusCode::BAD_REQUEST, OPTION_PRICE_STALE));
             }
             match self.ticks.fresh(
                 &order.exchange,
@@ -600,18 +702,18 @@ impl PracticeDesk {
                     request.price = price;
                     request.price_source = Some(PriceSource::Ltp);
                 }
-                None if exit => {
-                    return Response::coded(
+                None if ready.exit => {
+                    return Err(Response::coded(
                         StatusCode::BAD_REQUEST,
                         "practice_exit_no_live_price",
                         &words::practice_refusal("practice_exit_no_live_price", &order.symbol),
-                    );
+                    ));
                 }
                 None => {
-                    return Response::error(
+                    return Err(Response::error(
                         StatusCode::BAD_REQUEST,
                         &words::practice_refusal("practice_price_unavailable", &order.symbol),
-                    );
+                    ));
                 }
             }
         }
@@ -635,51 +737,11 @@ impl PracticeDesk {
             );
             request.price_source = request.fill_price.map(|_| PriceSource::Ltp);
         }
-        // One left resting needs prices to fill from. Without them nothing is
-        // placed, so no entry is counted either.
-        let rests = order.order_type != OrderType::Market && request.fill_price.is_none();
-        if rests && !feed.subscribe(&order.exchange, &order.symbol, order.instrument.as_deref()) {
-            return Response::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "practice_prices_unavailable",
-                &format!(
-                    "Not placed. Practice has no live prices for {}, so the order could not fill. Check that Upstox is signed in, then try again.",
-                    order.symbol
-                ),
-            );
-        }
-        let outcome = work(&mut self.store, &mut self.book, now, None, |book, _| {
-            let exit = book.is_exit(&request);
-            if !exit && !admitted {
-                return Outcome::NoLongerExit;
-            }
-            let placed = if exit {
-                book.place(&request, now).map_err(EntryRefusal::Book)
-            } else {
-                book.place_entry(&request, now)
-            };
-            match placed {
-                Ok(placed) => Outcome::Placed(placed),
-                Err(refusal) => Outcome::Refused(refusal),
-            }
-        });
-        let placed = match outcome {
-            Ok(Outcome::Placed(placed)) => placed,
-            Ok(Outcome::Refused(EntryRefusal::Overtrading(refusal))) => {
-                return overtrading_response(refusal, &order.symbol);
-            }
-            Ok(Outcome::Refused(EntryRefusal::Book(refusal))) => {
-                return book_refusal(&refusal, &order.symbol);
-            }
-            Ok(Outcome::NoLongerExit) => {
-                return Response::coded(
-                    StatusCode::CONFLICT,
-                    "practice_position_changed",
-                    "Not placed. The position changed while the order was being placed. Check it and try again.",
-                );
-            }
-            Err(_) => return unavailable(),
-        };
+        Ok(request)
+    }
+
+    /// The answer for an order the book took.
+    fn placed(&mut self, order: &OrderBody, placed: &Placed) -> Response {
         if let (Some(store), Some(instrument)) = (&mut self.store, &order.instrument) {
             // Only for after a restart: the order itself is saved and watched.
             let _ = store.watch(&self.book, &order.exchange, &order.symbol, instrument);
