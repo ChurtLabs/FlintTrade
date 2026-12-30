@@ -50,6 +50,7 @@ pub mod clock;
 pub mod close_position;
 pub mod contrast;
 pub mod covered_call;
+pub mod dates;
 pub mod depth;
 pub mod depth_view;
 pub mod draft_view;

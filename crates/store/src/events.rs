@@ -100,12 +100,40 @@ impl Events {
     ///
     /// When the database cannot be read.
     pub fn read(&self, symbol: &str, days: (Date, Date), as_of: IstDateTime) -> Result<Vec<Told>> {
+        self.find(Some(symbol), None, days, as_of)
+    }
+
+    /// The events of every company that happen on any of `days`, both
+    /// included, as told on any of the days `told` and known at `as_of`: by
+    /// the day each happens.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn coming(
+        &self,
+        days: (Date, Date),
+        told: (Date, Date),
+        as_of: IstDateTime,
+    ) -> Result<Vec<Told>> {
+        self.find(None, Some(days), told, as_of)
+    }
+
+    fn find(
+        &self,
+        symbol: Option<&str>,
+        happens: Option<(Date, Date)>,
+        days: (Date, Date),
+        as_of: IstDateTime,
+    ) -> Result<Vec<Told>> {
         let mut statement = self.connection.prepare(
             "WITH known AS (SELECT * FROM events WHERE known_at <= $1),
              told AS (
-                 SELECT kind, day, record_day, moved_from, purpose,
+                 SELECT symbol, kind, day, record_day, moved_from, purpose,
                      min(told) AS first, max(told) AS last
-                 FROM known WHERE symbol = $2 GROUP BY ALL
+                 FROM known WHERE ($2::VARCHAR IS NULL OR symbol = $2)
+                     AND ($5::DATE IS NULL OR day BETWEEN $5::DATE AND $6::DATE)
+                 GROUP BY ALL
                  HAVING bool_or(told BETWEEN $3::DATE AND $4::DATE))
              SELECT kind, day::VARCHAR, record_day::VARCHAR, moved_from::VARCHAR, purpose,
                  first::VARCHAR, last::VARCHAR,
@@ -115,16 +143,18 @@ impl Events {
                          WHERE k.told > t.last AND k.told <= coalesce(t.day, t.record_day))
                      WHEN 'meeting' THEN EXISTS (
                          SELECT 1 FROM known k
-                         WHERE k.symbol = $2 AND k.kind = 'meeting'
+                         WHERE k.symbol = t.symbol AND k.kind = 'meeting'
                              AND k.told >= t.first AND k.moved_from = t.day)
-                     ELSE false END
-             FROM told t ORDER BY t.day NULLS LAST, first, kind, purpose",
+                     ELSE false END, symbol
+             FROM told t ORDER BY t.day NULLS LAST, symbol, first, kind, purpose",
         )?;
         let mut rows = statement.query(params![
             as_of.unix_millis(),
             symbol,
             days.0.to_string(),
-            days.1.to_string()
+            days.1.to_string(),
+            happens.map(|(from, _)| from.to_string()),
+            happens.map(|(_, to)| to.to_string())
         ])?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
@@ -135,7 +165,7 @@ impl Events {
             let kind: String = row.get(0)?;
             found.push(Told {
                 event: Event {
-                    symbol: symbol.to_owned(),
+                    symbol: row.get(8)?,
                     kind: EventKind::from_code(&kind)
                         .map_err(|_| CandlesError::Unreadable("kind"))?,
                     day: day(1)?,

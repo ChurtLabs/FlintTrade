@@ -29,6 +29,7 @@ use flinttrade_host::brief::BriefRoutes;
 use flinttrade_host::brokers;
 use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
+use flinttrade_host::coming::ComingRoutes;
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
@@ -351,6 +352,13 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?);
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
+    host = host.with_coming(ComingRoutes::new(
+        UPSTOX_API,
+        (daily.clone(), Arc::clone(&holidays)),
+        Arc::clone(&prices),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
     let mut status = alone.then(|| StatusRoutes::new(&workspace, signed_in.clone()));
     if alone {
         host = host.with_journal(JournalRoutes::new(&workspace));

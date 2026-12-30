@@ -686,6 +686,8 @@ pub mod desk {
     pub const WIDGET_SCANNER: &str = "Scanner";
     /// The heatmap widget.
     pub const WIDGET_HEATMAP: &str = "Heatmap";
+    /// The dates widget.
+    pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
     pub const WIDGET_OVERNIGHT: &str = "Overnight risk";
     /// The covered calls widget.
@@ -6995,6 +6997,236 @@ pub mod overnight {
     }
 }
 
+/// Words for the Dates widget: ex-days, results days and IPOs.
+pub mod dates {
+    use flinttrade_core::Decimal;
+    use time::Date;
+
+    use crate::en_in;
+
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see what is coming";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// Dividends, splits and the like.
+    pub const TAB_ACTIONS: &str = "Ex-days";
+    /// Results days.
+    pub const TAB_RESULTS: &str = "Results";
+    /// IPOs.
+    pub const TAB_IPOS: &str = "IPOs";
+    /// Shares held and watched.
+    pub const MINE: &str = "My shares";
+    /// Every company.
+    pub const ALL: &str = "All of NSE";
+    /// The files are being read.
+    pub const READING: &str = "Reading NSE's daily files";
+    /// How long that takes.
+    pub const READING_DETAIL: &str = "The first time takes some seconds. After that they are kept \
+        on this computer.";
+    /// The IPOs are being read.
+    pub const READING_IPOS: &str = "Reading the IPOs";
+    /// Not now.
+    pub const LATER: &str = "Can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Try again in a minute.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// IPOs need Upstox.
+    pub const SIGN_IN: &str = "Sign in to Upstox to see IPOs";
+    /// Why.
+    pub const SIGN_IN_DETAIL: &str = "The list comes from Upstox, with an account that is signed \
+        in.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// Nothing for the shares held and watched.
+    pub const NONE_MINE: &str = "Nothing coming for your shares";
+    /// Where they come from.
+    pub const NONE_MINE_DETAIL: &str = "Shares you hold and shares on your watchlists show here.";
+    /// Nothing at all.
+    pub const NONE_ALL: &str = "Nothing told yet";
+    /// Where it would come from.
+    pub const NONE_ALL_DETAIL: &str = "NSE's files of the last month name no day coming.";
+    /// The share's column.
+    pub const SHARE: &str = "Share";
+    /// The last day to buy.
+    pub const BUY_BY: &str = "Buy by";
+    /// What the shares held get.
+    pub const YOU_GET: &str = "You get";
+    /// The results day.
+    pub const DAY: &str = "Day";
+    /// The last day is today.
+    pub const TODAY: &str = "Today";
+    /// It is over.
+    pub const TOO_LATE: &str = "Too late";
+    /// Under a dividend's amount.
+    pub const BEFORE_TAX: &str = "before tax";
+    /// Under a count of shares.
+    pub const IN_ALL: &str = "in all";
+    /// How to read the ex-days.
+    pub const ACTIONS_NOTE: &str = "Buy by that day's close, and keep the share overnight, to get \
+        it. The share usually opens lower on the ex-day by about what it gives.";
+    /// How to read the results days.
+    pub const RESULTS_NOTE: &str = "The day of the board meeting for results. NSE lists it some \
+        days before.";
+    /// IPOs with bids now.
+    pub const OPEN: &str = "Open now";
+    /// Those to come.
+    pub const UPCOMING: &str = "Coming";
+    /// Bids are over.
+    pub const CLOSED: &str = "Closed, not listed yet";
+    /// They trade.
+    pub const LISTED: &str = "Listed";
+    /// None at a stage.
+    pub const NO_IPOS: &str = "None.";
+    /// The company's column.
+    pub const COMPANY: &str = "Company";
+    /// The price band's column.
+    pub const PRICE: &str = "Price";
+    /// The bids' days.
+    pub const BIDS: &str = "Bids";
+    /// The exchanges' main list.
+    pub const MAIN: &str = "Main board";
+    /// The one for small companies.
+    pub const SME: &str = "SME board";
+    /// Not told yet.
+    pub const NOT_TOLD: &str = "Not told yet";
+    /// Back to the list.
+    pub const BACK: &str = "All IPOs";
+    /// One IPO's lines.
+    pub const SIZE: &str = "Issue size";
+    /// Shares in a lot.
+    pub const LOT: &str = "Lot";
+    /// The least bid.
+    pub const LEAST: &str = "Smallest bid";
+    /// How many times over.
+    pub const ASKED: &str = "Asked for";
+    /// Shares are given out.
+    pub const ALLOTTED: &str = "Allotment";
+    /// Money goes back.
+    pub const REFUNDS: &str = "Refunds start";
+    /// Trading starts.
+    pub const LISTS: &str = "Listing";
+    /// What it listed at.
+    pub const LISTING_PRICE: &str = "Listed at";
+    /// Where.
+    pub const EXCHANGES: &str = "Exchanges";
+    /// What is not here.
+    pub const IPO_NOTE: &str = "From Upstox. FlintTrade shows no unofficial price before a share \
+        lists, and can't apply for you: do that with your broker or bank.";
+
+    /// `ex-day 31 Dec`.
+    #[must_use]
+    pub fn ex_day(day: Date) -> String {
+        format!("ex-day {}", en_in::day_month(day))
+    }
+
+    /// `Before 4 Jan`.
+    #[must_use]
+    pub fn before(day: Date) -> String {
+        format!("Before {}", en_in::day_month(day))
+    }
+
+    /// `What you get is for the shares held in Upstox ••••01.`
+    #[must_use]
+    pub fn held_at(account: &str) -> String {
+        format!("What you get is for the shares held in {account}.")
+    }
+
+    /// `140 more after these.`
+    #[must_use]
+    pub fn more(count: usize) -> String {
+        format!("{count} more after these.")
+    }
+
+    /// `₹1,200.50 crore`.
+    #[must_use]
+    pub fn crore(amount: Decimal) -> String {
+        format!("{} crore", en_in::rupees(amount, 2))
+    }
+
+    /// `₹95 to ₹100`, or the one price.
+    #[must_use]
+    pub fn band(lowest: Option<Decimal>, highest: Option<Decimal>) -> Option<String> {
+        let rupees = |amount: Decimal| {
+            let places = if amount.normalize().scale() == 0 {
+                0
+            } else {
+                2
+            };
+            en_in::rupees(amount, places)
+        };
+        match (lowest, highest) {
+            (Some(low), Some(high)) if low != high => {
+                Some(format!("{} to {}", rupees(low), rupees(high)))
+            }
+            (one, other) => other.or(one).map(rupees),
+        }
+    }
+
+    /// The price and the bids' days, one over the other.
+    pub const PRICE_AND_BIDS: &str = "Price and bids";
+    /// Which list it goes on.
+    pub const BOARD: &str = "Board";
+
+    /// `Bonus shares, 1 becomes 2`; short, for a narrow column.
+    #[must_use]
+    pub fn turns(title: &str, before: Decimal, after: Decimal) -> String {
+        let (before, after) = (before.normalize(), after.normalize());
+        let word = if before == Decimal::ONE {
+            "becomes"
+        } else {
+            "become"
+        };
+        format!("{title}, {before} {word} {after}")
+    }
+
+    /// `Registrar: R Limited.`
+    #[must_use]
+    pub fn registrar(name: &str) -> String {
+        format!("Registrar: {}.", name.trim_end_matches('.'))
+    }
+
+    /// `NSE and BSE`, from `NSE,BSE`.
+    #[must_use]
+    pub fn exchanges(given: &str) -> String {
+        given
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" and ")
+    }
+
+    /// `28 Dec to 30 Dec`.
+    #[must_use]
+    pub fn bid_days(from: &str, to: &str) -> String {
+        format!("{from} to {to}")
+    }
+
+    /// `150 shares`.
+    #[must_use]
+    pub fn shares(count: &str) -> String {
+        format!("{count} shares")
+    }
+
+    /// `1.27 times`.
+    #[must_use]
+    pub fn times(over: Decimal) -> String {
+        format!("{} times", en_in::number(over, 2))
+    }
+
+    /// `150 shares, ₹15,000`.
+    #[must_use]
+    pub fn least(shares: &str, cost: Option<Decimal>) -> String {
+        cost.map_or_else(
+            || format!("{shares} shares"),
+            |cost| format!("{shares} shares, {}", en_in::rupees(cost, 0)),
+        )
+    }
+}
+
 /// Words for the Company widget: a share's results, events and delivery.
 pub mod company {
     use crate::en_in;
@@ -12592,6 +12824,7 @@ mod tests {
             desk::WIDGET_BRIEF,
             desk::WIDGET_HEATMAP,
             desk::WIDGET_OVERNIGHT,
+            desk::WIDGET_DATES,
             desk::WIDGET_COVERED,
             desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,

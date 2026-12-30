@@ -175,6 +175,16 @@ pub mod route {
     /// a first ask can take most of a minute. Answers with
     /// [`CompanyEvents`](crate::company::CompanyEvents).
     pub const PRICE_EVENTS: &str = "/api/v1/prices/events";
+    /// What is coming for every company ([`price_calendar`]): at most 92
+    /// days, and as slow as [`PRICE_EVENTS`] on a first ask. Answers with
+    /// [`Calendar`](crate::dates::Calendar).
+    pub const PRICE_CALENDAR: &str = "/api/v1/prices/calendar";
+    /// Companies going public ([`price_ipos`]), from an Upstox account that
+    /// is signed in. Answers with [`IpoList`](crate::dates::IpoList).
+    pub const PRICE_IPOS: &str = "/api/v1/prices/ipos";
+    /// One of them with its dates ([`price_ipo`]). Answers with
+    /// [`Ipo`](crate::dates::Ipo).
+    pub const PRICE_IPO: &str = "/api/v1/prices/ipo";
     /// How much of an NSE share's trading was delivered
     /// ([`price_delivery`]): at most 31 days, as slow as
     /// [`PRICE_EVENTS`]. Answers with
@@ -656,6 +666,24 @@ pub mod route {
             "{PRICE_EVENTS}?symbol={}&from={from}&to={to}",
             query_text(symbol)
         )
+    }
+
+    /// [`PRICE_CALENDAR`] for the days asked, both included.
+    #[must_use]
+    pub fn price_calendar(from: time::Date, to: time::Date) -> String {
+        format!("{PRICE_CALENDAR}?from={from}&to={to}")
+    }
+
+    /// [`PRICE_IPOS`] for those at `stage`.
+    #[must_use]
+    pub fn price_ipos(stage: crate::dates::Stage) -> String {
+        format!("{PRICE_IPOS}?status={}", stage.code())
+    }
+
+    /// [`PRICE_IPO`] for the one with `id`.
+    #[must_use]
+    pub fn price_ipo(id: &str) -> String {
+        format!("{PRICE_IPO}?id={}", query_text(id))
     }
 
     /// [`PRICE_DELIVERY`] for NSE's `symbol`, both days included.
