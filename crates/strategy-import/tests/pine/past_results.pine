@@ -1,0 +1,12 @@
+//@version=6
+strategy("Past results", overlay=true, initial_capital=1000000)
+last = strategy.closedtrades > 0 ? strategy.closedtrades.profit(strategy.closedtrades - 1) : 0
+qty = last < 0 ? 2 : 1
+rested = strategy.closedtrades == 0 or bar_index - strategy.closedtrades.exit_bar_index(strategy.closedtrades - 1) > 3
+var most = 0
+if strategy.losstrades > strategy.losstrades[1]
+    most += 1
+behind = strategy.wintrades < most * 0.4 and strategy.netprofit < 0
+if strategy.position_size == 0 and rested and close > open and not behind
+    strategy.entry("L", strategy.long, qty=qty)
+strategy.exit("X", "L", stop=strategy.position_avg_price * 0.995, limit=strategy.position_avg_price * 1.007)

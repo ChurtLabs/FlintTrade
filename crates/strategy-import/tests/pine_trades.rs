@@ -48,9 +48,13 @@ same_trades!(
     averages,
     bracket,
     breakout_stops,
+    chosen_side,
+    day_orders,
+    drawdown,
     ema_cross,
     equity_size,
     extremes,
+    ladder,
     larger_candles,
     limit_adds,
     linked_entries,
@@ -62,6 +66,7 @@ same_trades!(
     oscillators,
     own_functions,
     partial_exits,
+    past_results,
     percent_exits,
     pivots,
     risk_size,
@@ -102,4 +107,19 @@ fn version_two() {
 fn version_four() {
     let source = include_str!("pine/version_four.pine");
     same(source, "version_four.v6", 0);
+}
+
+/// Before version 6 a period that is not whole was cut to one.
+#[test]
+fn half_periods() {
+    let source = include_str!("pine/hull.pine");
+    same(source, "hull.v6", 0);
+}
+
+/// PineWASM reads no Heikin Ashi candles, so its trades come from their
+/// formula written out.
+#[test]
+fn heikin_ashi_candles() {
+    let source = include_str!("pine/heikin_ashi.pine");
+    same(source, "heikin_ashi.v6", 0);
 }

@@ -1,0 +1,13 @@
+//@version=6
+strategy("Chosen side", overlay=true, default_qty_type="fixed", default_qty_value=3, initial_capital=1000000)
+sideName = input.string("Short", "Direction", options=["Long", "Short", "Both"])
+side = switch sideName
+    "Long" => strategy.direction.long
+    "Short" => strategy.direction.short
+    => strategy.direction.all
+strategy.risk.allow_entry_in(side)
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+strategy.entry("Turn", fast > slow ? strategy.long : strategy.short)
+if ta.rsi(close, 14) < 25
+    strategy.close("Turn")

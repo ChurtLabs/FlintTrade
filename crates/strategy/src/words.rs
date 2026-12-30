@@ -152,6 +152,36 @@ pub const ACCOUNT_WORDS: &[ValueWord] = &[
         Kind::Number,
         "how many times an entry, or a part of one, was closed since the strategy started",
     ),
+    value(
+        "won_trades",
+        Kind::Number,
+        "how many of the closed trades made money, before charges",
+    ),
+    value(
+        "lost_trades",
+        Kind::Number,
+        "how many of the closed trades lost money, before charges",
+    ),
+    value(
+        "closed_profit",
+        Kind::Number,
+        "what all closed trades made together, before charges",
+    ),
+    value(
+        "last_profit",
+        Kind::Number,
+        "what the last closed trade made, before charges; missing without one",
+    ),
+    value(
+        "candles_since_exit",
+        Kind::Number,
+        "candles since the one the last trade closed in; missing without one",
+    ),
+    value(
+        "open_trades",
+        Kind::Number,
+        "how many entries are open at once",
+    ),
 ];
 
 const fn number(name: &'static str) -> Input {

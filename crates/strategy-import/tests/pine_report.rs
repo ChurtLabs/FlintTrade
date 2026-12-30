@@ -6,7 +6,9 @@ use common::{dec, options};
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
 use flinttrade_core::instrument::InstrumentId;
-use flinttrade_strategy::orders::Account;
+use flinttrade_strategy::StrategyFile;
+use flinttrade_strategy::file::{SettingKind, SettingValue};
+use flinttrade_strategy::orders::{Account, Ask, Candle};
 use flinttrade_strategy::runner::RunError;
 use flinttrade_strategy::{Runner, code};
 use flinttrade_strategy_import::{Import, Mark, pine};
@@ -199,16 +201,32 @@ fn risky_lines_are_never_guessed() {
         ("strategy.exit('X', 'L', profit=5, limit=high)", "two ways"),
         ("strategy.order('L', strategy.long)", "strategy.order"),
         (
-            "strategy.risk.max_intraday_loss(5, strategy.percent_of_equity)",
-            "strategy.risk",
+            "strategy.risk.max_cons_loss_days(3)",
+            "strategy.risk.max_cons_loss_days",
+        ),
+        (
+            "strategy.risk.max_intraday_loss(close, strategy.cash)",
+            "while the strategy runs",
         ),
         (
             "strategy.entry('L', strategy.long, qty=array.get(a, 0))",
             "arrays",
         ),
         (
-            "strategy.entry('L', strategy.long, qty=strategy.netprofit / close)",
-            "strategy.netprofit",
+            "strategy.entry('L', strategy.long, qty=strategy.grossprofit / close)",
+            "strategy.grossprofit",
+        ),
+        (
+            "strategy.entry('L', strategy.long, qty=strategy.closedtrades.profit(0))",
+            "the last closed trade",
+        ),
+        (
+            "h = request.security(ticker.heikinashi('NSE:INFY'), 'D', high)\nif close > h\n    strategy.close('L')",
+            "another instrument",
+        ),
+        (
+            "h = request.security(ticker.heikinashi(syminfo.tickerid), 'D', ta.atr(14))\nif close > h\n    strategy.close('L')",
+            "Heikin Ashi",
         ),
         (
             "strategy.entry('L', strategy.long, qty=undefined)",
@@ -235,6 +253,214 @@ fn risky_lines_are_never_guessed() {
         assert!(!import.report.can_start(), "{line}");
         assert_eq!(import.strategy.unwrap().check(), Ok(()), "{line}");
     }
+}
+
+#[test]
+fn a_script_s_own_loss_limits_stay_with_it() {
+    let import = convert(
+        "most = input.float(2.5, 'Most lost in a day (%)')
+strategy.risk.max_intraday_loss(most, strategy.percent_of_equity)
+strategy.risk.max_drawdown(value=5000, type=strategy.cash, alert_message='Out')
+strategy.risk.max_intraday_filled_orders(8)
+strategy.entry('L', strategy.long)
+",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let code = written(&import);
+    assert!(
+        code.contains("exits(day_loss_percent=most, drawdown=5000, orders_per_day=8)"),
+        "{code}"
+    );
+    assert_eq!(marks(&import)[1], Mark::Changed);
+    let reasons = &import.report.lines[3].reasons;
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains("when a candle has finished"))
+    );
+}
+
+fn candle_like(open: &str, close: &str) -> Candle {
+    let (open, close) = (dec(open), dec(close));
+    Candle {
+        open,
+        close,
+        high: open.max(close),
+        low: open.min(close),
+        ..common::candles().remove(0)
+    }
+}
+
+/// Whether it asks for an entry on `candle`, its first.
+fn enters(file: &StrategyFile, candle: &Candle) -> bool {
+    let instrument = InstrumentId::new(Exchange::Nse, "2885").unwrap();
+    let account = Account {
+        position: None,
+        waiting: Vec::new(),
+        equity: None,
+        lot_size: Decimal::ONE,
+    };
+    let decision = Runner::new(file, instrument)
+        .unwrap()
+        .on_candle(candle, &account, &[])
+        .unwrap();
+    let mut asks = decision.requests.iter().map(|request| &request.ask);
+    asks.any(|ask| matches!(ask, Ask::Enter { .. }))
+}
+
+#[test]
+fn a_limit_set_only_sometimes_is_not_guessed() {
+    let import = convert("if close > open\n    strategy.risk.max_drawdown(5, strategy.cash)");
+    assert!(reason(&import, 4).contains("only sometimes"));
+    assert!(!import.report.can_start());
+}
+
+#[test]
+fn a_setting_can_choose_the_side_entries_take() {
+    for chosen in [
+        "side = input.string('Long', 'Side', options=['Long', 'Short', 'Both'])
+strategy.risk.allow_entry_in(side == 'Long' ? strategy.direction.long : side == 'Short' ? strategy.direction.short : strategy.direction.all)",
+        "side = input.string(strategy.direction.long, 'Side', options=[strategy.direction.long, strategy.direction.short, strategy.direction.all])
+strategy.risk.allow_entry_in(side)",
+    ] {
+        let import = convert(&format!(
+            "{chosen}
+if close > open
+    strategy.entry('L', strategy.long)
+else
+    strategy.entry('S', strategy.short)
+"
+        ));
+        assert!(import.report.can_start(), "{:#?}", import.report);
+        let mut file = import.strategy.unwrap();
+        let code = code::write(&file);
+        assert!(code.contains("side = setting("), "{code}");
+        assert_eq!(file.settings.len(), 1, "{code}");
+        let up = candle_like("100", "105");
+        let down = candle_like("105", "100");
+        let SettingKind::Choice { options, .. } = file.settings[0].kind.clone() else {
+            panic!("{code}");
+        };
+        let sides = [(true, false), (false, true), (true, true)];
+        for (option, (long, short)) in options.iter().zip(sides) {
+            file = file
+                .with_setting("side", &SettingValue::Choice(option.clone()))
+                .unwrap();
+            assert_eq!(enters(&file, &up), long, "{option}\n{code}");
+            assert_eq!(enters(&file, &down), short, "{option}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn a_waiting_entry_on_a_refused_side_is_not_guessed() {
+    let rules = |chosen: &str| {
+        format!(
+            "side = input.string('{chosen}', 'Side', options=['Long', 'Both'])
+strategy.risk.allow_entry_in(side == 'Long' ? strategy.direction.long : strategy.direction.all)
+strategy.entry('L', strategy.long, stop=high)
+strategy.entry('S', strategy.short, stop=low)
+"
+        )
+    };
+    assert!(!convert(&rules("Long")).report.can_start());
+    let import = convert(&rules("Both"));
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    assert!(reason(&import, 6).contains("while side stays"));
+}
+
+#[test]
+fn a_kind_of_size_may_be_a_plain_word() {
+    let source = "//@version=5
+strategy('Test', default_qty_type='percent_of_equity', default_qty_value=10)
+strategy.entry('L', strategy.long)
+";
+    let import = pine::convert(source, &options());
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    assert!(written(&import).contains("equity_percent=10"));
+}
+
+#[test]
+fn a_list_only_drawings_use_stops_nothing() {
+    let import = convert(
+        "var levels = array.new_float(0)
+array.push(levels, high)
+var shown = array.new_label(0)
+array.push(shown, label.new(bar_index, high))
+if close > open
+    strategy.entry('L', strategy.long)
+if array.size(shown) > 5
+    label.delete(array.shift(shown))
+",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let import = convert(
+        "var levels = array.new_float(0)
+array.push(levels, high)
+var shown = array.new_label(0)
+array.push(shown, label.new(bar_index, high))
+if close > array.max(levels)
+    strategy.entry('L', strategy.long)
+",
+    );
+    assert_eq!(marks(&import)[1], Mark::NotConverted);
+    assert_eq!(marks(&import)[3], Mark::LeftOut);
+}
+
+#[test]
+fn the_days_last_candle_is_known_by_a_time_the_user_can_change() {
+    let import = convert(
+        "if close > open and not session.islastbar
+    strategy.entry('L', strategy.long)
+if session.islastbar
+    strategy.close_all()
+",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let code = written(&import);
+    assert!(
+        code.contains("market_closes = setting(\"15:30\", label=\"Market closes\")"),
+        "{code}"
+    );
+    assert!(
+        code.contains("    if close_time >= market_closes:"),
+        "{code}"
+    );
+    assert_eq!(import.strategy.as_ref().unwrap().settings.len(), 1);
+    assert!(reason(&import, 3).contains("15:30"));
+}
+
+#[test]
+fn heikin_ashi_candles_may_be_larger_ones() {
+    let import = convert(
+        "[o, c] = request.security(ticker.heikinashi(syminfo.tickerid), '60', [open, close])
+if c > o
+    strategy.entry('L', strategy.long)
+",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let code = written(&import);
+    assert!(code.contains("larger(\"60m\""), "{code}");
+}
+
+#[test]
+fn small_habits_of_real_scripts_stop_nothing() {
+    let import = convert(
+        "import TradingView/ta/7
+hours = input.session('0915-0930', 'Range')
+inside = not na(time(timeframe.period, hours + ':1234567', 'Asia/Kolkata'))
+if inside and ta.rsi(close, 14) > 50
+    strategy.entry('L', strategy.long)
+",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let import = convert(
+        "import TradingView/ta/7
+if ta.dema(close, 9) > close
+    strategy.entry('L', strategy.long)
+",
+    );
+    assert!(!import.report.can_start());
 }
 
 #[test]
@@ -416,9 +642,9 @@ fn functions_that_keep_values_keep_them_apart() {
 fn a_choice_that_cannot_be_converted_is_taken_away() {
     let script = |default: &str| {
         convert(&format!(
-            "h = input(false, 'Heikin Ashi')
+            "h = input(false, 'Line breaks')
 kind = input.string('{default}', 'Type', options=['EMA', 'SMA', 'RCI'])
-src = h ? request.security(ticker.heikinashi(syminfo.tickerid), timeframe.period, close) : close
+src = h ? request.security(ticker.linebreak(syminfo.tickerid, 3), timeframe.period, close) : close
 line = switch kind
     'EMA' => ta.ema(src, 9)
     'RCI' => ta.rci(src, 9)
@@ -434,7 +660,7 @@ if close > line
         text.contains("kind = setting(\"EMA\", options=[\"EMA\", \"SMA\"], label=\"Type\")"),
         "{text}"
     );
-    assert!(!text.contains("Heikin"), "{text}");
+    assert!(!text.contains("Line breaks"), "{text}");
     assert_eq!(import.report.lines[4].mark, Mark::Changed);
     assert!(reason(&import, 5).starts_with("only the way it goes while h stays as it is"));
     assert!(

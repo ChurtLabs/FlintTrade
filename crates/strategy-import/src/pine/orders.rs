@@ -2,12 +2,12 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_strategy::file::{
-    Action, Entry, Expr, FillTime, Level, Part, Protection, Side, Size, Trail,
+    Action, Entry, Expr, FillTime, Level, Loss, Part, Protection, Side, Size, Trail,
 };
 use pinewasm_syntax::ast::{CallArg, Expr as Pine, StrategyDecl};
 
 use super::inputs::plain;
-use super::value::{Val, call, mul, num};
+use super::value::{Val, both, call, mul, num};
 use super::{Block, Read, Reader, shown};
 
 /// What a size without a quantity of its own counts.
@@ -120,14 +120,17 @@ impl Reader<'_> {
                 .normalize();
         }
         if let Some(unit) = args.take("default_qty_type") {
-            self.default_size = match unit {
-                Pine::Ident(unit) => match unit.name.as_str() {
-                    "strategy.fixed" => SizeUnit::Units,
-                    "strategy.cash" => SizeUnit::Money,
-                    "strategy.percent_of_equity" => SizeUnit::EquityPercent,
-                    other => return Err(format!("{other} is not a kind of size")),
-                },
+            // Pine's words for these stand for plain text.
+            let unit = match unit {
+                Pine::Ident(unit) => unit.name.trim_start_matches("strategy."),
+                Pine::Str { value, .. } => value.as_str(),
                 _ => return Err("its kind of size is not written out".to_owned()),
+            };
+            self.default_size = match unit {
+                "fixed" => SizeUnit::Units,
+                "cash" => SizeUnit::Money,
+                "percent_of_equity" => SizeUnit::EquityPercent,
+                other => return Err(format!("{other} is not a kind of size")),
             };
             if self.default_size != SizeUnit::Units {
                 self.note("sizes are rounded down to whole lots");
@@ -249,6 +252,9 @@ impl Reader<'_> {
             "strategy.cancel" => &["id", "when"],
             "strategy.cancel_all" => &["when"],
             "strategy.risk.allow_entry_in" => return self.allow(args),
+            "strategy.risk.max_intraday_loss"
+            | "strategy.risk.max_drawdown"
+            | "strategy.risk.max_intraday_filled_orders" => return self.limit(callee, args),
             _ if callee.starts_with("strategy.risk.") => {
                 return Err(format!(
                     "{callee} has no match; set FlintTrade's own limits instead"
@@ -303,25 +309,77 @@ impl Reader<'_> {
     /// open and goes no further.
     fn allow(&mut self, args: &[CallArg]) -> Read<()> {
         let mut args = Args::new("strategy.risk.allow_entry_in", args, &["value"])?;
-        let side = match args.need("value")? {
-            Pine::Ident(side) => match side.name.as_str() {
-                "strategy.direction.long" => Some(Side::Buy),
-                "strategy.direction.short" => Some(Side::Sell),
-                "strategy.direction.all" => None,
-                _ => return Err("the side it allows changes".to_owned()),
-            },
-            _ => return Err("the side it allows changes".to_owned()),
+        let Val::Sides(buys, sells) = self.value(args.need("value")?)? else {
+            return Err("it is not clear which side it allows".to_owned());
         };
         args.done()?;
         if self.conditions > 0 || self.calls > 0 || self.entered {
             return Err("it limits entries to one side after others were allowed".to_owned());
         }
-        if side.is_some() {
-            if self.only.is_some_and(|only| Some(only) != side) {
-                return Err("it allows entries on neither side".to_owned());
-            }
-            self.only = side;
+        if !self.is_fixed(&buys) || !self.is_fixed(&sells) {
+            return Err("the side it allows changes while the strategy runs".to_owned());
         }
+        for (allowed, more) in self.allowed.iter_mut().zip([*buys, *sells]) {
+            *allowed = match (std::mem::replace(allowed, Expr::Missing), more) {
+                (Expr::Truth(true), other) | (other, Expr::Truth(true)) => other,
+                (Expr::Truth(false), _) | (_, Expr::Truth(false)) => Expr::Truth(false),
+                (allowed, more) => both(allowed, more),
+            };
+        }
+        if self.allowed == [Expr::Truth(false), Expr::Truth(false)] {
+            return Err("it allows entries on neither side".to_owned());
+        }
+        Ok(())
+    }
+
+    /// A limit that ends the day or the strategy.
+    fn limit(&mut self, callee: &str, args: &[CallArg]) -> Read<()> {
+        let counts = callee == "strategy.risk.max_intraday_filled_orders";
+        let inputs: &[&str] = if counts {
+            &["count", "alert_message"]
+        } else {
+            &["value", "type", "alert_message"]
+        };
+        let mut args = Args::new(callee, args, inputs)?;
+        let most = self.number(args.need(inputs[0])?)?;
+        let unit = if counts {
+            None
+        } else {
+            Some(args.need("type")?)
+        };
+        args.done()?;
+        if self.conditions > 0 || self.calls > 0 {
+            return Err("it sets a limit only sometimes".to_owned());
+        }
+        if !self.is_fixed(&most) {
+            return Err("its limit changes while the strategy runs".to_owned());
+        }
+        let again = || Err("it sets the same limit twice".to_owned());
+        if let Some(unit) = unit {
+            let loss = match unit {
+                Pine::Ident(unit) if unit.name == "strategy.cash" => Loss::Money(most),
+                Pine::Ident(unit) if unit.name == "strategy.percent_of_equity" => {
+                    Loss::Percent(most)
+                }
+                _ => return Err("its limit is neither money nor a percentage".to_owned()),
+            };
+            let limit = if callee == "strategy.risk.max_drawdown" {
+                &mut self.file.exits.drawdown
+            } else {
+                self.note("a day's loss counts from what the day before ended with");
+                &mut self.file.exits.day_loss
+            };
+            if limit.is_some() {
+                return again();
+            }
+            *limit = Some(loss);
+        } else {
+            if self.file.exits.orders_per_day.is_some() {
+                return again();
+            }
+            self.file.exits.orders_per_day = Some(most);
+        }
+        self.note("it is checked when a candle has finished, and then closes at the next price; Pine checks inside the candle and closes at once");
         Ok(())
     }
 
@@ -420,27 +478,8 @@ impl Reader<'_> {
             self.note("on a candle where its price can't be worked out, such as the first few, it waits; Pine sends a market order");
         }
         self.entered = true;
-        let refused = self.only.map(|only| match only {
-            Side::Buy => Side::Sell,
-            Side::Sell => Side::Buy,
-        });
-        let takes_refused = match &way {
-            Val::Side(side) => Some(*side) == refused,
-            Val::SideIf(_, first, second) => [Some(*first), Some(*second)].contains(&refused),
-            _ => false,
-        };
-        if takes_refused && (limit.is_some() || trigger.is_some()) {
-            return Err(
-                "it waits for a price on a side strategy.risk.allow_entry_in refuses".to_owned(),
-            );
-        }
-        let order = |side| {
-            if Some(side) == refused {
-                return Action::Close {
-                    id: None,
-                    part: None,
-                };
-            }
+        let waits = limit.is_some() || trigger.is_some();
+        let enter = |side| {
             Action::Enter(Box::new(Entry {
                 side,
                 size: size.clone(),
@@ -451,18 +490,46 @@ impl Reader<'_> {
                 protection: Protection::default(),
             }))
         };
-        if takes_refused {
-            self.note(
-                "an entry on the side this script does not allow closes the position instead",
-            );
-        }
+        // The step for one side, which the script may not allow.
+        let order = |reader: &mut Self, side| -> Read<Block> {
+            let mut out = Block::default();
+            let allowed = reader.allowed[usize::from(side == Side::Sell)].clone();
+            if allowed == Expr::Truth(true) {
+                out.push(reader.line, enter(side));
+                return Ok(out);
+            }
+            if waits {
+                let reason = "it waits for a price on a side strategy.risk.allow_entry_in refuses";
+                reader.keep(&allowed, true, (), reason.to_owned())?;
+                out.push(reader.line, enter(side));
+                return Ok(out);
+            }
+            reader
+                .note("an entry on a side this script does not allow closes the position instead");
+            let close = Action::Close {
+                id: None,
+                part: None,
+            };
+            if allowed == Expr::Truth(false) {
+                out.push(reader.line, close);
+                return Ok(out);
+            }
+            let mut blocks = [Block::default(), Block::default()];
+            blocks[0].push(reader.line, enter(side));
+            blocks[1].push(reader.line, close);
+            let [then, otherwise] = blocks;
+            reader.push_if(vec![(allowed, None, then)], otherwise, &mut out);
+            Ok(out)
+        };
         match way {
-            Val::Side(side) => out.push(self.line, order(side)),
+            Val::Side(side) => {
+                let steps = order(self, side)?;
+                out.steps.extend(steps.steps);
+                out.origins.extend(steps.origins);
+            }
             Val::SideIf(when, first, second) => {
-                let mut blocks = [Block::default(), Block::default()];
-                blocks[0].push(self.line, order(first));
-                blocks[1].push(self.line, order(second));
-                let [then, otherwise] = blocks;
+                let then = order(self, first)?;
+                let otherwise = order(self, second)?;
                 self.push_if(vec![(*when, None, then)], otherwise, out);
             }
             _ => return Err("it is not clear whether it buys or sells".to_owned()),

@@ -7,6 +7,7 @@ use flinttrade_strategy::words::Kind;
 use pinewasm_syntax::ast::{Expr as Pine, ForStmt, IfStmt, Stmt, WhileStmt};
 
 use super::value::{self, num};
+use super::words::MOST_TURNS;
 use super::{Block, Bound, Place, Read, Reader};
 
 pub const SKIPS: &str = "it skips to the next turn of a loop from deep inside it";
@@ -23,6 +24,9 @@ impl Reader<'_> {
         first: usize,
         depth: u32,
     ) -> Read<()> {
+        if names_entries(&statement.body) {
+            return self.write_out(statement, out, depth);
+        }
         #[allow(clippy::cast_precision_loss)] // Pine's numbers are doubles
         let step = match &statement.step {
             None => 1.0,
@@ -114,6 +118,41 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// Writes a loop out turn by turn, as each turn's entries have names of
+    /// their own. How often it goes round must be known.
+    fn write_out(&mut self, statement: &ForStmt, out: &mut Block, depth: u32) -> Read<()> {
+        let mut whole = |of: &Pine| -> Read<i64> {
+            let number = self.number(of)?;
+            self.whole_as_it_stands(&number)
+        };
+        let (from, to) = (whole(&statement.start)?, whole(&statement.end)?);
+        let step = statement.step.as_ref().map_or(Ok(1), whole)?.abs();
+        if step == 0 || (to - from).abs() / step >= MOST_TURNS {
+            return Err(format!("its loop goes round more than {MOST_TURNS} times"));
+        }
+        let body = without_skips(&statement.body)?;
+        if body.iter().any(leaves) {
+            return Err("it names entries in a loop that may stop early".to_owned());
+        }
+        self.note("the loop is written out turn by turn, as each turn names its own entry");
+        let turns = (to - from).abs() / step;
+        let way = if from <= to { step } else { -step };
+        for turn in 0..=turns {
+            #[allow(clippy::cast_precision_loss)] // small
+            let counter = value::negative((from + turn * way) as f64);
+            let counter = Bound::Value(counter.into());
+            self.scopes
+                .push([(statement.counter.name.clone(), counter)].into());
+            let notes = std::mem::take(&mut self.notes);
+            let steps = self.block(&body, depth + 1);
+            self.notes = notes;
+            self.scopes.pop();
+            out.steps.extend(steps.steps);
+            out.origins.extend(steps.origins);
+        }
+        Ok(())
+    }
+
     /// A `while`: repeats while its question is yes, and leaves when it isn't.
     pub fn repeat_while(
         &mut self,
@@ -155,6 +194,31 @@ fn words(expr: &Pine) -> HashSet<String> {
         found.insert(word.name.clone());
     });
     found
+}
+
+/// Whether a loop places orders and makes text, which can only be their names.
+fn names_entries(body: &[Stmt]) -> bool {
+    let (mut orders, mut text) = (false, false);
+    for statement in body {
+        statement.for_each_read_ident(&mut |word| {
+            orders |= super::live::is_order(&word.name);
+            text |= matches!(word.name.as_str(), "str.tostring" | "tostring");
+        });
+    }
+    orders && text
+}
+
+/// Whether the statement can leave the loop it is in.
+fn leaves(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Break { .. } => true,
+        Stmt::For(_) | Stmt::ForIn(_) | Stmt::While(_) => false,
+        _ => {
+            let mut found = false;
+            super::live::each_block(statement, &mut |block| found |= block.iter().any(leaves));
+            found
+        }
+    }
 }
 
 /// A loop's body without its `continue`s: what a turn skips goes under the

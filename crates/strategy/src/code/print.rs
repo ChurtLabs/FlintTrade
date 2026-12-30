@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::file::{
-    Action, Entry, Exits, Expr, Level, Part, Protection, Setting, SettingKind, Size, Step,
+    Action, Entry, Exits, Expr, Level, Loss, Part, Protection, Setting, SettingKind, Size, Step,
     StrategyFile, TestRules,
 };
 
@@ -164,6 +164,16 @@ fn exits(exits: &Exits) -> String {
     }
     if let Some(most) = exits.entries_per_day {
         args.push(format!("entries_per_day={most}"));
+    }
+    for (name, loss) in [("day_loss", &exits.day_loss), ("drawdown", &exits.drawdown)] {
+        match loss {
+            None => {}
+            Some(Loss::Money(most)) => args.push(format!("{name}={}", expr(most, 0))),
+            Some(Loss::Percent(most)) => args.push(format!("{name}_percent={}", expr(most, 0))),
+        }
+    }
+    if let Some(most) = &exits.orders_per_day {
+        args.push(format!("orders_per_day={}", expr(most, 0)));
     }
     if exits.open_entries != Exits::default().open_entries {
         args.push(format!("open_entries={}", exits.open_entries));

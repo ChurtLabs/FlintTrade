@@ -1,0 +1,8 @@
+//@version=6
+strategy("Hull", overlay=true, initial_capital=1000000)
+length = input.int(9)
+hull = ta.wma(2 * ta.wma(close, int(length / 2)) - ta.wma(close, length), math.round(math.sqrt(length)))
+if hull > hull[2]
+    strategy.entry("L", strategy.long)
+if hull < hull[2]
+    strategy.entry("S", strategy.short)

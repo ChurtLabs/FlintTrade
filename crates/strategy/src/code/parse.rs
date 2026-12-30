@@ -7,7 +7,7 @@ use flinttrade_core::Decimal;
 use super::lex::{Kind, Token, lex, problem};
 use crate::file::{
     Action, Branch, Calculation, CandleSize, Clock, CompareOp, EmaStart, Entry, Expr, FillTime,
-    Holding, InstrumentRef, Larger, Level, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem,
+    Holding, InstrumentRef, Larger, Level, Loss, MAX_FILE_BYTES, MathOp, Part, PricePath, Problem,
     Protection, Remembered, Setting, SettingKind, Side, Size, Step, StrategyFile, Trail,
 };
 use crate::words;
@@ -253,6 +253,16 @@ impl Inputs {
             }
         }
         Ok(found)
+    }
+
+    /// One of `name` and `name_percent`.
+    fn loss(&mut self, name: &str) -> Read<Option<Loss>> {
+        let money = self.expr(name)?.map(Loss::Money);
+        let percent = self.expr(&format!("{name}_percent"))?.map(Loss::Percent);
+        if money.is_some() && percent.is_some() {
+            return Err(problem(self.line, format!("give {name} only one way")));
+        }
+        Ok(money.or(percent))
     }
 
     /// How much of an entry to close.
@@ -542,6 +552,9 @@ impl Reader {
         exits.last_entry =
             inputs.word("last_entry", Clock::from_code, "a time such as \"14:30\"")?;
         exits.entries_per_day = inputs.count("entries_per_day")?;
+        exits.day_loss = inputs.loss("day_loss")?;
+        exits.drawdown = inputs.loss("drawdown")?;
+        exits.orders_per_day = inputs.expr("orders_per_day")?;
         exits.open_entries = inputs.count("open_entries")?.unwrap_or(exits.open_entries);
         inputs.done()?;
         self.end_line()?;

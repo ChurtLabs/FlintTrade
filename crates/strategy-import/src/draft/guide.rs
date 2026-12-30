@@ -73,7 +73,8 @@ candle ago. larger(\"60m\", value) works it out on larger candles; \
 previous=True reads the one before.
 - Kept values: name = remember(start). Rules change them with name = value.
 - exits(stop=, target=, trail=, square_off=, last_entry=, entries_per_day=, \
-open_entries=): for every entry.
+open_entries=, day_loss=, day_loss_percent=, drawdown=, drawdown_percent=, \
+orders_per_day=): for every entry. A limit that is reached closes everything.
 - def on_candle(): the rules.
 
 The rules:
