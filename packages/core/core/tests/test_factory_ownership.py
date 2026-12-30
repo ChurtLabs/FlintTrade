@@ -518,7 +518,9 @@ def test_real_session_read_holds_factory_dependencies_until_response_closes(owne
         try:
             assert await asyncio.to_thread(entered.wait, 3)
             with pytest.raises(RuntimeError):
-                await stop(timeout=0.15)
+                # The held read uses up this deadline. It leaves the shutdown steps
+                # before it room on a busy machine, so none of them times out first.
+                await stop(timeout=2)
             assert not sessions.closed
             assert app.config["EXECUTION_SESSIONS"] is sessions
             assert app.test_client().get("/api/v1/execution-sessions", headers=headers).status_code == 503
