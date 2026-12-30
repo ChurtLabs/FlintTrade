@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use flinttrade_screens::tracking::charges::Charges;
 use flinttrade_screens::tracking::{
     ACT_POST, Act, Action as Posted, SCREEN_EVENT, Screen as Shows, Shown,
     order_note::{self, OrderNote},
@@ -22,6 +23,7 @@ const LOCK_REASON: &str =
 /// A Practice ticket for the 26,000 call, as the desk words it.
 fn practice_call() -> TicketForm {
     TicketForm {
+        live_open: false,
         layout: Layout::Practice,
         mode_label: "Mode".into(),
         mode: "Practice".into(),
@@ -73,6 +75,13 @@ fn practice_call() -> TicketForm {
         band: None,
         value_label: "Estimated value".into(),
         value: "₹23,543.00".into(),
+        charges: Charges {
+            figures: vec![
+                ("Estimated charges".into(), "₹31.24".into()),
+                ("Break-even".into(), "₹181.75".into()),
+            ],
+            notes: vec!["Brokerage ₹20.00 · GST ₹4.71".into()],
+        },
         note: OrderNote {
             label: "Note for the decision model".into(),
             hint: "Why you are placing it".into(),
@@ -211,6 +220,10 @@ fn practice_shows_the_defaults_for_an_option_and_the_future() {
         "2 lots · 130 units",
         "₹181.10 at 10:20:29 IST",
         "₹23,543.00",
+        "Estimated charges",
+        "₹31.24",
+        "Break-even",
+        "Brokerage ₹20.00 · GST ₹4.71",
         "BUY in Practice",
     ] {
         s.shows(shown);

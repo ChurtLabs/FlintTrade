@@ -164,11 +164,7 @@ impl StrategyPanel {
 
     fn add_to_basket(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let legs = self.legs.clone();
-        let added = self.h.basket.update(cx, |b, cx| {
-            let mut added = Ok(());
-            b.change(cx, |basket| added = basket.add_all(&legs));
-            added
-        });
+        let added = self.h.basket.update(cx, |b, cx| b.add_all(&legs, cx));
         window.push_notification(super::basket::added_notice(added), cx);
     }
 }

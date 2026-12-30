@@ -397,7 +397,11 @@ impl ScalperPanel {
             side,
             lots: leg.lots,
         };
-        let order = DeskOrder::new(intent, source).with_note(&self.note);
+        // In Live a press goes just past the best price, so it fills at once.
+        let live = PracticeDesk::global(cx).is_some_and(|p| p.read(cx).in_live());
+        let order = DeskOrder::new(intent, source)
+            .with_note(&self.note)
+            .at_market(live);
         order_gate::submit(order, window, cx);
         cx.notify();
     }
@@ -580,7 +584,12 @@ impl ScreenPanel for ScalperPanel {
             }
             .to_owned(),
             note: super::order_note(&self.note, 0),
-            foot: desk::ORDERS_FOOTNOTE.to_owned(),
+            foot: if mode == Some(flinttrade_core::codes::Mode::Live) {
+                desk::ORDERS_FOOTNOTE_LIVE
+            } else {
+                desk::ORDERS_FOOTNOTE
+            }
+            .to_owned(),
         }))
     }
 

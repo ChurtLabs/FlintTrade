@@ -29,12 +29,12 @@ use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, Palette, Rgba, TextSize, ThemeId, palette},
     words::{
-        self, automation, desk, evaluation, journal, learn, practice as practice_words,
-        settings as w, strategies, studio, system,
+        self, automation, desk, evaluation, go_live as live_words, journal, learn, live_orders,
+        practice as practice_words, settings as w, strategies, studio, system,
     },
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -48,6 +48,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use crate::{
     app::Desk,
     live::prices::LivePrices,
+    live_sheet,
     look::Appearance,
     notices::{self, Event, Tone},
     order_gate,
@@ -116,10 +117,12 @@ pub fn model_with(mode: Option<Mode>, at: IstDateTime, live: &LivePrices) -> Top
 }
 
 /// The Mode chip's menu: Practice (open only when the engine has confirmed
-/// a Practice session with a broker connected), and Live, always locked.
+/// a Practice session with a broker connected), and Live, which opens its
+/// own window and stays locked while [`LIVE_OPEN`] is false.
 fn mode_menu(
     menu: gpui_kit::component::menu::PopupMenu,
     practice: &Entity<PracticeDesk>,
+    desk: &Entity<Desk>,
     cx: &App,
 ) -> gpui_kit::component::menu::PopupMenu {
     let p = practice.read(cx);
@@ -147,11 +150,25 @@ fn mode_menu(
     let mut menu = menu.label(practice_words::MODE_MENU).item(
         PopupMenuItem::new(words::mode(Mode::Practice))
             .checked(in_practice)
-            .disabled(check.is_err() && !in_practice)
+            .disabled(p.stepping() || (check.is_err() && !in_practice && !p.in_live()))
             .on_click(pick(Mode::Practice)),
     );
-    if let Err(why) = check {
+    // From Practice, or with no mode in effect yet: the session is
+    // confirmed and a broker is connected.
+    let may_ask = check.is_ok() && !p.in_live() && !p.stepping();
+    if let Err(why) = check
+        && !p.in_live()
+    {
         menu = menu.label(why.words());
+    }
+    if LIVE_OPEN {
+        let desk = desk.clone();
+        return menu.separator().item(
+            PopupMenuItem::new(live_words::MENU_ITEM)
+                .checked(p.in_live())
+                .disabled(!may_ask)
+                .on_click(move |_, _, cx| desk.update(cx, Desk::open_go_live)),
+        );
     }
     menu.separator()
         .item(PopupMenuItem::new(practice_words::LIVE_LOCKED_ITEM).disabled(true))
@@ -183,7 +200,11 @@ fn kill_menu(
             PopupMenuItem::new(desk::KILL_CLOSE)
                 .on_click(|_, window, cx| order_gate::stop_orders(true, Some(window), cx)),
         );
-        menu = menu.label(desk::KILL_CLOSE_PRACTICE);
+        menu = menu.label(if d.practice.read(cx).in_live() {
+            desk::KILL_CLOSE_LIVE
+        } else {
+            desk::KILL_CLOSE_PRACTICE
+        });
     }
     if on {
         let app = app.clone();
@@ -330,6 +351,8 @@ impl TopBarView {
         let on_account = cx.observe(&account, |_, _, cx| cx.notify());
         let basket = desk.read(cx).basket.clone();
         let on_basket = cx.observe(&basket, |_, _, cx| cx.notify());
+        let live_orders = desk.read(cx).live_orders.clone();
+        let on_live_orders = cx.observe(&live_orders, |_, _, cx| cx.notify());
         let on_layouts = cx.observe(workspace, |_, _, cx| cx.notify());
         let ink = desk.read(cx).appearance.read(cx).palette().ink;
         Self {
@@ -339,6 +362,7 @@ impl TopBarView {
             profile_list: None,
             _clock: clock,
             _subs: vec![
+                on_live_orders,
                 on_lock,
                 on_desk,
                 on_notices,
@@ -409,6 +433,7 @@ impl TopBarView {
         let engine = d.engine.read(cx);
         let signed_out = engine.need().is_none() && can_sign_in(engine.state());
         let desk = self.desk.clone();
+        let mode_desk = desk.clone();
         let status = [
             bar.live_lock,
             bar.market,
@@ -449,7 +474,7 @@ impl TopBarView {
                     .px_2p5()
                     .font_weight(FontWeight::SEMIBOLD)
                     .tooltip(bar.mode_detail)
-                    .dropdown_menu(move |menu, _, cx| mode_menu(menu, &practice, cx)),
+                    .dropdown_menu(move |menu, _, cx| mode_menu(menu, &practice, &mode_desk, cx)),
             )
             // The PIN alone opens the desk; the engine wants the password.
             .when(signed_out, |this| {
@@ -528,6 +553,7 @@ impl TopBarView {
             (l.history.unread(None), l.board.open)
         };
         let legs = d.basket.read(cx).basket.legs().len();
+        let alert = d.live_orders.read(cx).alert();
         let killed = d.account.read(cx).halt() == Some(order_gate::Halt::KillSwitch);
         let app = self.desk.clone();
         let kill = if killed {
@@ -545,6 +571,18 @@ impl TopBarView {
             .justify_end()
             .gap_1p5()
             .items_center()
+            // First, and in red: units open with no stop, an account the daily
+            // loss limit closed, or an order nobody knows the outcome of.
+            .children(alert.map(|alert| {
+                bar_pill("live-orders", look, cx)
+                    .danger()
+                    .icon(glyph(Glyph::Warning))
+                    .label(alert.words())
+                    .tooltip(live_orders::TITLE)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.desk.update(cx, |d, cx| d.open_live_check(cx));
+                    }))
+            }))
             .child(
                 div()
                     .relative()
@@ -580,7 +618,12 @@ impl TopBarView {
                     }),
             )
             .child(self.day_pnl(look, cx))
-            .child(kill.dropdown_menu(move |menu, _, cx| kill_menu(menu, killed, &app, cx)))
+            .child(kill.dropdown_menu(move |menu, window, cx| {
+                // In a small window a message would cover the menu. They all
+                // stay in Notices.
+                window.defer(cx, |window, cx| window.clear_notifications(cx));
+                kill_menu(menu, killed, &app, cx)
+            }))
             .child(self.tools(look, cx))
             .children(widgets)
             .child(self.profile_menu(cx))
@@ -606,7 +649,15 @@ impl TopBarView {
     /// shows the positions.
     fn day_pnl(&self, look: &Appearance, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = look.palette();
-        let day = order_gate::current_mtm(self.desk.read(cx), cx);
+        let desk = self.desk.read(cx);
+        // In Live, the account's own positions; never what the breaker of
+        // the Practice account watches.
+        let practice = desk.practice.read(cx);
+        let day = if practice.in_live() {
+            practice.live_book().and_then(live_sheet::day_pnl)
+        } else {
+            order_gate::current_mtm(desk, cx)
+        };
         let (words, ink) = match day {
             Some(day) if day.is_zero() => (en_in::rupees(day, 2), palette.ink),
             Some(day) if day.is_sign_negative() => (en_in::rupees(day, 2), palette.down),
@@ -648,6 +699,7 @@ impl TopBarView {
                         .action(action)
                         .on_click(move |_, _, cx| app.update(cx, run))
                 };
+                let live_check = app.clone();
                 let ticker = {
                     let app = app.clone();
                     PopupMenuItem::new(desk::TICKER)
@@ -687,6 +739,10 @@ impl TopBarView {
                 ))
                 .item(row(studio::TITLE, Box::new(OpenStudio), Desk::open_studio))
                 .item(row(learn::TITLE, Box::new(OpenLearn), Desk::open_learn))
+                .item(
+                    PopupMenuItem::new(live_orders::TITLE)
+                        .on_click(move |_, _, cx| live_check.update(cx, Desk::open_live_check)),
+                )
                 .separator()
                 .item(ticker)
                 .item(row(
@@ -1165,6 +1221,21 @@ mod tests {
         assert_eq!(model(None, at(14, 9, 5)).clock, "09:05:00 IST");
         // The old example mode is no mode at all now.
         assert_eq!(Mode::ALL, &[Mode::Practice, Mode::Live]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn no_message_covers_the_kill_switchs_menu() {
+        let source = include_str!("top_bar.rs");
+        let code = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("code");
+        let menu = code.split("kill.dropdown_menu(").nth(1).expect("its menu");
+        let builds = menu.find("kill_menu(menu").expect("built");
+        assert!(menu[..builds].contains("clear_notifications"));
+        // In a window of the usual size they lie beside it, so one that
+        // comes while it is open does not cover it either.
+        assert!(include_str!("look.rs").contains("placement = Anchor::TopCenter"));
     }
 
     #[::core::prelude::v1::test]

@@ -12,10 +12,10 @@
 //!   [`crate::practice_order::Ticket`] it would build, so what the ticket shows is what the gate
 //!   sends. The gate's verdict is shown before sending, from
 //!   [`order_gate::preview`], the gate's own checks.
-//! - **Live** is locked. It is laid out as every Live order will be (a
-//!   LIMIT within the exchange's price band, never MARKET), and it sends
-//!   nothing: [`intent`] refuses it, its button is disabled, and the gate
-//!   refuses any mode but Practice as well.
+//! - **Live**: a LIMIT within the exchange's price band, never MARKET, for
+//!   the account picked for Live. While Live is locked it sends nothing:
+//!   [`intent`] refuses it, its button is disabled, and the gate refuses it
+//!   as well.
 //!
 //! Sending builds an [`Intent`] only. The desk hands it to its one order
 //! function (the desk's `order_gate::submit`), which decides and sends;
@@ -44,7 +44,10 @@ use flinttrade_view::{
     en_in,
     engine::PracticePositions,
     practice::Blocked,
-    words::{self, desk, practice as practice_words, ticket as w, top_bar},
+    words::{
+        self, desk, go_live, live_order as live_words, practice as practice_words, ticket as w,
+        top_bar,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +55,7 @@ use serde_json::Value;
 use crate::{
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
+    live_account::LiveAccount,
     order_gate::{
         self, DeskOrder, Entry, Halt, Intent, MIN_LOTS, Refusal, Source, clamp_of, most_of,
         read_note, read_of,
@@ -96,7 +100,7 @@ pub enum Layout {
     NoMode,
     /// Practice: the engine's Practice account, at the live price.
     Practice,
-    /// Live: locked. A limit within the price band, and nothing is sent.
+    /// Live: a limit within the price band.
     Live,
 }
 
@@ -229,6 +233,7 @@ impl Form {
     /// order needs a reason of its own and goes at the live price again.
     pub fn sent(&mut self) {
         self.at_market = false;
+        self.limit.clear();
         self.drop_note();
     }
 
@@ -423,18 +428,20 @@ const fn order_type_of(pricing: Pricing) -> OrderType {
 pub enum Block {
     /// Live is locked: the ticket sends nothing in Live.
     LiveLocked,
+    /// The Live limit does not read as a price.
+    Limit(PriceProblem),
     /// The lots do not read as a whole number.
     Lots,
 }
 
 /// The order `form` asks for, for the gate, in `mode`. In Live there is
-/// none, whatever the form says.
+/// none unless `live_open`, whatever the form says.
 ///
 /// # Errors
 ///
 /// Why there is no order to send.
-pub fn intent(form: &Form, mode: Option<Mode>) -> Result<Intent, Block> {
-    if Layout::of(mode) == Layout::Live || mode == Some(Mode::Live) {
+pub fn intent(form: &Form, mode: Option<Mode>, live_open: bool) -> Result<Intent, Block> {
+    if mode == Some(Mode::Live) && !live_open {
         return Err(Block::LiveLocked);
     }
     let lots = read_of(form.instrument, &form.lots).ok_or(Block::Lots)?;
@@ -450,13 +457,20 @@ pub fn intent(form: &Form, mode: Option<Mode>) -> Result<Intent, Block> {
 /// # Errors
 ///
 /// Why there is no order to send.
-pub fn order(form: &Form, mode: Option<Mode>) -> Result<DeskOrder, Block> {
-    intent(form, mode).map(|i| {
-        DeskOrder::new(i, Source::Button)
-            .with_note(&form.note)
-            .at_market(form.at_market)
-            .for_product(form.product())
-    })
+pub fn order(form: &Form, mode: Option<Mode>, live_open: bool) -> Result<DeskOrder, Block> {
+    let live = mode == Some(Mode::Live);
+    let intent = intent(form, mode, live_open)?;
+    let limit = if live && !form.limit.trim().is_empty() {
+        // The gate moves it to the contract's step.
+        Some(read_price(&form.limit, None).map_err(Block::Limit)?)
+    } else {
+        None
+    };
+    Ok(DeskOrder::new(intent, Source::Button)
+        .with_note(&form.note)
+        .at_market(form.at_market && !live)
+        .at_limit(limit)
+        .for_product(form.product()))
 }
 
 /// An instrument the ticket offers to switch to.
@@ -507,7 +521,7 @@ pub fn outcome_line(entry: &Entry) -> OutcomeLine {
             &entry.instrument.symbol(),
             &en_in::clock(entry.placed),
         ),
-        detail: entry.outcome.words(),
+        detail: entry.outcome.words(entry.mode),
         tone: orders_view::tone(&entry.outcome),
     }
 }
@@ -519,6 +533,11 @@ pub struct TicketView {
     pub layout: Layout,
     /// The desk's mode: `Practice`, `No mode`.
     pub mode: &'static str,
+    /// Whether this desk may trade in Live.
+    pub live_open: bool,
+    /// The strip under the mode, heading and detail: that Live is locked,
+    /// or, in Live, the account and that the money is real. Empty for none.
+    pub live: (String, String),
     /// The instrument: `NIFTY 26,000 CE`.
     pub instrument: String,
     /// The instruments it offers to switch to.
@@ -577,9 +596,15 @@ pub struct TicketView {
 pub struct Context<'a> {
     /// The desk's mode.
     pub mode: Option<Mode>,
-    /// The engine's word on the session now ([`flinttrade_view::practice::check`]).
+    /// Whether this desk may trade in Live ([`crate::LIVE_OPEN`]).
+    pub live_open: bool,
+    /// The account Live orders go to, when one is signed in.
+    pub account: Option<&'a LiveAccount>,
+    /// The engine's word on the session now: Practice's in Practice, Live's
+    /// in Live.
     pub check: Result<(), Blocked>,
-    /// The account's halt, if any.
+    /// What stops a new order in this mode, if anything
+    /// ([`order_gate::Account::holds`]).
     pub halt: Option<Halt>,
     /// The open Practice positions, as last read: an order that only closes
     /// one goes while new orders are stopped.
@@ -598,6 +623,8 @@ pub struct Context<'a> {
 pub const fn ready_words(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::NoMode => w::NOT_READY_NO_MODE,
+        Refusal::NoAccount => live_words::NO_ACCOUNT,
+        Refusal::BasketInLive => live_words::NO_BASKET,
         Refusal::Lots(_) => desk::REFUSED_LOTS,
         Refusal::Shares(_) => desk::REFUSED_SHARES,
         Refusal::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
@@ -794,7 +821,12 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                     }
                 }
             };
-            let mut note = w::LIVE_LIMIT.to_owned();
+            let mut note = if cx.live_open {
+                live_words::LIMIT_NOTE
+            } else {
+                w::LIVE_LIMIT
+            }
+            .to_owned();
             if let (Some(limit), Some(step)) = (limit, step)
                 && typed_price(&text).is_ok_and(|typed| typed != limit)
             {
@@ -811,8 +843,12 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                     }
                     Some(w::band(&rupees(low), &rupees(high)))
                 }
+                // A share's range is its day's circuit, which the engine
+                // checks.
                 None => {
-                    problems.push(w::BAND_UNKNOWN.to_owned());
+                    if !shares && live.is_ok() {
+                        problems.push(w::BAND_UNKNOWN.to_owned());
+                    }
                     None
                 }
             };
@@ -828,16 +864,31 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     // The gate's verdict, and the button.
     let side_word = words::side(form.side);
     let (gate, gate_ready, send, send_enabled) = match layout {
-        Layout::Live => (
+        Layout::Live if !cx.live_open => (
             w::LIVE_LOCKED_REASON.to_owned(),
             false,
             w::LIVE_LOCKED.to_owned(),
             false,
         ),
+        Layout::Live => {
+            let send = live_words::send(side_word);
+            match order(form, cx.mode, true) {
+                Ok(o) => {
+                    let to = cx.account.map(|account| &account.id);
+                    let priced = order_gate::live_ticket_of(cx.live, &o, to, cx.now);
+                    match order_gate::decide(true, &o, cx.mode, cx.check, priced, cx.halt) {
+                        Ok(_) => (w::READY_LIVE.to_owned(), true, send, true),
+                        Err(why) => (ready_words(why).to_owned(), false, send, true),
+                    }
+                }
+                Err(Block::Limit(why)) => (why.words().to_owned(), false, send, false),
+                Err(_) => (not_read.to_owned(), false, send, false),
+            }
+        }
         Layout::NoMode | Layout::Practice => {
             let practice = layout == Layout::Practice;
             let send = w::send(side_word, practice);
-            match order(form, cx.mode) {
+            match order(form, cx.mode, false) {
                 Ok(o) => {
                     let priced = order_gate::ticket_of(cx.live, &o, cx.now)
                         .map(|ticket| ticket.against(cx.held, 0));
@@ -854,6 +905,19 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
     TicketView {
         layout,
         mode: cx.mode.map_or(top_bar::NO_MODE, words::mode),
+        live_open: cx.live_open,
+        live: match (cx.live_open, layout, cx.account) {
+            (false, ..) => (w::LIVE_LOCKED.to_owned(), w::LIVE_LOCKED_REASON.to_owned()),
+            (true, Layout::Live, Some(to)) => (
+                go_live::ENTERED.to_owned(),
+                live_words::real_money(&to.name),
+            ),
+            (true, Layout::Live, None) => (
+                go_live::ENTERED.to_owned(),
+                live_words::NO_ACCOUNT.to_owned(),
+            ),
+            (true, ..) => (String::new(), String::new()),
+        },
         instrument: instrument.symbol(),
         choices: choices(instrument, cx.live),
         contract: contract.map_or_else(

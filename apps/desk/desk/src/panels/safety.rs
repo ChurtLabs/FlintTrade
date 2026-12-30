@@ -15,6 +15,7 @@
 //! order gate.
 
 use flinttrade_core::Decimal;
+use flinttrade_desk_core::LIVE_OPEN;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     safety::{Card, KillButton, KillPress, Line, Safety, Word},
@@ -84,12 +85,16 @@ impl SafetyPanel {
         // and before it is read, there is no loss to show.
         let practice = h.practice.read(cx);
         let mtm = order_gate::watched_mtm(practice).unwrap_or_default();
-        safety_view::build(
+        let view = safety_view::build(
             h.account.read(cx),
             mtm,
             practice.kill_switch(),
             practice.limits().map(|page| &page.practice_day),
-        )
+        );
+        SafetyView {
+            live: practice.in_live(),
+            ..view
+        }
     }
 
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
@@ -250,7 +255,11 @@ fn kill_card(v: &SafetyView, asked: bool) -> Card {
         Line::KillSwitch { buttons },
     ];
     if v.shared {
-        lines.push(note(desk::KILL_CLOSE_REACH));
+        lines.push(note(if v.live {
+            desk::KILL_CLOSE_REACH_LIVE
+        } else {
+            desk::KILL_CLOSE_REACH
+        }));
         lines.push(note(desk::KILL_SWITCH_SHARED));
     } else {
         lines.push(note(desk::KILL_SWITCH_DETAIL));
@@ -322,15 +331,22 @@ pub fn desk_cards(v: &SafetyView, asked: bool) -> Vec<Card> {
         v.day.as_ref().map_or_else(|| breaker_card(v), day_card),
         Card {
             title: desk::RISK_LIMITS.to_owned(),
-            lines: vec![
-                figure(desk::LOTS_PER_ORDER, SafetyView::lots_text(), Tone::Plain),
-                Line::Figure {
+            lines: [
+                Some(figure(
+                    desk::LOTS_PER_ORDER,
+                    SafetyView::lots_text(),
+                    Tone::Plain,
+                )),
+                (!LIVE_OPEN).then(|| Line::Figure {
                     label: desk::OTHER_MODES.to_owned(),
                     value: desk::LOCKED.to_owned(),
                     tone: Tone::Muted,
                     word: true,
-                },
-            ],
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             ..Card::default()
         },
     ]
@@ -435,6 +451,15 @@ mod tests {
             presses(&desk_cards(&v, true)[0])[1].0,
             desk::KILL_CLOSE_AGAIN
         );
+        // What closing everything reaches depends on the mode.
+        let says = |v: &SafetyView, words| kill_card(v, false).lines.contains(&note(words));
+        assert!(says(&v, desk::KILL_CLOSE_REACH));
+        let live = SafetyView {
+            live: true,
+            ..v.clone()
+        };
+        assert!(says(&live, desk::KILL_CLOSE_REACH_LIVE));
+        assert!(!says(&live, desk::KILL_CLOSE_REACH));
         // Once stopped, everything can still be closed.
         order_gate::press_kill_switch(&mut account, false);
         let v = safety_view::build(&account, d("0"), Some(&page), Some(&day));

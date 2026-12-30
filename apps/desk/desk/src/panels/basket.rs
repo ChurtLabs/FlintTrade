@@ -16,6 +16,7 @@ use flinttrade_core::options::payoff::LegKind;
 use flinttrade_screens::tracking::{
     Action, Dial, Figure, LegEdit, Notice, Screen, Stepper, Tone,
     basket::{Basket as BasketScreen, LegNames, LegRow},
+    charges::Charges,
     order_note,
 };
 use flinttrade_view::{
@@ -24,7 +25,6 @@ use flinttrade_view::{
     words::{desk, glossary, option_kind},
 };
 use gpui_kit::component::{
-    WindowExt as _,
     dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState},
     notification::Notification,
 };
@@ -33,10 +33,11 @@ use serde_json::Value;
 
 use super::WidgetHandles;
 use super::payoff::{Following, option_strikes};
-use crate::basket::{Basket, BasketLeg, NotAdded};
+use crate::basket::{self, Basket, BasketLeg, BasketStore, LegOrder, NotAdded};
 use crate::chain_view;
+use crate::charges::Costs;
 use crate::notices::{self, Event, Tone as NoticeTone};
-use crate::order_gate::{self, DeskOrder, Intent};
+use crate::order_gate::{self, DeskOrder, Intent, Outcome};
 use crate::payoff_view::Prices;
 use crate::screen_host::{self, Mount, ScreenPanel};
 use crate::widgets::WidgetKind;
@@ -128,6 +129,8 @@ impl NoteBox {
 pub struct BasketPanel {
     h: WidgetHandles,
     note: NoteBox,
+    /// What placing it will cost.
+    costs: Entity<Costs>,
     follows: Following,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -146,6 +149,8 @@ impl BasketPanel {
             this.ask(cx);
             cx.notify();
         });
+        let engine = h.practice.read(cx).engine().clone();
+        let costs = cx.new(|_| Costs::new(engine));
         Following::until_closed(h, cx);
         let on_look = cx.observe(&h.appearance, |_, _, cx| cx.notify());
         Self {
@@ -161,9 +166,28 @@ impl BasketPanel {
                 on_tick,
                 on_basket,
                 on_look,
-                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+                cx.observe(&h.practice, |this, _, cx| {
+                    this.price(cx);
+                    cx.notify();
+                }),
+                cx.observe(&costs, |_, _, cx| cx.notify()),
             ],
+            costs,
         }
+    }
+
+    /// Asks what the basket's orders will cost.
+    fn price(&self, cx: &mut Context<'_, Self>) {
+        let basket = &self.h.basket.read(cx).basket;
+        let orders: Vec<DeskOrder> =
+            super::payoff::prices(self.h.market.read(cx), basket.underlying())
+                .and_then(|prices| basket.orders(prices.expiry()).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|leg| leg.order)
+                .collect();
+        self.costs
+            .update(cx, |costs, cx| costs.follow(&self.h, &orders, cx));
     }
 
     /// Asks the stream for the legs' strikes.
@@ -172,6 +196,7 @@ impl BasketPanel {
         let (underlying, strikes) = (basket.underlying(), option_strikes(basket.legs()));
         self.follows
             .ask(&self.h, cx.entity_id(), underlying, strikes, cx);
+        self.price(cx);
     }
 
     fn edit(&self, cx: &mut Context<'_, Self>, change: impl FnOnce(&mut Basket)) {
@@ -205,7 +230,7 @@ impl BasketPanel {
 
     /// The orders that place the basket, once the gate would take every one
     /// of them: half a spread is another trade. Else why not.
-    fn orders(&self, cx: &App) -> Result<Vec<DeskOrder>, String> {
+    fn orders(&self, cx: &App) -> Result<Vec<LegOrder>, String> {
         let basket = &self.h.basket.read(cx).basket;
         let tradable = super::payoff::prices(self.h.market.read(cx), basket.underlying())
             .map(|prices| prices.expiry())
@@ -213,12 +238,11 @@ impl BasketPanel {
         let orders = basket
             .orders(tradable)
             .map_err(|why| why.words().to_owned())?;
-        for order in &orders {
+        for LegOrder { order, .. } in &orders {
             if let Err(why) = order_gate::would_take(order, cx) {
-                let Intent::Trade { instrument, .. } = order.intent;
                 return Err(format!(
                     "{}: {} {}",
-                    instrument.symbol(),
+                    symbol_of(order),
                     why.words(),
                     desk::BASKET_NOT_PLACED
                 ));
@@ -228,8 +252,12 @@ impl BasketPanel {
     }
 
     /// Hands every leg to the desk order gate, one order each, when the gate
-    /// would take them all.
+    /// would take them all: the legs bought, then, once those have filled,
+    /// the legs sold.
     fn place(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.h.basket.read(cx).basket.placing() {
+            return;
+        }
         let orders = match self.orders(cx) {
             Ok(orders) => orders,
             Err(why) => {
@@ -247,32 +275,143 @@ impl BasketPanel {
                 return;
             }
         };
-        let total = orders.len();
-        let mut sent = 0;
-        for order in orders {
-            if !order_gate::submit(order, window, cx) {
-                break;
+        let store = self.h.basket.clone();
+        store.update(cx, BasketStore::placing);
+        let shown = window.window_handle();
+        // The desk's own task, not this widget's: closing the widget half
+        // way leaves nothing unsaid.
+        cx.spawn(async move |_, cx| {
+            let total = orders.len();
+            let (bought, sold): (Vec<_>, Vec<_>) =
+                orders.into_iter().partition(|leg| buys(&leg.order));
+            let mut legs = send_all(bought, shown, cx).await;
+            let mut why = legs.stopped();
+            if why.is_none() {
+                why = basket::sells_wait(
+                    legs.answers.iter().map(|a| (a.symbol.as_str(), &a.outcome)),
+                );
             }
-            sent += 1;
-        }
-        let count = format!(
-            "{}: {} {} {}",
-            desk::LEGS_SENT,
-            en_in::quantity(i64::try_from(sent).unwrap_or(0)),
-            desk::OF,
-            en_in::quantity(i64::try_from(total).unwrap_or(0))
-        );
-        if sent == total {
-            self.edit(cx, Basket::clear);
-            window.push_notification(Notification::success(count).title(desk::WIDGET_BASKET), cx);
-        } else {
-            window.push_notification(
-                Notification::warning(format!("{count}. {}", desk::BASKET_STOPPED))
-                    .title(desk::WIDGET_BASKET),
-                cx,
-            );
-        }
+            if why.is_none() {
+                let sold = send_all(sold, shown, cx).await;
+                why = sold.stopped();
+                legs.answers.extend(sold.answers);
+            }
+            let went: Vec<u64> = legs
+                .answers
+                .iter()
+                .filter(|a| basket::went(&a.outcome))
+                .map(|a| a.leg)
+                .collect();
+            in_window(shown, cx, |window, cx| {
+                let event = placed_event(went.len(), total, why.clone());
+                store.update(cx, |store, cx| store.placed(&went, why, cx));
+                notices::announce(&event, window, cx);
+            });
+        })
+        .detach();
     }
+}
+
+/// What a leg's order is for, by name.
+fn symbol_of(order: &DeskOrder) -> String {
+    let Intent::Trade { instrument, .. } = order.intent;
+    instrument.symbol()
+}
+
+/// Whether a leg's order buys.
+fn buys(order: &DeskOrder) -> bool {
+    let Intent::Trade { side, .. } = order.intent;
+    side == Side::Buy
+}
+
+/// What became of one leg.
+struct LegAnswer {
+    leg: u64,
+    symbol: String,
+    outcome: Outcome,
+}
+
+/// What became of some legs, sent together.
+struct Sent {
+    answers: Vec<LegAnswer>,
+    /// Whether the gate refused one, so those after it were not sent.
+    refused: bool,
+}
+
+impl Sent {
+    /// Why not every leg was sent, when the gate refused one.
+    fn stopped(&self) -> Option<String> {
+        self.refused.then(|| desk::BASKET_STOPPED.to_owned())
+    }
+}
+
+/// Runs `act` in the window `shown`, or with none once it has closed, so
+/// that what is said has somewhere to show.
+fn in_window<R>(
+    shown: AnyWindowHandle,
+    cx: &mut AsyncApp,
+    act: impl FnOnce(Option<&mut Window>, &mut App) -> R,
+) -> R {
+    cx.update(|cx| {
+        let mut act = Some(act);
+        let done = shown.update(cx, |_, window, cx| {
+            act.take().map(|act| act(Some(window), cx))
+        });
+        match (done, act) {
+            (Ok(Some(done)), _) => done,
+            (_, Some(act)) => act(None, cx),
+            (_, None) => unreachable!("it ran"),
+        }
+    })
+}
+
+/// Hands `legs` to the gate, in order, stopping at the first it refuses,
+/// and waits for the engine's answer to each.
+async fn send_all(legs: Vec<LegOrder>, shown: AnyWindowHandle, cx: &mut AsyncApp) -> Sent {
+    let mut waiting = Vec::new();
+    let mut refused = false;
+    for leg in legs {
+        let (id, symbol) = (leg.leg, symbol_of(&leg.order));
+        let Some(answer) = in_window(shown, cx, |window, cx| {
+            order_gate::send(leg.order, window, cx)
+        }) else {
+            refused = true;
+            break;
+        };
+        waiting.push((id, symbol, answer));
+    }
+    let mut answers = Vec::new();
+    for (leg, symbol, answer) in waiting {
+        let outcome = answer.await;
+        answers.push(LegAnswer {
+            leg,
+            symbol,
+            outcome,
+        });
+    }
+    Sent { answers, refused }
+}
+
+/// What the desk says once the basket has been placed: how many of its
+/// `total` legs `went`, and `why` the rest did not.
+fn placed_event(went: usize, total: usize, why: Option<String>) -> Event {
+    let count = |n: usize| en_in::quantity(i64::try_from(n).unwrap_or(0));
+    let sent = format!(
+        "{}: {} {} {}.",
+        desk::LEGS_SENT,
+        count(went),
+        desk::OF,
+        count(total)
+    );
+    let (tone, text) = match why {
+        Some(why) => (NoticeTone::Warning, format!("{sent} {why}")),
+        None if went < total => (
+            NoticeTone::Warning,
+            format!("{sent} {}", desk::LEG_REFUSED_STAYS),
+        ),
+        None => (NoticeTone::Info, sent),
+    };
+    Event::new(Category::Orders, tone, desk::WIDGET_BASKET, text).link(WidgetKind::Basket)
 }
 
 /// The basket's screen at `prices`, under the Practice banner `banner` when
@@ -284,6 +423,7 @@ pub fn screen(
     prices: &Prices<'_>,
     banner: Option<&str>,
     note_reset: u64,
+    charges: Charges,
 ) -> Screen {
     let banner = banner.map(str::to_owned);
     if basket.is_empty() {
@@ -368,7 +508,9 @@ pub fn screen(
             names: None,
         },
         premium: Figure::new(desk::NET_PREMIUM, premium),
-        blocked: None,
+        charges,
+        blocked: basket.placing().then(|| desk::PLACING_BASKET.to_owned()),
+        warning: basket.held().map(str::to_owned),
         note: super::order_note(basket.note(), note_reset),
         clear: desk::CLEAR_BASKET.to_owned(),
         place: format!("{} ({})", desk::PLACE_BASKET, basket.legs().len()),
@@ -392,7 +534,8 @@ impl ScreenPanel for BasketPanel {
             .read(cx)
             .in_practice()
             .then_some(flinttrade_view::words::practice::BANNER);
-        screen(basket, &prices, banner, self.note.reset)
+        let charges = self.costs.read(cx).lines();
+        screen(basket, &prices, banner, self.note.reset, charges)
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -503,8 +646,13 @@ mod tests {
         );
         let prices = Prices::from(&feed);
         let practice = flinttrade_view::words::practice::BANNER;
-        let Screen::Notice(empty) = screen(&Basket::default(), &(&feed).into(), Some(practice), 0)
-        else {
+        let Screen::Notice(empty) = screen(
+            &Basket::default(),
+            &(&feed).into(),
+            Some(practice),
+            0,
+            Charges::default(),
+        ) else {
             panic!("an empty basket shows its notice");
         };
         assert_eq!(empty.banner.as_deref(), Some(practice));
@@ -525,7 +673,7 @@ mod tests {
                 ..leg(Side::Buy, LegKind::Put, atm)
             })
             .expect("room");
-        let Screen::Basket(shown) = screen(&b, &prices, None, 0) else {
+        let Screen::Basket(shown) = screen(&b, &prices, None, 0, Charges::default()) else {
             panic!("a basket with legs");
         };
         assert_eq!(shown.banner, None);
@@ -557,7 +705,7 @@ mod tests {
         assert!(!shown.multiplier.down && shown.multiplier.up);
         assert_eq!(shown.note.text, "");
         b.set_note("Range day.");
-        let Screen::Basket(noted) = screen(&b, &prices, None, 0) else {
+        let Screen::Basket(noted) = screen(&b, &prices, None, 0, Charges::default()) else {
             panic!("a basket with legs");
         };
         assert_eq!(noted.note.text, "Range day.");
@@ -600,5 +748,42 @@ mod tests {
         assert_eq!(kind_text(LegKind::Put), "PE");
         assert_eq!(kind_text(LegKind::Future), desk::FUT);
         assert_eq!(side_text(Side::Sell), desk::SELL);
+    }
+
+    #[::core::prelude::v1::test]
+    fn what_was_placed_says_how_many_legs_went_and_why_the_rest_did_not() {
+        let all = placed_event(4, 4, None);
+        assert_eq!(all.tone, NoticeTone::Info);
+        assert_eq!(all.body, "Legs sent: 4 of 4.");
+        let held = placed_event(1, 4, Some(format!("X: {}", desk::HEDGE_OPEN)));
+        assert_eq!(held.tone, NoticeTone::Warning);
+        assert!(held.body.starts_with("Legs sent: 1 of 4. X: "));
+        let refused = placed_event(3, 4, None);
+        assert!(refused.body.ends_with(desk::LEG_REFUSED_STAYS));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_basket_on_its_way_cannot_be_placed_again() {
+        let day = Date::from_calendar_date(2026, Month::December, 14).expect("date");
+        let feed = Feed::test_market(5, day);
+        let prices = Prices::from(&feed);
+        let mut b = Basket::default();
+        b.add(leg(Side::Buy, LegKind::Call, 24_000)).expect("room");
+        for (placing, why) in [(false, None), (true, Some(desk::PLACING_BASKET))] {
+            if placing {
+                b.start_placing();
+            }
+            let Screen::Basket(shown) = screen(&b, &prices, None, 0, Charges::default()) else {
+                panic!("a basket with legs");
+            };
+            assert_eq!(shown.blocked.as_deref(), why);
+        }
+        // A leg that was held says why above the press.
+        b.placed(&[], Some(desk::HEDGE_OPEN.to_owned()));
+        let Screen::Basket(shown) = screen(&b, &prices, None, 0, Charges::default()) else {
+            panic!("a basket with legs");
+        };
+        assert_eq!(shown.blocked, None);
+        assert_eq!(shown.warning.as_deref(), Some(desk::HEDGE_OPEN));
     }
 }

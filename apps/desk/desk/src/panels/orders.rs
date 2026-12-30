@@ -1,11 +1,14 @@
 //! The orders widget. In Practice it lists today's Practice orders the
-//! engine reports ([`crate::practice_sheet::orders`]). Outside Practice it
+//! engine reports ([`crate::practice_sheet::orders`]); in Live, today's at the
+//! broker Live orders go to ([`live_sheet::orders`]). With no mode it
 //! lists today's orders at the desk order gate, newest first, as its
 //! journal keeps them: the time in IST, the mode, the instrument, the side,
 //! the lots and what became of it: the gate's reason for refusing it, or
-//! the engine's answer for one sent to the Practice account. It only reads:
-//! nothing here places, changes or cancels an order.
+//! the engine's answer for one sent to the Practice account. An order that
+//! may still fill has a Cancel button, which the desk's order gate acts on;
+//! nothing here sends anything itself.
 
+use flinttrade_desk_core::{cancel_order, live_sheet};
 use flinttrade_screens::tracking::{
     Action, Art, Choice, Choices, Group, Screen, Tone as Ink,
     board::{Board, Body, Cell, Column, Table},
@@ -36,7 +39,7 @@ pub struct OrdersPanel {
     h: WidgetHandles,
     link: LinkColour,
     view: OrdersView,
-    /// In Practice: every order of the day, not only the open ones.
+    /// In Practice and Live: every order of the day, not only the open ones.
     all: bool,
     mount: Option<Mount>,
     focus: FocusHandle,
@@ -124,6 +127,35 @@ impl Panel for OrdersPanel {
     }
 }
 
+/// The open orders and every order of the day, `all` when the latter shows.
+fn tabs(all: bool) -> Choices {
+    let tab = |label: &str, chosen: bool| Choice {
+        label: label.to_owned(),
+        chosen,
+    };
+    Choices {
+        group: Group::Tab,
+        choices: vec![tab(w::OPEN_ORDERS, !all), tab(w::TODAYS_ORDERS, all)],
+    }
+}
+
+/// Today's orders at the broker Live orders go to, whichever app they came
+/// from: `all` of them or the open ones, under their two tabs.
+#[must_use]
+pub fn live_board(practice: &crate::practice::PracticeDesk, all: bool) -> Board {
+    let book = practice.live_book();
+    let sheet = live_sheet::orders(
+        book,
+        practice.live_account().map(|a| a.name.as_str()),
+        all,
+        practice.cancelling(),
+    );
+    let mut board = super::portfolio::sheet_board(sheet, None, Art::Orders);
+    board.tabs = Some(tabs(all));
+    board.foot = board.foot.or_else(|| live_sheet::read_at(book));
+    board
+}
+
 /// Today's Practice orders as a board, `all` of them or the open ones,
 /// under their two tabs.
 #[must_use]
@@ -132,7 +164,7 @@ pub fn practice_board(practice: &crate::practice::PracticeDesk, all: bool) -> Bo
     let sheet = orders(practice.book());
     let sheet = if all { sheet } else { open_only(sheet) };
     let none = matches!(sheet.body, Err(w::NO_ORDERS | w::NO_OPEN_ORDERS));
-    let mut board = orders_board(sheet);
+    let mut board = orders_board(sheet, practice.cancelling());
     if let (true, Body::Note { text }) = (none, &board.body) {
         board.body = Body::Empty {
             heading: text.clone(),
@@ -140,19 +172,15 @@ pub fn practice_board(practice: &crate::practice::PracticeDesk, all: bool) -> Bo
             art: Art::Orders,
         };
     }
-    let tab = |label: &str, chosen: bool| Choice {
-        label: label.to_owned(),
-        chosen,
-    };
-    board.tabs = Some(Choices {
-        group: Group::Tab,
-        choices: vec![tab(w::OPEN_ORDERS, !all), tab(w::TODAYS_ORDERS, all)],
-    });
+    board.tabs = Some(tabs(all));
     board.foot = board.heading.take().and_then(|h| h.read_at);
     board
 }
 
-fn orders_board(sheet: crate::practice_sheet::Sheet<flinttrade_view::practice::OrderRow>) -> Board {
+fn orders_board(
+    sheet: crate::practice_sheet::Sheet<flinttrade_view::practice::OrderRow>,
+    asked: &[String],
+) -> Board {
     screen_host::practice_board(
         sheet,
         w::SYMBOL,
@@ -163,8 +191,10 @@ fn orders_board(sheet: crate::practice_sheet::Sheet<flinttrade_view::practice::O
             (w::PRICE, 84.),
             (w::FILLED_AT, 84.),
             (w::STATUS, 96.),
+            ("", 84.),
         ],
         |row| {
+            let (cancel, press) = cancel_order::button(&row.id, row.open, asked);
             vec![
                 Cell::plain(format!("{} · {}", row.time, row.symbol)),
                 Cell::plain(row.side),
@@ -173,6 +203,10 @@ fn orders_board(sheet: crate::practice_sheet::Sheet<flinttrade_view::practice::O
                 Cell::plain(row.price),
                 Cell::plain(row.filled_at.unwrap_or_default()),
                 Cell::toned(row.status, screen_host::tone(row.tone)),
+                Cell {
+                    press,
+                    ..Cell::plain(cancel)
+                },
             ]
         },
     )
@@ -256,12 +290,20 @@ impl ScreenPanel for OrdersPanel {
         let practice = self.h.practice.read(cx);
         Screen::Board(if practice.in_practice() {
             practice_board(practice, self.all)
+        } else if practice.in_live() {
+            live_board(practice, self.all)
         } else {
             journal_board(&self.view)
         })
     }
 
-    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Action::Press { id } = &action
+            && let Some(id) = id.strip_prefix(cancel_order::PRESS)
+        {
+            crate::order_gate::cancel(id, window, cx);
+            return;
+        }
         let Action::Choose {
             group: Group::Tab,
             index,

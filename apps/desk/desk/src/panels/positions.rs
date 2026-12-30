@@ -1,12 +1,21 @@
 //! The positions widget. In Practice it lists the open Practice positions
-//! the engine reports ([`crate::practice_sheet::positions`]); with no mode
-//! in effect it says where positions come from. It places no order; the
-//! desk's orders go through the order gate. Its screen is NSH's
+//! the engine reports ([`crate::practice_sheet::positions`]); in Live, those
+//! at the broker Live orders go to ([`live_sheet::positions`]); with no mode
+//! in effect it says where positions come from. A row's Close button hands
+//! the order that closes it to the order gate ([`close_position`]); nothing
+//! here sends anything itself. Its screen is NSH's
 //! ([`crate::screen_host`]).
 
+use std::collections::BTreeSet;
+
+use flinttrade_desk_core::{
+    close_position::{self, Closer, Held},
+    live_sheet,
+    portfolio_view::CloseCell,
+};
 use flinttrade_screens::tracking::{
     Action, Art, Screen,
-    board::{Board, Body, Cell, Summary},
+    board::{Board, Body, Cell, Column, Summary},
     options::Figure,
 };
 use flinttrade_view::{
@@ -21,7 +30,11 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::WidgetHandles;
-use crate::screen_host::{self, Mount, ScreenPanel};
+use crate::{
+    instrument::Instrument,
+    practice::PracticeDesk,
+    screen_host::{self, Mount, ScreenPanel},
+};
 
 /// The name the layout knows this panel by.
 pub const NAME: &str = "Positions";
@@ -32,6 +45,9 @@ pub struct PositionsPanel {
     link: LinkColour,
     mount: Option<Mount>,
     focus: FocusHandle,
+    /// Each open position's Close cell as last drawn, so that a tick which
+    /// changes none draws nothing.
+    closes: Vec<(&'static str, Option<String>)>,
     _subs: Vec<Subscription>,
 }
 
@@ -44,15 +60,55 @@ impl PositionsPanel {
         default_link: LinkColour,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        Self {
+        // The live prices stop streaming what is held once it closes.
+        let id = cx.entity_id().as_u64();
+        let bus = h.links.downgrade();
+        cx.on_release(move |_, cx| {
+            let _ = bus.update(cx, |l, cx| l.chain_shows(id, None, cx));
+        })
+        .detach();
+        let mut this = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
             mount: None,
             focus: cx.focus_handle(),
+            closes: Vec::new(),
             _subs: vec![
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
-                cx.observe(&h.practice, |_, _, cx| cx.notify()),
+                cx.observe(&h.practice, |this: &mut Self, _, cx| {
+                    this.follow(cx);
+                    cx.notify();
+                }),
+                cx.observe(&h.market, |this: &mut Self, _, cx| this.follow(cx)),
+                cx.observe(&h.account, |this: &mut Self, _, cx| this.follow(cx)),
             ],
+        };
+        this.follow(cx);
+        this
+    }
+
+    /// Asks the live prices to stream what is held, so that it can be
+    /// closed, and draws again when a Close button came, went or was
+    /// pressed.
+    fn follow(&mut self, cx: &mut Context<'_, Self>) {
+        let held = held(self.h.practice.read(cx));
+        let closer = closer(&self.h, cx);
+        let shown: BTreeSet<Instrument> = held
+            .iter()
+            .filter_map(|held| held.watched(closer.book))
+            .flat_map(|one| {
+                let future = one.written_on().map(Instrument::future);
+                std::iter::once(one).chain(future)
+            })
+            .collect();
+        let closes: Vec<_> = held.iter().map(|held| closer.cell(Some(held))).collect();
+        let id = cx.entity_id().as_u64();
+        self.h.links.update(cx, |l, cx| {
+            l.chain_shows(id, Some(shown).filter(|s| !s.is_empty()), cx);
+        });
+        if closes != self.closes {
+            self.closes = closes;
+            cx.notify();
         }
     }
 
@@ -103,10 +159,59 @@ impl Panel for PositionsPanel {
     }
 }
 
+/// The open positions of the mode in effect, in the order they were read.
+fn held(practice: &PracticeDesk) -> Vec<Held> {
+    if practice.in_live() {
+        let read = practice.live_book().and_then(|b| b.positions.read());
+        return read.map_or_else(Vec::new, |list| {
+            list.rows.iter().filter_map(Held::broker).collect()
+        });
+    }
+    practice
+        .positions()
+        .filter(|_| practice.in_practice())
+        .map_or_else(Vec::new, |p| {
+            p.positions.iter().filter_map(Held::practice).collect()
+        })
+}
+
+/// What decides a row's Close button now.
+fn closer<'a>(h: &WidgetHandles, cx: &'a App) -> Closer<'a> {
+    let practice = h.practice.read(cx);
+    Closer {
+        book: h.market.read(cx).live.book(),
+        account: h.account.read(cx),
+        read_at: if practice.in_live() {
+            practice.live_book().map(|book| book.read_at)
+        } else {
+            practice.book().map(|book| book.read_at)
+        },
+    }
+}
+
+/// `board`, of the Practice positions, with a Close button on each row.
+fn with_closes(mut board: Board, practice: &PracticeDesk, closer: &Closer<'_>) -> Board {
+    if let (Body::Table(table), Some(read)) = (&mut board.body, practice.positions()) {
+        table.columns.push(Column {
+            width: 72.,
+            end: true,
+            ..Column::default()
+        });
+        for (row, position) in table.rows.iter_mut().zip(&read.positions) {
+            let (text, press) = closer.cell(Held::practice(position).as_ref());
+            row.push(Cell {
+                press,
+                ..Cell::plain(text)
+            });
+        }
+    }
+    board
+}
+
 /// The open Practice positions as a board: the account's P&L over its open
 /// and booked parts, then a row per position.
 #[must_use]
-pub fn practice_board(practice: &crate::practice::PracticeDesk) -> Board {
+pub fn practice_board(practice: &PracticeDesk) -> Board {
     let mut board = day_board(practice);
     if crate::practice_sheet::pnl(practice.book()).is_some_and(|p| p.open_positions == 0) {
         board.body = Body::Empty {
@@ -118,10 +223,26 @@ pub fn practice_board(practice: &crate::practice::PracticeDesk) -> Board {
     board
 }
 
+/// The positions at the broker Live orders go to, whichever app they came
+/// from, each with the button `close` gives it where rows have them.
+#[must_use]
+pub fn live_board(practice: &PracticeDesk, close: Option<CloseCell<'_>>) -> Board {
+    let book = practice.live_book();
+    super::portfolio::sheet_board(
+        live_sheet::positions(
+            book,
+            practice.live_account().map(|a| a.name.as_str()),
+            close,
+        ),
+        live_sheet::read_at(book),
+        Art::Positions,
+    )
+}
+
 /// The day's P&L in the Practice account over its open and booked parts,
 /// then a row per position, closed ones too.
 #[must_use]
-pub fn day_board(practice: &crate::practice::PracticeDesk) -> Board {
+pub fn day_board(practice: &PracticeDesk) -> Board {
     let mut board = positions_board(practice);
     if let Some(pnl) = crate::practice_sheet::pnl(practice.book()) {
         let read_at = board.heading.take().and_then(|h| h.read_at);
@@ -139,7 +260,7 @@ pub fn day_board(practice: &crate::practice::PracticeDesk) -> Board {
     board
 }
 
-fn positions_board(practice: &crate::practice::PracticeDesk) -> Board {
+fn positions_board(practice: &PracticeDesk) -> Board {
     let mut board = screen_host::practice_board(
         crate::practice_sheet::positions(practice.book()),
         w::SYMBOL,
@@ -179,13 +300,32 @@ impl ScreenPanel for PositionsPanel {
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
         Screen::Board(if practice.in_practice() {
-            practice_board(practice)
+            with_closes(practice_board(practice), practice, &closer(&self.h, cx))
+        } else if practice.in_live() {
+            let closer = closer(&self.h, cx);
+            let close: CloseCell<'_> = &|p| closer.cell(Held::broker(p).as_ref());
+            live_board(practice, Some(close))
         } else {
             screen_host::empty_board(Art::Positions, desk::NO_MODE, desk::NO_POSITIONS_DETAIL)
         })
     }
 
-    fn act(&mut self, _: Action, _: &mut Window, _: &mut Context<'_, Self>) {}
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Action::Press { id } = &action else {
+            return;
+        };
+        let Some(key) = id.strip_prefix(close_position::PRESS) else {
+            return;
+        };
+        let closer = closer(&self.h, cx);
+        let order = held(self.h.practice.read(cx))
+            .iter()
+            .find(|held| held.key() == key)
+            .and_then(|held| closer.order(held));
+        if let Some(order) = order {
+            crate::order_gate::submit(order, window, cx);
+        }
+    }
 }
 
 impl Render for PositionsPanel {

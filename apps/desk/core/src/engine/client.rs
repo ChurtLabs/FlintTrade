@@ -1,27 +1,28 @@
 //! The typed client: what the desk asks the engine, and what each answer
 //! means for the System panel, the Journal, the Brokers and Data sections,
 //! the Automation and Evaluation windows, the engine's Practice agent, and
-//! the one order the desk sends: a Practice order
-//! ([`Client::place_practice_order`]).
+//! the one order the desk sends ([`Client::place_order`]).
 //!
 //! Every call is one blocking request on the background executor. The
 //! answers are the shapes in [`flinttrade_view::engine`]; the HTTP status
 //! decides the state (not running, signed out, not allowed), never the
 //! engine's English message.
 
+use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
 use flinttrade_view::brief::{BriefQuestion, KeptBrief};
 use flinttrade_view::broker_sign_in::Problem;
+use flinttrade_view::brokers::masked_id;
 use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
 use flinttrade_view::engine::{
-    AccountChanged, AccountFunds, AccountHolding, AccountList, AccountPosition, AccountRefusal,
-    AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage, Alive, Answer,
-    AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue, Experiment,
-    ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency, LiveQualification,
-    ModelFilePage, NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage, Overnight,
-    OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders,
+    AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
+    AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
+    Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue,
+    Experiment, ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency,
+    LiveQualification, ModelFilePage, NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage,
+    Overnight, OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders,
     PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
     Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn,
     StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
@@ -29,6 +30,7 @@ use flinttrade_view::engine::{
     VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
+use flinttrade_view::live_orders::{Brackets, UnclearOrders};
 use flinttrade_view::scanner::{ScanAsk, ScanList};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -37,13 +39,15 @@ use zeroize::Zeroizing;
 
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
 use super::stream::{self, EventStream, Opened, StreamLimits};
+use crate::cancel_order::{self, Cancel, CancelAnswer};
+use crate::live_check::{Checked, LiveCheck, Word};
 use crate::practice_order::{self, Answer as OrderAnswer, Ticket};
 
 /// The session the engine gave the desk: the same kind the React terminal
 /// holds. Kept in memory only and wiped when dropped. Its `Debug` leaves
 /// the session out, so it cannot reach a log line by accident.
 pub struct Session {
-    bearer: Zeroizing<String>,
+    pub(super) bearer: Zeroizing<String>,
     /// The account's name, as the engine gave it.
     pub username: Option<String>,
     /// When the engine stops taking it (08:00 IST the next morning).
@@ -268,7 +272,7 @@ fn refusal_of<T>(answer: &Response, what: &str) -> Result<AccountChange<T>, Link
 
 /// The session in a sign-in's or a setup step's answer, or why it cannot be
 /// read, for the log.
-fn session_of(answer: &Response) -> Result<Session, String> {
+pub(super) fn session_of(answer: &Response) -> Result<Session, String> {
     let signed_in: Answer<SignedIn> =
         serde_json::from_slice(&answer.body).map_err(|e| json_error("sign-in answer", &e))?;
     let SignedIn {
@@ -367,6 +371,19 @@ pub struct AccountHeld {
     pub holdings: Held<AccountList<AccountHolding>>,
     /// Its positions.
     pub positions: Held<AccountList<AccountPosition>>,
+}
+
+/// The positions and today's orders of the account Live orders go to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveBook {
+    /// Whose they are.
+    pub id: AccountId,
+    /// Its positions.
+    pub positions: Held<AccountList<AccountPosition>>,
+    /// Its orders of the day.
+    pub orders: Held<AccountList<AccountOrder>>,
+    /// When it was asked for, IST.
+    pub read_at: IstDateTime,
 }
 
 /// The broker accounts and what one of them holds, read in one go. Each
@@ -663,6 +680,21 @@ impl<T> Local<T> {
     }
 }
 
+/// What a question about a Live account's orders came to.
+enum LiveTold<T> {
+    Told(T),
+    /// The session is not a Live one, or the engine keeps no such list.
+    NotLive,
+    /// Not answered, and why in words.
+    Refused(String),
+}
+
+/// The engine's words once an order is settled.
+#[derive(Deserialize)]
+struct Settled {
+    message: String,
+}
+
 /// A refusal with words, and maybe a code.
 #[derive(Deserialize)]
 struct WordedRefusal {
@@ -739,7 +771,7 @@ struct NewerVersion {
 /// The client for one engine address.
 #[derive(Debug, Clone, Copy)]
 pub struct Client {
-    address: Address,
+    pub(super) address: Address,
     limits: Limits,
 }
 
@@ -768,7 +800,7 @@ impl Client {
                 bearer,
                 json: None,
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,
@@ -814,7 +846,7 @@ impl Client {
                 bearer: None,
                 json: Some(&body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,
@@ -929,7 +961,7 @@ impl Client {
                 bearer,
                 json: Some(body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.broker_limits(),
@@ -951,7 +983,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: None,
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,
@@ -1051,7 +1083,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,
@@ -1104,23 +1136,37 @@ impl Client {
         } else {
             b"{\"action\":\"stop\",\"reason\":\"Pressed on the desk\"}"
         };
-        self.kill_switch_change(session, Method::Post, body)
+        let limits = if close && self.limits == Limits::DESK {
+            Limits::CLOSING
+        } else {
+            self.limits
+        };
+        self.kill_switch_change(session, Method::Post, body, limits)
     }
 
     /// Turns the kill switch off, once the engine has checked the account's
-    /// `pin`. The PIN is not kept: the body is built in a buffer wiped when
+    /// `pin`, or the Live session when Live accounts were closed with it.
+    /// `left_open`: the person was told that something may still be open in
+    /// Live, and turns it off all the same. The PIN is not kept: the body is built in a buffer wiped when
     /// dropped.
     pub fn turn_off_kill_switch(
         &self,
         session: &Session,
         pin: &[u8],
+        left_open: bool,
     ) -> Result<KillAnswer, LinkError> {
+        const LEFT_OPEN: &[u8] =
+            b",\"confirm_incomplete\":true,\"confirmation\":\"RESET WITH OPEN EXPOSURE\"";
         // Room for the whole body, so that it never moves and leaves a copy.
-        let mut body = Zeroizing::new(Vec::with_capacity(6 * pin.len() + 16));
+        let room = 6 * pin.len() + LEFT_OPEN.len() + 16;
+        let mut body = Zeroizing::new(Vec::with_capacity(room));
         body.extend_from_slice(b"{\"pin\":");
         http::json_string(&mut body, pin);
+        if left_open {
+            body.extend_from_slice(LEFT_OPEN);
+        }
         body.push(b'}');
-        self.kill_switch_change(session, Method::Delete, &body)
+        self.kill_switch_change(session, Method::Delete, &body, self.limits)
     }
 
     fn kill_switch_change(
@@ -1128,6 +1174,7 @@ impl Client {
         session: &Session,
         method: Method,
         body: &[u8],
+        limits: Limits,
     ) -> Result<KillAnswer, LinkError> {
         let answer = http::send(
             self.address,
@@ -1137,10 +1184,10 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
-            self.limits,
+            limits,
         )
         .map_err(link_failure)?;
         let words = serde_json::from_slice::<Refusal>(&answer.body).ok();
@@ -1192,7 +1239,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,
@@ -1272,7 +1319,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,
@@ -1344,7 +1391,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body),
                 content_type: None,
-                practice_only: true,
+                mode: Some(Mode::Practice),
                 once: None,
             },
             self.broker_limits(),
@@ -1529,7 +1576,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: body,
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             limits,
@@ -1552,6 +1599,120 @@ impl Client {
                 _ if matches!(status, 502 | 504) => Err(LinkError::NotRunning),
                 _ => Err(unexpected(path, status)),
             },
+        }
+    }
+
+    /// Every signed-in account's Live orders that need the person: those with
+    /// no clear answer, and the stops and targets not done yet. Each part is
+    /// read on its own, so one that fails hides nothing of the rest.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn live_check(&self, session: &Session) -> Result<LiveCheck, LinkError> {
+        let accounts = self.broker_accounts(session)?;
+        let Some(list) = accounts.read() else {
+            return Ok(LiveCheck::Accounts(Vec::new()));
+        };
+        let catalogue = self.broker_catalogue(session)?;
+        let mut all = Vec::new();
+        for account in list
+            .accounts
+            .iter()
+            .filter(|a| a.has_session == Some(true) && a.read_only != Some(true))
+        {
+            let id = AccountId {
+                adapter: account.adapter_id.clone(),
+                account: account.account_id.clone(),
+            };
+            let ask = serde_json::json!({"broker": id.adapter, "account_id": id.account});
+            let ask = ask.to_string().into_bytes();
+            let mut missing = None;
+            let UnclearOrders {
+                unclear,
+                loss_close,
+            } = match self.live_ask::<UnclearOrders>(session, route::UNCLEAR_ORDERS, &ask)? {
+                LiveTold::Told(read) => read,
+                LiveTold::NotLive => return Ok(LiveCheck::NotLive),
+                LiveTold::Refused(why) => {
+                    missing = Some(why);
+                    UnclearOrders::default()
+                }
+            };
+            let brackets = match self.live_ask::<Brackets>(session, route::BRACKETS, &ask)? {
+                LiveTold::Told(read) => read.brackets,
+                LiveTold::NotLive => return Ok(LiveCheck::NotLive),
+                LiveTold::Refused(why) => {
+                    missing = missing.or(Some(why));
+                    Vec::new()
+                }
+            };
+            let broker = catalogue
+                .read()
+                .and_then(|c| c.brokers.iter().find(|b| b.adapter_id == id.adapter))
+                .map_or(id.adapter.as_str(), |b| b.display_name.as_str());
+            let name = account
+                .label
+                .clone()
+                .filter(|label| !label.trim().is_empty())
+                .unwrap_or_else(|| format!("{broker} {}", masked_id(&id.account)));
+            all.push(Checked {
+                id,
+                name,
+                unclear,
+                brackets,
+                loss_close,
+                missing,
+            });
+        }
+        Ok(LiveCheck::Accounts(all))
+    }
+
+    /// Tells the engine what became of an order the broker gave no clear
+    /// answer to, on the person's word. Sends nothing to the broker but a
+    /// read. The answer is the engine's words, or why it changed nothing;
+    /// `None` when its answer was lost.
+    ///
+    /// # Errors
+    ///
+    /// As every read's.
+    pub fn settle_order(
+        &self,
+        session: &Session,
+        word: &Word,
+    ) -> Result<Option<Result<String, String>>, LinkError> {
+        match self.live_ask::<Settled>(session, route::SETTLE_ORDER, &word.body()) {
+            Ok(LiveTold::Told(settled)) => Ok(Some(Ok(settled.message))),
+            Ok(LiveTold::Refused(why)) => Ok(Some(Err(why))),
+            Ok(LiveTold::NotLive) => Ok(Some(Err(
+                flinttrade_view::words::live_orders::NOT_LIVE.to_owned()
+            ))),
+            Err(LinkError::Unreadable(_)) => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Asks `path` about a Live account's orders.
+    fn live_ask<T: DeserializeOwned>(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &[u8],
+    ) -> Result<LiveTold<T>, LinkError> {
+        let answer = self.account_send(session, Method::Post, path, body, None)?;
+        let refusal = || serde_json::from_slice::<WordedRefusal>(&answer.body).ok();
+        match answer.status {
+            200 => read::<T>(&answer, path).map(LiveTold::Told),
+            401 => Err(LinkError::SessionEnded),
+            // No Live session, or an engine that keeps no such list.
+            403..=405 => Ok(LiveTold::NotLive),
+            409 if refusal().and_then(|r| r.code).as_deref() == Some("live_only") => {
+                Ok(LiveTold::NotLive)
+            }
+            _ => Ok(LiveTold::Refused(refusal().map_or_else(
+                || flinttrade_view::words::live_orders::NOT_READ.to_owned(),
+                |r| r.message,
+            ))),
         }
     }
 
@@ -1700,7 +1861,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body),
                 content_type: None,
-                practice_only: true,
+                mode: Some(Mode::Practice),
                 once: None,
             },
             self.broker_limits(),
@@ -1844,7 +2005,7 @@ impl Client {
     /// sent, and [`LinkError::SessionEnded`] when the engine no longer takes
     /// the session, so nothing was placed. A request that went out with no
     /// answer the desk can read is [`OrderAnswer::Unknown`], never an error.
-    pub fn place_practice_order(
+    pub fn place_order(
         &self,
         session: &Session,
         ticket: &Ticket,
@@ -1858,7 +2019,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
                 content_type: None,
-                practice_only: true,
+                mode: Some(ticket.mode()),
                 once: None,
             },
             self.broker_limits(),
@@ -1869,7 +2030,41 @@ impl Client {
             // It went out; whether the engine placed it is not known.
             Err(_) => return Ok(OrderAnswer::Unknown),
         };
-        practice_order::read_answer(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
+        practice_order::read_answer(ticket.mode(), answer.status, &answer.body)
+            .ok_or(LinkError::SessionEnded)
+    }
+
+    /// Asks the engine to cancel one order, once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was cancelled.
+    pub fn cancel_order(
+        &self,
+        session: &Session,
+        cancel: &Cancel,
+    ) -> Result<CancelAnswer, LinkError> {
+        let body = cancel.body();
+        let sent = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: route::ORDER_CANCEL,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(&body),
+                content_type: None,
+                mode: Some(cancel.mode()),
+                once: None,
+            },
+            self.broker_limits(),
+        );
+        let answer = match sent {
+            Ok(answer) => answer,
+            Err(Failure::NotRunning) => return Err(LinkError::NotRunning),
+            // It went out; whether the order is cancelled is not known.
+            Err(_) => return Ok(CancelAnswer::Unknown),
+        };
+        cancel_order::read_answer(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
     }
 
     /// The brokers FlintTrade knows.
@@ -2074,7 +2269,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             limits,
@@ -2096,7 +2291,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: None,
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             limits,
@@ -2161,6 +2356,22 @@ impl Client {
     ) -> Result<Held<T>, LinkError> {
         let path = route::account_reading(&id.adapter, &id.account, what);
         held_of(&self.broker_get(&path, session)?, what)
+    }
+
+    /// The positions and today's orders of the account `id`. Two reads,
+    /// nothing written; the engine asks the broker.
+    pub fn live_book(
+        &self,
+        session: &Session,
+        id: &AccountId,
+        now: IstDateTime,
+    ) -> Result<LiveBook, LinkError> {
+        Ok(LiveBook {
+            id: id.clone(),
+            positions: self.held(session, id, "positions")?,
+            orders: self.held(session, id, "orders")?,
+            read_at: now,
+        })
     }
 
     /// Asks for the broker's own sign-in page for the account in `ask`. What
@@ -2254,7 +2465,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once,
             },
             self.broker_limits(),
@@ -2355,7 +2566,7 @@ impl Client {
                 bearer: Some(session.bearer.as_str()),
                 json: Some(body.as_bytes()),
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
             self.limits,

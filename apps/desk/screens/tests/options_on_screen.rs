@@ -648,12 +648,17 @@ fn basket(prices: [&str; 2]) -> Screen {
         legs: vec![leg(1, prices[0]), leg(2, prices[1])],
         multiplier: stepper(Dial::Multiplier, "Multiplier", "×1", false),
         premium: Figure::new("Net premium", "Credit ₹6,018.75"),
+        charges: flinttrade_screens::tracking::charges::Charges {
+            figures: vec![("Estimated charges".into(), "₹52.10".into())],
+            notes: vec!["Brokerage ₹40.00 · GST ₹7.20".into()],
+        },
         note: flinttrade_screens::tracking::order_note::OrderNote {
             label: "Note for the decision model".into(),
             hint: "Why you are placing it".into(),
             ..flinttrade_screens::tracking::order_note::OrderNote::default()
         },
         blocked: None,
+        warning: None,
         clear: "Clear".into(),
         place: "Place basket (2)".into(),
         foot: "Each leg goes through the order gate.".into(),
@@ -672,6 +677,8 @@ fn the_basket_posts_each_legs_edits_and_keeps_its_rows_on_a_tick() {
             "24,200",
             "120.50",
             "Credit ₹6,018.75",
+            "₹52.10",
+            "Brokerage ₹40.00 · GST ₹7.20",
             "Place basket (2)",
         ],
     );

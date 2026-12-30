@@ -103,7 +103,13 @@ pub struct Event {
     /// Kept in the history only, with no toast or sound: for what comes
     /// often, such as scan alerts.
     pub quiet: bool,
+    /// The desk order it is about. Its toast takes the place of the order's
+    /// last one, so what became of an order never waits behind "sent".
+    pub order: Option<u64>,
 }
+
+/// The kind of toast an order has one of.
+struct OrderToast;
 
 impl Event {
     /// An event with no link.
@@ -121,7 +127,15 @@ impl Event {
             body: body.into(),
             link: None,
             quiet: false,
+            order: None,
         }
+    }
+
+    /// The event, about the desk's order `id`.
+    #[must_use]
+    pub const fn of_order(mut self, id: u64) -> Self {
+        self.order = Some(id);
+        self
     }
 
     /// The event, kept in the history only.
@@ -671,6 +685,10 @@ fn toast(event: &Event, id: i64, log: &Entity<NoticeLog>) -> Notification {
         Tone::Error => Notification::error(event.body.clone()),
     }
     .title(event.title.clone());
+    let notice = match event.order {
+        Some(order) => notice.id1::<OrderToast>(order),
+        None => notice,
+    };
     let log = log.clone();
     if event.sticky() {
         sticky(notice)
@@ -730,6 +748,22 @@ pub fn announce(event: &Event, window: Option<&mut Window>, cx: &mut App) -> i64
 mod tests {
     use super::*;
     use time::{Date, Month, Time};
+
+    #[::core::prelude::v1::test]
+    fn what_became_of_an_order_and_every_warning_is_shown() {
+        // `announce` with no window writes the history and shows nothing.
+        for (name, source, silent) in [
+            ("order_gate", include_str!("order_gate.rs"), 0),
+            ("live_orders", include_str!("live_orders_window.rs"), 0),
+            // Only the step into a mode, which the top bar shows.
+            ("practice", include_str!("practice.rs"), 1),
+        ] {
+            let found = source.matches("announce(&event, None, cx").count();
+            assert_eq!(found, silent, "{name}");
+        }
+        let gate = include_str!("order_gate.rs");
+        assert_eq!(gate.matches("say_in_main(").count(), 3);
+    }
 
     fn at(day: u8, h: u8, m: u8, s: u8) -> IstDateTime {
         IstDateTime::new(

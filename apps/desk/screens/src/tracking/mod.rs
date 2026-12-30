@@ -44,6 +44,7 @@ pub mod board;
 pub mod calculator;
 pub mod candles;
 pub mod chain;
+pub mod charges;
 pub mod depth;
 pub mod heatmap;
 pub mod news;

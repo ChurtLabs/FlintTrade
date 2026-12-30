@@ -12,6 +12,8 @@
 //! - [`order_gate`]: the one decision every desk order goes through, and
 //!   the account's journal, kill switch and MTM breaker.
 //! - [`risk_limits`]: the engine's order limits as Settings changes them.
+//! - [`live_check`]: the Live orders that need the person: no clear answer,
+//!   or no stop at the exchange.
 //! - [`practice_order`]: a Practice order as the engine's place route
 //!   reads it.
 //! - [`pin`]: FlintTrade's PIN lock, read from the workspace.
@@ -36,11 +38,14 @@ pub mod analytics;
 pub mod basket;
 pub mod broker_works;
 pub mod calc_pad;
+pub mod cancel_order;
 pub mod candles;
 pub mod chain_rows;
 pub mod chain_view;
+pub mod charges;
 pub mod chart_view;
 pub mod clock;
+pub mod close_position;
 pub mod contrast;
 pub mod depth;
 pub mod depth_view;
@@ -53,6 +58,9 @@ pub mod import_view;
 pub mod instrument;
 pub mod learn_view;
 pub mod live;
+pub mod live_account;
+pub mod live_check;
+pub mod live_sheet;
 pub mod logbook;
 pub mod market;
 pub mod news_view;

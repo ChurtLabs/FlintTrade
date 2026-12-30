@@ -10,7 +10,7 @@
 //! fakes: [`EngineSide`] (the engine's reads and the stream) and [`Pilot`]
 //! (the clock, the desk's orders and where the results go).
 //!
-//! What it does, in order, while the desk is in Practice:
+//! What it does, in order, while the desk is in Practice or Live:
 //!
 //! 1. It reads the broker accounts: an Upstox account with a session is
 //!    used (the primary first); a signed-out Upstox account stops the
@@ -47,7 +47,7 @@
 //!    [`MAX_BACKOFF`]. The backoff starts again from one second only once
 //!    a stream has stayed open for [`STEADY`]: a stream that connects and
 //!    drops at once keeps doubling it.
-//! 6. [`Control::Stop`] (Practice ended, the desk signed out or locked)
+//! 6. [`Control::Stop`] (the mode ended, the desk signed out or locked)
 //!    closes the stream and ends the thread.
 
 use std::collections::{BTreeMap, BTreeSet};

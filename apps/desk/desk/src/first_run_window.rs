@@ -42,6 +42,7 @@ use crate::{
     },
     layouts, logbook,
     page::{Builder, button, column},
+    practice::FirstDesk,
     screen_host::{self, Mount, ScreenPanel},
     settings_panel::Section,
     shortcuts::{CloseSettings, SETTINGS_CONTEXT},
@@ -534,6 +535,8 @@ impl FirstRunView {
             press::OPEN if self.step == Step::Ready => {
                 let templates = layouts::templates_for(&self.kinds);
                 self.desk.update(cx, |d, cx| {
+                    d.practice
+                        .update(cx, |p, cx| p.begin(FirstDesk::opened(), cx));
                     if templates.is_empty() {
                         d.show_main(cx);
                     } else {

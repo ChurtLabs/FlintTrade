@@ -466,7 +466,10 @@ pub fn services(
 ) -> anyhow::Result<Wired> {
     let root: &Path = &wiring.workspace;
     let market = Arc::new(LoadedMarket::new());
-    let names = Names::default();
+    let names = match &wiring.accounts {
+        Some(accounts) => accounts.names().clone(),
+        None => Names::default(),
+    };
     let (ticks, quotes) = HubTicks::new(Arc::clone(&wiring.prices));
     let mut services = Services::new(Box::new(SystemClock::new()));
     services.verifier = Box::new(verifier(root));

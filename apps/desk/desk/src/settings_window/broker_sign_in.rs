@@ -237,7 +237,7 @@ impl SignIn {
 }
 
 /// The engine's accounts and the broker of the one at `i`.
-fn listed(
+pub(super) fn listed(
     snapshot: &BrokerSnapshot,
     i: usize,
 ) -> Option<(&VaultAccount, Option<&CatalogueBroker>)> {
@@ -250,7 +250,7 @@ fn listed(
     Some((account, broker))
 }
 
-fn id_of(account: &VaultAccount) -> AccountId {
+pub(super) fn id_of(account: &VaultAccount) -> AccountId {
     AccountId {
         adapter: account.adapter_id.clone(),
         account: account.account_id.clone(),
@@ -261,6 +261,7 @@ impl SettingsView {
     /// Leaves the sign-in, what was typed with it.
     pub(super) fn leave_sign_in(&mut self) {
         self.sign_in = None;
+        self.brokerage = None;
     }
 
     /// The desk locked: what was typed goes. A page open in the browser is

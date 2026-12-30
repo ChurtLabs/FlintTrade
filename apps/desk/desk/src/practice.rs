@@ -14,7 +14,14 @@
 //! counts for 30 seconds. When the session ends, the engine stops, a read
 //! fails, the reading goes stale, the claim is anything but Practice or no
 //! broker is connected, the desk leaves Practice by itself, so no mode is
-//! in effect, and says why in a notice that stays. Live stays locked.
+//! in effect, and says why in a notice that stays.
+//!
+//! Live takes a step of its own ([`PracticeDesk::go_live`]): the PIN, typed
+//! in the Go Live window ([`crate::go_live_window`]), and the account its
+//! orders go to. The engine then ends the session and gives a Live one, and
+//! the desk is in Live once a fresh reading says so
+//! ([`flinttrade_view::practice::check_live`]). It leaves Live as it leaves
+//! Practice. All of it stays shut while [`LIVE_OPEN`] is false.
 //!
 //! In Practice the Positions, Orders and Safety widgets read the engine's
 //! Practice account (`GET /v1/sandbox/funds`, `/v1/sandbox/positions` and
@@ -23,7 +30,7 @@
 //! go through the order gate, which sends them to the engine's Practice
 //! account only while this module says the desk is in Practice
 //! ([`crate::order_gate`]). The engine's own mode is the session's signed
-//! claim; the desk never asks the engine to change it.
+//! claim, which only a person's step changes.
 
 use std::time::Duration;
 
@@ -34,16 +41,23 @@ use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticePositions
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
-use flinttrade_view::words::{desk, practice as w};
+use flinttrade_view::words::{desk, go_live, practice as w};
 use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 
-use flinttrade_desk_core::pnl_view::DayLine;
+use flinttrade_desk_core::{
+    LIVE_OPEN,
+    cancel_order::Cancel,
+    live_account::{self, LiveAccount},
+    live_sheet,
+    pnl_view::DayLine,
+};
+use zeroize::Zeroizing;
 
 use crate::{
     app::Desk,
     engine::{
         EngineLink, Reader,
-        client::{KillAnswer, LinkError, Part, PracticeSnapshot},
+        client::{AccountId, KillAnswer, LinkError, LiveBook, Part, PracticeSnapshot},
         now_ist,
     },
     logbook,
@@ -57,7 +71,8 @@ pub const POLL: Duration = Duration::from_secs(5);
 
 /// A person's pick of a mode on the screen. Only [`ScreenPick::clicked`]
 /// makes one, from the click on the Mode chip's menu item, and only the top
-/// bar calls it; nothing else in the desk can change the mode.
+/// bar calls it. Besides it, only [`FirstDesk`] starts a mode: Practice, once
+/// setup is done. Nothing else in the desk can change the mode.
 #[derive(Debug)]
 pub struct ScreenPick(());
 
@@ -70,10 +85,28 @@ impl ScreenPick {
     }
 }
 
-/// Says `event` once this desk is no longer being changed: a notice records
-/// the mode, which it reads from here, and reading it any sooner stops the
-/// desk.
+/// The press of the last button of setup, which says the desk opens in
+/// Practice. Only the setup window makes one.
+#[derive(Debug)]
+pub struct FirstDesk(());
+
+impl FirstDesk {
+    /// The press that opens the desk for the first time.
+    #[must_use]
+    pub const fn opened() -> Self {
+        Self(())
+    }
+}
+
+/// Says `event` in the main window.
 fn say(event: Event, cx: &mut App) {
+    crate::app::say_in_main(event, cx);
+}
+
+/// Keeps `event` in the history, with its sound, once this desk is no longer
+/// being changed: a notice records the mode, which it reads from here, and
+/// reading it any sooner stops the desk.
+fn keep(event: Event, cx: &mut App) {
     cx.defer(move |cx| {
         notices::announce(&event, None, cx);
     });
@@ -92,6 +125,21 @@ pub struct PracticeDesk {
     limits_lost: bool,
     /// The engine's kill switch, when it shares it with the desk.
     kill: Option<KillSwitchPage>,
+    /// The mode the person asked for, until the engine confirms it.
+    wanted: Option<Mode>,
+    /// The signed-in broker accounts, as last read.
+    accounts: Vec<LiveAccount>,
+    /// The one the person picked for Live orders.
+    picked: Option<AccountId>,
+    /// That account's positions and orders, read only in Live.
+    live: Option<LiveBook>,
+    /// Its read on its way: apart from [`Self::busy`], so that a slow broker
+    /// never holds up the session's mode.
+    reading_live: Option<Task<()>>,
+    /// The orders whose cancel the engine has not answered yet, by id.
+    cancelling: Vec<String>,
+    /// The session the readings above came from.
+    generation: u64,
     engine: Entity<EngineLink>,
     busy: Option<Task<()>>,
     /// A press of the kill switch on its way to the engine.
@@ -121,8 +169,29 @@ impl PracticeDesk {
                 this.limits_lost = false;
                 this.kill = None;
                 this.busy = None;
+                this.wanted = None;
+                this.accounts.clear();
+                this.drop_live();
                 this.lose_close(cx);
                 this.follow(cx);
+                cx.notify();
+            } else if engine.read(cx).generation() != this.generation {
+                this.generation = engine.read(cx).generation();
+                this.new_session(cx);
+            } else if this.wanted.is_some()
+                && !engine.read(cx).stepping()
+                && engine.read(cx).step_error().is_some()
+            {
+                // The Go Live window says why a step to Live failed.
+                if this.wanted.take() == Some(Mode::Practice) {
+                    let event = Event::new(
+                        Category::Safety,
+                        Tone::Error,
+                        go_live::STILL_LIVE,
+                        go_live::STILL_LIVE_DETAIL,
+                    );
+                    say(event, cx);
+                }
                 cx.notify();
             }
         });
@@ -134,6 +203,13 @@ impl PracticeDesk {
             limits: None,
             limits_lost: false,
             kill: None,
+            wanted: None,
+            accounts: Vec::new(),
+            picked: None,
+            live: None,
+            cancelling: Vec::new(),
+            reading_live: None,
+            generation: 0,
             engine,
             busy: None,
             pressing: None,
@@ -154,8 +230,22 @@ impl PracticeDesk {
         &self.engine
     }
 
-    /// The desk's mode: Practice, or `None` while no mode is in effect.
-    /// Never Live.
+    /// A step gave the desk another session: what was read with the old one
+    /// goes, and no mode is in effect until the new one is read.
+    fn new_session(&mut self, cx: &mut Context<'_, Self>) {
+        self.reading = None;
+        self.book = None;
+        self.busy = None;
+        self.drop_live();
+        if self.wanted.is_some() {
+            // The person asked for this: they are told of the mode they get.
+            self.mode = None;
+        }
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// The desk's mode, or `None` while no mode is in effect.
     #[must_use]
     pub const fn mode(&self) -> Option<Mode> {
         self.mode
@@ -165,6 +255,136 @@ impl PracticeDesk {
     #[must_use]
     pub fn in_practice(&self) -> bool {
         self.mode == Some(Mode::Practice)
+    }
+
+    /// Whether the desk is in Live.
+    #[must_use]
+    pub fn in_live(&self) -> bool {
+        self.mode == Some(Mode::Live)
+    }
+
+    /// The broker accounts signed in now, for Live orders.
+    #[must_use]
+    pub fn accounts(&self) -> &[LiveAccount] {
+        &self.accounts
+    }
+
+    /// The account Live orders go to, when there is one.
+    #[must_use]
+    pub fn live_account(&self) -> Option<&LiveAccount> {
+        live_account::in_use(&self.accounts, self.picked.as_ref())
+    }
+
+    /// Takes the account the person picked for Live orders.
+    pub fn pick_account(&mut self, id: AccountId, cx: &mut Context<'_, Self>) {
+        self.picked = Some(id);
+        self.drop_live();
+        self.refresh_live(cx);
+        cx.notify();
+    }
+
+    /// The positions and orders of [`Self::live_account`], in Live. Never
+    /// another account's.
+    #[must_use]
+    pub fn live_book(&self) -> Option<&LiveBook> {
+        let account = self.live_account()?;
+        self.live
+            .as_ref()
+            .filter(|book| self.in_live() && book.id == account.id)
+    }
+
+    /// The orders whose cancel is on its way, by id.
+    #[must_use]
+    pub fn cancelling(&self) -> &[String] {
+        &self.cancelling
+    }
+
+    /// The open order `id` of the mode in effect, as the cancel to ask for.
+    /// `None` for one that is done, was never read, or is asked for already.
+    #[must_use]
+    pub fn cancel_of(&self, id: &str) -> Option<Cancel> {
+        if self.cancelling.iter().any(|one| one == id) {
+            return None;
+        }
+        match self.mode? {
+            Mode::Practice => crate::practice_sheet::cancel_of(self.book()?, id),
+            Mode::Live => live_sheet::cancel_of(self.live_book()?, id),
+        }
+    }
+
+    /// Marks the order `id` as being cancelled, or no longer.
+    pub fn mark_cancelling(&mut self, id: &str, on: bool, cx: &mut Context<'_, Self>) {
+        self.cancelling.retain(|one| one != id);
+        if on {
+            self.cancelling.push(id.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// An order went out: reads the account again, whatever is on its way,
+    /// as that may have been read before it.
+    pub fn read_again(&mut self, cx: &mut Context<'_, Self>) {
+        self.reading_live = None;
+        self.busy = None;
+        self.refresh(cx);
+    }
+
+    fn drop_live(&mut self) {
+        self.live = None;
+        self.reading_live = None;
+    }
+
+    /// In Live, reads the account orders go to. One read at a time.
+    fn refresh_live(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.in_live() || self.reading_live.is_some() {
+            return;
+        }
+        let (Some(id), Some(reader)) = (
+            self.live_account().map(|account| account.id.clone()),
+            self.engine.read(cx).reader(),
+        ) else {
+            return;
+        };
+        let generation = reader.generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.live_book(&reader.session, &id, now_ist()) });
+        self.reading_live = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading_live = None;
+                match result {
+                    Ok(book) if this.in_live() => this.live = Some(book),
+                    Ok(_) => {}
+                    Err(LinkError::SessionEnded) if this.engine.read(cx).stepping() => {}
+                    Err(error) => {
+                        this.live = None;
+                        let engine = this.engine.clone();
+                        engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Whether a step to another mode is on its way.
+    #[must_use]
+    pub const fn stepping(&self) -> bool {
+        self.wanted.is_some()
+    }
+
+    /// Asks the engine for Live with the account's `pin`, typed by the
+    /// person in the Go Live window. Nothing happens while Live is locked,
+    /// or with no account for its orders.
+    pub fn go_live(&mut self, pin: Zeroizing<Vec<u8>>, cx: &mut Context<'_, Self>) {
+        if !LIVE_OPEN || self.wanted.is_some() || self.live_account().is_none() {
+            return;
+        }
+        self.wanted = Some(Mode::Live);
+        logbook::note("mode: asked for Live");
+        self.engine.update(cx, |link, cx| link.step(Some(pin), cx));
+        cx.notify();
     }
 
     /// What the engine last said about the session.
@@ -405,49 +625,156 @@ impl PracticeDesk {
         let ScreenPick(()) = pick;
         match mode {
             Mode::Live => Err(Blocked::NotPractice(Mode::Live)),
+            Mode::Practice if self.in_live() => {
+                if self.wanted.is_none() {
+                    self.wanted = Some(Mode::Practice);
+                    logbook::note("mode: asked for Practice");
+                    self.engine.update(cx, |link, cx| link.step(None, cx));
+                    cx.notify();
+                }
+                Ok(())
+            }
             Mode::Practice => {
                 self.check(now_ist(), cx)?;
                 if !self.in_practice() {
-                    self.mode = Some(Mode::Practice);
-                    logbook::note("mode: Practice");
-                    say(
-                        Event::new(
-                            Category::System,
-                            Tone::Info,
-                            w::ENTERED_PRACTICE,
-                            w::ENTERED_PRACTICE_DETAIL,
-                        ),
-                        cx,
-                    );
-                    self.busy = None;
-                    self.refresh(cx);
-                    cx.notify();
+                    self.enter(Mode::Practice, cx);
                 }
                 Ok(())
             }
         }
     }
 
-    /// Leaves Practice when it no longer holds, with a notice that stays.
-    /// No mode is in effect after.
-    fn follow(&mut self, cx: &mut Context<'_, Self>) {
-        if !self.in_practice() {
+    /// Starts the first Practice session, when the person presses the last
+    /// button of setup on their own: at once when the engine has confirmed
+    /// it, or once it does. Only Practice, and only with no mode in effect.
+    pub fn begin(&mut self, _finished: FirstDesk, cx: &mut Context<'_, Self>) {
+        if self.mode.is_some() || self.wanted.is_some() {
             return;
         }
-        let Err(why) = self.check(now_ist(), cx) else {
+        match self.check(now_ist(), cx) {
+            Ok(()) => self.enter(Mode::Practice, cx),
+            Err(Blocked::NotRead | Blocked::Stale) => {
+                self.wanted = Some(Mode::Practice);
+                self.refresh(cx);
+                cx.notify();
+            }
+            // The Mode chip says why.
+            Err(_) => {}
+        }
+    }
+
+    /// Whether the desk may be in Live at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Why not.
+    pub fn check_live(&self, now: IstDateTime, cx: &App) -> Result<(), Blocked> {
+        let signed_in = self.engine.read(cx).reader().is_some();
+        practice::check_live(signed_in, self.reading.as_ref(), now)
+    }
+
+    /// Whether the engine confirms the session is in the desk's mode now:
+    /// Live's own check in Live, Practice's otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Why not.
+    pub fn check_mode(&self, now: IstDateTime, cx: &App) -> Result<(), Blocked> {
+        if self.in_live() {
+            self.check_live(now, cx)
+        } else {
+            self.check(now, cx)
+        }
+    }
+
+    /// Puts the desk in `mode`, which was just checked, and says so.
+    fn enter(&mut self, mode: Mode, cx: &mut Context<'_, Self>) {
+        self.mode = Some(mode);
+        self.wanted = None;
+        self.drop_live();
+        let event = match mode {
+            Mode::Practice => {
+                logbook::note("mode: Practice");
+                Event::new(
+                    Category::System,
+                    Tone::Info,
+                    w::ENTERED_PRACTICE,
+                    w::ENTERED_PRACTICE_DETAIL,
+                )
+            }
+            Mode::Live => {
+                logbook::note("mode: Live");
+                let account = self.live_account().map_or("", |a| a.name.as_str());
+                Event::new(
+                    Category::Safety,
+                    Tone::Warning,
+                    go_live::ENTERED,
+                    go_live::entered(account),
+                )
+            }
+        };
+        keep(event, cx);
+        self.busy = None;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Takes the mode the person asked for once the engine confirms it.
+    fn arrive(&mut self, cx: &mut Context<'_, Self>) {
+        // The old session still reads as its own mode until the step's
+        // answer is in.
+        if self.engine.read(cx).stepping() {
+            return;
+        }
+        let now = now_ist();
+        match self.wanted {
+            Some(Mode::Live) if LIVE_OPEN => match self.check_live(now, cx) {
+                Ok(()) => self.enter(Mode::Live, cx),
+                Err(Blocked::NotRead | Blocked::Stale) => {}
+                Err(why) => self.not_entered(why, cx),
+            },
+            Some(Mode::Practice) => match self.check(now, cx) {
+                Ok(()) => self.enter(Mode::Practice, cx),
+                Err(Blocked::NotRead | Blocked::Stale) => {}
+                Err(why) => self.not_entered(why, cx),
+            },
+            _ => self.wanted = None,
+        }
+    }
+
+    /// The step was made, but the engine does not confirm the mode: none is
+    /// in effect, and the person is told.
+    fn not_entered(&mut self, why: Blocked, cx: &mut Context<'_, Self>) {
+        self.wanted = None;
+        logbook::note(&format!("mode: not confirmed ({why:?}); {NO_MODE}"));
+        let event = Event::new(
+            Category::Safety,
+            Tone::Warning,
+            go_live::NOT_CONFIRMED,
+            why.words(),
+        );
+        say(event, cx);
+    }
+
+    /// Leaves the mode when it no longer holds, with a notice that stays.
+    /// No mode is in effect after.
+    fn follow(&mut self, cx: &mut Context<'_, Self>) {
+        let now = now_ist();
+        let (held, title, name) = match self.mode {
+            None => return,
+            Some(Mode::Practice) => (self.check(now, cx), w::LEFT_PRACTICE, "Practice"),
+            Some(Mode::Live) => (self.check_live(now, cx), go_live::LEFT, "Live"),
+        };
+        let Err(why) = held else {
             return;
         };
         self.mode = None;
         self.book = None;
-        logbook::note(&format!("mode: left Practice ({why:?}); {NO_MODE}"));
+        self.drop_live();
+        logbook::note(&format!("mode: left {name} ({why:?}); {NO_MODE}"));
         say(
-            Event::new(
-                Category::Safety,
-                Tone::Warning,
-                w::LEFT_PRACTICE,
-                why.words(),
-            )
-            .link(WidgetKind::Safety),
+            Event::new(Category::Safety, Tone::Warning, title, why.words())
+                .link(WidgetKind::Safety),
             cx,
         );
         cx.notify();
@@ -458,6 +785,7 @@ impl PracticeDesk {
     /// holds.
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.follow(cx);
+        self.refresh_live(cx);
         if self.busy.is_some() {
             return;
         }
@@ -489,15 +817,17 @@ impl PracticeDesk {
             let limits = client.order_limits(&session);
             // So does the kill switch.
             let kill = client.kill_switch(&session);
-            Ok::<_, LinkError>((reading, book, limits, kill))
+            let accounts = brokers.read().map(live_account::signed_in);
+            Ok::<_, LinkError>((reading, accounts.unwrap_or_default(), book, limits, kill))
         });
         self.busy = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
-                    Ok((reading, book, limits, kill)) => {
+                    Ok((reading, accounts, book, limits, kill)) => {
                         this.reading = Some(reading);
+                        this.accounts = accounts;
                         if let Ok(limits) = limits {
                             this.take_limits(limits, cx);
                         }
@@ -511,12 +841,19 @@ impl PracticeDesk {
                             this.book = book;
                         }
                     }
+                    // The step ended the session this was read with.
+                    Err(LinkError::SessionEnded) if this.engine.read(cx).stepping() => {
+                        return;
+                    }
                     Err(error) => {
                         this.reading = None;
                         this.book = None;
                         let engine = this.engine.clone();
                         engine.update(cx, |link, cx| link.read_failed(generation, &error, cx));
                     }
+                }
+                if this.wanted.is_some() {
+                    this.arrive(cx);
                 }
                 this.follow(cx);
                 cx.notify();
@@ -567,9 +904,22 @@ mod tests {
             } else {
                 assert!(!text.contains(choose), "{path} changes the mode");
             }
-            // Nothing in the desk asks the engine to change its mode.
-            for route in [concat!("/v1/auth/", "mode"), concat!("/v1/auth/", "live")] {
-                assert!(!text.contains(route), "{path} names {route}");
+            // Setup's last button starts Practice, and nothing else does.
+            let first = concat!("FirstDesk::", "opened(");
+            assert_eq!(
+                text.matches(first).count(),
+                usize::from(path.ends_with("first_run_window.rs")),
+                "{path}"
+            );
+            // Only this module asks the engine for another mode, and Live
+            // only with the PIN typed in its window.
+            if !path.ends_with("practice.rs") {
+                let step = concat!("link.", "step(");
+                assert!(!text.contains(step), "{path} asks for a mode");
+            }
+            if !path.ends_with("go_live_window.rs") {
+                let live = concat!(".go_", "live(pin");
+                assert!(!text.contains(live), "{path} goes Live");
             }
         }
         assert_eq!(picked_in.len(), 1, "{picked_in:?}");

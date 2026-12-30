@@ -193,8 +193,17 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
             card(key.clone(), one)
         })
     };
+    // A narrow pane keeps both cards whole: the middle goes over them, and
+    // under that the cards go one over the other.
+    let narrow = signal(false);
     view()
         .test_id("scalper")
+        .on_layout(move |frame: &Bounds<Points>| {
+            let now = frame.size.width < px(ONE_ROW);
+            if narrow.get_untracked() != now {
+                narrow.set(now);
+            }
+        })
         .element_ref(&me)
         .size_full()
         .flex_col()
@@ -240,16 +249,32 @@ pub(super) fn draw(key: String, scalper: Memo<Scalper>) -> AnyElement {
         .child(
             view()
                 .flex_none()
-                .flex_row()
-                .items_stretch()
                 .p_2()
                 .gap_2()
-                .child(card_at(0))
                 .child(dynamic(move || {
                     let (mode, detail, on, line) = centre.get();
-                    middle(expiry.get(), mode, detail, on, line)
+                    view().children(
+                        narrow
+                            .get()
+                            .then(|| middle((expiry.get(), mode, detail), on, line, true)),
+                    )
                 }))
-                .child(card_at(1)),
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_stretch()
+                        .gap_2()
+                        .child(card_at(0))
+                        .child(dynamic(move || {
+                            let (mode, detail, on, line) = centre.get();
+                            view().children(
+                                (!narrow.get())
+                                    .then(|| middle((expiry.get(), mode, detail), on, line, false)),
+                            )
+                        }))
+                        .child(card_at(1)),
+                ),
         )
         .child(order_note::draw(k_note, note).flex_none().px_2().py_1())
         .child(foot_note(move || foot.get()))
@@ -340,12 +365,24 @@ fn chart_column(key: String, one: Memo<ScalperChart>, me: ElementRef) -> AnyElem
         .into_element()
 }
 
+/// The narrowest pane that holds both cards and the middle in one row.
+const ONE_ROW: f32 = 880.0;
+
+/// The narrowest a card is: Buy, the lots and Sell side by side.
+const CARD: f32 = 328.0;
+
 /// The middle of the order panel: the expiry, the mode and the hotkeys'
-/// state.
-fn middle(expiry: String, mode: String, detail: String, on: bool, line: String) -> AnyElement {
+/// state, one under the other or in a `row`.
+fn middle(
+    (expiry, mode, detail): (String, String, String),
+    on: bool,
+    line: String,
+    row: bool,
+) -> AnyElement {
     view()
-        .w(px(190.0))
         .flex_none()
+        .when(row, |v| v.flex_row().w_full())
+        .when(!row, |v| v.w(px(190.0)))
         .gap_2()
         .items_center()
         .justify_center()
@@ -429,7 +466,7 @@ fn card(key: String, one: Memo<Card>) -> AnyElement {
     view()
         .test_id(&format!("scalper-card-{}", leg_name(leg)))
         .flex_1()
-        .min_w_0()
+        .min_w(px(CARD))
         .rounded_xl()
         .overflow_hidden()
         .border_1()

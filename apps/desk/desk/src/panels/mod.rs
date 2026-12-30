@@ -294,17 +294,34 @@ mod tests {
         let safety = sources[1].1;
         assert!(!safety.contains("order_gate::submit("));
         assert!(safety.contains("order_gate::stop_orders("));
-        // The basket hands its legs to the gate, one submit per leg of the
+        // The basket hands its legs to the gate, one send per leg of the
         // orders the basket worked out; the gate decides what is sent.
         let basket = sources[11].1;
-        assert_eq!(basket.matches("order_gate::submit(").count(), 1);
-        assert!(basket.contains("order_gate::submit(order, window, cx)"));
+        assert!(!basket.contains("order_gate::submit("));
+        assert_eq!(basket.matches("order_gate::send(").count(), 1);
+        assert!(basket.contains("order_gate::send(leg.order, window, cx)"));
+        assert!(basket.contains("basket::sells_wait("));
         assert!(basket.contains(".orders(tradable)"));
         for (name, source) in [sources[0]]
             .iter()
             .chain(&sources[2..11])
             .chain(&sources[12..])
         {
+            // The positions widget hands the gate the order that only
+            // closes the row pressed, and no more.
+            if *name == "positions" {
+                assert_eq!(source.matches("order_gate").count(), 1);
+                assert!(source.contains("crate::order_gate::submit(order, window, cx)"));
+                assert!(source.contains(".and_then(|held| closer.order(held))"));
+                continue;
+            }
+            // The orders widget asks the gate to cancel one, and no more.
+            let source = if *name == "orders" {
+                assert_eq!(source.matches("order_gate::").count(), 1);
+                source.replace("crate::order_gate::cancel(id, window, cx)", "")
+            } else {
+                (*source).to_owned()
+            };
             assert!(!source.contains("order_gate"), "{name} places orders");
         }
     }
