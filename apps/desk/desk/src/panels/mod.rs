@@ -17,6 +17,7 @@ pub mod covered_calls;
 pub mod crypto;
 pub mod dates;
 pub mod depth;
+pub mod flow;
 pub mod group_stop;
 pub mod heatmap;
 pub mod ladder;
@@ -134,6 +135,7 @@ pub fn built_widget(
         WidgetKind::OrderTicket => {
             panel_handle(cx.new(|cx| ticket::TicketPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Flow => panel_handle(cx.new(|cx| flow::FlowPanel::new(&h, saved, link, cx))),
         WidgetKind::Ladder => {
             panel_handle(cx.new(|cx| ladder::LadderPanel::new(&h, saved, link, cx)))
         }

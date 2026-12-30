@@ -26,7 +26,8 @@
 //! - the live canvas: the newest candle, the one the live price still
 //!   moves, and the last price's line; drawn again on every tick;
 //! - the pointer's canvas: the crosshair and a trend line being drawn,
-//!   following the pointer without the host.
+//!   following the pointer without the host, and a linked chart's
+//!   crosshair while the pointer is there.
 //!
 //! Every label (the axes, the tags) is a text view over them, as canvas
 //! text is approximate on some platforms.
@@ -243,6 +244,9 @@ pub struct CandleChart {
     /// The first end of a drawing being made.
     #[serde(default)]
     pub pending: Option<(f64, f64)>,
+    /// The candle and the price the pointer is on in a linked chart.
+    #[serde(default)]
+    pub linked: Option<(f64, f64)>,
     /// What the crosshair reads, where the host last heard the pointer.
     #[serde(default)]
     pub readout: Option<Readout>,
@@ -1320,6 +1324,7 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
         })
     });
     let pending = computed(move || chart.with(|c| c.pending));
+    let linked = computed(move || chart.with(|c| c.linked));
     let corner = corner(key.clone(), chart, id);
     let tool = computed(move || chart.with(|c| c.tool));
     let send = move |input: ChartInput| {
@@ -1417,7 +1422,7 @@ fn plot_area(key: String, chart: Memo<CandleChart>, focus: Option<ElementRef>) -
                 .h_full(),
         )
         .child(
-            canvas(move || pointer_drawing(frame.get(), hover.get(), pending.get()))
+            canvas(move || pointer_drawing(frame.get(), hover.get(), pending.get(), linked.get()))
                 .test_id("chart-pointer")
                 .absolute()
                 .left(px(0.0))
@@ -1715,13 +1720,33 @@ fn live_drawing(l: &Live) -> Painter {
     dashes(d.fill_color(ink), f.y(l.last).round(), f.w, 1.0, 2.0).restore()
 }
 
-/// The crosshair, and a trend line being drawn to the pointer.
-fn pointer_drawing(f: Frame, hover: Option<(f32, f32)>, pending: Option<(f64, f64)>) -> Painter {
+/// The crosshair, here or where a linked chart's is, and a trend line being
+/// drawn to the pointer.
+fn pointer_drawing(
+    f: Frame,
+    hover: Option<(f32, f32)>,
+    pending: Option<(f64, f64)>,
+    linked: Option<(f64, f64)>,
+) -> Painter {
+    let t = theme();
+    let cross = chart_ink(CHART_TOKENS.cross, t.muted_foreground);
     let mut d = Painter::new();
     let Some((x, y)) = hover.filter(|&at| f.contains(at)) else {
-        return d;
+        // The pointer is in a linked chart: its candle, and its price while
+        // that is in view here.
+        let Some((x, y)) = linked.map(|(i, p)| (f.x(i), f.y(p))) else {
+            return d;
+        };
+        d = d.fill_color(cross);
+        if (0.0..f.h).contains(&y) {
+            d = dashes(d, y.round(), f.w, 5.0, 4.0);
+        }
+        return if (0.0..f.w).contains(&x) {
+            dashes_down(d, x.round(), f.h)
+        } else {
+            d
+        };
     };
-    let t = theme();
     let ink = chart_ink(CHART_TOKENS.ink, t.foreground);
     if let Some((i, p)) = pending {
         d = d
@@ -1732,11 +1757,15 @@ fn pointer_drawing(f: Frame, hover: Option<(f32, f32)>, pending: Option<(f64, f6
             .line_to(x, y)
             .stroke();
     }
-    let cross = chart_ink(CHART_TOKENS.cross, t.muted_foreground);
     d = dashes(d.fill_color(cross), y.round(), f.w, 5.0, 4.0);
-    let (x, mut top) = (x.round(), 0.0);
-    while top < f.h {
-        d = d.fill_rect(x, top, 1.0, 5.0_f32.min(f.h - top));
+    dashes_down(d, x.round(), f.h)
+}
+
+/// The crosshair's upright line at `x`, down to `to`.
+fn dashes_down(mut d: Painter, x: f32, to: f32) -> Painter {
+    let mut top = 0.0;
+    while top < to {
+        d = d.fill_rect(x, top, 1.0, 5.0_f32.min(to - top));
         top += 9.0;
     }
     d

@@ -294,7 +294,8 @@ changes how or whether an order is sent.
   `desk/src/shortcuts.rs`, which also binds the keys; a test fails if an
   action has a key but is missing from the table, or the other way round.
 - **Sounds:** sound effects on or off (on by default), and a button to play
-  each one, with the rule for the safety alert.
+  each one, with the rule for the safety alert; and what the computer's voice
+  reads aloud (off by default), see [Read aloud](#read-aloud).
 - **Window:** when the main window is closed, **Keep running in the tray**
   (the default) or **Ask to quit**. With no tray icon on the system, closing
   always asks, and the section says so.
@@ -1279,7 +1280,7 @@ only one leaves an empty layout and the picker). Switching layouts plays the tab
 The **Widgets** menu adds a widget to the layout shown, in six groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
-  Order ticket, Order ladder, Order in parts
+  Order flow, Order ticket, Order ladder, Order in parts
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
   Dates, Overnight risk
@@ -1299,7 +1300,10 @@ this desk does not know keeps its place and its link colour.
 Each widget's tab menu picks one of five link colours
 or Not linked, shown as a dot on its title. Widgets with the same colour
 follow the same instrument: choose the call in one chart and every other
-chart of that colour shows the call too. A new widget takes the default
+chart of that colour shows the call too. The crosshair goes along: with the
+pointer on a candle of one chart, the others of that colour mark the same
+moment and price, whatever length their candles are, and read that candle's
+figures. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
 have no instrument and no link, and neither do safety and automation, which
 cover the whole account, nor the basket, the payoff and the P&L dashboard,
@@ -1818,6 +1822,27 @@ the outer edges the user's own resting orders, in lots.
   wider. Units bid between two rows count on the lower one and units offered on
   the higher one, so neither looks better than it is.
 
+## Order flow
+
+Order flow (Widgets > Trading) shows who was in the hurry: what was bought at
+the offer and sold at the bid. The engine counts it from the live prices
+(`prices/flow`) from the moment the instrument's five levels stream, which
+they do while Order flow, Depth or the Order ladder shows it, and keeps it for
+the day.
+
+- **By price:** the last four stretches of 1, 5 or 15 minutes, a column each,
+  with what was sold and bought at every price. The cell that traded the most
+  in its column is ringed. Under them stand each stretch's difference and the
+  difference since the count began.
+- **Trades:** what traded between one price and the next, newest first.
+- **Waiting orders:** the five best prices of each side over the last four
+  minutes, shaded by size.
+
+The broker sends prices and the day's volume, not each trade, so who bought
+and who sold is an estimate and the widget says so. What traded while no price
+came in is named and belongs to no price. Sizes are in lots for futures and
+options, in shares for shares.
+
 ## Order in parts
 
 Order in parts (Widgets > Trading) sends one order of the instrument on its
@@ -1851,6 +1876,17 @@ Windows, and `paplay`, `pw-play` or `aplay` on Linux. With no player the desk
 stays silent and Settings says so. **Settings > Sounds** turns them off and
 plays each one. While Live is on, the safety alert cannot be turned off;
 Live stays locked on this desk. `--bench` is always silent.
+
+## Read aloud
+
+**Settings > Sounds > Read aloud** has the computer's own voice read notices:
+off (the default), notices (orders, refusals and safety), or those and saved
+scans' matches. The words go to the system's program and nowhere else: `say` on
+a Mac, PowerShell's speech on Windows, `spd-say`, `espeak-ng` or `espeak` on
+Linux. With none, Settings says so. The newest notice cuts off the one being
+read, except a safety notice, which is let finish. Short forms are read as
+words (`NIFTY05JAN2724300CE` as "NIFTY 24300 call 05 JAN"). While the desk is
+locked, the voice says only that there is a notice.
 
 ## Graphics check
 

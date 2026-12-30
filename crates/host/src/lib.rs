@@ -33,6 +33,7 @@ pub mod coming;
 pub mod crypto;
 pub mod daily_backup;
 pub mod engine;
+pub mod flow;
 pub mod history;
 pub mod holidays;
 pub mod journal;
@@ -79,6 +80,7 @@ use crate::charges::ChargeRoutes;
 use crate::coming::ComingRoutes;
 use crate::crypto::CryptoRoutes;
 use crate::engine::EngineRoutes;
+use crate::flow::FlowRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
@@ -120,6 +122,7 @@ pub struct Host {
     coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
     arbitrage: Option<ArbitrageRoutes>,
+    flow: Option<FlowRoutes>,
     crypto: Option<CryptoRoutes>,
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
@@ -162,6 +165,7 @@ impl Host {
             coming: None,
             scan: None,
             arbitrage: None,
+            flow: None,
             crypto: None,
             brief: None,
             strategy_tests: None,
@@ -302,6 +306,13 @@ impl Host {
     #[must_use]
     pub fn with_arbitrage(mut self, routes: ArbitrageRoutes) -> Self {
         self.arbitrage = Some(routes);
+        self
+    }
+
+    /// Gives what was bought and sold at each price.
+    #[must_use]
+    pub fn with_flow(mut self, routes: FlowRoutes) -> Self {
+        self.flow = Some(routes);
         self
     }
 
@@ -466,6 +477,11 @@ impl Host {
             && ArbitrageRoutes::serves(request.method(), request.uri().path())
         {
             return arbitrage.handle(request, peer).await;
+        }
+        if let Some(flow) = &self.flow
+            && FlowRoutes::serves(request.method(), request.uri().path())
+        {
+            return flow.handle(request, peer).await;
         }
         if let Some(crypto) = &self.crypto
             && CryptoRoutes::serves(request.method(), request.uri().path())

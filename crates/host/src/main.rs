@@ -34,6 +34,7 @@ use flinttrade_host::coming::ComingRoutes;
 use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::flow::FlowRoutes;
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::journal::JournalRoutes;
@@ -334,6 +335,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     )?);
+    host = host.with_flow(FlowRoutes::new(Arc::clone(&prices), workspace.root()));
     let perpetuals = Perpetuals::new(
         DELTA_INDIA,
         Arc::new(SystemClock),

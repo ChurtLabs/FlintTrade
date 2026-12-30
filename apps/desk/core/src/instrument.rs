@@ -281,6 +281,43 @@ pub const LINKED: [LinkColour; 5] = [
     LinkColour::Yellow,
 ];
 
+/// What the pointer is on in the charts of each link colour, for the others
+/// of that colour. Kept while it is there only.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pointing {
+    on: [Option<(u64, crate::chart_view::Pointed)>; 5],
+}
+
+impl Pointing {
+    /// Chart `chart` of `colour` has its pointer on `on`, or it left. Whether
+    /// anything changed; a chart that is not linked tells nobody, and one
+    /// whose pointer left takes away only its own.
+    pub fn set(
+        &mut self,
+        colour: LinkColour,
+        chart: u64,
+        on: Option<crate::chart_view::Pointed>,
+    ) -> bool {
+        let Some(slot) = slot(colour).map(|i| &mut self.on[i]) else {
+            return false;
+        };
+        if on.is_none() && slot.is_none_or(|(owner, _)| owner != chart) {
+            return false;
+        }
+        let new = on.map(|on| (chart, on));
+        let changed = *slot != new;
+        *slot = new;
+        changed
+    }
+
+    /// What another chart of `colour` than `chart` has its pointer on.
+    #[must_use]
+    pub fn follow(&self, colour: LinkColour, chart: u64) -> Option<crate::chart_view::Pointed> {
+        let (owner, on) = self.on[slot(colour)?]?;
+        (owner != chart).then_some(on)
+    }
+}
+
 /// The instrument each link colour follows. Kept for the session only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Links {

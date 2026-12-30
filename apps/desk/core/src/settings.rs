@@ -90,6 +90,10 @@ pub struct Prefs {
     /// saved before it read as on.
     #[serde(default = "default_sounds")]
     pub sounds: bool,
+    /// What the computer's voice reads aloud. Nothing unless turned on;
+    /// settings saved before it read as nothing.
+    #[serde(default)]
+    pub aloud: crate::voice::Aloud,
     /// Whether the price ticker shows under the top bar. On unless turned
     /// off; settings saved before it read as on.
     #[serde(default = "default_ticker")]
@@ -153,6 +157,7 @@ impl Default for Prefs {
             idle_lock_minutes: IDLE_LOCK_DEFAULT,
             scalper_hotkeys: false,
             sounds: true,
+            aloud: crate::voice::Aloud::Off,
             ticker: true,
             display_name: String::new(),
             close_to_tray: true,
@@ -507,6 +512,7 @@ mod tests {
                     idle_lock_minutes: 20,
                     scalper_hotkeys: hotkeys,
                     sounds,
+                    aloud: crate::voice::Aloud::Off,
                     display_name: String::new(),
                     close_to_tray: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),

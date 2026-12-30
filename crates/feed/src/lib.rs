@@ -18,6 +18,8 @@
 //!   instruments' venues' session hours, and when that changes.
 //! - [`candle`]: one-minute OHLCV candles in IST, built from decoded quotes
 //!   inside the venue's session hours.
+//! - [`flow`]: what traded at each price, by who was in the hurry as far as
+//!   it can be told, and the five levels as they stood.
 //! - [`subscribe`]: which Upstox mode each instrument is held in, and the
 //!   subscribe, change-mode and unsubscribe steps between what a
 //!   connection holds and what is wanted, within Upstox's per-connection
@@ -36,6 +38,7 @@ pub mod candle;
 #[cfg(feature = "upstox")]
 pub mod decode;
 pub mod error;
+pub mod flow;
 pub mod history;
 pub mod listed;
 pub mod market;

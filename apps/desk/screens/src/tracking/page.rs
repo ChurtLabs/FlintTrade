@@ -237,6 +237,14 @@ pub enum Part {
         #[serde(default)]
         legend: Option<(String, String)>,
     },
+    /// Rows of shaded cells under times or names, each row labelled at its
+    /// left (what traded at each price, the levels over time).
+    Shades {
+        /// The words over the cells, left to right.
+        heads: Vec<ShadeHead>,
+        /// Top to bottom.
+        rows: Vec<ShadeRow>,
+    },
     /// Text to read: paragraphs, lists, small tables ([`prose`]).
     Prose {
         /// Its parts, top to bottom.
@@ -303,6 +311,54 @@ pub struct BarRow {
     /// A quiet word after it (a count).
     #[serde(default)]
     pub note: Option<String>,
+}
+
+/// The words over some cells of a [`Part::Shades`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadeHead {
+    /// The words.
+    pub text: String,
+    /// How many cells they stand over.
+    pub over: u16,
+}
+
+/// One row of a [`Part::Shades`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadeRow {
+    /// What it is.
+    pub label: String,
+    /// Its label stands out (the price now).
+    #[serde(default)]
+    pub marked: bool,
+    /// A line above it parts it from the rows before.
+    #[serde(default)]
+    pub apart: bool,
+    /// Left to right.
+    pub cells: Vec<ShadeCell>,
+}
+
+/// One cell of a [`Part::Shades`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShadeCell {
+    /// Side by side, each as wide as the others.
+    pub parts: Vec<Shade>,
+    /// It is ringed (the most of its column).
+    #[serde(default)]
+    pub ringed: bool,
+}
+
+/// One shaded part of a cell.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shade {
+    /// The figure on it, if any.
+    #[serde(default)]
+    pub text: String,
+    /// [`Tone::Up`] or [`Tone::Down`]; else no colour.
+    #[serde(default)]
+    pub tone: Tone,
+    /// How strong its shade is: 0 (none) to 3.
+    #[serde(default)]
+    pub strength: u8,
 }
 
 /// One month of days, a week a row.
@@ -531,6 +587,7 @@ enum Kind {
     Chat,
     Bars,
     Calendar,
+    Shades,
     Prose,
     Script,
     Workbench,
@@ -557,6 +614,7 @@ impl Part {
             Self::Chat { .. } => Kind::Chat,
             Self::Bars { .. } => Kind::Bars,
             Self::Calendar { .. } => Kind::Calendar,
+            Self::Shades { .. } => Kind::Shades,
             Self::Prose { .. } => Kind::Prose,
             Self::Script { .. } => Kind::Script,
             Self::Workbench { .. } => Kind::Workbench,
@@ -808,6 +866,7 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
             }
             Kind::Bars => pad(bars(part)).into_element(),
             Kind::Calendar => pad(calendar(part)).into_element(),
+            Kind::Shades => pad(shades(part)).into_element(),
             Kind::Prose => pad(prose::draw(move || match part.get() {
                 Some(Part::Prose { paras }) => paras,
                 _ => Vec::new(),
@@ -1582,6 +1641,115 @@ fn day(d: Day) -> AnyElement {
                 })),
         )
         .into_element()
+}
+
+/// The room a [`Part::Shades`] row's label takes, and a row's height.
+const SHADE_LABEL: f32 = 60.0;
+const SHADE_H: f32 = 18.0;
+
+fn shades(part: Memo<Option<Part>>) -> View {
+    let found = computed(move || match part.get() {
+        Some(Part::Shades { heads, rows }) => (heads, rows),
+        _ => (Vec::new(), Vec::new()),
+    });
+    view().child(dynamic(move || {
+        let (heads, rows) = found.get();
+        let across: u16 = heads.iter().map(|head| head.over).sum();
+        view()
+            .w_full()
+            .child(
+                view()
+                    .flex_row()
+                    .w_full()
+                    .child(view().flex_none().w(px(SHADE_LABEL)))
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_1()
+                            .min_w_0()
+                            .children(heads.into_iter().map(move |head| {
+                                text(head.text)
+                                    .w(relative(f32::from(head.over) / f32::from(across.max(1))))
+                                    .number_of_lines(1)
+                                    .px(px(2.0))
+                                    .text_xs()
+                                    .tabular_nums()
+                                    .text_color(move || theme().muted_foreground)
+                            })),
+                    ),
+            )
+            .children(rows.into_iter().map(shade_row))
+            .into_element()
+    }))
+}
+
+fn shade_row(row: ShadeRow) -> View {
+    let marked = row.marked;
+    view()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h(px(SHADE_H))
+        .when(row.apart, |v| {
+            v.border_t_1()
+                .border_color(move || token(LOOK_TOKENS.pane_line))
+        })
+        .child(
+            text(row.label)
+                .flex_none()
+                .w(px(SHADE_LABEL))
+                .number_of_lines(1)
+                .text_xs()
+                .font_family(numbers)
+                .tabular_nums()
+                .when(marked, |t| t.font_weight(FontWeight::SEMIBOLD))
+                .text_color(move || {
+                    if marked {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
+        .children(row.cells.into_iter().map(shade_cell))
+}
+
+fn shade_cell(cell: ShadeCell) -> View {
+    view()
+        .flex_row()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .p(px(0.5))
+        .when(cell.ringed, |v| {
+            v.border_1().border_color(move || theme().foreground)
+        })
+        .children(cell.parts.into_iter().map(|part| {
+            let (tone, strength) = (part.tone, part.strength);
+            view()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .when(strength > 0, |v| v.bg(move || shade(tone, strength)))
+                .when(!part.text.is_empty(), |v| {
+                    v.child(
+                        text(part.text)
+                            .number_of_lines(1)
+                            .text_size(px(10.0))
+                            .font_family(numbers)
+                            .tabular_nums()
+                            .text_color(move || {
+                                if strength > 0 {
+                                    theme().foreground
+                                } else {
+                                    ink(tone)
+                                }
+                            }),
+                    )
+                })
+        }))
 }
 
 /// The shades' key: a loss at one end, a gain at the other.

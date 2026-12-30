@@ -30,6 +30,7 @@ use bytes::Bytes;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{SpecialSession, builtin_special_sessions};
 use flinttrade_feed::decode::decode_response;
+use flinttrade_feed::flow::{Flow, FlowBook};
 use flinttrade_feed::market::{Window, window};
 use flinttrade_feed::model::{Detail, FrameKind, InstrumentId, Quote};
 use flinttrade_feed::subscribe::{
@@ -110,6 +111,7 @@ struct State {
     listeners: BTreeMap<u64, Listener>,
     next_id: u64,
     cache: BTreeMap<InstrumentId, Quote>,
+    flows: FlowBook,
     status: Option<FeedStatus>,
     credential: Option<FeedCredential>,
     refused: Option<AccessToken>,
@@ -363,6 +365,13 @@ impl Hub {
         self.lock().held.keys().cloned().collect()
     }
 
+    /// What `instrument` traded today, counted while its five levels stream.
+    #[must_use]
+    pub fn flow(&self, instrument: &InstrumentId) -> Option<Flow> {
+        let day = self.clock.now().date();
+        self.lock().flows.of(instrument, day).cloned()
+    }
+
     /// How many streams are open.
     #[must_use]
     pub fn streams(&self) -> usize {
@@ -474,6 +483,7 @@ impl Hub {
                     if let Some(recorder) = &state.recorder {
                         recorder.quote(now, &quote, snapshot);
                     }
+                    state.flows.push(&quote, snapshot, now);
                     let message = wire::sse(&wire::quote(&quote, snapshot));
                     for (id, listener) in &state.listeners {
                         if listener.wants.contains_key(&quote.instrument)

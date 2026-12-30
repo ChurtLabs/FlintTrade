@@ -20,7 +20,7 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side as TradeSide;
-use flinttrade_desk_core::{basket::NewLeg, candles::Series, chain_view};
+use flinttrade_desk_core::{basket::NewLeg, candles::Series, chain_view, chart_view::Pointed};
 use flinttrade_screens::tracking::{
     Action, CandleWidget, ChartInput, Choice, Choices, Group, Screen, candles::Quotes,
 };
@@ -150,6 +150,15 @@ impl ChartPanel {
             this.live.set_scale(scale);
             cx.notify();
         });
+        let pointing = links.read(cx).pointing.clone();
+        let on_pointer = pointing.map(|pointing| {
+            cx.observe(&pointing, |this, pointing, cx| {
+                let id = cx.entity_id().as_u64();
+                if this.live.link(pointing.read(cx).follow(this.link, id)) {
+                    cx.notify();
+                }
+            })
+        });
         // The live prices stream what this chart shows, linked or not, and
         // stop once it closes.
         let id = cx.entity_id().as_u64();
@@ -171,7 +180,10 @@ impl ChartPanel {
             own: saved_instrument(saved),
             mount: None,
             focus: cx.focus_handle(),
-            _subs: vec![on_tick, on_links, on_look, on_model],
+            _subs: [on_tick, on_links, on_look, on_model]
+                .into_iter()
+                .chain(on_pointer)
+                .collect(),
         };
         // A chart joining a colour that follows nothing yet brings its own.
         if this
@@ -225,10 +237,25 @@ impl ChartPanel {
         window.push_notification(super::basket::added_notice(added), cx);
     }
 
+    /// Tells the linked charts where the pointer is, or that it left.
+    fn point(&self, on: Option<Pointed>, cx: &mut Context<'_, Self>) {
+        let (link, id) = (self.link, cx.entity_id().as_u64());
+        let Some(pointing) = self.links.read(cx).pointing.clone() else {
+            return;
+        };
+        pointing.update(cx, |p, cx| {
+            if p.set(link, id, on) {
+                cx.notify();
+            }
+        });
+    }
+
     fn set_link(&mut self, link: LinkColour, cx: &mut Context<'_, Self>) {
         if link == self.link {
             return;
         }
+        self.point(None, cx);
+        self.live.link(None);
         // Leaving a colour keeps what it showed as the chart's own.
         self.own = self.shown(cx);
         self.link = link;
@@ -338,6 +365,7 @@ impl ScreenPanel for ChartPanel {
             Action::Chart { chart: 0, input } => {
                 let switched = matches!(input, ChartInput::Signals | ChartInput::Interval { .. });
                 let changed = self.live.input(input);
+                self.point(self.live.pointed(), cx);
                 if switched && changed.shown {
                     self.refresh(cx);
                 }

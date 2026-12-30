@@ -22,9 +22,21 @@ pub struct LinkBus {
     pub history: WidgetShows,
     /// What each depth widget shows.
     pub depths: WidgetShows,
+    /// Where the pointer is in the charts. A model of its own, as it moves
+    /// far more often than anything else here changes; none in a test of the
+    /// links alone.
+    pub pointing: Option<Entity<Pointing>>,
 }
 
 impl LinkBus {
+    /// Links that follow nothing yet.
+    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+        Self {
+            pointing: Some(cx.new(|_| Pointing::default())),
+            ..Self::default()
+        }
+    }
+
     /// Sets what `colour` follows and tells every widget watching.
     pub fn set(&mut self, colour: LinkColour, instrument: Instrument, cx: &mut Context<'_, Self>) {
         if self.links.set(colour, instrument) {

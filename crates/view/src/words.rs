@@ -666,6 +666,8 @@ pub mod desk {
     pub const WIDGET_STRADDLE: &str = "Straddle";
     /// The market depth widget.
     pub const WIDGET_DEPTH: &str = "Depth";
+    /// The order flow widget.
+    pub const WIDGET_FLOW: &str = "Order flow";
     /// The order ladder widget.
     pub const WIDGET_LADDER: &str = "Order ladder";
     /// The widget that sends one order in parts.
@@ -7618,6 +7620,149 @@ pub mod parts {
     pub const LAST: &str = "Last order in parts";
 }
 
+/// Words the voice reads in place of short forms, and Settings' for it.
+pub mod voice {
+    /// `BUY`.
+    pub const BUY: &str = "Buy";
+    /// `SELL`.
+    pub const SELL: &str = "Sell";
+    /// `CE`.
+    pub const CALL: &str = "call";
+    /// `PE`.
+    pub const PUT: &str = "put";
+    /// `FUT`.
+    pub const FUTURE: &str = "future";
+    /// `MIS`.
+    pub const INTRADAY: &str = "intraday";
+    /// `NRML`.
+    pub const CARRY_FORWARD: &str = "carry forward";
+    /// `CNC`.
+    pub const DELIVERY: &str = "delivery";
+    /// `P&L`.
+    pub const PROFIT_AND_LOSS: &str = "profit and loss";
+    /// `%`, after the figure.
+    pub const PERCENT: &str = " percent";
+    /// A minus sign.
+    pub const MINUS: &str = "minus";
+    /// `₹`, after the figure.
+    pub const RUPEES: &str = "rupees";
+
+    /// The settings' heading.
+    pub const HEADING: &str = "Read aloud";
+    /// Nothing is read.
+    pub const OFF: &str = "Off";
+    /// What shows a notice is read.
+    pub const NOTICES: &str = "Notices";
+    /// Those and saved scans' matches.
+    pub const EVERYTHING: &str = "Notices and scan matches";
+    /// What it does.
+    pub const DETAIL: &str = "This computer's own voice reads your orders, refusals and safety \
+        notices. Nothing is sent anywhere. While the desk is locked it says only that there is \
+        a notice.";
+    /// The button that tries it.
+    pub const TRY: &str = "Hear the voice";
+    /// What it says then.
+    pub const SAMPLE: &str = "BUY 65 NIFTY FUT at ₹24,305.40. Order filled.";
+    /// No voice was found.
+    pub const UNAVAILABLE: &str = "The desk found no voice on this computer. On Linux it uses \
+        spd-say or espeak-ng.";
+    /// Said for any notice while the desk is locked.
+    pub const LOCKED: &str = "There is a notice on the desk.";
+}
+
+/// Words for the Order flow widget: what was bought and sold at each price.
+pub mod flow {
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see the order flow";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// The desk has no price for it.
+    pub const NO_PRICES: &str = "No live prices for this one";
+    /// Why.
+    pub const NO_PRICES_DETAIL: &str = "Order flow is counted from live prices. Sign in to Upstox \
+        in Settings, Brokers.";
+    /// Nothing was counted yet.
+    pub const WAITING: &str = "The count starts with the next price";
+    /// Why.
+    pub const WAITING_DETAIL: &str = "It runs while the market is open and this widget, Depth or \
+        the Order ladder shows the instrument.";
+    /// Not now.
+    pub const LATER: &str = "The engine doesn't answer just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "It is asked again every few seconds.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine doesn't count order flow";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// What traded at each price.
+    pub const BY_PRICE: &str = "By price";
+    /// Trade by trade.
+    pub const TRADES: &str = "Trades";
+    /// The five levels over time.
+    pub const WAITING_ORDERS: &str = "Waiting orders";
+    /// Bought at the offer.
+    pub const BOUGHT: &str = "Bought";
+    /// Sold at the bid.
+    pub const SOLD: &str = "Sold";
+    /// How many more were bought than sold.
+    pub const DIFFERENCE: &str = "Diff";
+    /// The same since the count began.
+    pub const SO_FAR: &str = "So far";
+    /// The trades' columns.
+    pub const TIME: &str = "Time";
+    /// The price.
+    pub const PRICE: &str = "Price";
+    /// The size, in shares.
+    pub const SHARES: &str = "Shares";
+    /// The size, in lots.
+    pub const LOTS: &str = "Lots";
+    /// Who was in the hurry.
+    pub const SIDE: &str = "Side";
+    /// Nothing tells who.
+    pub const UNSURE: &str = "Not sure";
+    /// How the figures by price are read.
+    pub const HOW_BY_PRICE: &str = "Left: sold at the bid. Right: bought at the offer. The ringed \
+        cell traded the most in its column.";
+    /// How the levels are read.
+    pub const HOW_LEVELS: &str = "Green: units bid. Red: units offered. The stronger the shade, \
+        the more. The five best prices of each side, as they last stood in every 10 seconds.";
+    /// How a trade is read.
+    pub const HOW_TRADES: &str = "One row is all that traded between two prices, at the later one.";
+    /// Nobody tells who bought.
+    pub const ESTIMATE: &str = "An estimate: the broker sends prices and the day's volume, not \
+        each trade. A price at the offer counts as bought, one at the bid as sold.";
+
+    /// The stretch of time in a column.
+    #[must_use]
+    pub fn minutes(count: u8) -> String {
+        format!("{count} min")
+    }
+
+    /// Since when.
+    #[must_use]
+    pub fn since(time: &str) -> String {
+        format!("Counted since {time} today.")
+    }
+
+    /// What traded unseen.
+    #[must_use]
+    pub fn missed(size: &str) -> String {
+        format!("{size} more traded while no price came in, and are not in these figures.")
+    }
+
+    /// What stands beside the difference: which side it is on, and both.
+    #[must_use]
+    pub fn split(difference: i64, bought: &str, sold: &str) -> String {
+        let what = match difference {
+            1.. => "More bought than sold",
+            0 => "As much bought as sold",
+            _ => "More sold than bought",
+        };
+        format!("{what}: {bought} bought, {sold} sold.")
+    }
+}
+
 /// Words for the Arbitrage widget: a share bought and its future sold.
 pub mod arbitrage {
     /// The desk is not signed in.
@@ -13978,6 +14123,7 @@ mod tests {
             desk::WIDGET_OPEN_INTEREST,
             desk::WIDGET_STRADDLE,
             desk::WIDGET_DEPTH,
+            desk::WIDGET_FLOW,
             desk::WIDGET_LADDER,
             desk::WIDGET_PARTS,
             desk::WIDGET_POSITIONS,

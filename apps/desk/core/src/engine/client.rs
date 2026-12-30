@@ -35,6 +35,7 @@ use flinttrade_view::engine::{
     TestRefusal, TickStatus, Traded, Trial, VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
+use flinttrade_view::flow::{self, FlowRead};
 use flinttrade_view::group_stops::GroupStops;
 use flinttrade_view::live_orders::{Brackets, KeptExits, UnclearOrders};
 use flinttrade_view::scanner::{ScanAsk, ScanList};
@@ -2498,6 +2499,19 @@ impl Client {
     ) -> Result<CompanyRead<CryptoTable>, LinkError> {
         let answer = self.files_get(&route::price_crypto(on), session)?;
         company_read_of(&answer, "crypto")
+    }
+
+    /// What was bought and sold at each price of `instrument` today: one
+    /// `part` of it, by price in stretches of `every` minutes.
+    pub fn price_flow(
+        &self,
+        session: &Session,
+        instrument: &str,
+        part: flow::Part,
+        every: u8,
+    ) -> Result<CompanyRead<FlowRead>, LinkError> {
+        let answer = self.files_get(&route::price_flow(instrument, part, every), session)?;
+        company_read_of(&answer, "order flow")
     }
 
     /// What each share's future stands above it, at what `account` pays, for

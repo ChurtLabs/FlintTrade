@@ -34,6 +34,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::{Category, MAX_NOTICES, NewNotice, Notice, NoticeDb};
 use flinttrade_view::{
     en_in,
+    spoken::spoken,
     words::{self, desk},
 };
 use gpui_kit::component::{
@@ -44,7 +45,8 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use crate::{
-    app::Desk, instrument::Instrument, logbook, order_gate::sticky, sound::Cue, widgets::WidgetKind,
+    app::Desk, instrument::Instrument, logbook, order_gate::sticky, sound::Cue, voice::Aloud,
+    widgets::WidgetKind,
 };
 
 /// The history's file beside the layout, when there is no workspace.
@@ -175,6 +177,27 @@ impl Event {
             (Category::Orders, Tone::Error | Tone::Warning) => Cue::OrderFailed,
             (Category::Orders, Tone::Info) | (Category::System | Category::Ai, _) => Cue::Tab,
         }
+    }
+
+    /// What the voice reads of it, when `choice` has it read at all. While
+    /// the desk is `locked`, only that there is one: whoever is in the room
+    /// is not told what is traded.
+    #[must_use]
+    pub fn aloud(&self, choice: Aloud, locked: bool) -> Option<String> {
+        match choice {
+            Aloud::Off => return None,
+            Aloud::Notices if !self.loud() => return None,
+            Aloud::Notices | Aloud::Everything => {}
+        }
+        Some(if locked {
+            words::voice::LOCKED.to_owned()
+        } else {
+            spoken(&format!(
+                "{}. {}",
+                self.title.trim_end_matches('.'),
+                self.body
+            ))
+        })
     }
 
     /// The event as the history records it, shown at `at` with `mode` in
@@ -734,6 +757,7 @@ pub fn announce(event: &Event, window: Option<&mut Window>, cx: &mut App) -> i64
         cx.notify();
         id
     });
+    desk.read(cx).read_out(event, cx);
     if !event.loud() {
         return id;
     }
@@ -806,6 +830,32 @@ mod tests {
         assert!(refused.loud() && alert.loud() && halt.loud());
         assert!(!alert.clone().quiet().loud());
         assert!(halt.clone().quiet().loud());
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_voice_reads_what_was_asked_for_and_nothing_of_it_when_locked() {
+        let order = Event::new(
+            Category::Orders,
+            Tone::Info,
+            "Order filled",
+            "SELL 65 NIFTY05JAN27FUT at ₹24,305.40.",
+        );
+        let scan = event(Category::System, "Scan").quiet();
+        let halt = event(Category::Safety, "Safety").quiet();
+        for one in [&order, &scan, &halt] {
+            assert_eq!(one.aloud(Aloud::Off, false), None);
+            assert!(one.aloud(Aloud::Everything, false).is_some());
+        }
+        assert_eq!(scan.aloud(Aloud::Notices, false), None);
+        assert!(halt.aloud(Aloud::Notices, false).is_some());
+        assert_eq!(
+            order.aloud(Aloud::Notices, false).as_deref(),
+            Some("Order filled. Sell 65 NIFTY future 05 JAN at 24305.40 rupees.")
+        );
+        assert_eq!(
+            order.aloud(Aloud::Notices, true).as_deref(),
+            Some(words::voice::LOCKED)
+        );
     }
 
     #[::core::prelude::v1::test]

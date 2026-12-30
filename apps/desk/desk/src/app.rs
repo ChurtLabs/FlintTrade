@@ -23,10 +23,11 @@ use std::{
 };
 
 use flinttrade_view::{
+    spoken::spoken,
     theme::DayResult,
     words::{
         automation, desk, evaluation, first_run, go_live as live_words, journal, kept_stops, learn,
-        live_orders, strategies, studio, system,
+        live_orders, strategies, studio, system, voice as spoken_words,
     },
 };
 use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
@@ -90,6 +91,7 @@ use crate::{
     top_bar,
     tray::{self, Tray, TrayCommand},
     video::VideoStore,
+    voice::{Say, Voice},
     watchlist::WatchStore,
     widgets::{COMING_PANEL, WidgetKind},
     workspace::Workspace,
@@ -203,6 +205,8 @@ pub struct Desk {
     pub media: Entity<Media>,
     /// Where the sounds are played.
     sound: Box<dyn SoundOut>,
+    /// The voice that reads notices aloud, when this computer has one.
+    voice: Option<Voice>,
     /// Whether the desk was locked when last looked at, to play the start
     /// sound on unlocking.
     was_locked: bool,
@@ -363,7 +367,7 @@ impl Desk {
         let watch = cx.new(|_| WatchStore::new(&options.layout));
         let videos = cx.new(|_| VideoStore::new(&options.layout));
         let basket = cx.new(|_| BasketStore::default());
-        let links = cx.new(|_| LinkBus::default());
+        let links = cx.new(LinkBus::new);
         let look = settings::read_look(&options.layout);
         let prefs = settings::read_prefs(&options.layout);
         let initial = Appearance {
@@ -503,6 +507,7 @@ impl Desk {
         } else {
             sound::output(settings::sounds_dir(&options.layout))
         };
+        let voice = options.bench.is_none().then(Voice::find).flatten();
         let was_locked = desk_lock.read(cx).is_locked();
 
         Self {
@@ -521,6 +526,7 @@ impl Desk {
             scan_watch: ScanWatch::default(),
             prefs,
             sound,
+            voice,
             was_locked,
             last_input: Rc::new(Cell::new(Instant::now())),
             gpu: None,
@@ -609,6 +615,47 @@ impl Desk {
         if sound::audible(cue, self.prefs.sounds, top_bar::LIVE_OPEN) {
             self.sound.play(cue);
         }
+    }
+
+    /// Reads `event` aloud, when the user turned that on, once its own sound
+    /// is over.
+    pub fn read_out(&self, event: &notices::Event, cx: &App) {
+        let locked = self.desk_lock.read(cx).is_locked();
+        let Some((voice, words)) = self
+            .voice
+            .as_ref()
+            .zip(event.aloud(self.prefs.aloud, locked))
+        else {
+            return;
+        };
+        let cue = event.cue();
+        let heard = event.loud() && sound::audible(cue, self.prefs.sounds, top_bar::LIVE_OPEN);
+        voice.say(Say {
+            words,
+            safety: event.sticky(),
+            after: if heard {
+                sound::length(cue)
+            } else {
+                Duration::ZERO
+            },
+        });
+    }
+
+    /// Lets the user hear the voice, whatever is turned on.
+    pub fn hear(&self) {
+        if let Some(voice) = &self.voice {
+            voice.say(Say {
+                words: spoken(spoken_words::SAMPLE),
+                safety: false,
+                after: Duration::ZERO,
+            });
+        }
+    }
+
+    /// Whether this computer has a voice.
+    #[must_use]
+    pub const fn voice_available(&self) -> bool {
+        self.voice.is_some()
     }
 
     /// The saved scans' alerts for a candle that has just closed: what
@@ -1255,6 +1302,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Straddle,
         WidgetKind::Depth,
         WidgetKind::OrderTicket,
+        WidgetKind::Flow,
         WidgetKind::Ladder,
         WidgetKind::Parts,
         WidgetKind::Positions,

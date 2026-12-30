@@ -31,6 +31,7 @@
 //! - [`studio`]: the connection to Unsloth Studio and its streams.
 //! - [`signals`]: the adopted signal model's long, short and flat calls
 //!   on the chart's candles, scored on this computer.
+//! - [`voice`]: notices read aloud by the computer's own voice;
 //! - [`sound`], [`tray`] and [`logbook`]: the alert sounds, the tray
 //!   icon and the desk's log file.
 //!
@@ -118,6 +119,7 @@ pub mod ticket_view;
 pub mod tray;
 pub mod underlying;
 pub mod upkeep;
+pub mod voice;
 pub mod watch_view;
 pub mod watchlist;
 

@@ -88,7 +88,7 @@ use flinttrade_desk_core::{
     logbook, market, news_view, oi_book, oi_view, orders_view, overnight_gap, payoff_view, pin,
     pnl_words, pomodoro, practice_order, practice_sheet, results_moves, risk_limits, safety_view,
     scan_view, share, share_find, sound, straddle_view, strategy_view, ticket_view, tray,
-    underlying, watch_view,
+    underlying, voice, watch_view,
 };
 use gpui_kit::*;
 
