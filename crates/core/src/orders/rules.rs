@@ -28,14 +28,12 @@ use time::Date;
 
 use super::symbol::{parse_future_symbol, parse_option_symbol};
 use super::tick::{TickRounding, round_to_tick};
-use super::{OrderError, parse_date, round_paise};
+use super::{OrderError, parse_date, round_paise, rule_files};
 use crate::Decimal;
 use crate::codes::{Exchange, OrderType, Side};
 use crate::instrument::{InstrumentKind as ListedKind, PriceSign};
 
 const TABLE_NAME: &str = "order_rules.json";
-/// The whole table as text: its rows and its `messages`.
-pub const TABLE_JSON: &str = include_str!("../../data/orders/order_rules.json");
 
 crate::codes::codes! {
     /// How serious a rule result is.
@@ -475,7 +473,7 @@ fn parse_rule(raw: RawRule) -> Result<Rule, OrderError> {
     })
 }
 
-fn parse_table(json: &str) -> Result<Vec<Rule>, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<Vec<Rule>, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     let mut rules = Vec::with_capacity(raw.rules.len());
     for row in raw.rules {
@@ -494,12 +492,18 @@ static TABLE: OnceLock<Result<Vec<Rule>, OrderError>> = OnceLock::new();
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn rules() -> Result<&'static [Rule], OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_deref()
         .map_err(Clone::clone)
+}
+
+/// The whole table as text: its rows and its `messages`.
+#[must_use]
+pub fn table_text() -> &'static str {
+    rule_files::text(TABLE_NAME)
 }
 
 /// One row by its stable id.

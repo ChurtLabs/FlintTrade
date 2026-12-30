@@ -51,12 +51,12 @@ pub struct DailyFileError {
     pub line: usize,
 }
 
-const fn refuse(fault: DailyFault, line: usize) -> DailyFileError {
+pub(crate) const fn refuse(fault: DailyFault, line: usize) -> DailyFileError {
     DailyFileError { fault, line }
 }
 
 /// A line's fields: split at commas outside double quotes, trimmed.
-fn fields(line: &str) -> Vec<&str> {
+pub(crate) fn fields(line: &str) -> Vec<&str> {
     let mut quoted = false;
     line.split(|c| {
         if c == '"' {
@@ -69,7 +69,7 @@ fn fields(line: &str) -> Vec<&str> {
 }
 
 /// The numbered lines that are not blank.
-fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.strip_prefix('\u{feff}')
         .unwrap_or(text)
         .lines()

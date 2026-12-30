@@ -121,6 +121,7 @@ struct State {
     held: BTreeMap<InstrumentId, Detail>,
     tap: Option<mpsc::UnboundedSender<Quote>>,
     recorder: Option<FeedTap>,
+    specials: Vec<SpecialSession>,
 }
 
 /// The most last values kept for instruments no stream wants now.
@@ -130,7 +131,6 @@ const CACHE_MOST: usize = 5000;
 pub struct Hub {
     connector: SharedConnector,
     clock: Arc<dyn Clock>,
-    specials: Vec<SpecialSession>,
     config: HubConfig,
     events: mpsc::UnboundedSender<(u64, SourceEvent)>,
     state: Mutex<State>,
@@ -160,10 +160,12 @@ impl Hub {
         let hub = Arc::new(Self {
             connector,
             clock,
-            specials: builtin_special_sessions(),
             config,
             events,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                specials: builtin_special_sessions(),
+                ..State::default()
+            }),
         });
         let weak = Arc::downgrade(&hub);
         tokio::spawn(async move {
@@ -181,6 +183,17 @@ impl Hub {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Opens and closes the feed by the sessions `announced`, before the ones
+    /// FlintTrade ships with.
+    pub fn set_announced(self: &Arc<Self>, announced: &[SpecialSession]) {
+        {
+            let mut state = self.lock();
+            state.specials = announced.to_vec();
+            state.specials.extend(builtin_special_sessions());
+        }
+        self.reconcile();
     }
 
     /// Joins a stream that wants `wants`, checked by the session behind
@@ -379,7 +392,7 @@ impl Hub {
         prune(&mut state.cache, &union);
         let now = self.clock.now();
         let exchanges: Vec<_> = union.keys().map(InstrumentId::exchange).collect();
-        let closes = match window(&self.specials, exchanges, now) {
+        let closes = match window(&state.specials, exchanges, now) {
             Window::Closed { opens } => {
                 close(state, now);
                 state.retry_at = None;

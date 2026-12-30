@@ -1611,6 +1611,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "flinttrade-agent"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-backtest",
+ "flinttrade-core",
+ "flinttrade-models",
+ "flinttrade-store",
+ "flinttrade-strategy",
+ "proptest",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.24",
+ "time",
+]
+
+[[package]]
 name = "flinttrade-automation"
 version = "0.0.0"
 dependencies = [
@@ -1771,7 +1789,11 @@ dependencies = [
  "flinttrade-feed",
  "flinttrade-recordings",
  "flinttrade-remote",
+ "flinttrade-report",
+ "flinttrade-script",
  "flinttrade-store",
+ "flinttrade-strategy",
+ "flinttrade-strategy-import",
  "flinttrade-studio",
  "flinttrade-view",
  "fs4",
@@ -1793,6 +1815,7 @@ dependencies = [
  "time",
  "tokio",
  "upstox-rust",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -1836,6 +1859,7 @@ dependencies = [
  "duckdb",
  "flinttrade-core",
  "flinttrade-feed",
+ "flinttrade-store",
  "tempfile",
  "thiserror 2.0.24",
  "time",
@@ -1862,6 +1886,18 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "flinttrade-report"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1947,12 +1983,14 @@ dependencies = [
  "pinewasm_span",
  "pinewasm_syntax",
  "proptest",
+ "quick-xml",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
  "serde",
  "serde_json",
  "time",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -4050,6 +4088,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

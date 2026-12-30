@@ -5,7 +5,7 @@ use flinttrade_strategy::file::{
     Step,
 };
 use flinttrade_strategy::words::Kind;
-use pinewasm_syntax::ast::{Expr as Pine, ForStmt, Ident, IfStmt, Stmt, SwitchStmt};
+use pinewasm_syntax::ast::{Expr as Pine, Ident, IfStmt, Stmt, SwitchStmt};
 
 use super::value::{self, Val};
 use super::{Block, Bound, Mark, Place, Read, Reader, names};
@@ -156,12 +156,8 @@ impl Reader<'_> {
                 out.push(self.line, Action::Leave);
                 Ok(())
             }
-            Stmt::Continue { .. } => {
-                Err("FlintTrade's repeats can't skip to the next turn".to_owned())
-            }
-            Stmt::While(_) => {
-                Err("FlintTrade has no while loop, which could run for ever".to_owned())
-            }
+            Stmt::Continue { .. } => Err(super::loops::SKIPS.to_owned()),
+            Stmt::While(statement) => self.repeat_while(statement, out, first, depth),
             Stmt::ForIn(_) => Err(super::calls::NO_LISTS.to_owned()),
             Stmt::Once(_) => Err("once blocks are not known yet".to_owned()),
         }
@@ -406,7 +402,7 @@ impl Reader<'_> {
     }
 
     /// A block's steps, in a scope of its own.
-    fn block(&mut self, statements: &[Stmt], depth: u32) -> Block {
+    pub fn block(&mut self, statements: &[Stmt], depth: u32) -> Block {
         let mut out = Block::default();
         self.scopes.push(std::collections::HashMap::new());
         self.conditions += 1;
@@ -530,52 +526,6 @@ impl Reader<'_> {
             None => label,
         };
         self.truth(answer).map(Some)
-    }
-
-    fn repeat(
-        &mut self,
-        statement: &ForStmt,
-        out: &mut Block,
-        first: usize,
-        depth: u32,
-    ) -> Read<()> {
-        if statement
-            .step
-            .as_ref()
-            .is_some_and(|step| !matches!(step, Pine::Int { value: 1, .. }))
-        {
-            return Err("FlintTrade's repeats count up by one".to_owned());
-        }
-        let from = self.number(&statement.start)?;
-        let to = self.number(&statement.end)?;
-        match (&from, &to) {
-            (Expr::Number(from), Expr::Number(to)) if from > to => {
-                return Err("FlintTrade's repeats count up by one".to_owned());
-            }
-            (Expr::Number(_), Expr::Number(_)) => {}
-            _ => self.note(
-                "Pine counts down when the end is below the start; FlintTrade then does not repeat",
-            ),
-        }
-        let comment = self.comment(first, first);
-        let counter = self.fresh(&statement.counter.name);
-        self.remember_name(&counter, Kind::Number, Place::Rules);
-        let mut scope = std::collections::HashMap::new();
-        scope.insert(
-            statement.counter.name.clone(),
-            Bound::Value(value::name(&counter).into()),
-        );
-        self.scopes.push(scope);
-        let body = self.block(&statement.body, depth + 1);
-        self.scopes.pop();
-        let action = Action::Repeat {
-            counter,
-            from,
-            to: value::add(to, value::num(1.0)),
-            body: body.steps,
-        };
-        out.push_with(self.line, Step { comment, action }, vec![body.origins]);
-        Ok(())
     }
 }
 

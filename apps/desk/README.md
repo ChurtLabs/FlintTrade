@@ -323,8 +323,9 @@ changes how or whether an order is sent.
   [System and the engine](#system-and-the-engine)).
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
-- **About:** the version, the licence (GNU AGPL, version 3 only) and the
-  typefaces' licence.
+- **About:** the version, the licence (GNU AGPL, version 3 only), the
+  typefaces' licence, and **by churtlabs**, which opens the makers' site in
+  the browser.
 
 ### System and the engine
 
@@ -332,6 +333,11 @@ Settings > System reads the engine running on this computer (`ft.py start`,
 the host on `http://127.0.0.1:5100`) over its HTTP API, the way the React
 terminal does. It never opens the engine's files, which the engine holds
 locked.
+
+An installed desk starts the engine itself: when `flinttrade-host` sits beside
+the desk's program, the desk starts it on that address and holds its standard
+input open, so it ends with the desk (`core/src/engine/launch.rs`). Its log is
+`engine.log`, beside the desk's. A desk run from source starts none.
 
 - **Signing in.** When the engine runs, System asks for the FlintTrade
   account password, and the authenticator code when one is set up, and
@@ -562,7 +568,18 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   platform is worked out from the text and can be picked by hand. The candle
   and the price step are asked for because some scripts leave them out. The
   desk reads the script itself (`crates/strategy-import`), so this needs no
-  engine and no sign-in, and the script is never run.
+  engine and no sign-in, and the script is never run. A MetaTrader file, a
+  NinjaTrader export and an Excel workbook can be opened too; compiled files
+  are refused and macros are never read.
+- **A draft by an AI.** The desk has no reader for MetaTrader, NinjaTrader,
+  EasyLanguage, Excel formulas, other platforms or a strategy in your own
+  words. For these it shows the text that would be sent, with the lines a key
+  or password was taken out of, and names the Unsloth Studio and the model it
+  goes to. Nothing is sent before **Send** is pressed. The model has no tools.
+  FlintTrade checks the answer and may ask it to correct it, at most twice, and
+  **Stop** ends it (`desk/src/draft_ask.rs`). The outcome says that an AI wrote
+  it, and so does the list of saved ones. It was tried on a stand-in for Unsloth
+  Studio, not with a real model.
 - **What became of each line.** The script stands on the left with a mark on
   every line. On the right the lines are grouped, what matters most first:
   **Not converted**, **Works differently**, **Left out, no effect on orders**
@@ -572,6 +589,15 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   the answer is lost, the window says it is not known whether it was saved.
 - **Saved.** `GET /api/v1/strategy-files`, with **Remove** (`DELETE`) and
   **Undo**, which brings it back with `POST`.
+- **Editor.** **Edit** opens a saved strategy, and **New strategy** starts one.
+  Its rules are a list of blocks. The block chosen has boxes beside it, or the
+  whole strategy shows as code, with completions and mistakes by line. Both
+  change one draft (`core/src/strategy_edit.rs`), with **Undo** and **Redo**.
+  A mistake holds the save back. **Save strategy** sends `PUT` once, as the
+  version after the one opened; when a newer one was saved in the meantime,
+  the window asks which to keep. **Versions** opens an older one as a change
+  that can be undone. Unsaved changes are asked about before the window closes
+  or another strategy opens.
 - **What it never does.** It starts no strategy and sends, changes or cancels
   no order. A saved strategy cannot be started from the desk yet.
 - **Without the engine.** Signed out, a script can still be read, but not

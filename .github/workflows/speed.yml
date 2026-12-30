@@ -1,0 +1,90 @@
+name: Speed
+
+# Every night: builds the Linux installers as a release would, opens what the
+# .deb holds and measures how long it takes to start, what it uses while it
+# runs and how large the download is (scripts/measure-desk.py). It fails when
+# a figure is more than 20% worse than the last good one from main. It runs on
+# main alone and blocks no merge.
+#
+# The good figures are kept as the artifact `speed-good`. When a figure got
+# worse on purpose, run this by hand on main with `accept`, and the new
+# figures become the ones to compare with.
+on:
+  schedule:
+    - cron: '0 20 * * *'  # 01:30 in India
+  workflow_dispatch:
+    inputs:
+      accept:
+        description: 'Take this run as the new good one, whatever it measures.'
+        type: boolean
+        default: false
+
+concurrency:
+  group: speed-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read  # the last good run's artifact
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: An X display and a processor that draws
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            xvfb mesa-vulkan-drivers libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 \
+            libvulkan1 libx11-6 libx11-xcb1 libxcb-xkb1 libfontconfig1 libfreetype6
+      - name: Install the pinned toolchains
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cd apps/desk
+          rustup show active-toolchain || rustup toolchain install
+      - name: Build the installers
+        run: scripts/build-linux-installers.sh dist-desk
+      - name: Build the backtest
+        run: cargo build --release --locked -p flinttrade-backtest --example year_of_minutes
+      - name: Time Practice orders and the stop button
+        env:
+          FLINTTRADE_SPEED_OUT: ${{ runner.temp }}/orders.json
+        run: cargo test --release --locked -p flinttrade-engine --test speed -- --ignored --nocapture
+      - name: The last good figures
+        if: ${{ !inputs.accept }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=speed-good&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main")] | max_by(.created_at) | .id // empty')"
+          if [[ -n "$id" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/last.zip"
+            unzip -p "$RUNNER_TEMP/last.zip" speed.json > "$RUNNER_TEMP/last.json"
+          fi
+      - name: Measure
+        run: |
+          set -o pipefail
+          dpkg-deb --extract dist-desk/*.deb "$RUNNER_TEMP/installed"
+          xvfb-run -a -s "-screen 0 1600x1000x24" \
+            python3 scripts/measure-desk.py "$RUNNER_TEMP/installed/usr/bin" \
+              --installer dist-desk/*.deb --installer dist-desk/*.AppImage \
+              --backtest target/release/examples/year_of_minutes \
+              --orders "$RUNNER_TEMP/orders.json" \
+              --last "$RUNNER_TEMP/last.json" --out speed.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the good figures
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speed-good
+          path: speed.json
+          retention-days: 90

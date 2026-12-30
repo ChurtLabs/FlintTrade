@@ -57,7 +57,7 @@ impl DailyResult {
         if self.days < 2 {
             1.0
         } else {
-            t_tail(self.score(), (self.days - 1) as f64)
+            luck_of(self.score(), (self.days - 1) as f64)
         }
     }
 }
@@ -97,8 +97,10 @@ pub fn trades_needed(edge: f64) -> Option<u64> {
     (edge > 0.0).then(|| (REACH / edge).powi(2).ceil() as u64)
 }
 
-/// The chance that Student's t with `freedom` degrees is at least `t`.
-fn t_tail(t: f64, freedom: f64) -> f64 {
+/// The chance that Student's t with `freedom` degrees is at least `t`: how
+/// often luck alone does this well.
+#[must_use]
+pub fn luck_of(t: f64, freedom: f64) -> f64 {
     if t.is_nan() {
         return 1.0;
     }
@@ -383,14 +385,14 @@ mod tests {
     #[test]
     fn the_t_tail_matches_scipy() {
         for (t, freedom, tail) in TAILS {
-            let got = t_tail(t, freedom);
+            let got = luck_of(t, freedom);
             assert!(
                 (got - tail).abs() <= 1e-10 * tail,
                 "t {t}, {freedom}: {got} against {tail}"
             );
         }
-        assert_eq!(t_tail(f64::INFINITY, 5.0), 0.0);
-        assert_eq!(t_tail(f64::NEG_INFINITY, 5.0), 1.0);
+        assert_eq!(luck_of(f64::INFINITY, 5.0), 0.0);
+        assert_eq!(luck_of(f64::NEG_INFINITY, 5.0), 1.0);
     }
 
     const TAILS: [(f64, f64, f64); 10] = [

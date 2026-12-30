@@ -26,6 +26,8 @@
 //! and the original of each import.
 //! [`backup`] makes the user's one encrypted backup file and restores it.
 //! [`live_attempts`] is the sixth: the Live orders whose outcome is not known.
+//! [`calendars`] keeps the exchanges' holiday lists as they were published.
+//! `candles` keeps downloaded price history with when each candle was known.
 //!
 //! Everything here works on the same files and locks as the Python backend,
 //! so the two can take turns on one workspace during the move.
@@ -36,18 +38,30 @@ pub mod auth_state;
 #[cfg(feature = "backup")]
 pub mod backup;
 pub mod broker_accounts;
+pub mod calendars;
+#[cfg(feature = "duckdb")]
+pub mod candles;
 pub mod databases;
+#[cfg(feature = "duckdb")]
+pub mod delivery;
 #[cfg(feature = "duckdb")]
 pub mod duck;
 pub mod emergency_journal;
+#[cfg(feature = "duckdb")]
+pub mod events;
+pub mod files;
 pub mod journal;
 pub mod lease;
 pub mod live_attempts;
 pub mod notices;
+#[cfg(feature = "duckdb")]
+mod nse_days;
 pub mod order_limits;
 pub mod practice;
 pub mod pyjson;
 pub mod scan_alerts;
+#[cfg(feature = "duckdb")]
+pub mod settlement;
 pub mod snapshot;
 pub mod sqlite;
 pub mod strategies;

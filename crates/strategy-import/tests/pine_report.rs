@@ -3,7 +3,12 @@
 mod common;
 
 use common::{dec, options};
-use flinttrade_strategy::code;
+use flinttrade_core::Decimal;
+use flinttrade_core::codes::Exchange;
+use flinttrade_core::instrument::InstrumentId;
+use flinttrade_strategy::orders::Account;
+use flinttrade_strategy::runner::RunError;
+use flinttrade_strategy::{Runner, code};
 use flinttrade_strategy_import::{Import, Mark, pine};
 use proptest::prelude::*;
 
@@ -197,7 +202,6 @@ fn risky_lines_are_never_guessed() {
             "strategy.risk.max_intraday_loss(5, strategy.percent_of_equity)",
             "strategy.risk",
         ),
-        ("while close > 1\n    strategy.close('L')", "while"),
         (
             "strategy.entry('L', strategy.long, qty=array.get(a, 0))",
             "arrays",
@@ -231,6 +235,85 @@ fn risky_lines_are_never_guessed() {
         assert!(!import.report.can_start(), "{line}");
         assert_eq!(import.strategy.unwrap().check(), Ok(()), "{line}");
     }
+}
+
+#[test]
+fn a_while_loop_repeats_until_its_question_is_no() {
+    let import = convert(
+        "n = 0
+while n < 9 and close[n] > open
+    n += 1
+for i = 6 to 2 by 2
+    if i == 4
+        continue
+    n += i
+if n > 3
+    strategy.entry('L', strategy.long)
+",
+    );
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let code = written(&import);
+    assert!(
+        code.contains(
+            "    for turn in range(0, 1000000):
+        if n < 9 and close[n] > open:
+            n = n + 1
+        else:
+            break
+"
+        ),
+        "{code}"
+    );
+    assert!(code.contains("i = 6 - turn_2 * 2"), "{code}");
+}
+
+#[test]
+fn loops_that_cannot_be_followed_are_not_guessed() {
+    for (rules, why) in [
+        (
+            "n = 5\nx = 0\nfor i = 0 to n\n    if i == 2\n        n := 1\n    x += 1\nif x > 1\n    strategy.close('L')",
+            "changes how far it goes",
+        ),
+        (
+            "x = 0\nfor i = 0 to 9\n    if close > open\n        if i == 2\n            continue\n        x += 1\n    x += 2\nif x > 1\n    strategy.close('L')",
+            "skips to the next turn",
+        ),
+        (
+            "x = 0\nfor i = 0 to 9 by hour\n    x += 1\nif x > 1\n    strategy.close('L')",
+            "steps",
+        ),
+    ] {
+        let import = convert(&format!("strategy.entry('L', strategy.long)\n{rules}\n"));
+        assert!(!import.report.can_start(), "{rules}");
+        let lines = &import.report.lines;
+        let found = |line: &flinttrade_strategy_import::Line| {
+            line.reasons.iter().any(|reason| reason.contains(why))
+        };
+        assert!(lines.iter().any(found), "{rules}: {lines:#?}");
+    }
+}
+
+#[test]
+fn a_loop_that_never_ends_stops_the_strategy() {
+    let import = convert(
+        "n = 0
+while close > 0
+    n += 1
+if n > 3
+    strategy.entry('L', strategy.long)
+",
+    );
+    let file = import.strategy.unwrap();
+    let mut runner = Runner::new(&file, InstrumentId::new(Exchange::Nse, "2885").unwrap()).unwrap();
+    let account = Account {
+        position: None,
+        waiting: Vec::new(),
+        equity: None,
+        lot_size: Decimal::ONE,
+    };
+    let candle = common::candles().remove(0);
+    let answer = runner.on_candle(&candle, &account, &[]);
+    assert_eq!(answer.unwrap_err(), RunError::TooMuchWork);
 }
 
 #[test]
@@ -285,7 +368,14 @@ fn leaving_a_loop_early_is_never_lost() {
     let import = convert(
         "n = 0\nfor i = 0 to 5\n    if close[i] < open[i]\n        continue\n    n += 1\nif n > 3\n    strategy.entry('L', strategy.long)",
     );
-    assert!(!import.report.can_start(), "{}", written(&import));
+    assert!(import.report.can_start(), "{:#?}", import.report);
+    let code = written(&import);
+    let turns = "        if close[i] < open[i]:
+            pass
+        else:
+            n = n + 1
+";
+    assert!(code.contains(turns), "{code}");
     // One that only draws stops nothing.
     let import = convert(
         "x = 0\nfor i = 0 to 5\n    if close[i] < open[i]\n        continue\n    x += 1\nplot(x)\nif close > open\n    strategy.entry('L', strategy.long)",

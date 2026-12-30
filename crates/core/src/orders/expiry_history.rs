@@ -12,13 +12,13 @@
 use std::sync::OnceLock;
 
 use serde::Deserialize;
-use time::{Date, Duration, Month, Weekday};
+use time::{Date, Duration, Month, Time, Weekday};
 
 use super::expiry::{last_weekday_of_month, previous_trading_day, weekday_from_monday};
-use super::{OrderError, parse_date};
+use super::{OrderError, parse_date, round_paise, rule_files};
+use crate::Decimal;
 
 const TABLE_NAME: &str = "expiry_history.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/expiry_history.json");
 
 const NSE_VENUES: &[&str] = &["NFO", "NSE_FO", "NSE_FNO"];
 const BSE_VENUES: &[&str] = &["BFO", "BSE_FO", "BSE_FNO"];
@@ -107,7 +107,7 @@ struct WeekdayRow {
 }
 
 #[derive(Debug)]
-struct Table {
+pub(super) struct Table {
     weekdays: Vec<WeekdayRow>,
     settlement: Vec<(Settlement, Dates)>,
 }
@@ -119,7 +119,7 @@ fn invalid(detail: String) -> OrderError {
     }
 }
 
-fn parse_table(json: &str) -> Result<Table, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<Table, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     if raw.version != 1 {
         return Err(invalid(format!("version {}", raw.version)));
@@ -160,7 +160,7 @@ static TABLE: OnceLock<Result<Table, OrderError>> = OnceLock::new();
 
 fn table() -> Result<&'static Table, OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -203,7 +203,7 @@ fn rows(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn expiry_weekday(
     underlying: &str,
     exchange: &str,
@@ -233,7 +233,7 @@ fn scheduled_monthly(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn monthly_expiry(
     underlying: &str,
     exchange: &str,
@@ -252,7 +252,7 @@ pub fn monthly_expiry(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn next_weekly_expiry(
     underlying: &str,
     exchange: &str,
@@ -306,7 +306,7 @@ pub fn next_weekly_expiry(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse or leaves
+/// [`OrderError::TableInvalid`] if the table did not parse or leaves
 /// the date out.
 pub fn final_settlement(on: Date) -> Result<Settlement, OrderError> {
     table()?
@@ -315,4 +315,99 @@ pub fn final_settlement(on: Date) -> Result<Settlement, OrderError> {
         .find(|(_, dates)| dates.hold(on))
         .map(|(method, _)| *method)
         .ok_or_else(|| invalid(format!("no settlement method on {on}")))
+}
+
+/// One minute of the cash market's trading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MinuteCandle {
+    /// When the minute began, in India.
+    pub start: Time,
+    /// The highest price.
+    pub high: Decimal,
+    /// The lowest price.
+    pub low: Decimal,
+    /// The last price.
+    pub close: Decimal,
+    /// The shares traded; zero throughout for an index.
+    pub volume: Decimal,
+}
+
+/// The first day on which an index's daily close, by then the closing
+/// auction's, was not also the level its contracts settled at.
+const CLOSE_AND_SETTLEMENT_PART: Date = time::macros::date!(2026 - 12 - 07);
+
+/// Whether contracts on an index that expired on `on` settled at the index's
+/// official daily close.
+///
+/// They did until 6 December 2026: the close was the average of the last half
+/// hour, and then the closing auction's level. Checked on the exchanges' files
+/// for NSE and BSE indices from June to December 2026. A share's daily close
+/// was not always its settlement price, and may since have been divided by a
+/// split.
+#[must_use]
+pub fn index_settles_at_its_close(on: Date) -> bool {
+    on < CLOSE_AND_SETTLEMENT_PART
+}
+
+/// What an index or stock contract expiring on `on` settled at, worked out
+/// from the underlying's one-minute `candles` of that day.
+///
+/// The exchange averages the trades from 15:00 to 15:30; this weights each
+/// minute's typical price by its volume, or evenly for an index, which has no
+/// volume. So it is an estimate. Use the exchange's own level where it is
+/// known (`SttlmPric` in its daily file), and the daily close where
+/// [`index_settles_at_its_close`].
+///
+/// Against 120 share expiries of June and July 2026 it was 0.007% away in the
+/// middle case and 0.036% at most. Against five NSE indices it was up to 23
+/// points away. Candles must hold the prices of that day, not ones divided by
+/// a later split.
+///
+/// `None` when a minute is missing, doubled or impossible, and for the days
+/// on which the closing auction set the price, which candles do not show.
+///
+/// # Errors
+///
+/// As [`final_settlement`].
+pub fn settlement_estimate(
+    on: Date,
+    candles: &[MinuteCandle],
+) -> Result<Option<Decimal>, OrderError> {
+    if final_settlement(on)? != Settlement::LastHalfHour {
+        return Ok(None);
+    }
+    Ok(last_half_hour_average(candles).map(round_paise))
+}
+
+fn last_half_hour_average(candles: &[MinuteCandle]) -> Option<Decimal> {
+    let mut seen = [false; 30];
+    let (mut traded, mut value, mut plain) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+    for candle in candles {
+        let minute = usize::from(candle.start.minute());
+        if candle.start.hour() != 15 || minute >= seen.len() {
+            continue;
+        }
+        let possible = candle.low > Decimal::ZERO
+            && (candle.low..=candle.high).contains(&candle.close)
+            && candle.volume >= Decimal::ZERO;
+        if !possible || std::mem::replace(&mut seen[minute], true) {
+            return None;
+        }
+        let typical = candle
+            .high
+            .checked_add(candle.low)?
+            .checked_add(candle.close)?
+            .checked_div(Decimal::from(3))?;
+        plain = plain.checked_add(typical)?;
+        traded = traded.checked_add(candle.volume)?;
+        value = value.checked_add(typical.checked_mul(candle.volume)?)?;
+    }
+    if seen.contains(&false) {
+        return None;
+    }
+    if traded.is_zero() {
+        plain.checked_div(Decimal::from(30))
+    } else {
+        value.checked_div(traded)
+    }
 }

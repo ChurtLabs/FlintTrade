@@ -8,7 +8,7 @@
 //! again every [`RETRY`] until it is there, and new orders on that exchange's
 //! futures and options are refused meanwhile. A file held for the day is
 //! checked for a correction every [`REFRESH`]. A file that has not changed is
-//! not downloaded again. Nothing is kept on disk.
+//! not downloaded again.
 //!
 //! The stocks in the day's F&O ban come from NSE's own list, asked for at the
 //! same times. Its heading says the day it is for. The shares Upstox takes
@@ -71,7 +71,7 @@ const FILE_LIMIT: u64 = 512 << 20;
 
 /// How the files' servers are told who asks. Upstox's answers 403 to a
 /// caller that does not say.
-const CALLER: &str = "FlintTrade";
+pub(crate) const CALLER: &str = "FlintTrade";
 
 /// Reads the files from one address.
 #[derive(Debug, Clone)]
@@ -95,6 +95,11 @@ pub enum Fetched<T> {
 fn changed_on(changed: &HeaderValue) -> Option<Date> {
     let at: SystemTime = httpdate::parse_http_date(changed.to_str().ok()?).ok()?;
     Some(IstDateTime::from_offset(OffsetDateTime::from(at)).date())
+}
+
+/// A packed instrument file's rows.
+pub(crate) fn unpacked(packed: &[u8]) -> Option<Vec<u8>> {
+    unpack(packed, FILE_LIMIT)
 }
 
 fn unpack(packed: &[u8], limit: u64) -> Option<Vec<u8>> {
@@ -137,7 +142,7 @@ impl ContractFiles {
         })
     }
 
-    /// What `read` makes of the file `name`, unless it has not changed since
+    /// What `read` makes of the packed file `name`, unless it has not changed since
     /// `held`.
     async fn fetch<T: Send + 'static>(
         &self,
@@ -173,7 +178,7 @@ impl ContractFiles {
             .and_then(|changed| changed_on(&changed).map(|day| (changed, day)))
             .ok_or("the file has no date")?;
         let packed = whole(response, PACKED_LIMIT).await?;
-        let file = tokio::task::spawn_blocking(move || read(&unpack(&packed, FILE_LIMIT)?))
+        let file = tokio::task::spawn_blocking(move || read(&packed))
             .await
             .ok()
             .flatten()
@@ -396,7 +401,7 @@ pub async fn keep_loaded(
         files,
         exchange.code().to_owned(),
         clock,
-        |file| ContractListing::from_upstox(file).ok(),
+        |packed| ContractListing::from_upstox(&unpacked(packed)?).ok(),
         move |day, listing| listings.load(exchange, day, listing),
     )
     .await;
@@ -414,15 +419,16 @@ pub async fn keep_intraday_loaded(
         files,
         format!("{}_MIS", exchange.code()),
         clock,
-        move |file| IntradayShares::from_upstox(exchange, file),
+        move |packed| IntradayShares::from_upstox(exchange, &unpacked(packed)?),
         move |day, shares| listings.load_intraday(exchange, day, shares),
     )
     .await;
 }
 
-/// Hands `load` what `read` makes of the file `name`, each time it changes.
-/// Why a file could not be read is said in the log, once until it changes.
-async fn keep<T: Send + 'static>(
+/// Hands `load` what `read` makes of the packed file `name`, each time it
+/// changes, forever. Why a file could not be read is said in the log, once
+/// until it changes.
+pub(crate) async fn keep<T: Send + 'static>(
     files: ContractFiles,
     name: String,
     clock: Arc<dyn Clock>,
@@ -520,9 +526,7 @@ mod tests {
     #[tokio::test]
     async fn the_file_server_is_told_who_asks() {
         let files = ContractFiles::new(&file_server().await).expect("files");
-        let fetched = files
-            .fetch("NSE", None, |file: &[u8]| Some(file.to_vec()))
-            .await;
+        let fetched = files.fetch("NSE", None, unpacked).await;
         assert!(
             matches!(&fetched, Fetched::File(_, _, file) if file == b"[]"),
             "{fetched:?}"

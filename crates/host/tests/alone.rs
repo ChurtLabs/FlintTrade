@@ -1,0 +1,88 @@
+//! The host with no Python behind it, run as the user's computer runs it.
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+
+fn start(home: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_flinttrade-host"))
+        .args(["--listen", "127.0.0.1:0", "--stop-with-stdin"])
+        .env_clear()
+        .env("HOME", home)
+        .env("APPDATA", home)
+        .env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").unwrap_or_default(),
+        )
+        .env("FLINTTRADE_WORKSPACE_DIR", home.join("flinttrade"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start")
+}
+
+fn ask(address: &str, line: &str, body: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("connect");
+    write!(
+        stream,
+        "{line} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("send");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("answer");
+    let status = answer
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("status");
+    (status, answer)
+}
+
+#[test]
+fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut host = start(home.path());
+    let mut lines = BufReader::new(host.stdout.take().expect("stdout")).lines();
+    let address = loop {
+        let line = lines.next().expect("ready before the end").expect("line");
+        if let Some(address) = line.strip_prefix("FLINTTRADE_HOST_READY listen=") {
+            break address.to_owned();
+        }
+    };
+
+    let (status, answer) = ask(&address, "GET /healthz", "");
+    assert_eq!(status, 200, "{answer}");
+    let (status, answer) = ask(&address, "GET /v1/auth/status", "");
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("\"is_setup\":false"), "{answer}");
+    let (status, answer) = ask(&address, "GET /api/v1/positions", "");
+    assert_eq!(status, 503, "{answer}");
+    assert!(answer.contains("not in this version yet"), "{answer}");
+    // The broker accounts are Rust's, and want a session.
+    let upstox = r#"{"adapter_id":"upstox","account_id":"main"}"#;
+    let (status, answer) = ask(&address, "POST /api/v1/native/oauth/start", upstox);
+    assert_eq!(status, 401, "{answer}");
+    // The host's own link to Flask stays shut too.
+    let (status, _) = ask(&address, "POST /api/v1/orders/place", "{}");
+    assert_eq!(status, 503);
+
+    // One FlintTrade to a workspace.
+    let second = start(home.path()).wait_with_output().expect("second");
+    assert!(!second.status.success());
+
+    host.kill().expect("stop");
+    host.wait().expect("ended");
+    // Stopped like that, it still leaves a workspace the next one opens.
+    let mut again = start(home.path());
+    let ready = BufReader::new(again.stdout.take().expect("stdout"))
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.starts_with("FLINTTRADE_HOST_READY"));
+    assert!(ready);
+    // The desk is gone: so is the host, in order.
+    drop(again.stdin.take());
+    assert!(again.wait().expect("ended").success());
+}

@@ -33,6 +33,11 @@ _PRIVATE_ROOTS = frozenset(
         "node_modules",
         "contracts",
         "engine-sandbox",
+        # The Rust host's prices and calendars, which its own backup covers.
+        "recordings",
+        "candles",
+        "calendars",
+        "python-box",
     }
 )
 _DATABASES = frozenset(
@@ -60,6 +65,7 @@ _DATABASES = frozenset(
         "historify_queue.db",
         "ditto_accounts.sqlite",
         "shortcuts.duckdb",
+        "strategies.db",
     }
 )
 _SECURITY_MEMBERS = frozenset(
@@ -84,6 +90,7 @@ _WORKSPACE_MEMBERS = frozenset(
     {
         "workspace.json",
         "workspace.brokers.bak.json",
+        "recorder.json",
         ".migration.lock",
         ".lmstudio-retirement.transaction.json",
         *(f"workspace.{version}.bak.json" for version in MIGRATIONS),

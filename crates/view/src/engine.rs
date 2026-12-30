@@ -356,6 +356,18 @@ pub mod route {
         format!("{STRATEGY_FILES}/{id}")
     }
 
+    /// Every version of a saved strategy.
+    #[must_use]
+    pub fn strategy_versions(id: i64) -> String {
+        format!("{STRATEGY_FILES}/{id}/versions")
+    }
+
+    /// One version of a saved strategy.
+    #[must_use]
+    pub fn strategy_version(id: i64, number: i64) -> String {
+        format!("{STRATEGY_FILES}/{id}/versions/{number}")
+    }
+
     /// Brings a removed strategy back.
     #[must_use]
     pub fn strategy_restore(id: i64) -> String {
@@ -780,6 +792,10 @@ pub struct PriceFuture {
     /// Units in one lot of it, as the broker lists the contract: a
     /// Practice order is a whole number of these.
     pub lot_size: u32,
+    /// The step its prices move in, in rupees as text: `0.05`. `None` when
+    /// it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_step: Option<String>,
 }
 
 /// The nearest option expiry's contracts.
@@ -805,6 +821,10 @@ pub struct PriceContract {
     pub kind: String,
     /// `NFO:50110`.
     pub instrument: String,
+    /// The step its prices move in, in rupees as text: `0.05`. `None` when
+    /// it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_step: Option<String>,
 }
 
 /// [`route::PRICE_SHARES`]'s answer, inside an [`Answer`] whose status is
@@ -826,6 +846,10 @@ pub struct PriceShare {
     pub company: String,
     /// FlintTrade's id for its live prices, `NSE:INE002A01018`.
     pub instrument: String,
+    /// The step its prices move in, in rupees as text: `0.05`. `None` when
+    /// it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_step: Option<String>,
 }
 
 /// One message of [`route::PRICE_STREAM`]: the `data` of one server-sent
@@ -2118,6 +2142,22 @@ pub struct SavedStrategy {
     pub created_ms: i64,
     /// When the latest version was saved.
     pub updated_ms: i64,
+}
+
+/// What the versions of a saved strategy are read as.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyVersions {
+    /// The newest first.
+    pub versions: Vec<StrategyVersion>,
+}
+
+/// One version of a saved strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrategyVersion {
+    /// Its number, from 1.
+    pub number: i64,
+    /// When it was saved.
+    pub saved_ms: i64,
 }
 
 /// What saving a strategy answers.

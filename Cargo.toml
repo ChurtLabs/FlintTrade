@@ -24,6 +24,8 @@ flinttrade-brokers = { path = "crates/brokers" }
 flinttrade-engine = { path = "crates/engine" }
 flinttrade-studio = { path = "crates/studio" }
 flinttrade-strategy = { path = "crates/strategy" }
+# Without the ONNX scorer: these crates use only its Perpetual models.
+flinttrade-models = { path = "crates/models", default-features = false }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
@@ -126,6 +128,13 @@ opt-level = 3
 # The rounds are generic code, so they are compiled in the crate that asks for
 # them and not in the crates above.
 [profile.dev.package.flinttrade-store]
+opt-level = 3
+
+# A backup's passphrase: scrypt, some 256 MiB and a second.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
 opt-level = 3
 
 [profile.release]

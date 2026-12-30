@@ -1,6 +1,6 @@
 //! FlintTrade's tabular models.
 //!
-//! Two kinds of model live here, each beside a FlintTrade manifest that pins
+//! Three kinds of model live here, each beside a FlintTrade manifest that pins
 //! the model file by its SHA-256 and names its features and class labels:
 //!
 //! - **Perpetual models** ([`perpetual`]): the signal model and the
@@ -10,6 +10,8 @@
 //!   model text and its [`perpetual::NativeManifest`];
 //!   [`PerpetualModel::load`] refuses a file whose bytes, features or
 //!   classes do not match the manifest, before anything is scored.
+//! - **Number models** ([`regress`]): Perpetual again, answering a number
+//!   instead of a class. The volatility forecaster uses one.
 //! - **ONNX models** (the `onnx` feature, on by default): the CatBoost stock
 //!   advisor and the backtest's scikit-learn regime forest are trained in
 //!   Python and exported to ONNX. [`TabularModel`] runs an exported model
@@ -36,6 +38,7 @@ pub mod jobs;
 #[cfg(feature = "onnx")]
 mod onnx;
 pub mod perpetual;
+pub mod regress;
 
 use std::collections::BTreeSet;
 

@@ -13,12 +13,15 @@ flinttrade-strategy = { workspace = true }
 pinewasm_parse = { workspace = true }
 pinewasm_span = { workspace = true }
 pinewasm_syntax = { workspace = true }
+# Excel's workbooks and NinjaTrader's exports. Zip is already in the lock.
+quick-xml = { version = "0.41.0", default-features = false }
 ruff_python_ast = { workspace = true }
 ruff_python_parser = { workspace = true }
 ruff_text_size = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

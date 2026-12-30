@@ -121,6 +121,7 @@ mod tests {
             symbol: symbol.to_owned(),
             company: " A Company ".to_owned(),
             instrument: format!("{exchange}:X"),
+            price_step: None,
         }
     }
 

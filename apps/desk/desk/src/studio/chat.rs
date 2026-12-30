@@ -601,7 +601,8 @@ const fn problem_of_failure(failure: &Failure) -> Problem {
     }
 }
 
-fn problem_of_stream(failure: &StreamFailure) -> Problem {
+/// What to say when a stream could not be read.
+pub fn problem_of_stream(failure: &StreamFailure) -> Problem {
     match failure {
         StreamFailure::NotRunning | StreamFailure::Secure => Problem::NoAnswer,
         StreamFailure::TimedOut => Problem::TimedOut,

@@ -1,9 +1,11 @@
 //! The Strategies window: a strategy brought in from another platform, with
-//! what became of every line of its script, and the strategies saved.
+//! what became of every line of its script, the strategies saved, and the
+//! editor one is changed or made in ([`crate::strategy_editor`]).
 //!
 //! A script is pasted or opened from a file, converted on this computer
 //! ([`flinttrade_desk_core::import_view`]) and never run. That needs no
-//! engine. Saving one, and the list of saved ones, go through the engine
+//! engine. For a platform without a reader, an AI can draft it once the
+//! person sends it ([`crate::draft_ask`]). Saving one, and the list of saved ones, go through the engine
 //! link with the session the System section signs in with.
 //!
 //! Nothing here starts a strategy or sends an order. A save is sent once;
@@ -15,7 +17,7 @@ use std::sync::Arc;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_desk_core::import_view::{
-    self, Ask, CANDLES, Group, MOST_BYTES, Mark, PLATFORMS, Platform, Reading, Verdict,
+    self, Answer, Ask, CANDLES, Found, Group, MOST_BYTES, Mark, Origin, Reading, Verdict,
 };
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
@@ -23,22 +25,24 @@ use flinttrade_screens::tracking::{
     page::{Field, Look, MenuGroup, MenuItem, NotedField, Page, Part},
     script::{Finding, Findings, Line, Script},
 };
-use flinttrade_strategy::file::CandleSize;
+use flinttrade_strategy::{StrategyFile, file::CandleSize};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::SavedStrategy;
-use flinttrade_view::words::strategies as w;
+use flinttrade_view::words::{strategies as w, strategy_editor as ew};
 use gpui_kit::*;
 
 use crate::{
     app::Desk,
+    draft_ask::{self, DraftAsk},
     engine::{
         EngineLink, Reader,
-        client::{Kept, LinkError},
+        client::{Kept, LinkError, OpenedStrategy, StrategyChange},
     },
     page::{Builder, button, column, note, tab},
     screen_host::{self, Mount, ScreenPanel},
     settings_panel::Section,
     shortcuts::{CloseStrategies, STRATEGIES_CONTEXT},
+    strategy_editor::{self, Editor, Versions, Wants},
 };
 
 /// How tall the script's box is, in lines.
@@ -50,6 +54,9 @@ const MOST_LISTED: usize = 200;
 /// The longest script put in the box: a longer one from a file is converted
 /// whole without showing it there.
 const MOST_IN_BOX: usize = 100_000;
+
+/// Back to the script and what was asked.
+pub const CHANGE: &str = press::CHANGE;
 
 /// What the window's menu, boxes and buttons post.
 mod press {
@@ -71,6 +78,11 @@ mod press {
     pub const AGAIN: &str = "read-again";
     pub const REMOVE: &str = "remove:";
     pub const UNDO: &str = "undo";
+    pub const EDITOR: &str = "part:editor";
+    pub const NEW: &str = "new-strategy";
+    pub const CHANGE_SAVED: &str = "change:";
+    pub const KEEP: &str = "keep-editing";
+    pub const DISCARD: &str = "discard-changes";
 }
 
 /// The window's parts.
@@ -78,6 +90,38 @@ mod press {
 enum Place {
     Saved,
     Import,
+    Editor,
+}
+
+/// What waits for the person to say what becomes of unsaved changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    /// Another strategy is to open; `None` is a new one.
+    For(Option<i64>),
+    /// The window is to close.
+    Close,
+}
+
+impl Leaving {
+    fn page(self, name: &str, b: &mut Builder) {
+        b.place("leaving")
+            .title("title", &ew::unsaved(name))
+            .controls(
+                "leave",
+                vec![
+                    button(press::KEEP, ew::KEEP_EDITING, Look::Primary, false),
+                    button(
+                        press::DISCARD,
+                        match self {
+                            Self::For(_) => ew::DISCARD,
+                            Self::Close => ew::CLOSE_ANYWAY,
+                        },
+                        Look::Outline,
+                        false,
+                    ),
+                ],
+            );
+    }
 }
 
 /// A box's text, and when the box should take it again.
@@ -100,7 +144,11 @@ struct Form {
     script: Typed,
     /// The file the script came from, when it is too long for the box.
     file: Option<String>,
-    platform: Option<Platform>,
+    /// What the file showed it is from.
+    opened_as: Option<Origin>,
+    /// What was left behind in the file.
+    notes: Vec<String>,
+    platform: Option<Origin>,
     candle: CandleSize,
     step: Typed,
     error: Option<&'static str>,
@@ -114,6 +162,8 @@ impl Default for Form {
         Self {
             script: Typed::default(),
             file: None,
+            opened_as: None,
+            notes: Vec::new(),
             platform: None,
             candle: CandleSize::Minutes(5),
             step: Typed::default(),
@@ -128,17 +178,34 @@ impl Form {
     fn ask(&self) -> Ask {
         Ask {
             source: self.script.text.clone(),
-            platform: self.platform,
+            platform: self.platform.or(self.opened_as),
             candle: self.candle,
             step: self.step.text.clone(),
         }
     }
 
     /// Takes a script from a file.
-    fn opened(&mut self, name: &str, text: String) {
+    fn opened(&mut self, name: &str, found: Found) {
+        let text = found.text;
         self.error = None;
+        self.opened_as = found.source.map(Origin::Drafted);
+        self.notes = found.notes;
         self.file = (text.len() > MOST_IN_BOX).then(|| w::opened(name, text.lines().count()));
         self.script.put(text);
+    }
+
+    /// Takes what is in the box. Emptied, it is no longer the file's.
+    fn typed(&mut self, text: String) {
+        if text.is_empty() {
+            self.forget_file();
+        }
+        self.script.text = text;
+    }
+
+    fn forget_file(&mut self) {
+        self.file = None;
+        self.opened_as = None;
+        self.notes.clear();
     }
 
     fn page(&self, b: &mut Builder) {
@@ -172,53 +239,69 @@ impl Form {
         if self.file.is_some() {
             from.push(button(press::PASTE, w::PASTE_INSTEAD, Look::Ghost, false));
         }
+        for (i, note) in self.notes.iter().enumerate() {
+            b.quiet(&format!("file-note-{i}"), note);
+        }
         b.controls("from", from)
             .heading("platform-title", w::FROM, None);
-        let mut platforms = vec![tab(
+        let platform = |origin: Origin| {
+            tab(
+                &format!("{}{}", press::PLATFORM, origin.code()),
+                origin.words(),
+                self.platform == Some(origin),
+            )
+        };
+        let (read, drafted): (Vec<_>, Vec<_>) =
+            Origin::all().partition(|origin| matches!(origin, Origin::Read(_)));
+        let any = tab(
             &format!("{}any", press::PLATFORM),
             w::WORK_IT_OUT,
             self.platform.is_none(),
-        )];
-        platforms.extend(PLATFORMS.iter().map(|(platform, code, name)| {
-            tab(
-                &format!("{}{code}", press::PLATFORM),
-                name,
-                self.platform == Some(*platform),
-            )
-        }));
-        b.controls("platforms", platforms)
-            .heading("candle-title", w::CANDLE, None)
-            .controls(
-                "candles",
-                CANDLES
-                    .iter()
-                    .map(|candle| {
-                        tab(
-                            &format!("{}{candle}", press::CANDLE),
-                            &candle_words(*candle),
-                            self.candle == *candle,
-                        )
-                    })
-                    .chain([note(w::CANDLE_DETAIL, Tone::Muted)])
-                    .collect(),
-            )
-            .pair(
-                "options",
-                vec![NotedField {
-                    id: press::STEP.to_owned(),
-                    field: Field {
-                        label: Some(w::STEP.to_owned()),
-                        hint: "0.05".to_owned(),
-                        value: Some(self.step.text.clone()),
-                        reset: self.step.reset,
-                        numeric: true,
-                        submit: Some(press::CONVERT.to_owned()),
-                        error: self.error.filter(|_| self.bad_step).map(str::to_owned),
-                        ..Field::default()
-                    },
-                    note: Some(w::STEP_DETAIL.to_owned()),
-                }],
-            );
+        );
+        b.controls(
+            "platforms",
+            std::iter::once(any)
+                .chain(read.into_iter().map(platform))
+                .collect(),
+        )
+        .controls(
+            "drafted",
+            std::iter::once(note(w::WITH_AI, Tone::Muted))
+                .chain(drafted.into_iter().map(platform))
+                .collect(),
+        )
+        .heading("candle-title", w::CANDLE, None)
+        .controls(
+            "candles",
+            CANDLES
+                .iter()
+                .map(|candle| {
+                    tab(
+                        &format!("{}{candle}", press::CANDLE),
+                        &candle_words(*candle),
+                        self.candle == *candle,
+                    )
+                })
+                .chain([note(w::CANDLE_DETAIL, Tone::Muted)])
+                .collect(),
+        )
+        .pair(
+            "options",
+            vec![NotedField {
+                id: press::STEP.to_owned(),
+                field: Field {
+                    label: Some(w::STEP.to_owned()),
+                    hint: "0.05".to_owned(),
+                    value: Some(self.step.text.clone()),
+                    reset: self.step.reset,
+                    numeric: true,
+                    submit: Some(press::CONVERT.to_owned()),
+                    error: self.error.filter(|_| self.bad_step).map(str::to_owned),
+                    ..Field::default()
+                },
+                note: Some(w::STEP_DETAIL.to_owned()),
+            }],
+        );
         if let Some(error) = self.error.filter(|_| !self.bad_step) {
             b.small("error", error, Tone::Bad);
         }
@@ -342,7 +425,13 @@ impl Outcome {
     }
 
     fn page(&self, b: &mut Builder, signed_in: bool) {
+        let is_draft = self.reading.report.is_draft;
         let (headline, detail, tone) = match self.reading.verdict() {
+            Verdict::None if is_draft => {
+                (w::DRAFT_NONE.to_owned(), w::DRAFT_NONE_DETAIL, Tone::Bad)
+            }
+            Verdict::Changed(n) if is_draft => (w::draft_changed(n), w::CHANGED_DETAIL, Tone::Warn),
+            Verdict::Same if is_draft => (w::DRAFT_SAME.to_owned(), w::DRAFT_UNPROVEN, Tone::Warn),
             Verdict::None => (w::NONE.to_owned(), w::NONE_DETAIL, Tone::Bad),
             Verdict::Blocked(n) => (w::blocked(n), w::BLOCKED_DETAIL, Tone::Bad),
             Verdict::Changed(n) => (w::changed(n), w::CHANGED_DETAIL, Tone::Warn),
@@ -357,15 +446,16 @@ impl Outcome {
                 tone
             },
         );
-        let name = PLATFORMS
-            .iter()
-            .find(|(platform, _, _)| *platform == self.reading.platform)
-            .map_or("", |(_, _, name)| name);
+        let from = import_view::platform_name(self.reading.platform.code());
         b.controls(
             "about",
             vec![
                 button(press::CHANGE, w::CHANGE_SCRIPT, Look::Outline, false),
-                note(w::read_as(name), Tone::Muted),
+                if is_draft {
+                    note(from, Tone::Warn)
+                } else {
+                    note(w::read_as(&from), Tone::Muted)
+                },
             ],
         );
         for (i, words) in self.reading.report.notes.iter().enumerate() {
@@ -447,6 +537,8 @@ struct Shelf {
     removed: Option<(i64, String)>,
     /// What went wrong with a change.
     fault: Option<String>,
+    /// One is being opened.
+    opening: bool,
 }
 
 impl Shelf {
@@ -466,6 +558,9 @@ impl Shelf {
         }
         if let Some(fault) = &self.fault {
             b.warning("fault", fault);
+        }
+        if self.opening {
+            b.quiet("opening", w::OPENING);
         }
         match &self.list {
             List::Idle => needs_engine(b),
@@ -489,12 +584,19 @@ impl Shelf {
             List::Read(list) if list.is_empty() => {
                 b.empty("none", w::NO_SAVED, w::NO_SAVED_DETAIL).controls(
                     "go-import",
-                    vec![button(press::IMPORT, w::IMPORT_TITLE, Look::Primary, false)],
+                    vec![
+                        button(press::NEW, w::NEW, Look::Primary, false),
+                        button(press::IMPORT, w::IMPORT_TITLE, Look::Outline, false),
+                    ],
                 );
             }
             List::Read(list) => {
-                b.table("list", saved_table(list))
-                    .quiet("list-detail", w::SAVED_DETAIL);
+                b.controls(
+                    "make",
+                    vec![button(press::NEW, w::NEW, Look::Outline, false)],
+                )
+                .table("list", saved_table(list))
+                .quiet("list-detail", w::SAVED_DETAIL);
             }
         }
     }
@@ -528,6 +630,10 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
             figures(w::COL_SAVED, 200.0),
             Column {
                 end: true,
+                ..column("", 70.0, false)
+            },
+            Column {
+                end: true,
                 ..column("", 90.0, false)
             },
         ],
@@ -537,7 +643,7 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
                 let from = saved
                     .platform
                     .as_deref()
-                    .map_or(w::MADE_HERE, import_view::platform_name);
+                    .map_or_else(|| w::MADE_HERE.to_owned(), import_view::platform_name);
                 vec![
                     Cell::plain(saved.name.clone()),
                     Cell::toned(from, Tone::Muted),
@@ -548,6 +654,11 @@ fn saved_table(list: &[SavedStrategy]) -> Table {
                             .unwrap_or_default(),
                         Tone::Muted,
                     ),
+                    Cell {
+                        text: w::EDIT.to_owned(),
+                        press: Some(format!("{}{}", press::CHANGE_SAVED, saved.id)),
+                        ..Cell::default()
+                    },
                     Cell {
                         text: w::REMOVE.to_owned(),
                         press: Some(format!("{}{}", press::REMOVE, saved.id)),
@@ -580,25 +691,28 @@ const fn mark_words(mark: Mark) -> &'static str {
     }
 }
 
-fn candle_words(candle: CandleSize) -> String {
+/// A candle's length in words.
+pub fn candle_words(candle: CandleSize) -> String {
     w::candle(match candle {
         CandleSize::Minutes(minutes) => Some(minutes),
         CandleSize::Day | CandleSize::Week => None,
     })
 }
 
-fn menu(place: Place) -> Vec<MenuGroup> {
+fn menu(place: Place, editing: Option<&str>) -> Vec<MenuGroup> {
     let item = |id: &str, label: &str, at| MenuItem {
         id: id.to_owned(),
         label: label.to_owned(),
         chosen: place == at,
     };
+    let mut items = vec![
+        item(press::IMPORT, w::IMPORT, Place::Import),
+        item(press::SAVED, w::SAVED, Place::Saved),
+    ];
+    items.extend(editing.map(|name| item(press::EDITOR, name, Place::Editor)));
     vec![MenuGroup {
         title: w::MENU.to_owned(),
-        items: vec![
-            item(press::IMPORT, w::IMPORT, Place::Import),
-            item(press::SAVED, w::SAVED, Place::Saved),
-        ],
+        items,
     }]
 }
 
@@ -607,17 +721,47 @@ fn menu(place: Place) -> Vec<MenuGroup> {
 /// # Errors
 ///
 /// What to say when it is too long or is not text.
-fn read_file(path: &PathBuf) -> Result<(String, String), &'static str> {
+fn read_file(path: &PathBuf) -> Result<(String, Found), &'static str> {
     let long = |size: u64| size > MOST_BYTES as u64;
     if std::fs::metadata(path).is_ok_and(|file| long(file.len())) {
         return Err(w::TOO_LONG);
     }
-    let text = std::fs::read_to_string(path).map_err(|_| w::NOT_TEXT)?;
+    let bytes = std::fs::read(path).map_err(|_| w::NOT_TEXT)?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Ok((name, text))
+    let found = import_view::files::read(&name, &bytes).map_err(import_view::file_words)?;
+    Ok((name, found))
+}
+
+/// What saves `strategy` as a new one, made here.
+fn new_body(strategy: &StrategyFile) -> Vec<u8> {
+    serde_json::json!({ "strategy": strategy })
+        .to_string()
+        .into_bytes()
+}
+
+/// Puts what the engine said to a save of `file` in the editor.
+fn answer_save(
+    editor: &mut Editor,
+    file: &StrategyFile,
+    result: Result<Kept<StrategyChange>, LinkError>,
+) {
+    use strategy_editor::Save;
+    editor.save = match result {
+        Ok(Kept::Done(StrategyChange::Saved(saved))) => {
+            editor.saved(saved.id, saved.version, file);
+            return;
+        }
+        Ok(Kept::Done(StrategyChange::Newer(latest))) => Save::Newer(latest),
+        Ok(Kept::Refused(why)) => Save::Refused(why.into_iter().collect()),
+        Ok(Kept::NotKept) => {
+            Save::Refused(vec![w::NOT_KEPT.to_owned(), w::NOT_KEPT_DETAIL.to_owned()])
+        }
+        Ok(Kept::Unknown) => Save::Unknown,
+        Err(_) => Save::Refused(Vec::new()),
+    };
 }
 
 /// The Strategies window's root view.
@@ -627,7 +771,19 @@ pub struct StrategiesView {
     place: Place,
     form: Form,
     outcome: Option<Outcome>,
+    /// A script an AI may draft, until its answer is in.
+    draft: Option<(Entity<DraftAsk>, [Subscription; 2])>,
     shelf: Shelf,
+    /// The strategy open in the editor.
+    editor: Option<Editor>,
+    /// Counts the strategies opened, so an answer for one never lands in
+    /// another.
+    opened: u64,
+    leaving: Option<Leaving>,
+    /// A saved strategy or its versions being read.
+    fetch: Option<Task<()>>,
+    /// The window's height at the last draw, in points.
+    height: f32,
     /// A script being opened or converted.
     work: Option<Task<()>>,
     /// The list being read.
@@ -652,13 +808,24 @@ impl StrategiesView {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |this, cx| this.may_close(cx))
+                .unwrap_or(true)
+        });
         let mut this = Self {
             desk,
             focus,
             place: Place::Import,
             form: Form::default(),
             outcome: None,
+            draft: None,
             shelf: Shelf::default(),
+            editor: None,
+            opened: 0,
+            leaving: None,
+            fetch: None,
+            height: 0.0,
             work: None,
             reading: None,
             change: None,
@@ -689,7 +856,11 @@ impl StrategiesView {
             None => {
                 if self.read_with.take().is_some() {
                     self.reading = None;
+                    self.fetch = None;
                     self.shelf = Shelf::default();
+                    if let Some(editor) = &mut self.editor {
+                        editor.versions = Versions::Closed;
+                    }
                 }
             }
         }
@@ -765,7 +936,7 @@ impl StrategiesView {
             };
             let _ = this.update(cx, |this, cx| {
                 match read {
-                    Ok((name, text)) => this.form.opened(&name, text),
+                    Ok((name, found)) => this.form.opened(&name, found),
                     Err(why) => {
                         this.form.error = Some(why);
                         this.form.bad_step = false;
@@ -786,13 +957,25 @@ impl StrategiesView {
         let ask = self.form.ask();
         let job = cx
             .background_executor()
-            .spawn(async move { import_view::read(&ask).map(Outcome::new) });
+            .spawn(async move { import_view::read(&ask) });
         self.work = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.form.converting = false;
                 match result {
-                    Ok(outcome) => this.outcome = Some(outcome),
+                    Ok(Answer::Read(reading)) => this.outcome = Some(Outcome::new(*reading)),
+                    Ok(Answer::AskAi(draft)) => {
+                        let ask = cx.new(|cx| DraftAsk::new(&this.desk, *draft, cx));
+                        let subs = [
+                            cx.observe(&ask, |_, _, cx| cx.notify()),
+                            cx.subscribe(&ask, |this, _, reading: &Reading, cx| {
+                                this.outcome = Some(Outcome::new(reading.clone()));
+                                this.draft = None;
+                                cx.notify();
+                            }),
+                        ];
+                        this.draft = Some((ask, subs));
+                    }
                     Err(error) => {
                         this.form.bad_step = error == import_view::AskError::Step;
                         this.form.error = Some(error.words());
@@ -907,24 +1090,276 @@ impl StrategiesView {
         cx.notify();
     }
 
+    /// Whether the window may close now. With unsaved changes the person is
+    /// asked first.
+    fn may_close(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        let unsaved = self.editor.as_ref().is_some_and(Editor::unsaved);
+        if unsaved {
+            self.leaving = Some(Leaving::Close);
+            cx.notify();
+        }
+        !unsaved
+    }
+
+    fn edit(&mut self, editor: Editor) {
+        self.opened += 1;
+        self.editor = Some(editor);
+        self.place = Place::Editor;
+        self.shelf.done = None;
+        self.shelf.removed = None;
+        self.shelf.fault = None;
+    }
+
+    /// Opens strategy `id` in the editor, or a new one. With unsaved changes
+    /// there the person is asked first.
+    fn open(&mut self, id: Option<i64>, cx: &mut Context<'_, Self>) {
+        if let Some(editor) = &self.editor {
+            if id.is_some() && editor.id == id {
+                self.place = Place::Editor;
+                return;
+            }
+            if editor.unsaved() {
+                self.leaving = Some(Leaving::For(id));
+                return;
+            }
+        }
+        self.open_now(id, cx);
+    }
+
+    fn open_now(&mut self, id: Option<i64>, cx: &mut Context<'_, Self>) {
+        let Some(id) = id else {
+            self.fetch = None;
+            self.shelf.opening = false;
+            self.edit(Editor::new());
+            return;
+        };
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        self.place = Place::Saved;
+        self.shelf.opening = true;
+        self.shelf.fault = None;
+        let generation = reader.generation;
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.strategy_file(&reader.session, id, None) });
+        self.fetch = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.shelf.opening = false;
+                match this.opened_file(generation, result, cx) {
+                    Ok(file) => {
+                        // Changes made while it was on its way are not lost.
+                        if this.editor.as_ref().is_some_and(Editor::unsaved) {
+                            this.leaving = Some(Leaving::For(Some(id)));
+                        } else {
+                            this.edit(Editor::open(file.id, file.version, &file.strategy));
+                        }
+                    }
+                    Err(why) => this.shelf.fault = Some(why),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The strategy the engine answered with, or what to say.
+    fn opened_file(
+        &self,
+        generation: u64,
+        result: Result<Kept<OpenedStrategy>, LinkError>,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<OpenedStrategy, String> {
+        match result {
+            Ok(Kept::Done(file)) => Ok(file),
+            Ok(Kept::Refused(Some(why))) => Err(why),
+            Ok(_) => Err(w::NOT_OPENED.to_owned()),
+            Err(error) => {
+                self.failed(generation, &error, cx);
+                Err(w::NOT_OPENED.to_owned())
+            }
+        }
+    }
+
+    /// Does what the editor asked for.
+    fn serve(&mut self, wants: Wants, cx: &mut Context<'_, Self>) {
+        match wants {
+            Wants::Nothing => {}
+            Wants::Save => self.save_edited(cx),
+            Wants::Versions => self.read_versions(cx),
+            Wants::Version(number) => self.read_version(number, cx),
+        }
+    }
+
+    fn read_versions(&mut self, cx: &mut Context<'_, Self>) {
+        let reader = self.reader(cx);
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let (Some(reader), Some(id)) = (reader, editor.id) else {
+            editor.versions = Versions::Closed;
+            return;
+        };
+        let (generation, opened) = (reader.generation, self.opened);
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.strategy_versions(&reader.session, id) });
+        self.fetch = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                let versions = match result {
+                    Ok(Kept::Done(list)) => Versions::Read(list.versions),
+                    Ok(_) => Versions::Unread,
+                    Err(error) => {
+                        this.failed(generation, &error, cx);
+                        Versions::Unread
+                    }
+                };
+                if let Some(editor) = this.editor.as_mut().filter(|_| this.opened == opened)
+                    && editor.versions == Versions::Reading
+                {
+                    editor.versions = versions;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Reads version `number` into the editor: one newer than the draft
+    /// takes its place, an older one is a change to it.
+    fn read_version(&mut self, number: i64, cx: &mut Context<'_, Self>) {
+        let (Some(reader), Some(id)) = (
+            self.reader(cx),
+            self.editor.as_ref().and_then(|editor| editor.id),
+        ) else {
+            return;
+        };
+        let (generation, opened) = (reader.generation, self.opened);
+        let job = cx.background_executor().spawn(async move {
+            reader
+                .client
+                .strategy_file(&reader.session, id, Some(number))
+        });
+        self.fetch = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                let read = this.opened_file(generation, result, cx);
+                if let Some(editor) = this.editor.as_mut().filter(|_| this.opened == opened) {
+                    match read {
+                        Ok(file) if file.version > editor.version => {
+                            *editor = Editor::open(file.id, file.version, &file.strategy);
+                        }
+                        Ok(file) => editor.put_version(file.version, &file.strategy),
+                        Err(why) => editor.trouble = Some(why),
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Saves the strategy in the editor, once.
+    fn save_edited(&mut self, cx: &mut Context<'_, Self>) {
+        if self.change.is_some() {
+            return;
+        }
+        let Some(reader) = self.reader(cx) else {
+            return;
+        };
+        let opened = self.opened;
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let Some(file) = editor.to_save().cloned() else {
+            return;
+        };
+        editor.save = strategy_editor::Save::Saving;
+        let (id, after) = (editor.id, editor.version);
+        let generation = reader.generation;
+        let sent = file.clone();
+        let job = cx.background_executor().spawn(async move {
+            match id {
+                Some(id) => reader
+                    .client
+                    .change_strategy(&reader.session, id, after, &sent),
+                None => reader
+                    .client
+                    .save_strategy(&reader.session, &new_body(&sent))
+                    .map(|kept| match kept {
+                        Kept::Done(saved) => Kept::Done(StrategyChange::Saved(saved)),
+                        Kept::Refused(why) => Kept::Refused(why),
+                        Kept::NotKept => Kept::NotKept,
+                        Kept::Unknown => Kept::Unknown,
+                    }),
+            }
+        });
+        self.change = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.change = None;
+                if let Err(error) = &result {
+                    this.failed(generation, error, cx);
+                }
+                if let Some(editor) = this.editor.as_mut().filter(|_| this.opened == opened) {
+                    answer_save(editor, &file, result);
+                }
+                this.read_list(cx);
+            });
+        }));
+    }
+
     fn page(&self, cx: &App) -> Page {
         let signed_in = self.link(cx).read(cx).reader().is_some();
         let mut b = Builder::window();
-        b.menu(menu(self.place));
-        match (self.place, &self.outcome) {
-            (Place::Saved, _) => self.shelf.page(&mut b),
-            (Place::Import, Some(outcome)) => outcome.page(&mut b, signed_in),
-            (Place::Import, None) => self.form.page(&mut b),
+        b.menu(menu(self.place, self.editor.as_ref().map(Editor::name)));
+        match (self.leaving, &self.editor, self.place, &self.outcome) {
+            (Some(leaving), Some(editor), ..) => leaving.page(editor.name(), &mut b),
+            (_, Some(editor), Place::Editor, _) => editor.page(&mut b, signed_in, self.height),
+            (_, _, Place::Import, Some(outcome)) => outcome.page(&mut b, signed_in),
+            (_, _, Place::Import, None) => match &self.draft {
+                Some((ask, _)) => ask.read(cx).page(&mut b, cx),
+                None => self.form.page(&mut b),
+            },
+            (_, _, Place::Saved | Place::Editor, _) => self.shelf.page(&mut b),
         }
         b.finish()
     }
 
-    fn press(&mut self, id: &str, cx: &mut Context<'_, Self>) {
-        if let Some(code) = id.strip_prefix(press::PLATFORM) {
-            self.form.platform = PLATFORMS
-                .iter()
-                .find(|(_, known, _)| *known == code)
-                .map(|(platform, _, _)| *platform);
+    /// Goes on with what waited for the unsaved changes, without them.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        match self.leaving.take() {
+            Some(Leaving::For(id)) => {
+                self.editor = None;
+                self.open_now(id, cx);
+            }
+            Some(Leaving::Close) => window.remove_window(),
+            None => {}
+        }
+    }
+
+    fn press(&mut self, id: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // Going anywhere else is going on with the draft.
+        if id != press::DISCARD {
+            self.leaving = None;
+        }
+        if let Some(id) = id.strip_prefix(strategy_editor::PREFIX) {
+            let wants = self
+                .editor
+                .as_mut()
+                .map_or(Wants::Nothing, |editor| editor.press(id));
+            self.serve(wants, cx);
+        } else if id.starts_with(draft_ask::PREFIX) {
+            let ask = self.draft.as_ref().map(|(ask, _)| ask.clone());
+            let wants = ask.map(|ask| ask.update(cx, |ask, cx| ask.press(id, cx)));
+            if wants == Some(draft_ask::Wants::Studio) {
+                self.desk.update(cx, |desk, cx| desk.open_studio(cx));
+            }
+        } else if let Some(id) = id.strip_prefix(press::CHANGE_SAVED) {
+            if let Ok(id) = id.parse() {
+                self.open(Some(id), cx);
+            }
+        } else if let Some(code) = id.strip_prefix(press::PLATFORM) {
+            self.form.platform = Origin::from_code(code);
         } else if let Some(code) = id.strip_prefix(press::CANDLE) {
             if let Some(candle) = CandleSize::from_code(code) {
                 self.form.candle = candle;
@@ -957,13 +1392,19 @@ impl StrategiesView {
                     self.place = Place::Saved;
                     self.read_list(cx);
                 }
+                press::EDITOR | press::KEEP => self.place = Place::Editor,
+                press::NEW => self.open(None, cx),
+                press::DISCARD => self.leave(window, cx),
                 press::OPEN_FILE => self.open_file(cx),
                 press::PASTE => {
-                    self.form.file = None;
+                    self.form.forget_file();
                     self.form.script.put(String::new());
                 }
                 press::CONVERT => self.convert(cx),
-                press::CHANGE if self.change.is_none() => self.outcome = None,
+                press::CHANGE if self.change.is_none() => {
+                    self.outcome = None;
+                    self.draft = None;
+                }
                 press::SAVE => self.save(cx),
                 press::OPEN_SYSTEM => self
                     .desk
@@ -986,19 +1427,27 @@ impl ScreenPanel for StrategiesView {
         Screen::Page(Box::new(self.page(cx)))
     }
 
-    fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
         match action {
             Action::Field { id, text } => match id.as_str() {
-                press::SCRIPT => self.form.script.text = text,
+                press::SCRIPT => self.form.typed(text),
                 press::STEP => self.form.step.text = text,
                 press::NAME => {
                     if let Some(outcome) = &mut self.outcome {
                         outcome.name.text = text;
                     }
                 }
-                _ => {}
+                id => {
+                    if let Some((id, editor)) = id
+                        .strip_prefix(strategy_editor::PREFIX)
+                        .zip(self.editor.as_mut())
+                    {
+                        editor.field(id, text);
+                        cx.notify();
+                    }
+                }
             },
-            Action::Press { id } => self.press(&id, cx),
+            Action::Press { id } => self.press(&id, window, cx),
             _ => {}
         }
     }
@@ -1014,6 +1463,7 @@ impl Focusable for StrategiesView {
 
 impl Render for StrategiesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.height = f32::from(window.viewport_size().height);
         let appearance = self.desk.read(cx).appearance.clone();
         let theme = appearance.read(cx).look.theme;
         let look = crate::practice_frame::current(theme, cx);
@@ -1024,7 +1474,11 @@ impl Render for StrategiesView {
             .id("strategies")
             .key_context(STRATEGIES_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(|_: &CloseStrategies, window, _| window.remove_window())
+            .on_action(cx.listener(|this, _: &CloseStrategies, window, cx| {
+                if this.may_close(cx) {
+                    window.remove_window();
+                }
+            }))
             .size_full()
             .child(shown)
             .into_any_element();
@@ -1043,7 +1497,22 @@ mod tests {
     fn outcome(more: &str) -> Outcome {
         let mut form = Form::default();
         form.script.text = format!("{CROSS}{more}");
-        Outcome::new(import_view::read(&form.ask()).expect("read"))
+        Outcome::new(reading(&form))
+    }
+
+    fn reading(form: &Form) -> Reading {
+        match import_view::read(&form.ask()) {
+            Ok(Answer::Read(reading)) => *reading,
+            other => panic!("not read: {other:?}"),
+        }
+    }
+
+    fn text(text: &str) -> Found {
+        Found {
+            text: text.to_owned(),
+            source: None,
+            notes: Vec::new(),
+        }
     }
 
     fn page(draw: impl FnOnce(&mut Builder)) -> Page {
@@ -1102,12 +1571,44 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn a_draft_never_reads_as_flinttrade_s_own_work() {
+        for more in ["", "strategy.risk.max_position_size(3)\n"] {
+            let mut drafted = outcome(more);
+            let mut reading = Reading::clone(&drafted.reading);
+            reading.report.is_draft = true;
+            reading.platform = Origin::from_code("excel").expect("known");
+            drafted.reading = Arc::new(reading);
+            let shown = serde_json::to_string(&page(|b| drafted.page(b, true))).expect("json");
+            assert!(shown.contains(&w::drafted_from(w::EXCEL)));
+            assert!(!shown.contains(w::SAME));
+            assert_eq!(shown.contains(w::DRAFT_UNPROVEN), more.is_empty());
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_workbook_stays_one_until_the_box_is_emptied() {
+        let mut form = Form::default();
+        form.opened(
+            "a.xlsx",
+            Found {
+                source: Some(import_view::Source::Excel),
+                ..text("A1 = 1")
+            },
+        );
+        assert_eq!(form.ask().platform, Origin::from_code("excel"));
+        form.typed("A1 = 2".to_owned());
+        assert_eq!(form.ask().platform, Origin::from_code("excel"));
+        form.typed(String::new());
+        assert_eq!(form.ask().platform, None);
+    }
+
+    #[::core::prelude::v1::test]
     fn a_long_file_is_kept_whole_and_not_put_in_the_box() {
         let mut form = Form::default();
-        form.opened("short.pine", CROSS.to_owned());
+        form.opened("short.pine", text(CROSS));
         assert!(find(&page(|b| form.page(b)), press::SCRIPT).is_some());
         let long = "a\n".repeat(MOST_IN_BOX);
-        form.opened("long.pine", long.clone());
+        form.opened("long.pine", text(&long));
         let shown = page(|b| form.page(b));
         assert!(find(&shown, press::SCRIPT).is_none());
         assert!(matches!(
@@ -1128,12 +1629,13 @@ mod tests {
         };
         assert_eq!(
             read_file(&write("a.pine", b"plot(close)")),
-            Ok(("a.pine".to_owned(), "plot(close)".to_owned()))
+            Ok(("a.pine".to_owned(), text("plot(close)")))
         );
         assert_eq!(
             read_file(&write("b", &[0xff, 0xfe, 0x00])),
             Err(w::NOT_TEXT)
         );
+        assert_eq!(read_file(&write("d.ex5", b"EX5")), Err(w::COMPILED));
         assert_eq!(
             read_file(&write("c", &vec![b'a'; MOST_BYTES + 1])),
             Err(w::TOO_LONG)
@@ -1142,7 +1644,7 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn the_saved_list_says_where_each_came_from_and_offers_only_to_remove() {
+    fn the_saved_list_says_where_each_came_from_and_offers_no_start() {
         let saved = |id, platform: Option<&str>| SavedStrategy {
             id,
             name: format!("Strategy {id}"),
@@ -1152,7 +1654,11 @@ mod tests {
             updated_ms: 1_798_000_000_000,
         };
         let shelf = Shelf {
-            list: List::Read(vec![saved(7, Some("pine")), saved(3, None)]),
+            list: List::Read(vec![
+                saved(7, Some("pine")),
+                saved(3, None),
+                saved(2, Some("excel")),
+            ]),
             ..Shelf::default()
         };
         let shown = page(|b| shelf.page(b));
@@ -1161,8 +1667,11 @@ mod tests {
         };
         assert_eq!(table.rows[0][1].text, w::PINE);
         assert_eq!(table.rows[1][1].text, w::MADE_HERE);
-        assert_eq!(table.rows[0][4].press.as_deref(), Some("remove:7"));
-        assert!(buttons(&shown).is_empty());
+        assert_eq!(table.rows[2][1].text, w::drafted_from(w::EXCEL));
+        assert_eq!(table.rows[0][4].press.as_deref(), Some("change:7"));
+        assert_eq!(table.rows[0][5].press.as_deref(), Some("remove:7"));
+        assert_eq!(table.rows[0].len(), 6);
+        assert_eq!(buttons(&shown), [press::NEW]);
     }
 
     #[::core::prelude::v1::test]
@@ -1175,7 +1684,46 @@ mod tests {
             page(|b| shelf.page(b))
         };
         assert!(find(&at(List::NotKept), "not-kept").is_some());
-        assert_eq!(buttons(&at(List::Read(Vec::new()))), [press::IMPORT]);
+        assert_eq!(
+            buttons(&at(List::Read(Vec::new()))),
+            [press::NEW, press::IMPORT]
+        );
         assert_eq!(buttons(&at(List::Idle)), [press::OPEN_SYSTEM]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_answer_to_a_save_is_told_apart_in_the_editor() {
+        use flinttrade_view::engine::StrategySaved;
+        use strategy_editor::Save;
+        let answered = |result| {
+            let mut editor = Editor::new();
+            editor.save = Save::Saving;
+            let file = StrategyFile::new("New strategy", CandleSize::Minutes(5));
+            answer_save(&mut editor, &file, result);
+            (editor.id, editor.save)
+        };
+        let saved = StrategyChange::Saved(StrategySaved { id: 4, version: 1 });
+        assert_eq!(
+            answered(Ok(Kept::Done(saved))),
+            (Some(4), Save::Done(ew::saved_version(1)))
+        );
+        let newer = StrategyChange::Newer(3);
+        assert_eq!(answered(Ok(Kept::Done(newer))).1, Save::Newer(3));
+        assert_eq!(answered(Ok(Kept::Unknown)), (None, Save::Unknown));
+        for result in [Ok(Kept::NotKept), Err(LinkError::NotRunning)] {
+            assert!(matches!(answered(result), (None, Save::Refused(_))));
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn leaving_unsaved_changes_is_the_persons_choice() {
+        for (leaving, words) in [
+            (Leaving::For(None), ew::DISCARD),
+            (Leaving::Close, ew::CLOSE_ANYWAY),
+        ] {
+            let shown = page(|b| leaving.page("Cross", b));
+            assert_eq!(buttons(&shown), [press::KEEP, press::DISCARD]);
+            assert!(serde_json::to_string(&shown).expect("json").contains(words));
+        }
     }
 }

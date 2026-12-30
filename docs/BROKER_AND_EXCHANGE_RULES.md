@@ -178,3 +178,17 @@ begin. An earlier date is unknown, and is never given today's weekday.
 
 Contracts settle on the 15:00 to 15:30 average of the cash market, except from
 3 August to 6 December 2026, when they settled on the closing auction price.
+The exchanges publish the level of each expiry as `SttlmPric` in their daily
+F&O files, and that is the one to use. Without it, an index expiry up to
+6 December 2026 settled at the index's daily close, and
+`settlement_estimate` works out the others from one-minute candles, to about
+0.01% for a share. It is an estimate and must be shown as one.
+
+## Newer tables without a new version
+
+The tables in `crates/core/data/orders` are built into the app.
+`orders::rule_files` can use a newer set in their place, from the program's
+start. It refuses a set that is not whole, that holds something this version
+does not know, or that has lost a rule, a charge, a broker or a message this
+version relies on; the built-in tables then stay. So a rule that ends is given
+an end date and is never deleted. Nothing fetches a newer set yet.

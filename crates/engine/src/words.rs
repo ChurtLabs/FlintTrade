@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::orders::freeze::index_underlying;
-use flinttrade_core::orders::rules::{MarketBand, RuleResult, RuleValue, TABLE_JSON, rule_by_id};
+use flinttrade_core::orders::rules::{MarketBand, RuleResult, RuleValue, rule_by_id, table_text};
 use flinttrade_core::safety::Refusal as SafetyRefusal;
 use flinttrade_core::safety::overtrading::OvertradingRefusal;
 use rust_decimal::RoundingStrategy;
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 fn messages() -> &'static serde_json::Map<String, Value> {
     static MESSAGES: OnceLock<serde_json::Map<String, Value>> = OnceLock::new();
     MESSAGES.get_or_init(|| {
-        serde_json::from_str::<Value>(TABLE_JSON)
+        serde_json::from_str::<Value>(table_text())
             .ok()
             .and_then(|table| table.get("messages").and_then(Value::as_object).cloned())
             .unwrap_or_default()

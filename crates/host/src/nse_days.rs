@@ -1,0 +1,563 @@
+//! What NSE's daily files say of past days, and BSE's of its contracts: how
+//! much of each share's trading was delivered, each future's and option's
+//! settlement price, and companies'
+//! dividends, splits, bonuses, board meetings and results days.
+//!
+//! - `GET /api/v1/prices/delivery?symbol=ITC&from=2026-12-01&to=2026-12-28`
+//! - `GET /api/v1/prices/settlement?contract=NFO:NIFTY:2026-12-29:26000:CE&from=...&to=...`
+//! - `GET /api/v1/prices/events?symbol=IOC&from=...&to=...`, where the days are
+//!   those NSE told of the events, which happen on days of their own
+//!
+//! All answer from the workspace ([`flinttrade_store::delivery`],
+//! [`flinttrade_store::settlement`], [`flinttrade_store::events`]) and download the exchange's file for each day
+//! never downloaded, one file for the whole market. A day whose file could
+//! not be had is named in the answer as missing, never given as zero.
+
+use std::io::Read as _;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
+
+use flinttrade_core::codes::Exchange;
+use flinttrade_core::data::nse_delivery::{self, Delivery};
+use flinttrade_core::data::nse_events::{self, Event, EventKind, Terms};
+use flinttrade_core::data::nse_settlement::{self, Settlement};
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::orders::nse_daily::DailyFileError;
+use flinttrade_engine::Response as Answer;
+use flinttrade_engine::jwt::JwtVerifier;
+use flinttrade_engine::session::{Session, session};
+use flinttrade_store::candles::CandlesError;
+use flinttrade_store::delivery::{Delivered, Deliveries};
+use flinttrade_store::events::{Events, Told};
+use flinttrade_store::settlement::{Settled, Settlements};
+use http::{Method, Request, Response, StatusCode};
+use hyper::body::Incoming;
+use serde_json::{Value, json};
+use time::format_description::well_known::Iso8601;
+use time::macros::{format_description, time};
+use time::{Date, Time, Weekday};
+
+use crate::engine;
+use crate::link::decode;
+use crate::listed::{refuse, success};
+use crate::nse_lists::NseArchive;
+use crate::prices::hub::Clock;
+use crate::prices::query;
+use crate::proxy::Body;
+
+/// Where BSE publishes its daily files.
+pub const BSE_FILES: &str = "https://www.bseindia.com";
+/// The delivery figures' path.
+pub const DELIVERY_PATH: &str = "/api/v1/prices/delivery";
+/// The settlement prices' path.
+pub const SETTLEMENT_PATH: &str = "/api/v1/prices/settlement";
+/// The companies' events' path.
+pub const EVENTS_PATH: &str = "/api/v1/prices/events";
+/// The most bytes a file may unpack to.
+const FILE_LIMIT: u64 = 64 << 20;
+/// The most days in one answer.
+const DAYS: i64 = 31;
+/// From when a day's own file is looked for.
+const MADE_FROM: Time = time!(18:00);
+/// How old a day with no file is before it counts as one NSE did not trade.
+const LATE: i64 = 2;
+/// The wait after each file.
+const PACE: Duration = Duration::from_millis(250);
+
+type Kept<T> = Result<T, CandlesError>;
+
+/// One kind of daily file, and the store it fills.
+trait Daily: Send + Sized + 'static {
+    /// One row of the file.
+    type Row: Send;
+    /// What the store gives for one share or contract on one day.
+    type Found: Send;
+
+    /// Whether NSE's files can have `name` in them.
+    fn covers(name: &str) -> bool;
+    fn path(day: Date) -> String;
+    /// Whether `file` is a web page sent in place of a file not there.
+    fn is_page(_file: &[u8]) -> bool {
+        false
+    }
+    /// The day the file is of and its rows, or why it does not read.
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Self::Row>), String>;
+    fn open(workspace: &Path) -> Kept<Self>;
+    fn save(&mut self, day: Date, at: IstDateTime, rows: &[Self::Row]) -> Kept<()>;
+    fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>>;
+    fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Self::Found>>;
+}
+
+impl Daily for Deliveries {
+    type Row = Delivery;
+    type Found = Delivered;
+
+    fn covers(_: &str) -> bool {
+        true
+    }
+
+    fn path(day: Date) -> String {
+        let (year, month, day) = day.to_calendar_date();
+        let month = u8::from(month);
+        format!("products/content/sec_bhavdata_full_{day:02}{month:02}{year:04}.csv")
+    }
+
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Delivery>), String> {
+        nse_delivery::from_nse(&String::from_utf8_lossy(&file)).map_err(unread)
+    }
+
+    fn open(workspace: &Path) -> Kept<Self> {
+        Self::open(workspace)
+    }
+
+    fn save(&mut self, day: Date, at: IstDateTime, rows: &[Delivery]) -> Kept<()> {
+        self.save(day, at, rows)
+    }
+
+    fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>> {
+        self.missing(days)
+    }
+
+    fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Delivered>> {
+        self.read(name, days, as_of)
+    }
+}
+
+/// The settlement prices of BSE, or of NSE.
+struct Settling<const BSE: bool>(Settlements);
+
+impl<const BSE: bool> Daily for Settling<BSE> {
+    type Row = Settlement;
+    type Found = Settled;
+
+    fn covers(name: &str) -> bool {
+        name.starts_with(if BSE { "BFO:" } else { "NFO:" })
+    }
+
+    fn path(day: Date) -> String {
+        let (year, month, day) = day.to_calendar_date();
+        let day = format!("{year:04}{:02}{day:02}", u8::from(month));
+        if BSE {
+            format!("download/Bhavcopy/Derivative/BhavCopy_BSE_FO_0_0_0_{day}_F_0000.CSV")
+        } else {
+            format!("content/fo/BhavCopy_NSE_FO_0_0_0_{day}_F_0000.csv.zip")
+        }
+    }
+
+    fn is_page(file: &[u8]) -> bool {
+        BSE && file.trim_ascii_start().starts_with(b"<!DOCTYPE")
+    }
+
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Settlement>), String> {
+        if BSE {
+            let text = String::from_utf8_lossy(&file);
+            return nse_settlement::from_exchange(&text, Exchange::Bfo).map_err(unread);
+        }
+        let files = unpack(file, |_| true).ok_or(PACKED)?;
+        let [(_, text)] = files.as_slice() else {
+            return Err(PACKED.to_owned());
+        };
+        nse_settlement::from_exchange(text, Exchange::Nfo).map_err(unread)
+    }
+
+    fn open(workspace: &Path) -> Kept<Self> {
+        if BSE {
+            Settlements::open_bse(workspace).map(Self)
+        } else {
+            Settlements::open(workspace).map(Self)
+        }
+    }
+
+    fn save(&mut self, day: Date, at: IstDateTime, rows: &[Settlement]) -> Kept<()> {
+        self.0.save(day, at, rows)
+    }
+
+    fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>> {
+        self.0.missing(days)
+    }
+
+    fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Settled>> {
+        self.0.read(name, days, as_of)
+    }
+}
+
+impl Daily for Events {
+    type Row = Event;
+    type Found = Told;
+
+    fn covers(_: &str) -> bool {
+        true
+    }
+
+    fn path(day: Date) -> String {
+        let (year, month, day) = day.to_calendar_date();
+        let (year, month) = (year.rem_euclid(100), u8::from(month));
+        format!("archives/equities/bhavcopy/pr/PR{day:02}{month:02}{year:02}.zip")
+    }
+
+    fn parse(file: Vec<u8>) -> Result<(Date, Vec<Event>), String> {
+        let files = unpack(file, |name| dated(name).is_some()).ok_or(PACKED)?;
+        let of = |kind| {
+            let mut named = files.iter().filter_map(|(name, text)| {
+                let (of, day) = dated(name)?;
+                (of == kind).then_some((day, text.as_str()))
+            });
+            named.next().filter(|_| named.next().is_none())
+        };
+        let (Some((day, actions)), Some((met, meetings)), Some((said, announcements))) =
+            (of("bc"), of("bm"), of("an"))
+        else {
+            return Err("a file is not in it".to_owned());
+        };
+        if met != day || said != day {
+            return Err("its files are of different days".to_owned());
+        }
+        let events = nse_events::from_nse(day, actions, meetings, announcements);
+        events.map(|events| (day, events)).map_err(unread)
+    }
+
+    fn open(workspace: &Path) -> Kept<Self> {
+        Self::open(workspace)
+    }
+
+    fn save(&mut self, day: Date, at: IstDateTime, rows: &[Event]) -> Kept<()> {
+        self.save(day, at, rows)
+    }
+
+    fn missing(&self, days: (Date, Date)) -> Kept<Vec<Date>> {
+        self.missing(days)
+    }
+
+    fn read(&self, name: &str, days: (Date, Date), as_of: IstDateTime) -> Kept<Vec<Told>> {
+        self.read(name, days, as_of)
+    }
+}
+
+/// Which of the three files read `name` is, and of which day: `bc28122026.csv`,
+/// or `Bc140624.csv` as they were named until 2025.
+fn dated(name: &str) -> Option<(&'static str, Date)> {
+    const NAMED: [(&str, &str); 3] = [("bc", ".csv"), ("bm", ".txt"), ("an", ".txt")];
+    let name = name.to_ascii_lowercase();
+    let (kind, day) = NAMED.into_iter().find_map(|(kind, ending)| {
+        let day = name.strip_prefix(kind)?.strip_suffix(ending)?;
+        Some((kind, day))
+    })?;
+    let day = match day.len() {
+        6 => format!("{}20{}", day.get(..4)?, day.get(4..)?),
+        _ => day.to_owned(),
+    };
+    let day = Date::parse(&day, format_description!("[day][month][year]")).ok()?;
+    Some((kind, day))
+}
+
+const PACKED: &str = "it does not unpack";
+
+/// The name and text of each file `wanted` in the zip `file`; `None` when it
+/// does not unpack or they are too large.
+fn unpack(file: Vec<u8>, wanted: impl Fn(&str) -> bool) -> Option<Vec<(String, String)>> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(file)).ok()?;
+    let mut left = FILE_LIMIT;
+    let mut found = Vec::new();
+    for at in 0..archive.len() {
+        let packed = archive.by_index(at).ok()?;
+        let name = packed.name().ok()?.into_owned();
+        if !wanted(&name) {
+            continue;
+        }
+        let mut text = Vec::new();
+        packed.take(left + 1).read_to_end(&mut text).ok()?;
+        left = left.checked_sub(u64::try_from(text.len()).ok()?)?;
+        found.push((name, String::from_utf8_lossy(&text).into_owned()));
+    }
+    Some(found)
+}
+
+fn unread(error: DailyFileError) -> String {
+    let (fault, line) = (error.fault.code(), error.line);
+    format!("it does not read ({fault} on line {line})")
+}
+
+/// The figures of one workspace.
+struct Figures<T> {
+    archive: NseArchive,
+    clock: Arc<dyn Clock>,
+    workspace: PathBuf,
+    /// Opened on the first ask.
+    store: Arc<std::sync::Mutex<Option<T>>>,
+    /// One download at a time, so two asks never fetch the same day.
+    downloading: tokio::sync::Mutex<()>,
+}
+
+impl<T: Daily> Figures<T> {
+    fn new(base: &str, clock: Arc<dyn Clock>, workspace: &Path) -> anyhow::Result<Self> {
+        Ok(Self {
+            archive: NseArchive::new(base)?,
+            clock,
+            workspace: workspace.to_path_buf(),
+            store: Arc::default(),
+            downloading: tokio::sync::Mutex::default(),
+        })
+    }
+
+    /// Runs `work` on the store, off the runtime. `None` when it refuses,
+    /// which is said in the log.
+    async fn with_store<A: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut T) -> Kept<A> + Send + 'static,
+    ) -> Option<A> {
+        let store = Arc::clone(&self.store);
+        let workspace = self.workspace.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
+            let open = match store.take() {
+                Some(open) => open,
+                None => T::open(&workspace)?,
+            };
+            work(store.insert(open))
+        })
+        .await
+        .ok()?
+        .inspect_err(|error: &CandlesError| {
+            eprintln!("flinttrade-host: the exchanges' daily figures: {error}")
+        })
+        .ok()
+    }
+
+    /// Downloads and keeps `day`'s file. `Ok(None)` when the store refuses.
+    async fn download(&self, day: Date) -> Result<Option<()>, String> {
+        let asked_at = self.clock.now();
+        let path = T::path(day);
+        let failed = |why: String| format!("{path} could not be read, {why}");
+        let file = self.archive.download(&path).await.map_err(failed)?;
+        // A page does not say why there is no file, so only a weekend is taken
+        // as a day without trading; any other day stays missing.
+        let page = file.as_deref().is_some_and(T::is_page);
+        if page && !matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday) {
+            return Ok(Some(()));
+        }
+        let file = file.filter(|_| !page);
+        let read = tokio::task::spawn_blocking(move || file.map(T::parse).transpose());
+        let read = read
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()))
+            .map_err(failed)?;
+        // NSE can send the last session's file for a day it did not trade.
+        let rows = match read {
+            Some((made, rows)) if made == day => rows,
+            _ if (asked_at.date() - day).whole_days() >= LATE => Vec::new(),
+            _ => return Ok(Some(())),
+        };
+        Ok(self
+            .with_store(move |store| store.save(day, asked_at, &rows))
+            .await)
+    }
+
+    /// Downloads the days of `days` not kept yet.
+    async fn fill(&self, days: (Date, Date)) -> Option<()> {
+        let _one = self.downloading.lock().await;
+        let now = self.clock.now();
+        for day in self.with_store(move |store| store.missing(days)).await? {
+            if day == now.date() && now.time() < MADE_FROM {
+                continue;
+            }
+            match self.download(day).await {
+                Ok(kept) => kept?,
+                Err(why) => {
+                    eprintln!("flinttrade-host: the exchange's {why}");
+                    break;
+                }
+            }
+            tokio::time::sleep(PACE).await;
+        }
+        Some(())
+    }
+
+    /// The figures of `name`, and the days with no file.
+    async fn read(&self, name: String, days: (Date, Date)) -> Option<(Vec<T::Found>, Vec<Date>)> {
+        self.fill(days).await?;
+        let as_of: IstDateTime = self.clock.now();
+        self.with_store(move |store| Ok((store.read(&name, days, as_of)?, store.missing(days)?)))
+            .await
+    }
+}
+
+/// What an ask names under `key`, in capitals, and its days; `None` when it
+/// does not read.
+fn parse(text: Option<&str>, key: &str, today: Date) -> Option<(String, (Date, Date))> {
+    let values = query(text)?;
+    let value = |name| decode(values.get(name)?, true);
+    let day = |name| Date::parse(&value(name)?, &Iso8601::DATE).ok();
+    let named = value(key)?.trim().to_uppercase();
+    let (from, to) = (day("from")?, day("to")?);
+    let fits = !named.is_empty() && from <= to && to <= today && (to - from).whole_days() < DAYS;
+    fits.then_some((named, (from, to)))
+}
+
+/// The routes.
+#[derive(Clone)]
+pub struct DailyRoutes {
+    delivery: Arc<Figures<Deliveries>>,
+    settlement: Arc<Figures<Settling<false>>>,
+    bse_settlement: Arc<Figures<Settling<true>>>,
+    events: Arc<Figures<Events>>,
+    verifier: Arc<JwtVerifier>,
+}
+
+impl std::fmt::Debug for DailyRoutes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DailyRoutes").finish_non_exhaustive()
+    }
+}
+
+impl DailyRoutes {
+    /// The routes over the figures of the workspace at `root`, downloaded
+    /// from NSE at `base` and BSE at `bse`, for its operator.
+    ///
+    /// # Errors
+    ///
+    /// When the secure connection cannot be set up on this computer.
+    pub fn new(base: &str, bse: &str, clock: Arc<dyn Clock>, root: &Path) -> anyhow::Result<Self> {
+        Ok(Self {
+            delivery: Arc::new(Figures::new(base, Arc::clone(&clock), root)?),
+            settlement: Arc::new(Figures::new(base, Arc::clone(&clock), root)?),
+            bse_settlement: Arc::new(Figures::new(bse, Arc::clone(&clock), root)?),
+            events: Arc::new(Figures::new(base, clock, root)?),
+            verifier: Arc::new(engine::verifier(root)),
+        })
+    }
+
+    /// Whether `method` on `path` is answered here.
+    #[must_use]
+    pub fn serves(method: &Method, path: &str) -> bool {
+        method == Method::GET && [DELIVERY_PATH, SETTLEMENT_PATH, EVENTS_PATH].contains(&path)
+    }
+
+    /// Answers one of the routes for a client at `peer`.
+    pub async fn handle(&self, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+        let query = request.uri().query().map(str::to_owned);
+        let request = match engine::read(request, &peer.ip().to_string()).await {
+            Ok(request) => request,
+            Err(refused) => return *refused,
+        };
+        let path = request.path.clone();
+        let verifier = Arc::clone(&self.verifier);
+        // The session check reads files, so off the runtime.
+        let signed_in = tokio::task::spawn_blocking(move || {
+            session(verifier.as_ref(), &request)
+                .is_some_and(|session| Session::is_full_session(&session))
+        })
+        .await
+        .unwrap_or(false);
+        let query = query.as_deref();
+        engine::answer(if !signed_in {
+            refuse(StatusCode::UNAUTHORIZED, "Unauthorized")
+        } else if path == SETTLEMENT_PATH {
+            let rows = |found: &[Settled]| days(found, settled);
+            let of_bse = parse(query, "contract", self.settlement.clock.now().date())
+                .is_some_and(|(name, _)| Settling::<true>::covers(&name));
+            if of_bse {
+                answer(&self.bse_settlement, query, "contract", "settlement", rows).await
+            } else {
+                answer(&self.settlement, query, "contract", "settlement", rows).await
+            }
+        } else if path == EVENTS_PATH {
+            answer(&self.events, query, "symbol", "events", events).await
+        } else {
+            answer(&self.delivery, query, "symbol", "delivery", |found| {
+                days(found, delivered)
+            })
+            .await
+        })
+    }
+}
+
+async fn answer<T: Daily>(
+    figures: &Figures<T>,
+    query: Option<&str>,
+    key: &str,
+    route: &str,
+    fields: fn(&[T::Found]) -> Value,
+) -> Answer {
+    let today = figures.clock.now().date();
+    let Some((name, days)) = parse(query, key, today) else {
+        return refuse(StatusCode::BAD_REQUEST, &format!("{route}_invalid"));
+    };
+    if !T::covers(&name) {
+        return refuse(StatusCode::NOT_FOUND, &format!("no_{route}"));
+    }
+    let Some((found, missing)) = figures.read(name.clone(), days).await else {
+        let code = format!("{route}_not_kept");
+        return refuse(StatusCode::INTERNAL_SERVER_ERROR, &code);
+    };
+    let mut answer = fields(&found);
+    answer[key] = json!(name);
+    answer["missing"] = missing.iter().map(ToString::to_string).collect();
+    success(&answer)
+}
+
+fn days<T>(found: &[T], row: fn(&T) -> Value) -> Value {
+    json!({"days": found.iter().map(row).collect::<Vec<_>>()})
+}
+
+/// The events, with those replaced apart so that none is counted twice.
+fn events(found: &[Told]) -> Value {
+    let (replaced, events): (Vec<_>, Vec<_>) = found.iter().partition(|told| told.replaced);
+    let rows = |found: Vec<&Told>| found.into_iter().map(told).collect::<Vec<_>>();
+    json!({"events": rows(events), "replaced": rows(replaced)})
+}
+
+fn delivered(found: &Delivered) -> Value {
+    json!({
+        "day": found.day.to_string(),
+        "series": found.series,
+        "traded": found.traded,
+        "delivered": found.delivered,
+    })
+}
+
+fn settled(found: &Settled) -> Value {
+    json!({
+        "day": found.day.to_string(),
+        "price": found.price.to_string(),
+        "lot": found.lot,
+        "final_level": found.final_level.map(|level| level.to_string()),
+        "underlying": found.underlying.map(|price| price.to_string()),
+    })
+}
+
+fn told(found: &Told) -> Value {
+    let event = &found.event;
+    let day = |day: Option<Date>| day.map(|day| day.to_string());
+    let mut row = json!({
+        "kind": event.kind.code(),
+        "day": day(event.day),
+        "purpose": event.purpose,
+        "told_first": found.first.to_string(),
+        "told_last": found.last.to_string(),
+    });
+    let more = match event.kind {
+        EventKind::Action => {
+            let terms = Terms::read(&event.purpose);
+            json!({
+                "record_day": day(event.record_day),
+                "does": terms.does.iter().map(|term| term.code()).collect::<Vec<_>>(),
+                "pays": terms.pays.map(|amount| amount.to_string()),
+                "shares": terms.shares.map(|change| json!({
+                    "before": change.before.to_string(),
+                    "after": change.after.to_string(),
+                })),
+            })
+        }
+        EventKind::Meeting => json!({
+            "moved_from": day(event.moved_from),
+            "for_results": event.purpose.to_ascii_lowercase().contains("financial results"),
+        }),
+        EventKind::Results => json!({}),
+    };
+    if let (Value::Object(row), Value::Object(more)) = (&mut row, more) {
+        row.extend(more);
+    }
+    row
+}

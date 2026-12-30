@@ -46,7 +46,7 @@
 //! - sessions: [`JwtVerifier`] with the workspace's `jwt_secret` and its
 //!   account files ([`WorkspaceLedger`]);
 //! - the clock: [`SystemClock`];
-//! - the calendar: [`LoadedMarket`], kept loaded with Flask's holiday lists
+//! - the calendar: [`LoadedMarket`], kept loaded with the host's holiday list
 //!   ([`calendar`]);
 //! - each contract's lot size and freeze: [`LoadedListings`], kept loaded
 //!   with Upstox's daily files ([`contracts`]);
@@ -112,7 +112,6 @@ use hyper::body::Incoming;
 use tokio::runtime::Handle;
 
 use self::audit::{AuditedOrders, ChainAudit};
-use self::calendar::HolidayLink;
 use self::closes::UpstoxCloses;
 use self::contracts::ContractFiles;
 use self::emergency::FlaskEmergency;
@@ -126,6 +125,7 @@ use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
+use crate::strategy_tests::StrategyTests;
 
 /// The switch: `0`, `false`, `no` or `off` leaves the order routes to Flask;
 /// `1`, `true`, `yes` or `on` serves them here.
@@ -270,7 +270,8 @@ pub(crate) async fn read(
 ) -> Result<flinttrade_engine::Request, Box<Response<Body>>> {
     let (parts, body) = request.into_parts();
     let refused = |status, message| Err(Box::new(proxy::json_error(status, message)));
-    let most = if strategies::is_ours(parts.uri.path()) {
+    let path = parts.uri.path();
+    let most = if strategies::is_ours(path) || StrategyTests::serves(path) {
         strategies::MOST_BODY_BYTES
     } else {
         MOST_BODY_BYTES
@@ -327,6 +328,8 @@ pub struct Wiring {
     pub flask: SocketAddr,
     /// The host's price service, for ticks.
     pub prices: Arc<PriceService>,
+    /// The exchanges' holidays, which the host keeps loaded.
+    pub holidays: Arc<crate::holidays::Holidays>,
     /// Where the broker's contract files are read from
     /// ([`contracts::UPSTOX_FILES`]).
     pub contract_files: String,
@@ -457,7 +460,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
     );
     let clock: Arc<dyn Clock> = Arc::new(HostClock);
     tokio::spawn(calendar::keep_loaded(
-        HolidayLink::new(wiring.flask),
+        Arc::clone(&wiring.holidays),
         market,
         Arc::clone(&clock),
     ));

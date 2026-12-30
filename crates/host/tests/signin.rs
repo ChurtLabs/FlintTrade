@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use flinttrade_host::engine::{self, Wiring};
+use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{FlaskLink, LinkSecret};
 use flinttrade_host::prices::hub::SystemClock;
 use flinttrade_host::prices::source::UpstoxConnector;
@@ -47,6 +48,14 @@ async fn desk(sign_in: bool) -> Desk {
         workspace: dir.path().to_path_buf(),
         flask,
         prices,
+        holidays: Arc::new(
+            Holidays::new(
+                &format!("http://{flask}"),
+                Arc::new(SystemClock),
+                dir.path(),
+            )
+            .expect("holidays"),
+        ),
         contract_files: format!("http://{flask}/files"),
         kite_instruments: format!("http://{flask}/files/instruments"),
         tradesmart_files: format!("http://{flask}/files/tradesmart"),

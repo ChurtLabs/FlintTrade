@@ -12,10 +12,15 @@
 //! and a file with one never runs. Nothing is guessed: a difference that can
 //! change a trade is named on its line.
 //!
+//! [`draft`] is for the platforms with no reader here: an AI rewrites the
+//! strategy, and its answer is checked like any other import. [`secrets`]
+//! takes keys out of a script before that, and [`files`] reads the files such
+//! a strategy comes in.
+//!
 //! [`compare`] then sets the import's trades against the trade list of the
 //! platform it came from.
 //!
-//! Nothing here reads a file, the clock or the network, and the original is
+//! Nothing here opens a file, the clock or the network, and the original is
 //! only read, never run.
 
 use flinttrade_core::Decimal;
@@ -25,11 +30,14 @@ use flinttrade_strategy::file::CandleSize;
 pub mod amibroker;
 pub mod chartink;
 pub mod compare;
+pub mod draft;
+pub mod files;
 pub mod flow;
 pub mod pine;
 mod platform;
 pub mod python;
 mod report;
+pub mod secrets;
 #[cfg(test)]
 mod seen;
 

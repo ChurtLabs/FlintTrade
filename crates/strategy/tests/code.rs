@@ -701,3 +701,85 @@ proptest! {
         }
     }
 }
+
+/// The line of `code` that holds `text`, from 1.
+fn line_with(code: &str, text: &str) -> usize {
+    code.lines().position(|line| line.contains(text)).unwrap() + 1
+}
+
+#[test]
+fn every_place_in_the_file_knows_its_line() {
+    let (file, lines) = code::read_with_lines(EVERYTHING).unwrap();
+    assert_eq!(code::write(&file), EVERYTHING);
+    for (place, text) in [
+        ("/prices/candle", "strategy("),
+        ("/settings/1", "width = setting"),
+        ("/calculations/0/value", "trend = ema"),
+        ("/remembered/1", "last_high = remember"),
+        ("/exits", "exits("),
+        ("/test/tick", "test("),
+        ("/rules/0", "if mode =="),
+        ("/rules/0/action/if/do/0", "buy("),
+        ("/rules/0/action/if/otherwise_if/0", "elif"),
+        ("/rules/0/action/if/otherwise_if/0/do/0", "sell("),
+        ("/rules/0/action/if/otherwise/0", "for i"),
+        (
+            "/rules/0/action/if/otherwise/0/action/repeat/do/1/action/set/value",
+            "last_high = max",
+        ),
+        ("/rules/2", "change_now"),
+        ("/rules/8", "    close_position()"),
+    ] {
+        assert_eq!(
+            lines.of(place),
+            Some(line_with(EVERYTHING, text)),
+            "{place}"
+        );
+    }
+    assert_eq!(lines.of("/"), None);
+    assert_eq!(
+        lines.at(line_with(EVERYTHING, "buy(")),
+        Some("/rules/0/action/if/do/0")
+    );
+    // A line inside a block, with nothing of its own, belongs to what is
+    // before it.
+    assert_eq!(lines.at(line_with(EVERYTHING, "# To do")), Some("/rules/1"));
+}
+
+#[test]
+fn a_mistake_is_shown_at_its_line() {
+    let code = "strategy(\"A\", candle=\"1d\", holding=\"overnight\")\n\nfast = ema(clse, 9)\n\ndef on_candle():\n    # why\n    if close > fast:\n        for i in range(0, 3):\n            buy(lots=sizes)\n";
+    let lines: Vec<_> = code::read_with_lines(code)
+        .unwrap_err()
+        .into_iter()
+        .map(|mistake| (mistake.line, mistake.message))
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0].0, Some(3));
+    assert!(lines[0].1.contains("clse"), "{lines:?}");
+    assert_eq!(lines[1].0, Some(9));
+    assert!(lines[1].1.contains("sizes"), "{lines:?}");
+
+    let broken = code::read_with_lines(
+        "strategy(\"A\", candle=\"1d\", holding=\"overnight\")\ndef on_candle():\n    if close >\n",
+    )
+    .unwrap_err();
+    assert_eq!(broken[0].line, Some(3));
+}
+
+#[test]
+fn one_value_is_read_and_written_by_itself() {
+    for text in [
+        "close",
+        "ema(close, 9) * 2",
+        "close > fast and not (new_day or time < \"09:30\")",
+        "-(1)",
+        "high if close > open else low",
+    ] {
+        assert_eq!(code::write_value(&code::read_value(text).unwrap()), text);
+    }
+    assert_eq!(code::read_value(" 40 ").unwrap(), Expr::Number(40.0));
+    for text in ["", "close >", "close open", "x = 1", "close\nopen", "# a"] {
+        assert!(code::read_value(text).is_err(), "{text:?}");
+    }
+}

@@ -43,6 +43,7 @@ pub mod options;
 pub mod orders;
 pub mod practice;
 pub mod reconcile;
+pub mod repository;
 pub mod safety;
 pub mod scan;
 pub mod schedule;

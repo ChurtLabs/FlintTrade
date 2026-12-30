@@ -340,6 +340,12 @@ pub mod strength {
     pub const WHOLE: u8 = 8;
 }
 
+/// One value as code, which [`super::read_value`] reads back.
+#[must_use]
+pub fn write_value(value: &Expr) -> String {
+    expr(value, 0)
+}
+
 /// The value as code, in brackets when it is looser than `needed`.
 fn expr(value: &Expr, needed: u8) -> String {
     use strength::{ALL, ANY, CHOOSE, COMPARE, MINUS, NOT, PRODUCT, SUM, WHOLE};

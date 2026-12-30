@@ -26,6 +26,7 @@ use super::assistant::{self, Assistant};
 use super::board::{Cell, Table};
 use super::plot::{self, Plot};
 use super::script::{self, Script};
+use super::workbench::{self, Workbench};
 use super::{Action, Tone, code, empty_state, ink, labelled_switch, numbers, post};
 use crate::chrome::token;
 use crate::icons::{Glyph, icon_in};
@@ -240,6 +241,13 @@ pub enum Part {
     Script {
         /// The script and the groups.
         script: Box<Script>,
+        /// Its height in points.
+        height: f32,
+    },
+    /// A strategy as blocks and as code ([`workbench`]).
+    Workbench {
+        /// The blocks and what stands beside them.
+        bench: Box<Workbench>,
         /// Its height in points.
         height: f32,
     },
@@ -512,6 +520,7 @@ enum Kind {
     Bars,
     Calendar,
     Script,
+    Workbench,
     Rule,
 }
 
@@ -536,6 +545,7 @@ impl Part {
             Self::Bars { .. } => Kind::Bars,
             Self::Calendar { .. } => Kind::Calendar,
             Self::Script { .. } => Kind::Script,
+            Self::Workbench { .. } => Kind::Workbench,
             Self::Rule => Kind::Rule,
         }
     }
@@ -794,6 +804,16 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
                     _ => 400.0,
                 })
             }
+            Kind::Workbench => {
+                let shown = computed(move || match part.get() {
+                    Some(Part::Workbench { bench, .. }) => *bench,
+                    _ => Workbench::default(),
+                });
+                workbench::draw(key, shown, move || match part.get() {
+                    Some(Part::Workbench { height, .. }) => height,
+                    _ => 520.0,
+                })
+            }
             Kind::Rule => view()
                 .w_full()
                 .h(px(1.0))
@@ -916,7 +936,7 @@ fn controls(key: String, part: Memo<Option<Part>>) -> View {
 
 /// One control, posting its own act; `large` for the buttons at the bottom
 /// of a window.
-fn control(key: &str, c: Control, large: bool) -> AnyElement {
+pub(super) fn control(key: &str, c: Control, large: bool) -> AnyElement {
     let key = key.to_owned();
     match c {
         Control::Button {

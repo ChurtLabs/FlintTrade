@@ -52,3 +52,30 @@ pub trait TryRecord {
     fn open_sealed(&mut self, playbook: &str, version: &str, from: Date)
     -> Result<(), RecordError>;
 }
+
+impl<R: TryRecord + ?Sized> TryRecord for &mut R {
+    fn record(&mut self, playbook: &str, versions: &[&str]) -> Result<u64, RecordError> {
+        (**self).record(playbook, versions)
+    }
+
+    fn open_sealed(
+        &mut self,
+        playbook: &str,
+        version: &str,
+        from: Date,
+    ) -> Result<(), RecordError> {
+        (**self).open_sealed(playbook, version, from)
+    }
+}
+
+/// A [`TryRecord`] that also says when each version was first tried, so that
+/// a run which tries things by itself can be held to a few a week.
+pub trait TryHistory: TryRecord {
+    /// When each version of the playbook was first tried, in milliseconds
+    /// since the Unix epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Failed`] when the record could not be read.
+    fn first_tries(&self, playbook: &str) -> Result<Vec<(String, i64)>, RecordError>;
+}

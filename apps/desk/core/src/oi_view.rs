@@ -852,6 +852,7 @@ mod tests {
                         strike: strike.to_string(),
                         kind: kind.to_owned(),
                         instrument: format!("NFO:{}", prefix + 10 * i as u32 + side),
+                        price_step: None,
                     });
                 }
             }
@@ -864,6 +865,7 @@ mod tests {
                     instrument: "NFO:49229".to_owned(),
                     expiry: day(29),
                     lot_size: 65,
+                    price_step: None,
                 },
                 options: PriceOptions {
                     expiry,

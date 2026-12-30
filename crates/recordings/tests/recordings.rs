@@ -8,7 +8,7 @@ use std::path::Path;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, Quote};
-use flinttrade_recordings::{Event, Recorded, Recordings};
+use flinttrade_recordings::{Event, NseList, Recorded, Recordings};
 use tempfile::TempDir;
 use time::Date;
 use time::macros::{date, time};
@@ -303,4 +303,61 @@ fn a_broker_name_cannot_break_a_line() {
         assert!(part.write(&row).is_err(), "{name:?}");
     }
     assert_eq!(part.bytes(), 0);
+}
+
+#[test]
+fn a_days_contract_files_are_kept_with_it_and_leave_with_it() {
+    let (folder, store) = rig();
+    let old = date!(2026 - 12 - 24);
+    assert_eq!(store.newest_contracts("NSE").unwrap(), None);
+    store.save_contracts(old, "NSE", b"first").unwrap();
+    store.save_contracts(old, "NSE", b"corrected").unwrap();
+    store.save_contracts(DAY, "NSE", b"today").unwrap();
+    store.save_contracts(old, "BSE", b"bse").unwrap();
+    assert_eq!(store.days().unwrap(), [old, DAY]);
+    assert_eq!(
+        store.newest_contracts("NSE").unwrap(),
+        Some((DAY, b"today".to_vec()))
+    );
+    assert_eq!(
+        store.newest_contracts("BSE").unwrap(),
+        Some((old, b"bse".to_vec()))
+    );
+    // One cut short by a crash counts and leaves too; the user's own stays.
+    let old_day = folder.path().join("recordings/2026-12-24");
+    fs::write(old_day.join("contracts-NSE.json.gz.saving"), "cut").unwrap();
+    fs::write(old_day.join("contracts-mine.json.gz"), "keep").unwrap();
+    assert_eq!(store.bytes().unwrap(), 9 + 3 + 5 + 3);
+    assert_eq!(store.trim(5, DAY).unwrap(), [old]);
+    let left: Vec<_> = fs::read_dir(&old_day)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["contracts-mine.json.gz"]);
+    assert_eq!(store.newest_contracts("BSE").unwrap(), None);
+}
+
+#[test]
+fn nses_lists_are_kept_with_the_day_they_were_made() {
+    let (_folder, store) = rig();
+    let old = date!(2026 - 12 - 24);
+    store.save_nse_list(old, NseList::Bands, b"old").unwrap();
+    store
+        .save_nse_list(DAY, NseList::Bands, b"tonight")
+        .unwrap();
+    store
+        .save_nse_list(old, NseList::Surveillance, b"watch")
+        .unwrap();
+    // The evening's list is for the next session, not the day itself.
+    assert_eq!(
+        store.newest_nse_list(NseList::Bands, DAY).unwrap(),
+        Some((old, b"old".to_vec()))
+    );
+    assert_eq!(store.newest_nse_list(NseList::Bands, old).unwrap(), None);
+    assert_eq!(store.bytes().unwrap(), 3 + 7 + 5);
+    assert_eq!(store.trim(7, DAY).unwrap(), [old]);
+    assert_eq!(
+        store.newest_nse_list(NseList::Surveillance, DAY).unwrap(),
+        None
+    );
 }
