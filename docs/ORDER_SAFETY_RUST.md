@@ -28,8 +28,8 @@ and 95 were checked again on 30 Dec 2026.
 | Status | Rules |
 |---|---|
 | matches | 66 |
-| deliberate difference | 33 |
-| missing | 3 |
+| deliberate difference | 34 |
+| missing | 2 |
 | **Total** | **102** |
 
 Rules this check added to the Rust, each stricter than before. Those the
@@ -513,7 +513,7 @@ is by default on Linux and macOS:
 | 92 | The shadow is observe-only and runs the Rust check on the same inputs as the Python's. | `core::safety::shadow::run` | `shadow_requests_answer_as_the_composite_vectors`, the four tests in `core/src/safety/shadow.rs` | matches |
 | 93 | A context expires 10 seconds after it is minted and is signed with HMAC-SHA256. | `gate::DEFAULT_TTL_SECONDS`, `SafetyContext::verify` | `boundary_vectors`, `mint_vectors`, `contexts_the_engine_minted_verify_here` | matches |
 | 94 | Payload values are signed as the engine writes them. | `gate::Value` takes no float. | `canonical_vectors` | deliberate difference (`gate-payload-values`) |
-| 95 | Reconciliation, its schedule, the reduce-only decision with its exit holds, and broker-session expiry. | In part. The reduce-only decision is rows 38 and 39. `core::reconcile` holds the comparison, its schedule and the session's expiry, and nothing calls them yet. | none | missing |
+| 95 | Reconciliation, its schedule, the reduce-only decision with its exit holds, and broker-session expiry. | No copy of an account is kept to compare with. Each check of an order reads the account at the broker. `host::brokers::seen` keeps what an account last held and, after a start or a new sign-in, says what changed. An order with no clear answer holds back new ones on its account until a person settles it from a fresh read or the next day comes. The reduce-only decision is rows 38 and 39. `Accounts::session` gives no session past its end. | `a_start_says_what_changed_at_the_broker_since_the_last_look`, `what_ended_by_itself_is_not_called_a_change`, `a_person_settles_an_order_with_no_answer_and_new_orders_go_again`, `a_session_the_broker_ended_is_dropped` (`host/tests/brokers.rs`) | deliberate difference (`reconcile-at-the-broker`) |
 
 ## Rate limits
 

@@ -787,11 +787,12 @@ position. When a 1% move against the user could lose more than the pause,
 the order goes on and the answer says so in `one_percent_move.warning`; this
 replaces the net delta and net vega limits there.
 
-In review in #648:
+Decided another way:
 
-- **Reconciliation**: the reconciliation report, its schedule, the
-  reduce-only decision with its exit holds, and broker-session expiry. It
-  only reports.
+- **Reconciliation**: Rust keeps no copy of an account to compare with the
+  broker's. It reads the account at each order, says what changed there since
+  the last look, and holds back an account with an unclear order until it is
+  settled or the next day comes.
 - **AI order policy**: see [AI Orders](#ai-orders).
 
 Every rule on this page is checked against the Rust code, with the function
