@@ -30,7 +30,10 @@ impl Computer {
         let addr = listener.local_addr().expect("addr");
         let host = Host::alone(None)
             .with_sign_in(SignInRoutes::open(dir.path()).expect("sign-in"))
-            .with_updates(UpdateRoutes::new(&workspace));
+            .with_updates(UpdateRoutes::new(
+                &workspace,
+                flinttrade_host::updates::start_rules(&workspace),
+            ));
         let (shutdown, receiver) = watch::channel(false);
         tokio::spawn(host.serve(listener, receiver));
         let account = json!({
@@ -76,6 +79,11 @@ async fn it_says_where_things_stand_and_asks_before_it_installs() {
     assert_eq!(body["data"]["can_update"], false);
     assert_eq!(body["data"]["looks_by_itself"], true);
     assert_eq!(body["data"]["waiting_for_close"], false);
+    assert!(
+        body["data"]["rules"]["in_use"].as_u64() >= Some(1),
+        "{body}"
+    );
+    assert_eq!(body["data"]["rules"]["from_next_start"], Value::Null);
 
     let off = json!({"look": false});
     let (_, body) = computer.ask("POST", "/v1/updates/settings", &off).await;

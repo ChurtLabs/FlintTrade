@@ -29,9 +29,9 @@ const DOWNLOADS: &[&str] = &[
     "objects.githubusercontent.com",
 ];
 const MOST_INSTALLER: u64 = 400 * 1024 * 1024;
-const MOST_TEXT: u64 = 4 * 1024 * 1024;
+pub(crate) const MOST_TEXT: u64 = 4 * 1024 * 1024;
 /// How often FlintTrade looks by itself.
-const EVERY: time::Duration = time::Duration::hours(24);
+pub(crate) const EVERY: time::Duration = time::Duration::hours(24);
 /// The argument that makes the engine's program the helper.
 pub const HELPER_ARGUMENT: &str = "--finish-update";
 
@@ -441,15 +441,20 @@ impl Updates {
     }
 
     fn make_dir(&self) -> io::Result<()> {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&self.dir)
+        make_dir(&self.dir)
     }
 }
 
-fn client(whole: Duration) -> Result<Client> {
+/// Make the updates folder, for this user only.
+pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+pub(crate) fn client(whole: Duration) -> Result<Client> {
     let redirects = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() > 5 {
             attempt.error("too many redirects")
@@ -486,7 +491,7 @@ async fn open(asset: &Asset, whole: Duration) -> Result<reqwest::Response> {
 }
 
 /// Hands each part of the answer to `take`, up to `most` bytes in all.
-async fn read_all(
+pub(crate) async fn read_all(
     mut answer: reqwest::Response,
     most: u64,
     mut take: impl FnMut(&[u8]) -> io::Result<()>,

@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{OrderError, brokerage, charges, expiry, expiry_history, freeze, lots, rules};
@@ -39,6 +40,37 @@ files!(
     "lot_sizes.json",
     "order_rules.json",
 );
+
+const SET_NAME: &str = "set.json";
+const SET_JSON: &str = include_str!("../../data/orders/set.json");
+
+/// The number of the set this version was built with. Every published set has
+/// a higher number than the one before it.
+///
+/// # Errors
+///
+/// [`OrderError::TableInvalid`] if the embedded number did not parse.
+pub fn built_in_number() -> Result<u32, OrderError> {
+    #[derive(Deserialize)]
+    struct Set {
+        number: u32,
+    }
+    serde_json::from_str::<Set>(SET_JSON)
+        .map(|set| set.number)
+        .map_err(|error| OrderError::TableInvalid {
+            table: SET_NAME,
+            detail: error.to_string(),
+        })
+}
+
+/// A set as it is published: one file with its number and every table's text.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Published {
+    /// The set's number.
+    pub number: u32,
+    /// The tables, by file name.
+    pub files: BTreeMap<String, String>,
+}
 
 /// What tells one row of a table from the others. Not its dates or figures,
 /// which are what a newer table changes.
