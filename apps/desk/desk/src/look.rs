@@ -11,7 +11,7 @@ use flinttrade_ui::colour::{hsla, readable_on};
 use flinttrade_view::theme::{DayResult, Palette, Rgba, palette, radius};
 use gpui_kit::base::TypographyTokens;
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
-use gpui_kit::{App, px};
+use gpui_kit::{Anchor, App, px};
 
 use crate::settings::Look;
 
@@ -275,6 +275,9 @@ pub fn apply(look: Look, day: DayResult, cx: &mut App) {
         t.font_size = px(look.text_size.scale(BASE_TEXT_PX));
         t.radius = px(radius::MD);
         t.radius_lg = px(radius::LG);
+        // At the top right a toast would cover the kill switch's open menu,
+        // just after an order.
+        t.notification.placement = Anchor::TopCenter;
         t.font_family = families.interface.into();
         t.mono_font_family = families.numbers.into();
     });

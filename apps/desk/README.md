@@ -180,15 +180,15 @@ always the shared `signal_model`'s.
   options, ten shares, open interest and a five-level book) is test data: it
   is built only by `cargo test`, to check the widgets' figures, and never
   runs in the app.
-- **Practice orders only.** Every desk order, from a button, a hotkey or
+- **Practice orders only, while Live is locked.** Every desk order, from a button, a hotkey or
   **Place basket**, goes through one function, `order_gate` in
   `core/src/order_gate.rs` (the desk's `desk/src/order_gate.rs` hands it
   each order and says what came of it). It refuses with no mode, checks the engine's word
   on the session in Practice, then the kill switch and MTM breaker, then the
   lots (1 to 5), then the contract and its live price, and sends what
-  passes to the engine's Practice account (see [Practice](#practice)). No
-  Live order is ever sent. Every order is journalled with what became of
-  it. Nothing fills in memory. Phase 9's `gate_order` takes over Live. The one connection the desk makes is to the
+  passes to the engine's Practice account (see [Practice](#practice)). With
+  `LIVE_OPEN` false it refuses every Live order. Every order is journalled with what became of
+  it. Nothing fills in memory. The one connection the desk makes is to the
   engine on this computer (see [System and the engine](#system-and-the-engine)).
 - **Shared rules.** Words come from `flinttrade-view`'s word list, and every
   price, quantity, amount, percentage, date and time goes through its en-IN
@@ -769,8 +769,7 @@ live prices. Nothing reaches a broker.
   when a person picks **Practice** from the Mode chip's menu: `choose`
   takes a `ScreenPick`, which only that click makes (a test checks that no
   other file makes one). No widget, hotkey, the Assistant or anything
-  automated can change it, and the desk never asks the engine to change its
-  mode. On the engine's side the mode is the signed `mode` claim on each
+  automated can change it. On the engine's side the mode is the signed `mode` claim on each
   session; it changes only through `POST /v1/auth/mode` (back to Practice)
   and `POST /v1/auth/live` (into Live, with the PIN and the authenticator),
   and both refuse the REST API key and in-process automation (Practice
@@ -788,6 +787,46 @@ live prices. Nothing reaches a broker.
   session is Live, or "Connect a broker in Brokers to open Practice." An old
   engine's example mode reads as one the engine could not say. The desk's
   sign-in always gets a Practice session; it never asks for Live.
+- **The step to Live, built and shut.** While `LIVE_OPEN` in `apps/desk/core`
+  is false the menu shows Live locked and nothing asks for it. Once open, the
+  menu's Live item opens the Go Live window: the account Live orders go to,
+  picked by the person when more than one is signed in, and the PIN. An
+  account with no authenticator sets one up there first (the password, a key
+  to type into the app, backup codes to write down, a first code). The engine
+  ends the Practice session and gives a Live one, and the desk is in Live only
+  once a fresh reading says so. If the answer is lost the desk signs out, and
+  the next sign-in is Practice. Picking Practice in the menu goes back.
+- **What Live will do, built and shut with it.** Positions and Orders show
+  the picked account's own, read from the broker and never another account's.
+  The Order ticket and the Scalper send Live orders through the same
+  `order_gate`, which takes one only for that account and only while the
+  engine says the session is Live. Every Live order is a LIMIT: the typed
+  one, the live price when none is typed, or, from the Scalper, just past the
+  best price (1% for an option, 0.5% for a share or a future). It names the
+  broker and the account and says `X-FlintTrade-Mode: live`. "Your broker has
+  the order" means only that; Orders says when it fills. An order with no
+  clear answer waits in Live orders to check. Baskets stay in Practice. Once
+  the engine has the kill switch it alone decides what is a way out, as the
+  desk can't tell in Live.
+- **Closing one position.** Each open position in Positions has a Close
+  button, in Practice and Live. It sends the other side of all of it, in its
+  own product, through the same gate, marked `exit_only`: the engine cuts it
+  to what is open and refuses it when nothing is, so no halt holds it and a
+  second press never opens the other side. There is no button for a contract
+  the desk has not listed, such as one of a later expiry.
+- **Charges.** The ticket and the basket show what the order should cost in
+  brokerage, taxes and exchange charges, and the ticket the price at which it
+  breaks even once it is closed (`POST /api/v1/charges/estimate`, asked at most
+  once a second). While an answer is on its way the last one stays, with the
+  break-even moved by as much as the price has moved. What the engine does not
+  know is said, never counted as zero.
+- **Your own brokerage.** Settings, Brokers, Brokerage lists what the broker
+  charges for each kind of order, where that figure comes from and when it was
+  read, and keeps your own rate for one account. It only changes the estimates.
+- **Cancelling.** Each open order has a Cancel button, in Practice and Live.
+  It is asked for once (`POST /api/v1/orders/cancel`), however often it is
+  pressed, and no kill switch holds it back. In Live the order can still fill
+  until the broker confirms.
 - **The Practice frame.** While the desk is in Practice, every window (the
   desk, Settings, the Journal, Automation, Evaluation and Unsloth Studio) is
   framed in the Practice violet, with a band across its top that says
@@ -817,7 +856,7 @@ live prices. Nothing reaches a broker.
   engine's own kill switch as the engine reports it.
 - **Sending a Practice order.** The engine has one place route,
   `POST /api/v1/orders/place`, for Practice and Live alike; it decides by the
-  session's signed mode claim. The desk sends Practice orders there and
+  session's signed mode claim. The desk sends its orders there and
   nowhere else. Every order, from a Scalper button, a hotkey, the order ticket
   or **Place basket**, goes through `order_gate`, which checks, in order: the
   desk is in Practice (no mode, and Live, send nothing); the engine's word on
@@ -1291,10 +1330,16 @@ the strategy builder per position (lots × lot size), each labelled.
   A basket holds one index's or share's options: a leg on another is not
   added, and a notice says so. **−** and **+** move a strike along the listed
   strikes. **Place basket** first asks the order gate about every leg, and
-  sends none when it would refuse one. Then the legs go, those bought before
-  those sold, each at
-  MARKET as the order ticket sends it, and stop at the first refusal. A
-  basket with a later-expiry option or a
+  sends none when it would refuse one. Then the legs go, each at MARKET as
+  the order ticket sends it: first those bought, and those sold only once
+  every one bought has filled, so nothing is sold without its hedge. If one
+  bought rests, is refused or gets no clear answer, the legs to sell are not
+  sent and a notice says why. A leg not sent stays in the basket and is never
+  sent by itself, even once the bought one fills: the notice stays above
+  **Place basket**, and pressing that again sends what is left. While the legs
+  are on their way, the basket holds still. It is kept in memory only, so
+  closing the desk meanwhile drops the legs not sent; what was bought stays in
+  the Practice account. A basket with a later-expiry option or a
   leg over 5 lots is refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day

@@ -33,6 +33,8 @@ pub struct SafetyView {
     /// The Practice account's day against the loss steps, when the engine
     /// watches them. The desk's own breaker is then off.
     pub day: Option<LossDay>,
+    /// The desk is in Live, so closing everything reaches Live accounts.
+    pub live: bool,
 }
 
 /// The kill switch in a sentence: this desk's, and the engine's when it
@@ -121,6 +123,7 @@ pub fn build(
         shared: engine.is_some(),
         switch: switch_words(account, engine),
         day: day.cloned(),
+        live: false,
     }
 }
 

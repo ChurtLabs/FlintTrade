@@ -24,9 +24,37 @@ impl BasketStore {
         added
     }
 
-    /// Changes the basket and tells every widget that watches it.
+    /// Adds every leg in `legs` that there is room for, and tells every
+    /// widget that watches the basket.
+    ///
+    /// # Errors
+    ///
+    /// Why the last one that did not go in did not.
+    pub fn add_all(&mut self, legs: &[NewLeg], cx: &mut Context<'_, Self>) -> Result<(), NotAdded> {
+        let added = self.basket.add_all(legs);
+        cx.notify();
+        added
+    }
+
+    /// Changes the basket and tells every widget that watches it. A basket
+    /// being placed holds still.
     pub fn change(&mut self, cx: &mut Context<'_, Self>, edit: impl FnOnce(&mut Basket)) {
-        edit(&mut self.basket);
+        if !self.basket.placing() {
+            edit(&mut self.basket);
+        }
+        cx.notify();
+    }
+
+    /// The basket is on its way: it holds still until [`Self::placed`].
+    pub fn placing(&mut self, cx: &mut Context<'_, Self>) {
+        self.basket.start_placing();
+        cx.notify();
+    }
+
+    /// Placing is over: the legs that `went` leave the basket, and the rest
+    /// stay in it, with `why` they were not sent.
+    pub fn placed(&mut self, went: &[u64], why: Option<String>, cx: &mut Context<'_, Self>) {
+        self.basket.placed(went, why);
         cx.notify();
     }
 }

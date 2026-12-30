@@ -357,6 +357,7 @@ async fn desk_over(
             )),
             None => Arc::new(NoFlask),
         },
+        names: names(),
     });
     let accounts = Arc::clone(routes.accounts());
     let host = flask
@@ -529,6 +530,27 @@ async fn signing_in_on_the_brokers_page_opens_the_account_for_reading() {
     assert_eq!(status, 400);
     assert!(again.contains("expired or was used"));
     assert_eq!(upstox.sent(TOKEN_PATH).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_position_carries_the_symbol_an_order_to_close_it_goes_by() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let desk = owned(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let mut unlisted = position(65);
+    unlisted["instrument_token"] = json!("NSE_FO|99999");
+    upstox.will(
+        POSITIONS_PATH,
+        200,
+        &data(&json!([position(-65), unlisted])),
+    );
+    upstox.will(MTF_PATH, 200, &data(&json!([])));
+    let (status, read) = desk.get(&format!("{MAIN}/positions")).await;
+    assert_eq!(status, 200, "{read}");
+    let rows = &read["data"]["rows"];
+    assert_eq!(rows[0]["symbol"], "NIFTY 24500 CE 29 DEC 26");
+    assert_eq!(rows[0]["contract"], CALL);
+    assert_eq!(rows[1].get("contract"), None, "{rows}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -823,6 +845,8 @@ async fn a_token_said_to_be_read_only_stays_so() {
     assert_eq!(status, 200, "{again}");
     let (_, list) = desk.get(ACCOUNTS).await;
     assert_eq!(list["data"]["accounts"][0]["read_only"], true);
+    let (_, status) = desk.get(STATUS).await;
+    assert_eq!(status["data"]["accounts"][0]["read_only"], true);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1046,7 +1070,7 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
                "account_id": "kite", "name": "Long term", "enabled": true,
                "connected": true, "authenticated": true, "needs_reauth": false,
                "login_retryable": false, "latency_ms": 0, "error": "",
-               "checked_at": null, "expires_at": ends})
+               "checked_at": null, "expires_at": ends, "read_only": false})
     );
     assert_eq!(
         page["data"]["summary"],
@@ -2294,8 +2318,12 @@ async fn a_close_with_no_answer_holds_the_persons_own_until_it_is_finished() {
     losing(&live, 140);
     live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
     live.upstox.will_hang_up(PLACE_PATH);
+    let look = || live.write(person(), true, |writer, write| writer.unclear(write));
+    assert_eq!(look().await.body["loss_close"], Value::Null);
     assert_eq!(round(&watch, &desk, 0).await, ["upstox:main"]);
     assert!(live.writer.loss_close_unfinished("upstox:main"));
+    // The person is told, and that it is not over yet.
+    assert_eq!(look().await.body["loss_close"], "unfinished");
     let cancel = || {
         live.write(person(), false, |writer, write| {
             writer.cancel(&write.reducing(true), "7")
@@ -2309,6 +2337,7 @@ async fn a_close_with_no_answer_holds_the_persons_own_until_it_is_finished() {
     live.upstox.will(POSITIONS_PATH, 200, &data(&json!([])));
     assert_eq!(round(&watch, &desk, 60).await, ["upstox:main"]);
     assert!(!live.writer.loss_close_unfinished("upstox:main"));
+    assert_eq!(look().await.body["loss_close"], "done");
     assert_eq!(cancel().await.status, 200);
     live.desk.stop().await;
 }

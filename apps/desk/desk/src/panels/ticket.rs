@@ -28,7 +28,9 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use flinttrade_screens::tracking::{
-    Action, Screen, order_note,
+    Action, Screen,
+    charges::Charges,
+    order_note,
     ticket::{
         Choice, Layout as ScreenLayout, Outcome, OutcomeTone, SideChoice, TicketAction, TicketForm,
     },
@@ -36,12 +38,14 @@ use flinttrade_screens::tracking::{
 
 use super::WidgetHandles;
 use crate::{
+    charges::Costs,
     instrument::Instrument,
     order_gate,
     orders_view::Tone,
     screen_host::{self, Mount, ScreenPanel},
     ticket_view::{self, Context as TicketContext, Form, Layout, TicketView},
 };
+use flinttrade_desk_core::LIVE_OPEN;
 
 /// The name the layout knows this widget by.
 pub const NAME: &str = "OrderTicket";
@@ -79,8 +83,9 @@ pub fn form_of(view: &TicketView) -> TicketForm {
         mode_label: w::MODE.to_owned(),
         mode: view.mode.to_owned(),
         mode_note: w::MODE_NOTE.to_owned(),
-        live_lock: w::LIVE_LOCKED.to_owned(),
-        live_lock_reason: w::LIVE_LOCKED_REASON.to_owned(),
+        live_open: view.live_open,
+        live_lock: view.live.0.clone(),
+        live_lock_reason: view.live.1.clone(),
         instrument: view.instrument.clone(),
         contract: view.contract.clone(),
         choices: view
@@ -143,13 +148,14 @@ pub fn form_of(view: &TicketView) -> TicketForm {
         band: view.band.clone(),
         value_label: w::ESTIMATED_VALUE.to_owned(),
         value: view.value.clone(),
+        charges: Charges::default(),
         note: super::order_note(&view.note, view.note_reset),
         problems: view.problems.clone(),
         gate_label: w::ORDER_GATE.to_owned(),
         gate: view.gate.clone(),
         gate_ready: view.gate_ready,
         send: view.send.clone(),
-        send_enabled: view.send_enabled && view.layout != Layout::Live,
+        send_enabled: view.send_enabled,
         last_label: w::LAST_ORDER.to_owned(),
         outcome: view.outcome.as_ref().map(|o| Outcome {
             heading: o.heading.to_owned(),
@@ -175,6 +181,8 @@ pub struct TicketPanel {
     followed: Instrument,
     /// The journal line of the ticket's last order.
     last: Option<u64>,
+    /// What its order will cost.
+    costs: Entity<Costs>,
     mount: Option<Mount>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -199,6 +207,8 @@ impl TicketPanel {
             });
         })
         .detach();
+        let engine = h.practice.read(cx).engine().clone();
+        let costs = cx.new(|_| Costs::new(engine));
         let mut this = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
@@ -208,15 +218,21 @@ impl TicketPanel {
             mount: None,
             focus: cx.focus_handle(),
             _subs: vec![
-                cx.observe(&h.market, |_, _, cx| cx.notify()),
+                cx.observe(&h.market, |this, _, cx| {
+                    this.price(cx);
+                    cx.notify();
+                }),
+                cx.observe(&costs, |_, _, cx| cx.notify()),
                 cx.observe(&h.practice, |this, practice, cx| {
                     this.form.at_market &= practice.read(cx).mode() == Some(Mode::Practice);
+                    this.price(cx);
                     cx.notify();
                 }),
                 cx.observe(&h.account, |_, _, cx| cx.notify()),
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
                 cx.observe(&h.links, |this, _, cx| this.follow(cx)),
             ],
+            costs,
         };
         this.follow(cx);
         this
@@ -251,7 +267,16 @@ impl TicketPanel {
             l.chart_shows(id, Some(shown), cx);
             l.chain_shows(id, streamed(shown), cx);
         });
+        self.price(cx);
         cx.notify();
+    }
+
+    /// Asks what the order as entered will cost.
+    fn price(&self, cx: &mut Context<'_, Self>) {
+        let mode = self.h.practice.read(cx).mode();
+        let order = ticket_view::order(&self.current(cx), mode, LIVE_OPEN).ok();
+        self.costs
+            .update(cx, |costs, cx| costs.follow(&self.h, order.as_slice(), cx));
     }
 
     /// The ticket now.
@@ -267,8 +292,10 @@ impl TicketPanel {
             &self.current(cx),
             &TicketContext {
                 mode: practice.mode(),
-                check: practice.check(now, cx),
-                halt: account.halt(),
+                live_open: LIVE_OPEN,
+                account: practice.live_account(),
+                check: practice.check_mode(now, cx),
+                halt: account.holds(practice.mode()),
                 held: practice.positions(),
                 live: &market.live,
                 now,
@@ -279,6 +306,7 @@ impl TicketPanel {
 
     fn changed(&mut self, cx: &mut Context<'_, Self>) {
         self.h.save.update(cx, |_, cx| cx.notify());
+        self.price(cx);
         cx.notify();
     }
 
@@ -338,7 +366,7 @@ impl TicketPanel {
     /// nothing.
     fn send(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let mode: Option<Mode> = self.h.practice.read(cx).mode();
-        let Ok(order) = ticket_view::order(&self.current(cx), mode) else {
+        let Ok(order) = ticket_view::order(&self.current(cx), mode, LIVE_OPEN) else {
             return;
         };
         let before = self.h.account.read(cx).journal().last().map(|e| e.id);
@@ -415,7 +443,9 @@ impl Panel for TicketPanel {
 
 impl ScreenPanel for TicketPanel {
     fn screen(&self, cx: &App) -> Screen {
-        Screen::Ticket(Box::new(form_of(&self.view(cx))))
+        let mut form = form_of(&self.view(cx));
+        form.charges = self.costs.read(cx).lines();
+        Screen::Ticket(Box::new(form))
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -497,6 +527,8 @@ mod tests {
             form,
             &TicketContext {
                 mode,
+                live_open: false,
+                account: None,
                 check: Ok(()),
                 halt: None,
                 held: None,

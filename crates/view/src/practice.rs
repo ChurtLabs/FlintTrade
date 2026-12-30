@@ -83,7 +83,7 @@ impl ModeReading {
     }
 }
 
-/// Why the desk may not be in Practice now.
+/// Why the desk may not be in Practice, or in Live, now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blocked {
     /// The desk is not signed in to the engine.
@@ -98,7 +98,9 @@ pub enum Blocked {
     Unknown,
     /// The session is in another mode.
     NotPractice(Mode),
-    /// The session is Practice, but no broker session is connected, or the
+    /// The session is Practice, not Live.
+    NotLive,
+    /// The session is in its mode, but no broker session is connected, or the
     /// engine could not say how many are.
     NoBroker,
 }
@@ -113,6 +115,7 @@ impl Blocked {
             Self::Stale => w::BLOCKED_STALE,
             Self::Unknown => w::BLOCKED_UNKNOWN,
             Self::NotPractice(_) => w::BLOCKED_LIVE,
+            Self::NotLive => w::BLOCKED_PRACTICE,
             Self::NoBroker => w::BLOCKED_NO_BROKER,
         }
     }
@@ -131,6 +134,40 @@ pub fn check(
     reading: Option<&ModeReading>,
     now: IstDateTime,
 ) -> Result<(), Blocked> {
+    let reading = fresh(signed_in, reading, now)?;
+    match (reading.claim, reading.live_unlocked) {
+        (Some(Mode::Practice), Some(false)) => {}
+        (Some(Mode::Practice) | None, _) => return Err(Blocked::Unknown),
+        (Some(other), _) => return Err(Blocked::NotPractice(other)),
+    }
+    has_broker(reading)
+}
+
+/// Whether the desk may be in Live at `now`: as [`check`], with the session
+/// exactly Live and unlocked with the PIN.
+///
+/// # Errors
+///
+/// The [`Blocked`] reason.
+pub fn check_live(
+    signed_in: bool,
+    reading: Option<&ModeReading>,
+    now: IstDateTime,
+) -> Result<(), Blocked> {
+    let reading = fresh(signed_in, reading, now)?;
+    match (reading.claim, reading.live_unlocked) {
+        (Some(Mode::Live), Some(true)) => has_broker(reading),
+        (Some(Mode::Practice), _) => Err(Blocked::NotLive),
+        _ => Err(Blocked::Unknown),
+    }
+}
+
+/// The reading, when there is one that counts at `now`.
+fn fresh(
+    signed_in: bool,
+    reading: Option<&ModeReading>,
+    now: IstDateTime,
+) -> Result<&ModeReading, Blocked> {
     if !signed_in {
         return Err(Blocked::SignedOut);
     }
@@ -139,11 +176,10 @@ pub fn check(
     if !(-CLOCK_SLACK_SECONDS * 1000..=FRESH_FOR_SECONDS * 1000).contains(&age) {
         return Err(Blocked::Stale);
     }
-    match (reading.claim, reading.live_unlocked) {
-        (Some(Mode::Practice), Some(false)) => {}
-        (Some(Mode::Practice) | None, _) => return Err(Blocked::Unknown),
-        (Some(other), _) => return Err(Blocked::NotPractice(other)),
-    }
+    Ok(reading)
+}
+
+fn has_broker(reading: &ModeReading) -> Result<(), Blocked> {
     match reading.brokers_connected {
         Some(connected) if connected > 0 => Ok(()),
         _ => Err(Blocked::NoBroker),
@@ -277,6 +313,8 @@ pub fn position_rows(positions: &PracticePositions) -> Vec<PositionRow> {
 /// A Practice order, as the Orders widget lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRow {
+    /// The order's id, to cancel it by; empty when the engine named none.
+    pub id: String,
     /// When it was placed, IST: `10:41:00`; empty when unreadable.
     pub time: String,
     /// The symbol.
@@ -326,6 +364,7 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
         .filter(|p| p.is_sign_positive() && !p.is_zero())
         .map(|p| en_in::rupees(p, 2));
     OrderRow {
+        id: o.order_id.trim().to_owned(),
         time: crate::system::engine_time(&o.created_at)
             .map(|t| en_in::time(t.time()))
             .unwrap_or_default(),
@@ -388,6 +427,35 @@ mod tests {
 
     fn reading(claim: Option<&str>, unlocked: Option<bool>, seconds: i64) -> ModeReading {
         ModeReading::of(&status(claim, unlocked), Some(&brokers(1)), at(seconds))
+    }
+
+    #[test]
+    fn live_needs_a_fresh_live_claim_unlocked_and_a_broker() {
+        let live = reading(Some("live"), Some(true), 0);
+        assert_eq!(check_live(true, Some(&live), at(0)), Ok(()));
+        assert_eq!(check_live(true, Some(&live), at(31)), Err(Blocked::Stale));
+        assert_eq!(
+            check_live(false, Some(&live), at(0)),
+            Err(Blocked::SignedOut)
+        );
+        let practice = reading(Some("practice"), Some(false), 0);
+        assert_eq!(
+            check_live(true, Some(&practice), at(0)),
+            Err(Blocked::NotLive)
+        );
+        for (claim, unlocked) in [
+            (Some("live"), Some(false)),
+            (Some("live"), None),
+            (None, Some(true)),
+        ] {
+            let odd = reading(claim, unlocked, 0);
+            assert_eq!(check_live(true, Some(&odd), at(0)), Err(Blocked::Unknown));
+        }
+        let alone = ModeReading::of(&status(Some("live"), Some(true)), Some(&brokers(0)), at(0));
+        assert_eq!(
+            check_live(true, Some(&alone), at(0)),
+            Err(Blocked::NoBroker)
+        );
     }
 
     #[test]

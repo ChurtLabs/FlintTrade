@@ -26,12 +26,14 @@ mod ask_model;
 mod automation_view;
 mod automation_window;
 mod basket;
+mod charges;
 mod chart_screen;
 mod draft_ask;
 mod engine;
 mod evaluation_window;
 mod first_run_window;
 mod fonts;
+mod go_live_window;
 mod gpu;
 mod hotkeys;
 mod instrument;
@@ -39,6 +41,7 @@ mod journal_window;
 mod layouts;
 mod learn_window;
 mod live;
+mod live_orders_window;
 mod lock;
 mod look;
 mod notice_panel;
@@ -76,10 +79,10 @@ mod workspace;
 
 // The UI-free modules live in the desk's core; they keep their paths here.
 use flinttrade_desk_core::{
-    analytics, calc_pad, chain_view, depth_view, feed, heatmap_view, logbook, market, news_view,
-    oi_book, oi_view, orders_view, payoff_view, pin, pnl_words, pomodoro, practice_order,
-    practice_sheet, risk_limits, safety_view, scan_view, share, share_find, sound, straddle_view,
-    strategy_view, ticket_view, tray, underlying, watch_view,
+    analytics, calc_pad, chain_view, depth_view, feed, heatmap_view, live_sheet, logbook, market,
+    news_view, oi_book, oi_view, orders_view, payoff_view, pin, pnl_words, pomodoro,
+    practice_order, practice_sheet, risk_limits, safety_view, scan_view, share, share_find, sound,
+    straddle_view, strategy_view, ticket_view, tray, underlying, watch_view,
 };
 use gpui_kit::*;
 

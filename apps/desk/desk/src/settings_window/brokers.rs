@@ -31,10 +31,11 @@ use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, LimitRow};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::VaultAccounts;
 use flinttrade_view::system::Tone;
-use flinttrade_view::words::{self, broker_sign_in as sign_in, brokers as w};
+use flinttrade_view::words::{self, broker_sign_in as sign_in, brokers as w, charges};
 use gpui_kit::*;
 
 use super::broker_sign_in::{again_press, connect_press, remove_press, sign_in_page};
+use super::brokerage::{open_press, rates_page};
 use super::upkeep::address_part;
 use super::{SettingsView, later, press};
 use crate::engine::{
@@ -179,6 +180,10 @@ impl SettingsView {
         };
         if let Some(sign_in) = &self.sign_in {
             sign_in_page(b, sign_in);
+            return;
+        }
+        if let Some(rates) = &self.brokerage {
+            rates_page(b, rates);
             return;
         }
         let snapshot = self
@@ -333,9 +338,10 @@ fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccoun
         "accounts-rows",
         Table {
             columns: vec![
-                column("", 220.0, false),
-                column("", 220.0, true),
+                column("", 180.0, false),
+                column("", 180.0, true),
                 column("", 120.0, false),
+                column("", 100.0, false),
                 column("", 90.0, false),
             ],
             rows: rows
@@ -362,6 +368,9 @@ fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccoun
                             Cell::press(sign_in::SIGN_IN_AGAIN, again_press(i))
                         }),
                         held(i).map_or_else(Cell::default, |_| {
+                            Cell::press(charges::BROKERAGE, open_press(i))
+                        }),
+                        held(i).map_or_else(Cell::default, |_| {
                             Cell::press(sign_in::REMOVE, remove_press(i))
                         }),
                     ]
@@ -379,7 +388,7 @@ fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
         Table {
             columns: vec![
                 column(words::system::BROKER, 200.0, false),
-                column(w::SIGN_IN_WITH, 240.0, true),
+                column(w::SIGN_IN_WITH, 210.0, true),
                 column("", 200.0, false),
                 column("", 90.0, false),
             ],

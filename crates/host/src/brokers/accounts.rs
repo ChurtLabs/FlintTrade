@@ -29,6 +29,7 @@ use flinttrade_store::vault::{BrokerSelector, Vault};
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
+use super::names::Names;
 use super::seen::{self, Comparisons};
 use crate::link::AccountRef;
 use crate::prices::hub::Clock;
@@ -180,6 +181,7 @@ pub struct Accounts {
     brokers: Vec<Arc<dyn BrokerAccount>>,
     redirect: String,
     clock: Arc<dyn Clock>,
+    names: Names,
     vault: Mutex<Option<Arc<Vault>>>,
     waiting: Mutex<HashMap<String, Waiting>>,
     sessions: RwLock<BTreeMap<AccountRef, Arc<BrokerSession>>>,
@@ -320,19 +322,21 @@ fn restored(held: &pyjson::Value) -> Option<BrokerSession> {
 
 impl Accounts {
     /// Accounts at `brokers` in the leased workspace. The brokers send
-    /// people back to `redirect`.
+    /// people back to `redirect`, and call each contract as `names` says.
     #[must_use]
     pub fn new(
         lease: Arc<WorkspaceLease>,
         brokers: Vec<Arc<dyn BrokerAccount>>,
         redirect: String,
         clock: Arc<dyn Clock>,
+        names: Names,
     ) -> Self {
         Self {
             lease,
             brokers,
             redirect,
             clock,
+            names,
             vault: Mutex::new(None),
             waiting: Mutex::new(HashMap::new()),
             sessions: RwLock::new(BTreeMap::new()),
@@ -347,6 +351,12 @@ impl Accounts {
         self.brokers
             .iter()
             .find(|broker| broker.broker().code() == adapter)
+    }
+
+    /// What each broker calls a contract, shared with whoever loads it.
+    #[must_use]
+    pub const fn names(&self) -> &Names {
+        &self.names
     }
 
     /// The brokers signed in to here.

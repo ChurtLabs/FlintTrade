@@ -9,7 +9,9 @@ use flinttrade_store::notices::Category;
 use flinttrade_view::{
     en_in,
     practice::{self as practice_view, Blocked},
-    words::{self, desk, practice as practice_words},
+    words::{
+        self, cancel as cancel_words, desk, live_order as live_words, practice as practice_words,
+    },
 };
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
@@ -25,6 +27,7 @@ use crate::{
     widgets::WidgetKind,
 };
 
+use flinttrade_desk_core::cancel_order::CancelAnswer;
 pub use flinttrade_desk_core::order_gate::*;
 
 /// `notice` made to stay on screen until it is closed, as every safety
@@ -194,10 +197,10 @@ pub fn say_closed(words: String, cx: &mut App) {
 /// stay until acknowledged; anything else is an orders notice.
 #[must_use]
 pub fn refusal_event(mode: Option<Mode>, refusal: &Refusal) -> Event {
-    let heading = if mode == Some(Mode::Practice) {
-        practice_words::ORDER_NOT_PLACED
-    } else {
-        desk::ORDER_NOT_PLACED
+    let heading = match mode {
+        Some(Mode::Practice) => practice_words::ORDER_NOT_PLACED,
+        Some(Mode::Live) => live_words::NOT_PLACED,
+        None => desk::ORDER_NOT_PLACED,
     };
     let event = Event::new(Category::Orders, Tone::Error, heading, refusal.words());
     if matches!(refusal, Refusal::Halted(_) | Refusal::Practice(_)) {
@@ -211,21 +214,24 @@ pub fn refusal_event(mode: Option<Mode>, refusal: &Refusal) -> Event {
     }
 }
 
-/// What the desk says when it sends `ticket` to the engine's Practice
-/// account: an orders notice, kept in the history.
+/// What the desk says when it sends `ticket` to the engine: an orders notice, kept in the history.
 #[must_use]
 pub fn sent_event(ticket: &Ticket) -> Event {
+    let (title, detail) = match ticket.mode() {
+        Mode::Practice => (practice_words::ORDER_SENT, practice_words::SENT_DETAIL),
+        Mode::Live => (live_words::SENT, live_words::SENT_DETAIL),
+    };
     Event::new(
         Category::Orders,
         Tone::Info,
-        practice_words::ORDER_SENT,
+        title,
         format!(
             "{} {} {} {}. {}",
             words::side(ticket.side),
             en_in::quantity(i64::try_from(ticket.quantity()).unwrap_or(i64::MAX)),
             ticket.symbol,
             en_in::rupees(ticket.price, 2),
-            practice_words::SENT_DETAIL
+            detail
         ),
     )
     .link(WidgetKind::Orders)
@@ -244,9 +250,16 @@ const fn placed_tone(warning: &str) -> Tone {
 /// while it is still waiting.
 #[must_use]
 pub fn answer_event(ticket: &Ticket, outcome: &Outcome) -> Option<Event> {
+    let mode = Some(ticket.mode());
+    let live = mode == Some(Mode::Live);
     let (tone, title, text) = match outcome {
         Outcome::Sent => return None,
-        Outcome::Refused(refusal) => return Some(refusal_event(Some(Mode::Practice), refusal)),
+        Outcome::Refused(refusal) => return Some(refusal_event(mode, refusal)),
+        Outcome::Accepted { warning, .. } => (
+            placed_tone(warning),
+            live_words::ACCEPTED,
+            outcome.words(mode),
+        ),
         Outcome::Filled { warning, .. } => (
             placed_tone(warning),
             practice_words::ORDER_PLACED,
@@ -259,13 +272,21 @@ pub fn answer_event(ticket: &Ticket, outcome: &Outcome) -> Option<Event> {
         ),
         Outcome::EngineRefused(_) => (
             Tone::Error,
-            practice_words::ORDER_NOT_PLACED,
-            outcome.words(),
+            if live {
+                live_words::NOT_PLACED
+            } else {
+                practice_words::ORDER_NOT_PLACED
+            },
+            outcome.words(mode),
         ),
         Outcome::Unknown => (
             Tone::Warning,
-            practice_words::ORDER_UNKNOWN,
-            practice_words::UNKNOWN.to_owned(),
+            if live {
+                live_words::UNKNOWN
+            } else {
+                practice_words::ORDER_UNKNOWN
+            },
+            outcome.words(mode),
         ),
     };
     Some(
@@ -289,13 +310,19 @@ fn looked_at(
 ) -> (Result<(), Blocked>, Result<Ticket, PriceRefusal>) {
     let desk = Desk::global(cx).read(cx);
     let practice = desk.practice.read(cx);
-    let priced = ticket_of(&desk.market.read(cx).live, order, now).map(|ticket| {
+    let check = practice.check_mode(now, cx);
+    let live = &desk.market.read(cx).live;
+    if practice.in_live() {
+        let to = practice.live_account().map(|account| &account.id);
+        return (check, live_ticket_of(live, order, to, now));
+    }
+    let priced = ticket_of(live, order, now).map(|ticket| {
         let unread = practice.book().map_or(0, |book| {
             desk.account.read(cx).unread_lots(order, book.read_at)
         });
         ticket.against(practice.positions(), unread)
     });
-    (practice.check(now, cx), priced)
+    (check, priced)
 }
 
 /// Whether the gate would take `order` now, with nothing sent and nothing
@@ -307,18 +334,38 @@ fn looked_at(
 pub fn would_take(order: &DeskOrder, cx: &App) -> Result<(), Refusal> {
     let (check, priced) = looked_at(order, crate::engine::now_ist(), cx);
     let desk = Desk::global(cx).read(cx);
-    let halt = desk.account.read(cx).halt();
-    preview(order, desk.practice.read(cx).mode(), check, priced, halt).map(|_| ())
+    let mode = desk.practice.read(cx).mode();
+    let halt = desk.account.read(cx).holds(mode);
+    preview(order, mode, check, priced, halt).map(|_| ())
 }
 
 /// Hands `order` to [`order_gate`] with the desk's mode, the engine's word
 /// on the session and the live market at this moment, after the breaker
 /// has been looked at. A refusal is said at once: a toast in `window`, a
 /// sound, a line in the notice history and a log line. An order the gate
-/// passes is sent to the engine's Practice account on the background
+/// passes is sent to the engine, in the mode in effect, on the background
 /// executor, and its answer is journalled and said the same way when it
 /// comes. Returns whether the order was sent.
 pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
+    match send(order, Some(window), cx) {
+        Some(answer) => {
+            answer.detach();
+            true
+        }
+        None => false,
+    }
+}
+
+/// As [`submit`], for a caller that has to know what became of the order
+/// before it sends the next one: the engine's answer, once it has been
+/// journalled and said. `None` when nothing was sent. The caller must hold
+/// the task to its end, or the answer is not journalled.
+#[must_use]
+pub fn send(
+    order: DeskOrder,
+    mut window: Option<&mut Window>,
+    cx: &mut App,
+) -> Option<Task<Outcome>> {
     let desk = Desk::global(cx);
     let (account, practice, engine) = {
         let d = desk.read(cx);
@@ -326,7 +373,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     };
     let placed = crate::top_bar::now();
     // A loss past the limit trips the breaker before the order is looked at.
-    watch_breaker(Some(window), cx);
+    watch_breaker(window.as_deref_mut(), cx);
     let now = crate::engine::now_ist();
     let mode = practice.read(cx).mode();
     let (check, priced) = looked_at(&order, now, cx);
@@ -339,6 +386,7 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     let source = match order.source {
         Source::Button => "button",
         Source::Hotkey => "hotkey",
+        Source::Basket => "basket",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);
     let (id, ticket) = match decision {
@@ -346,8 +394,8 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
             logbook::note(&format!(
                 "order: refused in {mode_word} ({source}): {refusal:?}; nothing sent"
             ));
-            notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
-            return false;
+            notices::announce(&refusal_event(mode, &refusal), window, cx);
+            return None;
         }
         Decision::Send { id, ticket } => (id, ticket),
     };
@@ -361,17 +409,17 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
         logbook::note(&format!(
             "order: refused in {mode_word} ({source}): {refusal:?}; nothing sent"
         ));
-        notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
-        return false;
+        notices::announce(&refusal_event(mode, &refusal), window, cx);
+        return None;
     };
     logbook::note(&format!(
-        "order: sent to Practice ({source}): {} {} x {} at {}",
+        "order: sent to {mode_word} ({source}): {} {} x {} at {}",
         ticket.side.code(),
         ticket.symbol,
         ticket.quantity(),
         ticket.price
     ));
-    notices::announce(&sent_event(&ticket), Some(window), cx);
+    notices::announce(&sent_event(&ticket).of_order(id), window, cx);
     let Reader {
         client,
         session,
@@ -379,9 +427,9 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
     } = reader;
     let job = cx.background_executor().spawn({
         let ticket = ticket.clone();
-        async move { client.place_practice_order(&session, &ticket) }
+        async move { client.place_order(&session, &ticket) }
     });
-    cx.spawn(async move |cx| {
+    Some(cx.spawn(async move |cx| {
         let result = job.await;
         cx.update(|cx| {
             let outcome = sent_outcome(&result);
@@ -397,18 +445,95 @@ pub fn submit(order: DeskOrder, window: &mut Window, cx: &mut App) -> bool {
                 cx.notify();
             });
             logbook::note(&format!(
-                "order: Practice answer for {}: {outcome:?}",
+                "order: {mode_word} answer for {}: {outcome:?}",
                 ticket.symbol
             ));
             if let Some(event) = answer_event(&ticket, &outcome) {
-                notices::announce(&event, None, cx);
+                crate::app::say_in_main(event.of_order(id), cx);
             }
-            // A fill moves the Practice account: read it now.
-            practice.update(cx, |p, cx| p.refresh(cx));
+            // A fill moves the account: read it now.
+            practice.update(cx, |p, cx| p.read_again(cx));
+            outcome
+        })
+    }))
+}
+
+/// What the desk says about the cancel of an order for `symbol`.
+#[must_use]
+pub fn cancel_event(symbol: &str, answer: &Result<CancelAnswer, LinkError>) -> Event {
+    let (tone, title, text) = match answer {
+        Ok(CancelAnswer::Cancelled) => (Tone::Info, cancel_words::CANCELLED, symbol.to_owned()),
+        Ok(CancelAnswer::Asked) => (Tone::Info, cancel_words::ASKED, cancel_words::asked(symbol)),
+        Ok(CancelAnswer::Refused(why)) => (
+            Tone::Error,
+            cancel_words::NOT_CANCELLED,
+            if why.is_empty() {
+                format!("{symbol}: {}", cancel_words::REFUSED)
+            } else {
+                format!("{symbol}: {why}")
+            },
+        ),
+        Ok(CancelAnswer::Unknown) | Err(LinkError::Unreadable(_)) => (
+            Tone::Warning,
+            cancel_words::UNKNOWN,
+            format!("{symbol}: {}", cancel_words::UNKNOWN_DETAIL),
+        ),
+        Err(LinkError::NotRunning | LinkError::SessionEnded) => (
+            Tone::Error,
+            cancel_words::NOT_CANCELLED,
+            format!("{symbol}: {}", cancel_words::NOT_ASKED),
+        ),
+    };
+    Event::new(Category::Orders, tone, title, text).link(WidgetKind::Orders)
+}
+
+/// Asks the engine to cancel the open order `id` of the mode in effect, once
+/// however often it is pressed, and says what came of it. A halt never holds
+/// a cancel.
+pub fn cancel(id: &str, window: &mut Window, cx: &mut App) {
+    let desk = Desk::global(cx);
+    let (practice, engine) = {
+        let d = desk.read(cx);
+        (d.practice.clone(), d.engine.clone())
+    };
+    let Some(cancel) = practice.read(cx).cancel_of(id) else {
+        return;
+    };
+    let Some(reader) = engine.read(cx).reader() else {
+        let event = cancel_event(&cancel.symbol, &Err(LinkError::SessionEnded));
+        notices::announce(&event, Some(window), cx);
+        return;
+    };
+    practice.update(cx, |p, cx| p.mark_cancelling(&cancel.order_id, true, cx));
+    logbook::note(&format!(
+        "order: asked to cancel {} in {}",
+        cancel.symbol,
+        words::mode(cancel.mode())
+    ));
+    let Reader {
+        client,
+        session,
+        generation,
+    } = reader;
+    let job = cx.background_executor().spawn({
+        let cancel = cancel.clone();
+        async move { client.cancel_order(&session, &cancel) }
+    });
+    cx.spawn(async move |cx| {
+        let answer = job.await;
+        cx.update(|cx| {
+            if let Err(error @ (LinkError::SessionEnded | LinkError::NotRunning)) = &answer {
+                engine.update(cx, |link, cx| link.read_failed(generation, error, cx));
+            }
+            logbook::note(&format!("order: cancel answer: {answer:?}"));
+            crate::app::say_in_main(cancel_event(&cancel.symbol, &answer), cx);
+            practice.update(cx, |p, cx| {
+                p.mark_cancelling(&cancel.order_id, false, cx);
+                p.read_again(cx);
+            });
         });
     })
     .detach();
-    true
 }
 
 #[cfg(test)]
@@ -822,7 +947,22 @@ mod tests {
         // test, and the download a script's test needs, reach no order.
         // Backups, updates and problem reports share the last one, and the
         // engine has only those three parts to name to it.
-        assert_eq!(client.matches("Method::Post").count(), 17);
+        // A Live account's unclear orders and its stops are asked about, and
+        // a person's word on one is told, through one more sender: the
+        // engine asks the broker for a read and sends it no order.
+        // One order cancelled, by its id: asked for once, from the gate.
+        assert_eq!(client.matches("route::ORDER_CANCEL").count(), 1);
+        assert_eq!(
+            include_str!("order_gate.rs")
+                .matches(concat!(".cancel", "_order("))
+                .count(),
+            1
+        );
+        assert_eq!(client.matches("Method::Post").count(), 19);
+        assert_eq!(client.matches("self.live_ask").count(), 3);
+        for told in ["UNCLEAR_ORDERS", "BRACKETS", "SETTLE_ORDER"] {
+            assert_eq!(client.matches(&format!("route::{told}")).count(), 1);
+        }
         assert_eq!(
             client
                 .matches("body.map_or(Method::Get, |_| Method::Post)")
@@ -868,7 +1008,9 @@ mod tests {
         assert_eq!(client.matches("Method::Put, &path").count(), 1);
         assert_eq!(client.matches("path: route::AI_PERMISSION").count(), 1);
         assert_eq!(client.matches("path: route::ORDER_LIMITS").count(), 1);
-        assert_eq!(client.matches("practice_only: true").count(), 3);
+        assert_eq!(client.matches("mode: Some(Mode::Practice)").count(), 2);
+        // The order says the mode its ticket was made for.
+        assert_eq!(client.matches("mode: Some(ticket.mode())").count(), 1);
         // A saved strategy's start and stop share one sender, marked
         // Practice too.
         assert_eq!(client.matches("self.strategy_run_press(").count(), 2);
@@ -882,7 +1024,11 @@ mod tests {
         let order = include_str!("../../core/src/practice_order.rs");
         assert!(order.contains("pub const ROUTE: &str = route::ORDER_PLACE;"));
         let routes = include_str!("../../../../crates/view/src/engine.rs");
-        assert_eq!(routes.matches("/api/v1/orders").count(), 1);
+        for one in ["place", "cancel", "unclear", "settle", "brackets"] {
+            let one = format!("\"/api/v1/orders/{one}\"");
+            assert_eq!(routes.matches(&one).count(), 1, "{one}");
+        }
+        assert_eq!(routes.matches("/api/v1/orders").count(), 5);
         for (name, text) in [("routes", routes), ("client", client), ("order", order)] {
             for route in [
                 "placeorder",
@@ -893,28 +1039,31 @@ mod tests {
                 "cancelorder",
                 "closeposition",
                 "orders/modify",
-                "orders/cancel",
                 "orders/basket",
                 "auth/live",
                 "auth/mode",
             ] {
+                // The routes a person's step to Live and back takes are
+                // named, for the step alone.
+                if name == "routes" && route.starts_with("auth/") {
+                    assert_eq!(text.matches(route).count(), 1, "{route}");
+                    continue;
+                }
                 assert!(!text.contains(route), "{name}: {route}");
             }
         }
+        // A step changes the session's mode and never sends an order.
+        let step = include_str!("../../core/src/engine/mode_step.rs");
+        assert_eq!(step.matches("Method::Post").count(), 1);
+        assert_eq!(step.matches("route::GO_LIVE").count(), 1);
+        assert_eq!(step.matches("route::GO_PRACTICE").count(), 1);
+        assert!(!step.contains("ORDER"));
         // Only the gate's submit sends an order: once in the desk's side of
         // the gate, never in the core's.
         let gate = include_str!("order_gate.rs");
         let gate_core = include_str!("../../core/src/order_gate.rs");
-        assert_eq!(
-            gate.matches(concat!(".place_practice", "_order(")).count(),
-            1
-        );
-        assert_eq!(
-            gate_core
-                .matches(concat!(".place_practice", "_order("))
-                .count(),
-            0
-        );
+        assert_eq!(gate.matches(concat!(".place", "_order(")).count(), 1);
+        assert_eq!(gate_core.matches(concat!(".place", "_order(")).count(), 0);
         assert!(!gate.contains(concat!(".fi", "ll(")));
         assert!(!gate_core.contains(concat!(".fi", "ll(")));
         assert_eq!(

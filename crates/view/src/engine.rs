@@ -75,6 +75,20 @@ pub mod route {
     pub const SIGN_IN: &str = "/v1/auth/login";
     /// Retires the presented session at once.
     pub const SIGN_OUT: &str = "/v1/auth/logout";
+    /// Goes to Live with the account's PIN (POST `{"pin": ...}`): ends the
+    /// presented session and answers with a Live one. Refused with 403
+    /// `totp_required` until the account has a confirmed authenticator, and
+    /// with 409 `pin_not_set` when it has no PIN. The API key can't use it.
+    pub const GO_LIVE: &str = "/v1/auth/live";
+    /// Goes back to Practice (POST `{"mode": "practice"}`): ends the
+    /// presented session and answers with a Practice one.
+    pub const GO_PRACTICE: &str = "/v1/auth/mode";
+    /// Makes a new authenticator secret and new backup codes (POST
+    /// `{"password": ...}`). Not in use until its first code is confirmed.
+    pub const NEW_AUTHENTICATOR: &str = "/v1/auth/setup/regenerate-2fa";
+    /// Confirms the authenticator with a code from it (POST
+    /// `{"totp_code": ...}`).
+    pub const CONFIRM_AUTHENTICATOR: &str = "/v1/auth/totp/enable";
     /// Makes the operator's account when there is none (POST): a name, an
     /// email address, a password and a PIN. Public, and refused (409) once
     /// an account exists. Answers with a session that can finish setup.
@@ -236,6 +250,15 @@ pub mod route {
     /// The encrypted backups of the workspace. Each act on them is posted to
     /// a path under this one and answers as a read does.
     pub const BACKUPS: &str = "/v1/backups";
+    /// A Live account's orders the broker gave no clear answer to (POST, with
+    /// the account). Needs a Live session; nothing is sent to the broker but
+    /// a read. The Python has no such route.
+    pub const UNCLEAR_ORDERS: &str = "/api/v1/orders/unclear";
+    /// A person's word on what became of one of them, as [`UNCLEAR_ORDERS`].
+    pub const SETTLE_ORDER: &str = "/api/v1/orders/settle";
+    /// A Live account's orders with a stop or a target attached that are not
+    /// done yet, as [`UNCLEAR_ORDERS`].
+    pub const BRACKETS: &str = "/api/v1/orders/brackets";
     /// New versions of FlintTrade, as [`BACKUPS`].
     pub const UPDATES: &str = "/v1/updates";
     /// Problem and crash reports, as [`BACKUPS`].
@@ -283,6 +306,9 @@ pub mod route {
     /// header that disagrees with it. Needs a session. The desk sends
     /// Practice orders here and nothing else.
     pub const ORDER_PLACE: &str = "/api/v1/orders/place";
+    /// Cancels one order that has not filled, in Practice or at the broker,
+    /// by the session's mode as [`ORDER_PLACE`] does. Needs a session.
+    pub const ORDER_CANCEL: &str = "/api/v1/orders/cancel";
     /// The Practice account's funds: capital, margin, realised P&L. Needs a
     /// session; answers 503 when the engine runs no Practice sandbox. Reads
     /// the sandbox only, never a broker account.
@@ -902,6 +928,10 @@ pub struct AccountHolding {
 pub struct AccountPosition {
     /// The broker's trading symbol.
     pub symbol: String,
+    /// FlintTrade's own symbol for it, which an order to close it goes by;
+    /// `None` when the broker's daily file does not name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<String>,
     /// The exchange.
     pub exchange: String,
     /// The product: `MIS`, `NRML`, `CNC`, `MTF`.
@@ -926,6 +956,49 @@ pub struct AccountPosition {
     /// The currency its figures are in, where it is not the rupee.
     #[serde(default)]
     pub currency: Option<String>,
+}
+
+/// An order of the day at the broker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOrder {
+    /// The broker's order id.
+    pub order_id: String,
+    /// The broker's trading symbol.
+    pub symbol: String,
+    /// The exchange.
+    pub exchange: String,
+    /// `BUY` or `SELL`.
+    pub side: String,
+    /// The product: `MIS`, `NRML`, `CNC`, `MTF`.
+    pub product: String,
+    /// `MARKET`, `LIMIT`, `SL` or `SL-M`.
+    pub order_type: String,
+    /// Units ordered.
+    pub quantity: Decimal,
+    /// Units filled.
+    pub filled: Decimal,
+    /// The limit price.
+    #[serde(default)]
+    pub price: Option<Decimal>,
+    /// The trigger price.
+    #[serde(default)]
+    pub trigger_price: Option<Decimal>,
+    /// The average price of the units filled.
+    #[serde(default)]
+    pub average_price: Option<Decimal>,
+    /// The status; `None` when FlintTrade does not know the broker's, so it
+    /// may still be working.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// The status in the broker's words.
+    #[serde(default)]
+    pub broker_status: String,
+    /// The broker's reason, such as why it refused the order.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// When it was placed, as the broker writes it.
+    #[serde(default)]
+    pub placed_at: Option<String>,
 }
 
 /// [`route::PRICE_INSTRUMENTS`]'s answer, inside an [`Answer`] whose status
@@ -2099,6 +2172,10 @@ pub struct AccountState {
     /// When the session ends, Unix seconds.
     #[serde(default)]
     pub expires_at: Option<serde_json::Number>,
+    /// Whether its session reads only and takes no order; missing when it
+    /// is not signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
 }
 
 /// The counts over the accounts.
@@ -3262,6 +3339,9 @@ pub struct PracticeOrders {
 /// One Practice order. Its id is the sandbox's own and is not shown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PracticeOrder {
+    /// The order's id. Empty when the engine names none.
+    #[serde(default)]
+    pub order_id: String,
     /// The symbol as the exchange writes it.
     pub symbol: String,
     /// The exchange segment.

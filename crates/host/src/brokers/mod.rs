@@ -48,6 +48,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use flinttrade_brokers::signin::{Given, Secret};
 use flinttrade_brokers::{BrokerAccount, BrokerSession, ReadError};
+use flinttrade_core::accounts::book::{Book, Position};
+use flinttrade_core::brokers::Broker;
 use flinttrade_engine::session::{self, Session, TokenVerifier};
 use flinttrade_engine::signin::scopes;
 use flinttrade_store::WorkspaceLease;
@@ -60,6 +62,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
+use self::names::Names;
 use crate::engine;
 use crate::link::{AccountRef, DeskSession, EngineLink, decode};
 use crate::prices::hub::Clock;
@@ -143,6 +146,8 @@ pub struct Wiring {
     pub clock: Arc<dyn Clock>,
     /// The way to every other broker's accounts.
     pub flask: Arc<dyn EngineLink>,
+    /// What each broker calls a contract, which the engine keeps loaded.
+    pub names: Names,
 }
 
 impl std::fmt::Debug for Wiring {
@@ -355,6 +360,7 @@ pub fn start(wiring: Wiring) -> (BrokerRoutes, Arc<BrokerLink>) {
         wiring.brokers,
         wiring.redirect,
         Arc::clone(&clock),
+        wiring.names,
     ));
     let link = BrokerLink::new(
         Arc::clone(&accounts),
@@ -740,7 +746,10 @@ impl BrokerRoutes {
         let data = match reading {
             Reading::Funds => broker.funds(held).await.map(|data| told(&data)),
             Reading::Holdings => broker.holdings(held).await.map(|data| told(&data)),
-            Reading::Positions => broker.positions(held).await.map(|data| told(&data)),
+            Reading::Positions => broker
+                .positions(held)
+                .await
+                .map(|data| self.told_positions(&account.adapter, &data)),
             Reading::Orders => broker.orders(held).await.map(|data| told(&data)),
             Reading::Trades => broker.trades(held).await.map(|data| told(&data)),
         };
@@ -758,6 +767,25 @@ impl BrokerRoutes {
                 Err(unavailable(why.code()))
             }
         }
+    }
+
+    /// The positions as read, each with FlintTrade's own symbol for it as
+    /// `contract`, where the broker's daily file names one: an order that
+    /// closes it goes by that symbol, not by the broker's.
+    fn told_positions(&self, adapter: &str, read: &Book<Position>) -> Value {
+        let mut data = told(read);
+        let Some(called) = Broker::from_code(adapter).map(|at| self.accounts.names().of(at)) else {
+            return data;
+        };
+        let now = self.clock.now();
+        let rows = data.get_mut("rows").and_then(Value::as_array_mut);
+        for (row, held) in rows.into_iter().flatten().zip(&read.rows) {
+            let contract = called.symbol(held.exchange.code(), &held.instrument, now);
+            if let (Some(row), Some(contract)) = (row.as_object_mut(), contract) {
+                row.insert("contract".into(), json!(contract));
+            }
+        }
+        data
     }
 
     /// Writes the sessions held here into a list of Flask's, and the accounts
@@ -804,8 +832,9 @@ impl BrokerRoutes {
                 row.insert("authenticated".into(), json!(there));
                 row.insert("needs_reauth".into(), json!(!there));
                 row.insert("login_retryable".into(), json!(false));
-                if there {
+                if let Some(session) = session {
                     row.insert("error".into(), json!(""));
+                    row.insert("read_only".into(), json!(session.read_only));
                 }
             } else {
                 row.insert("has_session".into(), json!(there));

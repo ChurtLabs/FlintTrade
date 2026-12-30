@@ -9,7 +9,7 @@
 //! reaches a broker. Every request also says `X-FlintTrade-Mode: practice`,
 //! which the engine checks against the signed claim and refuses when they
 //! differ, so a session that has become Live is refused before anything is
-//! sent ([`crate::engine::http::Request::practice_only`]).
+//! sent ([`crate::engine::http::Request::mode`]).
 //!
 //! A [`Ticket`] is built only from the engine's own word: the contract the
 //! engine named ([`Contract`]: FlintTrade's symbol, the segment and the
@@ -35,12 +35,13 @@
 //! when the desk cannot tell whether the engine placed it.
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::{Product, Side};
+use flinttrade_core::codes::{Mode, Product, Side};
 use flinttrade_core::orders::tick::{TickRounding, round_to_tick};
 use flinttrade_feed::model::InstrumentId;
 use flinttrade_view::engine::{PracticePositions, route};
 use serde::Serialize;
 
+use crate::engine::client::AccountId;
 use crate::live::book::Contract;
 
 /// The product a desk Practice order uses unless the user picks another:
@@ -59,7 +60,7 @@ pub enum Pricing {
     Limit,
 }
 
-/// One Practice order, ready to send.
+/// One order, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     /// FlintTrade's symbol for the contract.
@@ -91,14 +92,24 @@ pub struct Ticket {
     /// engine decides that for itself; the desk lets such an order through
     /// while new ones are stopped.
     pub closes: bool,
+    /// It is sent as one that only closes: the engine cuts it to what is
+    /// open, and refuses it when nothing is.
+    pub exit_only: bool,
     /// It asked for the market, and its limit could not be worked out: the
     /// price step is not known.
     pub unpriced: bool,
+    /// The broker account a Live order goes to. `None` for the Practice
+    /// account, so one never goes where the other belongs.
+    pub account: Option<AccountId>,
 }
 
 /// How far past the best price the Market button's limit goes: 1%, and no
 /// less than two price steps.
 const PAST_BEST: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
+
+/// [`PAST_BEST`] for a share or a future in Live: 0.5%, as they trade in
+/// larger amounts and closer together.
+const PAST_BEST_CASH: Decimal = Decimal::from_parts(5, 0, 0, false, 3);
 
 /// The Market button's limit on `side` when `best` is the best price on the
 /// other side of the book: just past it, on a whole `step`, so it fills at
@@ -106,7 +117,11 @@ const PAST_BEST: Decimal = Decimal::from_parts(1, 0, 0, false, 2);
 /// an option. `None` when `step` is no step or the price is too large.
 #[must_use]
 pub fn market_limit(side: Side, best: Decimal, step: Decimal) -> Option<Decimal> {
-    let past = (best * PAST_BEST).max(step + step);
+    limit_past(side, best, step, PAST_BEST)
+}
+
+fn limit_past(side: Side, best: Decimal, step: Decimal, share: Decimal) -> Option<Decimal> {
+    let past = (best * share).max(step + step);
     let (limit, way) = match side {
         Side::Buy => (best + past, TickRounding::Up),
         Side::Sell => (best - past, TickRounding::Down),
@@ -132,6 +147,12 @@ struct Body<'a> {
     instrument: String,
     #[serde(skip_serializing_if = "str::is_empty")]
     note: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    exit_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    broker: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_id: Option<&'a str>,
 }
 
 impl Ticket {
@@ -165,7 +186,60 @@ impl Ticket {
             price,
             note: String::new(),
             closes: false,
+            exit_only: false,
             unpriced: false,
+            account: None,
+        }
+    }
+
+    /// `lots` lots of `contract` on `side` for the broker account `account`,
+    /// in Live. Always a limit: `limit` when the user typed one; else, at the
+    /// market, just past `best`; else the live price itself. It is moved to
+    /// the contract's step where that is known, and with none known a market
+    /// order goes at `best` itself.
+    #[must_use]
+    pub fn live(
+        contract: &Contract,
+        (side, lots): (Side, u32),
+        account: &AccountId,
+        limit: Option<Decimal>,
+        (best, at_market): (Decimal, bool),
+    ) -> Self {
+        let past = if contract.option {
+            PAST_BEST
+        } else {
+            PAST_BEST_CASH
+        };
+        let on_step = |price: Decimal| {
+            contract
+                .price_step
+                .and_then(|step| {
+                    round_to_tick(price, step, TickRounding::Nearest)
+                        .ok()
+                        .map(|on| on.max(step))
+                })
+                .unwrap_or(price)
+        };
+        let price = match (limit, contract.price_step) {
+            (Some(limit), _) => on_step(limit),
+            (None, Some(step)) if at_market => limit_past(side, best, step, past).unwrap_or(best),
+            (None, _) => on_step(best),
+        };
+        Self {
+            pricing: Pricing::Limit,
+            price,
+            account: Some(account.clone()),
+            ..Self::new(contract, side, lots, price)
+        }
+    }
+
+    /// The mode it goes in, which the engine checks against the session's.
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        if self.account.is_some() {
+            Mode::Live
+        } else {
+            Mode::Practice
         }
     }
 
@@ -239,6 +313,9 @@ impl Ticket {
             price: self.price.to_string(),
             price_basis,
             note: &self.note,
+            exit_only: self.exit_only,
+            broker: self.account.as_ref().map(|a| a.adapter.as_str()),
+            account_id: self.account.as_ref().map(|a| a.account.as_str()),
         };
         serde_json::to_vec(&body).unwrap_or_default()
     }
@@ -255,6 +332,13 @@ pub enum Answer {
         resting: bool,
         /// What the decision model warned about, or empty. The order is
         /// placed either way.
+        warning: String,
+    },
+    /// The broker took a Live order. Whether it fills, its orders say.
+    Accepted {
+        /// The order's id at the broker.
+        order_id: String,
+        /// What the engine warned about, or empty.
         warning: String,
     },
     /// Refused by the engine, in its own words. Nothing was placed.
@@ -276,6 +360,10 @@ struct Placed {
     decision_model: serde_json::Value,
     #[serde(default)]
     one_percent_move: serde_json::Value,
+    #[serde(default)]
+    price_range: serde_json::Value,
+    #[serde(default)]
+    surveillance: serde_json::Value,
 }
 
 #[derive(serde::Deserialize)]
@@ -286,10 +374,12 @@ struct Refusal {
     message: String,
     #[serde(default)]
     order_outcome: Option<String>,
+    #[serde(default)]
+    dispatch_outcome: Option<String>,
 }
 
 /// The engine's sentence, kept short and on one line.
-fn plain(message: &str) -> String {
+pub(crate) fn plain(message: &str) -> String {
     let line: String = message
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -299,10 +389,10 @@ fn plain(message: &str) -> String {
 }
 
 /// What an answer with `status` and `body` from [`route::ORDER_PLACE`]
-/// means. `None` when the answer says the session has ended (401): nothing
+/// means for an order sent in `mode`. `None` when the answer says the session has ended (401): nothing
 /// was placed, and the desk signs out.
 #[must_use]
-pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
+pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
     if status == 401 {
         return None;
     }
@@ -311,12 +401,26 @@ pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
             return Some(Answer::Unknown);
         };
         let order_id = placed.order_id.trim().to_owned();
-        // The decision model's, then what a 1% move could lose.
-        let warning = [&placed.decision_model, &placed.one_percent_move]
-            .iter()
-            .filter_map(|part| part["warning"].as_str().map(plain))
-            .collect::<Vec<_>>()
-            .join(" ");
+        // A price outside the day's range, a share under surveillance, the
+        // decision model's, then what a 1% move could lose.
+        let warning = [
+            &placed.price_range,
+            &placed.surveillance,
+            &placed.decision_model,
+            &placed.one_percent_move,
+        ]
+        .iter()
+        .filter_map(|part| part["warning"].as_str().map(plain))
+        .collect::<Vec<_>>()
+        .join(" ");
+        // The broker's answer to a Live order says only that it took it.
+        if mode == Mode::Live {
+            return Some(if order_id.is_empty() || placed.status != "success" {
+                Answer::Unknown
+            } else {
+                Answer::Accepted { order_id, warning }
+            });
+        }
         let standing = placed.order_status.unwrap_or(placed.status);
         return Some(match standing.trim().to_ascii_uppercase().as_str() {
             _ if order_id.is_empty() => Answer::Unknown,
@@ -337,6 +441,13 @@ pub fn read_answer(status: u16, body: &[u8]) -> Option<Answer> {
     Some(match refusal {
         // The engine says it cannot tell either.
         Some(r) if r.order_outcome.as_deref() == Some("unknown") => Answer::Unknown,
+        // The engine says that nothing left it, whatever the status.
+        Some(r)
+            if r.dispatch_outcome.as_deref() == Some("refused_before_dispatch")
+                && r.status == "error" =>
+        {
+            Answer::Refused(plain(&r.message))
+        }
         // A refusal the engine wrote before placing anything: a 4xx, or its
         // 503 for a broker that is not connected, in its own words.
         Some(r)
@@ -450,6 +561,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_close_tells_the_engine_that_it_closes() {
+        let mut ticket = Ticket::new(&future(), Side::Sell, 1, d("1"));
+        assert!(
+            !String::from_utf8(ticket.body())
+                .expect("utf8")
+                .contains("exit_only")
+        );
+        ticket.exit_only = true;
+        let body: serde_json::Value = serde_json::from_slice(&ticket.body()).expect("json");
+        assert_eq!(body["exit_only"], serde_json::json!(true));
+    }
+
+    #[test]
     fn a_body_never_names_a_mode_account_or_broker() {
         let text =
             String::from_utf8(Ticket::new(&future(), Side::Sell, 3, d("1")).body()).expect("utf8");
@@ -462,7 +586,7 @@ mod tests {
     fn answers_read_as_placed_refused_or_unknown() {
         let placed = br#"{"order_id": "SB-1", "status": "COMPLETE", "message": "filled"}"#;
         assert_eq!(
-            read_answer(200, placed),
+            read_answer(Mode::Practice, 200, placed),
             Some(Answer::Placed {
                 order_id: "SB-1".to_owned(),
                 resting: false,
@@ -471,7 +595,7 @@ mod tests {
         );
         let resting = br#"{"order_id": "SB-2", "status": "PENDING"}"#;
         assert_eq!(
-            read_answer(200, resting),
+            read_answer(Mode::Practice, 200, resting),
             Some(Answer::Placed {
                 order_id: "SB-2".to_owned(),
                 resting: true,
@@ -482,7 +606,7 @@ mod tests {
         let warned = br#"{"order_id": "SB-3", "status": "PENDING",
             "decision_model": {"warning": "Decision model: note shows tilt or revenge."}}"#;
         assert_eq!(
-            read_answer(200, warned),
+            read_answer(Mode::Practice, 200, warned),
             Some(Answer::Placed {
                 order_id: "SB-3".to_owned(),
                 resting: true,
@@ -494,7 +618,7 @@ mod tests {
         let rust = br#"{"status": "success", "order_id": "7", "order_status": "PENDING",
             "price": "118", "decision_model": {"warning": "Decision model is down."}}"#;
         assert_eq!(
-            read_answer(200, rust),
+            read_answer(Mode::Practice, 200, rust),
             Some(Answer::Placed {
                 order_id: "7".to_owned(),
                 resting: true,
@@ -505,13 +629,21 @@ mod tests {
             "decision_model": {"warning": "Decision model is down."},
             "one_percent_move": {"warning": "A 1% move against you could lose."}}"#;
         assert!(matches!(
-            read_answer(200, both),
+            read_answer(Mode::Practice, 200, both),
             Some(Answer::Placed { warning, .. })
                 if warning == "Decision model is down. A 1% move against you could lose."
         ));
+        // What the exchange limits today comes first: it may refuse the order.
+        let limits = br#"{"status": "success", "order_id": "9", "order_status": "PENDING",
+            "one_percent_move": {"warning": "Third."},
+            "price_range": {"warning": "First."}, "surveillance": {"warning": "Second."}}"#;
+        assert!(matches!(
+            read_answer(Mode::Practice, 200, limits),
+            Some(Answer::Placed { warning, .. }) if warning == "First. Second. Third."
+        ));
         let filled = br#"{"status": "success", "order_id": "8", "order_status": "COMPLETE"}"#;
         assert_eq!(
-            read_answer(200, filled),
+            read_answer(Mode::Practice, 200, filled),
             Some(Answer::Placed {
                 order_id: "8".to_owned(),
                 resting: false,
@@ -520,51 +652,78 @@ mod tests {
         );
         let odd = br#"{"order_id": "SB-4", "status": "PENDING", "decision_model": 3}"#;
         assert!(matches!(
-            read_answer(200, odd),
+            read_answer(Mode::Practice, 200, odd),
             Some(Answer::Placed { warning, .. }) if warning.is_empty()
         ));
         // A 200 the desk cannot read, or with no id, may still be placed.
         for body in [&b"{}"[..], b"not json", br#"{"status": "COMPLETE"}"#] {
-            assert_eq!(read_answer(200, body), Some(Answer::Unknown));
+            assert_eq!(
+                read_answer(Mode::Practice, 200, body),
+                Some(Answer::Unknown)
+            );
         }
         // The engine's refusals, in its own words.
         let refused = br#"{"status": "error", "message": "Insufficient capital: need 1.00"}"#;
         for status in [400, 403, 409, 429, 503] {
             assert_eq!(
-                read_answer(status, refused),
+                read_answer(Mode::Practice, status, refused),
                 Some(Answer::Refused(
                     "Insufficient capital: need 1.00".to_owned()
                 ))
             );
         }
         // The session ended: nothing placed, and the desk signs out.
-        assert_eq!(read_answer(401, refused), None);
+        assert_eq!(read_answer(Mode::Practice, 401, refused), None);
         // A 502 may come after the engine took the order: the host's own
         // (its answer lost on the way back) and the engine's (a broker
         // fault) alike. So may a 503 without the engine's words.
         let host = br#"{"message":"Backend unavailable","status":"error"}"#;
-        assert_eq!(read_answer(502, host), Some(Answer::Unknown));
-        assert_eq!(read_answer(502, refused), Some(Answer::Unknown));
-        assert_eq!(read_answer(502, b"Bad Gateway"), Some(Answer::Unknown));
         assert_eq!(
-            read_answer(503, b"Service Unavailable"),
+            read_answer(Mode::Practice, 502, host),
             Some(Answer::Unknown)
         );
-        assert_eq!(read_answer(503, b"{}"), Some(Answer::Unknown));
+        assert_eq!(
+            read_answer(Mode::Practice, 502, refused),
+            Some(Answer::Unknown)
+        );
+        assert_eq!(
+            read_answer(Mode::Practice, 502, b"Bad Gateway"),
+            Some(Answer::Unknown)
+        );
+        assert_eq!(
+            read_answer(Mode::Practice, 503, b"Service Unavailable"),
+            Some(Answer::Unknown)
+        );
+        assert_eq!(
+            read_answer(Mode::Practice, 503, b"{}"),
+            Some(Answer::Unknown)
+        );
         // The engine says the outcome is unknown, or it broke, or the host
         // gave up waiting: unknown.
         let unknown = br#"{"status": "error", "order_outcome": "unknown", "message": "x"}"#;
-        assert_eq!(read_answer(500, unknown), Some(Answer::Unknown));
-        assert_eq!(read_answer(400, unknown), Some(Answer::Unknown));
-        assert_eq!(read_answer(500, b""), Some(Answer::Unknown));
-        assert_eq!(read_answer(504, refused), Some(Answer::Unknown));
-        assert_eq!(read_answer(400, b"{}"), Some(Answer::Unknown));
+        assert_eq!(
+            read_answer(Mode::Practice, 500, unknown),
+            Some(Answer::Unknown)
+        );
+        assert_eq!(
+            read_answer(Mode::Practice, 400, unknown),
+            Some(Answer::Unknown)
+        );
+        assert_eq!(read_answer(Mode::Practice, 500, b""), Some(Answer::Unknown));
+        assert_eq!(
+            read_answer(Mode::Practice, 504, refused),
+            Some(Answer::Unknown)
+        );
+        assert_eq!(
+            read_answer(Mode::Practice, 400, b"{}"),
+            Some(Answer::Unknown)
+        );
         // A long or broken sentence is kept short and on one line.
         let long = format!(
             r#"{{"status": "error", "message": "a\nb{}"}}"#,
             "c".repeat(900)
         );
-        let Some(Answer::Refused(text)) = read_answer(400, long.as_bytes()) else {
+        let Some(Answer::Refused(text)) = read_answer(Mode::Practice, 400, long.as_bytes()) else {
             panic!("refused");
         };
         assert!(text.starts_with("a b"));
@@ -689,6 +848,94 @@ mod tests {
         assert!(
             !exit.against(Some(&held), 2).closes,
             "it would open a short"
+        );
+    }
+
+    #[test]
+    fn a_live_order_is_a_limit_for_one_account() {
+        let to = AccountId {
+            adapter: "upstox".to_owned(),
+            account: "AB12CD".to_owned(),
+        };
+        let call = Contract {
+            option: true,
+            price_step: Some(d("0.05")),
+            ..future()
+        };
+        let live = |contract: &Contract, side, limit, best: &str, at_market| {
+            Ticket::live(contract, (side, 1), &to, limit, (d(best), at_market))
+        };
+        // The live price, a typed limit on the step, and just past the best.
+        assert_eq!(
+            live(&call, Side::Buy, None, "181.12", false).price,
+            d("181.10")
+        );
+        let typed = live(&call, Side::Buy, Some(d("180.02")), "181.10", false);
+        assert_eq!(typed.price, d("180.00"));
+        assert_eq!(live(&call, Side::Buy, None, "200", true).price, d("202.00"));
+        // A future goes half as far, and is a limit too.
+        let step = Contract {
+            price_step: Some(d("0.10")),
+            ..future()
+        };
+        let sale = live(&step, Side::Sell, None, "26000", true);
+        assert_eq!((sale.price, sale.pricing), (d("25870.0"), Pricing::Limit));
+        // With no step known it goes at the best price, never held up.
+        let bare = Contract {
+            price_step: None,
+            ..future()
+        };
+        let way_out = live(&bare, Side::Sell, None, "26000", true);
+        assert_eq!((way_out.price, way_out.unpriced), (d("26000"), false));
+        // It names its account and the mode it is for; a Practice one neither.
+        let body: serde_json::Value = serde_json::from_slice(&sale.body()).expect("json");
+        assert_eq!(body["broker"], "upstox");
+        assert_eq!(body["account_id"], "AB12CD");
+        assert_eq!(body["order_type"], "LIMIT");
+        assert!(body.get("price_basis").is_none());
+        assert_eq!(sale.mode(), Mode::Live);
+        let practice = Ticket::new(&step, Side::Sell, 1, d("26000"));
+        assert_eq!(practice.mode(), Mode::Practice);
+        let body: serde_json::Value = serde_json::from_slice(&practice.body()).expect("json");
+        assert!(body.get("broker").is_none() && body.get("account_id").is_none());
+    }
+
+    #[test]
+    fn a_live_answer_says_only_what_is_known() {
+        let read = |status, body: &str| read_answer(Mode::Live, status, body.as_bytes());
+        assert_eq!(
+            read(
+                200,
+                r#"{"status":"success","order_id":"25-1","message":"Sent"}"#
+            ),
+            Some(Answer::Accepted {
+                order_id: "25-1".to_owned(),
+                warning: String::new(),
+            })
+        );
+        // Taken with no id, or anything else that is no clear yes.
+        for odd in [r#"{"status":"success"}"#, r#"{"order_id":"1"}"#, "{}", "x"] {
+            assert_eq!(read(200, odd), Some(Answer::Unknown), "{odd}");
+        }
+        // The engine says nothing left it, whatever the status.
+        let not_sent = r#"{"status":"error","message":"Not sent.",
+            "dispatch_outcome":"refused_before_dispatch"}"#;
+        for status in [400, 500, 501, 503] {
+            assert_eq!(
+                read(status, not_sent),
+                Some(Answer::Refused("Not sent.".to_owned()))
+            );
+        }
+        let unclear = r#"{"status":"error","message":"Order status unknown.",
+            "dispatch_outcome":"unknown_after_dispatch","order_outcome":"unknown"}"#;
+        assert_eq!(read(500, unclear), Some(Answer::Unknown));
+        assert_eq!(read(400, unclear), Some(Answer::Unknown));
+        assert_eq!(read(401, not_sent), None);
+        // Practice never reads a Live answer as placed.
+        let taken = br#"{"status":"success","order_id":"25-1"}"#;
+        assert_eq!(
+            read_answer(Mode::Practice, 200, taken),
+            Some(Answer::Unknown)
         );
     }
 }

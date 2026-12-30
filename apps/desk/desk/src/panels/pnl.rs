@@ -96,6 +96,9 @@ impl Panel for PnlPanel {
 impl ScreenPanel for PnlPanel {
     fn screen(&self, cx: &App) -> Screen {
         let practice = self.h.practice.read(cx);
+        if practice.in_live() {
+            return Screen::Board(super::positions::live_board(practice, None));
+        }
         if !practice.in_practice() {
             return Screen::Board(screen_host::empty_board(
                 Art::Box,

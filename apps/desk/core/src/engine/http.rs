@@ -27,6 +27,7 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use flinttrade_core::codes::Mode;
 use zeroize::Zeroizing;
 
 /// The engine's address until the user sets another: the host on port 5100.
@@ -162,6 +163,15 @@ impl Limits {
         body: 1 << 20,
     };
 
+    /// For closing every account with the kill switch: the engine lets the
+    /// order on its way in first (25 s) and then gives the brokers two
+    /// minutes. 1.5 s to connect, three minutes in all, 1 MiB of answer.
+    pub const CLOSING: Self = Self {
+        connect: Duration::from_millis(1500),
+        total: Duration::from_mins(3),
+        body: 1 << 20,
+    };
+
     /// For an act of the engine's own that can take minutes (a large
     /// backup, an update's download): 1.5 s to connect, 15 minutes in all,
     /// and 1 MiB of answer.
@@ -202,10 +212,11 @@ pub struct Request<'a> {
     /// The body's type when it is not JSON: only Studio's dataset upload,
     /// which is multipart.
     pub content_type: Option<&'a str>,
-    /// Sends `X-FlintTrade-Mode: practice`: the engine refuses the request
-    /// unless the session's signed mode claim is Practice too. Only a
-    /// Practice order sets it, and no request can ask for another mode.
-    pub practice_only: bool,
+    /// Sends `X-FlintTrade-Mode`: the engine refuses the request unless the
+    /// session's signed mode claim is this one too, so an order never goes
+    /// out in a mode the person was not shown. Only what touches orders sets
+    /// it.
+    pub mode: Option<Mode>,
     /// Sent as `Idempotency-Key`: the engine does a change to a broker
     /// account once for each, and answers a repeat with what came of it.
     pub once: Option<&'a str>,
@@ -353,8 +364,10 @@ pub(super) fn encode_accepting(
         put(bearer);
         put("\r\n");
     }
-    if request.practice_only {
-        put("X-FlintTrade-Mode: practice\r\n");
+    if let Some(mode) = request.mode {
+        put("X-FlintTrade-Mode: ");
+        put(mode.code());
+        put("\r\n");
     }
     if let Some(once) = request.once {
         put("Idempotency-Key: ");
@@ -600,7 +613,7 @@ fn studio_exchange(
             bearer,
             json: request.body.as_deref(),
             content_type,
-            practice_only: false,
+            mode: None,
             once: None,
         },
         limits,
@@ -686,7 +699,7 @@ mod tests {
                 bearer: None,
                 json: None,
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
         );
@@ -704,7 +717,7 @@ mod tests {
                 bearer: Some(session),
                 json: None,
                 content_type: None,
-                practice_only: false,
+                mode: None,
                 once: None,
             },
         );
@@ -721,7 +734,7 @@ mod tests {
                 bearer: Some(session),
                 json: Some(b"{}"),
                 content_type: None,
-                practice_only: true,
+                mode: Some(Mode::Practice),
                 once: None,
             },
         );

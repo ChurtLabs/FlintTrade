@@ -22,6 +22,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::charges::{self, Charges};
 use super::order_note::{self, OrderNote};
 use super::{Action, Tone, ink, post};
 use crate::chrome::token;
@@ -37,7 +38,7 @@ pub enum Layout {
     NoMode,
     /// Practice.
     Practice,
-    /// Live: locked. A limit within the band, and no Send.
+    /// Live: a limit within the band. No Send while Live is locked.
     Live,
 }
 
@@ -98,6 +99,8 @@ pub struct TicketForm {
     pub mode: String,
     /// Where the mode changes.
     pub mode_note: String,
+    /// Whether this desk may trade in Live.
+    pub live_open: bool,
     /// The Live lock's label: `Live locked`.
     pub live_lock: String,
     /// Why Live is locked.
@@ -162,6 +165,9 @@ pub struct TicketForm {
     pub value_label: String,
     /// The estimated value.
     pub value: String,
+    /// What the order will cost.
+    #[serde(default)]
+    pub charges: Charges,
     /// Why the user places it, for the decision model.
     #[serde(default)]
     pub note: OrderNote,
@@ -184,11 +190,11 @@ pub struct TicketForm {
 }
 
 impl TicketForm {
-    /// Whether Send may be posted: never in the Live layout, and only when
-    /// the host enabled it.
+    /// Whether Send may be posted: only when the host enabled it, and
+    /// never in the Live layout while Live is locked.
     #[must_use]
     pub fn may_send(&self) -> bool {
-        self.layout != Layout::Live && self.send_enabled
+        (self.live_open || self.layout != Layout::Live) && self.send_enabled
     }
 }
 
@@ -330,43 +336,46 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .text_xs()
                 .text_color(move || theme().muted_foreground),
         )
-        .child(
-            view()
-                .test_id("ticket-live-lock")
-                .flex_row()
-                .gap_2()
-                .items_baseline()
-                .rounded_lg()
-                .p_2()
-                .border_1()
-                .border_color(move || {
-                    if live() {
-                        theme().destructive
-                    } else {
-                        token(LOOK_TOKENS.card_line)
-                    }
-                })
-                .bg(move || {
-                    if live() {
-                        parts::soft(Tone::Bad)
-                    } else {
-                        token(LOOK_TOKENS.card)
-                    }
-                })
-                .child(
-                    text(get(|t| t.live_lock.clone()))
-                        .flex_none()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().destructive),
-                )
-                .child(
-                    text(get(|t| t.live_lock_reason.clone()))
-                        .flex_1()
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                ),
-        );
+        .child(dynamic(move || {
+            let shows = shown.with(|t| !t.live_lock.is_empty());
+            view().children(shows.then(|| {
+                view()
+                    .test_id("ticket-live-lock")
+                    .flex_row()
+                    .gap_2()
+                    .items_baseline()
+                    .rounded_lg()
+                    .p_2()
+                    .border_1()
+                    .border_color(move || {
+                        if live() {
+                            theme().destructive
+                        } else {
+                            token(LOOK_TOKENS.card_line)
+                        }
+                    })
+                    .bg(move || {
+                        if live() {
+                            parts::soft(Tone::Bad)
+                        } else {
+                            token(LOOK_TOKENS.card)
+                        }
+                    })
+                    .child(
+                        text(get(|t| t.live_lock.clone()))
+                            .flex_none()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(move || theme().destructive),
+                    )
+                    .child(
+                        text(get(|t| t.live_lock_reason.clone()))
+                            .flex_1()
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+            }))
+        }));
 
     // The instrument and the ones to switch to.
     let picks = {
@@ -658,7 +667,19 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
         }))
         .child(
             line(get(|t| t.value_label.clone()), get(|t| t.value.clone())).test_id("ticket-value"),
-        );
+        )
+        .child(dynamic(move || {
+            let Charges { figures, notes } = shown.with(|t| t.charges.clone());
+            (!figures.is_empty()).then(|| {
+                view()
+                    .test_id("ticket-charges")
+                    .gap_1()
+                    .children(figures.into_iter().map(|(label, value)| {
+                        line(move || label.clone(), move || value.clone()).into_element()
+                    }))
+                    .child(charges::notes(notes))
+            })
+        }));
 
     let note = order_note::draw(
         key.clone(),
@@ -709,7 +730,8 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
             })
         })
         .on_press(move || {
-            // The screen's own lock: no Send in Live, nor while disabled.
+            // The screen's own lock: no Send in Live while that is
+            // locked, nor while disabled.
             if shown.with(|t| t.may_send()) {
                 act(&key, TicketAction::Send);
             }
@@ -834,13 +856,16 @@ mod tests {
     }
 
     #[test]
-    fn live_never_may_send() {
+    fn live_may_send_only_once_it_is_open() {
         let mut form = TicketForm {
             layout: Layout::Live,
             send_enabled: true,
             ..TicketForm::default()
         };
         assert!(!form.may_send());
+        form.live_open = true;
+        assert!(form.may_send());
+        form.live_open = false;
         form.layout = Layout::Practice;
         assert!(form.may_send());
         form.send_enabled = false;

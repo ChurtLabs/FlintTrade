@@ -147,6 +147,31 @@ pub struct UpdateStanding {
     pub rules: Option<RuleTables>,
 }
 
+impl UpdateStanding {
+    /// Whether the version the user can go back to is the newer one: they
+    /// went back already, and would return to it.
+    #[must_use]
+    pub fn before_is_newer(&self) -> bool {
+        self.before
+            .as_deref()
+            .and_then(numbers)
+            .zip(numbers(&self.version))
+            .is_some_and(|(before, now)| before > now)
+    }
+}
+
+/// `1.2.3` as numbers that compare. A version before its release, such as
+/// `1.2.3-beta`, comes before `1.2.3`; two of those are not told apart.
+fn numbers(version: &str) -> Option<([u64; 3], bool)> {
+    let version = version.split('+').next()?;
+    let (number, released) = version
+        .split_once('-')
+        .map_or((version, true), |(number, _)| (number, false));
+    let mut parts = number.split('.').map(|part| part.parse().ok());
+    let three = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some((three, released))
+}
+
 /// A newer version.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FoundVersion {

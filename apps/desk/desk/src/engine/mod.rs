@@ -17,11 +17,13 @@
 //! marked `X-FlintTrade-Mode: practice` so the engine refuses it unless the
 //! session is Practice ([`crate::practice_order`]). The Agent widget's Start
 //! and Stop go to the engine's Practice agent with the same mark. This link
-//! sends no Live order, never asks the engine to change its mode and changes
-//! nothing else in the engine.
+//! sends no Live order and changes nothing else in the engine but the
+//! session's own mode, when the person steps to Live or back
+//! ([`EngineLink::step`]).
 //!
 //! - [`http`]: the loopback-only HTTP/1.1 transport.
 //! - [`client`]: the typed requests and what each answer means.
+//! - [`mode_step`]: the step to Live and back.
 //! - [`stream`]: the live price stream, read as it arrives.
 //! - [`EngineLink`]: the state the System panel draws, shared by the desk.
 //!   Other screens (the Journal, the Automation window, Settings > Brokers
@@ -46,6 +48,7 @@ use client::{Client, LinkError, Missing, Session, SignInError, Snapshot};
 use first_run::Need;
 use flinttrade_desk_core::first_run;
 use http::{Address, AddressRefused};
+use mode_step::StepError;
 
 /// The desk's link to the engine: one per desk, read by the System section.
 pub struct EngineLink {
@@ -66,6 +69,10 @@ pub struct EngineLink {
     /// What this install does not have, asked once per sign-in.
     missing: Missing,
     asking_missing: Option<Task<()>>,
+    /// A step to Live or back to Practice on its way.
+    stepping: Option<Task<()>>,
+    /// Why the last step was not made.
+    step_error: Option<StepError>,
     _on_quit: Subscription,
 }
 
@@ -103,6 +110,8 @@ impl EngineLink {
             looking: None,
             missing: Missing::default(),
             asking_missing: None,
+            stepping: None,
+            step_error: None,
             _on_quit: on_quit,
         }
     }
@@ -202,6 +211,9 @@ impl EngineLink {
             return;
         }
         match error {
+            // The step ends the session this was read with: its own answer
+            // says how things stand.
+            LinkError::SessionEnded if self.stepping.is_some() => return,
             LinkError::SessionEnded => {
                 logbook::note("engine: the session ended");
                 self.forget(LinkState::SessionEnded);
@@ -238,7 +250,7 @@ impl EngineLink {
     /// else whether it runs and how to sign in. One request at a time; a
     /// read already on its way is left to finish.
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.stepping.is_some() {
             return;
         }
         let Ok(address) = self.address else {
@@ -307,6 +319,86 @@ impl EngineLink {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
             }
         }));
+    }
+
+    /// Moves whenever the session changes.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether a step to Live or back to Practice is on its way.
+    #[must_use]
+    pub const fn stepping(&self) -> bool {
+        self.stepping.is_some()
+    }
+
+    /// Why the last step was not made.
+    #[must_use]
+    pub const fn step_error(&self) -> Option<&StepError> {
+        self.step_error.as_ref()
+    }
+
+    /// Asks the engine for a session in Live, with the account's PIN, or in
+    /// Practice with none. The answer's session replaces this one, which is
+    /// over. When the answer is lost the desk signs out: the person signs in
+    /// again, in Practice. Only [`crate::practice::PracticeDesk`] asks.
+    pub fn step(&mut self, pin: Option<Zeroizing<Vec<u8>>>, cx: &mut Context<'_, Self>) {
+        let Some(reader) = self.reader().filter(|_| self.stepping.is_none()) else {
+            return;
+        };
+        self.step_error = None;
+        // A read on its way was made with the session that ends.
+        self.busy = None;
+        let generation = self.generation;
+        let job = cx.background_executor().spawn(async move {
+            match &pin {
+                Some(pin) => reader.client.go_live(&reader.session, pin),
+                None => reader.client.go_practice(&reader.session),
+            }
+        });
+        self.stepping = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.stepping = None;
+                this.stepped(generation, result, cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn stepped(
+        &mut self,
+        generation: u64,
+        result: Result<Session, StepError>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.generation != generation {
+            // Signed out or locked meanwhile: the new session is not wanted.
+            if let (Ok(session), Ok(address)) = (result, self.address) {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = Client::new(address).sign_out(&session);
+                    })
+                    .detach();
+            }
+            return;
+        }
+        match result {
+            Ok(session) => {
+                logbook::note("engine: the session changed its mode");
+                self.generation += 1;
+                self.session = Some(Arc::new(session));
+            }
+            Err(error) => {
+                logbook::note(&format!("engine: the mode was not changed: {error:?}"));
+                if matches!(error, StepError::SessionEnded | StepError::Lost) {
+                    self.forget(LinkState::SessionEnded);
+                }
+                self.step_error = Some(error);
+            }
+        }
     }
 
     fn read_status(&mut self, result: Result<AuthStatus, LinkError>) {

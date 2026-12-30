@@ -51,6 +51,8 @@ gpui_kit::actions!(
         OpenLearn,
         /// Closes the Learn window.
         CloseLearn,
+        /// Closes the Live orders window.
+        CloseLiveOrders,
         /// Opens the Studio window, or brings it to the front.
         OpenStudio,
         /// Closes the Studio window.
@@ -75,6 +77,9 @@ pub const STRATEGIES_CONTEXT: &str = "DeskStrategies";
 
 /// The key context of the Learn window.
 pub const LEARN_CONTEXT: &str = "DeskLearn";
+
+/// The key context of the Live orders window.
+pub const LIVE_ORDERS_CONTEXT: &str = "DeskLiveOrders";
 
 /// The key context of the Studio window.
 pub const STUDIO_CONTEXT: &str = "DeskStudio";
@@ -196,6 +201,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         what: desk::SHORTCUT_CLOSE_LEARN,
         action: Some(|| Box::new(CloseLearn)),
         context: Some(LEARN_CONTEXT),
+    },
+    Shortcut {
+        keys: "escape",
+        what: desk::SHORTCUT_CLOSE_LIVE_ORDERS,
+        action: Some(|| Box::new(CloseLiveOrders)),
+        context: Some(LIVE_ORDERS_CONTEXT),
     },
     Shortcut {
         keys: "escape",

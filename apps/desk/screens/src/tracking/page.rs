@@ -1876,6 +1876,23 @@ fn header(columns: &[Column]) -> View {
         }))
 }
 
+/// A small button in a row, posting `id` from the widget `key`.
+pub(super) fn pill(key: &str, id: String, label: String) -> AnyElement {
+    let key = key.to_owned();
+    button()
+        .test_id(&format!("press-{id}"))
+        .rounded_full()
+        .items_center()
+        .px_2()
+        .py_0p5()
+        .bg(move || token(LOOK_TOKENS.pill))
+        .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
+        .active(|s| s.bg(move || theme().accent))
+        .on_press(move || post(&key, Action::Press { id: id.clone() }))
+        .child(text(label).text_xs().text_color(move || theme().foreground))
+        .into_element()
+}
+
 /// A cell: one that presses is a button, and a row about a broker starts
 /// with that broker's badge (`first` names the block of a first cell).
 fn drawn(key: &str, first: Option<&str>, look: &Column, cell: Cell) -> AnyElement {
@@ -1918,23 +1935,7 @@ fn drawn(key: &str, first: Option<&str>, look: &Column, cell: Cell) -> AnyElemen
             .size_full()
             .justify_center()
             .when(look.end, |v| v.items_end())
-            .child(
-                button()
-                    .test_id(&format!("press-{id}"))
-                    .rounded_full()
-                    .items_center()
-                    .px_2()
-                    .py_0p5()
-                    .bg(move || token(LOOK_TOKENS.pill))
-                    .hover(|s| s.bg(move || token(LOOK_TOKENS.pill_hover)))
-                    .active(|s| s.bg(move || theme().accent))
-                    .on_press(move || post(&key, Action::Press { id: id.clone() }))
-                    .child(
-                        text(cell.text)
-                            .text_xs()
-                            .text_color(move || theme().foreground),
-                    ),
-            )
+            .child(pill(&key, id, cell.text))
             .into_element();
     }
     let broker = first.and_then(|block| broker_of(block, &look.title, &cell));

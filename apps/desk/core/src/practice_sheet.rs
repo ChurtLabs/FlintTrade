@@ -13,6 +13,7 @@ use flinttrade_view::{
     words::practice as w,
 };
 
+use crate::cancel_order::Cancel;
 use crate::engine::client::{Part, PracticeSnapshot};
 
 /// One part of the Practice account, ready to draw.
@@ -113,6 +114,20 @@ pub fn orders(book: Option<&PracticeSnapshot>) -> Sheet<OrderRow> {
         read_at: read_at(book),
         body,
     }
+}
+
+/// The Practice order `id`, as the cancel to ask for, while it may still
+/// fill.
+#[must_use]
+pub fn cancel_of(book: &PracticeSnapshot, id: &str) -> Option<Cancel> {
+    view::order_rows(book.orders.read()?)
+        .into_iter()
+        .find(|row| row.id == id && row.open)
+        .map(|row| Cancel {
+            order_id: row.id,
+            symbol: row.symbol,
+            account: None,
+        })
 }
 
 /// The Safety widget's Practice card: the account's figures, the engine's

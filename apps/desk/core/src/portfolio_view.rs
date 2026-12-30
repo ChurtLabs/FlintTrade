@@ -74,6 +74,8 @@ pub struct Cell {
     pub tone: Tone,
     /// A quiet line under it.
     pub note: Option<String>,
+    /// It is a button, posting this id.
+    pub press: Option<String>,
 }
 
 /// The rows, or what shows in their place.
@@ -99,7 +101,7 @@ pub enum Body {
 }
 
 impl Body {
-    fn empty(heading: impl Into<String>, detail: &str) -> Self {
+    pub(crate) fn empty(heading: impl Into<String>, detail: &str) -> Self {
         Self::Empty {
             heading: heading.into(),
             detail: detail.to_owned(),
@@ -119,7 +121,7 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    const fn only(body: Body) -> Self {
+    pub(crate) const fn only(body: Body) -> Self {
         Self {
             summary: None,
             body,
@@ -228,7 +230,7 @@ fn account_words(row: &AccountRow) -> String {
     format!("{} {}", row.title, row.id)
 }
 
-fn read_at(at: IstDateTime) -> String {
+pub(crate) fn read_at(at: IstDateTime) -> String {
     practice::read_at(&format!("{} IST", en_in::time(at.time())))
 }
 
@@ -343,7 +345,7 @@ fn pnl_figure(
     }
 }
 
-fn amount(value: Option<Decimal>) -> Cell {
+pub(crate) fn amount(value: Option<Decimal>) -> Cell {
     match value {
         Some(v) => Cell {
             text: en_in::number(v, 2),
@@ -358,6 +360,7 @@ fn not_given() -> Cell {
         text: w::NOT_GIVEN.to_owned(),
         tone: Tone::Quiet,
         note: None,
+        press: None,
     }
 }
 
@@ -367,13 +370,14 @@ fn move_cell(value: Option<Decimal>, note: Option<String>) -> Cell {
             text: en_in::signed(v, 2),
             tone: move_tone(v),
             note,
+            press: None,
         },
         None => not_given(),
     }
 }
 
 /// A quantity: whole for shares, with its decimals where there are any.
-fn quantity(value: Decimal) -> String {
+pub(crate) fn quantity(value: Decimal) -> String {
     match (value.fract().is_zero(), value.to_i64()) {
         (true, Some(whole)) => en_in::quantity(whole),
         _ => en_in::number(value, value.normalize().scale()),
@@ -481,6 +485,7 @@ fn holdings(list: &AccountList<AccountHolding>) -> Sheet {
                     } else {
                         marks.join(", ")
                     }),
+                    press: None,
                 },
                 Cell {
                     text: quantity(r.row.quantity),
@@ -535,7 +540,19 @@ fn holdings(list: &AccountList<AccountHolding>) -> Sheet {
 }
 
 /// The broker's positions, open ones first, under their profit or loss.
-fn positions(list: &AccountList<AccountPosition>) -> Sheet {
+pub(crate) fn positions(list: &AccountList<AccountPosition>) -> Sheet {
+    positions_with(list, None)
+}
+
+/// What a position's Close cell says, and what it posts when it is a button.
+pub type CloseCell<'a> = &'a dyn Fn(&AccountPosition) -> (&'static str, Option<String>);
+
+/// [`positions`], with a last column of Close buttons when `close` gives
+/// them.
+pub(crate) fn positions_with(
+    list: &AccountList<AccountPosition>,
+    close: Option<CloseCell<'_>>,
+) -> Sheet {
     let foot = (!list.unread.is_empty()).then(|| w::unread(list.unread.len()));
     if list.rows.is_empty() {
         return Sheet {
@@ -560,7 +577,7 @@ fn positions(list: &AccountList<AccountPosition>) -> Sheet {
             if let Some(code) = &p.currency {
                 note = format!("{note}, {code}");
             }
-            vec![
+            let mut row = vec![
                 Cell {
                     text: p.symbol.clone(),
                     tone: if p.quantity.is_zero() {
@@ -569,6 +586,7 @@ fn positions(list: &AccountList<AccountPosition>) -> Sheet {
                         Tone::Plain
                     },
                     note: Some(note),
+                    press: None,
                 },
                 Cell {
                     text: quantity(p.quantity),
@@ -577,9 +595,26 @@ fn positions(list: &AccountList<AccountPosition>) -> Sheet {
                 amount(p.average_price),
                 amount(p.last_price),
                 move_cell(p.pnl, None),
-            ]
+            ];
+            row.extend(close.map(|close| {
+                let (text, press) = close(p);
+                Cell {
+                    text: text.to_owned(),
+                    press,
+                    ..Cell::default()
+                }
+            }));
+            row
         })
         .collect();
+    let mut columns = vec![
+        (w::INSTRUMENT, 160.0),
+        (w::QUANTITY, 64.0),
+        (w::AVERAGE, 84.0),
+        (w::LAST, 84.0),
+        (w::PNL, 96.0),
+    ];
+    columns.extend(close.map(|_| ("", 72.0)));
     Sheet {
         summary: Some((
             pnl_figure(&w::positions_pnl(open), total(|p| p.pnl), None, currency),
@@ -589,13 +624,7 @@ fn positions(list: &AccountList<AccountPosition>) -> Sheet {
             ],
         )),
         body: Body::Table {
-            columns: vec![
-                (w::INSTRUMENT, 160.0),
-                (w::QUANTITY, 64.0),
-                (w::AVERAGE, 84.0),
-                (w::LAST, 84.0),
-                (w::PNL, 96.0),
-            ],
+            columns,
             rows: table,
         },
         foot,
@@ -658,6 +687,7 @@ fn margin(funds: &AccountFunds) -> Sheet {
                                     Tone::Plain
                                 },
                                 note: None,
+                                press: None,
                             },
                         ])
                     })
@@ -708,6 +738,7 @@ fn pledged(list: &AccountList<AccountHolding>, funds: Option<&AccountFunds>) -> 
                     text: h.symbol.clone(),
                     tone: Tone::Plain,
                     note: Some(h.exchange.clone()),
+                    press: None,
                 },
                 Cell {
                     text: quantity(h.pledged),
