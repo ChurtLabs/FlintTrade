@@ -218,9 +218,7 @@ mod tests {
 
     #[test]
     fn only_github_is_opened() {
-        assert!(is_github(
-            "https://github.com/churtlabs/flinttrade/releases"
-        ));
+        assert!(is_github("https://github.com/example/project/releases"));
         assert!(!is_github("https://github.com.example.org/"));
         assert!(!is_github("file:///etc/passwd"));
     }
