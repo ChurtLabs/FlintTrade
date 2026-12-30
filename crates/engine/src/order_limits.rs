@@ -35,8 +35,8 @@ use flinttrade_core::safety::daily::{self, Effect, Latch, StoredState};
 use flinttrade_core::safety::limits::{FIELDS, LimitsError, OrderLimits};
 use flinttrade_core::safety::overtrading::{GuardRecord, OvertradingGuard};
 use flinttrade_store::order_limits::{
-    AiEnd, AiEnding, AiPermission, AiPermissionChange, KillPress, OrderLimitsDb, OrderLimitsError,
-    SavedLimits, ai_account,
+    AiEnd, AiEnding, AiPermission, AiPermissionChange, GroupStop, KillPress, OrderLimitsDb,
+    OrderLimitsError, SavedLimits, ai_account,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -74,6 +74,10 @@ pub struct Remembered {
     permission: Option<AiPermission>,
     /// How the AI permission was ended, while its record could not be removed.
     permission_to_end: Option<AiEnding>,
+    /// The stops of groups of positions.
+    pub(crate) groups: BTreeMap<i64, GroupStop>,
+    /// Those whose last change could not be saved. It holds here.
+    pub(crate) groups_unsaved: BTreeSet<i64>,
 }
 
 impl Remembered {
@@ -95,6 +99,8 @@ impl Remembered {
             press: None,
             permission: None,
             permission_to_end: None,
+            groups: BTreeMap::new(),
+            groups_unsaved: BTreeSet::new(),
         }
     }
 
@@ -226,6 +232,38 @@ impl Remembered {
         kept
     }
 
+    /// Saves a new group's stop; `None` when it could not be.
+    pub(crate) fn add_group(&mut self, stop: GroupStop) -> Option<i64> {
+        let id = self.db.as_ref()?.add_group_stop(&stop).ok()?;
+        self.groups.insert(id, stop);
+        Some(id)
+    }
+
+    /// Puts a group's stop as it now is, or removes it; `false`, and nothing
+    /// changed, when that could not be saved.
+    pub(crate) fn change_group(&mut self, id: i64, stop: Option<GroupStop>) -> bool {
+        let kept = self
+            .db
+            .as_ref()
+            .is_some_and(|db| db.save_group_stop(id, stop.as_ref()).is_ok());
+        if kept {
+            self.groups_unsaved.remove(&id);
+            match stop {
+                Some(stop) => self.groups.insert(id, stop),
+                None => self.groups.remove(&id),
+            };
+        }
+        kept
+    }
+
+    /// Keeps a step of the engine's own in a group's stop, saved or not.
+    pub(crate) fn step_group(&mut self, id: i64, stop: GroupStop) {
+        if !self.change_group(id, Some(stop.clone())) {
+            self.groups.insert(id, stop);
+            self.groups_unsaved.insert(id);
+        }
+    }
+
     /// The AI permission, which may be past its last day.
     #[must_use]
     pub const fn ai_permission(&self) -> Option<&AiPermission> {
@@ -316,10 +354,11 @@ impl State {
                     Err(OrderLimitsError::Unreadable(_)) => None,
                     read => read?,
                 },
+                db.group_stops()?,
             );
             Ok((read, db))
         });
-        let Ok(((saved, guards, closing, press, permission), db)) = read else {
+        let Ok(((saved, guards, closing, press, permission, groups), db)) = read else {
             return false;
         };
         let config = saved.limits.overtrading();
@@ -339,6 +378,7 @@ impl State {
             self.remembered.guards.insert(account, record);
         }
         self.remembered.closing.extend(closing);
+        self.remembered.groups.extend(groups);
         self.remembered.db = Some(db);
         self.remembered.press = Some(press.clone());
         // Ended here before the file could be read, it stays ended.

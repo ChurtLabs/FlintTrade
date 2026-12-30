@@ -3,12 +3,13 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::AiSource;
+use flinttrade_core::codes::Product;
 use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_core::safety::overtrading::{GuardRecord, SymbolRecord};
 use flinttrade_store::order_limits::{
-    AiEnd, AiEnding, AiPermission, DB_NAME, KillPress, OrderLimitsDb, OrderLimitsError,
-    SavedLimits, USER_VERSION, ai_account,
+    AiEnd, AiEnding, AiPermission, DB_NAME, GroupLeg, GroupReached, GroupReason, GroupStop,
+    KillPress, OrderLimitsDb, OrderLimitsError, SavedLimits, USER_VERSION, ai_account,
 };
 use time::macros::date;
 
@@ -121,6 +122,54 @@ fn each_accounts_guard_is_kept() {
     let db = OrderLimitsDb::open(&path).expect("open again");
     let both = vec![("a".to_owned(), record.clone()), ("b".to_owned(), record)];
     assert_eq!(db.guards().expect("read"), both);
+}
+
+#[test]
+fn a_groups_stop_is_kept_and_its_number_is_never_used_again() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    let mut stop = GroupStop {
+        name: "Pair".to_owned(),
+        legs: vec![GroupLeg {
+            exchange: "NSE".to_owned(),
+            symbol: "TCS".to_owned(),
+            product: Product::Mis,
+            bought: true,
+            realised_before: Decimal::new(1_005, 2),
+            ended: None,
+        }],
+        loss: Some(Decimal::from(500)),
+        profit: None,
+        set_ms: 1,
+        reached: None,
+        finished_ms: None,
+    };
+    let id = db.add_group_stop(&stop).expect("add");
+    stop.reached = Some(GroupReached {
+        reason: GroupReason::Loss,
+        pnl: Decimal::from(-501),
+        at_ms: 2,
+    });
+    db.save_group_stop(id, Some(&stop)).expect("save");
+    drop(db);
+
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.group_stops().expect("read"), vec![(id, stop.clone())]);
+    db.save_group_stop(id, None).expect("remove");
+    assert_eq!(db.group_stops().expect("read"), vec![]);
+    assert!(db.add_group_stop(&stop).expect("add") > id);
+}
+
+#[test]
+fn a_file_from_before_group_stops_opens() {
+    let (_dir, path) = file();
+    let db = OrderLimitsDb::open(&path).expect("open");
+    db.connection()
+        .execute_batch("DROP TABLE group_stops; PRAGMA user_version = 3")
+        .expect("write");
+    drop(db);
+    let db = OrderLimitsDb::open(&path).expect("open again");
+    assert_eq!(db.group_stops().expect("read"), vec![]);
 }
 
 #[test]

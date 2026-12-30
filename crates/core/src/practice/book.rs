@@ -12,9 +12,9 @@ pub use self::expiry::{Delivery, Expired, Settled, Settlement};
 use super::config::{MAX_CAPITAL, PracticeConfig};
 use super::margin::{estimate_margin, is_future_position};
 use super::{
-    Capital, DailyPnl, FillCharges, MAX_PRICE, MAX_QUANTITY, PracticeBook, PracticeOrder,
-    PracticePosition, PracticeStatus, PracticeTrade, PriceSource, RESTORED_FROM_BACKUP, Refusal,
-    SQUARE_OFF_MARK_MAX_AGE_SECONDS, SQUARE_OFF_STRATEGY,
+    Capital, DailyPnl, FillCharges, GROUP_STOP_STRATEGY, MAX_PRICE, MAX_QUANTITY, PracticeBook,
+    PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
+    RESTORED_FROM_BACKUP, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS, SQUARE_OFF_STRATEGY,
 };
 use crate::codes::{OrderType, Product, Side};
 use crate::ist::IstDateTime;
@@ -23,6 +23,7 @@ use crate::orders::lots::Trader;
 use crate::orders::rules::{
     OrderFacts, RuleResult, blocking, evaluate, exit_open_quantity, rules_broker,
 };
+use crate::orders::symbol::parse_option_symbol;
 use crate::orders::tick::{TickRounding, round_to_tick};
 use crate::safety::overtrading::OvertradingRefusal;
 
@@ -315,6 +316,18 @@ fn held_margin(
     let (had, added) = (Decimal::from(before), Decimal::from(after - before));
     let (held, fill) = (held.unwrap_or(policy.0), fill.unwrap_or(policy.1));
     Some((had * held + added * fill) / Decimal::from(after))
+}
+
+/// When a position of a group closes: what was sold first, bought options
+/// last.
+fn close_turn(symbol: &str, net: i64) -> u8 {
+    if net < 0 {
+        0
+    } else if parse_option_symbol(symbol).is_none() {
+        1
+    } else {
+        2
+    }
 }
 
 impl PracticeBook {
@@ -1091,6 +1104,7 @@ impl PracticeBook {
             .map(|(exchange, symbol, net)| (exchange, symbol, Product::Mis, net))
             .collect();
         self.close_at_marks(
+            SQUARE_OFF_STRATEGY,
             open,
             |order, _| order.product == Product::Mis && due.contains(&order.exchange),
             marks,
@@ -1140,6 +1154,7 @@ impl PracticeBook {
             })
         };
         self.close_at_marks(
+            SQUARE_OFF_STRATEGY,
             closing,
             |order, left| {
                 let contract = format!("{}:{}", order.exchange, order.symbol);
@@ -1149,6 +1164,78 @@ impl PracticeBook {
             now,
             &mut result,
         );
+        result
+    }
+
+    /// Closes the positions of a group, `(exchange, symbol, product)` each, at
+    /// their ticks as [`Self::close_all`] does, in this order: what was sold,
+    /// then shares and futures bought, then options bought, which may be the
+    /// hedge of the others. Each waits until the ones before it are closed.
+    /// The group's resting orders are cancelled, except those that would close
+    /// a position still open. Call it again until none is left.
+    pub fn close_group(
+        &mut self,
+        group: &[(String, String, Product)],
+        marks: &BTreeMap<String, (Decimal, IstDateTime)>,
+        open: impl Fn(&str, &str) -> bool,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let mut result = IntradaySquareOff::default();
+        for turn in 0..3 {
+            let mut held: Vec<_> = self
+                .positions
+                .iter()
+                .filter(|p| {
+                    p.net_qty != 0
+                        && group.iter().any(|(exchange, symbol, product)| {
+                            (exchange, symbol, *product) == (&p.exchange, &p.symbol, p.product)
+                        })
+                })
+                .map(|p| (p.exchange.clone(), p.symbol.clone(), p.product, p.net_qty))
+                .collect();
+            held.sort_by(|a, b| (&a.0, &a.1, a.2.code()).cmp(&(&b.0, &b.1, b.2.code())));
+            let mut closing = Vec::new();
+            for position in &held {
+                if close_turn(&position.1, position.3) != turn {
+                    continue;
+                }
+                if open(&position.0, &position.1) {
+                    closing.push(position.clone());
+                } else {
+                    result
+                        .needs_price
+                        .push(format!("{}:{}", position.0, position.1));
+                }
+            }
+            let going: Vec<_> = closing.clone();
+            self.close_at_marks(
+                GROUP_STOP_STRATEGY,
+                closing,
+                |order, left| {
+                    let of = |exchange: &String, symbol: &String, product: Product| {
+                        (exchange, symbol, product)
+                            == (&order.exchange, &order.symbol, order.product)
+                    };
+                    let contract = format!("{}:{}", order.exchange, order.symbol);
+                    let goes =
+                        going.iter().any(|(e, s, p, _)| of(e, s, *p)) && !left.contains(&contract);
+                    let closes = held.iter().any(|(e, s, p, net)| {
+                        of(e, s, *p)
+                            && (order.exit_only
+                                || i64::try_from(order.quantity).is_ok_and(|units| {
+                                    units <= exit_open_quantity(*net, order.side)
+                                }))
+                    });
+                    group.iter().any(|(e, s, p)| of(e, s, *p)) && (goes || !closes)
+                },
+                marks,
+                now,
+                &mut result,
+            );
+            if !result.needs_price.is_empty() {
+                break;
+            }
+        }
         result
     }
 
@@ -1173,6 +1260,7 @@ impl PracticeBook {
     /// [`SQUARE_OFF_MARK_MAX_AGE_SECONDS`].
     fn close_at_marks(
         &mut self,
+        strategy: &str,
         open: Vec<(String, String, Product, i64)>,
         cancel: impl Fn(&PracticeOrder, &[String]) -> bool,
         marks: &BTreeMap<String, (Decimal, IstDateTime)>,
@@ -1212,7 +1300,7 @@ impl PracticeBook {
                 product,
                 net,
                 slipped(price, &exchange, side, self.slippage),
-                SQUARE_OFF_STRATEGY,
+                strategy,
                 Some(PriceSource::Ltp),
                 Charging::Estimate,
                 now,

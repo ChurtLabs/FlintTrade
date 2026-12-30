@@ -415,6 +415,39 @@ impl PracticeDesk {
         marks
     }
 
+    /// The contract's latest tick, or its last mark in the saved account when
+    /// that is later.
+    #[must_use]
+    pub fn latest_mark(&self, exchange: &str, symbol: &str) -> Option<(Decimal, IstDateTime)> {
+        let key = contract_key(exchange, symbol);
+        let tick = self.ticks.marks().get(&key);
+        let saved = self
+            .store
+            .as_ref()
+            .and_then(PracticeStore::marks)
+            .and_then(|marks| marks.get(&key));
+        tick.into_iter()
+            .chain(saved)
+            .max_by_key(|(_, at)| at.as_offset())
+            .copied()
+    }
+
+    /// Closes the positions of a group, its hedge last
+    /// ([`PracticeBook::close_group`]).
+    pub fn close_group(
+        &mut self,
+        group: &[(String, String, Product)],
+        market: &dyn Market,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let marks = self.latest_marks();
+        work(&mut self.store, &mut self.book, now, None, |book, _| {
+            let open = |exchange: &str, symbol: &str| market.session_open(exchange, symbol, now);
+            book.close_group(group, &marks, open, now)
+        })
+        .unwrap_or_default()
+    }
+
     /// Cancels every resting order and closes every position at its latest
     /// tick, where its market is open. A position without a price young
     /// enough stays open: call it again.
