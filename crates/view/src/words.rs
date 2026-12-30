@@ -698,6 +698,14 @@ pub mod desk {
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
     pub const WIDGET_OVERNIGHT: &str = "Overnight risk";
+    /// The seasonality widget.
+    pub const WIDGET_SEASONALITY: &str = "Seasonality";
+    /// The volatility widget.
+    pub const WIDGET_VOLATILITY: &str = "Volatility";
+    /// The pairs widget.
+    pub const WIDGET_PAIRS: &str = "Pairs";
+    /// The sector rotation widget.
+    pub const WIDGET_ROTATION: &str = "Sector rotation";
     /// The covered calls widget.
     pub const WIDGET_COVERED: &str = "Covered calls";
     /// The rebalancing widget.
@@ -1433,6 +1441,8 @@ pub mod desk {
 
     /// The widgets that build, price and place multi-leg trades.
     pub const GROUP_TOOLS: &str = "Tools";
+    /// The widgets that study past prices.
+    pub const GROUP_STUDIES: &str = "Studies";
     /// The basket widget.
     pub const WIDGET_BASKET: &str = "Basket";
     /// The payoff widget.
@@ -8583,6 +8593,278 @@ pub mod share_box {
     pub const NOT_A_CODE: &str = "That is not a share's code.";
 }
 
+/// Words for the widgets that study past prices: Seasonality, Volatility,
+/// Pairs and Sector rotation.
+pub mod study {
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to read past prices.";
+    /// While they are read.
+    pub const READING: &str = "Reading past prices…";
+    /// What takes long.
+    pub const READING_DETAIL: &str = "The first time takes longer, as years of days are fetched.";
+    /// They could not be read now.
+    pub const LATER: &str = "Couldn't read the past prices now";
+    /// What happens.
+    pub const LATER_DETAIL: &str = "Their source is busy or not answering. This tries again by \
+        itself.";
+    /// They can't be read.
+    #[must_use]
+    pub fn never(name: &str) -> String {
+        format!("No past prices for {name}")
+    }
+    /// Why.
+    pub const NEVER_DETAIL: &str =
+        "Their source doesn't know it, or your sign-in doesn't allow it.";
+    /// Too few.
+    pub const TOO_NEW: &str = "Too few days to say";
+    /// Why.
+    pub const TOO_NEW_DETAIL: &str = "It has not traded long enough for these figures to mean \
+        anything.";
+    /// The past does not bind what comes.
+    pub const PAST_ONLY: &str = "This is what happened, not what will.";
+
+    /// In an empty box.
+    pub const HINT: &str = "A share or an index, such as TCS or NIFTY";
+    /// It can't be one.
+    pub const NOT_A_CODE: &str = "That is not a share or an index.";
+    /// Over the first box of a pair.
+    pub const FIRST: &str = "First";
+    /// Over the second.
+    pub const SECOND: &str = "Second";
+    /// Nothing is chosen.
+    pub const PICK: &str = "Choose a share or an index";
+    /// How to.
+    pub const PICK_DETAIL: &str = "Type its code above. On a link colour, a click in a watchlist \
+        or the scanner of that colour works too.";
+    /// A pair needs a second.
+    pub const PICK_OTHER: &str = "Choose the second one";
+    /// How to.
+    pub const PICK_OTHER_DETAIL: &str = "Type the code of a share or an index that should move \
+        with the first, such as two banks or two oil companies.";
+    /// Both are the same.
+    pub const SAME: &str = "Both are the same";
+
+    // Seasonality.
+    /// The months tab.
+    pub const BY_MONTH: &str = "Months";
+    /// The weekdays tab.
+    pub const BY_WEEKDAY: &str = "Weekdays";
+    /// January to December.
+    pub const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    /// Monday to Friday.
+    pub const WEEKDAYS: [&str; 5] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+    /// To the month or day before.
+    pub const BEFORE: &str = "Earlier";
+    /// To the one after.
+    pub const AFTER: &str = "Later";
+    /// How often it rose.
+    pub const ROSE: &str = "Rose";
+    /// Out of how many.
+    #[must_use]
+    pub fn times(rose: usize, of: usize) -> String {
+        format!("{rose} of {of}")
+    }
+    /// How many there were.
+    #[must_use]
+    pub fn counted(times: &str) -> String {
+        format!("{times} read")
+    }
+    /// The middle change.
+    pub const USUAL: &str = "Middle";
+    /// What it is.
+    pub const HALF_BETTER: &str = "half did better";
+    /// The largest rise.
+    pub const BEST: &str = "Best";
+    /// The largest fall.
+    pub const WORST: &str = "Worst";
+    /// No such month was read whole.
+    pub const NONE_WHOLE: &str = "None read yet.";
+    /// Over the bars of all months.
+    pub const ALL_MONTHS: &str = "Middle change of each month";
+    /// Over the bars of all weekdays.
+    pub const ALL_WEEKDAYS: &str = "Middle change of each weekday";
+    /// How many years stand behind it.
+    #[must_use]
+    pub fn since(first: &str) -> String {
+        format!("From daily closes since {first}, adjusted for splits and bonuses.")
+    }
+    /// Months are few.
+    pub const FEW_TIMES: &str = "Ten years hold only ten of each month, so luck alone makes \
+        some months look good. Don't trade on this by itself.";
+
+    // Volatility.
+    /// Each span's name, from five trading days to 126.
+    pub const SPANS: [&str; 6] = [
+        "1 week", "2 weeks", "1 month", "2 months", "3 months", "6 months",
+    ];
+    /// The column of spans.
+    pub const SPAN: &str = "Over";
+    /// The span ending today.
+    pub const NOW: &str = "Now";
+    /// The middle one.
+    pub const MIDDLE: &str = "Usual";
+    /// The smallest and the largest.
+    pub const RANGE: &str = "Lowest to highest";
+    /// Over the plot.
+    pub const CONE: &str = "How much it swings, percent a year";
+    /// What the lines are.
+    pub const CONE_LINES: &str = "The bright line is now. The dim ones are the lowest, the usual \
+        and the highest of every such span in the last five years.";
+    /// The level that options are priced at.
+    #[must_use]
+    pub fn options_at(iv: &str) -> String {
+        format!("Options {iv}")
+    }
+    /// What the options say beside the past.
+    #[must_use]
+    pub fn options_beside(expiry: &str, iv: &str, under: &str, span: &str) -> String {
+        format!(
+            "Options for {expiry} are priced for {iv} a year. Over {span}, it swung less than \
+             that {under} of the time."
+        )
+    }
+    /// They cost much beside the past.
+    pub const OPTIONS_DEAR: &str = "Options are dear beside its past";
+    /// They cost little.
+    pub const OPTIONS_CHEAP: &str = "Options are cheap beside its past";
+    /// They cost what is usual.
+    pub const OPTIONS_USUAL: &str = "Options are priced much as usual";
+    /// Dear options can be right.
+    pub const DEAR_FOR_A_REASON: &str = "Options are often dear for a reason, such as results or \
+        a budget to come.";
+    /// It has no options with a price.
+    pub const NO_OPTIONS: &str = "No option prices to hold beside it now.";
+
+    // Pairs.
+    /// How closely they move.
+    pub const AGREE: &str = "Move together";
+    /// What the figure means.
+    pub const AGREE_MEANS: &str = "1 is always, 0 not at all";
+    /// The gap now.
+    pub const GAP: &str = "Gap now";
+    /// Its measure.
+    pub const GAP_MEANS: &str = "times its usual size";
+    /// How soon a gap halves.
+    pub const HALVES: &str = "Half a gap closes in";
+    /// Trading days.
+    #[must_use]
+    pub fn trading_days(days: &str) -> String {
+        if days == "1" {
+            "1 day".to_owned()
+        } else {
+            format!("{days} days")
+        }
+    }
+    /// It did not.
+    pub const NOT_CLOSING: &str = "Not closing";
+    /// Trading days are meant.
+    pub const TRADING_DAYS: &str = "trading days";
+    /// Over the plot.
+    pub const GAP_LINE: &str = "The gap between them";
+    /// The first is dear.
+    #[must_use]
+    pub fn dear(one: &str, other: &str) -> String {
+        format!("{one} is dear beside {other}")
+    }
+    /// The first is cheap.
+    #[must_use]
+    pub fn cheap(one: &str, other: &str) -> String {
+        format!("{one} is cheap beside {other}")
+    }
+    /// Neither.
+    pub const NEAR_USUAL: &str = "The gap is about usual";
+    /// The rupees of each that balance.
+    #[must_use]
+    pub fn balance(one: &str, other: &str, amount: &str) -> String {
+        format!("₹1,00,000 of {one} is balanced by {amount} of {other}.")
+    }
+    /// They hardly agree.
+    pub const LOOSE: &str = "They don't move together closely, so the gap says little.";
+    /// A gap can widen.
+    pub const CAN_WIDEN: &str = "A gap can go on widening when something changed at one of them. \
+        Shares can't be sold short overnight; that takes a future.";
+    /// The days both traded.
+    #[must_use]
+    pub fn both_traded(days: &str) -> String {
+        format!("From the {days} days on which both traded.")
+    }
+
+    // Sector rotation.
+    /// NSE's sector indices, by FlintTrade's code.
+    pub const SECTORS: [(&str, &str); 13] = [
+        ("NIFTYAUTO", "Autos"),
+        ("BANKNIFTY", "Banks"),
+        ("NIFTYFMCG", "Consumer goods"),
+        ("NIFTYENERGY", "Energy"),
+        ("FINNIFTY", "Financial services"),
+        ("NIFTYINFRA", "Infrastructure"),
+        ("NIFTYIT", "IT"),
+        ("NIFTYMEDIA", "Media"),
+        ("NIFTYMETAL", "Metals"),
+        ("NIFTYPHARMA", "Pharma"),
+        ("NIFTYPVTBANK", "Private banks"),
+        ("NIFTYPSUBANK", "Public sector banks"),
+        ("NIFTYREALTY", "Real estate"),
+    ];
+    /// Strong and getting stronger.
+    pub const LEADING: &str = "Leading";
+    /// What it means.
+    pub const LEADING_MEANS: &str = "ahead, gaining";
+    /// Strong and losing it.
+    pub const WEAKENING: &str = "Weakening";
+    /// What it means.
+    pub const WEAKENING_MEANS: &str = "ahead, slowing";
+    /// Weak and gaining.
+    pub const IMPROVING: &str = "Improving";
+    /// What it means.
+    pub const IMPROVING_MEANS: &str = "behind, gaining";
+    /// Weak and getting weaker.
+    pub const LAGGING: &str = "Lagging";
+    /// What it means.
+    pub const LAGGING_MEANS: &str = "behind, slowing";
+    /// The column of sectors.
+    pub const SECTOR: &str = "Sector";
+    /// Against the market.
+    pub const STRENGTH: &str = "Strength";
+    /// How that changes.
+    pub const PACE: &str = "Pace";
+    /// Where it was four weeks before.
+    #[must_use]
+    pub fn was(place: &str) -> String {
+        format!("4 weeks ago: {place}")
+    }
+    /// It stands where it stood.
+    pub const SINCE_BEFORE: &str = "4 weeks or longer";
+    /// What the figures mean.
+    pub const ROTATION_MEANS: &str = "Against the Nifty 50, measured by each sector's own past \
+        year: 100 is its usual. Press a sector for its weeks.";
+    /// The plot's lines.
+    pub const ROTATION_LINES: &str = "The bright line is strength, the dim one its pace. Above \
+        100 it is ahead of its usual.";
+    /// Back to the list.
+    pub const ALL_SECTORS: &str = "All sectors";
+    /// Sectors that could not be read.
+    #[must_use]
+    pub fn left_out(names: &str) -> String {
+        format!("Not read yet: {names}.")
+    }
+}
+
 /// Words for the group stop widget.
 pub mod group_stop {
     /// The heading over the boxes for another one.
@@ -13457,6 +13739,11 @@ mod tests {
             desk::WIDGET_BRIEF,
             desk::WIDGET_HEATMAP,
             desk::WIDGET_OVERNIGHT,
+            desk::WIDGET_SEASONALITY,
+            desk::WIDGET_VOLATILITY,
+            desk::WIDGET_PAIRS,
+            desk::WIDGET_ROTATION,
+            desk::GROUP_STUDIES,
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,
             desk::WIDGET_CURRENCY,

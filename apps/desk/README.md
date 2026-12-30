@@ -1276,13 +1276,14 @@ The menu on the shown layout's tab has **Use a ready-made layout**, which
 replaces it with a template, and **Remove layout**, which removes it (removing the
 only one leaves an empty layout and the picker). Switching layouts plays the tab sound.
 
-The **Widgets** menu adds a widget to the layout shown, in five groups:
+The **Widgets** menu adds a widget to the layout shown, in six groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
   Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
   Dates, Overnight risk
+- **Studies:** Seasonality, Volatility, Pairs, Sector rotation
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
@@ -1517,6 +1518,27 @@ its link colour and its own settings in the saved layout.
   It says that a stop does not help against a jump. It places no order. With
   no share on the link colour, a box takes a share's code; Company has the
   same one.
+- **Seasonality.** How a share or an index did in each month and on each
+  weekday, over up to ten years of daily closes: how often it rose, the middle
+  change, and the best and the worst with their year. The month still running
+  is left out. It says that ten of each month are few.
+- **Volatility.** How much a price swings over spans of one week to six
+  months, beside the lowest, the usual and the highest of every such span in
+  five years. Where it has options, their IV at the money is held against the
+  span nearest to their expiry, so they read as dear, usual or cheap beside
+  the past.
+- **Pairs.** Two shares or indices over two years: how closely their daily
+  moves agree, the gap between them now in its own usual sizes, how soon half
+  of a gap closes, and the rupees of the second that balance the first. When
+  they hardly agree it says the gap means little.
+- **Sector rotation.** Thirteen of NSE's sector indices against the Nifty 50,
+  grouped as leading, improving, weakening and lagging by their strength and
+  its pace, each with where it stood four weeks before. A press shows a
+  sector's last twelve weeks. A sector whose prices can't be read is named.
+
+  These four read daily closes from the engine, describe the past only and
+  place no order. The first three follow the link colour; their box takes a
+  share's or an index's code.
 - **Covered calls.** The calls that could be sold against the shares an
   account holds, in whole lots and only for free shares (pledged ones and
   those on their way can't be delivered). Each strike above the price shows

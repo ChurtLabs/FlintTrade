@@ -35,6 +35,8 @@ pub mod scanner;
 pub mod share_box;
 pub mod straddle;
 pub mod strategy;
+pub mod study;
+pub mod study_pages;
 pub mod ticket;
 pub mod video;
 pub mod watchlists;
@@ -166,6 +168,19 @@ pub fn built_widget(
         WidgetKind::Dates => panel_handle(cx.new(|cx| dates::DatesPanel::new(&h, saved, link, cx))),
         WidgetKind::OvernightRisk => {
             panel_handle(cx.new(|cx| overnight_risk::OvernightRiskPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Seasonality
+        | WidgetKind::Volatility
+        | WidgetKind::Pairs
+        | WidgetKind::Rotation => {
+            use study::{Kind, StudyPanel};
+            let kind = match kind {
+                WidgetKind::Seasonality => Kind::Seasonality,
+                WidgetKind::Volatility => Kind::Volatility,
+                WidgetKind::Pairs => Kind::Pairs,
+                _ => Kind::Rotation,
+            };
+            panel_handle(cx.new(|cx| StudyPanel::new(kind, &h, saved, link, cx)))
         }
         WidgetKind::CoveredCalls => {
             panel_handle(cx.new(|cx| covered_calls::CoveredCallsPanel::new(&h, saved, link, cx)))

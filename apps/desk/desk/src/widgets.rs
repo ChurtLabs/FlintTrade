@@ -63,6 +63,14 @@ pub enum WidgetKind {
     Dates,
     /// How far a share can jump overnight, and the size that bears it.
     OvernightRisk,
+    /// How a price did by month and by weekday.
+    Seasonality,
+    /// How much a price swings, beside what its options expect.
+    Volatility,
+    /// Two shares that move together, and the gap between them.
+    Pairs,
+    /// Which sectors lead the market.
+    Rotation,
     /// Calls to sell against held shares.
     CoveredCalls,
     /// Rebalancing a list of shares.
@@ -106,11 +114,13 @@ pub enum WidgetGroup {
     Control,
     /// Multi-leg trades: built, priced and placed.
     Tools,
+    /// What past prices say.
+    Studies,
 }
 
 impl WidgetGroup {
     /// The groups, in the panel's order, each with its widgets.
-    pub const ALL: [(Self, &'static [WidgetKind]); 5] = [
+    pub const ALL: [(Self, &'static [WidgetKind]); 6] = [
         (
             Self::Trading,
             &[
@@ -141,6 +151,15 @@ impl WidgetGroup {
                 WidgetKind::Crypto,
                 WidgetKind::Dates,
                 WidgetKind::OvernightRisk,
+            ],
+        ),
+        (
+            Self::Studies,
+            &[
+                WidgetKind::Seasonality,
+                WidgetKind::Volatility,
+                WidgetKind::Pairs,
+                WidgetKind::Rotation,
             ],
         ),
         (
@@ -183,6 +202,7 @@ impl WidgetGroup {
             Self::Utilities => desk::GROUP_UTILITIES,
             Self::Control => desk::GROUP_CONTROL,
             Self::Tools => desk::GROUP_TOOLS,
+            Self::Studies => desk::GROUP_STUDIES,
         }
     }
 }
@@ -218,6 +238,10 @@ impl WidgetKind {
             Self::Crypto => desk::WIDGET_CRYPTO,
             Self::Dates => desk::WIDGET_DATES,
             Self::OvernightRisk => desk::WIDGET_OVERNIGHT,
+            Self::Seasonality => desk::WIDGET_SEASONALITY,
+            Self::Volatility => desk::WIDGET_VOLATILITY,
+            Self::Pairs => desk::WIDGET_PAIRS,
+            Self::Rotation => desk::WIDGET_ROTATION,
             Self::CoveredCalls => desk::WIDGET_COVERED,
             Self::Rebalance => desk::WIDGET_REBALANCE,
             Self::GroupStop => desk::WIDGET_GROUP_STOP,
@@ -273,6 +297,10 @@ impl WidgetKind {
                 | Self::Crypto
                 | Self::Dates
                 | Self::OvernightRisk
+                | Self::Seasonality
+                | Self::Volatility
+                | Self::Pairs
+                | Self::Rotation
                 | Self::CoveredCalls
                 | Self::Rebalance
                 | Self::GroupStop
@@ -299,6 +327,7 @@ impl WidgetKind {
             self,
             Self::Portfolio
                 | Self::Crypto
+                | Self::Rotation
                 | Self::GroupStop
                 | Self::Rebalance
                 | Self::Pomodoro
@@ -340,6 +369,10 @@ impl WidgetKind {
             Self::Crypto => crate::panels::crypto::NAME,
             Self::Dates => crate::panels::dates::NAME,
             Self::OvernightRisk => crate::panels::overnight_risk::NAME,
+            Self::Seasonality => crate::panels::study::SEASONALITY,
+            Self::Volatility => crate::panels::study::VOLATILITY,
+            Self::Pairs => crate::panels::study::PAIRS,
+            Self::Rotation => crate::panels::study::ROTATION,
             Self::CoveredCalls => crate::panels::covered_calls::NAME,
             Self::Rebalance => crate::panels::rebalance::NAME,
             Self::GroupStop => crate::panels::group_stop::NAME,
@@ -372,7 +405,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 36);
+        assert_eq!(listed.len(), 40);
         assert!(
             listed
                 .iter()
@@ -389,13 +422,21 @@ mod tests {
         let groups: Vec<&str> = WidgetGroup::ALL.iter().map(|(g, _)| g.name()).collect();
         assert_eq!(
             groups,
-            vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
+            vec![
+                "Trading",
+                "Tracking",
+                "Studies",
+                "Utilities",
+                "Control",
+                "Tools"
+            ]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
         assert_eq!(WidgetGroup::ALL[1].1.len(), 15);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
-        assert_eq!(WidgetGroup::ALL[4].1.len(), 6);
+        assert_eq!(WidgetGroup::ALL[4].1.len(), 4);
+        assert_eq!(WidgetGroup::ALL[5].1.len(), 6);
     }
 
     #[::core::prelude::v1::test]
@@ -422,6 +463,7 @@ mod tests {
             vec![
                 WidgetKind::Portfolio,
                 WidgetKind::Crypto,
+                WidgetKind::Rotation,
                 WidgetKind::Pomodoro,
                 WidgetKind::Calculator,
                 WidgetKind::Video,
