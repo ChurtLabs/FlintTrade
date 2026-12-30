@@ -175,7 +175,7 @@ pub(super) fn snapshot(
         orders,
         gtt,
         positions: held,
-        mtf_read: mtf.is_some(),
+        read_whole: mtf.is_some(),
     })
 }
 

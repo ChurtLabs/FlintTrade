@@ -21,10 +21,9 @@ use super::account::exchange_of;
 use crate::error::WriteError;
 use crate::gated::PlaceFields;
 use crate::number::{parse_decimal, whole};
+use crate::split::pieces;
 use crate::transport::TransportError;
 
-/// The orders one exit is split into at most.
-const MOST_PIECES: u64 = 10;
 /// TradeSmart documents no longest tag, so FlintTrade keeps to Kite's.
 const TAG_LENGTH: usize = 20;
 /// TradeSmart gives no error codes.
@@ -142,17 +141,6 @@ fn tag(tag: &str) -> Result<Option<&str>, WriteError> {
         return Err(WriteError::PayloadInvalid("tag"));
     }
     Ok(Some(tag).filter(|tag| !tag.is_empty()))
-}
-
-/// The sizes of the orders `quantity` is sent as, `most` units in each.
-fn pieces(quantity: u64, most: u64) -> Result<Vec<u64>, WriteError> {
-    let count = quantity.div_ceil(most);
-    if count > MOST_PIECES {
-        return Err(WriteError::BadQuantity);
-    }
-    Ok((0..count)
-        .map(|sent| most.min(quantity.saturating_sub(sent.saturating_mul(most))))
-        .collect())
 }
 
 /// The orders that place `order` on the instrument TradeSmart's books name
@@ -486,14 +474,5 @@ mod tests {
                 Some(WriteError::BadPrice)
             );
         }
-    }
-
-    #[test]
-    fn an_exit_is_cut_into_ten_orders_at_most() {
-        assert_eq!(pieces(65, 1_755), Ok(vec![65]));
-        assert_eq!(pieces(3_510, 1_755), Ok(vec![1_755, 1_755]));
-        assert_eq!(pieces(3_575, 1_755), Ok(vec![1_755, 1_755, 65]));
-        assert_eq!(pieces(17_550, 1_755).map(|sizes| sizes.len()), Ok(10));
-        assert_eq!(pieces(17_551, 1_755), Err(WriteError::BadQuantity));
     }
 }

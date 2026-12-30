@@ -9,7 +9,7 @@ use flinttrade_core::brokers::indmoney::{
     to_indmoney_scrip_code,
 };
 use flinttrade_core::brokers::{OrderStatus, Validity};
-use flinttrade_core::codes::Exchange;
+use flinttrade_core::codes::{Exchange, OrderType};
 use flinttrade_core::instrument::index::index_by_code;
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -32,7 +32,7 @@ pub(super) fn market(exchange: Exchange) -> Option<(&'static str, &'static str)>
     to_indmoney_exchange(exchange).ok()
 }
 
-fn exchange(name: &str, segment: &str) -> Option<Exchange> {
+pub(super) fn exchange(name: &str, segment: &str) -> Option<Exchange> {
     if name.eq_ignore_ascii_case(MCX) && segment.eq_ignore_ascii_case(COMMODITY) {
         return Some(Exchange::Mcx);
     }
@@ -48,7 +48,7 @@ pub(super) fn scrip(code: &str) -> Option<(Exchange, &str)> {
     (scrip_code(exchange, token)? == code).then_some((exchange, token))
 }
 
-fn scrip_code(exchange: Exchange, token: &str) -> Option<String> {
+pub(super) fn scrip_code(exchange: Exchange, token: &str) -> Option<String> {
     if !token.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return None;
     }
@@ -122,7 +122,7 @@ pub(super) fn holding(row: Row<'_>) -> Result<Holding, Stopped> {
 
 /// Where a position trades. INDmoney can leave the exchange out; an index's
 /// contracts trade on one exchange only, so its name says which.
-fn placed(row: Row<'_>) -> Result<Exchange, Stopped> {
+pub(super) fn placed(row: Row<'_>) -> Result<Exchange, Stopped> {
     let segment = row.text("segment")?;
     if let Some(name) = row.maybe("exchange") {
         return exchange(&name, &segment).ok_or("exchange");
@@ -195,6 +195,26 @@ pub(super) fn position(row: Row<'_>) -> Result<Position, Stopped> {
     })
 }
 
+/// FlintTrade's status; `None` for one INDmoney does not document, which may
+/// still fill.
+pub(super) fn standing(status: &str, quantity: Decimal, filled: Decimal) -> Option<OrderStatus> {
+    // Its documents say one is "aborted due to system or validation issues".
+    // It came after the core's table was settled.
+    if status.trim().eq_ignore_ascii_case("ABORTED") {
+        return Some(OrderStatus::Rejected);
+    }
+    from_indmoney_order_status(status, quantity, filled).ok()
+}
+
+/// An order's type. One that waits for a trigger is sent as a limit order
+/// once it is there, and so is each leg of a pair (`OCO`).
+fn order_type(name: &str) -> Result<OrderType, Stopped> {
+    match name {
+        "TRIGGER" | "OCO" => Ok(OrderType::StopLimit),
+        _ => from_indmoney_order_type(name).map_err(|_| "order_type"),
+    }
+}
+
 /// An order. A market order reads back as a limit one: INDmoney keeps no
 /// sign of which it was.
 pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
@@ -202,7 +222,7 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
     let quantity = row.needed("requested_qty")?;
     let filled = row.or_zero("traded_qty")?;
     let broker_status = row.text("status")?;
-    let status = from_indmoney_order_status(&broker_status, quantity, filled).ok();
+    let status = standing(&broker_status, quantity, filled);
     Ok(OrderRow {
         order_id: row.id("id")?,
         exchange_order_id: row.maybe("exch_order_id"),
@@ -211,7 +231,7 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
         instrument: instrument(row, exchange)?,
         side: from_indmoney_side(&row.text("txn_type")?).map_err(|_| "txn_type")?,
         product: from_indmoney_product(&row.text("product")?).map_err(|_| "product")?,
-        order_type: from_indmoney_order_type(&row.text("order_type")?).map_err(|_| "order_type")?,
+        order_type: order_type(&row.text("order_type")?)?,
         validity: row
             .maybe("validity")
             .is_some_and(|validity| validity == "DAY")

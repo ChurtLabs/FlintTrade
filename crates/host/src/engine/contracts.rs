@@ -21,20 +21,32 @@
 //! counts as the day's, and it is read again once Zerodha has made the new
 //! one ([`KITE_FROM`]).
 //!
+//! Dhan's and Groww's are each one file for every exchange too, and are read
+//! the same way, where there is an account there.
+//!
 //! TradeSmart's symbol files, public too, are one zip for each exchange and
 //! say no day either; they are read in the same way, where there is an
 //! account at TradeSmart. The zips are unpacked by [`super::zip`].
+//!
+//! INDmoney's come in three, shares, contracts and indices, and are asked for
+//! with the token of an account signed in there, as its documents do. So its
+//! names are known only once someone has signed in.
+//!
+//! Kotak Neo's are the same in this: it says where the day's files are only to
+//! an account signed in there. The files themselves are public.
 
 use std::io::Read as _;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use flinttrade_brokers::BrokerSession;
+use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_core::codes::Exchange as Code;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::orders::listing::ContractListing;
+use flinttrade_core::orders::listing::{ContractListing, ListingFault};
 use flinttrade_engine::contracts::{BanList, IntradayShares, LoadedListings, file_day};
 use flinttrade_engine::market::Exchange;
-use reqwest::header::{HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
+use reqwest::header::{AUTHORIZATION, HeaderValue, IF_MODIFIED_SINCE, LAST_MODIFIED};
 use time::{Date, OffsetDateTime, Time};
 
 use super::zip;
@@ -47,10 +59,25 @@ pub const KITE_INSTRUMENTS: &str = "https://api.kite.trade/instruments";
 /// When the day's file is sure to be out: Zerodha asks for it to be read once
 /// a day, from half past eight.
 pub const KITE_FROM: Time = time::macros::time!(8:30);
+/// Where Dhan publishes its file.
+pub const DHAN_INSTRUMENTS: &str = "https://images.dhan.co/api-data/api-scrip-master.csv";
+/// When Dhan's file is read for the day. Its documents name no time; this is
+/// the one its users go by.
+pub const DHAN_FROM: Time = time::macros::time!(8:30);
+/// Where Groww publishes its file.
+pub const GROWW_INSTRUMENTS: &str = "https://growwapi-assets.groww.in/instruments/instrument.csv";
+/// When Groww's file is read for the day. Its documents name no time either.
+pub const GROWW_FROM: Time = time::macros::time!(8:30);
 /// Where TradeSmart publishes its symbol files.
 pub const TRADESMART_FILES: &str = "https://v2api.tradesmartonline.in";
 /// When TradeSmart's files for the day are out, by its own SDK.
 pub const TRADESMART_FROM: Time = time::macros::time!(7:00);
+/// Where INDmoney's files are asked for.
+pub const INDMONEY_INSTRUMENTS: &str = "https://api.indstocks.com/market/instruments";
+/// When INDmoney's files are read for the day. Its documents name no time.
+pub const INDMONEY_FROM: Time = time::macros::time!(8:30);
+/// When Kotak Neo's files are read for the day. Its documents name no time.
+pub const KOTAKNEO_FROM: Time = time::macros::time!(8:30);
 /// Where NSE publishes the stocks in the F&O ban.
 pub const NSE_BAN_LIST: &str = "https://nsearchives.nseindia.com/content/fo/fo_secban.csv";
 /// How often the day's file is checked for a correction.
@@ -208,11 +235,60 @@ impl ContractFiles {
     }
 }
 
+/// A broker's file that holds every exchange in one and says no day.
+#[derive(Debug, Clone)]
+pub struct WholeFile {
+    url: String,
+    /// When the day's is out.
+    from: Time,
+    /// A header to ask with.
+    header: Option<(&'static str, &'static str)>,
+    read: fn(Code, &[u8]) -> Result<ContractListing, ListingFault>,
+}
+
+impl WholeFile {
+    /// Zerodha's, at `url`.
+    #[must_use]
+    pub fn zerodha(url: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            from: KITE_FROM,
+            header: Some(("X-Kite-Version", "3")),
+            read: ContractListing::from_zerodha,
+        }
+    }
+
+    /// Dhan's, at `url`.
+    #[must_use]
+    pub fn dhan(url: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            from: DHAN_FROM,
+            header: None,
+            read: ContractListing::from_dhan,
+        }
+    }
+
+    /// Groww's, at `url`.
+    #[must_use]
+    pub fn groww(url: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            from: GROWW_FROM,
+            header: None,
+            read: ContractListing::from_groww,
+        }
+    }
+}
+
 impl ContractFiles {
-    /// NSE's and BSE's part of Zerodha's file at `url`; `None` when it cannot
-    /// be read.
-    pub async fn kite(&self, url: &str) -> Option<[(Exchange, ContractListing); 2]> {
-        let request = self.http.get(url).header("X-Kite-Version", "3");
+    /// NSE's and BSE's part of `file`; `None` when it cannot be read.
+    pub async fn whole(&self, file: &WholeFile) -> Option<[(Exchange, ContractListing); 2]> {
+        let mut request = self.http.get(&file.url);
+        if let Some((name, value)) = file.header {
+            request = request.header(name, value);
+        }
+        let read_part = file.read;
         let response = request.send().await.ok()?;
         if response.status() != reqwest::StatusCode::OK {
             return None;
@@ -225,7 +301,7 @@ impl ContractFiles {
             } else {
                 file
             };
-            let part = |code| ContractListing::from_zerodha(code, &file).ok();
+            let part = |code| read_part(code, &file).ok();
             Some([
                 (Exchange::Nse, part(Code::Nse)?),
                 (Exchange::Bse, part(Code::Bse)?),
@@ -264,6 +340,71 @@ impl ContractFiles {
     }
 }
 
+impl ContractFiles {
+    /// NSE's and BSE's part of INDmoney's files at `url`, asked for with
+    /// `session`; `None` when they cannot be read.
+    pub async fn indmoney(
+        &self,
+        url: &str,
+        session: &BrokerSession,
+    ) -> Option<[(Exchange, ContractListing); 2]> {
+        let mut token = HeaderValue::from_str(session.token.expose_secret()).ok()?;
+        token.set_sensitive(true);
+        let mut files = Vec::new();
+        for source in ["equity", "fno", "index"] {
+            let request = self.http.get(format!("{url}?source={source}"));
+            let response = request.header(AUTHORIZATION, &token).send().await.ok()?;
+            if response.status() != reqwest::StatusCode::OK {
+                return None;
+            }
+            files.push(whole(response, PACKED_LIMIT).await.ok()?);
+        }
+        let read = move || {
+            let [shares, contracts, indices] = files.as_slice() else {
+                return None;
+            };
+            let part = |code| ContractListing::from_indmoney(code, shares, contracts, indices).ok();
+            Some([
+                (Exchange::Nse, part(Code::Nse)?),
+                (Exchange::Bse, part(Code::Bse)?),
+            ])
+        };
+        tokio::task::spawn_blocking(read).await.ok()?
+    }
+}
+
+impl ContractFiles {
+    /// NSE's and BSE's part of Kotak Neo's files, which `kotak` is asked for
+    /// with `session`; `None` when they cannot be read.
+    pub async fn kotakneo(
+        &self,
+        kotak: &KotakNeoAccount,
+        session: &BrokerSession,
+    ) -> Option<[(Exchange, ContractListing); 2]> {
+        let mut files = Vec::new();
+        for address in kotak.contract_files(session).await.ok()? {
+            let response = self.http.get(address).send().await.ok()?;
+            if response.status() != reqwest::StatusCode::OK {
+                return None;
+            }
+            files.push(whole(response, PACKED_LIMIT).await.ok()?);
+        }
+        let read = move || {
+            let [shares, contracts, bse_shares, bse_contracts] = files.as_slice() else {
+                return None;
+            };
+            let part = |code, shares, contracts| {
+                ContractListing::from_kotakneo(code, shares, contracts).ok()
+            };
+            Some([
+                (Exchange::Nse, part(Code::Nse, shares, contracts)?),
+                (Exchange::Bse, part(Code::Bse, bse_shares, bse_contracts)?),
+            ])
+        };
+        tokio::task::spawn_blocking(read).await.ok()?
+    }
+}
+
 /// When a file that says no day was asked for, and read.
 struct Undated {
     /// When the day's is out.
@@ -295,21 +436,21 @@ impl Undated {
     }
 }
 
-/// Loads Zerodha's names from the file at `url` into `names` while `wanted`,
-/// and keeps doing so, forever.
-pub async fn keep_kite_loaded<W: Future<Output = bool>>(
+/// Loads a broker's names from `whole` into `names` while `wanted`, and keeps
+/// doing so, forever.
+pub async fn keep_whole_loaded<W: Future<Output = bool>>(
     files: ContractFiles,
-    url: String,
+    whole: WholeFile,
     names: Arc<LoadedListings>,
     clock: Arc<dyn Clock>,
     wanted: impl Fn() -> W,
 ) {
-    let mut file = Undated::new(KITE_FROM);
+    let mut file = Undated::new(whole.from);
     loop {
         let now = clock.now();
         if file.is_due(now) && wanted().await {
             file.asked = Some(now);
-            if let Some(parts) = files.kite(&url).await {
+            if let Some(parts) = files.whole(&whole).await {
                 for (exchange, listing) in parts {
                     names.load(exchange, file_day(now), listing);
                 }
@@ -337,6 +478,60 @@ pub async fn keep_tradesmart_loaded<W: Future<Output = bool>>(
             file.asked = Some(now);
             if let Some(listing) = files.tradesmart(&base, exchange).await {
                 names.load(exchange, file_day(now), listing);
+                file.read = Some(now);
+            }
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+/// Loads INDmoney's names from its files at `url` into `names` while there is
+/// a `session` to ask with, and keeps doing so, forever.
+pub async fn keep_indmoney_loaded<S: Future<Output = Option<Arc<BrokerSession>>>>(
+    files: ContractFiles,
+    url: String,
+    names: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+    session: impl Fn() -> S,
+) {
+    let mut file = Undated::new(INDMONEY_FROM);
+    loop {
+        let now = clock.now();
+        if file.is_due(now)
+            && let Some(session) = session().await
+        {
+            file.asked = Some(now);
+            if let Some(parts) = files.indmoney(&url, &session).await {
+                for (exchange, listing) in parts {
+                    names.load(exchange, file_day(now), listing);
+                }
+                file.read = Some(now);
+            }
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+/// Loads Kotak Neo's names into `names` while there is a `session` to ask
+/// `kotak` for its files with, and keeps doing so, forever.
+pub async fn keep_kotakneo_loaded<S: Future<Output = Option<Arc<BrokerSession>>>>(
+    files: ContractFiles,
+    kotak: KotakNeoAccount,
+    names: Arc<LoadedListings>,
+    clock: Arc<dyn Clock>,
+    session: impl Fn() -> S,
+) {
+    let mut file = Undated::new(KOTAKNEO_FROM);
+    loop {
+        let now = clock.now();
+        if file.is_due(now)
+            && let Some(session) = session().await
+        {
+            file.asked = Some(now);
+            if let Some(parts) = files.kotakneo(&kotak, &session).await {
+                for (exchange, listing) in parts {
+                    names.load(exchange, file_day(now), listing);
+                }
                 file.read = Some(now);
             }
         }

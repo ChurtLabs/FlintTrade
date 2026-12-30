@@ -1,7 +1,5 @@
 //! TradeSmart's side of the write trait.
 
-use std::time::{Duration, Instant};
-
 use flinttrade_core::brokers::tradesmart::from_tradesmart_key;
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
 use flinttrade_core::codes::{Exchange, Side};
@@ -18,10 +16,7 @@ use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, is_canonical_order_id};
-
-/// The pieces of one exit stop going out after this long: the price it was
-/// asked at is then an old one.
-const PIECES_WITHIN: Duration = Duration::from_secs(5);
+use crate::split::one_by_one;
 
 /// The TradeSmart adapter. The official SDK's client sends a write once and
 /// never again.
@@ -190,21 +185,7 @@ impl<R: InstrumentResolver> Broker for TradeSmartAdapter<R> {
             None
         };
         let pieces = orders::place(fields, &key, &symbol, most, tag)?;
-        let mut order_ids = Vec::new();
-        let started = Instant::now();
-        for piece in pieces {
-            // One after another, and no further than the first that fails.
-            // Some then stand and some do not: only the book tells.
-            if !order_ids.is_empty() && started.elapsed() > PIECES_WITHIN {
-                return Err(WriteError::AckInvalid);
-            }
-            match self.send(piece).await {
-                Ok(id) if !order_ids.contains(&id) => order_ids.push(id),
-                Err(error) if order_ids.is_empty() => return Err(error),
-                Ok(_) | Err(_) => return Err(WriteError::AckInvalid),
-            }
-        }
-        Ok(PlaceAck { order_ids })
+        one_by_one(pieces, async |piece| self.send(piece).await).await
     }
 
     async fn modify(&self, order: GatedModify) -> Result<(), WriteError> {

@@ -3,20 +3,24 @@
 use std::time::Duration;
 
 use flinttrade_core::brokers::BrokerErrorKind;
-use reqwest::RequestBuilder;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
 use reqwest::redirect::Policy;
+use reqwest::{Method, RequestBuilder};
 use serde_json::Value;
 
 use crate::account::ReadError;
 use crate::secret::AccessToken;
 
+const HOLDINGS_PATH: &str = "/v2/holdings";
+
 /// How long one call may take.
-const CALL_LIMIT: Duration = Duration::from_secs(20);
+pub(super) const CALL_LIMIT: Duration = Duration::from_secs(20);
 
 /// Why a request gave nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Failed {
+    /// The request never left: no connection opened.
+    NotSent,
     /// No answer came.
     NoAnswer,
     /// An answer came that is not one of Dhan's.
@@ -36,7 +40,7 @@ impl Failed {
     /// What a person is told Dhan answered.
     pub(super) fn code(self) -> String {
         match self {
-            Self::NoAnswer => "no_answer".to_owned(),
+            Self::NotSent | Self::NoAnswer => "no_answer".to_owned(),
             Self::Unreadable => "unreadable".to_owned(),
             Self::Refused { status, code, .. } if code.is_empty() => status.to_string(),
             Self::Refused { code, .. } => code,
@@ -47,7 +51,7 @@ impl Failed {
     /// plain ones the market data calls'.
     pub(super) fn read_error(&self) -> ReadError {
         let (status, code) = match self {
-            Self::NoAnswer => return ReadError::NoAnswer,
+            Self::NotSent | Self::NoAnswer => return ReadError::NoAnswer,
             Self::Unreadable => return ReadError::Unreadable,
             Self::Refused { status, code, .. } => (*status, code.as_str()),
         };
@@ -93,7 +97,7 @@ fn refusal(status: u16, body: &Value) -> Option<Failed> {
 }
 
 /// The HTTP client. It follows no redirect, which would take the token or
-/// the app's secret somewhere else.
+/// the app's secret somewhere else, and sends nothing twice.
 #[derive(Debug, Clone)]
 pub(super) struct Client(reqwest::Client);
 
@@ -105,20 +109,29 @@ fn hidden(text: &str) -> Option<HeaderValue> {
 }
 
 impl Client {
-    pub(super) fn new() -> Result<Self, reqwest::Error> {
+    /// One that gives each answer up after `limit`.
+    pub(super) fn new(limit: Duration) -> Result<Self, reqwest::Error> {
         reqwest::Client::builder()
-            .timeout(CALL_LIMIT)
+            .timeout(limit)
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map(Self)
     }
 
+    /// Dhan's answer; null for one that is empty.
     async fn send(request: RequestBuilder) -> Result<Value, Failed> {
         let answer = request
             .header(ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|_| Failed::NoAnswer)?;
+            .map_err(|error| {
+                if error.is_connect() || error.is_builder() {
+                    Failed::NotSent
+                } else {
+                    Failed::NoAnswer
+                }
+            })?;
         let status = answer.status();
         let text = answer.text().await.map_err(|_| Failed::NoAnswer)?;
         let body: Option<Value> = serde_json::from_str(&text).ok();
@@ -132,14 +145,15 @@ impl Client {
                 code: String::new(),
                 message: String::new(),
             }),
+            (None, true) if text.trim().is_empty() => Ok(Value::Null),
             (None, true) => body.ok_or(Failed::Unreadable),
         }
     }
 
-    /// Asks `url` with a session: a read, or with `body` one of Dhan's
-    /// questions that take one. `None` for a token no request can carry.
-    pub(super) async fn ask(
+    /// Calls `url` with a session, once.
+    pub(super) async fn call(
         &self,
+        method: Method,
         url: &str,
         client_id: Option<&str>,
         token: &AccessToken,
@@ -150,18 +164,13 @@ impl Client {
             code: String::new(),
             message: String::new(),
         };
-        let mut request = match body {
-            None => self.0.get(url),
-            Some(body) => self
-                .0
-                .post(url)
+        let token = hidden(token.expose_secret()).ok_or_else(bad)?;
+        let mut request = self.0.request(method, url).header("access-token", token);
+        if let Some(body) = body {
+            request = request
                 .header(CONTENT_TYPE, "application/json")
-                .body(body.to_string()),
+                .body(body.to_string());
         }
-        .header(
-            "access-token",
-            hidden(token.expose_secret()).ok_or_else(bad)?,
-        );
         if let Some(id) = client_id {
             request = request.header("client-id", hidden(id).ok_or_else(bad)?);
         }
@@ -187,6 +196,56 @@ impl Client {
             AppAsk::Token(url) => self.0.get(url),
         };
         Self::send(request.header("app_id", key).header("app_secret", secret)).await
+    }
+}
+
+/// One signed-in account's calls.
+pub struct DhanWire {
+    pub(super) client: Client,
+    /// The trading site's address.
+    pub(super) api: String,
+    pub(super) user_id: String,
+    pub(super) token: AccessToken,
+}
+
+impl std::fmt::Debug for DhanWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DhanWire").finish_non_exhaustive()
+    }
+}
+
+impl DhanWire {
+    pub(super) async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, Failed> {
+        let url = format!("{}{path}", self.api);
+        self.client
+            .call(method, &url, Some(&self.user_id), &self.token, body)
+            .await
+    }
+
+    /// The rows of the list at `path`.
+    pub(super) async fn list(&self, path: &str) -> Result<Vec<Value>, Failed> {
+        match self.call(Method::GET, path, None).await? {
+            Value::Array(rows) => Ok(rows),
+            _ => Err(Failed::Unreadable),
+        }
+    }
+
+    /// The holdings' rows. Dhan refuses an account that holds nothing, with a
+    /// code and words of its own.
+    pub(super) async fn holdings(&self) -> Result<Vec<Value>, Failed> {
+        match self.list(HOLDINGS_PATH).await {
+            Err(Failed::Refused { code, message, .. })
+                if code == "DH-1111" && message.to_ascii_lowercase().contains("no holdings") =>
+            {
+                Ok(Vec::new())
+            }
+            answer => answer,
+        }
     }
 }
 

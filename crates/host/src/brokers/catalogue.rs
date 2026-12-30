@@ -164,7 +164,7 @@ const BROKERS: &[Words] = &[
         ways: &[way(
             "totp",
             "PIN and one-time code",
-            "Enter the access token from Trade API in the Neo app, your mobile number and client code, your PIN and the code your authenticator app shows now. FlintTrade does not keep the PIN.",
+            "Name the account by your client code (UCC), shown in your profile in the Neo app. Enter the access token from Trade API in the Neo app, your mobile number, your PIN and the code your authenticator app shows now. FlintTrade does not keep the PIN.",
         )],
     },
 ];
@@ -191,7 +191,6 @@ fn field_words(name: &str) -> (&str, &'static str) {
         "access_token" => ("Access token", ""),
         "client_id" => ("Client ID", ""),
         "mobile_number" => ("Mobile number", ""),
-        "ucc" => ("Client code", "Your UCC, in your profile in the Neo app."),
         "totp" => ("6-digit one-time code", ""),
         "mpin" => ("PIN", "Asked for at each sign-in, and never kept."),
         "environment" => (
@@ -215,8 +214,8 @@ fn form(way: &Way, words: Option<&WayWords>) -> Value {
     let fields: Vec<_> = way
         .fields
         .iter()
-        // On a broker's page the account's own name is the client id.
-        .filter(|field| !page || field.name != "client_id")
+        // The account's own name is the client id, at Kotak Neo too.
+        .filter(|field| field.name != "ucc" && (!page || field.name != "client_id"))
         .map(form_field)
         .collect();
     let (label, how) = words.map_or((way.code, ""), |words| (words.label, words.description));

@@ -7,13 +7,14 @@ use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::dhan::{from_dhan_exchange, to_dhan_product, to_dhan_side};
 use flinttrade_core::brokers::{Broker, is_commodity};
 use flinttrade_core::ist::IstDateTime;
+use reqwest::Method;
 use rust_decimal::Decimal;
 use serde_json::{Number, Value, json};
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime};
 
-use super::client::{AppAsk, Client, Failed};
+use super::client::{AppAsk, CALL_LIMIT, Client, DhanWire, Failed};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
@@ -29,9 +30,8 @@ const SIGN_IN: &str = "https://auth.dhan.co";
 
 const PROFILE_PATH: &str = "/v2/profile";
 const FUNDS_PATH: &str = "/v2/fundlimit";
-const HOLDINGS_PATH: &str = "/v2/holdings";
-const POSITIONS_PATH: &str = "/v2/positions";
-const ORDERS_PATH: &str = "/v2/orders";
+pub(super) const POSITIONS_PATH: &str = "/v2/positions";
+pub(super) const ORDERS_PATH: &str = "/v2/orders";
 const TRADES_PATH: &str = "/v2/trades";
 const PRICE_PATH: &str = "/v2/marketfeed/ltp";
 const MARGIN_PATH: &str = "/v2/margincalculator";
@@ -113,10 +113,6 @@ fn instrument(key: &str) -> Result<(&str, u64), ReadError> {
         .ok_or(ReadError::Unsupported)
 }
 
-fn rows(answer: &Value) -> Result<&Vec<Value>, ReadError> {
-    answer.as_array().ok_or(ReadError::Unreadable)
-}
-
 impl DhanAccount {
     /// Over the address `base` for both of Dhan's sites.
     ///
@@ -138,44 +134,61 @@ impl DhanAccount {
 
     fn over(api: &str, sign_in: &str) -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::new()?,
+            client: Client::new(CALL_LIMIT)?,
             api: api.to_owned(),
             sign_in: sign_in.to_owned(),
         })
     }
 
-    /// Dhan's answer under `path`. With `body` it is a question, never an
-    /// order.
+    /// The same, giving each answer up after `limit`.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be made.
+    pub fn within(self, limit: std::time::Duration) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: Client::new(limit)?,
+            ..self
+        })
+    }
+
+    /// A session's calls, to write orders through a
+    /// [`DhanAdapter`](super::DhanAdapter).
+    #[must_use]
+    pub fn wire(&self, session: &BrokerSession) -> DhanWire {
+        DhanWire {
+            client: self.client.clone(),
+            api: self.api.clone(),
+            user_id: session.user_id.clone(),
+            token: AccessToken::new(session.token.expose_secret().to_owned()),
+        }
+    }
+
+    async fn read(&self, session: &BrokerSession, path: &str) -> Result<Value, ReadError> {
+        let answer = self.wire(session).call(Method::GET, path, None).await;
+        answer.map_err(|failed| failed.read_error())
+    }
+
+    /// Asks one of Dhan's questions that take a body. It is never an order.
     async fn ask(
         &self,
         session: &BrokerSession,
         path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value, Failed> {
-        let url = format!("{}{path}", self.api);
-        self.client
-            .ask(&url, Some(&session.user_id), &session.token, body)
-            .await
+        body: &Value,
+    ) -> Result<Value, ReadError> {
+        let wire = self.wire(session);
+        let answer = wire.call(Method::POST, path, Some(body)).await;
+        answer.map_err(|failed| failed.read_error())
     }
 
-    async fn read(&self, session: &BrokerSession, path: &str) -> Result<Value, ReadError> {
-        self.ask(session, path, None)
-            .await
-            .map_err(|failed| failed.read_error())
+    async fn list(&self, session: &BrokerSession, path: &str) -> Result<Vec<Value>, ReadError> {
+        let rows = self.wire(session).list(path).await;
+        rows.map_err(|failed| failed.read_error())
     }
 
-    /// The holdings' rows. Dhan refuses an account that holds nothing, with a
-    /// code and words of its own.
     async fn shares(&self, session: &BrokerSession) -> Result<Vec<Value>, ReadError> {
-        match self.ask(session, HOLDINGS_PATH, None).await {
-            Ok(answer) => rows(&answer).cloned(),
-            Err(Failed::Refused { code, message, .. })
-                if code == "DH-1111" && message.to_ascii_lowercase().contains("no holdings") =>
-            {
-                Ok(Vec::new())
-            }
-            Err(failed) => Err(failed.read_error()),
-        }
+        let rows = self.wire(session).holdings().await;
+        rows.map_err(|failed| failed.read_error())
     }
 
     /// Asks Dhan for a consent and gives the page the person allows it on.
@@ -256,14 +269,14 @@ impl DhanAccount {
         let refused = |failed: Failed| SignInError::Refused {
             broker_code: failed.code(),
         };
-        let profile =
-            self.client
-                .ask(&url, None, &token, None)
-                .await
-                .map_err(|failed| match failed.read_error() {
-                    ReadError::SignInNeeded => SignInError::BadToken,
-                    _ => refused(failed),
-                })?;
+        let profile = self
+            .client
+            .call(Method::GET, &url, None, &token, None)
+            .await
+            .map_err(|failed| match failed.read_error() {
+                ReadError::SignInNeeded => SignInError::BadToken,
+                _ => refused(failed),
+            })?;
         let (Some(user_id), Some(expires_at)) = (
             text(&profile, "dhanClientId"),
             moment(profile.get("tokenValidity"), VALIDITY),
@@ -348,8 +361,8 @@ impl AccountReads for DhanAccount {
 
     fn positions<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Position>, ReadError> {
         Box::pin(async move {
-            let answer = self.read(session, POSITIONS_PATH).await?;
-            let mut book = row::book(rows(&answer)?, reads::position);
+            let rows = self.list(session, POSITIONS_PATH).await?;
+            let mut book = row::book(&rows, reads::position);
             // Margin-funded shares are with the holdings. Dhan does not say
             // whether they can be in both lists, so one that is in both is
             // counted once and told.
@@ -387,15 +400,15 @@ impl AccountReads for DhanAccount {
 
     fn orders<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<OrderRow>, ReadError> {
         Box::pin(async move {
-            let answer = self.read(session, ORDERS_PATH).await?;
-            Ok(row::book(rows(&answer)?, reads::order))
+            let rows = self.list(session, ORDERS_PATH).await?;
+            Ok(row::book(&rows, reads::order))
         })
     }
 
     fn trades<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Trade>, ReadError> {
         Box::pin(async move {
-            let answer = self.read(session, TRADES_PATH).await?;
-            Ok(row::book(rows(&answer)?, reads::trade))
+            let rows = self.list(session, TRADES_PATH).await?;
+            Ok(row::book(&rows, reads::trade))
         })
     }
 }
@@ -431,10 +444,7 @@ impl OrderReads for DhanAccount {
                 for (segment, id) in some {
                     body.entry(segment).or_default().push(*id);
                 }
-                let answer = self
-                    .ask(session, PRICE_PATH, Some(&json!(body)))
-                    .await
-                    .map_err(|failed| failed.read_error())?;
+                let answer = self.ask(session, PRICE_PATH, &json!(body)).await?;
                 let data = answer.get("data").ok_or(ReadError::Unreadable)?;
                 for (segment, id) in some {
                     if let Some(quote) = data.get(*segment).and_then(|ids| ids.get(id.to_string()))
@@ -490,10 +500,7 @@ impl OrderReads for DhanAccount {
                     .map_err(|_| ReadError::Unsupported)?;
                 asked["price"] = Value::Number(price);
             }
-            let answer = self
-                .ask(session, MARGIN_PATH, Some(&asked))
-                .await
-                .map_err(|failed| failed.read_error())?;
+            let answer = self.ask(session, MARGIN_PATH, &asked).await?;
             reads::margin(&answer).map_err(|_| ReadError::Unreadable)
         })
     }

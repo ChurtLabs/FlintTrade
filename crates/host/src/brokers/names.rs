@@ -9,6 +9,10 @@ use std::sync::Arc;
 
 use flinttrade_brokers::broker::InstrumentResolver;
 use flinttrade_core::brokers::Broker;
+use flinttrade_core::brokers::dhan::from_dhan_exchange;
+use flinttrade_core::brokers::groww::from_groww_exchange;
+use flinttrade_core::brokers::indmoney::from_indmoney_scrip_code;
+use flinttrade_core::brokers::kotakneo::from_kotakneo_exchange;
 use flinttrade_core::brokers::tradesmart::from_tradesmart_key;
 use flinttrade_core::brokers::zerodha::from_zerodha_key;
 use flinttrade_core::codes::Exchange;
@@ -24,19 +28,30 @@ pub struct Names {
     pub zerodha: Arc<LoadedListings>,
     /// TradeSmart's.
     pub tradesmart: Arc<LoadedListings>,
+    /// Dhan's.
+    pub dhan: Arc<LoadedListings>,
+    /// Groww's.
+    pub groww: Arc<LoadedListings>,
+    /// INDmoney's.
+    pub indmoney: Arc<LoadedListings>,
+    /// Kotak Neo's.
+    pub kotakneo: Arc<LoadedListings>,
 }
 
 impl Names {
-    /// `broker`'s; `None` for one whose names are not read here yet.
-    pub(super) fn of(&self, broker: Broker) -> Option<Called> {
+    /// `broker`'s.
+    pub(super) fn of(&self, broker: Broker) -> Called {
         let file = match broker {
             Broker::Upstox => &self.upstox,
             Broker::Zerodha => &self.zerodha,
             Broker::TradeSmart => &self.tradesmart,
-            Broker::Delta => return Some(Called::Itself),
-            _ => return None,
+            Broker::Dhan => &self.dhan,
+            Broker::Groww => &self.groww,
+            Broker::IndMoney => &self.indmoney,
+            Broker::KotakNeo => &self.kotakneo,
+            Broker::Delta => return Called::Itself,
         };
-        Some(Called::File(Arc::clone(file)))
+        Called::File(Arc::clone(file))
     }
 
     /// The most units of `key` in one order, as `theirs` names it: the
@@ -146,6 +161,89 @@ impl InstrumentResolver for TradeSmartKeys<'_> {
     }
 }
 
+/// Dhan's keys for FlintTrade's symbols, at a moment.
+pub(super) struct DhanKeys<'a> {
+    pub(super) names: &'a Names,
+    pub(super) at: IstDateTime,
+}
+
+impl InstrumentResolver for DhanKeys<'_> {
+    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String> {
+        self.names.dhan.key(exchange, symbol, self.at)
+    }
+
+    fn most_per_order(&self, key: &str) -> Option<u64> {
+        let (segment, _) = key.split_once('|')?;
+        let exchange = from_dhan_exchange(segment).ok()?;
+        self.names.most(&self.names.dhan, exchange, key, self.at)
+    }
+}
+
+/// Groww's keys for FlintTrade's symbols, at a moment.
+pub(super) struct GrowwKeys<'a> {
+    pub(super) names: &'a Names,
+    pub(super) at: IstDateTime,
+}
+
+impl InstrumentResolver for GrowwKeys<'_> {
+    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String> {
+        self.names.groww.key(exchange, symbol, self.at)
+    }
+
+    fn most_per_order(&self, key: &str) -> Option<u64> {
+        let (market, _) = key.split_once('|')?;
+        let (exchange, segment) = market.split_once('_')?;
+        let exchange = from_groww_exchange(exchange, segment).ok()?;
+        self.names.most(&self.names.groww, exchange, key, self.at)
+    }
+}
+
+/// INDmoney's keys for FlintTrade's symbols, at a moment.
+pub(super) struct IndMoneyKeys<'a> {
+    pub(super) names: &'a Names,
+    pub(super) at: IstDateTime,
+}
+
+impl InstrumentResolver for IndMoneyKeys<'_> {
+    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String> {
+        self.names.indmoney.key(exchange, symbol, self.at)
+    }
+
+    fn most_per_order(&self, key: &str) -> Option<u64> {
+        let (exchange, _) = from_indmoney_scrip_code(key).ok()?;
+        self.names
+            .most(&self.names.indmoney, exchange, key, self.at)
+    }
+}
+
+/// Kotak Neo's keys and trading symbols for FlintTrade's symbols, at a
+/// moment.
+pub(super) struct KotakNeoKeys<'a> {
+    pub(super) names: &'a Names,
+    pub(super) at: IstDateTime,
+}
+
+impl InstrumentResolver for KotakNeoKeys<'_> {
+    fn instrument_key(&self, symbol: &str, exchange: &str) -> Option<String> {
+        self.names.kotakneo.key(exchange, symbol, self.at)
+    }
+
+    fn trading_symbol(&self, key: &str) -> Option<String> {
+        let (segment, _) = key.split_once('|')?;
+        let exchange = from_kotakneo_exchange(segment).ok()?;
+        self.names
+            .kotakneo
+            .trading_symbol(exchange.code(), key, self.at)
+    }
+
+    fn most_per_order(&self, key: &str) -> Option<u64> {
+        let (segment, _) = key.split_once('|')?;
+        let exchange = from_kotakneo_exchange(segment).ok()?;
+        self.names
+            .most(&self.names.kotakneo, exchange, key, self.at)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use flinttrade_core::codes::Exchange as Code;
@@ -154,7 +252,10 @@ mod tests {
     use serde_json::json;
     use time::macros::{date, datetime, time};
 
-    use super::{InstrumentResolver as _, IstDateTime, KiteKeys, Names, TradeSmartKeys};
+    use super::{
+        DhanKeys, GrowwKeys, IndMoneyKeys, InstrumentResolver as _, IstDateTime, KiteKeys,
+        KotakNeoKeys, Names, TradeSmartKeys,
+    };
 
     #[test]
     fn the_most_in_one_order_is_the_exchanges_freeze_in_whole_lots() {
@@ -185,6 +286,38 @@ mod tests {
             ContractListing::from_tradesmart(Code::Nse, shares.as_bytes(), smart.as_bytes());
         let smart = smart.expect("tradesmart");
         names.tradesmart.load(Exchange::Nse, day, smart);
+        let dhan = "SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,\
+            SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,\
+            SEM_EXCH_INSTRUMENT_TYPE,SEM_SERIES\n\
+            NSE,D,1,OPTIDX,NIFTY-Dec2026-24500-CE,65,2026-12-29,24500,CE,OP,NA\n\
+            NSE,D,2,OPTIDX,NIFTY-Dec2026-24500-PE,65,2026-12-29,24500,PE,OP,NA\n";
+        let dhan = ContractListing::from_dhan(Code::Nse, dhan.as_bytes()).expect("dhan");
+        names.dhan.load(Exchange::Nse, day, dhan);
+        let groww = "exchange,segment,trading_symbol,underlying_symbol,expiry_date,strike_price,\
+            instrument_type,lot_size,series\n\
+            NSE,FNO,NIFTY26DEC24500CE,NIFTY,2026-12-29,24500,CE,65,\n\
+            NSE,FNO,NIFTY26DEC24500PE,NIFTY,2026-12-29,24500,PE,65,\n";
+        let groww = ContractListing::from_groww(Code::Nse, groww.as_bytes()).expect("groww");
+        names.groww.load(Exchange::Nse, day, groww);
+        let shares = "EXCH,SEGMENT,SECURITY_ID,TRADING_SYMBOL,SERIES\n";
+        let indices = "EXCH,SEGMENT,SECURITY_ID\n";
+        let contracts = "EXCH,SEGMENT,SECURITY_ID,INSTRUMENT_NAME,TRADING_SYMBOL,SYMBOL_NAME,\
+            EXPIRY_DATE,STRIKE_PRICE,OPTION_TYPE,LOT_UNITS\n\
+            NSE,FNO,1,OPTIDX,NIFTY26DEC24500CE,NIFTY,2026-12-29,24500,CE,65\n\
+            NSE,FNO,2,OPTIDX,NIFTY26DEC24500PE,NIFTY,2026-12-29,24500,PE,65\n";
+        let [shares, contracts, indices] = [shares, contracts, indices].map(str::as_bytes);
+        let indmoney = ContractListing::from_indmoney(Code::Nse, shares, contracts, indices);
+        names
+            .indmoney
+            .load(Exchange::Nse, day, indmoney.expect("indmoney"));
+        let shares = "pExchSeg,pSymbol,pTrdSymbol,pGroup\nnse_cm,3045,SBIN-EQ,EQ\n";
+        let contracts = "pExchSeg,pSymbol,pTrdSymbol,pSymbolName,pOptionType,lExpiryDate,\
+            dStrikePrice;,lLotSize\n\
+            nse_fo,1,NIFTY26DEC24500CE,NIFTY,CE,1483025400,2450000,65\n\
+            nse_fo,2,NIFTY26DEC24500PE,NIFTY,PE,1483025400,2450000,65\n";
+        let [shares, contracts] = [shares, contracts].map(str::as_bytes);
+        let kotak = ContractListing::from_kotakneo(Code::Nse, shares, contracts).expect("kotak");
+        names.kotakneo.load(Exchange::Nse, day, kotak);
         let at = IstDateTime::new(day, time!(10:00));
         let keys = KiteKeys { names: &names, at };
         assert_eq!(keys.most_per_order("NFO:NIFTY26DEC24500CE"), Some(1_755));
@@ -204,5 +337,34 @@ mod tests {
         let traded = keys.trading_symbol("NFO|1");
         assert_eq!(traded.as_deref(), Some("NIFTY29DEC26C24500"));
         assert_eq!(keys.trading_symbol("NFO|9"), None);
+        let keys = DhanKeys { names: &names, at };
+        assert_eq!(keys.most_per_order("NSE_FNO|1"), Some(1_755));
+        assert_eq!(keys.most_per_order("NSE_FNO|2"), None, "under a lot");
+        assert_eq!(keys.most_per_order("NSE_EQ|3045"), None);
+        let key = keys.instrument_key("NIFTY29DEC2624500CE", "NFO");
+        assert_eq!(key.as_deref(), Some("NSE_FNO|1"));
+        let keys = GrowwKeys { names: &names, at };
+        let key = keys.instrument_key("NIFTY29DEC2624500CE", "NFO");
+        let key = key.expect("groww's name");
+        assert_eq!(key, "NSE_FNO|NIFTY26DEC24500CE");
+        assert_eq!(keys.most_per_order(&key), Some(1_755));
+        assert_eq!(keys.most_per_order("NSE_FNO|NIFTY26DEC24500PE"), None);
+        assert_eq!(keys.most_per_order("NSE_CASH|SBIN"), None);
+        let keys = IndMoneyKeys { names: &names, at };
+        assert_eq!(keys.most_per_order("NFO_1"), Some(1_755));
+        assert_eq!(keys.most_per_order("NFO_2"), None);
+        assert_eq!(keys.most_per_order("NSE_3045"), None);
+        let key = keys.instrument_key("NIFTY29DEC2624500CE", "NFO");
+        assert_eq!(key.as_deref(), Some("NFO_1"));
+        let keys = KotakNeoKeys { names: &names, at };
+        assert_eq!(keys.most_per_order("nse_fo|1"), Some(1_755));
+        assert_eq!(keys.most_per_order("nse_fo|2"), None, "under a lot");
+        assert_eq!(keys.most_per_order("nse_cm|3045"), None);
+        let key = keys.instrument_key("NIFTY29DEC2624500CE", "NFO");
+        assert_eq!(key.as_deref(), Some("nse_fo|1"));
+        let traded = |key| keys.trading_symbol(key);
+        assert_eq!(traded("nse_fo|1").as_deref(), Some("NIFTY26DEC24500CE"));
+        assert_eq!(traded("nse_cm|3045").as_deref(), Some("SBIN-EQ"));
+        assert_eq!(traded("nse_fo|9"), None);
     }
 }

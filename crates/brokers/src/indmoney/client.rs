@@ -9,15 +9,19 @@ use reqwest::redirect::Policy;
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
 
+use super::reads;
 use crate::account::ReadError;
+use crate::secret::AccessToken;
 use crate::transport::encode_query;
 
-/// How long one call may take.
-const CALL_LIMIT: Duration = Duration::from_secs(20);
+/// How long one call may take, unless it is said.
+pub(super) const CALL_LIMIT: Duration = Duration::from_secs(20);
 
 /// Why a request gave nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Failed {
+    /// It never left this computer.
+    NotSent,
     /// No answer came.
     NoAnswer,
     /// An answer came that is not one of INDmoney's.
@@ -37,7 +41,7 @@ impl Failed {
     /// What a person is told INDmoney answered.
     pub(super) fn code(self) -> String {
         match self {
-            Self::NoAnswer => "no_answer".to_owned(),
+            Self::NotSent | Self::NoAnswer => "no_answer".to_owned(),
             Self::Unreadable => "unreadable".to_owned(),
             Self::Refused { status, kind, .. } if kind.is_empty() => status.to_string(),
             Self::Refused { kind, .. } => kind,
@@ -47,7 +51,7 @@ impl Failed {
     /// What it means for a read.
     pub(super) fn read_error(&self) -> ReadError {
         let (status, kind, message) = match self {
-            Self::NoAnswer => return ReadError::NoAnswer,
+            Self::NotSent | Self::NoAnswer => return ReadError::NoAnswer,
             Self::Unreadable => return ReadError::Unreadable,
             Self::Refused {
                 status,
@@ -72,16 +76,29 @@ impl Failed {
     }
 }
 
+/// The `data` of an answer INDmoney calls a success.
+fn inside(mut answer: Value) -> Result<Value, Failed> {
+    if answer["status"] != "success" {
+        return Err(Failed::Unreadable);
+    }
+    answer
+        .get_mut("data")
+        .map(Value::take)
+        .ok_or(Failed::Unreadable)
+}
+
 /// The HTTP client. It follows no redirect, which would take the token
-/// somewhere else.
+/// somewhere else, and sends nothing twice.
 #[derive(Debug, Clone)]
 pub(super) struct Client(reqwest::Client);
 
 impl Client {
-    pub(super) fn new() -> Result<Self, reqwest::Error> {
+    /// One that gives each answer up after `limit`.
+    pub(super) fn new(limit: Duration) -> Result<Self, reqwest::Error> {
         reqwest::Client::builder()
-            .timeout(CALL_LIMIT)
+            .timeout(limit)
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map(Self)
     }
@@ -113,7 +130,13 @@ impl Client {
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.to_string());
         }
-        let answer = request.send().await.map_err(|_| Failed::NoAnswer)?;
+        let answer = request.send().await.map_err(|error| {
+            if error.is_connect() || error.is_builder() {
+                Failed::NotSent
+            } else {
+                Failed::NoAnswer
+            }
+        })?;
         let status = answer.status();
         let text = answer.text().await.map_err(|_| Failed::NoAnswer)?;
         let body: Option<Value> = serde_json::from_str(&text).ok();
@@ -130,7 +153,10 @@ impl Client {
                     .and_then(|body| body.get(name)?.as_str())
                     .unwrap_or_default()
             };
-            return Err(refused(status, text("error_type"), text("message")));
+            // Its documents name the kind in two ways.
+            let kind = Some(text("error_type")).filter(|kind| !kind.is_empty());
+            let kind = kind.unwrap_or_else(|| text("error_code"));
+            return Err(refused(status, kind, text("message")));
         }
         body.ok_or(Failed::Unreadable)
     }
@@ -151,21 +177,54 @@ impl Client {
             url = format!("{url}?{}", encode_query(query));
         }
         // The token goes as it is, with no `Bearer` before it.
-        let mut answer = self
-            .send(Method::GET, &url, (AUTHORIZATION, token), body)
-            .await?;
-        if answer["status"] != "success" {
-            return Err(Failed::Unreadable);
-        }
-        answer
-            .get_mut("data")
-            .map(Value::take)
-            .ok_or(Failed::Unreadable)
+        let answer = self.send(Method::GET, &url, (AUTHORIZATION, token), body);
+        inside(answer.await?)
+    }
+
+    /// The `data` of the answer to a write. It is sent once.
+    pub(super) async fn write(
+        &self,
+        base: &str,
+        path: &str,
+        token: &str,
+        body: &Value,
+    ) -> Result<Value, Failed> {
+        let url = format!("{base}{path}");
+        let answer = self.send(Method::POST, &url, (AUTHORIZATION, token), Some(body));
+        inside(answer.await?)
     }
 
     /// Asks for a new token as the client `id`.
     pub(super) async fn mint(&self, url: &str, id: &str, codes: &Value) -> Result<Value, Failed> {
         let id = (HeaderName::from_static("x-api-key"), id);
         self.send(Method::POST, url, id, Some(codes)).await
+    }
+}
+
+/// One signed-in account's calls.
+pub struct IndMoneyWire {
+    pub(super) client: Client,
+    pub(super) base: String,
+    pub(super) token: AccessToken,
+}
+
+impl std::fmt::Debug for IndMoneyWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IndMoneyWire").finish_non_exhaustive()
+    }
+}
+
+impl IndMoneyWire {
+    /// The rows of a list.
+    pub(super) async fn list(&self, path: &str) -> Result<Vec<Value>, Failed> {
+        let token = self.token.expose_secret();
+        let answer = self.client.data(&self.base, path, &[], token, None).await?;
+        reads::list(answer).ok_or(Failed::Unreadable)
+    }
+
+    /// Sends a write, once.
+    pub(super) async fn write(&self, path: &str, body: &Value) -> Result<Value, Failed> {
+        let token = self.token.expose_secret();
+        self.client.write(&self.base, path, token, body).await
     }
 }

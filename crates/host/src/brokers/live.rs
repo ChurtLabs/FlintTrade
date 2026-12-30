@@ -103,10 +103,12 @@ fn filled_at(text: &str) -> Option<IstDateTime> {
         "[day]-[month repr:short case_sensitive:false]-[year] [hour]:[minute]:[second]"
     );
     let plain = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+    let joined = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]");
     let numbered = format_description!("[day]-[month]-[year] [hour]:[minute]:[second]");
     let time_first = format_description!("[hour]:[minute]:[second] [day]-[month]-[year]");
     PrimitiveDateTime::parse(text, named)
         .or_else(|_| PrimitiveDateTime::parse(text, plain))
+        .or_else(|_| PrimitiveDateTime::parse(text, joined))
         .or_else(|_| PrimitiveDateTime::parse(text, numbered))
         .or_else(|_| PrimitiveDateTime::parse(text, time_first))
         .ok()
@@ -210,12 +212,11 @@ impl LiveReads {
             .ok()
     }
 
-    /// The account `selector` (`upstox:main`) names, when it is signed in at
-    /// a broker whose names for contracts are known.
+    /// The account `selector` (`upstox:main`) names, when it is signed in.
     pub(super) fn desk(&self, selector: &str) -> Option<Desk> {
         let (adapter, name) = selector.split_once(':')?;
         let at = Broker::from_code(adapter)?;
-        let names = self.names.of(at)?;
+        let names = self.names.of(at);
         let account = AccountRef::parse(&format!("{adapter}/{name}"))?;
         let broker = Arc::clone(self.accounts.broker(adapter)?);
         self.runtime.block_on(self.accounts.wake());
@@ -759,6 +760,7 @@ mod tests {
             "2026-12-02 09:31:03",
             "02-12-2026 09:31:03",
             "09:31:03 02-12-2026",
+            "2026-12-02T09:31:03",
         ] {
             let at = filled_at(text).map(|at| at.as_offset());
             assert_eq!(at, Some(datetime!(2026-12-02 09:31:03 +5:30)), "{text}");

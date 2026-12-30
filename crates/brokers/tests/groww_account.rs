@@ -226,21 +226,28 @@ fn nothing_secret_is_ever_printed() {
 // ------------------------------------------------------------------ reads
 
 #[test]
-fn funds_are_the_cash_and_the_collateral() {
+fn funds_are_the_cash_and_the_collateral_not_in_use() {
     let answer = good(&json!({
-        "clear_cash": 5000.25, "net_margin_used": 35000, "brokerage_and_charges": 200,
+        "clear_cash": 5000.25, "net_margin_used": 3500, "brokerage_and_charges": 200,
         "collateral_used": 3000, "collateral_available": 7000, "adhoc_margin": 1500,
         "fno_margin_details": {"net_fno_margin_used": 15000},
         "equity_margin_details": {"cnc_balance_available": 9000},
     }));
-    let server = stand_in(&[(200, &answer), (200, &good(&json!({"clear_cash": 1})))]);
+    let server = stand_in(&[
+        (200, &answer),
+        (
+            200,
+            &good(&json!({"clear_cash": 1, "collateral_available": 0})),
+        ),
+    ]);
     let account = server.groww();
     let funds = run(account.funds(&session())).expect("funds");
-    assert_eq!(funds.available, number("12000.25"));
+    assert_eq!(funds.available, number("8500.25"));
     assert_eq!(funds.cash, Some(number("5000.25")));
     assert_eq!(funds.pledged, Some(number("7000")));
-    assert_eq!(funds.used, Some(number("35000")));
-    assert_eq!((funds.opening, funds.currency), (None, None));
+    assert_eq!(funds.used, Some(number("3500")));
+    assert_eq!(funds.opening, funds.cash, "what is used is still in it");
+    assert_eq!(funds.currency, None);
     assert!(server.sent()[0].starts_with("GET /v1/margins/detail/user "));
     let half = run(account.funds(&session()));
     assert_eq!(half.err(), Some(ReadError::Unreadable), "never zero");

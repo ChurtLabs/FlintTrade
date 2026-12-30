@@ -317,7 +317,7 @@ pub(super) fn snapshot<R: InstrumentResolver>(
         orders,
         gtt,
         positions: held,
-        mtf_read,
+        read_whole: mtf_read,
     })
 }
 
