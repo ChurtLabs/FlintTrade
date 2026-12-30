@@ -14,6 +14,9 @@ pub struct LiveAccount {
     pub id: AccountId,
     /// Its broker and masked id: `Upstox ••••12AB`.
     pub name: String,
+    /// Whether its broker takes an order with its stop-loss and target in
+    /// one.
+    pub whole: bool,
 }
 
 /// The accounts of `page` that are signed in, in the engine's order. One
@@ -31,6 +34,7 @@ pub fn signed_in(page: &AccountStatusPage) -> Vec<LiveAccount> {
                     account: account.account_id.clone(),
                 },
                 name: format!("{broker} {}", masked_id(&account.account_id)),
+                whole: account.exits_with_entry == Some(true),
             }
         })
         .collect()

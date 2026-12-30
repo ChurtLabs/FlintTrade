@@ -2256,7 +2256,7 @@ impl Client {
             self.address,
             &Request {
                 method: Method::Post,
-                path: practice_order::ROUTE,
+                path: ticket.route(),
                 bearer: Some(session.bearer.as_str()),
                 json: Some(&body),
                 content_type: None,

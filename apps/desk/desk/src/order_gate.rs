@@ -221,12 +221,20 @@ pub fn sent_event(ticket: &Ticket) -> Event {
         Mode::Practice => (practice_words::ORDER_SENT, practice_words::SENT_DETAIL),
         Mode::Live => (live_words::SENT, live_words::SENT_DETAIL),
     };
+    let rupees = |price: Option<Decimal>| price.map(|price| en_in::rupees(price, 2));
+    let (stop, target) = (rupees(ticket.exits.stop), rupees(ticket.exits.target));
+    let with = words::ticket::sent_with(stop.as_deref(), target.as_deref());
+    let with = if with.is_empty() {
+        with
+    } else {
+        format!("{with} ")
+    };
     Event::new(
         Category::Orders,
         Tone::Info,
         title,
         format!(
-            "{} {} {} {}. {}",
+            "{} {} {} {}. {with}{}",
             words::side(ticket.side),
             en_in::quantity(i64::try_from(ticket.quantity()).unwrap_or(i64::MAX)),
             ticket.symbol,
@@ -1054,15 +1062,23 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(client.matches("practice_order::ROUTE").count(), 1);
+        // One sender, to the place route, or to the one that takes a stop or
+        // a target with the order: the ticket says which by whether it has one.
+        assert_eq!(client.matches("path: ticket.route()").count(), 1);
+        assert!(!client.contains("ORDER_BRACKET"));
         let order = include_str!("../../core/src/practice_order.rs");
         assert!(order.contains("pub const ROUTE: &str = route::ORDER_PLACE;"));
+        assert_eq!(
+            order.matches("            route::ORDER_BRACKET\n").count(),
+            1
+        );
         let routes = include_str!("../../../../crates/view/src/engine.rs");
         for one in [
             "place",
             "cancel",
             "unclear",
             "settle",
+            "bracket",
             "brackets",
             "kept-exits",
             "kept-exit",
@@ -1072,7 +1088,7 @@ mod tests {
             let one = format!("\"/api/v1/orders/{one}\"");
             assert_eq!(routes.matches(&one).count(), 1, "{one}");
         }
-        assert_eq!(routes.matches("/api/v1/orders").count(), 9);
+        assert_eq!(routes.matches("/api/v1/orders").count(), 10);
         for (name, text) in [("routes", routes), ("client", client), ("order", order)] {
             for route in [
                 "placeorder",

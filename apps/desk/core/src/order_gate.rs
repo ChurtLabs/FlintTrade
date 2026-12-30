@@ -38,6 +38,7 @@ use flinttrade_view::{
 
 use crate::{
     engine::client::{AccountId, LinkError},
+    exits::{ExitProblem, Exits},
     instrument::Instrument,
     live::{prices::LivePrices, prices::PriceRefusal},
     practice_order::{self, Answer, Ticket},
@@ -185,6 +186,8 @@ pub struct DeskOrder {
     /// It only closes a position: the engine cuts it to what is open, so no
     /// halt or size limit of the desk's holds it.
     pub closes: bool,
+    /// The stop-loss and target that go with it, in Live only.
+    pub exits: Exits,
 }
 
 impl DeskOrder {
@@ -199,6 +202,11 @@ impl DeskOrder {
             product: practice_order::PRODUCT,
             limit: None,
             closes: false,
+            exits: Exits {
+                stop: None,
+                target: None,
+                trail: None,
+            },
         }
     }
 
@@ -209,6 +217,13 @@ impl DeskOrder {
         self.product = product;
         self.at_market = true;
         self.closes = true;
+        self
+    }
+
+    /// The same order with the stop-loss and target the user typed.
+    #[must_use]
+    pub const fn with_exits(mut self, exits: Exits) -> Self {
+        self.exits = exits;
         self
     }
 
@@ -298,6 +313,8 @@ pub enum Refusal {
     /// A Practice order with no contract the engine named, or no live price
     /// streamed in the last 30 seconds.
     Price(PriceRefusal),
+    /// Its stop-loss or target can't go with it.
+    Exits(ExitProblem),
     /// A Practice order that passed every check, refused at the send
     /// because the engine was not running.
     NotRunning,
@@ -399,7 +416,7 @@ pub enum Decision {
         /// The journal line.
         id: u64,
         /// The order to send.
-        ticket: Ticket,
+        ticket: Box<Ticket>,
     },
 }
 
@@ -429,6 +446,7 @@ impl Refusal {
             Self::Price(PriceRefusal::NoPrice) => practice_words::REFUSED_NO_PRICE,
             Self::Price(PriceRefusal::Stale) => practice_words::REFUSED_STALE_PRICE,
             Self::Price(PriceRefusal::NoStep) => practice_words::REFUSED_NO_STEP,
+            Self::Exits(why) => why.words(),
             Self::NotRunning => practice_words::REFUSED_NOT_RUNNING,
         }
     }
@@ -666,7 +684,10 @@ pub fn order_gate(
         answered: None,
     });
     match decided {
-        Ok(ticket) => Decision::Send { id, ticket },
+        Ok(ticket) => Decision::Send {
+            id,
+            ticket: Box::new(ticket),
+        },
         Err(refusal) => Decision::Refused(refusal),
     }
 }
@@ -750,6 +771,16 @@ pub(crate) fn decide(
         } else {
             Refusal::NoMode
         });
+    }
+    // What the user asked to go with it goes with it, or nothing goes.
+    if !order.exits.is_none() {
+        if mode != Some(Mode::Live) || ticket.exits.is_none() {
+            return Err(Refusal::Exits(ExitProblem::LiveOnly));
+        }
+        ticket
+            .exits
+            .placed(ticket.side, ticket.price)
+            .map_err(Refusal::Exits)?;
     }
     ticket.note.clone_from(&order.note);
     ticket.exit_only = order.closes;
@@ -836,7 +867,8 @@ pub fn live_ticket_of(
     let priced = (price, order.at_market);
     Ok(
         Ticket::live(&contract, (side, lots), account, order.limit, priced)
-            .for_product(order.product),
+            .for_product(order.product)
+            .with_exits(order.exits),
     )
 }
 
@@ -1532,6 +1564,43 @@ mod tests {
         assert_eq!(
             decide(true, &leg, live_mode, Ok(()), at(&leg, Some(&to)), None),
             Err(Refusal::BasketInLive)
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_stop_and_a_target_go_with_a_live_order_or_nothing_goes() {
+        let to = AccountId {
+            adapter: "dhan".to_owned(),
+            account: "1100".to_owned(),
+        };
+        let exits = |stop: &str| Exits {
+            stop: Some(d(stop)),
+            ..Exits::default()
+        };
+        let (live_mode, practice) = (Some(Mode::Live), Some(Mode::Practice));
+        let order = |stop| trade(CALL, Side::Buy, 1).with_exits(exits(stop));
+        let sent = |order: &DeskOrder| {
+            let priced = live_ticket_of(&live(), order, Some(&to), placed());
+            decide(true, order, live_mode, Ok(()), priced, None)
+        };
+        let ticket = sent(&order("170")).expect("sent");
+        assert_eq!(ticket.exits.stop, Some(d("170.00")));
+        assert_eq!(
+            sent(&order("500")),
+            Err(Refusal::Exits(ExitProblem::StopSide(Side::Buy)))
+        );
+        // Practice sends none of it rather than the order without its stop.
+        let order = order("170");
+        assert_eq!(
+            decide(
+                true,
+                &order,
+                practice,
+                Ok(()),
+                ticket_of(&live(), &order, placed()),
+                None
+            ),
+            Err(Refusal::Exits(ExitProblem::LiveOnly))
         );
     }
 

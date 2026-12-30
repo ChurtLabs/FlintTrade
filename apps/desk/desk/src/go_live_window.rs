@@ -511,6 +511,7 @@ mod tests {
                 account: name.to_owned(),
             },
             name: format!("Upstox {name}"),
+            whole: false,
         }
     }
 

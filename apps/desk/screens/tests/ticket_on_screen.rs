@@ -11,7 +11,8 @@ use flinttrade_screens::tracking::{
     ACT_POST, Act, Action as Posted, SCREEN_EVENT, Screen as Shows, Shown,
     order_note::{self, OrderNote},
     ticket::{
-        Choice, Layout, Outcome, OutcomeTone, SideChoice, TicketAction as Action, TicketForm,
+        Choice, ExitField, Exits, Layout, Outcome, OutcomeTone, SideChoice, TicketAction as Action,
+        TicketForm,
     },
 };
 use nsh_engine::{EngineConfig, HostChannel};
@@ -73,6 +74,7 @@ fn practice_call() -> TicketForm {
         live_price: "₹181.10 at 10:20:29 IST".into(),
         band_label: "Price band".into(),
         band: None,
+        exits: None,
         value_label: "Estimated value".into(),
         value: "₹23,543.00".into(),
         charges: Charges {
@@ -302,6 +304,48 @@ fn live_shows_locked_offers_no_market_and_posts_no_send() {
         "{actions:?}"
     );
     assert_eq!(actions.last(), Some(&Action::Settle));
+}
+
+#[test]
+fn a_stop_and_a_target_are_typed_and_keep_their_place_while_prices_move() {
+    let mut ticket = live_call();
+    ticket.exits = Some(Exits {
+        stop_label: "Stop-loss".into(),
+        target_label: "Target".into(),
+        trail_label: "Trail step".into(),
+        note: "Optional.".into(),
+        ..Exits::default()
+    });
+    let mut s = Screen::start(&ticket);
+    s.shows("Stop-loss");
+    s.shows("Target");
+    s.shows("Optional.");
+    assert!(!s.texts().iter().any(|t| t == "Trail step"));
+    s.app.type_text("id:ticket-stop", "17").expect("type");
+    // A price comes, and the host has taken what was typed.
+    ticket.live_price = "₹182.00 at 10:20:31 IST".into();
+    if let Some(exits) = &mut ticket.exits {
+        exits.stop = "17".into();
+    }
+    s.send(&ticket);
+    s.app.type_text("id:ticket-stop", "0").expect("type on");
+    let actions = s.actions(3);
+    assert!(
+        actions.contains(&Action::Exit {
+            field: ExitField::Stop,
+            text: "170".into()
+        }),
+        "{actions:?}"
+    );
+    // A broker whose stop follows the price has one field more.
+    if let Some(exits) = &mut ticket.exits {
+        exits.trail = Some(String::new());
+    }
+    s.send(&ticket);
+    s.shows("Trail step");
+    // Practice has none of them.
+    s.send(&practice_call());
+    assert!(!s.texts().iter().any(|t| t == "Stop-loss"));
 }
 
 #[test]

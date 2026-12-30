@@ -53,6 +53,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    exits::{ExitProblem, Exits},
     instrument::Instrument,
     live::prices::{LivePrices, PriceRefusal},
     live_account::LiveAccount,
@@ -143,6 +144,27 @@ pub struct Form {
     /// A share's order is for delivery rather than intraday.
     #[serde(default)]
     pub delivery: bool,
+    /// The Live layout's stop-loss, as typed. Never saved, as the target and
+    /// the step are not: they belong to this order.
+    #[serde(default)]
+    pub stop: String,
+    /// The Live layout's target, as typed.
+    #[serde(default)]
+    pub target: String,
+    /// The step in which the stop follows the price, as typed.
+    #[serde(default)]
+    pub trail: String,
+}
+
+/// One of the fields of what goes with an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitField {
+    /// The stop-loss.
+    Stop,
+    /// The target.
+    Target,
+    /// The step in which the stop follows the price.
+    Trail,
 }
 
 impl Default for Form {
@@ -156,6 +178,9 @@ impl Default for Form {
             note_reset: 0,
             at_market: false,
             delivery: false,
+            stop: String::new(),
+            target: String::new(),
+            trail: String::new(),
         }
     }
 }
@@ -219,9 +244,63 @@ impl Form {
         }
         self.instrument = instrument;
         self.limit.clear();
+        self.drop_exits();
         self.at_market = false;
         self.drop_note();
         true
+    }
+
+    /// Empties the stop-loss, the target and the step.
+    pub fn drop_exits(&mut self) {
+        self.stop.clear();
+        self.target.clear();
+        self.trail.clear();
+    }
+
+    /// Whether a stop or a target can go with this order. Delivery shares
+    /// sold are gone: nothing is left to protect.
+    #[must_use]
+    pub fn takes_exits(&self) -> bool {
+        self.side == Side::Buy || self.product() != Product::Cnc
+    }
+
+    /// `field` as typed. Returns whether it changed.
+    pub fn set_exit(&mut self, field: ExitField, text: &str) -> bool {
+        let text = typed(text);
+        let kept = match field {
+            ExitField::Stop => &mut self.stop,
+            ExitField::Target => &mut self.target,
+            ExitField::Trail => &mut self.trail,
+        };
+        let changed = *kept != text;
+        *kept = text;
+        changed
+    }
+
+    /// The stop-loss, the target and the step as typed, for a broker that
+    /// takes them all with an order (`whole`) or only one of the first two.
+    ///
+    /// # Errors
+    ///
+    /// Why they can't go with the order.
+    pub fn exits(&self, whole: bool) -> Result<Exits, ExitProblem> {
+        if !self.takes_exits() {
+            return Ok(Exits::default());
+        }
+        let read = |text: &str| {
+            if text.trim().is_empty() {
+                return Ok(None);
+            }
+            read_price(text, None)
+                .map(Some)
+                .map_err(|_| ExitProblem::NotRead)
+        };
+        let exits = Exits {
+            stop: read(&self.stop)?,
+            target: read(&self.target)?,
+            trail: read(&self.trail)?,
+        };
+        exits.taken(whole).map(|()| exits)
     }
 
     fn drop_note(&mut self) {
@@ -234,6 +313,7 @@ impl Form {
     pub fn sent(&mut self) {
         self.at_market = false;
         self.limit.clear();
+        self.drop_exits();
         self.drop_note();
     }
 
@@ -322,6 +402,13 @@ impl Form {
         }
         if let Ok(limit) = read_price(&self.limit, step) {
             changed |= self.set_limit(&limit.to_string());
+        }
+        for field in [&mut self.stop, &mut self.target, &mut self.trail] {
+            if let Ok(price) = read_price(field, step) {
+                let price = price.to_string();
+                changed |= *field != price;
+                *field = price;
+            }
         }
         changed
     }
@@ -432,6 +519,8 @@ pub enum Block {
     Limit(PriceProblem),
     /// The lots do not read as a whole number.
     Lots,
+    /// The stop-loss or the target can't go with it.
+    Exits(ExitProblem),
 }
 
 /// The order `form` asks for, for the gate, in `mode`. In Live there is
@@ -452,12 +541,18 @@ pub fn intent(form: &Form, mode: Option<Mode>, live_open: bool) -> Result<Intent
     })
 }
 
-/// [`intent`] as a desk order from a button.
+/// [`intent`] as a desk order from a button, with the stop-loss and target
+/// typed for a Live one. `whole` says whether the broker takes both.
 ///
 /// # Errors
 ///
 /// Why there is no order to send.
-pub fn order(form: &Form, mode: Option<Mode>, live_open: bool) -> Result<DeskOrder, Block> {
+pub fn order(
+    form: &Form,
+    mode: Option<Mode>,
+    live_open: bool,
+    whole: bool,
+) -> Result<DeskOrder, Block> {
     let live = mode == Some(Mode::Live);
     let intent = intent(form, mode, live_open)?;
     let limit = if live && !form.limit.trim().is_empty() {
@@ -466,11 +561,17 @@ pub fn order(form: &Form, mode: Option<Mode>, live_open: bool) -> Result<DeskOrd
     } else {
         None
     };
+    let exits = if live {
+        form.exits(whole).map_err(Block::Exits)?
+    } else {
+        Exits::default()
+    };
     Ok(DeskOrder::new(intent, Source::Button)
         .with_note(&form.note)
         .at_market(form.at_market && !live)
         .at_limit(limit)
-        .for_product(form.product()))
+        .for_product(form.product())
+        .with_exits(exits))
 }
 
 /// An instrument the ticket offers to switch to.
@@ -526,6 +627,20 @@ pub fn outcome_line(entry: &Entry) -> OutcomeLine {
     }
 }
 
+/// The Live layout's stop-loss and target fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExitsView {
+    /// The stop-loss field's text.
+    pub stop: String,
+    /// The target field's text.
+    pub target: String,
+    /// The step field's text; `None` for a broker whose stop does not follow
+    /// the price.
+    pub trail: Option<String>,
+    /// What becomes of them once the order is sent.
+    pub note: &'static str,
+}
+
 /// What the ticket shows, worded and ready to draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TicketView {
@@ -572,6 +687,8 @@ pub struct TicketView {
     pub live_price: String,
     /// The Live layout's price band, when known.
     pub band: Option<String>,
+    /// The stop-loss and target to send with a Live order.
+    pub exits: Option<ExitsView>,
     /// The estimated value: units times the price.
     pub value: String,
     /// The note field's text.
@@ -631,6 +748,7 @@ pub const fn ready_words(refusal: Refusal) -> &'static str {
         Refusal::Halted(Halt::Breaker) => desk::REFUSED_BREAKER,
         Refusal::Practice(why) => why.words(),
         Refusal::Price(why) => price_words(why),
+        Refusal::Exits(why) => why.words(),
         Refusal::NotRunning => practice_words::REFUSED_NOT_RUNNING,
     }
 }
@@ -856,6 +974,26 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         }
     };
 
+    let whole = cx.account.is_some_and(|account| account.whole);
+    let exits = (layout == Layout::Live && form.takes_exits()).then(|| {
+        let read = form.exits(whole);
+        if let Err(why) = read {
+            problems.push(why.words().to_owned());
+        }
+        ExitsView {
+            stop: form.stop.clone(),
+            target: form.target.clone(),
+            trail: whole.then(|| form.trail.clone()),
+            note: match read {
+                Ok(exits) if exits.trail.is_some() => w::EXITS_TRAIL,
+                Ok(exits) if exits.both() => w::EXITS_BOTH,
+                Ok(exits) if !exits.is_none() => w::EXITS_ONE,
+                _ if whole => w::EXITS_WHOLE,
+                _ => w::EXITS_EITHER,
+            },
+        }
+    });
+
     let value = match (units_count, priced_at) {
         (Some(units), Some(price)) => rupees(Decimal::from(units) * price),
         _ => desk::NO_VALUE.to_owned(),
@@ -872,7 +1010,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         ),
         Layout::Live => {
             let send = live_words::send(side_word);
-            match order(form, cx.mode, true) {
+            match order(form, cx.mode, true, whole) {
                 Ok(o) => {
                     let to = cx.account.map(|account| &account.id);
                     let priced = order_gate::live_ticket_of(cx.live, &o, to, cx.now);
@@ -882,13 +1020,14 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
                     }
                 }
                 Err(Block::Limit(why)) => (why.words().to_owned(), false, send, false),
+                Err(Block::Exits(why)) => (why.words().to_owned(), false, send, false),
                 Err(_) => (not_read.to_owned(), false, send, false),
             }
         }
         Layout::NoMode | Layout::Practice => {
             let practice = layout == Layout::Practice;
             let send = w::send(side_word, practice);
-            match order(form, cx.mode, false) {
+            match order(form, cx.mode, false, whole) {
                 Ok(o) => {
                     let priced = order_gate::ticket_of(cx.live, &o, cx.now)
                         .map(|ticket| ticket.against(cx.held, 0));
@@ -946,6 +1085,7 @@ pub fn build(form: &Form, cx: &Context<'_>) -> TicketView {
         price_note,
         live_price,
         band: band_line,
+        exits,
         value,
         note: form.note.clone(),
         note_reset: form.note_reset,

@@ -329,6 +329,10 @@ pub mod route {
     /// header that disagrees with it. Needs a session. The desk sends
     /// Practice orders here and nothing else.
     pub const ORDER_PLACE: &str = "/api/v1/orders/place";
+    /// Places one Live order with its stop-loss, its target or, where the
+    /// broker takes them in one order, both. Needs an unlocked Live session:
+    /// Practice takes none.
+    pub const ORDER_BRACKET: &str = "/api/v1/orders/bracket";
     /// Cancels one order that has not filled, in Practice or at the broker,
     /// by the session's mode as [`ORDER_PLACE`] does. Needs a session.
     pub const ORDER_CANCEL: &str = "/api/v1/orders/cancel";
@@ -2390,6 +2394,10 @@ pub struct AccountState {
     /// is not signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_only: Option<bool>,
+    /// Whether its broker takes an order with its stop-loss and target in
+    /// one; missing when it is not signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exits_with_entry: Option<bool>,
 }
 
 /// The counts over the accounts.

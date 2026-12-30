@@ -88,6 +88,49 @@ pub struct Outcome {
     pub tone: OutcomeTone,
 }
 
+/// A field of what goes with a Live order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExitField {
+    /// The stop-loss.
+    Stop,
+    /// The target.
+    Target,
+    /// The step in which the stop follows the price.
+    Trail,
+}
+
+/// The stop-loss and target to send with a Live order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exits {
+    /// The stop-loss field's label.
+    pub stop_label: String,
+    /// Its text.
+    pub stop: String,
+    /// The target field's label.
+    pub target_label: String,
+    /// Its text.
+    pub target: String,
+    /// The step field's label.
+    pub trail_label: String,
+    /// Its text; none when the broker's stop does not follow the price.
+    pub trail: Option<String>,
+    /// What becomes of them once the order is sent.
+    pub note: String,
+}
+
+impl Exits {
+    /// `field`'s label and text.
+    fn field(&self, field: ExitField) -> (String, String) {
+        let (label, text) = match field {
+            ExitField::Stop => (&self.stop_label, Some(&self.stop)),
+            ExitField::Target => (&self.target_label, Some(&self.target)),
+            ExitField::Trail => (&self.trail_label, self.trail.as_ref()),
+        };
+        (label.clone(), text.cloned().unwrap_or_default())
+    }
+}
+
 /// What the screen draws, worded by the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketForm {
@@ -161,6 +204,9 @@ pub struct TicketForm {
     pub band_label: String,
     /// The Live layout's band, when known.
     pub band: Option<String>,
+    /// The stop-loss and target fields, in the Live layout.
+    #[serde(default)]
+    pub exits: Option<Exits>,
     /// The value's label.
     pub value_label: String,
     /// The estimated value.
@@ -234,6 +280,13 @@ pub enum TicketAction {
     },
     /// Typed in the Live limit field.
     Price {
+        /// The field's text.
+        text: String,
+    },
+    /// Typed in the stop-loss, target or trail step field.
+    Exit {
+        /// Which one.
+        field: ExitField,
         /// The field's text.
         text: String,
     },
@@ -318,6 +371,95 @@ fn chip(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || theme().foreground),
         )
+}
+
+/// The stop-loss and target fields, when the ticket has them. They are built
+/// again only when a field comes or goes, so that a price keeps the caret in
+/// its place.
+fn exits(key: &str, shown: Memo<TicketForm>) -> impl IntoElement + use<> {
+    let fields = computed(move || {
+        shown.with(|t| {
+            t.exits.as_ref().map(|exits| {
+                let trail = exits.trail.is_some().then_some(ExitField::Trail);
+                [ExitField::Stop, ExitField::Target]
+                    .into_iter()
+                    .chain(trail)
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+    let of = move |field| {
+        shown.with(|t| {
+            t.exits
+                .as_ref()
+                .map(|exits| exits.field(field))
+                .unwrap_or_default()
+        })
+    };
+    let key = key.to_owned();
+    dynamic(move || {
+        let rows = fields.with(Clone::clone)?;
+        let note = move || {
+            shown.with(|t| {
+                t.exits
+                    .as_ref()
+                    .map(|exits| exits.note.clone())
+                    .unwrap_or_default()
+            })
+        };
+        Some(
+            view()
+                .test_id("ticket-exits")
+                .gap_1()
+                .children(rows.into_iter().map(|field| {
+                    let id = match field {
+                        ExitField::Stop => "ticket-stop",
+                        ExitField::Target => "ticket-target",
+                        ExitField::Trail => "ticket-trail",
+                    };
+                    let (typed, sent, left) = (key.clone(), key.clone(), key.clone());
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(label(move || of(field).0).w(px(96.0)).flex_none())
+                        .child(
+                            input()
+                                .test_id(id)
+                                .value(move || of(field).1)
+                                .keyboard_type(KeyboardType::Decimal)
+                                .on_change(move |text: &str| {
+                                    act(
+                                        &typed,
+                                        TicketAction::Exit {
+                                            field,
+                                            text: text.to_owned(),
+                                        },
+                                    );
+                                })
+                                .on_submit(move |_: &str| act(&sent, TicketAction::Settle))
+                                .on_blur(move || act(&left, TicketAction::Settle))
+                                .w(px(120.0))
+                                .h(px(28.0))
+                                .px_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(move || token(LOOK_TOKENS.card_line))
+                                .bg(move || token(LOOK_TOKENS.card))
+                                .text_sm()
+                                .text_right()
+                                .tabular_nums()
+                                .text_color(move || theme().foreground),
+                        )
+                        .into_element()
+                }))
+                .child(
+                    text(note)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+    })
 }
 
 /// The ticket `form` holds, for the widget `key`.
@@ -681,6 +823,8 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
             })
         }));
 
+    let exits = exits(&key, shown);
+
     let note = order_note::draw(
         key.clone(),
         computed(move || shown.with(|t| t.note.clone())),
@@ -801,6 +945,7 @@ pub(super) fn draw(key: String, form: Memo<TicketForm>) -> AnyElement {
                 .child(order_type)
                 .child(lots)
                 .child(price)
+                .child(exits)
                 .child(note)
                 .child(problems)
                 .child(gate)

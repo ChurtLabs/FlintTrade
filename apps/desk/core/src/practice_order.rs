@@ -42,6 +42,7 @@ use flinttrade_view::engine::{PracticePositions, route};
 use serde::Serialize;
 
 use crate::engine::client::AccountId;
+use crate::exits::Exits;
 use crate::live::book::Contract;
 
 /// The product a desk Practice order uses unless the user picks another:
@@ -103,6 +104,8 @@ pub struct Ticket {
     /// The broker account a Live order goes to. `None` for the Practice
     /// account, so one never goes where the other belongs.
     pub account: Option<AccountId>,
+    /// The stop-loss and target that go with a Live order.
+    pub exits: Exits,
 }
 
 /// How far past the best price the Market button's limit goes: 1%, and no
@@ -157,6 +160,23 @@ struct Body<'a> {
     account_id: Option<&'a str>,
 }
 
+/// The body the engine reads for an order with its exits. The account is
+/// named beside the entry too, as the engine picks it from there.
+#[derive(Serialize)]
+struct WithExits<'a> {
+    entry: Body<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stoploss: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trailing_sl: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    broker: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_id: Option<&'a str>,
+}
+
 impl Ticket {
     /// `lots` lots of `contract` on `side` at `price`, the contract's last
     /// live price. A limit moves to the nearest whole price step.
@@ -191,6 +211,7 @@ impl Ticket {
             exit_only: false,
             unpriced: false,
             account: None,
+            exits: Exits::default(),
         }
     }
 
@@ -245,6 +266,24 @@ impl Ticket {
         }
     }
 
+    /// The same ticket with `exits`, moved to the contract's step.
+    #[must_use]
+    pub fn with_exits(mut self, exits: Exits) -> Self {
+        self.exits = exits.on_step(self.price_step);
+        self
+    }
+
+    /// Where it goes: the engine's one place route, or its route for an
+    /// order with a stop-loss or a target.
+    #[must_use]
+    pub const fn route(&self) -> &'static str {
+        if self.exits.is_none() {
+            ROUTE
+        } else {
+            route::ORDER_BRACKET
+        }
+    }
+
     /// The same ticket for `product`.
     #[must_use]
     pub const fn for_product(mut self, product: Product) -> Self {
@@ -296,7 +335,7 @@ impl Ticket {
         u64::from(self.lots) * u64::from(self.lot_size)
     }
 
-    /// The JSON body for [`route::ORDER_PLACE`].
+    /// The JSON body for [`Self::route`].
     #[must_use]
     pub fn body(&self) -> Vec<u8> {
         let (order_type, price_basis) = match self.pricing {
@@ -319,7 +358,19 @@ impl Ticket {
             broker: self.account.as_ref().map(|a| a.adapter.as_str()),
             account_id: self.account.as_ref().map(|a| a.account.as_str()),
         };
-        serde_json::to_vec(&body).unwrap_or_default()
+        if self.exits.is_none() {
+            return serde_json::to_vec(&body).unwrap_or_default();
+        }
+        let price = |price: Option<Decimal>| price.map(|price| price.to_string());
+        let with = WithExits {
+            stoploss: price(self.exits.stop),
+            target: price(self.exits.target),
+            trailing_sl: price(self.exits.trail),
+            broker: body.broker,
+            account_id: body.account_id,
+            entry: body,
+        };
+        serde_json::to_vec(&with).unwrap_or_default()
     }
 }
 
@@ -358,6 +409,9 @@ struct Placed {
     status: String,
     /// The order's own status, where the engine's Rust route puts it.
     order_status: Option<String>,
+    /// What went wrong with its stop or target after it was sent.
+    #[serde(default)]
+    warning: serde_json::Value,
     #[serde(default)]
     decision_model: serde_json::Value,
     #[serde(default)]
@@ -420,17 +474,20 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
         let order_id = placed.order_id.trim().to_owned();
         // A price outside the day's range, a share under surveillance, a
         // contract soon settled in shares, the decision model's, then what a 1% move could lose.
-        let warning = [
+        let parts = [
             &placed.price_range,
             &placed.surveillance,
             &placed.delivery,
             &placed.decision_model,
             &placed.one_percent_move,
-        ]
-        .iter()
-        .filter_map(|part| part["warning"].as_str().map(plain))
-        .collect::<Vec<_>>()
-        .join(" ");
+        ];
+        let parts = parts.iter().map(|part| &part["warning"]);
+        // A stop that may not follow comes before all of them.
+        let warning = std::iter::once(&placed.warning)
+            .chain(parts)
+            .filter_map(|warning| warning.as_str().map(plain))
+            .collect::<Vec<_>>()
+            .join(" ");
         // The broker's answer to a Live order says only that it took it.
         if mode == Mode::Live {
             return Some(if order_id.is_empty() || placed.status != "success" {
@@ -484,7 +541,7 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
     })
 }
 
-/// The route the desk sends Practice orders to.
+/// The route the desk sends every order to that carries no stop or target.
 pub const ROUTE: &str = route::ORDER_PLACE;
 
 #[cfg(test)]
@@ -876,6 +933,55 @@ mod tests {
         assert!(
             !exit.against(Some(&held), 2).closes,
             "it would open a short"
+        );
+    }
+
+    #[test]
+    fn a_live_order_takes_its_stop_and_target_to_a_route_of_its_own() {
+        let to = AccountId {
+            adapter: "dhan".to_owned(),
+            account: "1100".to_owned(),
+        };
+        let limit = Some(d("181.10"));
+        let plain = Ticket::live(&call(), (Side::Buy, 1), &to, limit, (d("181.10"), false));
+        assert_eq!(plain.route(), "/api/v1/orders/place");
+        let entry = json(&plain);
+        let with = plain.clone().with_exits(Exits {
+            stop: Some(d("170.02")),
+            target: Some(d("200")),
+            trail: Some(d("2")),
+        });
+        assert_eq!(with.route(), "/api/v1/orders/bracket");
+        assert_eq!(with.mode(), Mode::Live);
+        assert_eq!(
+            json(&with),
+            serde_json::json!({
+                "entry": entry,
+                "stoploss": "170.00",
+                "target": "200.00",
+                "trailing_sl": "2.00",
+                "broker": "dhan",
+                "account_id": "1100",
+            })
+        );
+        let one = plain.with_exits(Exits {
+            stop: Some(d("170")),
+            ..Exits::default()
+        });
+        let one = json(&one);
+        assert!(one.get("target").is_none() && one.get("trailing_sl").is_none());
+    }
+
+    #[test]
+    fn a_stop_the_engine_may_not_send_is_said_first() {
+        let body = br#"{"status": "success", "order_id": "77", "warning": "Watch it in Orders.",
+            "price_range": {"warning": "Outside the range."}}"#;
+        assert_eq!(
+            read_answer(Mode::Live, 200, body),
+            Some(Answer::Accepted {
+                order_id: "77".to_owned(),
+                warning: "Watch it in Orders. Outside the range.".to_owned(),
+            })
         );
     }
 

@@ -32,7 +32,8 @@ use flinttrade_screens::tracking::{
     charges::Charges,
     order_note,
     ticket::{
-        Choice, Layout as ScreenLayout, Outcome, OutcomeTone, SideChoice, TicketAction, TicketForm,
+        Choice, ExitField as ScreenExit, Exits, Layout as ScreenLayout, Outcome, OutcomeTone,
+        SideChoice, TicketAction, TicketForm,
     },
 };
 
@@ -43,7 +44,7 @@ use crate::{
     order_gate,
     orders_view::Tone,
     screen_host::{self, Mount, ScreenPanel},
-    ticket_view::{self, Context as TicketContext, Form, Layout, TicketView},
+    ticket_view::{self, Context as TicketContext, ExitField, Form, Layout, TicketView},
 };
 use flinttrade_desk_core::LIVE_OPEN;
 
@@ -146,6 +147,15 @@ pub fn form_of(view: &TicketView) -> TicketForm {
         live_price: view.live_price.clone(),
         band_label: w::PRICE_BAND.to_owned(),
         band: view.band.clone(),
+        exits: view.exits.as_ref().map(|exits| Exits {
+            stop_label: w::STOP_LOSS.to_owned(),
+            stop: exits.stop.clone(),
+            target_label: w::TARGET.to_owned(),
+            target: exits.target.clone(),
+            trail_label: w::TRAIL_STEP.to_owned(),
+            trail: exits.trail.clone(),
+            note: exits.note.to_owned(),
+        }),
         value_label: w::ESTIMATED_VALUE.to_owned(),
         value: view.value.clone(),
         charges: Charges::default(),
@@ -274,7 +284,10 @@ impl TicketPanel {
     /// Asks what the order as entered will cost.
     fn price(&self, cx: &mut Context<'_, Self>) {
         let mode = self.h.practice.read(cx).mode();
-        let order = ticket_view::order(&self.current(cx), mode, LIVE_OPEN).ok();
+        // The cost is the order's own, whatever is typed to go with it.
+        let mut form = self.current(cx);
+        form.drop_exits();
+        let order = ticket_view::order(&form, mode, LIVE_OPEN, false).ok();
         self.costs
             .update(cx, |costs, cx| costs.follow(&self.h, order.as_slice(), cx));
     }
@@ -346,6 +359,14 @@ impl TicketPanel {
             TicketAction::Lots { text } => self.form.set_lots(&text),
             TicketAction::StepLots { by } => self.form.step_lots(i64::from(by)),
             TicketAction::Price { text } => self.form.set_limit(&text),
+            TicketAction::Exit { field, text } => self.form.set_exit(
+                match field {
+                    ScreenExit::Stop => ExitField::Stop,
+                    ScreenExit::Target => ExitField::Target,
+                    ScreenExit::Trail => ExitField::Trail,
+                },
+                &text,
+            ),
             TicketAction::Settle => {
                 let market = self.h.market.read(cx);
                 let contract = market.live.book().and_then(|book| book.contract(shown));
@@ -366,7 +387,9 @@ impl TicketPanel {
     /// nothing.
     fn send(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let mode: Option<Mode> = self.h.practice.read(cx).mode();
-        let Ok(order) = ticket_view::order(&self.current(cx), mode, LIVE_OPEN) else {
+        let account = self.h.practice.read(cx).live_account();
+        let whole = account.is_some_and(|account| account.whole);
+        let Ok(order) = ticket_view::order(&self.current(cx), mode, LIVE_OPEN, whole) else {
             return;
         };
         let before = self.h.account.read(cx).journal().last().map(|e| e.id);
