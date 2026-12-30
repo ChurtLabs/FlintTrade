@@ -16,7 +16,7 @@ use std::{
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_desk_core::{
-    commodities::{Hours, Left, front, hours, left, lot_value},
+    commodities::{Hours, Left, front, hours, left, lot_margin, lot_value},
     engine::client::CompanyRead,
     quotes::Quote,
 };
@@ -251,12 +251,14 @@ impl CommoditiesPanel {
 }
 
 /// The widget's page at `now`. `known` is `None` when the desk is not signed
-/// in to the engine, and `on` is the code of the one looked at.
+/// in to the engine, `on` is the code of the one looked at, and `linked` says
+/// whether the widget has a link colour.
 #[must_use]
 pub fn page(
     known: Option<&Known>,
     prices: &BTreeMap<String, Quote>,
     on: Option<&str>,
+    linked: bool,
     now: IstDateTime,
 ) -> Page {
     let mut b = Builder::widget();
@@ -290,7 +292,7 @@ pub fn page(
             "back",
             vec![button(press::BACK, w::BACK, Look::Outline, false)],
         );
-        one_commodity(&mut b, one, prices.get(&one.code), now);
+        one_commodity(&mut b, one, prices.get(&one.code), linked, now);
         return b.finish();
     }
     b.quiet("hours", mcx(list, now));
@@ -350,14 +352,20 @@ fn mcx(list: &PriceCommodities, now: IstDateTime) -> String {
     }
 }
 
-fn one_commodity(b: &mut Builder, one: &ListedCommodity, quote: Option<&Quote>, now: IstDateTime) {
+fn one_commodity(
+    b: &mut Builder,
+    one: &ListedCommodity,
+    quote: Option<&Quote>,
+    linked: bool,
+    now: IstDateTime,
+) {
     b.heading("who", &one.name, Some(one.code.clone()));
     b.figure(
         "price",
         &quote.map_or_else(|| desk::NO_VALUE.to_owned(), Quote::last_text),
         &quote.map_or_else(
             || w::per(&one.per),
-            |quote| format!("{} {}", quote.change_pct_text(), w::per(&one.per)),
+            |quote| format!("{} · {}", quote.change_pct_text(), w::per(&one.per)),
         ),
         moved(quote),
     );
@@ -378,6 +386,14 @@ fn one_commodity(b: &mut Builder, one: &ListedCommodity, quote: Option<&Quote>, 
         worth.map_or_else(
             || desk::NO_VALUE.to_owned(),
             |worth| en_in::rupees(worth, 0),
+        ),
+    );
+    let blocks = quote.and_then(|quote| lot_margin(one, quote.last));
+    line(
+        w::MARGIN,
+        blocks.map_or_else(
+            || desk::NO_VALUE.to_owned(),
+            |blocks| en_in::rupees(blocks, 0),
         ),
     );
     line(w::RUPEE, en_in::rupees(Decimal::from(one.price_units), 0));
@@ -421,7 +437,15 @@ fn one_commodity(b: &mut Builder, one: &ListedCommodity, quote: Option<&Quote>, 
             w::CASH_NOTE
         },
     );
-    b.quiet("trade", w::TRADE_NOTE);
+    b.quiet(
+        "trade",
+        if linked {
+            w::LINKED_NOTE
+        } else {
+            w::UNLINKED_NOTE
+        },
+    );
+    b.quiet("margin", w::MARGIN_NOTE);
 }
 
 impl ScreenPanel for CommoditiesPanel {
@@ -435,6 +459,7 @@ impl ScreenPanel for CommoditiesPanel {
             signed_in.then_some(&self.known),
             &self.prices(cx),
             self.on.as_deref(),
+            self.link != LinkColour::Unlinked,
             now_ist(),
         )))
     }
@@ -546,6 +571,7 @@ mod tests {
             lot: "100 barrels".into(),
             per: "barrel".into(),
             price_units: units,
+            margin_pct: 35,
             delivers,
             futures,
             options: None,
@@ -607,7 +633,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn each_row_is_the_nearest_future_one_can_still_hold() {
-        let shown = page(Some(&known()), &prices(), None, now());
+        let shown = page(Some(&known()), &prices(), None, true, now());
         let list = rows(&shown, "list");
         assert_eq!(list.len(), 2);
         assert_eq!(list[0][0].text, "Crude Oil");
@@ -621,27 +647,28 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn one_says_what_a_lot_is_worth_and_until_when_it_is_held() {
-        let shown = page(Some(&known()), &prices(), Some("ZINC"), now());
+        let shown = page(Some(&known()), &prices(), Some("ZINC"), true, now());
         let futures = rows(&shown, "futures-list");
         assert_eq!(futures[0][1].text, w::OVER);
         assert_eq!(futures[1][1].text, "26 Jan 2027");
-        let crude = page(Some(&known()), &prices(), Some("CRUDEOIL"), now());
+        let crude = page(Some(&known()), &prices(), Some("CRUDEOIL"), true, now());
         let text = format!("{crude:?}");
         assert!(text.contains("₹6,06,000"), "{text}");
+        assert!(text.contains("₹2,12,100"), "{text}");
         assert!(text.contains(w::CASH_NOTE));
         // One no longer listed shows the list.
-        let gone = page(Some(&known()), &prices(), Some("GONE"), now());
+        let gone = page(Some(&known()), &prices(), Some("GONE"), true, now());
         assert!(has(&gone, "list"));
     }
 
     #[::core::prelude::v1::test]
     fn a_list_that_is_not_there_says_why() {
         let none = BTreeMap::new();
-        assert!(has(&page(None, &none, None, now()), "nothing"));
+        assert!(has(&page(None, &none, None, true, now()), "nothing"));
         let later = Some(CompanyRead::Later);
-        assert!(has(&page(Some(&later), &none, None, now()), "retry"));
+        assert!(has(&page(Some(&later), &none, None, true, now()), "retry"));
         for known in [None, Some(CompanyRead::Never)] {
-            let shown = page(Some(&known), &none, None, now());
+            let shown = page(Some(&known), &none, None, true, now());
             assert!(has(&shown, "why") && !has(&shown, "retry"));
         }
     }

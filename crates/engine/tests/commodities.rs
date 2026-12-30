@@ -73,9 +73,9 @@ fn a_future_is_bought_and_sold_first_in_whole_lots() {
     let answer = send(&engine, &world, CRUDE, "SELL", 20);
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
     assert_eq!(net(&engine, CRUDE), -20);
-    // Its whole value: no broker's margin for it can be read.
+    // FlintTrade's estimate of a broker's margin: 35% of ₹1,20,000.
     let blocked = engine.with_state(|state| state.practice.book.capital.used_margin);
-    assert!((d("119000")..d("121000")).contains(&blocked), "{blocked}");
+    assert!((d("41500")..d("42500")).contains(&blocked), "{blocked}");
     let part = send(&engine, &world, CRUDE, "SELL", 15);
     assert_eq!(part.status, StatusCode::BAD_REQUEST);
 }

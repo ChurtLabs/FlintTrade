@@ -469,7 +469,7 @@ async fn lists_commodities_with_what_a_lot_holds_and_the_last_day_in_them() {
     assert_eq!(
         rows[0],
         json!({
-            "code": "GOLD", "name": "Gold", "lot": "1 kg", "per": "10 grams", "price_units": 100,
+            "code": "GOLD", "name": "Gold", "lot": "1 kg", "per": "10 grams", "price_units": 100, "margin_pct": 12,
             "delivers": true, "options": "2027-01-28",
             "futures": [
                 {"instrument": "MCX:81", "expiry": "2026-12-24", "last_day": "2026-12-17"},

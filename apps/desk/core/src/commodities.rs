@@ -88,6 +88,15 @@ pub fn lot_value(one: &ListedCommodity, price: Decimal) -> Option<Decimal> {
     price.checked_mul(Decimal::from(one.price_units))
 }
 
+/// About what a broker blocks for one lot's future at `price`; `None` when
+/// the engine gives no figure.
+#[must_use]
+pub fn lot_margin(one: &ListedCommodity, price: Decimal) -> Option<Decimal> {
+    (one.margin_pct > 0)
+        .then(|| lot_value(one, price)?.checked_mul(Decimal::new(i64::from(one.margin_pct), 2)))
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use flinttrade_view::engine::ListedDay;
@@ -144,6 +153,7 @@ mod tests {
             lot: "1 kg".into(),
             per: "10 grams".into(),
             price_units: 100,
+            margin_pct: 35,
             delivers: true,
             futures: vec![
                 future("MCX:1", date!(2026 - 12 - 28)),

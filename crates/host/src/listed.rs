@@ -373,6 +373,7 @@ fn commodity_row(
         lot: one.lot.to_owned(),
         per: one.per.to_owned(),
         price_units: one.price_units,
+        margin_pct: one.margin_pct.into(),
         delivers: matches!(one.ending, Ending::Delivery { .. }),
         futures,
         options: underlying.expiries(today).next().map(ListedDay),

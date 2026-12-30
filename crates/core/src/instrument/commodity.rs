@@ -45,6 +45,12 @@ pub struct Commodity {
     pub price_units: u32,
     /// The step its future's prices move in, in paise.
     step: u32,
+    /// About how much of a future's worth a broker blocks as margin, in
+    /// percent. MCX changes the real figure daily, and more so in a rush:
+    /// these are the overnight ones Zerodha published on 30 December 2026
+    /// (crude oil 31.25, natural gas 24.5, gold 9.25, silver 17, base metals
+    /// 7.4 to 9.4), rounded up.
+    pub margin_pct: u8,
     /// How its future ends.
     pub ending: Ending,
 }
@@ -61,6 +67,15 @@ impl Commodity {
     pub fn lot_value(&self, price: Decimal) -> Option<Decimal> {
         price.checked_mul(Decimal::from(self.price_units))
     }
+
+    /// About what each price unit of its future blocks as margin at `price`,
+    /// by [`Commodity::margin_pct`]; `None` if it overflows.
+    #[must_use]
+    pub fn unit_margin(&self, price: Decimal) -> Option<Decimal> {
+        price
+            .abs()
+            .checked_mul(Decimal::new(i64::from(self.margin_pct), 2))
+    }
 }
 
 /// Bullion's delivery days. MCX's own pages could not be read, and brokers'
@@ -70,7 +85,7 @@ const BULLION: Ending = Ending::Delivery { days: 5 };
 const METAL: Ending = Ending::Delivery { days: 3 };
 
 macro_rules! commodities {
-    ($($code:literal, $name:literal, $lot:literal, $per:literal, $units:literal, $step:literal, $ending:expr;)*) => {
+    ($($code:literal, $name:literal, $lot:literal, $per:literal, $units:literal, $step:literal, $margin:literal, $ending:expr;)*) => {
         &[$(Commodity {
             code: $code,
             name: $name,
@@ -78,6 +93,7 @@ macro_rules! commodities {
             per: $per,
             price_units: $units,
             step: $step,
+            margin_pct: $margin,
             ending: $ending,
         }),*]
     };
@@ -86,26 +102,26 @@ macro_rules! commodities {
 /// MCX's contracts FlintTrade knows the size of, most traded kinds first,
 /// each before its smaller ones.
 pub const COMMODITIES: &[Commodity] = commodities! {
-    "CRUDEOIL", "Crude Oil", "100 barrels", "barrel", 100, 100, Ending::Cash;
-    "CRUDEOILM", "Crude Oil Mini", "10 barrels", "barrel", 10, 100, Ending::Cash;
-    "NATURALGAS", "Natural Gas", "1,250 mmBtu", "mmBtu", 1250, 10, Ending::Cash;
-    "NATGASMINI", "Natural Gas Mini", "250 mmBtu", "mmBtu", 250, 10, Ending::Cash;
-    "GOLD", "Gold", "1 kg", "10 grams", 100, 100, BULLION;
-    "GOLDM", "Gold Mini", "100 grams", "10 grams", 10, 100, BULLION;
-    "GOLDTEN", "Gold Ten", "10 grams", "10 grams", 1, 100, BULLION;
-    "GOLDGUINEA", "Gold Guinea", "8 grams", "8 grams", 1, 100, BULLION;
-    "GOLDPETAL", "Gold Petal", "1 gram", "gram", 1, 100, BULLION;
-    "SILVER", "Silver", "30 kg", "kg", 30, 100, BULLION;
-    "SILVERM", "Silver Mini", "5 kg", "kg", 5, 100, BULLION;
-    "SILVERMIC", "Silver Micro", "1 kg", "kg", 1, 100, BULLION;
-    "SILVER100", "Silver 100", "100 grams", "10 grams", 10, 100, BULLION;
-    "COPPER", "Copper", "2,500 kg", "kg", 2500, 5, METAL;
-    "ZINC", "Zinc", "5,000 kg", "kg", 5000, 5, METAL;
-    "ZINCMINI", "Zinc Mini", "1,000 kg", "kg", 1000, 5, METAL;
-    "LEAD", "Lead", "5,000 kg", "kg", 5000, 5, METAL;
-    "LEADMINI", "Lead Mini", "1,000 kg", "kg", 1000, 5, METAL;
-    "ALUMINIUM", "Aluminium", "5,000 kg", "kg", 5000, 5, METAL;
-    "ALUMINI", "Aluminium Mini", "1,000 kg", "kg", 1000, 5, METAL;
+    "CRUDEOIL", "Crude Oil", "100 barrels", "barrel", 100, 100, 35, Ending::Cash;
+    "CRUDEOILM", "Crude Oil Mini", "10 barrels", "barrel", 10, 100, 35, Ending::Cash;
+    "NATURALGAS", "Natural Gas", "1,250 mmBtu", "mmBtu", 1250, 10, 30, Ending::Cash;
+    "NATGASMINI", "Natural Gas Mini", "250 mmBtu", "mmBtu", 250, 10, 30, Ending::Cash;
+    "GOLD", "Gold", "1 kg", "10 grams", 100, 100, 12, BULLION;
+    "GOLDM", "Gold Mini", "100 grams", "10 grams", 10, 100, 12, BULLION;
+    "GOLDTEN", "Gold Ten", "10 grams", "10 grams", 1, 100, 12, BULLION;
+    "GOLDGUINEA", "Gold Guinea", "8 grams", "8 grams", 1, 100, 12, BULLION;
+    "GOLDPETAL", "Gold Petal", "1 gram", "gram", 1, 100, 12, BULLION;
+    "SILVER", "Silver", "30 kg", "kg", 30, 100, 20, BULLION;
+    "SILVERM", "Silver Mini", "5 kg", "kg", 5, 100, 20, BULLION;
+    "SILVERMIC", "Silver Micro", "1 kg", "kg", 1, 100, 20, BULLION;
+    "SILVER100", "Silver 100", "100 grams", "10 grams", 10, 100, 20, BULLION;
+    "COPPER", "Copper", "2,500 kg", "kg", 2500, 5, 12, METAL;
+    "ZINC", "Zinc", "5,000 kg", "kg", 5000, 5, 12, METAL;
+    "ZINCMINI", "Zinc Mini", "1,000 kg", "kg", 1000, 5, 12, METAL;
+    "LEAD", "Lead", "5,000 kg", "kg", 5000, 5, 12, METAL;
+    "LEADMINI", "Lead Mini", "1,000 kg", "kg", 1000, 5, 12, METAL;
+    "ALUMINIUM", "Aluminium", "5,000 kg", "kg", 5000, 5, 12, METAL;
+    "ALUMINI", "Aluminium Mini", "1,000 kg", "kg", 1000, 5, 12, METAL;
 };
 
 /// The contract coded `code`, written in any case.
@@ -197,6 +213,9 @@ mod tests {
         assert_eq!(value("CRUDEOIL", 6_000), Some(Decimal::from(600_000)));
         assert_eq!(value("SILVER", 90_000), Some(Decimal::from(2_700_000)));
         assert_eq!(value("RELIANCE", 1), None);
+        let crude = commodity("CRUDEOIL").expect("crude oil");
+        let margin = crude.unit_margin(Decimal::from(6_000));
+        assert_eq!(margin, Some(Decimal::from(2_100)));
     }
 
     #[test]

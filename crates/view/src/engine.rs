@@ -1257,6 +1257,10 @@ pub struct ListedCommodity {
     pub per: String,
     /// The price units in one lot: a lot is worth this many times the price.
     pub price_units: u32,
+    /// About how much of a future's worth a broker blocks as margin, in
+    /// percent.
+    #[serde(default)]
+    pub margin_pct: u32,
     /// Whether its futures end with the goods changing hands.
     pub delivers: bool,
     /// Its futures from today, nearest first.

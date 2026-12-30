@@ -7036,6 +7036,8 @@ pub mod commodities {
     pub const LOT: &str = "One lot";
     /// What one lot is worth now.
     pub const LOT_VALUE: &str = "Worth now";
+    /// What a broker blocks for one lot, about.
+    pub const MARGIN: &str = "Margin, about";
     /// One rupee's move of the price, on a lot.
     pub const RUPEE: &str = "₹1 move";
     /// The day it expires.
@@ -7064,9 +7066,16 @@ pub mod commodities {
     pub const CASH_NOTE: &str = "It ends in money at the final price. Practice closes a position \
         on its last evening.";
     /// What the desk does with one.
-    pub const TRADE_NOTE: &str = "The chart, the option chain and the order ticket on this \
+    pub const LINKED_NOTE: &str = "The chart, the option chain and the order ticket on this \
         widget's link colour now show it. Practice trades commodities. FlintTrade sends no \
         commodity orders to a broker yet.";
+    /// The widget has no link colour to show it on.
+    pub const UNLINKED_NOTE: &str = "To trade it in Practice, give this widget and the order \
+        ticket the same link colour in their menus. FlintTrade sends no commodity orders to a \
+        broker yet.";
+    /// Where the margin comes from.
+    pub const MARGIN_NOTE: &str = "The margin is FlintTrade's estimate, and what Practice blocks. \
+        MCX changes the real one daily.";
     /// The list's foot.
     pub const LIST_NOTE: &str = "Each row is the nearest future you can still hold. Press one to \
         see what a lot holds and to show it on the link colour.";

@@ -13,13 +13,13 @@ use std::time::{Duration, Instant};
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::{AI_ACTOR_ID, AiSource};
 use flinttrade_core::codes::{OrderType, Side};
+use flinttrade_core::instrument::commodity::Dated;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
 use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::PlaceRequest;
-use flinttrade_core::practice::margin::estimate_margin;
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::closed::{Net, closed_results};
 use flinttrade_core::safety::gate::{ActorType, Mode as GateMode, RequestIdentity};
@@ -513,8 +513,8 @@ pub fn practice_place(
     let waited = first_price(state, services, &order);
     let units = state.practice.book.margin_units(&request);
     // No broker says whether it counts a commodity in lots or in units, so
-    // none is asked: a future then blocks the policy's margin, bought here
-    // or sold first below, once it has a price.
+    // none is asked: a future blocks FlintTrade's own estimate, below, once
+    // it has a price.
     let commodity = order.exchange == "MCX";
     let unit_margin = if units == 0 || commodity {
         None
@@ -573,7 +573,7 @@ pub fn practice_place(
         return refused;
     }
     let exit = state.practice.book.is_exit(&request);
-    let unit_margin = if commodity && units > 0 && order.side == Side::Sell {
+    let unit_margin = if commodity && units > 0 {
         commodity_margin(state, &order)
     } else {
         unit_margin
@@ -617,9 +617,14 @@ pub fn practice_place(
     with_warnings(answer, warnings)
 }
 
-/// What each price unit of a commodity future sold first blocks: the margin
-/// policy's, on the order's price or the latest one. `None` with neither.
+/// What each price unit of a commodity future blocks: FlintTrade's estimate
+/// of a broker's margin, on the order's price or the latest one. `None` with
+/// neither, and for an option, which is bought at its whole price.
 fn commodity_margin(state: &State, order: &OrderBody) -> Option<Decimal> {
+    let contract = Dated::read(&order.symbol)?;
+    if parse_option_symbol(&order.symbol).is_some() {
+        return None;
+    }
     let latest = || state.practice.ticks.last(&order.exchange, &order.symbol);
     let price = match order.order_type {
         OrderType::Market => latest(),
@@ -628,15 +633,7 @@ fn commodity_margin(state: &State, order: &OrderBody) -> Option<Decimal> {
             .find(|price| *price > Decimal::ZERO)
             .or_else(latest),
     }?;
-    Some(estimate_margin(
-        &state.practice.book.config,
-        1,
-        price,
-        &order.symbol,
-        &order.exchange,
-        order.side,
-        order.product,
-    ))
+    contract.commodity.unit_margin(price)
 }
 
 /// The five layers on a Practice order that is not an exit, with `used`
