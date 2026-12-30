@@ -827,13 +827,20 @@ fn changes_to_one_order_are_warned_about_and_then_refused() {
 }
 
 #[test]
-fn a_commodity_quantity_is_never_sent() {
+fn a_commodity_or_currency_quantity_is_never_sent() {
     let mock = Mock::default();
     mock.answer("/v3/order/modify", 200, &ACK());
     let broker = adapter(&mock, false);
     let mut router = router();
     let call = Call::live();
-    for (seed, exchange) in [(70, "MCX"), (71, "NCDEX"), (72, "NCO"), (73, " mcx ")] {
+    for (seed, exchange) in [
+        (70, "MCX"),
+        (71, "NCDEX"),
+        (72, "NCO"),
+        (73, " mcx "),
+        (77, "CDS"),
+        (78, "BCD"),
+    ] {
         let order = GateOrder {
             exchange: exchange.to_owned(),
             ..limit_order()

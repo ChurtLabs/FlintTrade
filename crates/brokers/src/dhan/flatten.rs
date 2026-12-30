@@ -28,7 +28,7 @@ use crate::row::{Row, Stopped, is_over, whole_units};
 static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
-    commodity: is_uncounted,
+    uncounted: is_uncounted,
     swept: |_| None,
     only_closes: false,
 };

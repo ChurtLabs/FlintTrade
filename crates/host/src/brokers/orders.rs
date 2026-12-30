@@ -595,8 +595,9 @@ fn router_answer(refusal: &RouterRefusal, action: &str, broker: &str) -> Respons
         }
         RouterRefusal::Live(_) => "Not sent. The price is too far from the market.",
         RouterRefusal::QuantityUnit { .. } => {
-            let words =
-                format!("Not sent. FlintTrade does not send commodity orders to {broker} yet.");
+            let words = format!(
+                "Not sent. FlintTrade does not send commodity or currency orders to {broker} yet."
+            );
             return not_sent(StatusCode::FORBIDDEN, refusal.code(), &words);
         }
         RouterRefusal::ExitAlreadyWaiting => {

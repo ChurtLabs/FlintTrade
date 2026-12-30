@@ -44,6 +44,7 @@ const NIFTY_CALL: &str = "NSE_FO|1";
 const NIFTY_PUT: &str = "NSE_FO|2";
 const SHARE: &str = "NSE_EQ|INE000A01011";
 const CRUDE: &str = "MCX_FO|9";
+const DOLLAR: &str = "NCD_FO|7";
 
 #[derive(Debug, Clone)]
 struct Order {
@@ -258,7 +259,7 @@ impl Account {
         }
     }
 
-    fn sweep(&self) -> (u16, Value) {
+    fn sweep(&self, segment: &str) -> (u16, Value) {
         let next = self.sweeps.borrow_mut().pop_front();
         if next == Some(Sweep::Refused) {
             return (
@@ -269,7 +270,7 @@ impl Account {
         let mut ids = Vec::new();
         for ((token, product), held) in self.held.borrow_mut().iter_mut() {
             let net = held.net();
-            if !token.starts_with("MCX_FO|") || net == 0 || (next.is_some() && !ids.is_empty()) {
+            if !token.starts_with(segment) || net == 0 || (next.is_some() && !ids.is_empty()) {
                 continue;
             }
             let id = format!("M{}", self.orders.borrow().len());
@@ -443,8 +444,11 @@ impl Account {
                 success(json!({"order_ids": ids}))
             }
             (Method::Post, "/v2/order/positions/exit") => {
-                assert_eq!(request.query, [("segment", "MCX_FO".to_owned())]);
-                Ok(self.sweep())
+                let [("segment", segment)] = request.query.as_slice() else {
+                    panic!("{:?}", request.query)
+                };
+                assert!(["MCX_FO", "NCD_FO"].contains(&segment.as_str()));
+                Ok(self.sweep(segment))
             }
             (method, path) => panic!("{method:?} {path}"),
         }
@@ -883,6 +887,16 @@ fn commodities_are_swept_again_after_a_refusal_or_a_part() {
     account.sweeps.borrow_mut().extend([Sweep::Refused; 9]);
     assert!(!close_everything(&account).complete());
     assert_eq!(sweeps(&account), 3);
+}
+
+#[test]
+fn currency_positions_are_closed_with_no_quantity_from_us() {
+    let account = Account::default()
+        .holding(DOLLAR, "D", 1000)
+        .holding(CRUDE, "D", 1);
+    assert!(close_everything(&account).complete());
+    // One for each segment, and no order that names units.
+    assert_eq!(sweeps(&account), 2);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade, Unread};
 use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::dhan::{from_dhan_exchange, to_dhan_product, to_dhan_side};
-use flinttrade_core::brokers::{Broker, is_commodity};
+use flinttrade_core::brokers::{Broker, is_uncounted};
 use flinttrade_core::ist::IstDateTime;
 use reqwest::Method;
 use rust_decimal::Decimal;
@@ -556,7 +556,7 @@ impl OrderReads for DhanAccount {
         Box::pin(async move {
             let (segment, id) = instrument(&order.instrument)?;
             let exchange = from_dhan_exchange(segment).map_err(|_| ReadError::Unsupported)?;
-            if is_commodity(exchange) {
+            if is_uncounted(exchange) {
                 return Err(ReadError::Unsupported);
             }
             let mut asked = json!({

@@ -112,10 +112,13 @@ is by default on Linux and macOS:
   leaves out is refused with 400 `intraday_blocked`, on an Upstox account and
   in Practice; delivery and exits go on. With no list for the day nothing is
   refused here; Upstox still refuses the order.
-- **Commodity orders are refused at every broker.** Whether each broker counts
-  an MCX, NCDEX or NCO quantity in lots or in units is not proven, so the
-  router refuses to place or resize one (`quantity_unit_unproven`). Emergency
-  writes that only reduce still go.
+- **Commodity and currency orders are refused at every broker.** Whether each
+  broker counts an MCX, NCDEX, NCO, CDS or BCD quantity in lots or in units is
+  not proven: their documents and answers to developers leave it out or
+  disagree, and a wrong guess is an order many times too large. So the router
+  refuses to place or resize one (`quantity_unit_unproven`), a person's exit
+  too. Closing everything sends no quantity for one either: Upstox closes the
+  segment itself, and at the others the position is left open and said.
 
 - **Write latches in the broker router.** `WriteRouter` refuses an ordinary
   place, modify or cancel while the kill switch is latched

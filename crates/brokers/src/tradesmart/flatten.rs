@@ -31,13 +31,15 @@ use crate::row::{Row, Stopped};
 static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
-    commodity: is_commodity,
+    uncounted: is_uncounted,
     swept: |_| None,
     only_closes: false,
 };
 
-fn is_commodity(key: &str) -> bool {
-    key.starts_with("MCX|")
+fn is_uncounted(key: &str) -> bool {
+    ["MCX|", "CDS|", "BCD|"]
+        .iter()
+        .any(|exchange| key.starts_with(exchange))
 }
 
 const MTF: &str = "MTF";

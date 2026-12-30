@@ -25,7 +25,7 @@ static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
     // What a commodity position counts in is not documented.
-    commodity: |key| key.starts_with("MCX_"),
+    uncounted: |key| key.starts_with("MCX_"),
     swept: |_| None,
     only_closes: false,
 };

@@ -31,7 +31,7 @@
 //!    payload, request, adapter, account and clock and consumes its gate id.
 //!    The context is spent either way.
 //! 4. **Practice**: a Practice request never reaches a broker (new).
-//! 5. **Quantity unit**: a quantity on a commodity exchange is refused, since
+//! 5. **Quantity unit**: a quantity on a commodity or currency exchange is refused, since
 //!    no broker is proven to count it in units rather than lots; so is a
 //!    modify that sends a quantity for an order whose exchange is not known.
 //!    An emergency write and any other reducing verb go on.
@@ -71,7 +71,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use flinttrade_core::brokers::{Broker as BrokerId, is_commodity};
+use flinttrade_core::brokers::{Broker as BrokerId, is_uncounted};
 use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::orders::OrderError;
 use flinttrade_core::orders::rules::{
@@ -639,7 +639,7 @@ impl WriteRouter {
         let gated = self.verify(context, payload, call)?;
         let mut order = GatedPlace::new(gated).map_err(RouterRefusal::Payload)?;
         let fields = order.fields().clone();
-        if names_commodity(&fields.exchange) {
+        if names_uncounted(&fields.exchange) {
             return Err(RouterRefusal::QuantityUnit {
                 exchange: fields.exchange,
             });
@@ -705,7 +705,7 @@ impl WriteRouter {
         let mut order = GatedPlace::new(gated).map_err(RouterRefusal::Payload)?;
         let fields = order.fields().clone();
         KeptExit::read(&fields).map_err(RouterRefusal::Payload)?;
-        if names_commodity(&fields.exchange) {
+        if names_uncounted(&fields.exchange) {
             return Err(RouterRefusal::QuantityUnit {
                 exchange: fields.exchange,
             });
@@ -765,8 +765,8 @@ impl WriteRouter {
         };
         if changes.contains_key("quantity")
             && (exchange.trim().is_empty()
-                || names_commodity(&exchange)
-                || names_commodity(&placed_on))
+                || names_uncounted(&exchange)
+                || names_uncounted(&placed_on))
         {
             return Err(RouterRefusal::QuantityUnit { exchange });
         }
@@ -920,7 +920,7 @@ impl WriteRouter {
         let exchange = payload_exchange(write.fields());
         if !emergency {
             let named = (!is_emergency_reducing_verb(verb))
-                .then(|| commodity_leg(write.fields()))
+                .then(|| uncounted_leg(write.fields()))
                 .flatten();
             if let Some(exchange) = named.or_else(|| unproven_quantity(write.fields(), "")) {
                 return Err(RouterRefusal::QuantityUnit { exchange });
@@ -1296,28 +1296,29 @@ fn payload_exchange(fields: &BTreeMap<String, Value>) -> String {
     String::new()
 }
 
-/// Whether `exchange` names a commodity exchange.
-pub(crate) fn names_commodity(exchange: &str) -> bool {
-    Exchange::from_code(&exchange.trim().to_uppercase()).is_ok_and(is_commodity)
+/// Whether `exchange` names one whose quantities no broker is proven to count
+/// in units: a commodity or a currency exchange.
+pub(crate) fn names_uncounted(exchange: &str) -> bool {
+    Exchange::from_code(&exchange.trim().to_uppercase()).is_ok_and(is_uncounted)
 }
 
-/// The first commodity exchange a payload names, on itself or on any nested
+/// The first such exchange a payload names, on itself or on any nested
 /// order or leg.
-fn commodity_leg(fields: &BTreeMap<String, Value>) -> Option<String> {
+fn uncounted_leg(fields: &BTreeMap<String, Value>) -> Option<String> {
     fn within(value: &Value) -> Option<String> {
         match value {
-            Value::Map(inner) => commodity_leg(inner),
+            Value::Map(inner) => uncounted_leg(inner),
             Value::List(items) => items.iter().find_map(within),
             _ => None,
         }
     }
     text_of(fields, "exchange")
-        .filter(|exchange| names_commodity(exchange))
+        .filter(|exchange| names_uncounted(exchange))
         .or_else(|| fields.values().find_map(within))
 }
 
 /// The exchange of the first quantity in a payload, on itself or on any
-/// nested order or leg, that is on a commodity or whose exchange nobody named
+/// nested order or leg, that is on such an exchange or whose exchange nobody named
 /// (then empty). `outer` is the exchange the enclosing order names.
 fn unproven_quantity(fields: &BTreeMap<String, Value>, outer: &str) -> Option<String> {
     fn within(value: &Value, outer: &str) -> Option<String> {
@@ -1329,7 +1330,7 @@ fn unproven_quantity(fields: &BTreeMap<String, Value>, outer: &str) -> Option<St
     }
     let exchange = text_of(fields, "exchange").unwrap_or_else(|| outer.to_owned());
     let counted = fields.contains_key("quantity");
-    if counted && (exchange.trim().is_empty() || names_commodity(&exchange)) {
+    if counted && (exchange.trim().is_empty() || names_uncounted(&exchange)) {
         return Some(exchange);
     }
     fields.values().find_map(|value| within(value, &exchange))

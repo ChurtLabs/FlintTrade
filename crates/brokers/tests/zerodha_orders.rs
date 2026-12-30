@@ -884,12 +884,14 @@ fn delivery_shares_sold_today_are_not_bought_back() {
 }
 
 #[test]
-fn a_commodity_position_is_left_and_said() {
-    let account = Account::default()
-        .holding(CRUDE, "NRML", 1)
-        .holding(CALL, "NRML", 65);
-    assert!(!close_everything(&account).complete());
-    assert_eq!(account.writes(), ["NFO:NIFTY26DEC26000CE NRML SELL 65"]);
+fn a_commodity_or_currency_position_is_left_and_said() {
+    for uncounted in [CRUDE, "CDS:USDINR27JANFUT"] {
+        let account = Account::default()
+            .holding(uncounted, "NRML", 1)
+            .holding(CALL, "NRML", 65);
+        assert!(!close_everything(&account).complete());
+        assert_eq!(account.writes(), ["NFO:NIFTY26DEC26000CE NRML SELL 65"]);
+    }
 }
 
 #[test]

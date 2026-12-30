@@ -22,7 +22,7 @@ use crate::row::{Row, Stopped};
 static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
-    commodity: |_| false,
+    uncounted: |_| false,
     swept: |_| None,
     only_closes: true,
 };

@@ -25,7 +25,7 @@ A sign-in ends at 03:30 the next day, whatever time you signed in.
 
 - In **My apps** choose **Static IPs**. You can have a primary and a secondary address and change them once a week. A change ends your sign-in.
 - Upstox's notice says an address can be linked to only one customer. Ask them before you plan to share one in a family.
-- Commodity orders by API have been off since 1 April 2026. Currency orders are allowed.
+- Commodity orders by API have been off since 1 April 2026. Upstox allows currency orders, but FlintTrade does not send them yet: how Upstox counts their quantity is not proven.
 
 ## Sources
 
