@@ -5510,8 +5510,6 @@ pub mod upkeep {
     pub const LOOK: &str = "Look for a new version";
     /// While it does.
     pub const LOOKING: &str = "Asking GitHub";
-    /// It looked. What it found, or that it found nothing, is said above.
-    pub const LOOKED: &str = "Asked GitHub just now.";
     /// Something newer.
     #[must_use]
     pub fn found(version: &str) -> String {
@@ -5551,17 +5549,8 @@ pub mod upkeep {
     pub fn back_to(version: &str) -> String {
         format!("Go back to {version}")
     }
-    /// Over returning to the newer version, after going back.
-    pub const RETURN: &str = "Return to the newer version";
-    /// Returns to it.
-    #[must_use]
-    pub fn return_to(version: &str) -> String {
-        format!("Return to {version}")
-    }
-    /// Returns although now is not a good time.
-    pub const RETURN_ANYWAY: &str = "Return anyway";
     /// What it does.
-    pub const BACK_DETAIL: &str = "FlintTrade closes, puts that version in place and opens it.";
+    pub const BACK_DETAIL: &str = "FlintTrade closes, puts the version before back and opens it.";
     /// It needs the older files.
     pub const BACK_OLDER_FILES: &str = "That version can't read today's files, so yours go back \
         to how they were at the update. What you added since is kept aside.";

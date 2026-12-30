@@ -538,7 +538,7 @@ impl SettingsView {
 
     fn press_updates(&mut self, pressed: &str, cx: &mut Context<'_, Self>) {
         match pressed {
-            id::LOOK => self.upkeep_act("look", &[], (Some(w::LOOKING), Some(w::LOOKED)), cx),
+            id::LOOK => self.upkeep_act("look", &[], (Some(w::LOOKING), None), cx),
             id::DOWNLOAD => self.upkeep_act("prepare", &[], (Some(w::DOWNLOADING), None), cx),
             id::INSTALL => self.upkeep_act(id::INSTALL, &[], (None, None), cx),
             id::GO_BACK => self.upkeep_act(id::GO_BACK, &[], (None, None), cx),
@@ -988,12 +988,7 @@ fn updates(b: &mut Builder, form: &UpkeepForm, standing: &UpdateStanding) {
         } else {
             b.warning("update-last", words);
         }
-        // A version that did not start in time is said by the line above.
-        let why = last.why.as_ref().filter(|why| {
-            let again = format!("version {} did not start in time", last.wanted);
-            last.outcome != UpdateOutcome::PutBack || !why.eq_ignore_ascii_case(&again)
-        });
-        for (at, more) in [("update-why", why), ("update-more", last.note.as_ref())] {
+        for (at, more) in [("update-why", &last.why), ("update-more", &last.note)] {
             if let Some(more) = more {
                 b.quiet(at, sentence(more));
             }
@@ -1050,22 +1045,17 @@ fn updates(b: &mut Builder, form: &UpkeepForm, standing: &UpdateStanding) {
     )
     .quiet("update-daily-detail", w::BY_ITSELF_DETAIL);
     if let Some(before) = &standing.before {
-        let (over, label, all_the_same) = if standing.before_is_newer() {
-            (w::RETURN, w::return_to(before), w::RETURN_ANYWAY)
-        } else {
-            (w::GO_BACK, w::back_to(before), w::GO_BACK_ANYWAY)
-        };
-        section_heading(b, "update-back", over);
+        section_heading(b, "update-back", w::GO_BACK);
         b.quiet("update-back-detail", w::BACK_DETAIL);
         if standing.going_back_needs_older_files {
             b.warning("update-back-files", w::BACK_OLDER_FILES);
         }
         match anyway(id::GO_BACK) {
-            Some(why) => second_press(b, form, why, all_the_same),
+            Some(why) => second_press(b, form, why, w::GO_BACK_ANYWAY),
             None => {
                 b.controls(
                     "update-back-acts",
-                    vec![act(id::GO_BACK, &label, Look::Outline, form)],
+                    vec![act(id::GO_BACK, &w::back_to(before), Look::Outline, form)],
                 );
             }
         }
@@ -1473,42 +1463,6 @@ mod tests {
         // Going back was not asked about, and still says what it does.
         assert!(second.contains(&id::GO_BACK.to_owned()));
         assert!(has(&shown, "update-back-files"));
-    }
-
-    #[::core::prelude::v1::test]
-    fn after_going_back_the_newer_version_is_returned_to() {
-        let shown = |version: &str, before: &str| {
-            let mut standing: UpdateStanding = serde_json::from_str(UPDATE).expect("read");
-            standing.version = version.to_owned();
-            standing.before = Some(before.to_owned());
-            let mut form = told(Part::Updates, UPDATE);
-            form.answer = Answer::Told(Standing::Updates(standing));
-            serde_json::to_string(&page(&form)).expect("json")
-        };
-        assert!(shown("0.0.10", "0.0.9").contains("Go back to 0.0.9"));
-        let newer = shown("0.0.9", "0.0.10");
-        assert!(newer.contains("Return to 0.0.10") && !newer.contains("Go back"));
-        assert!(shown("0.1.0-beta", "0.1.0").contains("Return to 0.1.0"));
-    }
-
-    #[::core::prelude::v1::test]
-    fn why_an_update_was_undone_is_said_once() {
-        let shown = |why: &str| {
-            let mut standing: UpdateStanding = serde_json::from_str(UPDATE).expect("read");
-            standing.last = Some(flinttrade_view::upkeep::LastUpdate {
-                wanted: "0.0.3".to_owned(),
-                from: "0.0.1".to_owned(),
-                outcome: UpdateOutcome::PutBack,
-                why: Some(why.to_owned()),
-                note: None,
-            });
-            let mut form = told(Part::Updates, UPDATE);
-            form.answer = Answer::Told(Standing::Updates(standing));
-            page(&form)
-        };
-        let late = shown("version 0.0.3 did not start in time");
-        assert!(has(&late, "update-last") && !has(&late, "update-why"));
-        assert!(has(&shown("the disk is full"), "update-why"));
     }
 
     #[::core::prelude::v1::test]
