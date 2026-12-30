@@ -44,6 +44,7 @@ pub mod freeze;
 pub mod listing;
 pub mod lots;
 pub mod nse_daily;
+pub mod rule_files;
 pub mod rules;
 pub mod status;
 pub mod symbol;
@@ -55,7 +56,7 @@ pub mod tick;
 /// a diagnostic for logs, never shown to the operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrderError {
-    /// An embedded table did not parse, so nothing that reads it answers.
+    /// A table did not parse, so nothing that reads it answers.
     TableInvalid {
         /// The table's file name.
         table: &'static str,

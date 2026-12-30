@@ -21,12 +21,11 @@ use serde::Deserialize;
 use time::Date;
 
 use super::symbol::{parse_future_symbol, parse_option_symbol};
-use super::{OrderError, parse_date, round_paise};
+use super::{OrderError, parse_date, round_paise, rule_files};
 use crate::Decimal;
 use crate::codes::Side;
 
 const TABLE_NAME: &str = "indian_charges.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/indian_charges.json");
 
 crate::codes::codes! {
     /// The exchange a charge is levied by.
@@ -232,7 +231,7 @@ fn number(value: &serde_json::Value) -> Option<Decimal> {
     }
 }
 
-fn parse_table(json: &str) -> Result<Vec<ChargeRate>, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<Vec<ChargeRate>, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     raw.rates
         .into_iter()
@@ -268,10 +267,10 @@ static TABLE: OnceLock<Result<Vec<ChargeRate>, OrderError>> = OnceLock::new();
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn rates() -> Result<&'static [ChargeRate], OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_deref()
         .map_err(Clone::clone)
 }
@@ -306,7 +305,7 @@ fn candidates(
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn lookup_rate(
     exchange: ChargeExchange,
     segment: Segment,

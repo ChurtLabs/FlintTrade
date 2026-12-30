@@ -19,12 +19,11 @@ use super::charges::{
     ChargeBreakdown, ChargeExchange, Component, RateSide, Segment, calculate_leg, classify_fill,
     lookup_rate,
 };
-use super::{OrderError, parse_date, round_paise};
+use super::{OrderError, parse_date, round_paise, rule_files};
 use crate::Decimal;
 use crate::codes::{Product, Side};
 
 const TABLE_NAME: &str = "broker_charges.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/broker_charges.json");
 
 crate::codes::codes! {
     /// What a broker prices apart.
@@ -202,7 +201,7 @@ struct DeltaRates {
 }
 
 #[derive(Debug, Clone)]
-struct Table {
+pub(super) struct Table {
     rates: Vec<BrokerRate>,
     extras: Vec<ExtraRate>,
     delta: DeltaRates,
@@ -310,7 +309,7 @@ fn parse_rate(raw: RawRate) -> Result<BrokerRate, OrderError> {
     })
 }
 
-fn parse_table(json: &str) -> Result<Table, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<Table, OrderError> {
     let raw: RawTable = serde_json::from_str(json).map_err(|error| invalid(error.to_string()))?;
     Ok(Table {
         rates: raw
@@ -345,7 +344,7 @@ static TABLE: OnceLock<Result<Table, OrderError>> = OnceLock::new();
 
 fn table() -> Result<&'static Table, OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -361,7 +360,7 @@ fn pct_of(value: Decimal, pct: Decimal) -> Result<Decimal, OrderError> {
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn broker_rates() -> Result<&'static [BrokerRate], OrderError> {
     Ok(&table()?.rates)
 }

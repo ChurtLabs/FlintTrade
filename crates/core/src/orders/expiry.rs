@@ -13,11 +13,10 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use time::{Date, Month, Weekday};
 
-use super::OrderError;
 use super::symbol::month_number;
+use super::{OrderError, rule_files};
 
 const TABLE_NAME: &str = "expiry_weekdays.json";
-const TABLE_JSON: &str = include_str!("../../data/orders/expiry_weekdays.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,7 +27,7 @@ struct RawTable {
     weekdays: BTreeMap<String, u8>,
 }
 
-fn parse_table(json: &str) -> Result<BTreeMap<String, Weekday>, OrderError> {
+pub(super) fn parse_table(json: &str) -> Result<BTreeMap<String, Weekday>, OrderError> {
     let invalid = |detail: String| OrderError::TableInvalid {
         table: TABLE_NAME,
         detail,
@@ -53,10 +52,10 @@ static TABLE: OnceLock<Result<BTreeMap<String, Weekday>, OrderError>> = OnceLock
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn expiry_weekdays() -> Result<&'static BTreeMap<String, Weekday>, OrderError> {
     TABLE
-        .get_or_init(|| parse_table(TABLE_JSON))
+        .get_or_init(|| parse_table(rule_files::text(TABLE_NAME)))
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -124,7 +123,7 @@ fn ddmmmyy(text: &[char]) -> Option<Date> {
 ///
 /// # Errors
 ///
-/// [`OrderError::TableInvalid`] if the embedded table did not parse.
+/// [`OrderError::TableInvalid`] if the table did not parse.
 pub fn contract_expiry_date(expiry: &str, exchange: &str) -> Result<Option<Date>, OrderError> {
     let text: Vec<char> = expiry.trim().to_uppercase().chars().collect();
     if (text.len() == 6 || text.len() == 7) && text[0].is_ascii_digit() {

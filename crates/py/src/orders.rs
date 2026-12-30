@@ -289,7 +289,7 @@ fn order_rules_broker(broker: &str) -> String {
 /// The whole order-rules table as JSON text, `messages` included.
 #[pyfunction]
 fn order_rules_table() -> &'static str {
-    rules::TABLE_JSON
+    rules::table_text()
 }
 
 /// The ids of every row in the order-rules table, in table order.
