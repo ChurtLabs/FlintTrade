@@ -12,11 +12,12 @@ pub use self::expiry::{Delivery, Expired, Settled, Settlement};
 use super::config::{MAX_CAPITAL, PracticeConfig};
 use super::margin::{estimate_margin, is_future_position};
 use super::{
-    Capital, DailyPnl, FillCharges, GROUP_STOP_STRATEGY, MAX_PRICE, MAX_QUANTITY, PracticeBook,
-    PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
+    Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, GROUP_STOP_STRATEGY, MAX_PRICE, MAX_QUANTITY,
+    PracticeBook, PracticeOrder, PracticePosition, PracticeStatus, PracticeTrade, PriceSource,
     RESTORED_FROM_BACKUP, Refusal, SQUARE_OFF_MARK_MAX_AGE_SECONDS, SQUARE_OFF_STRATEGY,
 };
 use crate::codes::{OrderType, Product, Side};
+use crate::instrument::commodity::Dated;
 use crate::ist::IstDateTime;
 use crate::orders::charges::estimate_practice_fill;
 use crate::orders::lots::Trader;
@@ -139,6 +140,16 @@ pub struct IntradaySquareOff {
     /// Exchanges with open MIS business whose time has come but which are
     /// not trading today (or whose calendar could not be read).
     pub skipped: Vec<String>,
+}
+
+impl IntradaySquareOff {
+    /// Adds what another check of the same moment did.
+    pub fn add(&mut self, other: Self) {
+        self.closed.extend(other.closed);
+        self.cancelled.extend(other.cancelled);
+        self.needs_price.extend(other.needs_price);
+        self.skipped.extend(other.skipped);
+    }
 }
 
 /// A day's money, as [`PracticeBook::day`] works it out.
@@ -1108,6 +1119,65 @@ impl PracticeBook {
             open,
             |order, _| order.product == Product::Mis && due.contains(&order.exchange),
             marks,
+            now,
+            &mut result,
+        );
+        result
+    }
+
+    /// Closes every MCX position, whatever its product, before its contract
+    /// ends: nobody gives or takes goods in Practice. That is at the MCX
+    /// square-off time on [`Dated::last_day`], and at any later time the
+    /// exchange trades. It cancels the orders resting on such a contract and
+    /// closes the position on the terms of [`Self::square_off_intraday`].
+    ///
+    /// A contract whose expiry has passed has no more prices, so what is left
+    /// of it closes at its last one, however old that is.
+    pub fn leave_commodities(
+        &mut self,
+        marks: &BTreeMap<String, (Decimal, IstDateTime)>,
+        trading_day: impl Fn(Date) -> Option<bool>,
+        now: IstDateTime,
+    ) -> IntradaySquareOff {
+        let today = now.date();
+        let trades_today = trading_day(today) == Some(true);
+        let at_the_time = self.config.square_off_due("MCX", now);
+        // Whether its expiry has passed, for a contract that has to go now.
+        let ends = |exchange: &str, symbol: &str| {
+            let contract = (exchange == "MCX").then(|| Dated::read(symbol)).flatten()?;
+            let last = contract.last_day(&trading_day);
+            let over = contract.expiry < today;
+            (over || trades_today && (last < today || last == today && at_the_time)).then_some(over)
+        };
+        let mut marks = marks.clone();
+        let mut open = Vec::new();
+        for position in self.positions.iter().filter(|p| p.net_qty != 0) {
+            let Some(over) = ends(&position.exchange, &position.symbol) else {
+                continue;
+            };
+            let key = format!("{}:{}", position.exchange, position.symbol);
+            if over
+                && let Some(price) = marks
+                    .get(&key)
+                    .map(|(price, _)| *price)
+                    .or(position.last_mark)
+            {
+                marks.insert(key, (price, now));
+            }
+            open.push((
+                position.exchange.clone(),
+                position.symbol.clone(),
+                position.product,
+                position.net_qty,
+            ));
+        }
+        open.sort_by(|a, b| (&a.0, &a.1, a.2.code()).cmp(&(&b.0, &b.1, b.2.code())));
+        let mut result = IntradaySquareOff::default();
+        self.close_at_marks(
+            EXPIRY_STRATEGY,
+            open,
+            |order, _| ends(&order.exchange, &order.symbol).is_some(),
+            &marks,
             now,
             &mut result,
         );

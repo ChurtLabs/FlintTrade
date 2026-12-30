@@ -9,12 +9,14 @@
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Product, Side};
+use flinttrade_core::instrument::commodity::{Dated, Ending};
 use flinttrade_core::orders::expiry::DeliveredContract;
 use flinttrade_core::orders::nse_daily::Measures;
+use http::StatusCode;
 use time::Date;
 
 use crate::live::OrderBody;
-use crate::{Market, words};
+use crate::{Market, Response, words};
 
 /// How many trading days before its expiry a stock's contract is warned
 /// about: from then the exchange asks for a growing share of the delivery
@@ -93,12 +95,82 @@ pub fn surveillance_warning(order: &OrderBody, measures: &Measures) -> Option<St
     ))
 }
 
+/// Why a Practice entry in the MCX contract `order` names is refused at `now`:
+/// its last day is over, or its positions are already being closed
+/// ([`PracticeBook::leave_commodities`]). `closing` is whether the day's
+/// closing time has come.
+///
+/// [`PracticeBook::leave_commodities`]: flinttrade_core::practice::PracticeBook::leave_commodities
+#[must_use]
+pub fn commodity_refusal(
+    order: &OrderBody,
+    market: &dyn Market,
+    today: Date,
+    closing: bool,
+) -> Option<Response> {
+    let (contract, last) = commodity_ends(order, market)?;
+    if today < last || today == last && !closing {
+        return None;
+    }
+    let why = match contract.ending {
+        Ending::Delivery { .. } => "is too close to its delivery days",
+        Ending::Cash => "has reached its expiry",
+    };
+    Some(Response::coded(
+        StatusCode::BAD_REQUEST,
+        "commodity_ending",
+        &format!(
+            "Not placed. {} {why}. Choose a later expiry.",
+            words::order_symbol_label(&order.symbol)
+        ),
+    ))
+}
+
+/// The MCX contract `order` names and the last day to be in it.
+fn commodity_ends(order: &OrderBody, market: &dyn Market) -> Option<(Dated, Date)> {
+    let contract = (order.exchange == "MCX")
+        .then(|| Dated::read(&order.symbol))
+        .flatten()?;
+    let last = contract.last_day(|on| market.trading_day("MCX", on));
+    Some((contract, last))
+}
+
+/// The warning for an entry on `today` in an MCX contract that has at most
+/// [`DELIVERY_DAYS`] days left before Practice closes it.
+fn commodity_warning(order: &OrderBody, market: &dyn Market, today: Date) -> Option<String> {
+    if order.product == Product::Mis {
+        return None;
+    }
+    let (contract, last) = commodity_ends(order, market)?;
+    if last - today > time::Duration::days(DELIVERY_DAYS.into()) {
+        return None;
+    }
+    let why = match contract.ending {
+        Ending::Delivery { .. } => format!(
+            "This {} contract ends with the goods changing hands. Practice closes your position",
+            contract.commodity.name
+        ),
+        Ending::Cash => format!(
+            "This {} contract is about to expire. Practice closes your position",
+            contract.commodity.name
+        ),
+    };
+    Some(format!(
+        "{why} on the evening of {} {}.",
+        last.day(),
+        last.month()
+    ))
+}
+
 /// The warning for an entry on `today` in a stock's future or option that
 /// settles in shares within [`DELIVERY_DAYS`] trading days, when its product
 /// is carried overnight. A day the calendar does not know counts as a trading
 /// day unless it is a weekend, so the warning can only come late by a holiday.
 #[must_use]
 pub fn delivery_warning(order: &OrderBody, market: &dyn Market, today: Date) -> Option<String> {
+    if order.exchange == "MCX" {
+        return commodity_warning(order, market, today);
+    }
     if order.product == Product::Mis {
         return None;
     }

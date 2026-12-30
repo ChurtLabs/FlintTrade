@@ -22,10 +22,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::session::announced_sessions;
 use flinttrade_core::session::payload::{
     holiday_dates, is_authoritative, normalise, scheduler_days,
 };
+use flinttrade_core::session::{Calendar, SpecialSession, Venue, announced_sessions};
 use flinttrade_store::calendars::Calendars;
 use http::StatusCode;
 use serde_json::Value;
@@ -189,7 +189,29 @@ impl Holidays {
         }
     }
 
-    fn announced(&self) -> Vec<flinttrade_core::session::SpecialSession> {
+    /// The calendar of `venue` on `exchange` for `year`: its whole holidays
+    /// and its announced sessions. `None` when no list for that year is held.
+    #[must_use]
+    pub fn calendar(&self, exchange: &str, venue: Venue, year: i32) -> Option<Calendar> {
+        let mut calendar = Calendar::default();
+        for day in self.days(exchange, year)? {
+            calendar.add_holiday(day);
+        }
+        for session in self.announced_for(venue) {
+            calendar.add_special(session);
+        }
+        Some(calendar)
+    }
+
+    /// The sessions the list announces for `venue`.
+    #[must_use]
+    pub fn announced_for(&self, venue: Venue) -> Vec<SpecialSession> {
+        let mut sessions = self.announced();
+        sessions.retain(|session| session.applies_to(venue));
+        sessions
+    }
+
+    fn announced(&self) -> Vec<SpecialSession> {
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
         held.as_ref()
             .and_then(|held| scheduler_days(&normalise(&held.list).ok()?).ok())

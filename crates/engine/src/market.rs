@@ -8,9 +8,10 @@
 //! closes) with each exchange's holidays for the year loaded into it. It
 //! answers only what it can answer for sure, and reads as closed otherwise:
 //!
-//! - Only the NSE venues (NSE, NFO, the NSE indices) and the BSE venues
-//!   (BSE, BFO, the BSE indices) are answered, each from its own exchange's
-//!   holiday list. Every other venue reads as closed and as no trading day,
+//! - Only the NSE venues (NSE, NFO, the NSE indices), the BSE venues (BSE,
+//!   BFO, the BSE indices) and MCX are answered, each from its own exchange's
+//!   holiday list. MCX also needs the sessions the list announces: on most
+//!   NSE holidays it trades from 17:00 only. Every other venue reads as closed and as no trading day,
 //!   so an option market order there is refused and the MIS square-off
 //!   waits.
 //! - A venue whose exchange has no holiday list for the year asked about
@@ -25,7 +26,7 @@ use std::time::Instant;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_core::session::{Calendar, Contract, Instrument, Venue};
+use flinttrade_core::session::{Calendar, Contract, Instrument, SpecialSession, Venue};
 use time::Date;
 
 use crate::live::venue_code;
@@ -72,11 +73,15 @@ pub enum Exchange {
     Nse,
     /// BSE: BSE cash, BFO and the BSE indices.
     Bse,
+    /// MCX: commodities.
+    Mcx,
 }
 
 impl Exchange {
-    /// Both, in the order they are loaded.
-    pub const ALL: [Self; 2] = [Self::Nse, Self::Bse];
+    /// All of them, in the order they are loaded.
+    pub const ALL: [Self; 3] = [Self::Nse, Self::Bse, Self::Mcx];
+    /// The two that list shares.
+    pub const SHARES: [Self; 2] = [Self::Nse, Self::Bse];
 
     /// The code the holiday list is asked for with.
     #[must_use]
@@ -84,6 +89,7 @@ impl Exchange {
         match self {
             Self::Nse => "NSE",
             Self::Bse => "BSE",
+            Self::Mcx => "MCX",
         }
     }
 
@@ -94,6 +100,7 @@ impl Exchange {
         match venue {
             Venue::Nse | Venue::Nfo | Venue::NseIndex => Some(Self::Nse),
             Venue::Bse | Venue::Bfo | Venue::BseIndex => Some(Self::Bse),
+            Venue::Mcx | Venue::McxIndex => Some(Self::Mcx),
             _ => None,
         }
     }
@@ -112,6 +119,7 @@ pub enum LoadRefusal {
 struct Held {
     nse: Option<(i32, Calendar)>,
     bse: Option<(i32, Calendar)>,
+    mcx: Option<(i32, Calendar)>,
 }
 
 impl Held {
@@ -119,6 +127,7 @@ impl Held {
         match exchange {
             Exchange::Nse => &mut self.nse,
             Exchange::Bse => &mut self.bse,
+            Exchange::Mcx => &mut self.mcx,
         }
     }
 
@@ -126,6 +135,7 @@ impl Held {
         match exchange {
             Exchange::Nse => self.nse.as_ref(),
             Exchange::Bse => self.bse.as_ref(),
+            Exchange::Mcx => self.mcx.as_ref(),
         }
     }
 }
@@ -157,6 +167,22 @@ impl LoadedMarket {
         year: i32,
         holidays: &BTreeSet<Date>,
     ) -> Result<(), LoadRefusal> {
+        self.load_with(exchange, year, holidays, &[])
+    }
+
+    /// [`Self::load`], with the sessions the exchange announced for its own
+    /// venues.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load`].
+    pub fn load_with(
+        &self,
+        exchange: Exchange,
+        year: i32,
+        holidays: &BTreeSet<Date>,
+        announced: &[SpecialSession],
+    ) -> Result<(), LoadRefusal> {
         let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
         let refusal = if holidays.is_empty() {
             Some(LoadRefusal::Empty)
@@ -172,6 +198,9 @@ impl LoadedMarket {
         let mut calendar = Calendar::default();
         for day in holidays {
             calendar.add_holiday(*day);
+        }
+        for session in announced {
+            calendar.add_special(session.clone());
         }
         *held.slot(exchange) = Some((year, calendar));
         Ok(())
@@ -313,7 +342,7 @@ mod tests {
             at(datetime!(2026-12-22 12:00))
         ));
         assert_eq!(market.trading_day("BSE", date!(2026 - 12 - 22)), None);
-        for venue in ["MCX", "CDS", "NCO", "DELTA", "NOPE", ""] {
+        for venue in ["CDS", "NCO", "DELTA", "NOPE", ""] {
             assert!(
                 !market.session_open(venue, "X", at(datetime!(2026-12-22 12:00))),
                 "{venue}"
@@ -324,6 +353,31 @@ mod tests {
                 "{venue}"
             );
         }
+    }
+
+    #[test]
+    fn mcx_trades_into_the_night_and_only_the_evening_of_a_share_holiday() {
+        let market = LoadedMarket::new();
+        assert_eq!(market.trading_day("MCX", date!(2026 - 12 - 22)), None);
+        let evening = SpecialSession {
+            date: date!(2026 - 11 - 24),
+            kind: flinttrade_core::session::SpecialKind::Announced,
+            open: time::macros::time!(17:00),
+            close: time::macros::time!(23:55),
+            venues: vec![Venue::Mcx],
+            pre_open: None,
+        };
+        let closed = BTreeSet::from([date!(2026 - 12 - 25)]);
+        market
+            .load_with(Exchange::Mcx, 2026, &closed, &[evening])
+            .expect("mcx");
+        let open = |moment| market.session_open("MCX", "CRUDEOIL18JAN27FUT", at(moment));
+        assert!(open(datetime!(2026-12-22 23:50)));
+        assert!(!open(datetime!(2026-12-22 08:59)));
+        assert!(!open(datetime!(2026-12-25 18:00)));
+        assert!(!open(datetime!(2026-11-24 12:00)));
+        assert!(open(datetime!(2026-11-24 18:00)));
+        assert_eq!(market.trading_day("MCX", date!(2026 - 11 - 24)), Some(true));
     }
 
     #[test]

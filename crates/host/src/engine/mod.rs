@@ -681,6 +681,8 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             Arc::clone(&names.upstox),
             Arc::clone(&clock),
         ));
+    }
+    for exchange in Exchange::SHARES {
         tokio::spawn(contracts::keep_intraday_loaded(
             files.clone(),
             exchange,
@@ -694,7 +696,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
         Arc::clone(&clock),
     ));
     if let Some(accounts) = &wiring.accounts {
-        for exchange in [Exchange::Nse, Exchange::Bse] {
+        for exchange in Exchange::SHARES {
             let accounts = Arc::clone(accounts);
             tokio::spawn(contracts::keep_tradesmart_loaded(
                 files.clone(),

@@ -2,7 +2,7 @@
 //! contract file.
 //!
 //! [`ContractListing::from_upstox`] reads Upstox's instrument file for one
-//! exchange (`NSE.json`, `BSE.json`) and keeps the lot size and the quantity
+//! exchange (`NSE.json`, `BSE.json`, `MCX.json`) and keeps the lot size and the quantity
 //! freeze of every equity and index future and option in it. An order's
 //! quantity is checked against these terms and never against a lot size or a
 //! freeze the order itself names.
@@ -13,9 +13,12 @@
 //! read Zerodha's, TradeSmart's, Dhan's, Groww's, INDmoney's and Kotak Neo's,
 //! for the names their orders and positions carry.
 //!
-//! Only `NSE_FO` and `BSE_FO` rows are read. Whether the file, or an order,
-//! counts a commodity or a currency contract in lots or in units is not
-//! proven, so no terms are given for one and an order on it is refused.
+//! Whether the file, or an order at a broker, counts a commodity or a
+//! currency contract in lots or in units is not proven. So a currency
+//! contract is left out, and an MCX one from Upstox's file (`MCX.json`) has
+//! its lot and its price step from FlintTrade's own table
+//! ([`crate::instrument::commodity`]) and no freeze. Those terms are for
+//! Practice: an order in one still goes to no broker.
 //!
 //! Everything unclear is unknown: a contract the file does not list, one
 //! listed twice with different terms, and a month's spelling
@@ -34,6 +37,7 @@ use crate::brokers::dhan::{from_dhan_master_exchange, to_dhan_exchange};
 use crate::brokers::indmoney::{to_indmoney_exchange, to_indmoney_scrip_code};
 use crate::brokers::kotakneo::{to_kotakneo_exchange, to_kotakneo_token};
 use crate::codes::Exchange;
+use crate::instrument::commodity::{Commodity, commodity};
 use crate::instrument::symbol::{
     ContractExpiry, ContractSymbol, format_contract, normalise_symbol,
     parse_contract as parse_symbol,
@@ -179,6 +183,7 @@ impl Row {
         let exchange = match self.segment.as_str()? {
             "NSE_FO" => Exchange::Nfo,
             "BSE_FO" => Exchange::Bfo,
+            "MCX_FO" => Exchange::Mcx,
             _ => return None,
         };
         let kind = match self.instrument_type.as_str()? {
@@ -196,6 +201,17 @@ impl Row {
         if underlying.is_empty() {
             return None;
         }
+        let terms = if exchange == Exchange::Mcx {
+            ContractTerms {
+                lot_size: commodity(&underlying)?.price_units.into(),
+                freeze: None,
+            }
+        } else {
+            ContractTerms {
+                lot_size: whole(&self.lot_size)?,
+                freeze: whole(&self.freeze_quantity),
+            }
+        };
         Some((
             Key {
                 exchange,
@@ -204,10 +220,7 @@ impl Row {
                 strike,
                 expiry: expiry_date(&self.expiry)?,
             },
-            ContractTerms {
-                lot_size: whole(&self.lot_size)?,
-                freeze: whole(&self.freeze_quantity),
-            },
+            terms,
         ))
     }
 }
@@ -826,8 +839,14 @@ impl ContractListing {
                     .share()
                     .filter(|share| row.is_ordinary() || !shares.contains(share)),
             };
-            // The file gives it in paise.
-            let step = positive(&row.tick_size).map(|paise| paise / Decimal::ONE_HUNDRED);
+            let step = match &contract {
+                // The file's unit is not proven here.
+                Some((key, _)) if key.exchange == Exchange::Mcx => commodity(&key.underlying)
+                    .filter(|_| key.kind == InstrumentKind::Future)
+                    .map(Commodity::price_step),
+                // The file gives it in paise.
+                _ => positive(&row.tick_size).map(|paise| paise / Decimal::ONE_HUNDRED),
+            };
             if let (Some(listed), Some(step)) = (&listed, step) {
                 once(&mut listing.steps, listed.clone(), step);
             }
@@ -1554,14 +1573,28 @@ mod tests {
     }
 
     #[test]
-    fn commodity_and_currency_rows_give_no_terms() {
+    fn a_commoditys_lot_is_our_own_and_a_currency_row_gives_no_terms() {
         let listing = listing(&[
             row("NSE_FO", "FUT", "NIFTY", DEC_29, 65),
-            row("MCX_FO", "FUT", "CRUDEOIL", DEC_29, 100),
+            // Whatever the file counts its lot in.
+            row("MCX_FO", "FUT", "GOLD", DEC_29, 1),
+            row("MCX_FO", "CE", "GOLD", DEC_29, 1),
+            row("MCX_FO", "FUT", "CARDAMOM", DEC_29, 1),
             row("NCD_FO", "FUT", "USDINR", DEC_29, 1),
         ]);
-        assert_eq!(listing.len(), 1);
-        assert_eq!(listing.terms("MCX", "CRUDEOIL29DEC26FUT"), None);
+        assert_eq!(listing.len(), 3);
+        let gold = Some(ContractTerms {
+            lot_size: 100,
+            freeze: None,
+        });
+        assert_eq!(listing.terms("MCX", "GOLD29DEC26FUT"), gold);
+        assert_eq!(listing.terms("MCX", "GOLD29DEC2626000CE"), gold);
+        assert_eq!(
+            listing.price_step("MCX", "GOLD29DEC26FUT"),
+            Some(Decimal::ONE)
+        );
+        assert_eq!(listing.price_step("MCX", "GOLD29DEC2626000CE"), None);
+        assert_eq!(listing.terms("MCX", "CARDAMOM29DEC26FUT"), None);
         assert_eq!(listing.terms("CDS", "USDINR29DEC26FUT"), None);
     }
 
