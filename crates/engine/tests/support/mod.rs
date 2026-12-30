@@ -65,6 +65,8 @@ pub struct World {
     pub open_order: Option<OpenOrder>,
     pub margin_per_unit: Decimal,
     pub inputs_unavailable: bool,
+    /// The Live account's money is dollars.
+    pub dollars: bool,
     /// The Live last price; ₹2,500 when not set.
     pub ltp: Option<Decimal>,
     pub feed_up: bool,
@@ -205,6 +207,7 @@ impl LiveAccounts for Shared {
                 return Err(Unread::Positions);
             }
             Ok(LiveInputs {
+                rupees: !w.dollars,
                 ltp: Some(w.ltp.unwrap_or_else(|| d("2500"))),
                 positions: w.positions.clone(),
                 waiting: 0,

@@ -603,6 +603,7 @@ fn practice_limits(
     let loss = state.practice_loss(now, trader);
     let book = &state.practice.book;
     let inputs = LiveInputs {
+        rupees: true,
         ltp: state.practice.ticks.fresh(
             &order.exchange,
             &order.symbol,
@@ -655,7 +656,7 @@ fn practice_limits(
         now.date(),
         effect,
         &day.0,
-        inputs.daily_pnl,
+        &inputs,
     );
     refused.or_else(|| (!kept).then(state_unavailable))
 }
@@ -1162,7 +1163,8 @@ pub fn admit_live<'s>(
     if let Some(refused) = live_layers(state, account, order, &inputs, exit, now, check) {
         return Err(refused);
     }
-    if !exit && check == Check::Entry {
+    // The warning is in rupees, and counts a unit as one share.
+    if !exit && check == Check::Entry && inputs.rupees {
         let opening = inputs.starting_capital.unwrap_or_default();
         let steps = loss_steps(state.remembered.limits(), opening);
         let ticks = &state.practice.ticks;
@@ -1229,7 +1231,7 @@ fn live_layers(
     } else {
         &state.kill.switch
     };
-    let mut safety = state.safety_for(trader);
+    let mut safety = state.safety_on(trader, inputs.rupees);
     if check == Check::BracketExit && order.order_type == OrderType::StopLimit {
         safety.price_deviation_pct = f64::INFINITY;
     }
@@ -1248,7 +1250,7 @@ fn live_layers(
     if exit {
         return refused;
     }
-    let mut kept = state.keep_check((selector, trader), today, effect, &day.0, inputs.daily_pnl);
+    let mut kept = state.keep_check((selector, trader), today, effect, &day.0, inputs);
     if check == Check::Entry
         && let Some(guard) = state.live_guards.get(selector)
     {

@@ -43,6 +43,7 @@ use serde_json::{Value, json};
 use time::Date;
 
 use crate::http::{Request, Response};
+use crate::live::LiveInputs;
 use crate::mode_switch::automation_caller;
 use crate::session::{Session, session};
 use crate::{Market, Services, State};
@@ -487,6 +488,17 @@ impl State {
         }
     }
 
+    /// The same on an account whose money is `rupees` or another currency.
+    #[must_use]
+    pub fn safety_on(&self, trader: Trader, rupees: bool) -> SafetyConfig {
+        let safety = self.safety_for(trader);
+        if rupees {
+            safety
+        } else {
+            safety.outside_rupees()
+        }
+    }
+
     /// Keeps what a check of an order from `trader` on `account` asked for;
     /// `false` when it could not be saved.
     ///
@@ -499,20 +511,25 @@ impl State {
         today: Date,
         effect: Effect,
         stored: &StoredState,
-        pnl: Option<Decimal>,
+        inputs: &LiveInputs,
     ) -> bool {
         let capital = match stored {
             StoredState::Present(day) => Some(day.opening_risk_capital),
             StoredState::Missing | StoredState::Unavailable => effect.freeze,
         };
-        let (Trader::Ai, Some(_), Some(capital), Some(pnl)) = (trader, effect.latch, capital, pnl)
+        let (Trader::Ai, Some(_), Some(capital), Some(pnl)) =
+            (trader, effect.latch, capital, inputs.daily_pnl)
         else {
             return self.remembered.keep_day(account, today, effect);
         };
         let own = Effect {
             freeze: Some(capital),
-            latch: daily::breach(&self.safety.daily_limits(), capital, pnl)
-                .map(|breach| breach.latch),
+            latch: daily::breach(
+                &self.safety_on(Trader::User, inputs.rupees).daily_limits(),
+                capital,
+                pnl,
+            )
+            .map(|breach| breach.latch),
         };
         let ai = Effect {
             freeze: Some(capital),

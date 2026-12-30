@@ -170,6 +170,7 @@ pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {
         traded_at: row
             .maybe("exchange_timestamp")
             .or_else(|| row.maybe("order_timestamp")),
+        multiplier: None,
     })
 }
 

@@ -326,15 +326,21 @@ is by default on Linux and macOS:
   margin-funded shares show; and when its contract files are new for the
   day. Where Flask runs, it still signs Kotak Neo accounts in, so none
   reaches the sender there.
-- **What still holds back Delta Exchange.** A change that adds nothing, a
-  cancel and closing everything can go; a new order is refused before it
-  reaches the sender, because the checks it needs are made for Indian markets
-  in rupees. Still to do: a calendar that never closes for `CRYPTO` (the
-  order table calls it `DELTA`); limits, the daily loss and the price guard
-  in the account's own currency, which must never be compared with rupees as
-  they are; the day's opening capital; and the options' Greeks, whose units
-  Delta does not document. Not tried with a real account: what Delta answers
-  for a contract with no position, and a halted contract's exit.
+- **Delta Exchange's own money.** A new order there runs the same checks as
+  anywhere else, on a market that never closes. Its money is dollars, so the
+  limits in rupees (the daily loss and the price guard) are left out for it
+  and never compared with dollars; the limits that are a percentage or a
+  count hold. An account whose only daily loss limit is in rupees therefore
+  has none there, and one whose only price guard is in rupees gets the
+  starting 5 %. The warning about a 1 % move is in rupees and is not given.
+  The margin of an order is FlintTrade's estimate, as Delta has no
+  calculator. A new order is refused when the day's profit or loss cannot be
+  worked out: while the account holds coins, trades a spot pair or a contract
+  that pays in the coin, or its wallet's history does not add up. Practice
+  does not trade there, as its money is rupees. Not tried with a real
+  account: what Delta answers for a contract with no position, a halted
+  contract's exit, and whether its wallet history and margins read as its
+  documents show them.
 - **The engine's routes in the host, behind a switch.** With
   `FLINTTRADE_RUST_ORDER_ROUTES` on (the default on Linux and macOS), the host answers the
   routes above itself and Flask keeps the rest. Sessions are checked as the

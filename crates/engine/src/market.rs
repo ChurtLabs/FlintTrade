@@ -28,6 +28,7 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::session::{Calendar, Contract, Instrument, Venue};
 use time::Date;
 
+use crate::live::venue_code;
 use crate::{Clock, Market};
 
 /// The computer's clock: IST wall time, and seconds since the clock was
@@ -191,9 +192,14 @@ impl LoadedMarket {
     }
 
     /// The calendar of the venue `code` for the day `on`; `None` while its
-    /// holidays for that year are not held.
+    /// holidays for that year are not held. Delta Exchange has none to hold:
+    /// it never closes. [`Market`] leaves it unanswered, as Practice has no
+    /// money but rupees.
     #[must_use]
     pub fn calendar(&self, code: &str, on: Date) -> Option<Calendar> {
+        if Venue::parse(venue_code(code.trim())) == Some(Venue::Delta) {
+            return Some(Calendar::default());
+        }
         self.with(code, on, |calendar, _| calendar.clone())
     }
 
@@ -279,6 +285,17 @@ mod tests {
             market.trading_day("NSE", date!(2026 - 12 - 26)),
             Some(false)
         );
+    }
+
+    #[test]
+    fn delta_exchange_needs_no_holiday_list_for_a_live_check() {
+        let market = LoadedMarket::new();
+        let sunday = date!(2026 - 12 - 27);
+        for code in ["CRYPTO", "crypto", "DELTA"] {
+            let calendar = market.calendar(code, sunday);
+            assert_eq!(calendar, Some(Calendar::default()), "{code}");
+        }
+        assert_eq!(market.calendar("NSE", sunday), None);
     }
 
     #[test]

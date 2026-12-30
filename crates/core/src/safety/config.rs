@@ -57,6 +57,26 @@ impl Default for SafetyConfig {
     }
 }
 
+impl SafetyConfig {
+    /// These limits for an account whose money is not rupees: the limits in
+    /// rupees are left out, never read as another currency, and what is a
+    /// share or a percentage stays. A price guard that was in rupees alone
+    /// becomes the starting percentage.
+    #[must_use]
+    pub fn outside_rupees(self) -> Self {
+        Self {
+            pnl_kill_rupees: None,
+            price_guard_inr: Decimal::ZERO,
+            price_deviation_pct: if self.price_deviation_pct == 0.0 {
+                order::DEFAULT_PRICE_DEVIATION_PCT
+            } else {
+                self.price_deviation_pct
+            },
+            ..self
+        }
+    }
+}
+
 /// Why a configuration was refused. Fields are named as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {

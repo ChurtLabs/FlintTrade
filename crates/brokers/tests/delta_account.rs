@@ -70,6 +70,15 @@ const WALLETS: &str = r#"[
     {"id":2,"asset_id":3,"asset_symbol":"USD","user_id":42,"balance":"1200.5","available_balance":"1000.25","blocked_margin":"200.25"},
     {"id":3,"asset_id":5,"asset_symbol":"ETH","user_id":42,"balance":"0","available_balance":"0","blocked_margin":"0"}]"#;
 
+const FUTURE: &str = r#"{"id":27,"symbol":"BTCUSD","contract_type":"perpetual_futures",
+    "notional_type":"vanilla","contract_value":"0.001","initial_margin":"0.5",
+    "initial_margin_scaling_factor":"0.0000025","quoting_asset":{"symbol":"USD"},
+    "settling_asset":{"symbol":"USD"}}"#;
+const OPTION: &str = r#"{"id":31,"symbol":"C-BTC-90000-310127","contract_type":"call_options",
+    "notional_type":"vanilla","contract_value":"0.001","initial_margin":"1",
+    "initial_margin_scaling_factor":"0","quoting_asset":{"symbol":"USD"},
+    "settling_asset":{"symbol":"USD"}}"#;
+
 // ---------------------------------------------------------------- sign-in
 
 #[test]
@@ -159,6 +168,99 @@ fn funds_are_the_dollar_wallet_and_say_so() {
     let server = stand_in(&[(200, &ok(r#"[{"asset_symbol":"USD","user_id":42}]"#))]);
     let funds = run(server.delta().funds(&session()));
     assert_eq!(funds.err(), Some(ReadError::Unreadable), "never zero");
+}
+
+/// One entry of the wallet's history.
+fn moved(id: u64, amount: &str, balance: &str, at: &str) -> String {
+    format!(
+        r#"{{"id":{id},"amount":"{amount}","balance":"{balance}","transaction_type":"cashflow",
+            "asset_id":3,"created_at":"{at}"}}"#
+    )
+}
+
+#[test]
+fn the_days_first_money_is_the_balance_before_midnight() {
+    let before = moved(7, "10", "1000", "2026-12-28T15:00:00Z");
+    // Entries of the day, in any order: 1000 - 4.5, then to the wallet's 1200.5.
+    let (first, last) = (
+        moved(8, "-4.5", "995.5", "2026-12-28T20:00:00Z"),
+        moved(9, "205", "1200.5", "2026-12-29T01:00:00Z"),
+    );
+    let opening = |answers: &[(u16, String)]| {
+        let mut all = vec![(200, ok(WALLETS))];
+        all.extend_from_slice(answers);
+        let all: Vec<(u16, &str)> = all.iter().map(|(code, body)| (*code, &**body)).collect();
+        let server = stand_in(&all);
+        let account = server.delta();
+        let funds = run(account.funds(&session())).expect("funds");
+        assert_eq!(funds.available, number("1000.25"));
+        (funds.opening, server.sent())
+    };
+    for today in [format!("[{first},{last}]"), format!("[{last},{first}]")] {
+        let (told, sent) = opening(&[
+            (200, page(&today, "null")),
+            (200, page(&format!("[{before}]"), r#""more""#)),
+        ]);
+        assert_eq!(told, Some(number("1000")));
+        assert!(
+            sent[1].starts_with(&format!(
+                "GET /v2/wallet/transactions?asset_ids=3&start_time={DAY}&page_size="
+            )),
+            "{}",
+            sent[1]
+        );
+        assert!(sent[2].contains("asset_ids=3&end_time=1798482599999999&page_size=1 "));
+    }
+    // A fee written without its sign adds up as well.
+    let bare = moved(8, "4.5", "995.5", "2026-12-28T20:00:00Z");
+    let (told, _) = opening(&[
+        (200, page(&format!("[{bare},{last}]"), "null")),
+        (200, page(&format!("[{before}]"), "null")),
+    ]);
+    assert_eq!(told, Some(number("1000")));
+    // Nothing moved today.
+    let still = moved(7, "10", "1200.5", "2026-12-28T15:00:00Z");
+    let (told, _) = opening(&[
+        (200, page("[]", "null")),
+        (200, page(&format!("[{still}]"), "null")),
+    ]);
+    assert_eq!(told, Some(number("1200.5")));
+
+    // What does not add up is not given.
+    let gap = moved(7, "10", "900", "2026-12-28T15:00:00Z");
+    let late = moved(7, "10", "1000", "2026-12-28T20:00:00Z");
+    for (today, before) in [
+        (format!("[{first},{last}]"), format!("[{gap}]")),
+        (format!("[{first},{last}]"), format!("[{late}]")),
+        (format!("[{first},{last}]"), "[]".to_owned()),
+        (format!("[{first}]"), format!("[{before}]")),
+        ("[]".to_owned(), format!("[{before}]")),
+        (r#"[{"id":8}]"#.to_owned(), format!("[{before}]")),
+    ] {
+        let (told, _) = opening(&[(200, page(&today, "null")), (200, page(&before, "null"))]);
+        assert_eq!(told, None, "{today} {before}");
+    }
+    let refused = r#"{"success":false,"error":{"code":"internal"}}"#.to_owned();
+    assert_eq!(opening(&[(500, refused)]).0, None);
+}
+
+#[test]
+fn the_days_first_money_is_worked_out_once_a_day() {
+    let still = moved(7, "10", "1200.5", "2026-12-28T15:00:00Z");
+    let (none, before) = (page("[]", "null"), page(&format!("[{still}]"), "null"));
+    let wallets = ok(WALLETS);
+    let server = stand_in(&[
+        (200, &wallets),
+        (200, &none),
+        (200, &before),
+        (200, &wallets),
+    ]);
+    let account = server.delta();
+    for _ in 0..2 {
+        let funds = run(account.funds(&session())).expect("funds");
+        assert_eq!(funds.opening, Some(number("1200.5")));
+    }
+    assert_eq!(server.sent().len(), 4);
 }
 
 #[test]
@@ -377,7 +479,7 @@ fn trades_keep_their_exact_price() {
             "created_at":"1798518600000000"}]"#,
         "null",
     );
-    let server = stand_in(&[(200, &fills)]);
+    let server = stand_in(&[(200, &fills), (200, &ok(FUTURE))]);
     let book = run(server.delta().trades(&session())).expect("trades");
     let [contract, coin] = book.rows.as_slice() else {
         panic!("two fills")
@@ -399,6 +501,9 @@ fn trades_keep_their_exact_price() {
         Some("2026-12-29T04:31:00.5Z")
     );
     assert_eq!((coin.trade_id.as_str(), coin.product), ("8", Product::Cnc));
+    assert_eq!(contract.multiplier, Some(number("0.001")));
+    assert_eq!(coin.multiplier, None);
+    assert!(server.sent()[1].starts_with("GET /v2/products/BTCUSD "));
     let sent = &server.sent()[0];
     let asked = format!("GET /v2/fills?start_time={DAY}&page_size=50 ");
     assert!(sent.starts_with(&asked), "{sent}");
@@ -451,11 +556,14 @@ fn each_failure_says_what_to_do_about_it() {
 // ----------------------------------------------- what an order's checks read
 
 #[test]
-fn a_price_is_the_last_trade_and_a_closed_contract_has_none() {
+fn a_price_is_the_last_trade_beside_the_mark_at_midnight() {
+    let ticker = ok(r#"{"symbol":"BTCUSD","close":94950.5,"open":94000,"mark_price":"94942.9"}"#);
     let server = stand_in(&[
+        (200, &ticker),
         (
             200,
-            &ok(r#"{"symbol":"BTCUSD","close":94950.5,"open":94000,"mark_price":"94942.9"}"#),
+            &ok(r#"[{"time":1798482660,"open":2,"close":3},
+                {"time":1798482600,"open":"94100.5","high":5,"low":1,"close":4}]"#),
         ),
         (404, r#"{"success":false,"error":{"code":"not_found"}}"#),
     ]);
@@ -463,17 +571,42 @@ fn a_price_is_the_last_trade_and_a_closed_contract_has_none() {
     let prices = run(server.delta().prices(&session(), &keys)).expect("prices");
     assert_eq!(prices.len(), 1);
     assert_eq!(prices["BTCUSD"].last, number("94950.5"));
-    // Delta trades round the clock: its `open` is no day's close.
-    assert_eq!(prices["BTCUSD"].previous_close, None);
+    // Delta trades round the clock, and the day here is India's: what was
+    // carried into it counts from the mark price as it began.
+    assert_eq!(prices["BTCUSD"].previous_close, Some(number("94100.5")));
     assert!(server.sent()[0].starts_with("GET /v2/tickers/BTCUSD "));
+    assert!(
+        server.sent()[1].starts_with(
+            "GET /v2/history/candles?resolution=1m&symbol=MARK%3ABTCUSD\
+             &start=1798482600&end=1798482660 "
+        ),
+        "{}",
+        server.sent()[1]
+    );
+}
+
+#[test]
+fn a_contract_with_no_mark_at_midnight_has_no_close() {
+    let ticker = ok(r#"{"symbol":"BTCUSD","close":94950.5}"#);
+    for (code, candles) in [
+        (200, ok("[]")),
+        (200, ok(r#"[{"time":1798482660,"open":2,"close":3}]"#)),
+        (
+            500,
+            r#"{"success":false,"error":{"code":"internal"}}"#.to_owned(),
+        ),
+    ] {
+        let server = stand_in(&[(200, &ticker), (code, &candles)]);
+        let prices = run(server.delta().prices(&session(), &["BTCUSD".to_owned()]));
+        let prices = prices.expect("prices");
+        assert_eq!(prices["BTCUSD"].last, number("94950.5"));
+        assert_eq!(prices["BTCUSD"].previous_close, None, "{candles}");
+    }
 }
 
 #[test]
 fn what_delta_does_not_give_is_said_not_guessed() {
     let account = nobody();
-    let option = ["C-BTC-90000-310127".to_owned()];
-    let greeks = run(account.greeks(&session(), &option));
-    assert_eq!(greeks, Err(ReadError::Unsupported));
     assert!(
         run(account.greeks(&session(), &[]))
             .expect("none")
@@ -481,15 +614,103 @@ fn what_delta_does_not_give_is_said_not_guessed() {
     );
     let index = run(account.index_contracts(&session(), "NIFTY", date!(2026 - 12 - 29)));
     assert_eq!(index.err(), Some(ReadError::Unsupported));
+}
+
+#[test]
+fn an_options_greeks_count_a_contract_as_no_less_than_one() {
+    let ticker = ok(r#"{"symbol":"C-BTC-90000-310127","close":900,
+        "greeks":{"delta":"0.52","gamma":"0.1","rho":"0","theta":"-9","vega":"61.5"}}"#);
+    let option = ["C-BTC-90000-310127".to_owned()];
+    let large = OPTION.replace(r#""0.001""#, r#""10""#);
+    for (contract, count) in [(OPTION, 1.0), (large.as_str(), 10.0)] {
+        let server = stand_in(&[(200, &ok(contract)), (200, &ticker)]);
+        let greeks = run(server.delta().greeks(&session(), &option)).expect("greeks");
+        let greek = greeks[&option[0]];
+        assert!((greek.delta - 0.52 * count).abs() < 1e-9, "{greek:?}");
+        assert!((greek.vega - 61.5 * count).abs() < 1e-9, "{greek:?}");
+    }
+    // One without them is left out, so the order's check says so.
+    let bare = ok(r#"{"symbol":"C-BTC-90000-310127","close":900,"greeks":null}"#);
+    let server = stand_in(&[(200, &ok(OPTION)), (200, &bare)]);
+    let greeks = run(server.delta().greeks(&session(), &option)).expect("greeks");
+    assert!(greeks.is_empty());
+}
+
+/// The margin of one order on `contract`, with what was asked for it.
+fn margin(
+    contract: &str,
+    leverage: u32,
+    ticker: &str,
+    (side, units, price): (Side, i64, Option<&str>),
+) -> (Result<String, ReadError>, Vec<String>) {
+    let leverage = ok(&format!(
+        r#"{{"leverage":{leverage},"order_margin":"0","product_id":27}}"#
+    ));
+    let server = stand_in(&[
+        (200, &ok(contract)),
+        (200, &ok(WALLETS)),
+        (200, &leverage),
+        (200, &ok(ticker)),
+    ]);
     let order = MarginFor {
         instrument: "BTCUSD".to_owned(),
-        side: Side::Buy,
+        side,
         product: Product::Nrml,
-        units: 1,
-        price: None,
+        units,
+        price: price.map(number),
     };
-    assert_eq!(
-        run(account.margin(&session(), &order)),
-        Err(ReadError::Unsupported)
-    );
+    let margin = run(server.delta().margin(&session(), &order));
+    (
+        margin.map(|margin| margin.normalize().to_string()),
+        server.sent(),
+    )
+}
+
+#[test]
+fn a_new_orders_margin_is_worked_out_from_the_accounts_leverage() {
+    let ticker = r#"{"symbol":"BTCUSD","close":89990,"mark_price":"90000"}"#;
+    // Ten contracts of a thousandth of a coin at 90,000: 900 dollars.
+    let (told, sent) = margin(FUTURE, 10, ticker, (Side::Buy, 10, Some("89000")));
+    assert_eq!(told, Ok("90".to_owned()));
+    assert!(sent[2].starts_with("GET /v2/products/27/orders/leverage "));
+    // A limit above the market is filled at up to its own price.
+    let (told, _) = margin(FUTURE, 10, ticker, (Side::Sell, 10, Some("100000")));
+    assert_eq!(told, Ok("100".to_owned()));
+    // Delta's own least for so large an order: 0.5% and 0.0000025% a dollar.
+    let (told, _) = margin(FUTURE, 200, ticker, (Side::Buy, 10_000, None));
+    assert_eq!(told, Ok("24750".to_owned()));
+}
+
+#[test]
+fn a_bought_option_costs_its_price_and_a_sold_one_its_coins_part() {
+    let ticker = r#"{"symbol":"C","close":910,"mark_price":"900","spot_price":"90000"}"#;
+    let (told, _) = margin(OPTION, 50, ticker, (Side::Buy, 10, Some("1000")));
+    assert_eq!(told, Ok("10".to_owned()));
+    // 2% of 900 dollars, and the 9 it could be bought back at.
+    let (told, _) = margin(OPTION, 50, ticker, (Side::Sell, 10, Some("800")));
+    assert_eq!(told, Ok("27".to_owned()));
+}
+
+#[test]
+fn a_margin_that_cannot_be_worked_out_is_said_not_guessed() {
+    let ticker = r#"{"symbol":"BTCUSD","close":89990,"mark_price":"90000"}"#;
+    let order = (Side::Buy, 10, Some("89000"));
+    for (from, to) in [
+        ("perpetual_futures", "move_options"),
+        ("vanilla", "inverse"),
+        (
+            r#""settling_asset":{"symbol":"USD"}"#,
+            r#""settling_asset":{"symbol":"BTC"}"#,
+        ),
+        (r#""contract_value":"0.001""#, r#""contract_value":"0""#),
+        (r#"{"symbol":"USD"}"#, r#"{"symbol":"USDT"}"#),
+    ] {
+        let (told, _) = margin(&FUTURE.replace(from, to), 10, ticker, order);
+        assert_eq!(told, Err(ReadError::Unsupported), "{to}");
+    }
+    let (told, _) = margin(FUTURE, 0, ticker, order);
+    assert_eq!(told, Err(ReadError::Unreadable));
+    let unmarked = r#"{"symbol":"BTCUSD","close":89990}"#;
+    let (told, _) = margin(FUTURE, 10, unmarked, order);
+    assert_eq!(told, Err(ReadError::Unreadable));
 }
