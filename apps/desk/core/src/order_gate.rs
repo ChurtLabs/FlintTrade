@@ -163,6 +163,8 @@ pub enum Source {
     Hotkey,
     /// One leg of a basket, which Live does not take yet.
     Basket,
+    /// A share or its future, placed as one with the other.
+    Pair,
 }
 
 /// An order on its way to the gate. The gate, not the widget, decides
@@ -305,6 +307,9 @@ pub enum Refusal {
     /// A basket's leg in Live, which would leave half a spread if one leg
     /// were refused.
     BasketInLive,
+    /// A share and its future at once in Live, where a broker could fill one
+    /// of them alone.
+    PairInLive,
     /// The lots were outside [`MIN_LOTS`]..=[`max_lots`].
     Lots(u32),
     /// The shares were outside [`MIN_LOTS`]..=[`MOST_SHARES`].
@@ -442,6 +447,7 @@ impl Refusal {
             Self::NoMode => desk::REFUSED_NO_MODE,
             Self::NoAccount => live_words::NO_ACCOUNT,
             Self::BasketInLive => live_words::NO_BASKET,
+            Self::PairInLive => live_words::NO_PAIR,
             Self::Lots(_) => desk::REFUSED_LOTS,
             Self::Shares(_) => desk::REFUSED_SHARES,
             Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
@@ -664,6 +670,28 @@ pub fn order_gate(
         priced,
         account.holds(mode),
     );
+    let price = decided
+        .as_ref()
+        .map(|ticket| ticket.price)
+        .map_err(|why| *why);
+    let id = journal(order, mode, price, placed, account);
+    match decided {
+        Ok(ticket) => Decision::Send {
+            id,
+            ticket: Box::new(ticket),
+        },
+        Err(refusal) => Decision::Refused(refusal),
+    }
+}
+
+/// Writes `order`'s line: sent at a price, or refused. Returns its number.
+fn journal(
+    order: &DeskOrder,
+    mode: Option<Mode>,
+    decided: Result<Decimal, Refusal>,
+    placed: IstDateTime,
+    account: &mut Account,
+) -> u64 {
     let Intent::Trade {
         instrument,
         side,
@@ -671,10 +699,6 @@ pub fn order_gate(
     } = order.intent;
     let id = account.next_id;
     account.next_id += 1;
-    let (outcome, price) = match &decided {
-        Ok(ticket) => (Outcome::Sent, Some(ticket.price)),
-        Err(refusal) => (Outcome::Refused(*refusal), None),
-    };
     account.note(Entry {
         id,
         placed,
@@ -684,16 +708,52 @@ pub fn order_gate(
         side,
         lots,
         product: order.product,
-        price,
-        outcome,
+        price: decided.ok(),
+        outcome: match decided {
+            Ok(_) => Outcome::Sent,
+            Err(refusal) => Outcome::Refused(refusal),
+        },
         answered: None,
     });
+    id
+}
+
+/// What the engine or the live market says of one order: whether the
+/// session is confirmed, and the order as it would go.
+pub type LookedAt = (Result<(), Blocked>, Result<Ticket, PriceRefusal>);
+
+/// [`order_gate`] for a share and its future, which go as one: both pass, or
+/// neither is sent and both are journalled with the refusal.
+///
+/// # Errors
+///
+/// The first refusal.
+pub fn pair_gate(
+    orders: &[DeskOrder; 2],
+    mode: Option<Mode>,
+    [first, second]: [LookedAt; 2],
+    placed: IstDateTime,
+    account: &mut Account,
+) -> Result<[(u64, Ticket); 2], Refusal> {
+    let halt = account.holds(mode);
+    let [share, future] = orders;
+    let decided = decide(crate::LIVE_OPEN, share, mode, first.0, first.1, halt).and_then(|one| {
+        decide(crate::LIVE_OPEN, future, mode, second.0, second.1, halt).map(|other| [one, other])
+    });
     match decided {
-        Ok(ticket) => Decision::Send {
-            id,
-            ticket: Box::new(ticket),
-        },
-        Err(refusal) => Decision::Refused(refusal),
+        Ok([one, other]) => Ok([
+            (journal(share, mode, Ok(one.price), placed, account), one),
+            (
+                journal(future, mode, Ok(other.price), placed, account),
+                other,
+            ),
+        ]),
+        Err(refusal) => {
+            for order in orders {
+                journal(order, mode, Err(refusal), placed, account);
+            }
+            Err(refusal)
+        }
     }
 }
 
@@ -731,11 +791,11 @@ pub(crate) fn decide(
     // No mode sends nothing, and neither does Live while it is locked.
     match mode {
         Some(Mode::Practice) => {}
-        Some(Mode::Live) if live_open => {
-            if order.source == Source::Basket {
-                return Err(Refusal::BasketInLive);
-            }
-        }
+        Some(Mode::Live) if live_open => match order.source {
+            Source::Basket => return Err(Refusal::BasketInLive),
+            Source::Pair => return Err(Refusal::PairInLive),
+            Source::Button | Source::Hotkey => {}
+        },
         _ => return Err(Refusal::NoMode),
     }
     check.map_err(Refusal::Practice)?;
@@ -953,6 +1013,51 @@ mod tests {
         reading: Option<practice_view::ModeReading>,
     ) -> Result<(), Blocked> {
         practice_view::check(signed_in, reading.as_ref(), placed())
+    }
+
+    #[test]
+    fn a_pair_is_journalled_whole_and_refused_whole() {
+        let one = |lots| {
+            let mut order = trade(CALL, Side::Buy, lots);
+            order.source = Source::Pair;
+            order
+        };
+        let looked = |order: &DeskOrder| (confirmed(), ticket_of(&live(), order, placed()));
+        let sent = |orders: [DeskOrder; 2], mode, account: &mut Account| {
+            let looks = [looked(&orders[0]), looked(&orders[1])];
+            pair_gate(&orders, mode, looks, placed(), account)
+        };
+        let mut account = Account::default();
+        let passed = sent([one(1), one(2)], Some(Mode::Practice), &mut account).expect("both");
+        assert_ne!(passed[0].0, passed[1].0);
+        assert_eq!([passed[0].1.lots, passed[1].1.lots], [1, 2]);
+        assert_eq!(account.journal().len(), 2);
+        // The second is over the size limit, so neither goes.
+        let mut account = Account::default();
+        let refused = sent(
+            [one(1), one(START_LOTS + 1)],
+            Some(Mode::Practice),
+            &mut account,
+        );
+        assert!(refused.is_err());
+        let outcomes: Vec<_> = account
+            .journal()
+            .iter()
+            .map(|entry| entry.outcome.clone())
+            .collect();
+        assert_eq!(outcomes.len(), 2);
+        assert!(
+            outcomes
+                .iter()
+                .all(|one| matches!(one, Outcome::Refused(_)))
+        );
+        // No broker takes two as one, whatever else holds.
+        let order = one(1);
+        let (check, priced) = looked(&order);
+        assert_eq!(
+            decide(true, &order, Some(Mode::Live), check, priced, None),
+            Err(Refusal::PairInLive)
+        );
     }
 
     /// A close goes past a halt and the desk's size limit, marked for the

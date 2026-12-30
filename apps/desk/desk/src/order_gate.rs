@@ -4,13 +4,18 @@
 //! on the background executor, and says every refusal and answer as a
 //! notice. The kill switch and the MTM breaker are said here too.
 
-use flinttrade_core::{Decimal, codes::Mode, ist::IstDateTime};
+use flinttrade_core::{
+    Decimal,
+    codes::{Mode, Side},
+    ist::IstDateTime,
+};
 use flinttrade_store::notices::Category;
 use flinttrade_view::{
     en_in,
     practice::{self as practice_view, Blocked},
     words::{
-        self, cancel as cancel_words, desk, live_order as live_words, practice as practice_words,
+        self, arbitrage as pair_words, cancel as cancel_words, desk, live_order as live_words,
+        practice as practice_words,
     },
 };
 use gpui_kit::component::notification::Notification;
@@ -396,6 +401,7 @@ pub fn send(
         Source::Button => "button",
         Source::Hotkey => "hotkey",
         Source::Basket => "basket",
+        Source::Pair => "pair",
     };
     let mode_word = mode.map_or(words::top_bar::NO_MODE, words::mode);
     let (id, ticket) = match decision {
@@ -465,6 +471,138 @@ pub fn send(
             outcome
         })
     }))
+}
+
+/// What the desk says once the engine has answered for a share and its
+/// future, `tickets`: one notice for both.
+#[must_use]
+pub fn pair_event(tickets: &[Ticket; 2], outcomes: &[Outcome; 2]) -> Event {
+    let [share, _] = tickets;
+    let refused = outcomes.iter().find_map(|outcome| match outcome {
+        Outcome::EngineRefused(why) if why != pair_words::OTHER_REFUSED => {
+            Some(outcome.words(Some(Mode::Practice)))
+        }
+        Outcome::Refused(refusal) => Some(refusal.words().to_owned()),
+        _ => None,
+    });
+    let (tone, title, text) = match outcomes {
+        [
+            Outcome::Filled { warning: one, .. },
+            Outcome::Filled { warning: other, .. },
+        ] => {
+            let open = share.side == Side::Buy;
+            let units = en_in::quantity(i64::try_from(share.quantity()).unwrap_or(i64::MAX));
+            let warning = and_warning(one, other);
+            let text = and_warning(
+                &pair_words::placed(&share.symbol, &units, open),
+                warning.trim(),
+            );
+            let title = if open {
+                pair_words::OPENED
+            } else {
+                pair_words::CLOSED
+            };
+            (placed_tone(warning.trim()), title, text)
+        }
+        _ => match refused {
+            Some(why) => (
+                Tone::Error,
+                pair_words::NOT_PLACED,
+                format!("{}: {why}", share.symbol),
+            ),
+            None => (
+                Tone::Warning,
+                pair_words::UNKNOWN,
+                format!("{}: {}", share.symbol, pair_words::UNKNOWN_DETAIL),
+            ),
+        },
+    };
+    Event::new(Category::Orders, tone, title, text).link(WidgetKind::Orders)
+}
+
+/// Hands a share's order and its future's to [`pair_gate`], and sends both to
+/// the engine as one when it passes them: it places both or neither, in
+/// Practice only. Refusals and the answer are said and journalled as
+/// [`submit`]'s are.
+pub fn submit_pair(orders: &[DeskOrder; 2], window: &mut Window, cx: &mut App) {
+    let desk = Desk::global(cx);
+    let (account, practice, engine) = {
+        let d = desk.read(cx);
+        (d.account.clone(), d.practice.clone(), d.engine.clone())
+    };
+    watch_breaker(Some(window), cx);
+    let now = crate::engine::now_ist();
+    let mode = practice.read(cx).mode();
+    let looked = [0, 1].map(|leg| looked_at(&orders[leg], now, cx));
+    let gated = account.update(cx, |a, cx| {
+        let gated = pair_gate(orders, mode, looked, crate::top_bar::now(), a);
+        cx.notify();
+        gated
+    });
+    let refuse = |refusal: Refusal, window: &mut Window, cx: &mut App| {
+        logbook::note(&format!("order: pair refused: {refusal:?}; nothing sent"));
+        notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
+    };
+    let [(first, share), (second, future)] = match gated {
+        Ok(passed) => passed,
+        Err(refusal) => return refuse(refusal, window, cx),
+    };
+    let ids = [first, second];
+    let tickets = [share, future];
+    let keep = move |outcomes: &[Outcome; 2], account: &mut Account| {
+        for (id, outcome) in ids.into_iter().zip(outcomes) {
+            account.answer(id, outcome.clone(), crate::engine::now_ist());
+        }
+    };
+    let signed_out = Refusal::Practice(Blocked::SignedOut);
+    let Some(reader) = engine.read(cx).reader() else {
+        let outcome = Outcome::Refused(signed_out);
+        account.update(cx, |a, cx| {
+            keep(&[outcome.clone(), outcome], a);
+            cx.notify();
+        });
+        return refuse(signed_out, window, cx);
+    };
+    for ticket in &tickets {
+        logbook::note(&format!(
+            "order: sent as one of a pair: {} {} x {} at {}",
+            ticket.side.code(),
+            ticket.symbol,
+            ticket.quantity(),
+            ticket.price
+        ));
+    }
+    let Reader {
+        client,
+        session,
+        generation,
+    } = reader;
+    let job = cx.background_executor().spawn({
+        let tickets = tickets.clone();
+        async move { client.place_pair(&session, &tickets) }
+    });
+    cx.spawn(async move |cx| {
+        let result = job.await;
+        cx.update(|cx| {
+            let outcomes = match &result {
+                Ok(answers) => answers.clone().map(Outcome::of),
+                Err(error) => {
+                    engine.update(cx, |link, cx| link.read_failed(generation, error, cx));
+                    let outcome = sent_outcome(&Err(error.clone()));
+                    let outcome = outcome.unwrap_or(Outcome::Refused(signed_out));
+                    [outcome.clone(), outcome]
+                }
+            };
+            account.update(cx, |a, cx| {
+                keep(&outcomes, a);
+                cx.notify();
+            });
+            logbook::note(&format!("order: pair answer: {outcomes:?}"));
+            crate::app::say_in_main(pair_event(&tickets, &outcomes), cx);
+            practice.update(cx, |p, cx| p.read_again(cx));
+        });
+    })
+    .detach();
 }
 
 /// What the desk says about the cancel of an order for `symbol`.
@@ -987,7 +1125,16 @@ mod tests {
         assert_eq!(stops.matches(".cancel_kept(").count(), 1);
         assert_eq!(stops.matches(".turn_loss_exit(").count(), 1);
         assert_eq!(stops.matches("stops.send(send, cx)").count(), 1);
-        assert_eq!(client.matches("Method::Post").count(), 22);
+        assert_eq!(client.matches("Method::Post").count(), 23);
+        // A share and its future at once: the engine places both or neither,
+        // in Practice alone, and the gate alone sends them.
+        assert_eq!(client.matches("path: route::ORDER_PAIR,").count(), 1);
+        assert_eq!(
+            include_str!("order_gate.rs")
+                .matches(concat!(".place", "_pair("))
+                .count(),
+            1
+        );
         // It also has a broker work out what a basket needs: nothing is sent.
         assert_eq!(client.matches("self.local_send(").count(), 4);
         for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE", "BASKET_MARGIN"] {
@@ -1051,7 +1198,7 @@ mod tests {
         assert_eq!(client.matches("GroupChange::Set(body) =>").count(), 1);
         let group = include_str!("panels/group_stop.rs");
         assert_eq!(group.matches(".change_group_stop(").count(), 1);
-        assert_eq!(client.matches("mode: Some(Mode::Practice)").count(), 3);
+        assert_eq!(client.matches("mode: Some(Mode::Practice)").count(), 4);
         // The order says the mode its ticket was made for.
         assert_eq!(client.matches("mode: Some(ticket.mode())").count(), 1);
         // A saved strategy's start and stop share one sender, marked
@@ -1076,6 +1223,7 @@ mod tests {
         let routes = include_str!("../../../../crates/view/src/engine.rs");
         for one in [
             "place",
+            "pair",
             "cancel",
             "unclear",
             "settle",
@@ -1089,7 +1237,7 @@ mod tests {
             let one = format!("\"/api/v1/orders/{one}\"");
             assert_eq!(routes.matches(&one).count(), 1, "{one}");
         }
-        assert_eq!(routes.matches("/api/v1/orders").count(), 10);
+        assert_eq!(routes.matches("/api/v1/orders").count(), 11);
         for (name, text) in [("routes", routes), ("client", client), ("order", order)] {
             for route in [
                 "placeorder",
@@ -1142,6 +1290,41 @@ mod tests {
             assert!(!text.contains("engine::client"));
         }
         assert_eq!(ticket.matches("order_gate::submit(").count(), 1);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_pair_has_one_notice() {
+        let leg = |side, lots| {
+            let order = trade(CALL, side, lots);
+            ticket_of(&live(), &order, placed()).expect("ticket")
+        };
+        let filled = || Outcome::Filled {
+            order_id: "1".to_owned(),
+            warning: String::new(),
+        };
+        let opened = [leg(Side::Buy, 1), leg(Side::Sell, 1)];
+        let closed = [leg(Side::Sell, 1), leg(Side::Buy, 1)];
+        for (tickets, title) in [(&opened, pair_words::OPENED), (&closed, pair_words::CLOSED)] {
+            let event = pair_event(tickets, &[filled(), filled()]);
+            assert_eq!((event.tone, event.title.as_str()), (Tone::Info, title));
+        }
+        // The reason is the refused one's own, wherever it stands.
+        let refused = |why: &str| Outcome::EngineRefused(why.to_owned());
+        let both = [
+            refused(pair_words::OTHER_REFUSED),
+            refused("Too little money"),
+        ];
+        let event = pair_event(&opened, &both);
+        assert_eq!(
+            (event.tone, event.title.as_str()),
+            (Tone::Error, pair_words::NOT_PLACED)
+        );
+        assert!(event.body.ends_with("Too little money"), "{}", event.body);
+        let event = pair_event(&opened, &[Outcome::Unknown, Outcome::Unknown]);
+        assert_eq!(
+            (event.tone, event.title.as_str()),
+            (Tone::Warning, pair_words::UNKNOWN)
+        );
     }
 
     #[::core::prelude::v1::test]

@@ -193,7 +193,7 @@ impl Shared {
         expiries.dedup();
         let expiry = ask.expiry.or_else(|| expiries.first().copied());
         let Some(expiry) = expiry.filter(|expiry| expiries.contains(expiry)) else {
-            return refuse(StatusCode::NOT_FOUND, "arbitrage_expiry_unknown");
+            return refuse(StatusCode::NOT_FOUND, "no_such_expiry");
         };
         let rows = rows(&listed, expiry);
         let taken = match self.take(expiry, &rows).await {

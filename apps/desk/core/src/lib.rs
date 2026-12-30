@@ -14,6 +14,8 @@
 //! - [`risk_limits`]: the engine's order limits as Settings changes them.
 //! - [`results_moves`]: how far a share moved on its results days, and how
 //!   far its options are priced to move.
+//! - [`arbitrage`]: a share held with its own future sold, and the two
+//!   orders that open or close one.
 //! - [`live_check`]: the Live orders that need the person: no clear answer,
 //!   or no stop at the exchange.
 //! - [`practice_order`]: a Practice order as the engine's place route
@@ -37,6 +39,7 @@
 //! README.md for what is still to move.
 
 pub mod analytics;
+pub mod arbitrage;
 pub mod basket;
 pub mod basket_margin;
 pub mod broker_works;

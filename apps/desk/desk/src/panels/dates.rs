@@ -571,7 +571,7 @@ fn coming(
 }
 
 /// `Dividend, ₹8.50 a share`, without the record day.
-fn what(row: &DatedEvent) -> String {
+pub(super) fn what(row: &DatedEvent) -> String {
     if let Some(change) = &row.event.shares {
         return w::turns(&row.event.title(), change.before, change.after);
     }

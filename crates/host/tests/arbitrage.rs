@@ -271,7 +271,7 @@ async fn says_why_there_is_no_table() {
     // Not a day any future expires on, and one that expires today.
     for day in ["2027-01-20", "2026-12-30"] {
         let (status, why) = code(&format!("expiry={day}")).await;
-        assert_eq!((status, why.as_str()), (404, "arbitrage_expiry_unknown"));
+        assert_eq!((status, why.as_str()), (404, "no_such_expiry"));
     }
     assert_eq!(code("account=nobody:main").await.0, 400);
     let (status, _) = send(

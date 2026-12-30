@@ -12,6 +12,7 @@ use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::StrategyFile;
 use flinttrade_view::agent::{AgentEvent, AgentRun, AgentStart, AgentState};
+use flinttrade_view::arbitrage::ArbitrageTable;
 use flinttrade_view::basket_margin::BasketMargin;
 use flinttrade_view::brief::{BriefQuestion, KeptBrief};
 use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
@@ -2275,6 +2276,40 @@ impl Client {
             .ok_or(LinkError::SessionEnded)
     }
 
+    /// Sends a share's order and its future's to the engine as one, marked
+    /// Practice: it places both or neither.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was placed.
+    pub fn place_pair(
+        &self,
+        session: &Session,
+        tickets: &[Ticket; 2],
+    ) -> Result<[OrderAnswer; 2], LinkError> {
+        let body = practice_order::pair_body(tickets);
+        let sent = http::send(
+            self.address,
+            &Request {
+                method: Method::Post,
+                path: route::ORDER_PAIR,
+                bearer: Some(session.bearer.as_str()),
+                json: Some(&body),
+                content_type: None,
+                mode: Some(Mode::Practice),
+                once: None,
+            },
+            self.broker_limits(),
+        );
+        let answer = match sent {
+            Ok(answer) => answer,
+            Err(Failure::NotRunning) => return Err(LinkError::NotRunning),
+            // It went out; whether the engine placed them is not known.
+            Err(_) => return Ok([OrderAnswer::Unknown, OrderAnswer::Unknown]),
+        };
+        practice_order::read_pair(answer.status, &answer.body).ok_or(LinkError::SessionEnded)
+    }
+
     /// Asks the engine to cancel one order, once.
     ///
     /// # Errors
@@ -2424,6 +2459,18 @@ impl Client {
     ) -> Result<CompanyRead<PriceCommodities>, LinkError> {
         let answer = self.files_get(route::PRICE_CURRENCIES, session)?;
         company_read_of(&answer, "currencies")
+    }
+
+    /// What each share's future stands above it, at what `account` pays, for
+    /// the futures that expire on `expiry` or the nearest ones.
+    pub fn price_arbitrage(
+        &self,
+        session: &Session,
+        account: &str,
+        expiry: Option<Date>,
+    ) -> Result<CompanyRead<ArbitrageTable>, LinkError> {
+        let answer = self.files_get(&route::price_arbitrage(account, expiry), session)?;
+        company_read_of(&answer, "arbitrage")
     }
 
     /// The IPOs at `stage`.

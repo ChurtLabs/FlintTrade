@@ -762,7 +762,7 @@ mod tests {
             assert_eq!(found, silent, "{name}");
         }
         let gate = include_str!("order_gate.rs");
-        assert_eq!(gate.matches("say_in_main(").count(), 3);
+        assert_eq!(gate.matches("say_in_main(").count(), 4);
     }
 
     fn at(day: u8, h: u8, m: u8, s: u8) -> IstDateTime {
