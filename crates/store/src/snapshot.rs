@@ -34,7 +34,7 @@ use time::macros::format_description;
 use crate::lease::WorkspaceLease;
 use crate::sqlite;
 use crate::swap::{self, Change};
-use crate::workspace::{BACKUPS_DIR, SNAPSHOTS_DIR, UPDATES_DIR};
+use crate::workspace::{BACKUPS_DIR, PYTHON_BOX_DIR, SNAPSHOTS_DIR, UPDATES_DIR};
 
 /// The manifest's file name inside a snapshot.
 const MANIFEST: &str = "manifest.json";
@@ -45,7 +45,13 @@ const FORMAT: u32 = 1;
 /// takes them when asked for prices.
 const PRICES: [&str; 2] = ["recordings", "candles"];
 /// Top-level workspace entries neither a snapshot nor a backup copies.
-const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, BACKUPS_DIR, UPDATES_DIR, "logs"];
+const SKIPPED_TOP: &[&str] = &[
+    SNAPSHOTS_DIR,
+    BACKUPS_DIR,
+    UPDATES_DIR,
+    "logs",
+    PYTHON_BOX_DIR,
+];
 /// File-name endings a snapshot leaves out: locks and SQLite sidecars.
 const SKIPPED_SUFFIXES: &[&str] = &[".lock", "-wal", "-shm", "-journal"];
 

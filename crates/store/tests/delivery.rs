@@ -3,7 +3,7 @@
 
 use flinttrade_core::data::nse_delivery::Delivery;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_store::delivery::Deliveries;
+use flinttrade_store::delivery::{Delivered, Deliveries};
 use tempfile::TempDir;
 use time::Date;
 use time::macros::{date, time};
@@ -42,6 +42,16 @@ fn a_correction_is_kept_beside_the_first_figure() {
     let midnight = IstDateTime::new(NEXT, time!(0:00));
     assert_eq!(figures(&store, midnight), [(100, None)]);
     assert_eq!(figures(&store, noon), [(100, Some(60))]);
+    // The one in use says from when, and the one before it is still there.
+    let of = |found: Vec<Delivered>| -> Vec<_> {
+        found.iter().map(|d| (d.delivered, d.known_at)).collect()
+    };
+    let days = (DAY, NEXT);
+    let last = store.read("ITC", days, noon).unwrap();
+    assert_eq!(of(last), [(Some(60), noon)]);
+    let all = |as_of| of(store.versions("ITC", days, as_of).unwrap());
+    assert_eq!(all(noon), [(None, midnight), (Some(60), noon)]);
+    assert_eq!(all(midnight), [(None, midnight)]);
 }
 
 #[test]

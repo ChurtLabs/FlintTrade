@@ -1,6 +1,7 @@
 //! Runs a strategy, one finished candle at a time.
 
 use std::fmt;
+use std::ops::ControlFlow;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
@@ -853,11 +854,35 @@ pub fn replay(
     candles: &[Candle],
     each: &mut dyn FnMut(&Candle, &[OrderUpdate], &Decision),
 ) -> Result<Vec<OrderUpdate>, RunError> {
+    replay_while(runner, filler, candles, &mut |candle, news, decision| {
+        each(candle, news, decision);
+        ControlFlow::Continue(())
+    })
+}
+
+/// Sees a candle, the news that came with it and what was decided on it, and
+/// says whether to go on.
+pub type Watch<'a> = dyn FnMut(&Candle, &[OrderUpdate], &Decision) -> ControlFlow<()> + 'a;
+
+/// As [`replay`], until `each` breaks off. What the last decision it saw
+/// asked for is then not given to `filler`.
+///
+/// # Errors
+///
+/// [`RunError`] when the strategy had to be stopped.
+pub fn replay_while(
+    runner: &mut Runner,
+    filler: &mut dyn Filler,
+    candles: &[Candle],
+    each: &mut Watch<'_>,
+) -> Result<Vec<OrderUpdate>, RunError> {
     let mut news = Vec::new();
     for candle in candles {
         news.extend(filler.candle(candle));
         let decision = runner.on_candle(candle, &filler.account(), &news)?;
-        each(candle, &news, &decision);
+        if each(candle, &news, &decision).is_break() {
+            return Ok(Vec::new());
+        }
         news = filler.submit(candle, &decision.requests);
     }
     Ok(news)

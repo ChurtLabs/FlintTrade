@@ -32,6 +32,8 @@ fn build(root: &Path) -> Connection {
         .expect("duckdb stand-in");
     fs::write(root.join(".migration.lock"), b"").expect("lock");
     fs::write(root.join("logs/app.log"), b"started").expect("log");
+    fs::create_dir_all(root.join("python-box")).expect("python");
+    fs::write(root.join("python-box/python.wasm"), b"python").expect("python");
     fs::create_dir_all(root.join("recordings/2026-12-29")).expect("recordings");
     fs::write(root.join("recordings/2026-12-29/000001.csv"), b"tick").expect("part");
     let nested = sqlite::open(
@@ -109,7 +111,9 @@ fn restore_puts_back_every_file_and_keeps_what_it_replaced() {
     );
     assert!(!root.join("new-store.sqlite").exists());
     assert!(!root.join("order-lifecycle.sqlite3-wal").exists());
-    // Left alone: the lock file, the logs and the recorded prices.
+    // Left alone: the lock file, the logs, the Python for scripts and the
+    // recorded prices.
+    assert!(root.join("python-box/python.wasm").exists());
     assert_eq!(
         fs::read(root.join("recordings/2026-12-29/000001.csv")).expect("part"),
         b"tick"

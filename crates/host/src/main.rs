@@ -42,6 +42,7 @@ use flinttrade_host::recorder::{Recorder, RecorderConfig, RecorderRoutes};
 use flinttrade_host::reports::{self, ReportRoutes, Sender};
 use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::signin::SignInRoutes;
+use flinttrade_host::strategy_tests::{Python, StrategyTests, script_program};
 use flinttrade_host::terminal::Terminal;
 use flinttrade_host::updates::{self, UpdateRoutes};
 use flinttrade_host::{Host, bind_loopback};
@@ -280,7 +281,14 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     )?;
-    host = host.with_history(HistoryRoutes::new(Arc::new(history), workspace.root()));
+    let history = Arc::new(history);
+    host = host.with_strategy_tests(StrategyTests::new(
+        Arc::clone(&history),
+        workspace.root(),
+        script_program()?,
+        Python::DOWNLOAD,
+    )?);
+    host = host.with_history(HistoryRoutes::new(history, workspace.root()));
     host = host.with_daily(DailyRoutes::new(
         NSE_ARCHIVES,
         BSE_FILES,

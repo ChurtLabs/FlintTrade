@@ -521,6 +521,7 @@ fn settled(found: &Settled) -> Value {
     json!({
         "day": found.day.to_string(),
         "price": found.price.to_string(),
+        "lot": found.lot,
         "final_level": found.final_level.map(|level| level.to_string()),
         "underlying": found.underlying.map(|price| price.to_string()),
     })

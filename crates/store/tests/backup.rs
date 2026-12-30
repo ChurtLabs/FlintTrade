@@ -148,6 +148,7 @@ fn used() -> Computer {
     pc.write("ticks.duckdb", "prices");
     pc.write("contracts/upstox.db", "contracts");
     pc.write("logs/app.log", "started");
+    pc.write("python-box/dad25093f2457233/python.wasm", "python");
     fs::write(pc.desk().join("desk-layout.json"), "{\"layout\":1}").expect("layout");
     fs::write(pc.desk().join("other.txt"), "not the desk's").expect("other");
     pc
