@@ -91,8 +91,9 @@ _REPO_PATH = re.compile(
     "(?:" + "|".join(re.escape(prefix) for prefix in _HOST_PREFIXES) + ")"
     rf"(?:{_ACCEPTED_OWNERS})(?=/)"
     rf"|(?:{_ACCEPTED_OWNERS})/{re.escape(REPO_NAME)}"
-    # A label inside a dotted name (com.churtlabs.flinttrade, churtlabs.workers.dev) is not a repository path.
-    rf"|(?<![\w-])(?<!\w\.)(?:{_ACCEPTED_OWNERS}|{_OWNER_IDS})(?![\w-])(?!\.\w)"
+    # A label inside a dotted name (com.churtlabs.flinttrade, churtlabs.workers.dev) is not a repository path,
+    # and neither is the maker's credit in an app ("by churtlabs").
+    rf"|(?<![\w-])(?<!\w\.)(?<!\bby )(?:{_ACCEPTED_OWNERS}|{_OWNER_IDS})(?![\w-])(?!\.\w)"
 )
 
 # The core definition of the repository identity, and this test, which pins the expected values.

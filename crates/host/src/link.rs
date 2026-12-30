@@ -273,6 +273,30 @@ pub trait EngineLink: Send + Sync + 'static {
     }
 }
 
+/// The link when no Flask runs: an account Rust does not keep cannot be
+/// reached.
+#[derive(Debug, Clone, Copy)]
+pub struct NoFlask;
+
+impl EngineLink for NoFlask {
+    fn feed_session<'a>(
+        &'a self,
+        _desk: &'a DeskSession,
+        _account: &'a AccountRef,
+    ) -> LinkFuture<'a, FeedCredential> {
+        Box::pin(std::future::ready(Err(LinkRefusal::Unreachable)))
+    }
+
+    fn feed_instruments<'a>(
+        &'a self,
+        _desk: &'a DeskSession,
+        _account: &'a AccountRef,
+        _underlying: &'a str,
+    ) -> LinkFuture<'a, Bytes> {
+        Box::pin(std::future::ready(Err(LinkRefusal::Unreachable)))
+    }
+}
+
 /// The link to the Flask child on its private loopback port.
 #[derive(Clone)]
 pub struct FlaskLink {

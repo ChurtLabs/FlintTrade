@@ -1993,6 +1993,10 @@ pub mod settings {
     /// About: under the credits.
     pub const ABOUT_DETAIL: &str = "FlintTrade is free software. You can share and change it \
         under the GNU Affero General Public License, version 3 only.";
+    /// About: the button to the site of who makes it.
+    pub const MAKER: &str = "by churtlabs";
+    /// That site.
+    pub const MAKER_SITE: &str = "https://www.churtlabs.workers.dev";
 
     // The profile menu in the top bar.
     /// The profile button's name for screen readers.
@@ -4891,7 +4895,16 @@ pub mod strategies {
     /// None yet.
     pub const NO_SAVED: &str = "No saved strategies yet";
     /// Under it.
-    pub const NO_SAVED_DETAIL: &str = "Import one from another platform to start.";
+    pub const NO_SAVED_DETAIL: &str = "Make one here from blocks or code, or import one from \
+        another platform.";
+    /// Starts one.
+    pub const NEW: &str = "New strategy";
+    /// Opens one in the editor.
+    pub const EDIT: &str = "Edit";
+    /// While it is opened.
+    pub const OPENING: &str = "Opening the strategy";
+    /// It could not be opened.
+    pub const NOT_OPENED: &str = "The strategy could not be opened. Try again.";
     /// Under the list.
     pub const SAVED_DETAIL: &str = "None of these is running. FlintTrade can't start a saved \
         strategy yet.";
@@ -4933,6 +4946,415 @@ pub mod strategies {
     pub const UNDO: &str = "Undo";
     /// It could not be changed.
     pub const NOT_CHANGED: &str = "The engine did not confirm that. Your list is read again.";
+
+    /// A reason with a capital first, unless it starts with a name from the
+    /// script.
+    #[must_use]
+    pub fn sentence(reason: &str) -> String {
+        let first = reason.split_whitespace().next().unwrap_or_default();
+        let mut letters = reason.chars();
+        match letters.next() {
+            Some(letter) if !first.contains(['.', '_', '(', '`']) => {
+                letter.to_uppercase().chain(letters).collect()
+            }
+            _ => reason.to_owned(),
+        }
+    }
+}
+
+/// Words for the strategy editor: a saved strategy as blocks and as code.
+pub mod strategy_editor {
+    // The parts.
+    /// The strategy itself: its name, candle and holding.
+    pub const ABOUT: &str = "Strategy";
+    /// Numbers and choices to change without touching the rules.
+    pub const SETTINGS: &str = "Settings";
+    /// Values worked out on every candle.
+    pub const VALUES: &str = "Values from prices";
+    /// Values the rules keep.
+    pub const KEPT: &str = "Values the rules keep";
+    /// Exits for every entry.
+    pub const EXITS: &str = "Exits for every entry";
+    /// How a test fills.
+    pub const TEST: &str = "How a test fills orders";
+    /// The rules.
+    pub const RULES: &str = "Rules, when a candle finishes";
+    /// Nothing in the rules.
+    pub const NO_RULES: &str = "No rules yet. Add one below.";
+
+    // Blocks.
+    /// A question.
+    pub const IF: &str = "If";
+    /// A further question.
+    pub const ELSE_IF: &str = "Otherwise, if";
+    /// None of them.
+    pub const ELSE: &str = "Otherwise";
+    /// Gives a value.
+    pub const SET: &str = "Set";
+    /// Repeats.
+    pub const REPEAT: &str = "Repeat";
+    /// Leaves a repeat.
+    pub const LEAVE: &str = "Stop repeating";
+    /// Opens long.
+    pub const BUY: &str = "Buy";
+    /// Opens short.
+    pub const SELL: &str = "Sell";
+    /// New exits.
+    pub const PROTECT: &str = "Set exits";
+    /// Closes.
+    pub const CLOSE: &str = "Close";
+    /// The whole position.
+    pub const WHOLE_POSITION: &str = "the whole position";
+    /// Cancels.
+    pub const CANCEL: &str = "Cancel";
+    /// Every waiting order.
+    pub const ALL_WAITING: &str = "every waiting order";
+    /// A line that could not be converted.
+    pub const NOT_CONVERTED: &str = "Not converted";
+    /// A comment.
+    pub const NOTE: &str = "Note";
+    /// No exits.
+    pub const NO_EXITS: &str = "none";
+
+    // Joining and comparing.
+    /// Every condition.
+    pub const ALL_TRUE: &str = "All of these are true";
+    /// One of them.
+    pub const ANY_TRUE: &str = "Any of these is true";
+    /// Between conditions that must all hold.
+    pub const AND: &str = "and";
+    /// Between conditions of which one must hold.
+    pub const OR: &str = "or";
+    /// Turns a condition round.
+    pub const NOT: &str = "not";
+    /// `>`.
+    pub const ABOVE: &str = "is above";
+    /// `>=`.
+    pub const AT_LEAST: &str = "is at least";
+    /// `<`.
+    pub const BELOW: &str = "is below";
+    /// `<=`.
+    pub const AT_MOST: &str = "is at most";
+    /// `==`.
+    pub const EQUAL: &str = "is";
+    /// `!=`.
+    pub const NOT_EQUAL: &str = "is not";
+    /// Goes over.
+    pub const CROSSES_ABOVE: &str = "crosses above";
+    /// Goes under.
+    pub const CROSSES_BELOW: &str = "crosses below";
+    /// A yes or no by itself.
+    pub const IS_TRUE: &str = "is true";
+    /// The opposite.
+    pub const IS_FALSE: &str = "is not true";
+
+    // The boxes.
+    /// Its name.
+    pub const NAME: &str = "Name";
+    /// Its value.
+    pub const VALUE: &str = "Value";
+    /// The candle.
+    pub const CANDLE: &str = "Candle";
+    /// What a candle's length looks like.
+    pub const CANDLE_NOTE: &str = "Minutes such as 5m, or 1d or 1w";
+    /// Overnight or not.
+    pub const HOLDING: &str = "Holding";
+    /// Closed the same day.
+    pub const INTRADAY: &str = "Closed the same day";
+    /// May stay open.
+    pub const OVERNIGHT: &str = "May stay overnight";
+    /// The person's words.
+    pub const COMMENT: &str = "Comment";
+    /// Beside a setting.
+    pub const LABEL: &str = "Shown as";
+    /// The lowest.
+    pub const LOWEST: &str = "Lowest";
+    /// The highest.
+    pub const HIGHEST: &str = "Highest";
+    /// The step.
+    pub const STEP: &str = "Step";
+    /// Yes.
+    pub const YES: &str = "Yes";
+    /// No.
+    pub const NO: &str = "No";
+    /// Larger candles.
+    pub const ON_CANDLE: &str = "On a larger candle";
+    /// What to write there.
+    pub const ON_CANDLE_NOTE: &str = "Such as 60m or 1d. Empty for the strategy's own";
+    /// What it starts as.
+    pub const START: &str = "Starts as";
+    /// How much.
+    pub const SIZE_IN: &str = "Size in";
+    /// The number.
+    pub const HOW_MUCH: &str = "How much";
+    /// Lots.
+    pub const LOTS: &str = "Lots";
+    /// Units.
+    pub const UNITS: &str = "Units";
+    /// One of the first.
+    pub const ONE_LOT: &str = "1 lot";
+    /// One of the second.
+    pub const ONE_UNIT: &str = "1 unit";
+    /// Rupees.
+    pub const MONEY: &str = "Rupees";
+    /// A share of the account.
+    pub const EQUITY: &str = "Percent of the account";
+    /// The worst price.
+    pub const LIMIT: &str = "Limit price";
+    /// The price that sets it off.
+    pub const TRIGGER: &str = "Trigger price";
+    /// Both may be empty.
+    pub const LIMIT_NOTE: &str = "Empty for a market order";
+    /// Empty is nothing.
+    pub const TRIGGER_NOTE: &str = "Empty to send it at once";
+    /// The stop.
+    pub const STOP: &str = "Stop";
+    /// The target.
+    pub const TARGET: &str = "Target";
+    /// The trailing stop.
+    pub const TRAIL: &str = "Trailing stop";
+    /// When it starts.
+    pub const TRAIL_AFTER: &str = "Trail starts after";
+    /// Not used.
+    pub const NONE: &str = "None";
+    /// Rupees from the entry.
+    pub const POINTS: &str = "Points from entry";
+    /// Percent from the entry.
+    pub const PERCENT: &str = "Percent from entry";
+    /// At a price.
+    pub const AT_PRICE: &str = "At a price";
+    /// An entry's name.
+    pub const ID: &str = "Entry name";
+    /// What it is for.
+    pub const ID_NOTE: &str = "To close or change this entry alone later";
+    /// Which entry.
+    pub const WHICH: &str = "Only the entry named";
+    /// Empty is all.
+    pub const WHICH_NOTE: &str = "Empty for every entry";
+    /// A group.
+    pub const GROUP: &str = "Group";
+    /// What it does.
+    pub const GROUP_NOTE: &str = "When one fills, the others waiting are cancelled";
+    /// An exit's name.
+    pub const EXIT_NAME: &str = "Exit name";
+    /// How much to close.
+    pub const PART: &str = "How much of it";
+    /// All of it.
+    pub const ALL_OF_IT: &str = "All of it";
+    /// A percentage.
+    pub const PART_PERCENT: &str = "Percent";
+    /// Units over every entry.
+    pub const TOTAL_UNITS: &str = "Units in all";
+    /// The counter.
+    pub const COUNTER: &str = "Number called";
+    /// The first.
+    pub const FROM: &str = "From";
+    /// The one to stop before.
+    pub const TO: &str = "Up to, not including";
+    /// Closes everything.
+    pub const SQUARE_OFF: &str = "Close everything at";
+    /// The last entry.
+    pub const LAST_ENTRY: &str = "No entry after";
+    /// A time.
+    pub const TIME_NOTE: &str = "A time in IST such as 15:15";
+    /// The most in a day.
+    pub const PER_DAY: &str = "Most entries in a day";
+    /// The most at once.
+    pub const OPEN_ENTRIES: &str = "Most entries open at once";
+    /// When a market order fills.
+    pub const FILL: &str = "A market order fills";
+    /// The next open.
+    pub const NEXT_OPEN: &str = "At the next candle's open";
+    /// The same close.
+    pub const SAME_CLOSE: &str = "At the same candle's close";
+    /// The path inside a candle.
+    pub const PATH: &str = "Inside a candle, price moves";
+    /// The worst.
+    pub const WORST_FIRST: &str = "Against the position first";
+    /// The nearest.
+    pub const NEAREST_FIRST: &str = "To the nearer end first";
+    /// How an EMA starts.
+    pub const EMA_START: &str = "An EMA starts from";
+    /// The average.
+    pub const EMA_AVERAGE: &str = "The average of its first values";
+    /// The first value.
+    pub const EMA_FIRST: &str = "The first value";
+    /// The platform's step.
+    pub const TICK: &str = "Price step";
+    /// The line as it was.
+    pub const SOURCE: &str = "The line";
+    /// Why.
+    pub const REASON: &str = "Why";
+    /// What to do about it.
+    pub const NOT_CONVERTED_DETAIL: &str = "Write the same in FlintTrade's own blocks, then \
+        remove this one. The strategy can't start while it is here.";
+
+    // Acting on blocks.
+    /// Heads the ways to add.
+    pub const ADD: &str = "Add";
+    /// A further question.
+    pub const ADD_ELSE_IF: &str = "Add an \u{201c}otherwise, if\u{201d}";
+    /// What to do otherwise.
+    pub const ADD_ELSE: &str = "Add an \u{201c}otherwise\u{201d}";
+    /// A condition.
+    pub const ADD_CONDITION: &str = "Add a condition";
+    /// Takes it away.
+    pub const REMOVE: &str = "Remove";
+    /// Up one.
+    pub const MOVE_UP: &str = "Move up";
+    /// Down one.
+    pub const MOVE_DOWN: &str = "Move down";
+    /// Takes the last change back.
+    pub const UNDO: &str = "Undo";
+    /// Does it again.
+    pub const REDO: &str = "Redo";
+    /// A setting.
+    pub const ADD_SETTING: &str = "Setting";
+    /// A value.
+    pub const ADD_VALUE: &str = "Value";
+    /// A kept value.
+    pub const ADD_KEPT: &str = "Kept value";
+    /// An if.
+    pub const ADD_IF: &str = "If";
+    /// A set.
+    pub const ADD_SET: &str = "Set a value";
+    /// Exits.
+    pub const ADD_PROTECT: &str = "Exits";
+
+    // What is wrong.
+    /// The name is used.
+    #[must_use]
+    pub fn name_taken(name: &str) -> String {
+        format!("{name} is already used")
+    }
+    /// It is not a name.
+    pub const BAD_NAME: &str = "Use letters, digits and _, starting with a letter";
+    /// It is not a number.
+    pub const BAD_NUMBER: &str = "Give a number";
+    /// It is not a whole number.
+    pub const BAD_WHOLE: &str = "Give a whole number";
+    /// It is not a time.
+    pub const BAD_TIME: &str = "Give a time such as 15:15";
+    /// It is not a candle.
+    pub const BAD_CANDLE: &str = "Give a candle such as 5m, 1d or 1w";
+    /// It can't be empty.
+    pub const EMPTY: &str = "This can't be empty";
+    /// The code has a mistake, so the blocks wait.
+    pub const FIX_CODE: &str = "The code has a mistake. The blocks show the strategy as it was \
+        before it, and can be changed again once it is fixed.";
+
+    // The screen.
+    /// The tab with the boxes of one block.
+    pub const BLOCK_TAB: &str = "Block";
+    /// The tab with the code.
+    pub const CODE_TAB: &str = "Code";
+    /// Names the choice between conditions for screen readers.
+    pub const JOIN: &str = "How many must be true";
+    /// Names a comparison.
+    pub const COMPARE: &str = "How they compare";
+    /// Names the side.
+    pub const SIDE: &str = "Buy or sell";
+    /// Takes a condition away.
+    pub const DROP_CONDITION: &str = "Remove this condition";
+    /// Over the words a value can use.
+    pub const WORDS: &str = "Values and calculations you can use";
+    /// A new strategy's name.
+    pub const NEW_NAME: &str = "New strategy";
+    /// The versions.
+    pub const VERSIONS: &str = "Versions";
+    /// Back from them.
+    pub const BACK: &str = "Back to the editor";
+    /// While they are read.
+    pub const READING_VERSIONS: &str = "Reading the versions";
+    /// They could not be read.
+    pub const VERSIONS_UNREAD: &str = "The versions could not be read. Try again.";
+    /// Under them.
+    pub const VERSIONS_DETAIL: &str = "Every version is kept. Opening one puts it in the \
+        editor; nothing changes until you save.";
+    /// Opens one.
+    pub const OPEN: &str = "Open";
+    /// It has not been saved.
+    pub const NEVER_SAVED: &str = "Not saved yet";
+    /// It has changes.
+    pub const CHANGED: &str = "Changes not saved";
+    /// The version in the editor.
+    #[must_use]
+    pub fn version(number: i64) -> String {
+        format!("Version {number}")
+    }
+    /// An older version is in the editor.
+    #[must_use]
+    pub fn opened_version(number: i64) -> String {
+        format!("Version {number} is in the editor. Save to make it the newest.")
+    }
+    /// A save as this version.
+    #[must_use]
+    pub fn saved_version(number: i64) -> String {
+        format!("Saved as version {number}. It is not running.")
+    }
+    /// Someone saved a newer one.
+    #[must_use]
+    pub fn newer(number: i64) -> String {
+        format!(
+            "Not saved. Version {number} was saved in the meantime, from another window or \
+             device. Both can be kept as versions."
+        )
+    }
+    /// Opens the newer one in place of the changes.
+    #[must_use]
+    pub fn open_newer(number: i64) -> String {
+        format!("Discard mine and open version {number}")
+    }
+    /// Saves over it.
+    pub const SAVE_MINE: &str = "Save mine as the newest";
+    /// Nothing answered.
+    pub const SAVE_LOST: &str = "The engine did not answer, so it may or may not be saved. Look \
+        at Versions before you save again.";
+    /// A new one whose save got no answer.
+    pub const NEW_LOST: &str = "The engine did not answer, so it may or may not be saved. Look \
+        under Saved before you save again.";
+    /// Leaving with changes.
+    #[must_use]
+    pub fn unsaved(name: &str) -> String {
+        format!("{name} has changes that are not saved.")
+    }
+    /// Stays.
+    pub const KEEP_EDITING: &str = "Go on editing";
+    /// Leaves them.
+    pub const DISCARD: &str = "Discard the changes";
+    /// Closes the window without them.
+    pub const CLOSE_ANYWAY: &str = "Close without saving";
+    /// Signed out.
+    pub const SIGNED_OUT: &str = "Sign in to the engine to save it.";
+    /// A line in the code.
+    #[must_use]
+    pub fn at_line(line: usize) -> String {
+        format!("Line {line}")
+    }
+
+    /// The words that start a line of code, and what each does.
+    pub const STATEMENTS: [(&str, &str); 11] = [
+        (
+            "strategy",
+            "the name, the candle and whether it may stay overnight",
+        ),
+        (
+            "setting",
+            "a number or choice to change without touching the rules",
+        ),
+        ("remember", "a value the rules keep from candle to candle"),
+        ("exits", "the stop, target and times for every entry"),
+        ("test", "how a test fills orders"),
+        (
+            "on_candle",
+            "the rules, followed each time a candle finishes",
+        ),
+        ("buy", "opens or adds to a bought position"),
+        ("sell", "opens or adds to a sold position"),
+        ("protect", "sets the exits of an open position"),
+        ("close_position", "closes all of the position or part of it"),
+        ("cancel", "cancels orders still waiting"),
+    ];
 }
 
 /// Words for Practice on the desk: the Mode chip's menu, why Practice

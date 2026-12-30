@@ -23,5 +23,5 @@ mod lex;
 mod parse;
 mod print;
 
-pub use parse::read;
-pub use print::write;
+pub use parse::{Lines, Mistake, read, read_value, read_with_lines};
+pub use print::{write, write_value};

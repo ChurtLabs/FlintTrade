@@ -323,8 +323,9 @@ changes how or whether an order is sent.
   [System and the engine](#system-and-the-engine)).
 - **Logs:** where the desk writes its log, with **Copy path** and **Open
   folder** (the system's file manager), and the idle-lock time.
-- **About:** the version, the licence (GNU AGPL, version 3 only) and the
-  typefaces' licence.
+- **About:** the version, the licence (GNU AGPL, version 3 only), the
+  typefaces' licence, and **by churtlabs**, which opens the makers' site in
+  the browser.
 
 ### System and the engine
 
@@ -332,6 +333,11 @@ Settings > System reads the engine running on this computer (`ft.py start`,
 the host on `http://127.0.0.1:5100`) over its HTTP API, the way the React
 terminal does. It never opens the engine's files, which the engine holds
 locked.
+
+An installed desk starts the engine itself: when `flinttrade-host` sits beside
+the desk's program, the desk starts it on that address and holds its standard
+input open, so it ends with the desk (`core/src/engine/launch.rs`). Its log is
+`engine.log`, beside the desk's. A desk run from source starts none.
 
 - **Signing in.** When the engine runs, System asks for the FlintTrade
   account password, and the authenticator code when one is set up, and
@@ -572,6 +578,15 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   the answer is lost, the window says it is not known whether it was saved.
 - **Saved.** `GET /api/v1/strategy-files`, with **Remove** (`DELETE`) and
   **Undo**, which brings it back with `POST`.
+- **Editor.** **Edit** opens a saved strategy, and **New strategy** starts one.
+  Its rules are a list of blocks. The block chosen has boxes beside it, or the
+  whole strategy shows as code, with completions and mistakes by line. Both
+  change one draft (`core/src/strategy_edit.rs`), with **Undo** and **Redo**.
+  A mistake holds the save back. **Save strategy** sends `PUT` once, as the
+  version after the one opened; when a newer one was saved in the meantime,
+  the window asks which to keep. **Versions** opens an older one as a change
+  that can be undone. Unsaved changes are asked about before the window closes
+  or another strategy opens.
 - **What it never does.** It starts no strategy and sends, changes or cancels
   no order. A saved strategy cannot be started from the desk yet.
 - **Without the engine.** Signed out, a script can still be read, but not

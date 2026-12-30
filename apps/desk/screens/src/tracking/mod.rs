@@ -60,6 +60,7 @@ pub mod script;
 pub mod straddle;
 pub mod ticket;
 pub mod watchlists;
+pub mod workbench;
 
 use nsh_base::{button, switch, theme};
 use nsh_core::JsonValue;
@@ -543,6 +544,7 @@ struct Last(Option<Screen>);
 /// A tracking widget on a surface of its own: the root [`root`] loads.
 #[component]
 pub fn TrackingScreen() -> impl IntoElement {
+    workbench::register();
     let last = global::<Last>();
     on_host_event(
         SCREEN_EVENT,

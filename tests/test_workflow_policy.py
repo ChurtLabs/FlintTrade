@@ -330,3 +330,12 @@ def test_no_expensive_runner_on_frequent_trigger(rel: str, doc: dict[str, Any]) 
         "or gate the job with `if: github.event_name == 'schedule' || "
         "github.event_name == 'workflow_dispatch'`."
     )
+
+
+def test_the_code_scan_runs_nightly_and_never_on_a_pull_request() -> None:
+    document = yaml.safe_load((_WORKFLOW_DIR / "codeql.yml").read_text(encoding="utf-8"))
+    triggers = document.get("on", document.get(True))
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    assert _cron_is_daily_or_more_frequent(triggers["schedule"][0]["cron"])
+    languages = document["jobs"]["analyse"]["strategy"]["matrix"]["language"]
+    assert {"actions", "c-cpp", "csharp", "javascript-typescript", "python", "rust"} == set(languages)

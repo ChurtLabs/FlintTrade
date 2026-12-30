@@ -2142,6 +2142,67 @@ fn strategies_are_listed_saved_removed_and_brought_back() {
 }
 
 #[test]
+fn a_strategy_is_opened_changed_and_its_versions_are_read() {
+    use super::client::{Kept, StrategyChange};
+    use flinttrade_strategy::{StrategyFile, file::CandleSize};
+
+    let file = StrategyFile::new("Mine", CandleSize::Minutes(5));
+    let ok = |data: serde_json::Value| {
+        let body = serde_json::json!({"status": "success", "data": data});
+        Reply::Sized(200, body.to_string())
+    };
+    let opened =
+        |version: i64| ok(serde_json::json!({"id": 7, "version": version, "strategy": file}));
+    let fake = Fake::start(vec![
+        opened(3),
+        opened(1),
+        ok(
+            serde_json::json!({"versions": [{"number": 3, "saved_ms": 9}, {"number": 1, "saved_ms": 2}]}),
+        ),
+        ok(serde_json::json!({"id": 7, "version": 4})),
+        Reply::Sized(
+            409,
+            r#"{"status":"error","code":"strategy_changed","message":"Not saved.","latest":5}"#
+                .to_owned(),
+        ),
+        Reply::Hang,
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    for (number, version) in [(None, 3), (Some(1), 1)] {
+        let Ok(Kept::Done(opened)) = client.strategy_file(&session, 7, number) else {
+            panic!("opened");
+        };
+        assert_eq!((opened.version, &opened.strategy), (version, &file));
+    }
+    let Ok(Kept::Done(list)) = client.strategy_versions(&session, 7) else {
+        panic!("versions");
+    };
+    assert_eq!(list.versions[1].number, 1);
+    let change = |after| client.change_strategy(&session, 7, after, &file);
+    assert!(matches!(
+        change(3),
+        Ok(Kept::Done(StrategyChange::Saved(saved))) if saved.version == 4
+    ));
+    assert_eq!(change(4), Ok(Kept::Done(StrategyChange::Newer(5))));
+    assert_eq!(change(5), Ok(Kept::Unknown));
+    let (seen, _) = fake.finish();
+    for (request, line) in seen.iter().zip([
+        "GET /api/v1/strategy-files/7 HTTP",
+        "GET /api/v1/strategy-files/7/versions/1 HTTP",
+        "GET /api/v1/strategy-files/7/versions HTTP",
+        "PUT /api/v1/strategy-files/7 HTTP",
+    ]) {
+        assert!(request.starts_with(line), "{request}");
+        assert!(!request.to_lowercase().contains("x-flinttrade-mode"));
+    }
+    let sent = seen[3].split("\r\n\r\n").nth(1).expect("a body");
+    let sent: serde_json::Value = serde_json::from_str(sent).expect("JSON");
+    assert_eq!(sent["after"], 3);
+    assert_eq!(sent["strategy"]["name"], "Mine");
+}
+
+#[test]
 fn a_strategy_not_saved_says_why_and_a_lost_answer_is_not_a_refusal() {
     use super::client::Kept;
 

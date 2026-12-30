@@ -24,6 +24,10 @@
 //! leaves this computer's keys alone. It also keeps this computer's own
 //! safety records (the stop button, the day's loss, the orders sent, the
 //! audit log), because older ones could forget a stop or a loss.
+//!
+//! A screen restores in two steps: [`Backups::prepare_restore`] opens and
+//! checks the backup while FlintTrade runs, and [`Backups::finish_restore`]
+//! puts it in place at the next start.
 
 mod archive;
 mod kinds;
@@ -52,7 +56,7 @@ use crate::snapshot::{
 use crate::sqlite;
 use crate::workspace::{BACKUPS_DIR, Workspace};
 use kinds::Kind;
-pub use restore::{Accounts, RestoredBackup};
+pub use restore::{Accounts, LastRestore, RestoredBackup, Waiting};
 
 /// The ending of a backup's file name.
 pub const EXTENSION: &str = "ftbackup";

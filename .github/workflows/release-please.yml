@@ -1,10 +1,14 @@
 # Release automation.
 #
-# On every push to main, release-please maintains a release PR that bumps the
+# Once a day, release-please brings a release PR up to date. That PR bumps the
 # canonical root package.json and writes the CHANGELOG.md section from
 # Conventional Commits. A follow-up step propagates the version across the
 # repository-wide release contract via scripts/apply-version.py and
 # pushes the propagation into the same PR.
+#
+# It does not run after every merge: each update of the release PR starts all of
+# its checks again, and those held machines the merge queue was waiting for.
+# Run this workflow by hand to refresh the release PR just before merging it.
 #
 # bootstrap-sha in release-please-config.json is the commit where the first
 # release starts, so that release does not collect every change since the
@@ -23,6 +27,10 @@
 name: Release Please
 
 on:
+  schedule:
+    - cron: '0 20 * * *'  # 01:30 in India
+  workflow_dispatch:
+  # Only for the merge of the release PR itself, which creates the release.
   push:
     branches: [main]
 
@@ -37,6 +45,10 @@ concurrency:
 
 jobs:
   release-please:
+    # One push can carry several merge queue commits, so look at all of them.
+    if: >-
+      github.event_name != 'push'
+      || contains(join(github.event.commits.*.message, ' '), 'chore(main): release ')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:

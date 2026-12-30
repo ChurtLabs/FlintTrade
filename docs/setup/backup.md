@@ -7,7 +7,10 @@ you can make one whenever you like. The same file moves FlintTrade to a new
 computer.
 
 A screen for this in Settings is still to come. Until then the
-`flinttrade-store` command does it, from a checkout of this repository.
+`flinttrade-store` command does it, from a checkout of this repository. The
+screen will use the engine's own routes under `/v1/backups`, which answer only
+on this computer. A restore asked for there is opened and checked at once, and
+goes in the next time FlintTrade starts.
 
 ## Choose a passphrase
 

@@ -19,6 +19,7 @@ name: Desk Installers
 # must point at the run's commit.
 # Packaging: cargo-packager, pinned exactly, driven by
 # scripts/build-desk-installers.py with apps/desk/packaging/installers.toml.
+# Each installer holds the desk and the engine it starts, and no Python.
 # See docs/INSTALL-DESK.md.
 
 on:
@@ -157,15 +158,6 @@ jobs:
         with:
           python-version: '3.14'
 
-      - name: Window-system and GPU libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
-            libx11-xcb-dev libxcb-xkb-dev libssl-dev libzstd-dev \
-            libfontconfig-dev libfreetype-dev pkg-config file
-
       - name: Install the desk's toolchain and target
         working-directory: apps/desk
         env:
@@ -174,20 +166,33 @@ jobs:
           set -euo pipefail
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
+          # The engine is built from the root workspace, with its own toolchain file.
+          cd ../..
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
 
       # No build cache here: release installers build from a clean tree, and a
       # run on a tag must never write a cache that main's builds would read.
 
+      # In an Ubuntu 22.04 container, so that older systems can run them.
+      - name: Build the Linux installers
+        if: runner.os == 'Linux'
+        run: scripts/build-linux-installers.sh dist-desk
+
       - name: Install cargo-packager ${{ env.CARGO_PACKAGER_VERSION }}
+        if: runner.os != 'Linux'
         run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
 
       - name: Build the installers
+        if: runner.os != 'Linux'
         env:
           TARGET: ${{ matrix.target }}
           FORMATS: ${{ matrix.formats }}
-          # linuxdeploy runs without FUSE on the runner.
-          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: python scripts/build-desk-installers.py --target "$TARGET" --formats "$FORMATS" --out dist-desk
+
+      # As a user installs it, on the system it is for; the window is not opened.
+      - name: Install each one and start its engine
+        run: python scripts/try-desk-installer.py dist-desk
 
       - name: Upload the installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

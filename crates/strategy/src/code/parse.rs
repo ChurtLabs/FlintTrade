@@ -24,19 +24,107 @@ const MAX_CHAIN: usize = 200;
 /// The first line that can't be read, or every [`Problem`] of a strategy that
 /// can.
 pub fn read(code: &str) -> Result<StrategyFile, Vec<Problem>> {
-    if code.len() > MAX_FILE_BYTES {
-        return Err(vec![problem(1, "the code is larger than 4 MB")]);
-    }
-    let tokens = lex(code).map_err(|error| vec![error])?;
-    let mut reader = Reader {
-        tokens,
-        at: 0,
-        depth: 0,
-        comments: Vec::new(),
-    };
-    let file = reader.file().map_err(|error| vec![error])?;
+    let (file, _) = parse(code).map_err(|error| vec![error])?;
     file.check()?;
     Ok(file)
+}
+
+/// As [`read`], with the line every part of the file was written on.
+///
+/// # Errors
+///
+/// What [`read`] gives, each with its line.
+pub fn read_with_lines(code: &str) -> Result<(StrategyFile, Lines), Vec<Mistake>> {
+    let (file, lines) = parse(code).map_err(|error| {
+        vec![Mistake {
+            line: error
+                .place
+                .strip_prefix("line ")
+                .and_then(|line| line.parse().ok()),
+            message: error.message,
+        }]
+    })?;
+    match file.check() {
+        Ok(()) => Ok((file, lines)),
+        Err(problems) => Err(problems
+            .into_iter()
+            .map(|problem| Mistake {
+                line: lines.of(&problem.place),
+                message: problem.message,
+            })
+            .collect()),
+    }
+}
+
+/// Reads one value, such as `ema(close, 9)`. Whether its names exist is for
+/// the strategy it is put in to say.
+///
+/// # Errors
+///
+/// What is wrong with it.
+pub fn read_value(code: &str) -> Result<Expr, Problem> {
+    if code.contains(['\n', '\r', '#']) {
+        return Err(problem(1, "write one value, on one line"));
+    }
+    let mut reader = Reader::new(lex(code.trim())?);
+    let value = reader.expr()?;
+    if *reader.peek() == Kind::Newline {
+        reader.next();
+    }
+    if *reader.peek() == Kind::End {
+        Ok(value)
+    } else {
+        reader.error("this should have ended here")
+    }
+}
+
+/// The strategy in `code`, before its checks.
+fn parse(code: &str) -> Result<(StrategyFile, Lines), Problem> {
+    if code.len() > MAX_FILE_BYTES {
+        return Err(problem(1, "the code is larger than 4 MB"));
+    }
+    let mut reader = Reader::new(lex(code)?);
+    let file = reader.file()?;
+    Ok((file, reader.lines))
+}
+
+/// Something wrong in code, and the line it is on when that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mistake {
+    /// From 1.
+    pub line: Option<usize>,
+    /// What is wrong, in plain words.
+    pub message: String,
+}
+
+/// Which line each part of a file was written on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lines(Vec<(String, usize)>);
+
+impl Lines {
+    /// The line, from 1, that `place` (a JSON pointer, as in
+    /// [`Problem::place`]) or the nearest part around it starts on.
+    #[must_use]
+    pub fn of(&self, place: &str) -> Option<usize> {
+        let mut part = place;
+        while !part.is_empty() {
+            if let Some((_, line)) = self.0.iter().find(|(known, _)| known == part) {
+                return Some(*line);
+            }
+            part = &part[..part.rfind('/')?];
+        }
+        None
+    }
+
+    /// The part written on `line`, from 1, or the last one before it.
+    #[must_use]
+    pub fn at(&self, line: usize) -> Option<&str> {
+        self.0
+            .iter()
+            .filter(|(_, start)| *start <= line)
+            .max_by_key(|(_, start)| *start)
+            .map(|(place, _)| place.as_str())
+    }
 }
 
 type Read<T> = Result<T, Problem>;
@@ -47,6 +135,9 @@ struct Reader {
     depth: usize,
     /// Comments not yet given to anything.
     comments: Vec<String>,
+    /// Where in the file what is read goes.
+    place: String,
+    lines: Lines,
 }
 
 /// One input of a call: its name, if written, its value and its line.
@@ -230,6 +321,31 @@ fn into_text(given: Given) -> Read<String> {
 }
 
 impl Reader {
+    fn new(tokens: Vec<Token>) -> Self {
+        Self {
+            tokens,
+            at: 0,
+            depth: 0,
+            comments: Vec::new(),
+            place: String::new(),
+            lines: Lines::default(),
+        }
+    }
+
+    /// Notes that `part` of the place being read starts on `line`.
+    fn starts(&mut self, part: &str, line: usize) {
+        self.lines.0.push((format!("{}{part}", self.place), line));
+    }
+
+    /// Reads `part` of the place being read.
+    fn within<T>(&mut self, part: &str, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
+        let length = self.place.len();
+        self.place.push_str(part);
+        let done = read(self);
+        self.place.truncate(length);
+        done
+    }
+
     fn peek(&self) -> &Kind {
         &self.tokens[self.at].kind
     }
@@ -380,6 +496,9 @@ impl Reader {
     }
 
     fn header(&mut self) -> Read<StrategyFile> {
+        for part in ["/name", "/comment", "/prices"] {
+            self.starts(part, self.line());
+        }
         let mut inputs = self.call()?;
         let line = inputs.line;
         let name = match inputs.unnamed(1)?.pop() {
@@ -414,6 +533,7 @@ impl Reader {
     }
 
     fn exits(&mut self, file: &mut StrategyFile) -> Read<()> {
+        self.starts("/exits", self.line());
         let mut inputs = self.call()?;
         let exits = &mut file.exits;
         exits.protection = inputs.protection()?;
@@ -430,6 +550,7 @@ impl Reader {
     }
 
     fn test(&mut self, file: &mut StrategyFile) -> Read<()> {
+        self.starts("/test", self.line());
         let mut inputs = self.call()?;
         let test = &mut file.test;
         let fill = "\"next_open\" or \"same_close\"";
@@ -459,18 +580,20 @@ impl Reader {
     }
 
     fn rules(&mut self, file: &mut StrategyFile) -> Read<()> {
+        self.starts("/rules_comment", self.line());
         self.word("def")?;
         self.word("on_candle")?;
         self.mark("(")?;
         self.mark(")")?;
         self.block_header()?;
         file.rules_comment = self.comment();
-        file.rules = self.block()?;
+        file.rules = self.within("/rules", Self::block)?;
         Ok(())
     }
 
     /// A setting, a calculation or a remembered value.
     fn assignment(&mut self, file: &mut StrategyFile) -> Read<()> {
+        let written = self.line();
         let name = self.name()?;
         if !self.is_mark("=") {
             return self.error("only named values go here; put rules under def on_candle():");
@@ -480,6 +603,7 @@ impl Reader {
             let kind_and_label = self.setting()?;
             self.end_line()?;
             let (kind, label) = kind_and_label;
+            self.starts(&format!("/settings/{}", file.settings.len()), written);
             file.settings.push(Setting {
                 name,
                 label,
@@ -495,6 +619,7 @@ impl Reader {
             };
             inputs.done()?;
             self.end_line()?;
+            self.starts(&format!("/remembered/{}", file.remembered.len()), written);
             file.remembered.push(Remembered {
                 name,
                 comment: self.comment(),
@@ -508,6 +633,10 @@ impl Reader {
                 (None, self.expr()?)
             };
             self.end_line()?;
+            self.starts(
+                &format!("/calculations/{}", file.calculations.len()),
+                written,
+            );
             file.calculations.push(Calculation {
                 name,
                 comment: self.comment(),
@@ -652,7 +781,14 @@ impl Reader {
                         break;
                     }
                     Kind::Indent => return reader.error("this line is indented too far"),
-                    _ => steps.extend(reader.step()?),
+                    _ => {
+                        let line = reader.line();
+                        let place = format!("/{}", steps.len());
+                        if let Some(step) = reader.within(&place, Self::step)? {
+                            reader.starts(&place, line);
+                            steps.push(step);
+                        }
+                    }
                 }
             }
             // The comments before the dedent are this block's.
@@ -702,7 +838,7 @@ impl Reader {
                 };
                 self.block_header()?;
                 let comment = self.comment();
-                let body = self.block()?;
+                let body = self.within("/action/repeat/do", Self::block)?;
                 let action = Action::Repeat {
                     counter,
                     from,
@@ -772,18 +908,21 @@ impl Reader {
 
     /// The blocks of an `if` whose question has been read.
     fn if_blocks(&mut self, when: Expr) -> Read<Action> {
-        let then = self.block()?;
+        let then = self.within("/action/if/do", Self::block)?;
         let mut otherwise_if = Vec::new();
         let mut otherwise = Vec::new();
         loop {
             // Comments here belong to the elif or else, if one follows, and
             // to the next step if not.
             self.gather_comments();
+            let line = self.line();
             if self.take_word("elif") {
                 let when = self.expr()?;
                 self.block_header()?;
                 let comment = self.comment();
-                let then = self.block()?;
+                let place = format!("/action/if/otherwise_if/{}", otherwise_if.len());
+                self.starts(&place, line);
+                let then = self.within(&format!("{place}/do"), Self::block)?;
                 otherwise_if.push(Branch {
                     comment,
                     when,
@@ -794,7 +933,8 @@ impl Reader {
             if self.take_word("else") {
                 self.block_header()?;
                 // An else has no comment of its own; its first step takes it.
-                otherwise = self.block()?;
+                self.starts("/action/if/otherwise", line);
+                otherwise = self.within("/action/if/otherwise", Self::block)?;
             }
             break;
         }
