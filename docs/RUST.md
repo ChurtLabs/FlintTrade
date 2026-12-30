@@ -28,6 +28,7 @@ crates/
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
   strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
   sandbox/          flinttrade-sandbox: runs a WebAssembly program, such as Python, with no files, network or keys and with limits on time, memory and output
+  script/           flinttrade-script: tests an OpenAlgo Python script unchanged in that box, answering its price and order calls from past candles
   store/            flinttrade-store: the workspace on disk, the operator's account, the vault and every other database, snapshots and restore
   studio/           flinttrade-studio: FlintTrade's client for Unsloth Studio: the address rules, the API key, the pinned routes and their typed client
   view/             flinttrade-view: what the desk and the web client share, with no UI code: words, the en-IN formatter, view models, gateway messages
@@ -159,6 +160,17 @@ An entry whose stop or limit price is missing waits in FlintTrade; Pine sends a 
 - **The box is the boundary, not Python.** `tests/escape.rs` holds small hostile programs that call the system interface directly, and they run with every `cargo test`. `tests/python.rs` holds hostile scripts for a real Python and checks that pandas gives the crossings worked out in Rust. It needs a 129 MB download, so it runs only when asked for: `.github/workflows/sandbox.yml` fetches the pinned file, checks its SHA-256 and runs both, on Linux for pull requests and on Windows and macOS each week.
 - **Compiled code.** Python takes most of a minute to compile, so the result is kept in a folder and used again. Only the user may be able to write in that folder, because what it holds is run as it is.
 - **What it can't promise.** A fault in Wasmtime itself could let a program out, so its security releases are taken at once. A script can still give wrong answers. They are requests like any other and pass the same checks as an order typed by hand.
+
+### Testing a Python script as it is
+
+`flinttrade-script` tests an OpenAlgo Python script on past candles without changing it. The script runs in the sealed box. `guest/start.py` stands in for the `openalgo` package and for the clock, and sends each call for prices or orders to `Market`, which holds the candles and the account outside the box.
+
+- **It can't see ahead.** The script gets the finished candles and the opening price of the one it is in, as it would from its platform at that moment. `time.sleep` moves the clock, and the next candle is handed over when the clock reaches it.
+- **Orders.** A market order fills at the opening price the script sees. Stops and limits are followed through the later candles; when one candle reaches both, the stop comes first and the result says how often that happened. Intraday positions close at the day's last price. Charges and slippage are not in the trades; what compares them adds its own.
+- **Nothing is skipped.** A test has the candles of one symbol. A call that it can't answer, such as another symbol, the option chain, live price streams, threads or the script's own web requests, ends the test with that reason, even when the script catches every error.
+- **A process of its own.** The app holds broker keys, so `test_apart` starts `flinttrade-script` for each test. That process gets the script and the candles, no environment, and is ended when the user stops the test or the time is up.
+- **The download.** Python for WebAssembly is an optional 129 MB file from PyPI. `Python::install` unpacks it only when it is exactly the file that the box's security test used. No screen offers it yet.
+- **What it was checked against.** OpenAlgo's EMA Crossover and Supertrend sample scripts, unchanged, gave the same 68 and 100 trades as their own functions called candle by candle outside the box, on made-up candles. It was not compared with a running OpenAlgo.
 
 ### Storage
 
