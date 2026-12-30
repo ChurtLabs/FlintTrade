@@ -25,6 +25,7 @@ mod automation_view;
 mod automation_window;
 mod basket;
 mod chart_screen;
+mod draft_ask;
 mod engine;
 mod evaluation_window;
 mod first_run_window;

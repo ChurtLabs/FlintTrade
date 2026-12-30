@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use flinttrade_strategy::StrategyFile;
 use flinttrade_strategy::code;
-use flinttrade_strategy::file::{Action, Problem, Step};
+use flinttrade_strategy::file::{Action, CandleSize, Problem, Step};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -154,6 +154,18 @@ impl Draft {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Where the original comes from.
+    #[must_use]
+    pub const fn source(&self) -> Source {
+        self.from
+    }
+
+    /// The candle the draft trades on, whatever the original says.
+    #[must_use]
+    pub const fn candle(&self) -> CandleSize {
+        self.options.candle
     }
 
     /// The lines something was taken out of, counted from 1.

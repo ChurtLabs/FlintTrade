@@ -1,0 +1,19 @@
+//@version=6
+strategy("While loops", overlay=true, default_qty_type=strategy.fixed, default_qty_value=1, initial_capital=1000000)
+most = input.int(12, "Most candles to look back")
+// How many candles in a row closed higher.
+run = 0
+while run < most and close[run] > close[run + 1]
+    run += 1
+// The first candle back that closed below its opening price.
+back = 0
+while true
+    back += 1
+    if close[back] < open[back]
+        break
+    if back >= most
+        break
+if run >= 3
+    strategy.entry("L", strategy.long)
+if back <= 1 and close < open
+    strategy.entry("S", strategy.short)
