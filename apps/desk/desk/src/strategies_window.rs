@@ -431,7 +431,7 @@ impl Outcome {
                 (w::DRAFT_NONE.to_owned(), w::DRAFT_NONE_DETAIL, Tone::Bad)
             }
             Verdict::Changed(n) if is_draft => (w::draft_changed(n), w::CHANGED_DETAIL, Tone::Warn),
-            Verdict::Same if is_draft => (w::DRAFT_SAME.to_owned(), w::SAME_DETAIL, Tone::Warn),
+            Verdict::Same if is_draft => (w::DRAFT_SAME.to_owned(), w::DRAFT_UNPROVEN, Tone::Warn),
             Verdict::None => (w::NONE.to_owned(), w::NONE_DETAIL, Tone::Bad),
             Verdict::Blocked(n) => (w::blocked(n), w::BLOCKED_DETAIL, Tone::Bad),
             Verdict::Changed(n) => (w::changed(n), w::CHANGED_DETAIL, Tone::Warn),
@@ -1581,6 +1581,7 @@ mod tests {
             let shown = serde_json::to_string(&page(|b| drafted.page(b, true))).expect("json");
             assert!(shown.contains(&w::drafted_from(w::EXCEL)));
             assert!(!shown.contains(w::SAME));
+            assert_eq!(shown.contains(w::DRAFT_UNPROVEN), more.is_empty());
         }
     }
 

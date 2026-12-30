@@ -4939,6 +4939,9 @@ pub mod strategies {
         words.";
     /// It says everything was converted.
     pub const DRAFT_SAME: &str = "The AI says it converted every line that affects orders";
+    /// Under it: never a clean pass.
+    pub const DRAFT_UNPROVEN: &str = "Nothing shows yet that it trades like the original. Compare \
+        their trades before you rely on it.";
     /// It says some lines differ.
     #[must_use]
     pub fn draft_changed(n: usize) -> String {
