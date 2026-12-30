@@ -259,6 +259,13 @@ pub mod route {
     /// A Live account's orders with a stop or a target attached that are not
     /// done yet, as [`UNCLEAR_ORDERS`].
     pub const BRACKETS: &str = "/api/v1/orders/brackets";
+    /// What the broker keeps for a Live account for days, and how each open
+    /// position is covered, as [`UNCLEAR_ORDERS`]. Rust engine only.
+    pub const KEPT_EXITS: &str = "/api/v1/orders/kept-exits";
+    /// Leaves a stop, a target or both with the broker for days (POST).
+    pub const KEPT_EXIT: &str = "/api/v1/orders/kept-exit";
+    /// Cancels one the broker keeps (POST).
+    pub const KEPT_EXIT_CANCEL: &str = "/api/v1/orders/kept-exit-cancel";
     /// New versions of FlintTrade, as [`BACKUPS`].
     pub const UPDATES: &str = "/v1/updates";
     /// Problem and crash reports, as [`BACKUPS`].

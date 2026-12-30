@@ -2832,6 +2832,68 @@ const CATALOGUE: &str =
     r#"{"status":"success","data":{"brokers":[{"adapter_id":"upstox","display_name":"Upstox"}]}}"#;
 
 #[test]
+fn a_stop_is_left_and_cancelled_at_the_broker_once_and_marked_live() {
+    use crate::cancel_order::CancelAnswer;
+    use crate::kept_stops::{CancelKept, Form, KeptCheck, LeaveAnswer, testing};
+    let told = |status: u16, text: String| Reply::Sized(status, text);
+    let fake = Fake::start(vec![
+        told(200, VAULT.to_owned()),
+        told(200, CATALOGUE.to_owned()),
+        told(200, testing::answer().to_string()),
+        told(
+            409,
+            r#"{"status":"error","code":"exit_already_waiting","message":"Not sent. Orders already wait to close it."}"#.to_owned(),
+        ),
+        told(
+            200,
+            r#"{"status":"success","order_id":"G1","cancel_confirmed":false}"#.to_owned(),
+        ),
+        told(200, VAULT.to_owned()),
+        told(200, CATALOGUE.to_owned()),
+        // An engine that keeps none.
+        told(404, "{}".to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let read = client.kept_exits(&session).expect("read");
+    let account = &read.accounts()[0];
+    assert_eq!(account.name, "Upstox ••••4567");
+    let (position, can) = read
+        .position(&account.id, "NSE:SBIN:CNC")
+        .expect("the position");
+    let leave = Form {
+        stop: "780".to_owned(),
+        ..Form::of(position)
+    }
+    .read(&account.id, position, can)
+    .expect("a stop");
+    assert_eq!(
+        client.leave_exit(&session, &leave),
+        Ok(LeaveAnswer::Refused(
+            "Not sent. Orders already wait to close it.".to_owned()
+        ))
+    );
+    let cancel = CancelKept {
+        account: account.id.clone(),
+        order_id: "G1".to_owned(),
+    };
+    assert_eq!(
+        client.cancel_kept(&session, &cancel),
+        Ok(CancelAnswer::Asked)
+    );
+    assert_eq!(client.kept_exits(&session), Ok(KeptCheck::NotLive));
+
+    let (seen, _) = fake.finish();
+    assert!(seen[2].starts_with("POST /api/v1/orders/kept-exits "));
+    assert!(seen[3].starts_with("POST /api/v1/orders/kept-exit "));
+    assert!(seen[4].starts_with("POST /api/v1/orders/kept-exit-cancel "));
+    for one in &seen[3..5] {
+        assert!(one.to_lowercase().contains("live"), "{one}");
+        assert!(one.contains(r#""account_id":"AB1234567""#), "{one}");
+    }
+}
+
+#[test]
 fn live_orders_are_read_for_each_signed_in_account_and_a_failure_hides_nothing() {
     let told = |status: u16, text: &str| Reply::Sized(status, text.to_owned());
     let brackets = r#"{"status":"success","brackets":[{"id":"b","symbol":"SBIN","exchange":"NSE","exit_action":"SELL","exit":"stop_loss","price":"790","trigger_price":"800","quantity":10,"filled":10,"unprotected":10,"state":"unprotected","code":"exit_rejected"}]}"#;

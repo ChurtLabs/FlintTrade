@@ -5500,6 +5500,224 @@ pub mod live_orders {
     }
 }
 
+/// The stops and targets a broker keeps for days.
+pub mod kept_stops {
+    /// The window's title, and its name in the menus.
+    pub const TITLE: &str = "Stops at your broker";
+    /// What the window is for.
+    pub const DETAIL: &str = "A stop or target left with your broker waits there for days and works \
+        while FlintTrade is closed.";
+    /// What FlintTrade does not do while it is closed.
+    pub const ALONE: &str = "While FlintTrade is closed, nobody makes these smaller or cancels them. \
+        If you close a position in your broker's own app then, cancel its stop there too, or it can \
+        open a new position when its price comes.";
+    /// The desk is not in Live.
+    pub const NOT_LIVE: &str = "This is for Live positions";
+    /// Why it is empty.
+    pub const NOT_LIVE_DETAIL: &str = "Practice has no broker to keep a stop. A stop on a Practice \
+        order lasts for the day.";
+    /// The first read is on its way.
+    pub const READING: &str = "Reading your positions and their stops.";
+    /// They could not be read.
+    pub const NOT_READ: &str = "FlintTrade could not read which positions have a stop. Look at your \
+        broker's own app until it can.";
+    /// Nothing is open on an account.
+    pub const NONE_OPEN: &str = "No positions are open.";
+    /// The broker keeps nothing through its API.
+    #[must_use]
+    pub fn cannot(account: &str) -> String {
+        format!(
+            "FlintTrade can't leave a stop or target at {account} for days yet. A stop on an order \
+             lasts for the day."
+        )
+    }
+
+    /// The position column.
+    pub const POSITION: &str = "Position";
+    /// The units column.
+    pub const UNITS: &str = "Units";
+    /// The stop column.
+    pub const STOP: &str = "Stop";
+    /// Covered by the broker.
+    pub const AT_BROKER: &str = "At your broker";
+    /// Covered until the market closes.
+    pub const TODAY: &str = "Until today's close";
+    /// Not covered.
+    pub const WITHOUT: &str = "None";
+    /// Not covered, after the units it is so for.
+    pub const NO_STOP: &str = "with no stop";
+    /// Opens the form for a position.
+    pub const ADD: &str = "Add a stop";
+    /// Something else waits at the broker for it.
+    pub const ELSEWHERE: &str = "Something placed outside FlintTrade waits too";
+
+    /// Units under one kind of stop, of several.
+    #[must_use]
+    pub fn some(units: &str, kind: &str) -> String {
+        let mut letters = kind.chars();
+        let first = letters.next().map(|c| c.to_ascii_lowercase());
+        let kind: String = first.into_iter().chain(letters).collect();
+        format!("{units} {kind}")
+    }
+
+    /// What the broker keeps.
+    pub const KEPT: &str = "Waiting at your broker";
+    /// The order column.
+    pub const ORDER: &str = "Order";
+    /// The price column.
+    pub const PRICES: &str = "When the price reaches";
+    /// The last day column.
+    pub const UNTIL: &str = "Until";
+    /// One FlintTrade placed.
+    pub const OURS: &str = "Placed in FlintTrade";
+    /// One it did not.
+    pub const THEIRS: &str = "Placed outside FlintTrade, which leaves it as it is";
+    /// A stop at a price.
+    #[must_use]
+    pub fn stop(price: &str) -> String {
+        format!("Stop {price}")
+    }
+    /// A target at a price.
+    #[must_use]
+    pub fn target(price: &str) -> String {
+        format!("Target {price}")
+    }
+    /// It could not be placed again yet.
+    pub const NOT_PLACED: &str = "Not at your broker now. FlintTrade is placing it again.";
+    /// Nobody knows.
+    pub const UNCLEAR: &str = "Your broker gave no clear answer. FlintTrade is looking for it.";
+    /// Cancels one.
+    pub const CANCEL: &str = "Cancel";
+    /// Asks again before one is cancelled.
+    #[must_use]
+    pub fn cancel_sure(order: &str) -> String {
+        format!("Cancel this one: {order}? The position then has no stop or target from it.")
+    }
+    /// Cancels it.
+    pub const CANCEL_YES: &str = "Yes, cancel it";
+    /// Goes back.
+    pub const BACK: &str = "Back";
+
+    /// The form's heading.
+    #[must_use]
+    pub fn for_position(symbol: &str, account: &str) -> String {
+        format!("Leave a stop for {symbol} at {account}")
+    }
+    /// The stop's box.
+    pub const STOP_PRICE: &str = "Stop price";
+    /// The target's box.
+    pub const TARGET_PRICE: &str = "Target price";
+    /// The units' box.
+    pub const QUANTITY: &str = "Units to close";
+    /// Under the units' box.
+    #[must_use]
+    pub fn of_open(units: &str) -> String {
+        format!("{units} open")
+    }
+    /// A broker that keeps one at a time.
+    pub const ONE_ONLY: &str = "This broker keeps a stop or a target for a position, not both.";
+    /// A stop whose limit is its trigger.
+    pub const NO_ROOM: &str = "At this broker the order goes at the stop price itself, so in a fast \
+        market it may not fill.";
+    /// Goes to the question.
+    pub const REVIEW: &str = "Check it";
+    /// Sends it.
+    pub const LEAVE: &str = "Leave it with the broker";
+    /// It is on its way.
+    pub const SENDING: &str = "Sending it to your broker.";
+    /// What the order would do, asked before it goes.
+    #[must_use]
+    pub fn leave_sure(
+        sell: bool,
+        units: &str,
+        symbol: &str,
+        stop: Option<&str>,
+        target: Option<&str>,
+    ) -> String {
+        let act = if sell { "Sell" } else { "Buy" };
+        let (stops, takes) = if sell {
+            ("falls", "rises")
+        } else {
+            ("rises", "falls")
+        };
+        let when: Vec<String> = stop
+            .map(|price| format!("{stops} to {price}"))
+            .into_iter()
+            .chain(target.map(|price| format!("{takes} to {price}")))
+            .collect();
+        format!(
+            "{act} {units} {symbol} when the price {}.",
+            when.join(" or ")
+        )
+    }
+
+    /// No price was given.
+    pub const NEED_PRICE: &str = "Give a stop price, a target price or both.";
+    /// It is not a price.
+    pub const NOT_A_PRICE: &str = "Give a price above zero.";
+    /// The stop and the target are the wrong way round.
+    #[must_use]
+    pub const fn wrong_way(sell: bool) -> &'static str {
+        if sell {
+            "The stop has to be below the target."
+        } else {
+            "The stop has to be above the target."
+        }
+    }
+    /// The units are not some of what is open.
+    #[must_use]
+    pub fn bad_units(open: &str) -> String {
+        format!("Give a whole number from 1 to {open}.")
+    }
+
+    /// The broker took it.
+    #[must_use]
+    pub fn left(units: &str, symbol: &str) -> String {
+        format!("Your broker keeps it for {units} {symbol}.")
+    }
+    /// The stop's worst price.
+    #[must_use]
+    pub fn limit(sell: bool, trigger: &str, limit: &str) -> String {
+        let worst = if sell { "less" } else { "more" };
+        format!("Once the price reaches {trigger}, it trades at no {worst} than {limit}.")
+    }
+    /// The answer was lost.
+    pub const LOST: &str = "FlintTrade did not hear back, so it may be at your broker or not. Don't \
+        send it again before you have looked at the list below.";
+    /// Nothing was sent.
+    pub const NOT_SENT: &str = "Not sent. The engine did not answer.";
+    /// It is cancelled.
+    pub const CANCELLED: &str = "Cancelled at your broker.";
+    /// The answer to a cancel was lost.
+    pub const CANCEL_LOST: &str = "FlintTrade did not hear back, so it may be cancelled or not. The \
+        list below shows how it stands.";
+    /// It was asked for.
+    pub const CANCEL_ASKED: &str = "Your broker was asked to cancel it. The list below shows when it \
+        has.";
+
+    /// Over the open positions in the quit question.
+    pub const QUIT: &str =
+        "These positions have no stop at your broker while FlintTrade is closed:";
+    /// The stops could not be read before the desk quits.
+    pub const QUIT_NOT_READ: &str = "FlintTrade could not read which of your Live positions have a \
+        stop at your broker. Look at your broker's own app before you quit.";
+    /// More positions than the quit question names.
+    #[must_use]
+    pub fn quit_more(count: usize) -> String {
+        format!("And {count} more.")
+    }
+    /// One of them.
+    #[must_use]
+    pub fn quit_open(symbol: &str, account: &str, units: &str) -> String {
+        format!("{symbol} at {account}: {units} units with no stop")
+    }
+    /// One whose stop ends today.
+    #[must_use]
+    pub fn quit_today(symbol: &str, account: &str, units: &str) -> String {
+        format!("{symbol} at {account}: the stop on {units} units ends with today's market")
+    }
+}
+
 /// Settings, Backup, Updates and Problem reports.
 pub mod upkeep {
     use crate::en_in;

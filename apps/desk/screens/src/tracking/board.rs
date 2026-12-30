@@ -401,12 +401,38 @@ fn stack(key: String, rows: Memo<Table>) -> AnyElement {
         .into_element()
 }
 
-/// One row as two lines. Its press is drawn apart from its figures: they
+/// The buttons among a row's cells but its last, for its first line.
+fn presses(cells: &[Cell]) -> Vec<(String, String)> {
+    let between = cells.get(1..cells.len().saturating_sub(1));
+    between
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|cell| Some((cell.press.clone()?, cell.text.clone())))
+        .collect()
+}
+
+/// What a cell between the first and the last says on the second line: its
+/// figure, or beside its button what its note says.
+fn said(cell: &Cell) -> Option<Cell> {
+    let text = match cell.press {
+        Some(_) => cell.note.clone()?,
+        None => cell.text.clone(),
+    };
+    (!text.is_empty()).then(|| Cell {
+        text,
+        tone: cell.tone,
+        ..Cell::default()
+    })
+}
+
+/// One row as two lines. Its buttons are drawn apart from its figures: they
 /// move with the prices, and a button replaced under a press would never
 /// hear it.
 fn stacked_row(key: String, names: Memo<Vec<String>>, cells: Memo<Vec<Cell>>) -> AnyElement {
     let first = computed(move || cells.with(|c| c.first().cloned().unwrap_or_default()));
     let last = computed(move || cells.with(|c| c.last().cloned().unwrap_or_default()));
+    let between = computed(move || cells.with(|c| presses(c)));
+    let other = key.clone();
     view()
         .flex_none()
         .px_3()
@@ -425,6 +451,18 @@ fn stacked_row(key: String, names: Memo<Vec<String>>, cells: Memo<Vec<Cell>>) ->
                         .min_w_0()
                         .number_of_lines(1)
                         .font_weight(FontWeight::SEMIBOLD)
+                        .into_element()
+                }))
+                .child(dynamic(move || {
+                    let pills = between
+                        .get()
+                        .into_iter()
+                        .map(|(id, label)| super::page::pill(&other, id, label));
+                    view()
+                        .flex_row()
+                        .flex_none()
+                        .gap_2()
+                        .children(pills)
                         .into_element()
                 }))
                 .child(dynamic(move || {
@@ -460,7 +498,7 @@ fn second_line(names: &[String], cells: &[Cell]) -> AnyElement {
         .zip(cells)
         .skip(1)
         .take(cells.len().saturating_sub(2))
-        .filter(|(_, c)| !c.text.is_empty())
+        .filter_map(|(name, cell)| Some((name, said(cell)?)))
         .map(|(name, cell)| {
             view()
                 .flex_row()
@@ -471,7 +509,7 @@ fn second_line(names: &[String], cells: &[Cell]) -> AnyElement {
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
                 )
-                .child(small_figure(cell))
+                .child(small_figure(&cell))
         });
     let last = cells.get(1..).and_then(<[Cell]>::last);
     view()
@@ -625,5 +663,26 @@ mod tests {
         let one = row_height(&table);
         table.rows[0][0].note = Some("Engine said placed".into());
         assert!(row_height(&table) > one);
+    }
+
+    #[test]
+    fn a_narrow_row_keeps_every_button_and_what_its_note_says() {
+        let stop = Cell {
+            note: Some("5 until today's close".into()),
+            ..Cell::press("Add a stop", "stop:x")
+        };
+        let row = [
+            Cell::press("SBIN", "name"),
+            Cell::plain("20"),
+            stop.clone(),
+            Cell::press("Close", "close:x"),
+        ];
+        let between = [("stop:x".to_owned(), "Add a stop".to_owned())];
+        assert_eq!(presses(&row), between);
+        assert_eq!(said(&stop).unwrap().text, "5 until today's close");
+        assert_eq!(said(&Cell::press("Add a stop", "stop:x")), None);
+        assert_eq!(said(&row[1]).unwrap().text, "20");
+        assert_eq!(said(&Cell::default()), None);
+        assert!(presses(&row[..1]).is_empty() && presses(&[]).is_empty());
     }
 }

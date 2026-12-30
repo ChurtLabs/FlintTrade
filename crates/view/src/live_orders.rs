@@ -1,6 +1,6 @@
 //! What the engine says about a Live account's orders that need the person:
 //! those the broker gave no clear answer to, and those with a stop or a
-//! target attached that are not done yet.
+//! target attached that are not done yet, and what the broker keeps for days.
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
@@ -158,4 +158,120 @@ pub enum BracketState {
     /// not know: it is looked at, never taken as fine.
     #[serde(other)]
     Unclear,
+}
+
+/// [`crate::engine::route::KEPT_EXITS`]'s answer: the stops and targets the
+/// broker keeps for days, and how each open position is covered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct KeptExits {
+    /// What this broker keeps.
+    pub can: Keeps,
+    /// What it keeps now; `None` for a broker that can't be asked.
+    pub kept: Option<Vec<KeptExit>>,
+    /// Those with no clear answer, or still to be placed again.
+    #[serde(default)]
+    pub waiting: Vec<WaitingExit>,
+    /// The open positions.
+    pub positions: Vec<CoveredPosition>,
+}
+
+/// What a broker keeps for days.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Keeps {
+    /// A stop or a target.
+    pub one: bool,
+    /// A stop and a target of which one fires.
+    #[serde(default)]
+    pub pair: bool,
+    /// A stop may sell below its trigger, so that it fills in a fast market.
+    #[serde(default)]
+    pub own_limit: bool,
+}
+
+/// A stop, a target or both, kept by the broker until its price comes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct KeptExit {
+    /// The broker's number for it.
+    pub order_id: String,
+    /// The contract or share.
+    pub symbol: String,
+    /// Its exchange.
+    pub exchange: String,
+    /// `MIS`, `NRML`, `CNC` or `MTF`.
+    pub product: String,
+    /// `BUY` or `SELL`.
+    pub action: String,
+    /// Units.
+    pub quantity: Decimal,
+    /// The prices that wake it.
+    #[serde(default)]
+    pub triggers: Vec<Decimal>,
+    /// Its stop, when that is known.
+    #[serde(default)]
+    pub stoploss: Option<Decimal>,
+    /// Its target, when that is known.
+    #[serde(default)]
+    pub target: Option<Decimal>,
+    /// When it ends, as the broker writes it.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// FlintTrade placed it, so it shrinks it with the position.
+    pub placed_here: bool,
+}
+
+/// One FlintTrade left with the broker that is not known to be there now.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WaitingExit {
+    /// FlintTrade's own number for it.
+    pub order_id: String,
+    /// The contract or share.
+    pub symbol: String,
+    /// `BUY` or `SELL`.
+    pub action: String,
+    /// Units.
+    pub quantity: Decimal,
+    /// Its stop.
+    #[serde(default)]
+    pub stoploss: Option<Decimal>,
+    /// Its target.
+    #[serde(default)]
+    pub target: Option<Decimal>,
+    /// Why it is not there.
+    pub state: WaitingState,
+}
+
+/// Why a kept stop or target is not known to be at the broker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingState {
+    /// It is to be placed again for what is left of the position.
+    NotPlaced,
+    /// The broker gave no clear answer. So does a word this desk does not
+    /// know: it is never taken as fine.
+    #[serde(other)]
+    Unclear,
+}
+
+/// How one open position is covered, in units.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CoveredPosition {
+    /// The contract or share.
+    pub symbol: String,
+    /// Its exchange.
+    pub exchange: String,
+    /// `MIS`, `NRML`, `CNC` or `MTF`.
+    pub product: String,
+    /// Net units: negative when short.
+    pub quantity: Decimal,
+    /// The side that closes it: `BUY` or `SELL`.
+    pub exit_action: String,
+    /// Under a stop the broker keeps for days; `None` for a broker that
+    /// can't be asked.
+    pub stop_at_broker: Option<i64>,
+    /// Under a stop that ends with the day.
+    pub stop_for_the_day: i64,
+    /// Under something placed elsewhere, a stop or a target.
+    pub not_known: Option<i64>,
+    /// Under no stop.
+    pub without_stop: i64,
 }

@@ -29,8 +29,8 @@ use flinttrade_view::{
     model::{Feed, TopBar},
     theme::{DayResult, Palette, Rgba, TextSize, ThemeId, palette},
     words::{
-        self, automation, desk, evaluation, go_live as live_words, journal, learn, live_orders,
-        practice as practice_words, settings as w, strategies, studio, system,
+        self, automation, desk, evaluation, go_live as live_words, journal, kept_stops, learn,
+        live_orders, practice as practice_words, settings as w, strategies, studio, system,
     },
 };
 use gpui_kit::component::{
@@ -699,7 +699,7 @@ impl TopBarView {
                         .action(action)
                         .on_click(move |_, _, cx| app.update(cx, run))
                 };
-                let live_check = app.clone();
+                let (live_check, kept) = (app.clone(), app.clone());
                 let ticker = {
                     let app = app.clone();
                     PopupMenuItem::new(desk::TICKER)
@@ -742,6 +742,10 @@ impl TopBarView {
                 .item(
                     PopupMenuItem::new(live_orders::TITLE)
                         .on_click(move |_, _, cx| live_check.update(cx, Desk::open_live_check)),
+                )
+                .item(
+                    PopupMenuItem::new(kept_stops::TITLE)
+                        .on_click(move |_, _, cx| kept.update(cx, Desk::open_kept_stops)),
                 )
                 .separator()
                 .item(ticker)

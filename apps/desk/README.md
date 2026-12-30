@@ -821,6 +821,16 @@ live prices. Nothing reaches a broker.
   second press never opens the other side. There is no button for a contract
   the engine does not list. An option of a later expiry gets its button once
   that expiry's contracts have been read, which the open position asks for.
+- **Stops at your broker**, in Tools, are stops and targets the broker keeps
+  for days and watches while FlintTrade is closed. The window lists every
+  position in Live with the stop it has (at the broker, for the day, or
+  none), the stops waiting at the broker, and those with no clear answer.
+  **Add a stop** takes a stop, a target or both, as far as the broker can,
+  and nothing is sent before a second press; so it is with Cancel. The
+  Stop column in Positions says the same in short and opens the window. A
+  reading older than the last press or failed says so and is never shown as
+  "no stop". Nobody makes these stops smaller while FlintTrade is closed, and
+  the window says so. An engine without these routes shows none of this.
 - **Charges.** The ticket and the basket show what the order should cost in
   brokerage, taxes and exchange charges, and the ticket the price at which it
   breaks even once it is closed (`POST /api/v1/charges/estimate`, asked at most
@@ -1211,7 +1221,9 @@ notification area on Windows) with **Show desk**, **Lock**, **Settings** and
   Window, closing asks the quit question instead.
 - **Quit** (tray menu, Tools menu or Ctrl+Q / Cmd+Q) always asks "Quit the
   desk?" first, and says the layout and settings are kept. The desk holds
-  no position of its own; Practice positions stay in the engine.
+  no position of its own; Practice positions stay in the engine. In Live it
+  also names each position with no stop at the broker, or says it could not
+  read them.
 - **No tray:** with `--no-tray`, or when nothing on the system can show a tray
   icon, closing the main window asks the same question instead of hiding.
 

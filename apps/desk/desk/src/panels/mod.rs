@@ -79,6 +79,8 @@ pub struct WidgetHandles {
     pub assistant: Entity<crate::studio::chat::Conversation>,
     /// The adopted signal model the option chain scores the future with.
     pub signals: Entity<crate::signals::SignalDesk>,
+    /// The stops the broker keeps for the open Live positions.
+    pub kept_stops: Entity<crate::kept_stops_window::KeptStops>,
 }
 
 /// The option chain, open interest, straddle, depth, order ticket,

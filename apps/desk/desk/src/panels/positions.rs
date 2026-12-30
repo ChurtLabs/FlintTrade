@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use flinttrade_desk_core::{
     close_position::{self, Closer, Held},
-    live_sheet,
-    portfolio_view::CloseCell,
+    kept_stops, live_sheet,
+    portfolio_view::{self, CloseCell, RowEnds},
 };
 use flinttrade_screens::tracking::{
     Action, Art, Screen,
@@ -19,6 +19,7 @@ use flinttrade_screens::tracking::{
     options::Figure,
 };
 use flinttrade_view::{
+    engine::AccountPosition,
     theme::LinkColour,
     words::{desk, practice as w},
 };
@@ -31,6 +32,7 @@ use serde_json::Value;
 
 use super::WidgetHandles;
 use crate::{
+    app::Desk,
     instrument::Instrument,
     practice::PracticeDesk,
     screen_host::{self, Mount, ScreenPanel},
@@ -81,6 +83,7 @@ impl PositionsPanel {
                 }),
                 cx.observe(&h.market, |this: &mut Self, _, cx| this.follow(cx)),
                 cx.observe(&h.account, |this: &mut Self, _, cx| this.follow(cx)),
+                cx.observe(&h.kept_stops, |_, _, cx| cx.notify()),
             ],
         };
         this.follow(cx);
@@ -159,6 +162,12 @@ impl Panel for PositionsPanel {
     }
 }
 
+/// The name the engine's list of stops knows a position by.
+fn stop_key(p: &AccountPosition) -> String {
+    let symbol = p.contract.as_ref().unwrap_or(&p.symbol);
+    kept_stops::key(symbol, &p.exchange, &p.product)
+}
+
 /// The open positions of the mode in effect, in the order they were read.
 fn held(practice: &PracticeDesk) -> Vec<Held> {
     if practice.in_live() {
@@ -224,16 +233,12 @@ pub fn practice_board(practice: &PracticeDesk) -> Board {
 }
 
 /// The positions at the broker Live orders go to, whichever app they came
-/// from, each with the button `close` gives it where rows have them.
+/// from, each with the cells `ends` gives it.
 #[must_use]
-pub fn live_board(practice: &PracticeDesk, close: Option<CloseCell<'_>>) -> Board {
+pub fn live_board(practice: &PracticeDesk, ends: RowEnds<'_>) -> Board {
     let book = practice.live_book();
     super::portfolio::sheet_board(
-        live_sheet::positions(
-            book,
-            practice.live_account().map(|a| a.name.as_str()),
-            close,
-        ),
+        live_sheet::positions(book, practice.live_account().map(|a| a.name.as_str()), ends),
         live_sheet::read_at(book),
         Art::Positions,
     )
@@ -304,7 +309,25 @@ impl ScreenPanel for PositionsPanel {
         } else if practice.in_live() {
             let closer = closer(&self.h, cx);
             let close: CloseCell<'_> = &|p| closer.cell(Held::broker(p).as_ref());
-            live_board(practice, Some(close))
+            let stops = self.h.kept_stops.read(cx);
+            let account = practice.live_account().map(|account| &account.id);
+            let stop = |p: &AccountPosition| {
+                let named = stop_key(p);
+                let cover = account
+                    .filter(|_| !p.quantity.is_zero())
+                    .and_then(|account| stops.cover(account, &named));
+                kept_stops::cell(cover.as_ref(), &named)
+            };
+            let known = account.is_some_and(|account| stops.knows(account));
+            let stop: Option<&dyn Fn(&AccountPosition) -> portfolio_view::Cell> =
+                if known { Some(&stop) } else { None };
+            live_board(
+                practice,
+                RowEnds {
+                    stop,
+                    close: Some(close),
+                },
+            )
         } else {
             screen_host::empty_board(Art::Positions, desk::NO_MODE, desk::NO_POSITIONS_DETAIL)
         })
@@ -314,6 +337,15 @@ impl ScreenPanel for PositionsPanel {
         let Action::Press { id } = &action else {
             return;
         };
+        if let Some(named) = id.strip_prefix(kept_stops::PRESS) {
+            let account = self.h.practice.read(cx).live_account();
+            if let Some(account) = account.map(|account| account.id.clone()) {
+                let at = (account, named.to_owned());
+                self.h.kept_stops.update(cx, |stops, cx| stops.want(at, cx));
+                Desk::global(cx).update(cx, Desk::open_kept_stops);
+            }
+            return;
+        }
         let Some(key) = id.strip_prefix(close_position::PRESS) else {
             return;
         };
