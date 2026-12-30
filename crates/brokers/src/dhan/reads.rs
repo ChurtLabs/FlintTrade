@@ -273,6 +273,7 @@ pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {
         traded_at: row
             .maybe("exchangeTime")
             .or_else(|| row.maybe("createTime")),
+        multiplier: None,
     })
 }
 

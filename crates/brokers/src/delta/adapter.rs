@@ -174,7 +174,7 @@ impl DeltaAdapter {
     /// positions, never in the orders alone.
     async fn working(&self) -> Result<Vec<Value>, WriteError> {
         let working = ("states", "open,pending".to_owned());
-        let working = self.wire.pages(ORDERS_PATH, working).await;
+        let working = self.wire.pages(ORDERS_PATH, &[working]).await;
         working.map_err(read_error)
     }
 
@@ -182,7 +182,7 @@ impl DeltaAdapter {
         let mut orders = self.working().await?;
         self.add_exits(&mut orders, protected).await?;
         let lately = ("start_time", self.wire.micros(LATELY));
-        let traded = self.wire.pages(FILLS_PATH, lately).await;
+        let traded = self.wire.pages(FILLS_PATH, &[lately]).await;
         let mut open: BTreeMap<u64, (String, i64)> = BTreeMap::new();
         for fill in &traded.map_err(read_error)? {
             let (product_id, symbol) = flatten::contract_of(fill)?;

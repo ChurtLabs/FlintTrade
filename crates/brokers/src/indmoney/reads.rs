@@ -283,5 +283,6 @@ pub(super) fn trade(row: Row<'_>, orders: &ByExchangeId<'_>) -> Result<Trade, St
         quantity: row.needed("quantity")?,
         price: row.needed("price")?,
         traded_at: row.maybe("trade_date"),
+        multiplier: None,
     })
 }

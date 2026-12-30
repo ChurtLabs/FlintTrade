@@ -131,6 +131,17 @@ impl Sum<'_> {
         self.positions == 0 || (self.overnight.is_zero() && self.position == self.filled)
     }
 
+    /// Takes what one row says a unit is worth: a position and its fills
+    /// cannot say different things.
+    fn worth(&mut self, multiplier: Option<Decimal>) -> Result<(), Fault> {
+        let said = self.multiplier.or(multiplier);
+        if multiplier.is_some() && multiplier != said {
+            return Err(Fault::Multiplier);
+        }
+        self.multiplier = said;
+        Ok(())
+    }
+
     fn net(self, instrument: &str, product: Product) -> Result<Net, Fault> {
         let exchange = self.exchange.ok_or(Fault::Range)?;
         if product == Product::Cnc
@@ -183,7 +194,7 @@ pub fn nets(
         add(&mut sum.position, row.quantity)?;
         add(&mut sum.overnight, row.overnight.unwrap_or_default())?;
         sum.position_average = row.average_price;
-        sum.multiplier = row.multiplier;
+        sum.worth(row.multiplier)?;
         sum.positions += 1;
     }
     for row in holdings {
@@ -210,6 +221,7 @@ pub fn nets(
             sum.symbol = &row.symbol;
             sum.exchange = Some(row.exchange);
         }
+        sum.worth(row.multiplier)?;
         let units = signed(row.side, row.quantity);
         add(&mut sum.filled, units)?;
         add(
@@ -232,10 +244,16 @@ pub fn priced(nets: &[Net]) -> BTreeSet<&str> {
         .collect()
 }
 
-/// What a one-rupee move is worth on one unit.
+/// What a move of one in the price is worth on one unit.
 fn factor(net: &Net) -> Result<Decimal, Fault> {
     let one = net.multiplier.unwrap_or(Decimal::ONE);
     match net.exchange {
+        // A contract is a part of a coin or many of one, so the broker has to
+        // have said which.
+        Exchange::Crypto => net
+            .multiplier
+            .filter(|worth| *worth > Decimal::ZERO)
+            .ok_or(Fault::Multiplier),
         Exchange::Nse | Exchange::Bse | Exchange::Nfo | Exchange::Bfo if one == Decimal::ONE => {
             Ok(one)
         }

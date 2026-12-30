@@ -205,4 +205,7 @@ pub struct Trade {
     pub price: Decimal,
     /// When it filled, as the broker writes it.
     pub traded_at: Option<String>,
+    /// What a move of one in the price is worth on one unit, where the broker
+    /// tells it apart from one.
+    pub multiplier: Option<Decimal>,
 }

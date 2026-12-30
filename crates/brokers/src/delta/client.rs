@@ -181,9 +181,10 @@ impl DeltaWire {
     pub(super) async fn pages(
         &self,
         path: &str,
-        filter: (&str, String),
+        filters: &[(&'static str, String)],
     ) -> Result<Vec<Value>, Failed> {
-        let mut query = vec![filter, ("page_size", PAGE.to_owned())];
+        let mut query = filters.to_vec();
+        query.push(("page_size", PAGE.to_owned()));
         let first = query.len();
         let mut seen = BTreeSet::new();
         let mut all = Vec::new();

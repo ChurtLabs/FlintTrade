@@ -791,3 +791,32 @@ fn a_restart_keeps_ai_stopped_and_the_user_free() {
     assert_eq!(state("ai/practice:default"), Some((true, false)));
     assert!(db.unfinished_closes().expect("read").is_empty());
 }
+
+/// A buy one rupee, or dollar, past a last price of 9.
+#[test]
+fn an_amount_in_rupees_never_guards_an_account_in_dollars() {
+    let (engine, world) = engine();
+    world.with(|w| w.ltp = Some(d("9")));
+    let place = |symbol: &str, price: &str| {
+        let mut near = limit_buy(1);
+        near["symbol"] = json!(symbol);
+        near["price"] = json!(price);
+        world.with(|w| w.monotonic += Decimal::ONE);
+        engine.handle(&request(
+            Method::POST,
+            PLACE,
+            Some(&live_token()),
+            &[],
+            &near,
+        ))
+    };
+    // Within 2 rupees, and more than 5% away.
+    assert_eq!(place("INFY", "10").code(), "live_path_locked");
+    world.with(|w| w.dollars = true);
+    assert_eq!(place("INFY", "10").code(), "price_outside_band");
+    // A guard in rupees alone leaves a dollar account the starting 5%.
+    let rupees = json!({"price_guard_pct": 0, "price_guard_rupees": 5});
+    assert_eq!(change(&engine, PIN, &rupees).status, StatusCode::OK);
+    assert_eq!(place("INFY", "10").code(), "price_outside_band");
+    assert_eq!(place("TCS", "9.4").code(), "live_path_locked");
+}

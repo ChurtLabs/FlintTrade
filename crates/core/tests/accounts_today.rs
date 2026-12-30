@@ -67,6 +67,7 @@ fn trade(instrument: &str, product: Product, side: Side, units: &str, price: &st
         quantity: d(units),
         price: d(price),
         traded_at: None,
+        multiplier: None,
     }
 }
 
@@ -282,4 +283,48 @@ fn an_option_past_its_close_moves_as_its_settlement_does() {
     };
     assert_eq!(of("24600"), Some((1.0, 0.0)));
     assert_eq!(of("24400"), Some((0.0, 0.0)));
+}
+
+/// A contract of Delta Exchange's, worth a thousandth of a coin.
+fn coins(units: &str, worth: Option<&str>) -> Position {
+    Position {
+        multiplier: worth.map(d),
+        ..position("BTCUSD", Exchange::Crypto, Product::Nrml, units)
+    }
+}
+
+fn coin_trade(side: Side, units: &str, price: &str, worth: Option<&str>) -> Trade {
+    Trade {
+        exchange: Exchange::Crypto,
+        multiplier: worth.map(d),
+        ..trade("BTCUSD", Product::Nrml, side, units, price)
+    }
+}
+
+#[test]
+fn a_coin_contract_makes_its_part_of_a_coins_move() {
+    let held = nets(&[coins("-10", Some("0.001"))], &[], &[]).expect("nets");
+    let made = profit(&held, &prices(&[("BTCUSD", "90500", Some("90000"))]));
+    assert_eq!(made, Ok(d("-5")));
+    // Closed today, so only its fills are left to say what it is worth.
+    let trades = [
+        coin_trade(Side::Buy, "10", "90000", Some("0.001")),
+        coin_trade(Side::Sell, "10", "89000", Some("0.001")),
+    ];
+    let closed = nets(&[], &[], &trades).expect("nets");
+    assert_eq!(profit(&closed, &BTreeMap::new()), Ok(d("-10")));
+}
+
+#[test]
+fn a_coin_contract_of_unknown_worth_has_no_profit_told() {
+    for worth in [None, Some("0"), Some("-1")] {
+        let held = nets(&[coins("10", worth)], &[], &[]).expect("nets");
+        let made = profit(&held, &prices(&[("BTCUSD", "90500", Some("90000"))]));
+        assert_eq!(made, Err(Fault::Multiplier), "{worth:?}");
+    }
+    let disagree = [coin_trade(Side::Buy, "10", "90000", Some("0.01"))];
+    assert_eq!(
+        nets(&[coins("10", Some("0.001"))], &[], &disagree),
+        Err(Fault::Multiplier)
+    );
 }

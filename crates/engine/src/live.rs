@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::str::FromStr;
 
 use flinttrade_core::Decimal;
-use flinttrade_core::codes::{OrderType, Product, Side};
+use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
 use flinttrade_core::instrument::SymbolStyle;
 use flinttrade_core::instrument::symbol::parse_contract;
 use flinttrade_core::ist::IstDateTime;
@@ -42,7 +42,7 @@ use flinttrade_core::safety::shock::{self, Leg};
 use flinttrade_core::safety::{
     self, MarketContext, OrderCheckInputs, OrderFields, PositionFields, SafetyConfig,
 };
-use flinttrade_core::session::Calendar;
+use flinttrade_core::session::{Calendar, Venue};
 use http::StatusCode;
 use serde_json::{Value, json};
 use time::Date;
@@ -248,6 +248,17 @@ fn decision_refusal(model: &dyn DecisionModel, proposal: &Proposal) -> Option<Re
     Some(Response::new(StatusCode::FORBIDDEN, body))
 }
 
+/// The name the safety layers and the session rules know `exchange` by: they
+/// call Delta Exchange `DELTA`, where an order says `CRYPTO`.
+#[must_use]
+pub fn venue_code(exchange: &str) -> &str {
+    if exchange.eq_ignore_ascii_case(Exchange::Crypto.code()) {
+        Venue::Delta.code()
+    } else {
+        exchange
+    }
+}
+
 /// One order as a request body gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderBody {
@@ -441,7 +452,7 @@ impl OrderBody {
         trigger: &'a str,
     ) -> OrderFields<'a> {
         OrderFields {
-            exchange: &self.exchange,
+            exchange: venue_code(&self.exchange),
             symbol: &self.symbol,
             action: self.side.code(),
             product: self.product.code(),
@@ -818,7 +829,7 @@ impl LivePosition {
     fn fields(&self) -> PositionFields<'_> {
         PositionFields {
             symbol: &self.symbol,
-            exchange: &self.exchange,
+            exchange: venue_code(&self.exchange),
             product: &self.product,
             quantity: &self.quantity,
         }
@@ -828,6 +839,9 @@ impl LivePosition {
 /// Everything the five layers read about one Live account.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveInputs {
+    /// Whether the account's money is rupees. The limits in rupees are for
+    /// such an account only.
+    pub rupees: bool,
     /// The contract's last price.
     pub ltp: Option<Decimal>,
     /// Open positions.

@@ -231,6 +231,7 @@ pub(super) fn trade(row: Row<'_>, orders: &BTreeMap<&str, &OrderRow>) -> Result<
         quantity: row.needed("fldQty")?,
         price: row.needed("avgPrc")?,
         traded_at: said(row, "exTm"),
+        multiplier: None,
     })
 }
 

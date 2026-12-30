@@ -134,8 +134,21 @@ pub(super) fn closing(held: &Row, side: Side) -> i64 {
     whole(open.trunc()).unwrap_or_default().max(0)
 }
 
+/// How the rupee is written where a row names its currency.
+const RUPEES: &str = "INR";
+
+/// The currency of a figure: a row names one only where it is not the rupee.
+fn money(named: Option<&String>) -> &str {
+    named.map_or(RUPEES, String::as_str)
+}
+
 /// Whether a contract symbol, FlintTrade's or the broker's, is an option's.
 fn is_option(exchange: Exchange, symbol: &str) -> bool {
+    // Delta Exchange puts the kind first (`C-BTC-90000-310127`), and only what
+    // is worked out from an option has one.
+    if exchange == Exchange::Crypto {
+        return symbol.contains('-');
+    }
     !matches!(exchange, Exchange::Nse | Exchange::Bse)
         && (symbol.ends_with("CE")
             || symbol.ends_with("PE")
@@ -610,7 +623,7 @@ impl LiveReads {
             self.heard(&desk, prices)?
         };
         let funds = books.funds.as_ref()?;
-        let rupees = |currency: &Option<String>| currency.as_deref().is_none_or(|c| c == "INR");
+        let rupees = |currency: &Option<String>| money(currency.as_ref()) == RUPEES;
         Some(AccountDay {
             pnl: today::profit(&added.nets, &prices).ok()?,
             opening: funds.opening,
@@ -849,14 +862,21 @@ impl LiveAccounts for LiveReads {
         let carried = Self::carried(names, &added.nets, &prices, now);
         let fills = Self::fills(names, &books, now);
         let used = books.funds.as_ref().and_then(|funds| funds.used);
+        let currency = (books.funds.as_ref()).map(|funds| money(funds.currency.as_ref()));
+        let one_money = books
+            .positions
+            .iter()
+            .all(|row| Some(money(row.currency.as_ref())) == currency);
         let sound = books.all()
             && added.odd.is_empty()
             && carried.is_some()
             && fills.is_some()
-            && used.is_some();
+            && used.is_some()
+            && one_money;
         let daily_pnl = today::profit(&added.nets, &prices).ok().filter(|_| sound);
         let used = used.unwrap_or_default();
         Ok(LiveInputs {
+            rupees: currency.is_none_or(|own| own == RUPEES),
             ltp: prices.get(&key).map(|price| price.last),
             positions,
             waiting: 0,

@@ -1,18 +1,20 @@
 //! Signing in to Delta Exchange and reading the account.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade};
 use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::delta::{delta_error_kind, to_delta_symbol};
 use flinttrade_core::brokers::{Broker, BrokerErrorKind};
+use flinttrade_core::codes::Product;
 use flinttrade_core::ist::IstDateTime;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use time::{Date, Duration, OffsetDateTime, Time};
 
 use super::client::{CALL_LIMIT, DeltaWire, Failed, http, rows};
-use super::reads;
+use super::reads::{self, Contract};
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
@@ -21,10 +23,14 @@ use crate::secret::AccessToken;
 use crate::signin::{BrokerSession, BrokerSignIn, Field, Given, SignInError, Step, Way, required};
 
 const WALLETS_PATH: &str = "/v2/wallet/balances";
+const WALLET_HISTORY_PATH: &str = "/v2/wallet/transactions";
+const CANDLES_PATH: &str = "/v2/history/candles";
 /// Every open position. `/v2/positions` answers for one contract only.
 pub(super) const POSITIONS_PATH: &str = "/v2/positions/margined";
 pub(super) const ORDERS_PATH: &str = "/v2/orders";
 const HISTORY_PATH: &str = "/v2/orders/history";
+const PRODUCTS_PATH: &str = "/v2/products";
+const TICKERS_PATH: &str = "/v2/tickers";
 pub(super) const FILLS_PATH: &str = "/v2/fills";
 
 /// Delta's keys have no end of their own; FlintTrade asks again in a year.
@@ -71,6 +77,40 @@ pub struct DeltaAccount {
     /// Where to ask instead of Delta's own sites.
     stand_in: Option<String>,
     now: fn() -> OffsetDateTime,
+    /// How the day began, once it is known.
+    began: Arc<Mutex<Began>>,
+}
+
+/// What does not change once a day has begun.
+#[derive(Debug, Default)]
+struct Began {
+    day: Option<OffsetDateTime>,
+    /// Each user's money, at each place.
+    money: BTreeMap<String, Decimal>,
+    /// Each contract's mark price, at each place.
+    marks: BTreeMap<String, Decimal>,
+    /// What each contract is, at each place; `None` for one FlintTrade cannot
+    /// count.
+    contracts: BTreeMap<String, Option<Contract>>,
+}
+
+impl Began {
+    /// The day that began at `midnight`, an earlier one forgotten.
+    fn on(&mut self, midnight: OffsetDateTime) -> &mut Self {
+        if self.day != Some(midnight) {
+            *self = Self {
+                day: Some(midnight),
+                ..Self::default()
+            };
+        }
+        self
+    }
+}
+
+/// What a figure of `session`'s is kept under: its place, and its `name`.
+fn kept_as(session: &BrokerSession, name: &str) -> String {
+    let place = session.token.expose_secret().split(':').next();
+    format!("{}:{name}", place.unwrap_or_default())
 }
 
 fn read_error(failed: &Failed) -> ReadError {
@@ -125,6 +165,11 @@ fn user(wallets: &[Value]) -> Option<String> {
     }
 }
 
+/// Delta's microseconds.
+fn micros(at: OffsetDateTime) -> i128 {
+    at.unix_timestamp_nanos() / 1_000
+}
+
 impl DeltaAccount {
     /// Over the address `base` for every place, at the time `now` says.
     ///
@@ -136,6 +181,7 @@ impl DeltaAccount {
             client: http(CALL_LIMIT)?,
             stand_in: Some(base.to_owned()),
             now,
+            began: Arc::default(),
         })
     }
 
@@ -149,6 +195,7 @@ impl DeltaAccount {
             client: http(CALL_LIMIT)?,
             stand_in: None,
             now: OffsetDateTime::now_utc,
+            began: Arc::default(),
         })
     }
 
@@ -205,18 +252,91 @@ impl DeltaAccount {
         &self,
         session: &BrokerSession,
         path: &str,
-        filter: (&str, String),
+        filter: (&'static str, String),
     ) -> Result<Vec<Value>, ReadError> {
-        let rows = self.wire(session)?.pages(path, filter).await;
+        let rows = self.wire(session)?.pages(path, &[filter]).await;
         rows.map_err(|failed| read_error(&failed))
+    }
+
+    /// When the day in India began.
+    fn midnight(&self) -> OffsetDateTime {
+        let today = IstDateTime::from_offset((self.now)()).date();
+        IstDateTime::new(today, Time::MIDNIGHT).as_offset()
     }
 
     /// The day in India as a filter, in Delta's microseconds.
     fn since_today(&self) -> (&'static str, String) {
-        let today = IstDateTime::from_offset((self.now)()).date();
-        let start = IstDateTime::new(today, Time::MIDNIGHT).as_offset();
-        let micros = i128::from(start.unix_timestamp()) * 1_000_000;
-        ("start_time", micros.to_string())
+        ("start_time", micros(self.midnight()).to_string())
+    }
+
+    fn began<T>(&self, midnight: OffsetDateTime, what: impl FnOnce(&mut Began) -> T) -> T {
+        let mut began = self.began.lock().unwrap_or_else(PoisonError::into_inner);
+        what(began.on(midnight))
+    }
+
+    /// The money the day began with, from the wallet's history; `None` when
+    /// it cannot be read or does not add up.
+    async fn opening(&self, session: &BrokerSession, wallets: &[Value]) -> Option<Decimal> {
+        let (asset, holds) = reads::purse(wallets)?;
+        let (midnight, key) = (self.midnight(), kept_as(session, &session.user_id));
+        if let Some(known) = self.began(midnight, |began| began.money.get(&key).copied()) {
+            return Some(known);
+        }
+        let wire = self.wire(session).ok()?;
+        let asset = ("asset_ids", asset);
+        let filters = [asset.clone(), self.since_today()];
+        let today = wire.pages(WALLET_HISTORY_PATH, &filters).await.ok()?;
+        let until = (micros(midnight) - 1).to_string();
+        let last = [asset, ("end_time", until), ("page_size", "1".to_owned())];
+        let before = wire.read(WALLET_HISTORY_PATH, &last).await.ok()?;
+        let opening = reads::opening((&today, rows(&before).ok()?), midnight, holds)?;
+        self.began(midnight, |began| began.money.insert(key, opening));
+        Some(opening)
+    }
+
+    /// The mark price of `symbol` as the day began; `None` when Delta gives
+    /// none, as for a contract listed since.
+    async fn mark(&self, session: &BrokerSession, symbol: &str) -> Option<Decimal> {
+        let (midnight, key) = (self.midnight(), kept_as(session, symbol));
+        if let Some(known) = self.began(midnight, |began| began.marks.get(&key).copied()) {
+            return Some(known);
+        }
+        let from = midnight.unix_timestamp();
+        let minute = [
+            ("resolution", "1m".to_owned()),
+            ("symbol", format!("MARK:{symbol}")),
+            ("start", from.to_string()),
+            ("end", (from + 60).to_string()),
+        ];
+        let answer = self.wire(session).ok()?.read(CANDLES_PATH, &minute).await;
+        let mark = reads::mark(rows(&answer.ok()?).ok()?, midnight)?;
+        self.began(midnight, |began| began.marks.insert(key, mark));
+        Some(mark)
+    }
+
+    /// What the contract `symbol` is; `None` for a coin and for a contract
+    /// FlintTrade cannot count.
+    async fn contract(
+        &self,
+        session: &BrokerSession,
+        symbol: &str,
+    ) -> Result<Option<Contract>, ReadError> {
+        if reads::product(symbol) == Product::Cnc {
+            return Ok(None);
+        }
+        let (midnight, key) = (self.midnight(), kept_as(session, symbol));
+        if let Some(known) = self.began(midnight, |began| began.contracts.get(&key).cloned()) {
+            return Ok(known);
+        }
+        let contract = match self.one(session, PRODUCTS_PATH, symbol).await {
+            Ok(product) => reads::contract(&product).ok(),
+            Err(ReadError::Broker(BrokerErrorKind::InvalidSymbol)) => None,
+            Err(why) => return Err(why),
+        };
+        self.began(midnight, |began| {
+            began.contracts.insert(key, contract.clone())
+        });
+        Ok(contract)
     }
 
     /// What Delta answers about one instrument under `path`.
@@ -291,7 +411,10 @@ impl AccountReads for DeltaAccount {
     fn funds<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Funds, ReadError> {
         Box::pin(async move {
             let answer = self.answer(session, WALLETS_PATH).await?;
-            reads::funds(listed(&answer)?).map_err(|_| ReadError::Unreadable)
+            let wallets = listed(&answer)?;
+            let mut funds = reads::funds(wallets).map_err(|_| ReadError::Unreadable)?;
+            funds.opening = self.opening(session, wallets).await;
+            Ok(funds)
         })
     }
 
@@ -316,7 +439,7 @@ impl AccountReads for DeltaAccount {
                 let Some(symbol) = row.get("product_symbol").and_then(Value::as_str) else {
                     continue;
                 };
-                match self.one(session, "/v2/products", symbol).await {
+                match self.one(session, PRODUCTS_PATH, symbol).await {
                     Ok(product) => row["product"] = product,
                     Err(ReadError::SignInNeeded) => return Err(ReadError::SignInNeeded),
                     // The row then says that its contract is missing.
@@ -353,7 +476,17 @@ impl AccountReads for DeltaAccount {
     fn trades<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Trade>, ReadError> {
         Box::pin(async move {
             let fills = self.pages(session, FILLS_PATH, self.since_today()).await?;
-            Ok(row::book(&fills, reads::trade))
+            let mut book = row::book(&fills, reads::trade);
+            for trade in &mut book.rows {
+                // Without it the day's profit or loss is not known, which is
+                // said there; the fills are still the day's fills.
+                trade.multiplier = match self.contract(session, &trade.symbol).await {
+                    Ok(contract) => contract.map(|contract| contract.worth),
+                    Err(ReadError::SignInNeeded) => return Err(ReadError::SignInNeeded),
+                    Err(_) => None,
+                };
+            }
+            Ok(book)
         })
     }
 }
@@ -384,9 +517,11 @@ impl OrderReads for DeltaAccount {
         Box::pin(async move {
             let mut prices = BTreeMap::new();
             for symbol in instruments {
-                match self.one(session, "/v2/tickers", symbol).await {
+                match self.one(session, TICKERS_PATH, symbol).await {
                     Ok(ticker) => {
-                        let price = reads::price(&ticker).map_err(|_| ReadError::Unreadable)?;
+                        let began = self.mark(session, symbol).await;
+                        let price =
+                            reads::price(&ticker, began).map_err(|_| ReadError::Unreadable)?;
                         prices.insert(symbol.clone(), price);
                     }
                     // Not listed, or not any more.
@@ -398,28 +533,50 @@ impl OrderReads for DeltaAccount {
         })
     }
 
-    /// Delta gives Greeks and does not say whether they are a coin's or a
-    /// contract's, so they are not used.
     fn greeks<'a>(
         &'a self,
-        _session: &'a BrokerSession,
+        session: &'a BrokerSession,
         options: &'a [String],
     ) -> Call<'a, BTreeMap<String, Greek>, ReadError> {
         Box::pin(async move {
-            if options.is_empty() {
-                Ok(BTreeMap::new())
-            } else {
-                Err(ReadError::Unsupported)
+            let mut greeks = BTreeMap::new();
+            for symbol in options {
+                let Some(contract) = self.contract(session, symbol).await? else {
+                    continue;
+                };
+                let ticker = self.one(session, TICKERS_PATH, symbol).await?;
+                if let Some(greek) = contract.greek(&ticker) {
+                    greeks.insert(symbol.clone(), greek);
+                }
             }
+            Ok(greeks)
         })
     }
 
-    /// Delta has no margin calculator to ask.
+    /// Delta has no margin calculator to ask, so this is worked out from the
+    /// contract and the leverage the account trades it with.
     fn margin<'a>(
         &'a self,
-        _session: &'a BrokerSession,
-        _order: &'a MarginFor,
+        session: &'a BrokerSession,
+        order: &'a MarginFor,
     ) -> Call<'a, Decimal, ReadError> {
-        Box::pin(async { Err(ReadError::Unsupported) })
+        Box::pin(async move {
+            let contract = self.contract(session, &order.instrument).await?;
+            let contract = contract.ok_or(ReadError::Unsupported)?;
+            // Other money than the account's says nothing about its margin.
+            let wallets = self.answer(session, WALLETS_PATH).await?;
+            let funds = reads::funds(listed(&wallets)?).map_err(|_| ReadError::Unreadable)?;
+            if funds.currency.as_ref() != Some(&contract.currency) {
+                return Err(ReadError::Unsupported);
+            }
+            let path = format!("{PRODUCTS_PATH}/{}/orders/leverage", contract.id);
+            let answer = self.answer(session, &path).await?;
+            let leverage = answer.get("result").and_then(reads::leverage);
+            let ticker = self.one(session, TICKERS_PATH, &order.instrument).await?;
+            let order = (order.side, Decimal::from(order.units), order.price);
+            leverage
+                .and_then(|leverage| contract.margin(&ticker, order, leverage))
+                .ok_or(ReadError::Unreadable)
+        })
     }
 }

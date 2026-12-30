@@ -259,6 +259,7 @@ pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {
         quantity: row.needed("flqty")?,
         price: row.needed("flprc")?,
         traded_at: row.maybe("fltm"),
+        multiplier: None,
     })
 }
 

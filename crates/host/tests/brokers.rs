@@ -644,6 +644,8 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
         assert_eq!(row["oauth_redirect_uri"], REDIRECT, "{broker}");
         assert!(!row["exchanges"].as_array().expect("exchanges").is_empty());
         assert_eq!(row["requires_static_ip"], *broker != "deltaexchange");
+        // Until people who use it say that it works.
+        assert_eq!(row["tried_with_real_money"], false, "{broker}");
         // Each form names exactly what the broker's sign-in asks for.
         let adapter = desk.accounts.broker(broker).expect("broker");
         let forms = asked(row);
@@ -3617,27 +3619,6 @@ async fn a_live_order_goes_to_delta_by_its_own_names() {
     live.desk.stop().await;
 }
 
-/// Its money is in dollars and it has no calendar here, so the checks a new
-/// order needs cannot be made: the engine gets nothing to check it with.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_order_at_delta_has_no_checks_yet_so_the_engine_refuses_it() {
-    let live = delta_writing().await;
-    let order = coins(Side::Buy);
-    let inputs = ask(&live.reads, move |r| {
-        r.safety_inputs("deltaexchange:coins", &order)
-    })
-    .await;
-    assert_eq!(inputs, Err(Unread::Calendar));
-    // Another exchange's contract is not one of its.
-    let price = call(Side::Buy, 65);
-    let margin = ask(&live.reads, move |r| {
-        r.required_margin("deltaexchange:coins", &price)
-    })
-    .await;
-    assert_eq!(margin, None);
-    live.desk.stop().await;
-}
-
 impl flinttrade_engine::Clock for Hands {
     fn now(&self) -> IstDateTime {
         Clock::now(self)
@@ -5515,4 +5496,138 @@ async fn a_person_approves_selling_shares_on_the_depositorys_page() {
         (status, &told["error"]),
         (409, &json!("account_approval_unavailable"))
     );
+}
+
+/// What the checks of a new order read at Delta: the money and the marks the
+/// day began with, the contract and the account's leverage.
+async fn delta_checked() -> Writing {
+    let live = delta_writing().await;
+    let said = |result: Value| {
+        json!({"success": true, "result": result, "meta": {"after": null}}).to_string()
+    };
+    let will = |path, result| live.upstox.will(path, 200, &said(result));
+    let wallet = json!({"asset_id": 3, "asset_symbol": "USD", "user_id": 42, "balance": "1200",
+        "available_balance": "1000", "blocked_margin": "200"});
+    will("/v2/wallet/balances", json!([wallet]));
+    let earlier = json!([{"id": 1, "amount": "1200", "balance": "1200",
+        "created_at": "2026-12-01T04:00:00Z"}]);
+    will("/v2/wallet/transactions end_time", earlier);
+    will("/v2/wallet/transactions start_time", json!([]));
+    let contract = |id: u64, kind: &str| {
+        json!({"id": id, "contract_type": kind, "notional_type": "vanilla",
+            "contract_value": "0.001", "initial_margin": "0.5",
+            "initial_margin_scaling_factor": "0", "quoting_asset": {"symbol": "USD"},
+            "settling_asset": {"symbol": "USD"}})
+    };
+    let coin = contract(27, "perpetual_futures");
+    will("/v2/products/BTCUSD", coin.clone());
+    will(
+        "/v2/products/C-BTC-90000-310127",
+        contract(31, "call_options"),
+    );
+    for path in [
+        "/v2/products/27/orders/leverage",
+        "/v2/products/31/orders/leverage",
+    ] {
+        will(path, json!({"leverage": 10, "order_margin": "0"}));
+    }
+    will(
+        "/v2/tickers/BTCUSD",
+        json!({"close": 90000, "mark_price": "90000"}),
+    );
+    will(
+        "/v2/tickers/C-BTC-90000-310127",
+        json!({"close": 1000, "mark_price": "1000", "spot_price": "90000",
+            "greeks": {"delta": "0.5", "vega": "60"}}),
+    );
+    will(
+        "/v2/history/candles",
+        json!([{"time": 1_798_482_600, "open": "89000"}]),
+    );
+    // Long ten contracts since yesterday: 10 dollars up at 90,000.
+    will(
+        "/v2/positions/margined",
+        json!([{"product_symbol": "BTCUSD", "size": 10, "entry_price": "88000",
+            "mark_price": "90000", "product": coin}]),
+    );
+    live
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_order_at_deltas_checks_are_in_its_own_money() {
+    let live = delta_checked().await;
+    let order = coins(Side::Buy);
+    let asked = order.clone();
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("deltaexchange:coins", &asked)
+    })
+    .await
+    .expect("inputs");
+    assert!(!inputs.rupees);
+    assert_eq!(inputs.ltp, Some(number("90000")));
+    assert_eq!(inputs.starting_capital, Some(number("1200")));
+    assert_eq!(inputs.daily_pnl, Some(number("10")));
+    assert_eq!(inputs.used_margin, number("200"));
+    assert_eq!(inputs.total_balance, number("1200"));
+    // Ten contracts of a thousandth of a coin, a tenth of it put up.
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("deltaexchange:coins", &order)
+    })
+    .await;
+    assert_eq!(margin, Some(number("90")));
+    // Another exchange's contract is not one of its.
+    let other = call(Side::Buy, 65);
+    let margin = ask(&live.reads, move |r| {
+        r.required_margin("deltaexchange:coins", &other)
+    })
+    .await;
+    assert_eq!(margin, None);
+
+    // An option counts its Greeks.
+    let mut option = coins(Side::Sell);
+    option.symbol = "C-BTC-90000-310127".to_owned();
+    let inputs = ask(&live.reads, move |r| {
+        r.safety_inputs("deltaexchange:coins", &option)
+    })
+    .await
+    .expect("inputs");
+    assert!((inputs.net_delta + 5.0).abs() < 1e-9, "{inputs:?}");
+    assert!((inputs.net_vega + 600.0).abs() < 1e-9, "{inputs:?}");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_order_goes_from_the_route_to_delta_within_the_limits() {
+    let live = delta_checked().await;
+    let mut services = Services::new(Box::new(hands()));
+    services.verifier = Box::new(OwnerInLive);
+    services.market = Box::new(market());
+    services.contracts = Box::new(listings());
+    services.live = Box::new(Arc::clone(&live.reads));
+    services.journal = Some(EmergencyJournal::new(live.dir.path()));
+    services.live_orders = Box::new(Arc::clone(&live.writer));
+    let engine = Arc::new(Engine::new(services, PracticeConfig::default()).expect("engine"));
+    let buy = |quantity: i64, price: &str| {
+        json!({"broker": "deltaexchange", "account_id": "coins", "symbol": "BTCUSD",
+            "exchange": "CRYPTO", "action": "BUY", "quantity": quantity, "product": "NRML",
+            "pricetype": "LIMIT", "price": price})
+    };
+    // 100 contracts put up 900 of the 1,200 dollars.
+    let large = order(&engine, "place", &buy(100, "90000")).await;
+    assert_eq!(large.code(), "margin_at_limit", "{:?}", large.body);
+    let far = order(&engine, "place", &buy(10, "95000")).await;
+    assert_eq!(far.code(), "price_outside_band", "{:?}", far.body);
+    let written = || {
+        let sent = live.upstox.sent(DELTA_ORDERS);
+        let bodies = sent.iter().filter(|(_, body)| body.starts_with('{'));
+        bodies.count()
+    };
+    assert_eq!(written(), 0);
+    let taken = json!({"success": true, "result": {"id": 51}}).to_string();
+    live.upstox.will("/v2/orders product_symbol", 200, &taken);
+    let placed = order(&engine, "place", &buy(10, "90100")).await;
+    assert_eq!(placed.status, 200, "{:?}", placed.body);
+    assert_eq!(placed.body["order_id"], "51");
+    assert_eq!(written(), 1);
+    live.desk.stop().await;
 }
