@@ -175,6 +175,8 @@ impl AskError {
 pub enum Verdict {
     /// The text holds no strategy.
     None,
+    /// It is a script that places its own orders, to be tested as it is.
+    AsItIs,
     /// This many lines that affect orders could not be converted.
     Blocked(usize),
     /// Everything that affects orders was converted, this many lines with a
@@ -294,6 +296,9 @@ impl Reading {
     /// How it came out.
     #[must_use]
     pub fn verdict(&self) -> Verdict {
+        if self.report.runs_as_is {
+            return Verdict::AsItIs;
+        }
         if self.strategy.is_none() || !self.report.is_strategy {
             return Verdict::None;
         }
@@ -412,6 +417,16 @@ mod tests {
     fn blocked() -> Reading {
         let source = format!("{CROSS}strategy.risk.max_position_size(3)\n");
         converted(&ask(&source)).expect("read")
+    }
+
+    #[test]
+    fn a_script_that_places_its_own_orders_is_not_called_empty() {
+        let reading = converted(&ask(
+            "from openalgo import api\nclient = api(api_key='a key')\nclient.placeorder(symbol='ITC')\n",
+        ))
+        .expect("read");
+        assert_eq!(reading.verdict(), Verdict::AsItIs);
+        assert!(reading.groups().is_empty(), "no line is said to do nothing");
     }
 
     #[test]

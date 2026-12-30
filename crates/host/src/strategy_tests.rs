@@ -355,7 +355,12 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
         Ok(prices) => prices,
         Err(code) => return State::Failed(code, None),
     };
-    let Prices { candles, far, told } = prices;
+    let Prices {
+        candles,
+        far,
+        quiet,
+        told,
+    } = prices;
     let first = candles.partition_point(|candle| candle.open_time.date() < ask.from);
     if first == candles.len() {
         return State::Failed("no_history", None);
@@ -363,9 +368,12 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
     let instrument = ask.instrument.clone();
     let (book, files) = (Arc::clone(&shared.book), shared.files.clone());
     let work = move || match &ask.what {
-        What::Strategy(file) => strategy(&test, &ask, file, &candles),
+        What::Strategy(file) => {
+            let step = shared.book.price_step(&ask.instrument);
+            strategy(&test, &ask, file, step, &candles)
+        }
         What::Script(script) => {
-            test.stage(State::Running, 0);
+            test.stage(State::Running, 100);
             scripted(&shared, &test, script, &ask, &candles, first)
         }
     };
@@ -375,6 +383,10 @@ async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
         Err(_) => return State::Failed("test_failed", None),
     };
     result["prices"] = told;
+    let unsure = result::mark_without_trading(&mut result, &quiet);
+    if unsure > 0 {
+        result["prices"]["without_trading"] = json!(unsure);
+    }
     let held = falls::held_into(&far, &updates);
     result["prices"]["breaks"] = falls::causes(&held, instrument.token(), &book, &files).await;
     State::Done(result)
@@ -384,6 +396,7 @@ fn strategy(
     test: &Test,
     ask: &Ask,
     file: &flinttrade_strategy::StrategyFile,
+    step: Option<Decimal>,
     candles: &[Candle],
 ) -> Result<Tested, State> {
     test.stage(State::Running, candles.len());
@@ -391,7 +404,9 @@ fn strategy(
     let mut runner = ask
         .runner(file)
         .map_err(|problems| failed(problems.iter().map(ToString::to_string).collect()))?;
-    let rules = PlainRules::of(file, ask.lot_size, ask.money);
+    let mut rules = PlainRules::of(file, ask.lot_size, ask.money);
+    // Most platforms' scripts don't say it.
+    rules.tick = rules.tick.or(step);
     let mut filler = PlainFiller::new(rules);
     let mut updates = Vec::new();
     let mut skipped = Vec::new();
@@ -442,6 +457,7 @@ fn scripted(
         &setup,
         Times::default(),
         &test.stop,
+        &test.done,
     )
     .map_err(|error| match error {
         ApartError::Stopped => State::Stopped,
@@ -470,6 +486,8 @@ struct Prices {
     candles: Vec<Candle>,
     /// The days a share opened far from its last close.
     far: Vec<Date>,
+    /// When the candles opened in which nothing was traded.
+    quiet: Vec<IstDateTime>,
     /// What was done to the kept candles, as it is shown.
     told: Value,
 }
@@ -510,7 +528,24 @@ async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'
         CandleSize::Day => candles,
         size => candles_of(size, ask.instrument.exchange(), &candles),
     };
-    Ok(Prices { candles, far, told })
+    let is_index = matches!(
+        ask.instrument.exchange(),
+        Exchange::NseIndex | Exchange::BseIndex
+    );
+    // A day of an old share may have no volume at all, which says nothing.
+    let has_volume = seen.candles.iter().all(|c| c.bar.volume.is_some());
+    let quiet = if is_index || !has_volume {
+        Vec::new()
+    } else {
+        let empty = candles.iter().filter(|c| c.volume.is_zero());
+        empty.map(|c| c.open_time).collect()
+    };
+    Ok(Prices {
+        candles,
+        far,
+        quiet,
+        told,
+    })
 }
 
 pub(crate) fn candle(kept: &flinttrade_backtest::replay::Candle, length: Length) -> Candle {

@@ -458,6 +458,7 @@ impl Outcome {
             Verdict::Changed(n) if is_draft => (w::draft_changed(n), w::CHANGED_DETAIL, Tone::Warn),
             Verdict::Same if is_draft => (w::DRAFT_SAME.to_owned(), w::DRAFT_UNPROVEN, Tone::Warn),
             Verdict::None => (w::NONE.to_owned(), w::NONE_DETAIL, Tone::Bad),
+            Verdict::AsItIs => (w::AS_IT_IS.to_owned(), w::AS_IT_IS_DETAIL, Tone::Good),
             Verdict::Blocked(n) => (w::blocked(n), w::BLOCKED_DETAIL, Tone::Bad),
             Verdict::Changed(n) => (w::changed(n), w::CHANGED_DETAIL, Tone::Warn),
             Verdict::Same => (w::SAME.to_owned(), w::SAME_DETAIL, Tone::Good),
@@ -488,7 +489,11 @@ impl Outcome {
             about.push(button(
                 press::TEST_SCRIPT,
                 tw::TEST_SCRIPT,
-                Look::Outline,
+                if self.reading.verdict() == Verdict::AsItIs {
+                    Look::Primary
+                } else {
+                    Look::Outline
+                },
                 false,
             ));
         }
@@ -509,6 +514,9 @@ impl Outcome {
             },
         );
         if self.reading.strategy.is_none() {
+            if !signed_in && self.reading.verdict() == Verdict::AsItIs {
+                needs_engine(b);
+            }
             return;
         }
         if !signed_in {

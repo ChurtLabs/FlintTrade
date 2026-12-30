@@ -33,7 +33,7 @@ use crate::{
         EngineLink, Reader,
         client::{BrokerRead, LinkError, Tested},
     },
-    page::{Builder, button, column, note, tab},
+    page::{Builder, button, column, note, noted, tab},
     strategies_window::read_file,
 };
 
@@ -621,6 +621,8 @@ fn going(b: &mut Builder, test: &StrategyTest) {
     );
     if prices {
         b.quiet("prices", w::PRICES_DETAIL);
+    } else if test.done.unwrap_or(0) == 0 {
+        b.quiet("starting", w::STARTING_DETAIL);
     }
     b.controls(
         "stop",
@@ -708,6 +710,13 @@ fn found(b: &mut Builder, result: &TestResult) {
                 w::breaks_not_checked(breaks.not_checked.len()),
             );
         }
+    }
+    if result.prices.without_trading > 0 {
+        b.small(
+            "without-trading",
+            w::without_trading(result.prices.without_trading),
+            Tone::Warn,
+        );
     }
     for (i, (why, n)) in result.skipped.iter().chain(&result.refused).enumerate() {
         b.small(
@@ -850,8 +859,9 @@ fn trades(trades: &[TestTrade]) -> Table {
                     Cell::plain(units(trade.units)),
                     Cell::plain(w::at(&when(trade.entry_time), &price(trade.entry_price))),
                     Cell::plain(w::at(&when(trade.exit_time), &price(trade.exit_price))),
-                    Cell::toned(
-                        w::closed_by(trade.exit_reason.as_deref().unwrap_or_default()),
+                    noted(
+                        w::closed_by(trade.exit_reason.as_deref().unwrap_or_default()).to_owned(),
+                        trade.without_trading.then(|| w::NOBODY_TRADED.to_owned()),
                         Tone::Muted,
                     ),
                     Cell::toned(
@@ -894,6 +904,21 @@ mod tests {
 
     fn part<'a>(page: &'a Page, id: &str) -> Option<&'a Part> {
         page.blocks.iter().find(|b| b.id == id).map(|b| &b.part)
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_trade_when_nobody_traded_is_named_and_marked() {
+        let text = |result: &TestResult| {
+            let mut b = Builder::window();
+            found(&mut b, result);
+            serde_json::to_string(&b.finish()).expect("json")
+        };
+        let mut quiet = result(r#","prices":{"without_trading":1}"#);
+        assert!(text(&quiet).contains("1 trade was opened or closed"));
+        assert!(!text(&quiet).contains(w::NOBODY_TRADED));
+        quiet.trades[0].without_trading = true;
+        assert!(text(&quiet).contains(w::NOBODY_TRADED));
+        assert!(!text(&result("")).contains("nobody traded"));
     }
 
     #[::core::prelude::v1::test]

@@ -319,4 +319,19 @@ impl<H: DecisionHost> DecisionModel for NoteModel<H> {
             },
         }
     }
+
+    fn is_down(&self) -> bool {
+        self.host.standing().is_none_or(|standing| {
+            let admission = Admission {
+                path: OrderPath::NewOrder,
+                mode: gate::Mode::Practice,
+                state: standing.state,
+                digest: &standing.digest,
+                note_limit: None,
+                note: "",
+                live_qualified: false,
+            };
+            admit_new_order(&admission).is_err()
+        })
+    }
 }

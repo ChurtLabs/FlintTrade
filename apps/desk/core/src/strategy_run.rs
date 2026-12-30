@@ -39,16 +39,71 @@ pub fn on_screen(book: &IdBook, shown: impl IntoIterator<Item = Instrument>) -> 
     found
 }
 
+impl Traded {
+    fn is_share(&self) -> bool {
+        matches!(self.exchange.as_str(), "NSE" | "BSE")
+    }
+
+    /// The products it can be held as, by the engine's code, with their
+    /// words.
+    #[must_use]
+    pub fn products(&self) -> [(&'static str, &'static str); 2] {
+        let kept = if self.is_share() {
+            ("CNC", w::DELIVERY)
+        } else {
+            ("NRML", w::CARRY)
+        };
+        [("MIS", w::INTRADAY), kept]
+    }
+
+    /// What they mean.
+    #[must_use]
+    pub fn products_detail(&self) -> &'static str {
+        if self.is_share() {
+            w::PRODUCT_SHARE
+        } else {
+            w::PRODUCT_CONTRACT
+        }
+    }
+}
+
 /// What the person filled in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Asked {
     /// What it trades.
     pub traded: Option<Traded>,
+    /// How it holds what it trades, by the engine's code; as the strategy
+    /// says when `None`.
+    pub product: Option<&'static str>,
     /// The money it works with, as written.
     pub money: String,
+    /// The codes of the engine's warnings the person has read.
+    pub understood: Vec<String>,
 }
 
 impl Asked {
+    /// Takes what it trades. What was read or chosen for another does not
+    /// stand.
+    pub fn trade(&mut self, traded: Traded) {
+        let offered = traded.products();
+        self.product
+            .take_if(|chosen| !offered.iter().any(|(code, _)| code == chosen));
+        self.traded = Some(traded);
+        self.understood.clear();
+    }
+
+    /// Takes the product with the engine's `code`; as the strategy says for
+    /// any other.
+    pub fn hold(&mut self, code: &str) {
+        let offered = self.traded.as_ref().map(Traded::products);
+        self.product = offered
+            .into_iter()
+            .flatten()
+            .map(|(known, _)| known)
+            .find(|known| *known == code);
+        self.understood.clear();
+    }
+
     /// The request that starts saved strategy `id`, at its latest version.
     ///
     /// # Errors
@@ -63,6 +118,12 @@ impl Asked {
         });
         if let Some(money) = money(&self.money)? {
             body["money"] = serde_json::json!(money);
+        }
+        if let Some(product) = self.product {
+            body["product"] = product.into();
+        }
+        if !self.understood.is_empty() {
+            body["understood"] = serde_json::json!(self.understood);
         }
         Ok(body.to_string().into_bytes())
     }
@@ -139,6 +200,37 @@ mod tests {
         assert_eq!(json(&asked)["money"], "100000");
         asked.money = "0".into();
         assert_eq!(asked.body(3), Err(tw::NEEDS_MONEY));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_product_and_what_was_read_stand_only_for_what_they_were_chosen_for() {
+        let traded = |exchange: &str| Traded {
+            exchange: exchange.into(),
+            symbol: "X".into(),
+        };
+        let json = |asked: &Asked| -> serde_json::Value {
+            serde_json::from_slice(&asked.body(3).expect("a body")).expect("JSON")
+        };
+        let mut asked = Asked::default();
+        asked.trade(traded("NSE"));
+        asked.hold("CNC");
+        asked.understood = vec!["position_held".into()];
+        assert_eq!(json(&asked)["product"], "CNC");
+        assert_eq!(
+            json(&asked)["understood"],
+            serde_json::json!(["position_held"])
+        );
+        // Delivery is for shares alone.
+        asked.trade(traded("NFO"));
+        assert_eq!((asked.product, asked.understood.len()), (None, 0));
+        asked.hold("CNC");
+        assert_eq!(asked.product, None);
+        asked.hold("MIS");
+        asked.trade(traded("BSE"));
+        assert_eq!(asked.product, Some("MIS"));
+        asked.understood = vec!["position_held".into()];
+        asked.hold("");
+        assert_eq!((asked.product, asked.understood.len()), (None, 0));
     }
 
     #[::core::prelude::v1::test]

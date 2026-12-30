@@ -27,7 +27,7 @@ use super::plot::{self, Plot};
 use super::prose::{self, Para};
 use super::script::{self, Script};
 use super::workbench::{self, Workbench};
-use super::{Action, Tone, code, empty_state, ink, labelled_switch, numbers, post};
+use super::{Action, CODE_FEATURES, Tone, code, empty_state, ink, labelled_switch, numbers, post};
 use crate::chrome::token;
 use crate::icons::{Glyph, icon_in};
 use crate::look::LOOK_TOKENS;
@@ -1106,7 +1106,11 @@ pub(super) fn field(key: String, id: String, part: Memo<Option<Part>>) -> View {
                     }
                 })
                 .when(!is_code, |i| i.text_sm())
-                .when(is_code, |i| i.text_xs().font_family(code))
+                .when(is_code, |i| {
+                    i.text_xs()
+                        .font_family(code)
+                        .font_feature_settings(CODE_FEATURES)
+                })
                 .when(numeric, |i| i.font_family(numbers))
                 .text_color(move || theme().foreground)
                 .on_change(move |typed: &str| {

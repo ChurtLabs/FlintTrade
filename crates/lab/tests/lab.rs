@@ -509,3 +509,29 @@ fn the_closing_auction_is_in_no_intraday_candle() {
     // Options trade on after 15:30 and have no auction.
     assert_eq!(read(option, "1m").len(), 385);
 }
+
+#[test]
+fn an_index_has_no_candles_after_its_shares_closed() {
+    let folder = TempDir::new().expect("folder");
+    for index in ["NSE_INDEX:Nifty 50", "BSE_INDEX:SENSEX"] {
+        let mut store = Candles::open(folder.path()).expect("a store");
+        let series = Series {
+            contract: index,
+            interval: minute(),
+            source: "upstox",
+        };
+        store
+            .save(
+                series,
+                (DAY, DAY),
+                after(5, time!(12:00)),
+                &minutes(DAY, 385),
+            )
+            .expect("kept");
+        drop(store);
+        let lab = Lab::open(folder.path()).expect("a lab");
+        let mut asked = ask(minute(), after(9, time!(9:00)));
+        asked.contract = index;
+        assert_eq!(lab.history(asked).expect("candles").candles.len(), 375);
+    }
+}

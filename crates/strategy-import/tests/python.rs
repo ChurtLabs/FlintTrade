@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use flinttrade_strategy::code;
 use flinttrade_strategy::file::{FillTime, Side};
 use flinttrade_strategy::orders::{OrderState, OrderUpdate};
-use flinttrade_strategy_import::{Import, python};
+use flinttrade_strategy_import::{Import, Mark, python};
 use serde_json::Value;
 
 fn scripts() -> Vec<(String, PathBuf, Import)> {
@@ -225,4 +225,35 @@ proptest::proptest! {
             proptest::prop_assert!(file.check().is_ok());
         }
     }
+}
+
+/// A script that trades through OpenAlgo's Python library runs as it is, so
+/// its lines are not said to be left out.
+#[test]
+fn an_openalgo_script_is_known_as_one_that_runs_as_it_is() {
+    let script = r#"from openalgo import api
+import time
+
+client = api(api_key="a key", host="http://127.0.0.1:5000")
+while True:
+    df = client.history(symbol="RELIANCE", exchange="NSE", interval="5m")
+    fast = df["close"].ewm(span=5, adjust=False).mean()
+    slow = df["close"].ewm(span=10, adjust=False).mean()
+    if fast.iloc[-2] > slow.iloc[-2]:
+        client.placesmartorder(strategy="Cross", symbol="RELIANCE", exchange="NSE",
+                               action="BUY", quantity=3, position_size=3)
+    time.sleep(15)
+"#;
+    let read = |script: &str| python::convert(script, &common::options());
+    let import = read(script);
+    assert!(import.strategy.is_none());
+    assert!(import.report.runs_as_is, "{:?}", import.report.notes);
+    assert_eq!(import.report.count(Mark::LeftOut), 0);
+    assert!(import.report.notes.is_empty(), "{:?}", import.report.notes);
+    // One that only reads prices places nothing.
+    let looks = script.replace("placesmartorder", "quotes");
+    assert!(!read(&looks).report.runs_as_is);
+    // One that can't be read can't run either.
+    assert!(!read(&format!("{script})")).report.runs_as_is);
+    assert!(!read("x = 1").report.runs_as_is);
 }

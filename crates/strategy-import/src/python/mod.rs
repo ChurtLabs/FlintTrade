@@ -85,9 +85,29 @@ pub struct Learnt {
 /// Converts a Python strategy, from a script or a Jupyter notebook.
 ///
 /// The answer always has a report. It has a strategy when the script defines
-/// one, and that strategy always passes [`StrategyFile::check`].
+/// one, and that strategy always passes [`StrategyFile::check`]. A script
+/// that places its own orders has none, but [`Report::runs_as_is`].
 #[must_use]
 pub fn convert(source: &str, options: &Options) -> Import {
+    let import = converted(source, options);
+    let runs_as_is = import.strategy.is_none()
+        && trades_through_openalgo(source)
+        && ruff_python_parser::parse_module(source).is_ok();
+    if !runs_as_is {
+        return import;
+    }
+    // What the reader made of its lines says nothing of such a script.
+    let report = Marks::new(source).report(Vec::new(), false);
+    Import {
+        report: Report {
+            runs_as_is,
+            ..report
+        },
+        ..import
+    }
+}
+
+fn converted(source: &str, options: &Options) -> Import {
     let nothing = |marks: Marks, note: String| Import {
         strategy: None,
         report: marks.report(vec![note], false),
@@ -157,6 +177,29 @@ pub fn convert(source: &str, options: &Options) -> Import {
         Marks::new(source),
         "This script could not be turned into a strategy: its positions can't be told.".to_owned(),
     )
+}
+
+/// Whether `source` places its orders itself, through OpenAlgo's library.
+/// It can be tested as it is.
+fn trades_through_openalgo(source: &str) -> bool {
+    let code = || source.lines().map(str::trim_start);
+    let imports = |line: &str| {
+        ["from openalgo ", "from openalgo.", "import openalgo"]
+            .iter()
+            .any(|start| line.starts_with(start))
+    };
+    let places = |line: &str| {
+        !line.starts_with('#')
+            && [
+                ".placeorder(",
+                ".placesmartorder(",
+                ".basketorder(",
+                ".splitorder(",
+            ]
+            .iter()
+            .any(|call| line.contains(call))
+    };
+    code().any(imports) && code().any(places)
 }
 
 fn is_blank(line: &str) -> bool {

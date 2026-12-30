@@ -552,7 +552,12 @@ Falls after a dividend, a rights issue or a demerger stay in the prices, so for
 a share `breaks` names the days it was held into that opened 5% or more from
 the last close and for which NSE's files give such a cause: `found` (`day`,
 `causes`), and `not_checked`, the days whose file could not be read (at most 20
-days are looked up, the largest moves first). The
+days are looked up, the largest moves first). `without_trading` counts the
+trades opened or closed in a candle in which nothing was traded, as in the last
+quarter of an hour before the closing auction from August to 6 December 2026,
+and each such trade has `without_trading` too: a real order may not have been
+filled there. Stops and targets fill on the strategy's own price step, or else
+on the one the exchange's list of the day gives. The
 `comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
 `differences`, and the likely `reason`. A script's result also has how it
@@ -621,11 +626,19 @@ The body: `{ "id": 3, "exchange": "NSE", "symbol": "ITC" }`, and if wanted its
 counted from. Without a `product`, an intraday strategy trades MIS, and an
 overnight one CNC for shares and NRML for futures and options.
 
+A start that would work, but not as the user may expect, is refused with
+`409 start_warnings` and its `warnings`, each with a `code`:
+`decision_model_down` (each entry would be refused), `no_short_in_delivery` (it
+sells first, which CNC can't) or `position_held` (with the `side` and `units`
+the account already holds, which the strategy leaves alone). It starts once
+`understood` names those codes: `{ "understood": ["position_held"] }`.
+
 `state` is `preparing` (reading the candles before its start), `running`,
 `stopped` or `failed`, the last two with a `reason` (`user`, `kill_switch` or
 what went wrong) and sometimes a `message`. A run also has its `last_candle`,
 `price`, `profit`, `position`, `waiting_entries` and, while its candles or prices
-can't be had, a `problem`. An order's `state` is `filled`, `refused`, `skipped`,
+can't be had or no decision model answers, a `problem`. `last_order` is the last
+thing it did or could not do. An order's `state` is `filled`, `refused`, `skipped`,
 `not_done` (tried again) or `closed_elsewhere`, with its `code` and `message`.
 
 - It acts on candles that finish after its start. A signal it learns of too late opens nothing (`too_late`).
@@ -637,8 +650,8 @@ can't be had, a `problem`. An order's `state` is `filled`, `refused`, `skipped`,
 
 Refused with `400 run_invalid`, `strategy_mistakes` or `bad_setting`;
 `404 strategy_not_found`, `contract_unknown` or `run_not_found`;
-`409 already_running`, `too_many_running`, `prices_unavailable` or
-`kill_switch_active`.
+`409 already_running`, `too_many_running`, `prices_unavailable`,
+`kill_switch_active` or `start_warnings`.
 
 ### Overnight run (`/api/v1/overnight`)
 

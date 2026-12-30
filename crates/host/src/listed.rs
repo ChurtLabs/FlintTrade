@@ -172,6 +172,17 @@ impl ListedBook {
             .contract_name(instrument)
     }
 
+    /// The step in rupees that prices of `instrument` move in today; `None`
+    /// for an index, or when no list has it.
+    pub(crate) fn price_step(&self, instrument: &InstrumentId) -> Option<Decimal> {
+        let exchange = match instrument.exchange() {
+            VenueCode::Nse | VenueCode::Nfo => Exchange::Nse,
+            VenueCode::Bse | VenueCode::Bfo => Exchange::Bse,
+            _ => return None,
+        };
+        self.list(exchange)?.price_step(instrument)
+    }
+
     fn load_kept(&self, exchange: Exchange, recorder: &Recorder) {
         match recorder.store().newest_contracts(exchange.code()) {
             Ok(Some((day, packed))) => {
