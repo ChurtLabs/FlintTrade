@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
-use flinttrade_view::engine::{Ai, Condition, Traded};
+use flinttrade_view::engine::{Ai, Condition, DecisionLink, Traded};
 use serde_json::Value;
 
 use super::client::{
@@ -1182,6 +1182,53 @@ fn practice_reads_the_sessions_mode_and_the_practice_account_and_writes_nothing(
         );
         assert!(!request.contains("Content-Length: "), "no body sent");
     }
+}
+
+#[test]
+fn the_decision_model_is_handed_over_with_studios_own_answer() {
+    let stands = |state: &str| {
+        let body = format!(
+            r#"{{"status":"success","data":{{"connected":true,"model":"laya-english","state":"{state}"}}}}"#
+        );
+        Reply::Sized(200, body)
+    };
+    let fake = Fake::start(vec![
+        Reply::Sized(404, r#"{"status":"error"}"#.to_owned()),
+        stands("ready"),
+        stands("not_ready"),
+        Reply::Sized(
+            400,
+            r#"{"status":"error","code":"studio_key_refused"}"#.to_owned(),
+        ),
+        Reply::Sized(
+            200,
+            r#"{"status":"success","data":{"connected":false,"model":null,"state":null}}"#
+                .to_owned(),
+        ),
+        Reply::Sized(401, r#"{"status":"error"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    // An engine without the Rust order routes has no connection to hold.
+    assert_eq!(client.decision_link(&session), Ok(None));
+    let link = client.decision_link(&session).expect("read");
+    assert!(link.is_some_and(|link| link.ready()));
+    let created = br#"{"key":"sk-unsloth-0123","api_key":{"id":41}}"#;
+    let hand = || client.hand_over_studio(&session, "http://127.0.0.1:8888", "laya\"x", created);
+    let link = hand().expect("taken").expect("link");
+    assert!(link.connected && !link.ready());
+    assert_eq!(hand(), Ok(None));
+    let link = client.take_back_studio(&session).expect("back");
+    assert_eq!(link, Some(DecisionLink::default()));
+    assert_eq!(hand(), Err(LinkError::SessionEnded));
+    let (seen, _) = fake.finish();
+    assert!(seen[2].starts_with("PUT /api/v1/decision-model/studio HTTP/1.1"));
+    let body = seen[2].split("\r\n\r\n").nth(1).expect("body");
+    let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+    assert_eq!(sent["address"], "http://127.0.0.1:8888");
+    assert_eq!(sent["model"], "laya\"x");
+    assert_eq!(sent["created_key"]["api_key"]["id"], 41);
+    assert!(seen[4].starts_with("DELETE /api/v1/decision-model/studio HTTP/1.1"));
 }
 
 #[test]

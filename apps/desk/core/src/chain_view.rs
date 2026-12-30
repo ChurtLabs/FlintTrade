@@ -849,8 +849,8 @@ pub fn build_live(
             }),
             // The feed sends no open interest at the open to count from.
             oi_change: None,
-            // The broker's IV is in percent.
-            iv: greeks.map_or(Iv::NotSent, |g| Iv::Value(g.iv / 100.0)),
+            // The stream's IV is a fraction already.
+            iv: greeks.map_or(Iv::NotSent, |g| Iv::Value(g.iv)),
             greeks: greeks.map(|g| SideGreeks {
                 delta: g.delta,
                 gamma: g.gamma,
@@ -1409,7 +1409,7 @@ mod tests {
         }
 
         /// A quote at the `greeks` detail: the best level, volume, OI (in
-        /// units), IV in percent and the Greeks.
+        /// units), IV as Upstox streams it (0.132 for 13.2 %) and the Greeks.
         /// `vol_hundredths` is the broker's IV in hundredths of a percent
         /// (1320 for 13.2 %), worked out here so that no literal reaches
         /// the `iv` field (CodeQL reads one as an initialisation vector).
@@ -1418,7 +1418,7 @@ mod tests {
                 volume: Some(1_234_500),
                 open_interest: Some(3_456_750),
                 greeks: Some(PriceGreeks {
-                    iv: f64::from(vol_hundredths) / 100.0,
+                    iv: f64::from(vol_hundredths) / 10_000.0,
                     delta,
                     gamma: 0.0012,
                     theta: -11.4,

@@ -11,11 +11,13 @@ pub mod chain;
 pub mod chart;
 pub mod coming;
 pub mod company;
+pub mod covered_calls;
 pub mod depth;
 pub mod heatmap;
 pub mod news;
 pub mod open_interest;
 pub mod orders;
+pub mod overnight_risk;
 pub mod payoff;
 pub mod pnl;
 pub mod pomodoro;
@@ -24,6 +26,7 @@ pub mod positions;
 pub mod safety;
 pub mod scalper;
 pub mod scanner;
+pub mod share_box;
 pub mod straddle;
 pub mod strategy;
 pub mod ticket;
@@ -141,6 +144,12 @@ pub fn built_widget(
         }
         WidgetKind::Heatmap => {
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::OvernightRisk => {
+            panel_handle(cx.new(|cx| overnight_risk::OvernightRiskPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::CoveredCalls => {
+            panel_handle(cx.new(|cx| covered_calls::CoveredCallsPanel::new(&h, saved, link, cx)))
         }
         WidgetKind::Assistant => {
             panel_handle(cx.new(|cx| assistant::AssistantPanel::new(&h, saved, link, cx)))

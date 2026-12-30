@@ -336,6 +336,12 @@ pub mod route {
     /// an engine without them answers 405 to it.
     pub const KILL_SWITCH: &str = "/api/v1/safety/kill-switch";
 
+    /// The decision model's connection to Unsloth Studio, for AI's orders:
+    /// how it stands (GET), handed over with PUT (`{"address": ...,
+    /// "model": ..., "created_key": ...}`) and taken back with DELETE. An
+    /// engine without the Rust order routes has no such path.
+    pub const DECISION_STUDIO: &str = "/api/v1/decision-model/studio";
+
     /// AI's Live permission: the one given last (GET), given with PUT
     /// (`{"pin": ..., "ai": ..., "broker": ..., "account_id": ...,
     /// "until": "2026-12-31"}`) and ended with DELETE. Needs a session.
@@ -1259,7 +1265,8 @@ pub struct PriceQuote {
 /// IV and an option's Greeks, as the broker sends them; not money.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PriceGreeks {
-    /// Implied volatility.
+    /// Implied volatility as a fraction, 0.134 for 13.4 %: what Upstox
+    /// streams (its option chain request answers in percent).
     pub iv: f64,
     /// Delta.
     pub delta: f64,
@@ -2013,6 +2020,10 @@ pub struct CatalogueBroker {
     /// address.
     #[serde(default)]
     pub requires_static_ip: bool,
+    /// Whether people who use the broker have confirmed FlintTrade's orders
+    /// there with real money. An engine that does not say has not heard so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tried_with_real_money: bool,
     /// What still keeps sign-in closed, in the engine's words.
     #[serde(default)]
     pub native_connect_blockers: Vec<String>,
@@ -3370,6 +3381,27 @@ pub struct OperatorStatus {
     pub live_unlocked: StatusSection<bool>,
     /// The engine's own kill switch.
     pub kill_switch: KillSwitchSection,
+}
+
+/// [`route::DECISION_STUDIO`]'s data. The key is never in it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DecisionLink {
+    /// Whether a Studio is connected for AI's orders.
+    pub connected: bool,
+    /// The model asked, by its exact name.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// How the model stands, `ready` or why not; `None` with no Studio.
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+impl DecisionLink {
+    /// Whether the model answers AI's orders now.
+    #[must_use]
+    pub fn ready(&self) -> bool {
+        self.connected && self.state.as_deref() == Some("ready")
+    }
 }
 
 /// [`route::PRACTICE_FUNDS`]'s data.

@@ -210,6 +210,7 @@ impl StudioView {
         let assistant = desk.read(cx).assistant.clone();
         let training = desk.read(cx).training.clone();
         let decision_models = desk.read(cx).decision_models.clone();
+        let ai_orders = desk.read(cx).ai_orders.clone();
         let models = desk.read(cx).models.clone();
         let documents = desk.read(cx).documents.clone();
         let media = desk.read(cx).media.clone();
@@ -218,6 +219,7 @@ impl StudioView {
             cx.observe(&models, |_, _, cx| cx.notify()),
             cx.observe(&documents, |_, _, cx| cx.notify()),
             cx.observe(&decision_models, |_, _, cx| cx.notify()),
+            cx.observe(&ai_orders, |_, _, cx| cx.notify()),
             cx.observe(&studio, |_, _, cx| cx.notify()),
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&assistant, |_, _, cx| cx.notify()),
@@ -388,7 +390,9 @@ impl StudioView {
                 decision_models(
                     &mut b,
                     &picker::picker_rows(&list, &state),
-                    &picker::picker_lines(&list, &state),
+                    &std::iter::once(self.desk.read(cx).ai_orders.read(cx).line())
+                        .chain(picker::picker_lines(&list, &state))
+                        .collect::<Vec<_>>(),
                     &DecisionNotes {
                         refresh: models.reachable(),
                         busy: models.activity(),
@@ -964,7 +968,14 @@ fn decision_models(
         Activity::Idle => {}
     }
     if rows.is_empty() {
-        b.quiet("decision-none", dw::NO_MODELS);
+        b.quiet(
+            "decision-none",
+            if notes.refresh {
+                dw::NO_MODELS
+            } else {
+                dw::NOT_READ
+            },
+        );
         return;
     }
     let toned =
@@ -973,12 +984,12 @@ fn decision_models(
         "decision-rows",
         Table {
             columns: vec![
-                column("", 230.0, true),
-                column("", 80.0, false),
-                column("", 150.0, false),
-                column("", 170.0, false),
-                column("", 150.0, false),
-                column("", 110.0, false),
+                column(dw::HEADINGS[0], 210.0, true),
+                column(dw::HEADINGS[1], 80.0, false),
+                column(dw::HEADINGS[2], 120.0, false),
+                column(dw::HEADINGS[3], 130.0, false),
+                column(dw::HEADINGS[4], 210.0, false),
+                column(dw::HEADINGS[5], 160.0, false),
                 column("", 120.0, false),
             ],
             rows: rows

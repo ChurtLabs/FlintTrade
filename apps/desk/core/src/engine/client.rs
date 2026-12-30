@@ -21,12 +21,12 @@ use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
     AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
     Alive, Answer, AuditDay, AuthStatus, BrokerCatalogue, BrokerPage, DailyNote, DatasetCatalogue,
-    Experiment, ExperimentPage, Health, JobList, JournalPage, KillSwitchPage, Latency,
-    LiveQualification, ModelFilePage, NOT_IN_THIS_VERSION, OperatorStatus, OrderLimitsPage,
-    Overnight, OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer, PracticeOrders,
-    PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits, ReadingRefused,
-    Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload, SignedIn,
-    StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
+    DecisionLink, Experiment, ExperimentPage, Health, JobList, JournalPage, KillSwitchPage,
+    Latency, LiveQualification, ModelFilePage, NOT_IN_THIS_VERSION, OperatorStatus,
+    OrderLimitsPage, Overnight, OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer,
+    PracticeOrders, PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits,
+    ReadingRefused, Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload,
+    SignedIn, StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
     StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Traded, Trial,
     VaultAccount, VaultAccounts, route,
 };
@@ -1148,6 +1148,67 @@ impl Client {
             return Ok(None);
         }
         part_of(&answer, "kill switch").map(Some)
+    }
+
+    /// How the decision model stands for AI's orders. `None` when this
+    /// engine or this session has no such connection.
+    pub fn decision_link(&self, session: &Session) -> Result<Option<DecisionLink>, LinkError> {
+        let answer = self
+            .get(route::DECISION_STUDIO, Some(session.bearer.as_str()))
+            .map_err(link_failure)?;
+        if matches!(answer.status, 404 | 405) {
+            return Ok(None);
+        }
+        Ok(match part_of(&answer, "decision model")? {
+            Part::Read(link) => Some(link),
+            Part::NotAllowed | Part::NotOpen => None,
+        })
+    }
+
+    /// Hands the engine Studio's `address`, the `model`'s exact name and
+    /// `created_key`: Studio's own answer to making the inference-only order
+    /// key, passed on as it came. `None` when the engine did not take it.
+    pub fn hand_over_studio(
+        &self,
+        session: &Session,
+        address: &str,
+        model: &str,
+        created_key: &[u8],
+    ) -> Result<Option<DecisionLink>, LinkError> {
+        // Room for all of it at once, so no copy of the key is left behind.
+        let mut body = Zeroizing::new(Vec::with_capacity(
+            created_key.len() + 6 * (address.len() + model.len()) + 64,
+        ));
+        body.extend_from_slice(b"{\"address\":");
+        http::json_string(&mut body, address.as_bytes());
+        body.extend_from_slice(b",\"model\":");
+        http::json_string(&mut body, model.as_bytes());
+        body.extend_from_slice(b",\"created_key\":");
+        body.extend_from_slice(created_key);
+        body.push(b'}');
+        self.change_studio(session, Method::Put, &body)
+    }
+
+    /// Takes the decision model's connection back from the engine.
+    pub fn take_back_studio(&self, session: &Session) -> Result<Option<DecisionLink>, LinkError> {
+        self.change_studio(session, Method::Delete, b"{}")
+    }
+
+    fn change_studio(
+        &self,
+        session: &Session,
+        method: Method,
+        body: &[u8],
+    ) -> Result<Option<DecisionLink>, LinkError> {
+        let answer =
+            self.send_within(session, method, route::DECISION_STUDIO, body, self.limits)?;
+        if (400..500).contains(&answer.status) && answer.status != 401 {
+            return Ok(None);
+        }
+        Ok(match part_of(&answer, "decision model")? {
+            Part::Read(link) => Some(link),
+            Part::NotAllowed | Part::NotOpen => None,
+        })
     }
 
     /// Presses the kill switch: stops new orders and, when `close`, closes

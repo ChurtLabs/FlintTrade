@@ -34,6 +34,7 @@ use gpui_kit::*;
 
 use crate::{
     account_changes::ChangesRead,
+    ai_orders::AiOrders,
     automation_window::AutomationView,
     basket::BasketStore,
     behind_lock::BehindLock,
@@ -180,6 +181,8 @@ pub struct Desk {
     /// model tab drives. It changes Studio's Decision API settings only on
     /// the user's press, outside market hours, and never places an order.
     pub decision_models: Entity<DecisionModels>,
+    /// The decision model's connection for AI's orders.
+    pub ai_orders: Entity<AiOrders>,
     /// Training in Studio, which the Studio window's Train tab drives. It
     /// only makes a model and never places an order.
     pub training: Entity<Training>,
@@ -413,6 +416,10 @@ impl Desk {
         });
         let decision_models = cx
             .new(|cx| DecisionModels::new(studio.clone(), training.clone(), assistant.clone(), cx));
+        let ai_orders = cx.new(|cx| {
+            let engine = practice.read(cx).engine().clone();
+            AiOrders::new(studio.clone(), decision_models.clone(), engine, cx)
+        });
 
         let on_look = cx.observe(&appearance, |this, appearance, cx| {
             let now = *appearance.read(cx);
@@ -558,6 +565,7 @@ impl Desk {
             practice,
             _live: live,
             decision_models,
+            ai_orders,
             studio,
             assistant,
             training,
@@ -1250,6 +1258,8 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Brief,
         WidgetKind::Scanner,
         WidgetKind::Heatmap,
+        WidgetKind::OvernightRisk,
+        WidgetKind::CoveredCalls,
         WidgetKind::Assistant,
         WidgetKind::Pomodoro,
         WidgetKind::Calculator,

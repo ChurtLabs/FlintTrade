@@ -342,6 +342,7 @@ impl SettingsView {
                     adapter_id: account.adapter.clone(),
                     connectable: false,
                     requires_static_ip: false,
+                    tried_with_real_money: false,
                     native_connect_blockers: Vec::new(),
                     exchanges: Vec::new(),
                     auth_methods: Vec::new(),
@@ -752,6 +753,7 @@ fn form(b: &mut Builder, sign_in: &SignIn) {
         "sign-in-back",
         vec![button(&does(on::BACK), w::BACK, Look::Outline, false)],
     );
+    untried(b, sign_in);
     let Some(method) = sign_in.method() else {
         return;
     };
@@ -914,12 +916,26 @@ fn waiting(b: &mut Builder, sign_in: &SignIn, url: &str) {
     );
 }
 
+/// What to know of the broker before its first Live order: that nobody has
+/// confirmed one with real money, and that its money is not rupees.
+fn untried(b: &mut Builder, sign_in: &SignIn) {
+    if !sign_in.broker.tried_with_real_money {
+        let words = flinttrade_view::words::brokers::not_tried(&sign_in.broker.display_name);
+        b.quiet("sign-in-untried", words);
+    }
+    if flinttrade_view::brokers::holds_dollars(&sign_in.broker.adapter_id) {
+        let words = flinttrade_view::words::brokers::in_dollars(&sign_in.broker.display_name);
+        b.quiet("sign-in-dollars", words);
+    }
+}
+
 fn works(b: &mut Builder, sign_in: &SignIn, read: Option<&PortfolioSnapshot>) {
     b.heading(
         "sign-in-heading",
         &w::connected(&sign_in.broker.display_name),
         sign_in.known.as_ref().map(|id| masked_id(&id.account)),
     );
+    untried(b, sign_in);
     match read.and_then(|read| Some((read, read.held.as_ref()?))) {
         Some((read, held)) => {
             b.table(
@@ -1041,6 +1057,26 @@ mod tests {
         let page = b.finish();
         assert!(page.blocks.iter().any(|b| b.id == "sign-in-keys-needed"));
         assert!(page.blocks.iter().all(|b| b.id != "sign-in-kept"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_untried_broker_says_so_when_chosen_and_when_connected() {
+        let shown = |sign_in: &SignIn, id: &str| {
+            let mut b = Builder::window();
+            sign_in_page(&mut b, sign_in);
+            b.finish().blocks.iter().any(|b| b.id == id)
+        };
+        let mut sign_in = SignIn::new(groww(), None, Step::Form);
+        for step in [Step::Form, Step::Works(None)] {
+            sign_in.step = step;
+            sign_in.broker.tried_with_real_money = false;
+            assert!(shown(&sign_in, "sign-in-untried"));
+            sign_in.broker.tried_with_real_money = true;
+            assert!(!shown(&sign_in, "sign-in-untried"));
+            assert!(!shown(&sign_in, "sign-in-dollars"));
+        }
+        sign_in.broker.adapter_id = "delta".into();
+        assert!(shown(&sign_in, "sign-in-dollars"));
     }
 
     #[::core::prelude::v1::test]

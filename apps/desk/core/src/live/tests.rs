@@ -28,7 +28,7 @@ use super::prices::{CLOSE_GRACE, LivePrices, PriceRefusal, STALE_AFTER, feed_wor
 use super::source::{
     ACCOUNTS_STEP, Account, Accounts, CLOSED_AGAIN, CLOSED_STEP, Control, Ended, EngineFailure,
     EngineSide, Event, Incoming, Pilot, PriceStream, REFUSED_RETRY, STEADY, Stage, Wake,
-    closed_wait, next_backoff, reopen_at, run,
+    closed_wait, next_backoff, reopen_at, run, together,
 };
 use crate::instrument::Instrument;
 use crate::share::Share;
@@ -870,6 +870,29 @@ fn connected() -> Incoming {
 
 fn stopped(reason: StopReason) -> Incoming {
     status(FeedState::Stopped, Some(reason))
+}
+
+#[test]
+fn a_burst_goes_together_but_no_price_is_skipped() {
+    let priced = |id: &str, last: &str| {
+        let traded = at(10, 0, 0);
+        Event::Quote(quote(id, last, traded, "100", false), traded)
+    };
+    let mut waiting = VecDeque::from([
+        priced(CALL_26000, "2"),
+        priced(FUTURE, "3"),
+        Event::Stage(Stage::Streaming),
+        priced(FUTURE, "4"),
+    ]);
+    let mut sizes = Vec::new();
+    let mut held = Some(priced(FUTURE, "1"));
+    while let Some(first) = held.take().or_else(|| waiting.pop_front()) {
+        let (batch, rest) = together(first, || waiting.pop_front());
+        sizes.push(batch.len());
+        held = rest;
+    }
+    // The future's second price, the stage and its third each start anew.
+    assert_eq!(sizes, [2, 1, 1, 1]);
 }
 
 fn priced() -> Incoming {

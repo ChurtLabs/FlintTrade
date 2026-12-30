@@ -686,6 +686,10 @@ pub mod desk {
     pub const WIDGET_SCANNER: &str = "Scanner";
     /// The heatmap widget.
     pub const WIDGET_HEATMAP: &str = "Heatmap";
+    /// The overnight risk widget.
+    pub const WIDGET_OVERNIGHT: &str = "Overnight risk";
+    /// The covered calls widget.
+    pub const WIDGET_COVERED: &str = "Covered calls";
     /// The assistant widget.
     pub const WIDGET_ASSISTANT: &str = "Assistant";
     /// The pomodoro timer widget.
@@ -3414,6 +3418,29 @@ pub mod brokers {
     pub const SIGN_IN_OPEN: &str = "Sign-in open";
     /// A tag: live API orders need a fixed outbound address.
     pub const STATIC_IP: &str = "Static IP for live API orders";
+    /// A tag: nobody has confirmed the broker's orders with real money.
+    pub const NOT_TRIED: &str = "Not yet tried with real money";
+    /// The same under the accounts, of their brokers.
+    #[must_use]
+    pub fn not_tried_here(brokers: &[&str]) -> String {
+        format!("{NOT_TRIED}: {}.", brokers.join(", "))
+    }
+    /// The same of a broker just chosen or connected.
+    #[must_use]
+    pub fn not_tried(broker: &str) -> String {
+        format!(
+            "{NOT_TRIED}: nobody has told FlintTrade yet that its Live orders work at {broker}. \
+             When you go Live, start with a small one."
+        )
+    }
+    /// Of a broker whose accounts hold dollars.
+    #[must_use]
+    pub fn in_dollars(broker: &str) -> String {
+        format!(
+            "{broker} holds your money in dollars, so your limits in rupees are not used there. \
+             The ones in percent, lots and orders are."
+        )
+    }
     /// The label before what keeps sign-in closed.
     pub const WAITING_ON: &str = "Waiting on";
     /// The label before the login methods.
@@ -6847,8 +6874,8 @@ pub mod company {
     /// An index is chosen.
     pub const PICK: &str = "Pick a share";
     /// How to.
-    pub const PICK_DETAIL: &str = "Choose a share in a watchlist, a chart or the option chain on \
-        this widget's colour. An index has no company to show.";
+    pub const PICK_DETAIL: &str = "Type its code above, or choose one in a watchlist or a chart on \
+        this widget's link colour. An index has no company to show.";
     /// While the first answer is on its way.
     pub const READING: &str = "Reading…";
     /// While NSE's files are on their way.
@@ -7448,6 +7475,224 @@ pub mod scanner {
     pub const NOTHING_DETAIL: &str = "None fits it at the moment.";
     /// Why, with a filter on.
     pub const NOTHING_FILTERED_DETAIL: &str = "None fits it and your filter at the moment.";
+}
+
+/// Words for the overnight risk widget.
+pub mod overnight_gap {
+    /// Bought, and held overnight.
+    pub const BOUGHT: &str = "Holding";
+    /// Sold, and held overnight.
+    pub const SOLD: &str = "Short";
+    /// The box for what the person can lose.
+    pub const BEAR: &str = "Most you can lose, ₹";
+    /// It holds no amount.
+    pub const BAD_AMOUNT: &str = "Type an amount above zero.";
+    /// Sized by the night one in twenty passed.
+    pub const BY_BAD: &str = "One night in 20";
+    /// Sized by the worst night read.
+    pub const BY_WORST: &str = "The worst night";
+
+    /// Beside the number of shares.
+    #[must_use]
+    pub fn at_most(loss: &str, percent: &str, falls: bool) -> String {
+        let way = if falls { "lower" } else { "higher" };
+        format!("shares lose about {loss} if it opens {percent} {way}")
+    }
+    /// The amount covers no share.
+    pub const NOT_ONE: &str = "Not one share fits that amount.";
+    /// No night went against the position that often.
+    #[must_use]
+    pub fn never_that_bad(nights: &str) -> String {
+        format!(
+            "In {nights} nights it seldom opened against you, so the usual bad night gives no \
+             size. Choose the worst night."
+        )
+    }
+    /// How many lots of its future that is.
+    #[must_use]
+    pub fn lots(lots: &str, lot: &str) -> String {
+        format!("That covers {lots} lots of its future, at {lot} shares a lot.")
+    }
+    /// One lot is more than that.
+    #[must_use]
+    pub fn under_a_lot(lot: &str) -> String {
+        format!("That is less than one lot of its future, which is {lot} shares.")
+    }
+
+    /// The price the figures are worked out at.
+    pub const PRICE: &str = "Price";
+    /// It is live.
+    pub const PRICE_NOW: &str = "now";
+    /// It is the last close read.
+    #[must_use]
+    pub fn price_of(day: &str) -> String {
+        format!("close of {day}")
+    }
+    /// The middle night.
+    pub const USUAL: &str = "Usual night";
+    /// Which way.
+    pub const EITHER_WAY: &str = "up or down";
+    /// The bad one.
+    pub const BAD: &str = "One night in 20";
+    /// What it means.
+    pub const OR_WORSE: &str = "or worse";
+    /// The worst one.
+    pub const WORST: &str = "Worst night";
+    /// What its options are priced for.
+    pub const EXPECTED: &str = "Options expect";
+    /// By when, and how sure.
+    pub const EXPECTED_MEANS: &str = "in a day, two days in three";
+
+    /// How many nights were read.
+    #[must_use]
+    pub fn counted(nights: &str) -> String {
+        format!("From the opening prices of the last {nights} trading days.")
+    }
+    /// Nights left out.
+    #[must_use]
+    pub fn odd(days: &str) -> String {
+        format!(
+            "Left out as they look like a split, a bonus or a demerger, not a loss: {days}. If \
+             one was a real fall, the worst night is worse than shown."
+        )
+    }
+    /// A stop does not help.
+    pub const STOP_NOTE: &str = "A stop doesn't protect you here: after a jump it sells at the \
+        opening price, not at its own. A worse night than any of these can come.";
+    /// Shares can't be sold short overnight.
+    pub const SOLD_NOTE: &str = "Shares can't be sold short overnight. This is for its future, \
+        which trades in whole lots.";
+
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to read past prices.";
+    /// No share is chosen.
+    pub const PICK: &str = "Choose a share";
+    /// How to.
+    pub const PICK_DETAIL: &str = "Type its code above to see how far it can jump overnight. On a \
+        link colour, a click in a watchlist or the scanner of that colour works too.";
+    /// While they are read.
+    pub const READING: &str = "Reading its past prices…";
+    /// Too few.
+    pub const TOO_NEW: &str = "Too few days to say";
+    /// Why.
+    pub const TOO_NEW_DETAIL: &str = "It has traded for less than about three months, which is too \
+        short to know a bad night.";
+    /// They could not be read now.
+    pub const LATER: &str = "Couldn't read its past prices now";
+    /// What happens.
+    pub const LATER_DETAIL: &str = "Their source is busy or not answering. This tries again by \
+        itself.";
+    /// They can't be read.
+    pub const NEVER: &str = "No past prices for this share";
+    /// Why.
+    pub const NEVER_DETAIL: &str =
+        "Their source doesn't know it, or your sign-in doesn't allow it.";
+}
+
+/// Words for the box a widget about one share asks for its code in.
+pub mod share_box {
+    /// In the empty box.
+    pub const HINT: &str = "Type a share's code, such as TCS, and press Enter";
+    /// It can't be one.
+    pub const NOT_A_CODE: &str = "That is not a share's code.";
+}
+
+/// Words for the covered calls widget.
+pub mod covered {
+    /// The held shares' heading.
+    pub const HOLDINGS: &str = "Your shares";
+    /// The share.
+    pub const SHARE: &str = "Share";
+    /// How many are held.
+    pub const HELD: &str = "Held";
+    /// How many are free.
+    pub const FREE: &str = "Free";
+    /// The option's strike.
+    pub const STRIKE: &str = "Strike";
+    /// Its price.
+    pub const PRICE: &str = "Bid";
+    /// Nobody bids now.
+    pub const LAST_TRADE: &str = "last trade";
+    /// What it pays.
+    pub const YOU_GET: &str = "You get";
+    /// The gain when the shares go.
+    pub const IF_SOLD: &str = "Gain if sold";
+    /// How likely that is, under the gain.
+    #[must_use]
+    pub fn likely(percent: &str) -> String {
+        format!("{percent} likely")
+    }
+    /// A figure is not known.
+    pub const NOT_KNOWN: &str = "chance not known";
+    /// Puts the call in the basket.
+    pub const ADD: &str = "Add";
+    /// Its column.
+    pub const BASKET: &str = "Basket";
+
+    /// The calls' heading.
+    #[must_use]
+    pub fn against(lots: &str, lot: &str) -> String {
+        let word = if lots == "1" { "lot" } else { "lots" };
+        format!("Covers {lots} {word} of {lot}")
+    }
+    /// Too few free shares.
+    #[must_use]
+    pub fn too_few(lot: &str, short: &str) -> String {
+        format!(
+            "One lot is {lot} shares: you need {short} more free ones to cover a call. The figures \
+             below are for one lot."
+        )
+    }
+    /// Every free share already covers a call.
+    pub const ALL_COVERED: &str = "Calls already sold or in the basket take all the lots your free \
+        shares cover, so another would not be covered. The figures below are for one lot.";
+    /// Some of them do.
+    #[must_use]
+    pub fn already(shares: &str) -> String {
+        format!("Another {shares} shares cover calls already sold or in the basket.")
+    }
+    /// The account's positions can't be read.
+    pub const NO_POSITIONS: &str = "Your positions can't be read now, so calls you already sold are \
+        not counted.";
+    /// The share isn't held.
+    #[must_use]
+    pub fn not_held(share: &str, lot: &str) -> String {
+        format!(
+            "This account holds no {share}, so a sold call would not be covered. The figures below \
+             are for one lot of {lot}."
+        )
+    }
+    /// What the columns mean.
+    pub const MEANS: &str = "You get: what the call pays, also as a part of the shares' value. Gain \
+        if sold: with that, if the shares go at the strike, and about how likely the price ends \
+        above it. Before charges.";
+    /// What it costs.
+    pub const RISK: &str = "Above the strike the gain is no longer yours, and stock options settle \
+        in shares: they must be free in your account at expiry. Below it you keep the shares and \
+        their loss.";
+    /// The broker's margin.
+    pub const MARGIN: &str = "The broker still blocks margin for a sold call. Holding the shares \
+        doesn't lower it unless they are pledged, and pledged shares can't be delivered.";
+
+    /// Without the engine.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to read your shares.";
+    /// The account holds none.
+    pub const NO_SHARES: &str = "No shares to write calls against";
+    /// Why.
+    pub const NO_SHARES_DETAIL: &str = "This account holds no NSE or BSE shares.";
+    /// None is chosen.
+    pub const PICK: &str = "Click a share to see the calls you could sell against it.";
+    /// Its options are on their way, or there are none.
+    pub const NO_OPTIONS: &str = "No option prices for this share yet";
+    /// Why.
+    pub const NO_OPTIONS_DETAIL: &str = "They are being read, or it has no options. Prices come \
+        from Upstox, so an account must be signed in.";
+    /// Nothing has come for any strike.
+    pub const NO_PRICES: &str = "Waiting for the calls' prices…";
+    /// No strike above the price has one.
+    pub const NO_CALLS: &str = "No call above the price has a buyer or a trade today.";
 }
 
 /// Words for testing a strategy on past prices.
@@ -9402,7 +9647,8 @@ pub mod decision_model {
     pub const ABOUT: &str = "The decision model reads each new order's note and answers \
         a few questions about it before the order goes on. Any model Unsloth Studio's \
         Decision API serves can be the decision model, your own fine-tuned ones included. \
-        Laya is the starting choice.";
+        Laya is the starting choice. FlintTrade has Unsloth Studio make a second key for it, \
+        which can ask models and nothing more, and gives that key to the engine.";
     /// What it never touches.
     pub const CLOSING_NOTE: &str = "Closing a position, reduce-only orders, the square-off \
         and the kill switch never wait for the decision model.";
@@ -9429,6 +9675,8 @@ pub mod decision_model {
     /// No models listed.
     pub const NO_MODELS: &str = "Unsloth Studio listed no decision models. Press Refresh list, \
         or check its Decision API settings.";
+    /// Studio is not connected.
+    pub const NOT_READ: &str = "Connect Unsloth Studio to see the models it can serve.";
     /// Asking Studio.
     pub const READING: &str = "Asking Unsloth Studio for its decision models";
     /// Changing the model.
@@ -9439,31 +9687,51 @@ pub mod decision_model {
     // Size and fit.
     /// The size is not known.
     pub const SIZE_UNKNOWN: &str = "Size not given";
+    /// The columns' headings.
+    pub const HEADINGS: [&str; 6] = [
+        "Model",
+        "Size",
+        "Graphics card",
+        "Runs on",
+        "Licence",
+        "Now",
+    ];
     /// Fits an 8 GB graphics card.
-    pub const FITS: &str = "Fits an 8 GB graphics card";
+    pub const FITS: &str = "Fits in 8 GB";
     /// Fits with a smaller context.
-    pub const TIGHT: &str = "Tight on an 8 GB graphics card: lower its context first";
+    pub const TIGHT: &str = "Tight in 8 GB";
     /// Does not fit.
-    pub const TOO_BIG: &str = "Too big for an 8 GB graphics card";
+    pub const TOO_BIG: &str = "Too big for 8 GB";
     /// Needs a Mac.
     pub const APPLE_ONLY: &str = "Needs Apple Silicon";
     /// No size known.
-    pub const FIT_UNKNOWN: &str = "Fit on an 8 GB graphics card not known";
+    pub const FIT_UNKNOWN: &str = "Not known";
 
     // Where it runs.
     /// On the processor.
-    pub const ON_CPU: &str = "Runs on the processor: training and chat never push it out";
+    pub const ON_CPU: &str = "The processor";
     /// On the GPU, free.
-    pub const ON_GPU: &str = "Runs on the graphics card";
+    pub const ON_GPU: &str = "The graphics card";
     /// On the GPU, blocked by training.
-    pub const GPU_TRAINING: &str = "Blocked now: a training run is using the graphics card, so \
-        decisions wait and new orders are refused until it ends";
+    pub const GPU_TRAINING: &str = "Blocked by training";
     /// On the GPU, beside chat.
-    pub const GPU_CHAT: &str = "Shares the graphics card with chat, which can push it out";
+    pub const GPU_CHAT: &str = "Shared with chat";
+
+    /// The line that says where the model in use runs.
+    pub const RUNS_ON: &str = "Runs on";
+    /// What each means for the model in use.
+    pub const ON_CPU_MEANS: &str = "Training and chat never push it out.";
+    /// Blocked by training.
+    pub const GPU_TRAINING_MEANS: &str = "Decisions wait, and AI's new orders are refused, until \
+        the training run ends.";
+    /// Beside chat.
+    pub const GPU_CHAT_MEANS: &str = "Chat can push it out of the graphics card.";
 
     // Licence.
+    /// The line about the model in use's licence.
+    pub const LICENCE: &str = "Licence";
     /// A licence the catalog does not mark.
-    pub const LICENCE_NOT_MARKED: &str = "Licence: see the model's own card";
+    pub const LICENCE_NOT_MARKED: &str = "See the model's card";
     /// Never a default.
     pub const NOT_DEFAULT: &str = "Never chosen for you";
 
@@ -9475,22 +9743,74 @@ pub mod decision_model {
     /// The starting choice, when none is chosen.
     pub const STARTING: &str = "Starting choice";
     /// The Decision API is off.
-    pub const API_OFF: &str = "The Decision API is off in Unsloth Studio. New orders are \
-        refused until a model is chosen here.";
+    pub const API_OFF: &str = "The Decision API is off in Unsloth Studio";
+
+    // The connection AI's orders use, which the engine holds.
+    /// The line's label.
+    pub const AI_ORDERS: &str = "For AI's orders";
+    /// The model answers.
+    pub const AI_READY: &str = "Ready";
+    /// The desk is handing the connection to the engine.
+    pub const AI_CONNECTING: &str = "Connecting it to the engine";
+    /// Not connected.
+    pub const AI_NOT_CONNECTED: &str = "Not connected";
+    /// The model does not answer.
+    pub const AI_DOWN: &str = "Down";
+    /// What any of those means for orders.
+    pub const AI_MEANS: &str = "AI's new orders are refused until it is ready.";
+    /// The desk is not signed in to the engine.
+    pub const AI_NO_ENGINE: &str = "Sign in to the engine to connect it.";
+    /// No Studio is connected.
+    pub const AI_NO_STUDIO: &str = "Connect Unsloth Studio and choose a model.";
+    /// The hand-over did not go through.
+    pub const AI_REFUSED: &str = "The engine did not take it. FlintTrade tries again in a minute.";
+    /// Studio did not make the key.
+    pub const AI_NO_KEY: &str = "Unsloth Studio did not make the key. FlintTrade tries again in a \
+        minute.";
+    /// The engine no longer holds the connection.
+    pub const AI_LOST: &str = "The engine lost its connection.";
+    /// The notice when a model that was ready no longer is.
+    pub const DOWN: &str = "Decision model is down";
+    /// What that means, after why.
+    pub const DOWN_MEANS: &str = "AI's new orders are refused until it answers again. Your own \
+        orders go on with a warning, and closing never waits for it.";
+
+    /// Why the model does not answer, from the engine's code.
+    #[must_use]
+    pub fn down_because(code: &str) -> &'static str {
+        match code {
+            "studio_down" => "Unsloth Studio does not answer.",
+            "api_off" => "The Decision API is off in Unsloth Studio.",
+            "key_refused" => {
+                "Unsloth Studio refused FlintTrade's key for orders. Connect Unsloth Studio \
+                    again."
+            }
+            "not_ready" => "The model has not answered yet.",
+            "still_loading" => "The model is still loading.",
+            "wrong_model" => "Another model is chosen in Unsloth Studio.",
+            "gpu_busy" => "The graphics card is busy.",
+            "failed" => "The model could not answer.",
+            _ => "The model does not answer.",
+        }
+    }
+    /// What the Decision API being off means.
+    pub const API_OFF_MEANS: &str = "AI's new orders are refused until a model is chosen here.";
     /// The note limit.
     pub const NOTE_LIMIT: &str = "Note limit";
     /// The note limit is not given.
-    pub const NOTE_LIMIT_UNKNOWN: &str = "Not given by Unsloth Studio for this model. Unsloth \
-        Studio refuses a note that is too long, and Live stays closed on this model.";
+    pub const NOTE_LIMIT_UNKNOWN: &str = "Not given for this model";
+    /// What that means.
+    pub const NOTE_LIMIT_UNKNOWN_MEANS: &str = "Unsloth Studio refuses a note that is too long, \
+        and Live stays closed on this model.";
     /// Live.
     pub const LIVE: &str = "Live";
     /// Live is closed on a model whose files cannot be checked.
-    pub const LIVE_UNVERIFIED: &str = "Closed on this model: Unsloth Studio does not say which \
-        files it loaded, so the desk cannot check them against the pinned digest. Practice \
-        works.";
+    pub const LIVE_UNVERIFIED: &str = "Closed on this model";
+    /// Why.
+    pub const LIVE_UNVERIFIED_MEANS: &str = "Unsloth Studio does not say which files it loaded, \
+        so FlintTrade cannot check them. Practice works.";
     /// After a change.
-    pub const REQUALIFY: &str = "A changed model must pass the Live qualification again before \
-        Live takes it.";
+    pub const REQUALIFY: &str = "Closed until this model passes the Live qualification";
 
     // Why a change was refused.
     /// Market hours.
@@ -9511,10 +9831,10 @@ pub mod decision_model {
         format!("{gb} GB")
     }
 
-    /// `Non-commercial licence (CC BY-NC 4.0)`.
+    /// `Non-commercial (CC BY-NC 4.0)`.
     #[must_use]
     pub fn non_commercial(licence: &str) -> String {
-        format!("Non-commercial licence ({licence}). Never chosen for you.")
+        format!("Non-commercial ({licence})")
     }
 
     /// `About 1,056 characters (a 512-token window)`.
@@ -11683,6 +12003,8 @@ mod tests {
             desk::WIDGET_SCANNER,
             desk::WIDGET_BRIEF,
             desk::WIDGET_HEATMAP,
+            desk::WIDGET_OVERNIGHT,
+            desk::WIDGET_COVERED,
             desk::WIDGET_ASSISTANT,
             desk::WIDGET_POMODORO,
             desk::WIDGET_CALCULATOR,

@@ -143,6 +143,21 @@ impl Share {
     }
 }
 
+/// The share `text` names: its code on NSE, or `BSE:` and its code there.
+#[must_use]
+pub fn typed(text: &str) -> Option<Share> {
+    let (exchange, code) = match text.split_once(':') {
+        Some((at, code)) => (
+            [Listed::Nse, Listed::Bse]
+                .into_iter()
+                .find(|one| one.code().eq_ignore_ascii_case(at.trim()))?,
+            code,
+        ),
+        None => (Listed::Nse, text),
+    };
+    Share::new(exchange, code)
+}
+
 /// The shares a new desk's first watchlist holds: large companies most
 /// people know, so the list is not empty. No price is kept with them.
 #[must_use]
@@ -157,6 +172,16 @@ pub fn starters() -> Vec<Share> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_typed_code_names_its_share_on_nse_unless_bse_is_said() {
+        let named = |text| typed(text).map(|share| share.key());
+        assert_eq!(named(" tcs ").as_deref(), Some("NSE:TCS"));
+        assert_eq!(named("bse: TCS").as_deref(), Some("BSE:TCS"));
+        for text in ["", "NFO:TCS", "Tata Consultancy", "a:b:c"] {
+            assert_eq!(named(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn a_code_reads_in_capitals_and_refuses_what_is_not_one() {

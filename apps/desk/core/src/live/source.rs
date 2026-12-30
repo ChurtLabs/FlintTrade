@@ -276,6 +276,34 @@ pub enum Event {
     Ended(Ended),
 }
 
+/// The events that go to the screens together: `first`, then what `next`
+/// already holds, until an instrument would be in it twice or the event is
+/// no quote. So a burst over a hundred instruments redraws the widgets
+/// once, and a price alert still sees every price. The second part is the
+/// event that starts the next batch.
+pub fn together(
+    first: Event,
+    mut next: impl FnMut() -> Option<Event>,
+) -> (Vec<Event>, Option<Event>) {
+    let mut quoted = BTreeSet::new();
+    let mut alone = |event: &Event| match event {
+        Event::Quote(quote, _) => !quoted.insert(quote.instrument.clone()),
+        _ => true,
+    };
+    let ends = alone(&first);
+    let mut batch = vec![first];
+    if ends {
+        return (batch, None);
+    }
+    loop {
+        match next() {
+            Some(event) if alone(&event) => return (batch, Some(event)),
+            Some(event) => batch.push(event),
+            None => return (batch, None),
+        }
+    }
+}
+
 /// What a wait was cut short by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wake {

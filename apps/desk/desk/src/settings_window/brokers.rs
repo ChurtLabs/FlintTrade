@@ -28,7 +28,9 @@ use flinttrade_screens::tracking::{
     board::{Cell, Table},
     page::Look,
 };
-use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, LimitRow};
+use flinttrade_view::brokers::{
+    AccountRow, BrokerRow, Brokers, LimitRow, broker_name, holds_dollars,
+};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::VaultAccounts;
 use flinttrade_view::system::Tone;
@@ -290,6 +292,18 @@ fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot, since: &[held_sinc
         b.quiet("accounts-none", w::NO_ACCOUNTS);
     } else {
         account_list(b, &account_rows, snapshot.accounts.read());
+        let untried = model.untried();
+        if !untried.is_empty() {
+            b.quiet("accounts-untried", w::not_tried_here(&untried));
+        }
+        let dollars = snapshot.accounts.read().and_then(|list| {
+            let mut all = list.accounts.iter();
+            all.find(|account| holds_dollars(&account.adapter_id))
+        });
+        if let Some(account) = dollars {
+            let broker = broker_name(&account.adapter_id);
+            b.quiet("accounts-dollars", w::in_dollars(broker));
+        }
         held_since_part(b, since);
     }
 
@@ -458,7 +472,14 @@ fn broker_list(b: &mut Builder, rows: &[BrokerRow]) {
                         noted(
                             row.tags.join(", "),
                             // The SDK is said only when it stands in the way.
-                            matches!(row.sdk_tone, Tone::Warn | Tone::Bad).then(|| row.sdk.clone()),
+                            joined([
+                                if row.untried { w::NOT_TRIED } else { "" },
+                                if matches!(row.sdk_tone, Tone::Warn | Tone::Bad) {
+                                    row.sdk.as_str()
+                                } else {
+                                    ""
+                                },
+                            ]),
                             PageTone::Muted,
                         ),
                         if row.open {
