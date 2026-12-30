@@ -691,7 +691,8 @@ const fn mark_words(mark: Mark) -> &'static str {
     }
 }
 
-fn candle_words(candle: CandleSize) -> String {
+/// A candle's length in words.
+pub fn candle_words(candle: CandleSize) -> String {
     w::candle(match candle {
         CandleSize::Minutes(minutes) => Some(minutes),
         CandleSize::Day | CandleSize::Week => None,

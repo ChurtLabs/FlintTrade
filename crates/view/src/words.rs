@@ -4873,6 +4873,13 @@ pub mod strategies {
              Studio can rewrite it, and FlintTrade checks its answer. It can still be wrong."
         )
     }
+    /// The candle it will trade on, as [`candle`] names it.
+    #[must_use]
+    pub fn draft_candle(candle: &str) -> String {
+        format!(
+            "The draft will trade on {candle} candles. To pick another, go back with Change the script."
+        )
+    }
     /// Over the text.
     pub const DRAFT_SENT: &str = "What will be sent";
     /// Under it: what goes with it, and where.

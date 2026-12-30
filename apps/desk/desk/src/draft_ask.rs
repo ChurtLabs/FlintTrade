@@ -335,6 +335,10 @@ impl View<'_> {
                 false,
             )],
         );
+        b.quiet(
+            "candle",
+            w::draft_candle(&crate::strategies_window::candle_words(self.draft.candle())),
+        );
         b.heading("sent", w::DRAFT_SENT, None);
         b.add(
             "script",
@@ -496,6 +500,7 @@ mod tests {
         let shown = page(|_| {});
         let json = serde_json::to_string(&shown).expect("json");
         assert!(json.contains("http://127.0.0.1:8888"));
+        assert!(json.contains(&w::draft_candle("5 min")));
         let script = shown.blocks.iter().find_map(|block| match &block.part {
             Part::Script { script, .. } => Some(script),
             _ => None,
