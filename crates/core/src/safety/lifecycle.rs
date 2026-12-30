@@ -60,8 +60,12 @@ use super::gate::sha256_hex;
 use crate::ist::IstDateTime;
 
 /// The placement operations: each places one order, or a basket of them.
-pub const PLACEMENT_OPERATIONS: [&str; 3] =
-    ["place_order", "place_multi_order", "place_reducing_order"];
+pub const PLACEMENT_OPERATIONS: [&str; 4] = [
+    "place_order",
+    "place_multi_order",
+    "place_reducing_order",
+    "place_kept_exit",
+];
 
 /// The fields a modify's recovery compares.
 pub const MODIFY_RECOVERY_FIELDS: [&str; 10] = [

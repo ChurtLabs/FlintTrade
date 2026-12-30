@@ -128,6 +128,7 @@ use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::brokers::Accounts;
 use crate::brokers::brackets::{self, Brackets};
+use crate::brokers::kept::{self, KeptExits};
 use crate::brokers::live::LiveReads;
 use crate::brokers::loss_watch::{self, LiveDesk, LossWatch};
 use crate::brokers::names::Names;
@@ -466,6 +467,19 @@ async fn watch_brackets<T: LiveOrders + 'static>(brackets: Arc<Brackets<T>>) {
     }
 }
 
+/// Holds what brokers keep to the positions that are open.
+async fn watch_kept<T: LiveOrders + 'static>(exits: Arc<KeptExits<T>>) {
+    let started = Instant::now();
+    let mut every = tokio::time::interval(kept::EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let exits = Arc::clone(&exits);
+        // A round that panicked must not end the watch.
+        let _ = tokio::task::spawn_blocking(move || exits.round(started.elapsed())).await;
+    }
+}
+
 /// The engine's services on `wiring`, with `studio` as the decision model,
 /// and the tick feed, market and contract listings they share with the
 /// host's tasks.
@@ -536,7 +550,14 @@ pub fn services(
                 root.join(live_attempts::DB_NAME),
             ));
             runtime.spawn(watch_brackets(Arc::clone(&brackets)));
-            services.live_orders = Box::new(brackets);
+            let kept = Arc::new(KeptExits::new(
+                brackets,
+                Arc::clone(&reads),
+                EmergencyJournal::new(root),
+                root.join(live_attempts::DB_NAME),
+            ));
+            runtime.spawn(watch_kept(Arc::clone(&kept)));
+            services.live_orders = Box::new(kept);
             services.emergency = Box::new(EveryAccount::new(
                 flask,
                 Arc::clone(&reads),

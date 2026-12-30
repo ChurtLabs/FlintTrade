@@ -546,6 +546,7 @@ fn send(account: &Account, verb: &Write, payload: Payload) -> Result<Vec<String>
         monotonic: Decimal::ONE,
         today: date!(2026 - 12 - 28),
         last_price: Some(Decimal::from(800)),
+        shares: 0,
     };
     let mut router = router();
     match verb {

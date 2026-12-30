@@ -23,6 +23,7 @@ use serde_json::Value;
 use crate::broker::WriteSummary;
 use crate::error::WriteError;
 use crate::gated::{PlaceFields, is_canonical_order_id};
+use crate::kept::KeptExit;
 use crate::number::{json_number, parse_decimal, whole};
 use crate::transport::{TransportError, encode};
 
@@ -105,7 +106,7 @@ fn tagged(form: &mut Form, tag: &str) -> Result<(), WriteError> {
 ///   only;
 /// - `iceberg`, FlintTrade's word for an order split over the freeze
 ///   quantity: sliced;
-/// - `gtt`: not here yet; anything else is refused.
+/// - `gtt`: goes by [`kept_request`]; anything else is refused.
 ///
 /// # Errors
 ///
@@ -161,6 +162,74 @@ pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Reques
     }
     tagged(&mut form, tag)?;
     Ok(Request::post(address).form(form))
+}
+
+/// The request that leaves `exit` with Kite, on the instrument Kite names
+/// `key`, whose price is `last`. Kite judges from that price which way a
+/// trigger is crossed, so an exit whose price has come already is refused
+/// here. Each leg goes out as a limit order: Kite takes no other.
+///
+/// # Errors
+///
+/// [`WriteError`] for what Kite could not take.
+pub(super) fn kept_request(
+    exit: &KeptExit,
+    key: &str,
+    last: Decimal,
+) -> Result<Request, WriteError> {
+    if !EXCHANGES.iter().any(|(served, _)| *served == exit.exchange) {
+        return Err(WriteError::UnsupportedExchange);
+    }
+    let (exchange, [(_, exchange_code), (_, symbol)]) = contract(key)?;
+    if exchange != exit.exchange {
+        return Err(WriteError::InstrumentUnresolved);
+    }
+    // The trigger and the limit of each leg. A target is a limit already.
+    let mut legs = Vec::new();
+    legs.extend(exit.stop.map(|stop| (stop.trigger, stop.limit)));
+    legs.extend(exit.target.map(|target| (target, target)));
+    // Kite takes the lower one first.
+    legs.sort_unstable();
+    let text = |text: &str| Value::String(text.to_owned()).to_string();
+    let named = format!(
+        r#""exchange":{},"tradingsymbol":{}"#,
+        text(&exchange_code),
+        text(&symbol)
+    );
+    let triggers: Vec<String> = legs.iter().map(|leg| json_number(leg.0)).collect();
+    let orders: Vec<String> = legs
+        .iter()
+        .map(|(_, limit)| {
+            format!(
+                r#"{{{named},"transaction_type":"{}","quantity":{},"order_type":"LIMIT","product":"{}","price":{}}}"#,
+                exit.side.code(),
+                exit.quantity,
+                exit.product.code(),
+                json_number(*limit),
+            )
+        })
+        .collect();
+    let condition = format!(
+        r#"{{{named},"trigger_values":[{}],"last_price":{}}}"#,
+        triggers.join(","),
+        json_number(last),
+    );
+    let kind = if legs.len() == 2 { "two-leg" } else { "single" };
+    Ok(Request::post("/gtt/triggers").form([
+        ("type", kind.to_owned()),
+        ("condition", condition),
+        ("orders", format!("[{}]", orders.join(","))),
+    ]))
+}
+
+/// The id Kite gave a kept exit.
+///
+/// # Errors
+///
+/// [`WriteError::AckInvalid`] for an answer without one.
+pub(super) fn kept_id(data: &Value) -> Result<String, WriteError> {
+    let id = data.get("trigger_id").and_then(Value::as_u64);
+    id.map(|id| id.to_string()).ok_or(WriteError::AckInvalid)
 }
 
 fn address(variety: &str, order_id: &str) -> Result<String, WriteError> {

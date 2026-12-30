@@ -31,13 +31,15 @@ use crate::row::{Row, Stopped};
 static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
-    commodity: is_commodity,
+    uncounted: is_uncounted,
     swept: |_| None,
     only_closes: false,
 };
 
-fn is_commodity(key: &str) -> bool {
-    key.starts_with("MCX|")
+fn is_uncounted(key: &str) -> bool {
+    ["MCX|", "CDS|", "BCD|"]
+        .iter()
+        .any(|exchange| key.starts_with(exchange))
 }
 
 const MTF: &str = "MTF";
@@ -267,6 +269,13 @@ fn alert(value: &Value) -> Result<(String, Option<&'static str>), WriteError> {
         Ok((row.text("al_id")?, Some(variety.code())))
     };
     read().map_err(|_: Stopped| WriteError::ReadInvalid)
+}
+
+/// Which kind of alert `id` is; `None` when it is not in the list.
+pub(super) fn alert_kind(alerts: &[Value], id: &str) -> Option<Variety> {
+    let mut read = alerts.iter().filter_map(|row| alert(row).ok());
+    let (_, code) = read.find(|(alert, _)| alert == id)?;
+    Variety::from_code(code?)
 }
 
 /// The day's orders, without the ones that cannot matter.

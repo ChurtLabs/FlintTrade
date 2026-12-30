@@ -21,6 +21,7 @@
 //!
 //! An answer never holds the broker's own words, which may name the account.
 
+use std::cell::Cell;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,10 +36,11 @@ use flinttrade_brokers::emergency::{
 };
 use flinttrade_brokers::groww::{GrowwAccount, GrowwAdapter};
 use flinttrade_brokers::indmoney::{IndMoneyAccount, IndMoneyAdapter};
+use flinttrade_brokers::kept::{CANCEL_VARIETY, Kept, VARIETY, keeps};
 use flinttrade_brokers::kotakneo::{KotakNeoAccount, KotakNeoAdapter};
-use flinttrade_brokers::live::LiveBand;
+use flinttrade_brokers::live::{LiveBand, LiveRefusal};
 use flinttrade_brokers::router::{
-    AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
+    AccountAcls, KEPT_OPERATION, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
 };
 use flinttrade_brokers::tradesmart::{TradeSmartAccount, TradeSmartAdapter};
 use flinttrade_brokers::upstox::{SdkTransport, UpstoxAdapter, UpstoxSession};
@@ -48,7 +50,8 @@ use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::OrderRow;
 use flinttrade_core::ai_orders::{AiSource, is_bound};
 use flinttrade_core::brokers::dhan::{DhanRejection, dhan_rejection};
-use flinttrade_core::brokers::{Broker, BrokerErrorKind};
+use flinttrade_core::brokers::{Broker, BrokerErrorKind, OrderStatus};
+use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::{RuleResult, blocking, contract_expiry};
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
@@ -65,6 +68,7 @@ use flinttrade_core::safety::lifecycle::{
 };
 use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
+use flinttrade_engine::kept::KeptOrder;
 use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_engine::practice::rate_refusal;
@@ -202,18 +206,36 @@ enum Order {
     Place(Payload),
     Modify(Payload),
     Cancel(Payload),
+    /// An exit to be kept at the broker.
+    Keep {
+        payload: Payload,
+        exit: KeptOrder,
+        /// The units that may be kept, read as it is sent.
+        room: Cell<i64>,
+    },
 }
 
 impl Order {
     const fn payload(&self) -> &Payload {
         match self {
-            Self::Place(payload) | Self::Modify(payload) | Self::Cancel(payload) => payload,
+            Self::Place(payload)
+            | Self::Modify(payload)
+            | Self::Cancel(payload)
+            | Self::Keep { payload, .. } => payload,
+        }
+    }
+
+    /// The units an exit may be kept for.
+    const fn room(&self) -> i64 {
+        match self {
+            Self::Keep { room, .. } => room.get(),
+            _ => 0,
         }
     }
 
     const fn action(&self) -> &'static str {
         match self {
-            Self::Place(_) => "place",
+            Self::Place(_) | Self::Keep { .. } => "place",
             Self::Modify(_) => "modify",
             Self::Cancel(_) => "cancel",
         }
@@ -225,6 +247,8 @@ struct Priced<'a> {
     exchange: &'a str,
     symbol: &'a str,
     last: Option<Decimal>,
+    /// It sells delivery shares that are owned.
+    sells_shares: bool,
 }
 
 /// Why a write was not made, or how it failed.
@@ -294,6 +318,32 @@ fn place_payload(order: &OrderBody) -> Payload {
     signed.payload()
 }
 
+/// An exit the broker keeps, with a stop, a target or both.
+fn kept_payload(exit: &KeptOrder) -> Payload {
+    let text = |price: Decimal| price.normalize().to_string();
+    let mut signed = GateOrder::new(exit.symbol.clone(), exit.side.code());
+    exit.exchange.clone_into(&mut signed.exchange);
+    exit.product.code().clone_into(&mut signed.product);
+    signed.quantity = exit.quantity.to_string();
+    VARIETY.clone_into(&mut signed.variety);
+    signed.exit_only = true;
+    let target = exit.target.map(text).unwrap_or_default();
+    if let Some(stop) = exit.stop {
+        OrderType::StopLimit
+            .code()
+            .clone_into(&mut signed.pricetype);
+        signed.price = text(stop.limit);
+        signed.trigger_price = text(stop.trigger);
+        if !target.is_empty() {
+            signed.target_price = target;
+        }
+    } else {
+        OrderType::Limit.code().clone_into(&mut signed.pricetype);
+        signed.price = target;
+    }
+    signed.payload()
+}
+
 /// The whole order as it is to be: a broker may take a price or trigger left
 /// out as 0.
 fn modify_payload(order_id: &str, to: &OrderBody) -> Payload {
@@ -332,6 +382,20 @@ fn payload(fields: Vec<(&str, String)>) -> Payload {
 // ---------------------------------------------------------------------------
 // Answers
 // ---------------------------------------------------------------------------
+
+fn cancel_requested(order_id: &str) -> Response {
+    Response::new(
+        StatusCode::OK,
+        json!({
+            "status": "success",
+            "order_id": order_id,
+            "order_outcome": "cancel_requested",
+            "reason": "awaiting_confirmation",
+            "message": "Cancellation requested",
+            "cancel_confirmed": false,
+        }),
+    )
+}
 
 /// Nothing was sent.
 fn not_sent(status: StatusCode, code: &str, message: &str) -> Response {
@@ -531,8 +595,9 @@ fn router_answer(refusal: &RouterRefusal, action: &str, broker: &str) -> Respons
         }
         RouterRefusal::Live(_) => "Not sent. The price is too far from the market.",
         RouterRefusal::QuantityUnit { .. } => {
-            let words =
-                format!("Not sent. FlintTrade does not send commodity orders to {broker} yet.");
+            let words = format!(
+                "Not sent. FlintTrade does not send commodity or currency orders to {broker} yet."
+            );
             return not_sent(StatusCode::FORBIDDEN, refusal.code(), &words);
         }
         RouterRefusal::ExitAlreadyWaiting => {
@@ -544,6 +609,33 @@ fn router_answer(refusal: &RouterRefusal, action: &str, broker: &str) -> Respons
         _ => "Not sent. The order did not pass its last check.",
     };
     not_sent(StatusCode::FORBIDDEN, refusal.code(), words)
+}
+
+/// An exit the broker keeps, as a row of the order book: what it waits for is
+/// its first trigger.
+fn kept_row(kept: Kept) -> OrderRow {
+    OrderRow {
+        order_id: kept.id,
+        exchange_order_id: None,
+        symbol: kept.symbol,
+        exchange: kept.exchange,
+        instrument: kept.instrument,
+        side: kept.side,
+        product: kept.product,
+        order_type: OrderType::Limit,
+        validity: None,
+        quantity: kept.quantity,
+        filled: Decimal::ZERO,
+        pending: kept.quantity,
+        price: None,
+        trigger_price: kept.triggers.first().copied(),
+        average_price: None,
+        status: Some(OrderStatus::Open),
+        broker_status: "KEPT".to_owned(),
+        message: None,
+        tag: None,
+        placed_at: None,
+    }
 }
 
 /// An order of the account's book, named as an attempt names its own. A
@@ -772,6 +864,10 @@ async fn through(
             .cancel(adapter, context, payload.clone(), call)
             .await
             .map(|()| Vec::new()),
+        Order::Keep { payload, room, .. } => router
+            .place_kept(adapter, context, payload.clone(), call, room.get())
+            .await
+            .map(|ack| ack.order_ids),
     };
     sent.map_err(Failed::Router)
 }
@@ -1128,6 +1224,15 @@ impl LiveWriter {
         let given = Instant::now();
         let closes = self.closes.load(Ordering::SeqCst);
         let mut router = self.router_soon()?;
+        if let Order::Keep { exit, room, .. } = order {
+            room.set(self.room(&desk, write.selector, exit)?);
+        }
+        let shares = priced
+            .filter(|priced| priced.sells_shares)
+            .map_or(0, |priced| {
+                self.reads
+                    .shares(&desk, write.selector, priced.exchange, priced.symbol)
+            });
         // Checked against an account that has been closed since.
         if !write.reduces && self.closes.load(Ordering::SeqCst) != closes {
             return Err(Failed::Busy);
@@ -1169,6 +1274,7 @@ impl LiveWriter {
             monotonic: self.monotonic(),
             today: now.date(),
             last_price,
+            shares,
         };
         let sent = self.reads.runtime().block_on(async {
             at_the_broker!(self, desk, now, Err(Failed::NotConnected), |adapter| {
@@ -1187,6 +1293,36 @@ impl LiveWriter {
             ),
         );
         sent
+    }
+
+    /// The units that may be kept at the broker for `exit`: those open that
+    /// nothing else waits to close.
+    fn room(&self, desk: &Desk, selector: &str, exit: &KeptOrder) -> Result<i64, Failed> {
+        let refused = |refusal| Err(Failed::Router(refusal));
+        let contract = (exit.exchange.as_str(), exit.symbol.as_str());
+        let free = self
+            .reads
+            .free_to_close(desk, selector, contract, (exit.side, exit.product));
+        match free {
+            None => refused(RouterRefusal::PositionUnreadable),
+            Some((open, free)) if open > 0 && free < 1 => {
+                refused(RouterRefusal::ExitAlreadyWaiting)
+            }
+            Some((_, free)) => Ok(free),
+        }
+    }
+
+    /// The account's orders that an attempt with no clear answer may be: its
+    /// order book, or for `kept` what the broker keeps.
+    fn book_of(&self, desk: &Desk, kept: bool) -> Option<Vec<(Option<String>, OrderRow)>> {
+        if !kept {
+            return self.reads.order_book(desk);
+        }
+        let rows = self.reads.kept_at_broker(desk)?.into_iter();
+        Some(
+            rows.map(|kept| (self.reads.kept_name(desk, &kept), kept_row(kept)))
+                .collect(),
+        )
     }
 
     /// Cancels one of many, waiting out the exchange's orders a second.
@@ -1214,6 +1350,9 @@ impl LiveOrders for LiveWriter {
             exchange: &order.exchange,
             symbol: &order.symbol,
             last,
+            sells_shares: order.exit_only
+                && order.side == Side::Sell
+                && order.product == Product::Cnc,
         };
         match self.send(write, &signed, Some(&priced)) {
             Ok(order_ids) => {
@@ -1265,6 +1404,7 @@ impl LiveOrders for LiveWriter {
             exchange: &to.exchange,
             symbol: &to.symbol,
             last,
+            sells_shares: false,
         };
         match self.send(write, &signed, Some(&priced)) {
             Ok(_) => Response::new(
@@ -1282,17 +1422,7 @@ impl LiveOrders for LiveWriter {
     fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response {
         let signed = Order::Cancel(cancel_payload(order_id));
         match self.send(write, &signed, None) {
-            Ok(_) => Response::new(
-                StatusCode::OK,
-                json!({
-                    "status": "success",
-                    "order_id": order_id,
-                    "order_outcome": "cancel_requested",
-                    "reason": "awaiting_confirmation",
-                    "message": "Cancellation requested",
-                    "cancel_confirmed": false,
-                }),
-            ),
+            Ok(_) => cancel_requested(order_id),
             Err(failed) => answer(&failed, signed.action(), write.selector),
         }
     }
@@ -1391,10 +1521,13 @@ impl LiveOrders for LiveWriter {
         let Some(desk) = self.reads.desk(write.selector) else {
             return answer(&Failed::NotConnected, "settle", write.selector);
         };
-        let none = {
+        // Whether any was for the day, and any to be kept.
+        let (day, kept) = {
             let mut router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
             router.end_past_days(self.reads.now().date());
-            waiting(router.lifecycle(), write.selector).next().is_none()
+            let ledger = router.lifecycle();
+            let any = |kept| waiting(ledger, write.selector).any(|one| to_keep(one) == kept);
+            (any(false), any(true))
         };
         let told = |unclear: &[Value]| {
             let loss_close = self.loss_close(write.selector);
@@ -1403,18 +1536,28 @@ impl LiveOrders for LiveWriter {
                 json!({"status": "success", "unclear": unclear, "loss_close": loss_close}),
             )
         };
-        if none {
+        if !day && !kept {
             return told(&[]);
         }
         // Read with the router free, so that a cancel never waits for it.
         let now = self.reads.now();
-        let Some(book) = self.reads.order_book(&desk) else {
+        let read = |wanted: bool, kept| {
+            if wanted {
+                self.book_of(&desk, kept)
+            } else {
+                Some(Vec::new())
+            }
+        };
+        let (Some(day), Some(kept)) = (read(day, false), read(kept, true)) else {
             return orders_unread();
         };
         let router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
         let ledger = router.lifecycle();
         let unclear: Vec<Value> = waiting(ledger, write.selector)
-            .map(|attempt| unclear_order(ledger, attempt, &book, now))
+            .map(|attempt| {
+                let book = if to_keep(attempt) { &kept } else { &day };
+                unclear_order(ledger, attempt, book, now)
+            })
             .collect();
         told(&unclear)
     }
@@ -1423,9 +1566,13 @@ impl LiveOrders for LiveWriter {
         let Some(desk) = self.reads.desk(write.selector) else {
             return answer(&Failed::NotConnected, "settle", write.selector);
         };
+        let kept = {
+            let router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
+            router.lifecycle().attempt(&said.id).is_some_and(to_keep)
+        };
         // From before the read, so the book is never older than it says.
         let read_at = self.reads.now();
-        let Some(book) = self.reads.order_book(&desk) else {
+        let Some(book) = self.book_of(&desk, kept) else {
             return orders_unread();
         };
         let book: Vec<ObservedOrder> = book.iter().map(observed).collect();
@@ -1453,6 +1600,94 @@ impl LiveOrders for LiveWriter {
             json!({"status": "success", "message": words, "still_unclear": left}),
         )
     }
+
+    fn keep(&self, write: &LiveWrite<'_>, exit: &KeptOrder) -> Response {
+        let broker = broker_name(write.selector);
+        let at = write.selector.split(':').next().unwrap_or_default();
+        let can = Broker::from_code(at).map(keeps).unwrap_or_default();
+        if !can.one {
+            return not_sent(
+                StatusCode::NOT_IMPLEMENTED,
+                "kept_unsupported",
+                &format!(
+                    "Not sent. FlintTrade can't leave a stop or target at {broker} for days yet. Use a day's stop or target."
+                ),
+            );
+        }
+        if exit.stop.is_some() && exit.target.is_some() && !can.pair {
+            return not_sent(
+                StatusCode::NOT_IMPLEMENTED,
+                "kept_pair_unsupported",
+                &format!(
+                    "Not sent. {broker} keeps a stop or a target for a position, not both together. Choose one."
+                ),
+            );
+        }
+        let mut exit = exit.clone();
+        if let Some(stop) = exit.stop.as_mut().filter(|_| !can.own_limit) {
+            stop.limit = stop.trigger;
+        }
+        let order = Order::Keep {
+            payload: kept_payload(&exit),
+            exit: exit.clone(),
+            room: Cell::new(0),
+        };
+        let priced = Priced {
+            exchange: &exit.exchange,
+            symbol: &exit.symbol,
+            last: None,
+            sells_shares: false,
+        };
+        // The depository's approval ends with the day it is given on.
+        let shares = matches!(exit.product, Product::Cnc | Product::Mtf);
+        let approval = (shares && exit.side == Side::Sell).then_some(
+            "When its price comes, the broker can sell these shares only with that day's approval at the depository, unless you signed a DDPI or a power of attorney.",
+        );
+        let sent = self.send(write, &order, Some(&priced));
+        match sent {
+            Ok(ids) => Response::new(
+                StatusCode::OK,
+                json!({
+                    "status": "success",
+                    "approval": approval,
+                    "order_id": ids.first(),
+                    "quantity": exit.quantity.min(order.room()),
+                    "stoploss": exit.stop.map(|stop| stop.trigger),
+                    "stoploss_limit": exit.stop.map(|stop| stop.limit),
+                    "target": exit.target,
+                    "message": format!("{broker} keeps it until its price comes, also when FlintTrade is closed."),
+                }),
+            ),
+            Err(Failed::Router(RouterRefusal::Broker(WriteError::BadPrice))) => not_sent(
+                StatusCode::BAD_REQUEST,
+                "exit_price_reached",
+                "Not sent. The price has already reached this stop or target, so it would go at once. Check the prices.",
+            ),
+            Err(Failed::Router(RouterRefusal::Live(LiveRefusal::NoReference))) => not_sent(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no_last_price",
+                "Not sent. The last price could not be read. Try again in a moment.",
+            ),
+            Err(failed) => answer(&failed, "place", write.selector),
+        }
+    }
+
+    fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
+        let signed = Order::Cancel(payload(vec![
+            ("_op", "cancel".to_owned()),
+            ("order_id", id.to_owned()),
+            ("variety", CANCEL_VARIETY.to_owned()),
+        ]));
+        match self.send(write, &signed, None) {
+            Ok(_) => cancel_requested(id),
+            Err(failed) => answer(&failed, "cancel", write.selector),
+        }
+    }
+}
+
+/// Whether the attempt was for an exit the broker keeps.
+fn to_keep(attempt: &DispatchAttempt) -> bool {
+    attempt.intent.operation == KEPT_OPERATION
 }
 
 /// The account's orders nobody knows the outcome of.

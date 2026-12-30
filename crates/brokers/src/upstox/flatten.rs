@@ -18,20 +18,23 @@ use crate::flatten::{
 use crate::gated::is_canonical_order_id;
 use crate::number::parse_decimal;
 
-/// Upstox closes a commodity segment itself.
+/// Upstox closes a commodity or a currency segment itself.
 static STYLE: Style = Style {
     tag_start: "FTE-",
     tag_joint: "-",
-    commodity: |token| commodity_segment(token).is_some(),
-    swept: commodity_segment,
+    uncounted: |token| uncounted_segment(token).is_some(),
+    swept: uncounted_segment,
     only_closes: false,
 };
 
-/// The Upstox segment an instrument key names, when it is a commodity's.
-fn commodity_segment(token: &str) -> Option<&str> {
+/// The Upstox segment an instrument key names, when it is a commodity's or
+/// a currency's.
+fn uncounted_segment(token: &str) -> Option<&str> {
     let (segment, _) = token.split_once('|')?;
-    (segment.starts_with("MCX") || segment.starts_with("NCDEX") || segment == "NSE_COM")
-        .then_some(segment)
+    (segment.starts_with("MCX")
+        || segment.starts_with("NCDEX")
+        || matches!(segment, "NSE_COM" | "NCD_FO" | "BCD_FO"))
+    .then_some(segment)
 }
 
 fn units(dict: &Value, key: &str) -> Result<Option<i64>, WriteError> {

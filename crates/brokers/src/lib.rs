@@ -38,6 +38,7 @@
 //!   trades as [`flinttrade_core::accounts::book`] shapes them.
 //!   [`upstox::UpstoxAccount`] is the first broker with both.
 //! - [`approval`] is how a person approves selling the shares they hold.
+//! - [`kept`] is the stops and targets a broker keeps for days.
 //!
 //! Money stays exact: request bodies are written from decimals, never through
 //! a float. The access token is an [`AccessToken`], which never prints.
@@ -56,6 +57,7 @@ mod flatten;
 pub mod gated;
 pub mod groww;
 pub mod indmoney;
+pub mod kept;
 pub mod kotakneo;
 pub mod live;
 mod request;

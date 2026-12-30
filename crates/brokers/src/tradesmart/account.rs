@@ -22,6 +22,7 @@ use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
+use crate::kept::{Kept, KeptReads};
 use crate::row::{self, Row, Stopped};
 use crate::secret::AccessToken;
 use crate::signin::{
@@ -373,6 +374,19 @@ impl MarketReads for TradeSmartAccount {
 
 /// Its API has no way to approve a sale.
 impl crate::approval::SellApproval for TradeSmartAccount {}
+
+impl KeptReads for TradeSmartAccount {
+    fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
+        Box::pin(async move {
+            let rows = self.client(session)?.pending_gtts().await;
+            let rows = rows.map_err(|error| read_error(&error))?;
+            Ok(book(
+                rows.iter().map(|row| reads::value(row.raw())),
+                reads::kept,
+            ))
+        })
+    }
+}
 
 impl OrderReads for TradeSmartAccount {
     /// One question for each instrument: TradeSmart documents no way to ask

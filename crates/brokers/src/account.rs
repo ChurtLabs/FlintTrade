@@ -188,6 +188,7 @@ pub trait BrokerAccount:
     + MarketReads
     + OrderReads
     + crate::approval::SellApproval
+    + crate::kept::KeptReads
 {
 }
 
@@ -197,5 +198,6 @@ impl<T> BrokerAccount for T where
         + MarketReads
         + OrderReads
         + crate::approval::SellApproval
+        + crate::kept::KeptReads
 {
 }

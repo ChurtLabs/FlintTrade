@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::broker::WriteSummary;
 use crate::error::WriteError;
 use crate::gated::{PlaceFields, is_canonical_order_id};
+use crate::kept::KeptExit;
 use crate::number::{json_number, parse_decimal, whole};
 use crate::transport::{Method, Request, Response};
 
@@ -30,6 +31,8 @@ pub const PLACE_PATH: &str = "/v3/order/place";
 pub const MODIFY_PATH: &str = "/v3/order/modify";
 /// The version 3 cancel endpoint.
 pub const CANCEL_PATH: &str = "/v3/order/cancel";
+/// The version 3 place of a GTT order.
+pub const PLACE_GTT_PATH: &str = "/v3/order/gtt/place";
 /// The version 3 cancel of a GTT order.
 pub const CANCEL_GTT_PATH: &str = "/v3/order/gtt/cancel";
 /// The resting GTT orders.
@@ -65,6 +68,8 @@ enum Field {
     Whole(u64),
     Decimal(Decimal),
     Bool(bool),
+    /// JSON already written.
+    Json(String),
 }
 
 fn body(fields: &[(&str, Field)]) -> String {
@@ -79,6 +84,7 @@ fn body(fields: &[(&str, Field)]) -> String {
             Field::Text(text) => out.push_str(&Value::String(text.clone()).to_string()),
             Field::Whole(number) => out.push_str(&number.to_string()),
             Field::Decimal(number) => out.push_str(&json_number(*number)),
+            Field::Json(json) => out.push_str(json),
             Field::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
         }
     }
@@ -173,7 +179,7 @@ fn core(order: &PlaceFields, key: &str) -> Result<Vec<(&'static str, Field)>, Wr
 ///   quantity into exchange legs;
 /// - either way the generic market-protection switch is refused, as
 ///   Upstox's field is a percentage;
-/// - `gtt`: not ported ([`WriteError::VarietyNotPorted`]);
+/// - `gtt`: goes by [`kept_request`] ([`WriteError::VarietyNotPorted`] here);
 /// - anything else (bracket, cover): refused.
 ///
 /// # Errors
@@ -210,6 +216,70 @@ pub fn place_request(order: &PlaceFields, key: &str, tag: &str) -> Result<Reques
         query: Vec::new(),
         body: Some(body(&fields)),
     })
+}
+
+/// The request that leaves `exit` with Upstox, on instrument `key`: one rule
+/// that waits for a price. When it comes Upstox sends a limit order at that
+/// same price, so a stop cannot name a limit of its own. A stop and a target
+/// together Upstox takes only behind an entry, never for units held.
+///
+/// # Errors
+///
+/// [`WriteError`] for what Upstox could not take.
+pub fn kept_request(exit: &KeptExit, key: &str) -> Result<Request, WriteError> {
+    let (price, falls) = match (exit.stop, exit.target) {
+        (Some(stop), None) if stop.limit == stop.trigger => (stop.trigger, exit.side == Side::Sell),
+        (Some(_), None) => return Err(WriteError::BadPrice),
+        (None, Some(target)) => (target, exit.side == Side::Buy),
+        _ => return Err(WriteError::VarietyRefused),
+    };
+    let product = match exit.product {
+        Product::Mtf => "MTF",
+        product => to_upstox_product(product).map_err(|_| WriteError::UnsupportedProduct)?,
+    };
+    let rule = body(&[
+        ("strategy", Field::Text("ENTRY".to_owned())),
+        (
+            "trigger_type",
+            Field::Text(if falls { "BELOW" } else { "ABOVE" }.to_owned()),
+        ),
+        ("trigger_price", Field::Decimal(price)),
+    ]);
+    Ok(Request {
+        method: Method::Post,
+        path: PLACE_GTT_PATH,
+        query: Vec::new(),
+        body: Some(body(&[
+            ("type", Field::Text("SINGLE".to_owned())),
+            ("quantity", Field::Whole(exit.quantity)),
+            ("product", Field::Text(product.to_owned())),
+            ("rules", Field::Json(format!("[{rule}]"))),
+            ("instrument_token", Field::Text(key.to_owned())),
+            (
+                "transaction_type",
+                Field::Text(to_upstox_side(exit.side).to_owned()),
+            ),
+        ])),
+    })
+}
+
+/// The id Upstox gave a kept exit.
+///
+/// # Errors
+///
+/// [`WriteError::AckInvalid`] for an answer that does not give one GTT id.
+pub fn kept_id(answer: &Value) -> Result<String, WriteError> {
+    let ids = answer
+        .pointer("/data/gtt_order_ids")
+        .and_then(Value::as_array)
+        .ok_or(WriteError::AckInvalid)?;
+    match (answer.get("status").and_then(Value::as_str), ids.as_slice()) {
+        (Some("success"), [id]) => canonical_id(id)
+            .ok()
+            .filter(|id| is_gtt_order_id(id))
+            .ok_or(WriteError::AckInvalid),
+        _ => Err(WriteError::AckInvalid),
+    }
 }
 
 // ---------------------------------------------------------------------------

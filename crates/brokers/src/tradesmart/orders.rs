@@ -15,11 +15,15 @@ use flinttrade_core::brokers::tradesmart::{EXCHANGES, from_tradesmart_key};
 use flinttrade_core::codes::{Exchange, OrderType, Product, Side};
 use flinttrade_core::safety::gate::Value as GateValue;
 use rust_decimal::Decimal;
-use tradesmart::{ApiError, Error, ModifyOrderParams, PlaceOrderParams, Price, Validity};
+use tradesmart::{
+    ApiError, Error, GttAlertType, ModifyOrderParams, OcoLeg, PlaceGttParams, PlaceOcoParams,
+    PlaceOrderParams, Price, Validity,
+};
 
 use super::account::exchange_of;
 use crate::error::WriteError;
 use crate::gated::PlaceFields;
+use crate::kept::KeptExit;
 use crate::number::{parse_decimal, whole};
 use crate::split::pieces;
 use crate::transport::TransportError;
@@ -28,6 +32,8 @@ use crate::transport::TransportError;
 const TAG_LENGTH: usize = 20;
 /// TradeSmart gives no error codes.
 const NOT_OK: &str = "Not_Ok";
+/// The tag of an exit left with TradeSmart, which must have one.
+const KEPT_TAG: &str = "FlintTrade";
 
 /// What a cancel has to know of an order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +72,68 @@ impl Variety {
         .into_iter()
         .find(|variety| variety.code() == code)
     }
+}
+
+/// An exit to be left with TradeSmart.
+#[derive(Debug, Clone)]
+pub(super) enum KeptRequest {
+    /// A stop or a target.
+    One(PlaceGttParams),
+    /// Both, of which one fires.
+    Pair(PlaceOcoParams),
+}
+
+/// The alert that leaves `exit` with TradeSmart, on the contract it names
+/// `key` and `symbol`.
+///
+/// # Errors
+///
+/// [`WriteError`] for what TradeSmart could not take.
+pub(super) fn kept(exit: &KeptExit, key: &str, symbol: &str) -> Result<KeptRequest, WriteError> {
+    // Its SDK names no margin-funded product for one.
+    if !matches!(exit.product, Product::Cnc | Product::Nrml) {
+        return Err(WriteError::UnsupportedProduct);
+    }
+    if !matches!(
+        exit.exchange,
+        Exchange::Nse | Exchange::Bse | Exchange::Nfo | Exchange::Bfo
+    ) {
+        return Err(WriteError::UnsupportedExchange);
+    }
+    let named = from_tradesmart_key(key).map_err(|_| WriteError::InstrumentUnresolved)?;
+    if named.0 != exit.exchange {
+        return Err(WriteError::InstrumentUnresolved);
+    }
+    let exchange = exchange_of(exit.exchange).map_err(|_| WriteError::UnsupportedExchange)?;
+    let quantity = i64::try_from(exit.quantity).map_err(|_| WriteError::BadQuantity)?;
+    let (side, product) = (side_of(exit.side), product_of(exit.product));
+    let price = |price: Decimal| Price::from(price.normalize());
+    if let (Some(stop), Some(target)) = (exit.stop, exit.target) {
+        let leg = |trigger, limit| {
+            OcoLeg::new()
+                .trigger_value(price(trigger))
+                .price(price(limit))
+        };
+        let (stop, target) = (leg(stop.trigger, stop.limit), leg(target, target));
+        let pair = PlaceOcoParams::new(exchange, symbol, side, quantity, product, stop, target);
+        return Ok(KeptRequest::Pair(pair.tag(KEPT_TAG)));
+    }
+    let (trigger, limit, falls) = match (exit.stop, exit.target) {
+        (Some(stop), _) => (stop.trigger, stop.limit, exit.side == Side::Sell),
+        (None, Some(target)) => (target, target, exit.side == Side::Buy),
+        (None, None) => return Err(WriteError::UnknownOrderType),
+    };
+    let when = if falls {
+        GttAlertType::LtpBelow
+    } else {
+        GttAlertType::LtpAbove
+    };
+    let kind = tradesmart::OrderType::Limit;
+    let one = PlaceGttParams::new(exchange, symbol, when, quantity, side, product, kind)
+        .trigger_value(price(trigger))
+        .price(price(limit))
+        .tag(KEPT_TAG);
+    Ok(KeptRequest::One(one))
 }
 
 fn order_type(code: &str) -> Result<OrderType, WriteError> {

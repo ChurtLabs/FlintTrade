@@ -26,14 +26,17 @@ use crate::row::{Row, Stopped};
 static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
-    commodity: is_commodity,
+    uncounted: is_uncounted,
     swept: |_| None,
     only_closes: false,
 };
 
-/// Kite's commodity exchanges: MCX, and NSE's (`NCO`).
-fn is_commodity(key: &str) -> bool {
-    matches!(key.split_once(':'), Some(("MCX" | "NCO", _)))
+/// Kite's commodity exchanges, MCX and NSE's (`NCO`), and its currency ones.
+fn is_uncounted(key: &str) -> bool {
+    matches!(
+        key.split_once(':'),
+        Some(("MCX" | "NCO" | "CDS" | "BCD", _))
+    )
 }
 
 const MTF: &str = "MTF";
@@ -184,7 +187,7 @@ fn add_funded(held: &mut Vec<Position>, holdings: &Value) -> Result<(), WriteErr
 
 /// Whether a trigger may still place an order. One in a state Kite does not
 /// document may.
-fn may_trigger(status: &str) -> bool {
+pub(super) fn may_trigger(status: &str) -> bool {
     !matches!(
         status,
         "triggered" | "disabled" | "expired" | "cancelled" | "rejected" | "deleted"

@@ -31,7 +31,7 @@
 //!    payload, request, adapter, account and clock and consumes its gate id.
 //!    The context is spent either way.
 //! 4. **Practice**: a Practice request never reaches a broker (new).
-//! 5. **Quantity unit**: a quantity on a commodity exchange is refused, since
+//! 5. **Quantity unit**: a quantity on a commodity or currency exchange is refused, since
 //!    no broker is proven to count it in units rather than lots; so is a
 //!    modify that sends a quantity for an order whose exchange is not known.
 //!    An emergency write and any other reducing verb go on.
@@ -71,7 +71,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use flinttrade_core::brokers::{Broker as BrokerId, is_commodity};
+use flinttrade_core::brokers::{Broker as BrokerId, is_uncounted};
 use flinttrade_core::codes::{Exchange, Side};
 use flinttrade_core::orders::OrderError;
 use flinttrade_core::orders::rules::{
@@ -99,6 +99,7 @@ use time::Date;
 use crate::broker::{Broker, PlaceAck, WriteSummary};
 use crate::error::WriteError;
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, PlaceFields};
+use crate::kept::KeptExit;
 use crate::live::{self, LiveBand, LiveOrder, LiveRefusal};
 use crate::number::parse_decimal;
 
@@ -134,6 +135,9 @@ pub const UNREADABLE_RULE_ID: &str = "order-not-readable";
 /// The exchange the rules see for an order that names none: only the rows
 /// for every exchange speak.
 const EVERY_EXCHANGE_ONLY: &str = "CRYPTO";
+
+/// What the ledger calls an exit left with the broker for days.
+pub const KEPT_OPERATION: &str = "place_kept_exit";
 
 /// Each router is one generation: a receipt for clearing a lifecycle fault
 /// is good only with the router that made it.
@@ -318,6 +322,10 @@ pub struct WriteCall<'a> {
     pub today: Date,
     /// The contract's last traded price, for the Live band.
     pub last_price: Option<Decimal>,
+    /// The delivery shares of it the account still owns, for the exit cap: a
+    /// broker lists those of earlier days apart from its positions. 0 when
+    /// there are none, or when they could not be read.
+    pub shares: i64,
 }
 
 /// The router: each guard's state and the Live band.
@@ -631,7 +639,7 @@ impl WriteRouter {
         let gated = self.verify(context, payload, call)?;
         let mut order = GatedPlace::new(gated).map_err(RouterRefusal::Payload)?;
         let fields = order.fields().clone();
-        if names_commodity(&fields.exchange) {
+        if names_uncounted(&fields.exchange) {
             return Err(RouterRefusal::QuantityUnit {
                 exchange: fields.exchange,
             });
@@ -675,6 +683,60 @@ impl WriteRouter {
         Ok(ack)
     }
 
+    /// Leaves an exit with the broker for days
+    /// ([`KeptExit`](crate::kept::KeptExit)): the place sequence, cut to
+    /// `room`, the units that are held and that no order, kept or of the
+    /// day, waits to close already. The broker does not look at the position
+    /// when it fires, so nothing is kept for more.
+    ///
+    /// # Errors
+    ///
+    /// The first [`RouterRefusal`].
+    pub async fn place_kept<B: Broker>(
+        &mut self,
+        broker: &B,
+        context: SafetyContext,
+        payload: Payload,
+        call: &WriteCall<'_>,
+        room: i64,
+    ) -> Result<PlaceAck, RouterRefusal> {
+        self.admit(broker, call, false)?;
+        let gated = self.verify(context, payload, call)?;
+        let mut order = GatedPlace::new(gated).map_err(RouterRefusal::Payload)?;
+        let fields = order.fields().clone();
+        KeptExit::read(&fields).map_err(RouterRefusal::Payload)?;
+        if names_uncounted(&fields.exchange) {
+            return Err(RouterRefusal::QuantityUnit {
+                exchange: fields.exchange,
+            });
+        }
+        let last = call
+            .last_price
+            .filter(|last| *last > Decimal::ZERO)
+            .ok_or(RouterRefusal::Live(LiveRefusal::NoReference))?;
+        let input = RuleInput::of_place(&fields);
+        live::check(
+            &input.live_order(&fields.pricetype, true),
+            Some(last),
+            self.band(broker.id()),
+        )
+        .map_err(RouterRefusal::Live)?;
+        admit_rules(&input, call)?;
+        self.check_budget(call, None)?;
+        order = cut_exit(order, &input, call, room)?;
+        self.throttle(call, &fields.exchange)?;
+        let intent = place_intent(call, KEPT_OPERATION, order.fields());
+        let attempt = self.begin(intent, false, call.boundary.now)?;
+        let result = broker.place_kept(order, last).await;
+        self.finish(
+            attempt.as_deref(),
+            result.as_ref().map(|ack| ack.order_ids.as_slice()),
+            false,
+            call.boundary.now,
+        );
+        result.map_err(RouterRefusal::Broker)
+    }
+
     /// Modifies one order: the place sequence without the exit cap, the
     /// budget counting the change against the order's modification cap.
     /// Answers the warning that the changes to this order are building up,
@@ -703,8 +765,8 @@ impl WriteRouter {
         };
         if changes.contains_key("quantity")
             && (exchange.trim().is_empty()
-                || names_commodity(&exchange)
-                || names_commodity(&placed_on))
+                || names_uncounted(&exchange)
+                || names_uncounted(&placed_on))
         {
             return Err(RouterRefusal::QuantityUnit { exchange });
         }
@@ -858,7 +920,7 @@ impl WriteRouter {
         let exchange = payload_exchange(write.fields());
         if !emergency {
             let named = (!is_emergency_reducing_verb(verb))
-                .then(|| commodity_leg(write.fields()))
+                .then(|| uncounted_leg(write.fields()))
                 .flatten();
             if let Some(exchange) = named.or_else(|| unproven_quantity(write.fields(), "")) {
                 return Err(RouterRefusal::QuantityUnit { exchange });
@@ -950,9 +1012,13 @@ impl WriteRouter {
     /// Lets go of the attempts of earlier days
     /// ([`LifecycleLedger::end_past_days`]), and of their faults. Delta has no
     /// order for the day: one stays until it fills or is cancelled, so what is
-    /// unknown there is held until it is settled.
+    /// unknown there is held until it is settled. An exit the broker keeps
+    /// for days lasts too.
     pub fn end_past_days(&mut self, today: Date) {
-        let lasts = |attempt: &DispatchAttempt| attempt.intent.adapter_id == BrokerId::Delta.code();
+        let lasts = |attempt: &DispatchAttempt| {
+            attempt.intent.adapter_id == BrokerId::Delta.code()
+                || attempt.intent.operation == KEPT_OPERATION
+        };
         for attempt in self.lifecycle.end_past_days(today, lasts) {
             if self.faults.remove(&attempt).is_some() {
                 self.forget(&attempt);
@@ -1230,28 +1296,29 @@ fn payload_exchange(fields: &BTreeMap<String, Value>) -> String {
     String::new()
 }
 
-/// Whether `exchange` names a commodity exchange.
-pub(crate) fn names_commodity(exchange: &str) -> bool {
-    Exchange::from_code(&exchange.trim().to_uppercase()).is_ok_and(is_commodity)
+/// Whether `exchange` names one whose quantities no broker is proven to count
+/// in units: a commodity or a currency exchange.
+pub(crate) fn names_uncounted(exchange: &str) -> bool {
+    Exchange::from_code(&exchange.trim().to_uppercase()).is_ok_and(is_uncounted)
 }
 
-/// The first commodity exchange a payload names, on itself or on any nested
+/// The first such exchange a payload names, on itself or on any nested
 /// order or leg.
-fn commodity_leg(fields: &BTreeMap<String, Value>) -> Option<String> {
+fn uncounted_leg(fields: &BTreeMap<String, Value>) -> Option<String> {
     fn within(value: &Value) -> Option<String> {
         match value {
-            Value::Map(inner) => commodity_leg(inner),
+            Value::Map(inner) => uncounted_leg(inner),
             Value::List(items) => items.iter().find_map(within),
             _ => None,
         }
     }
     text_of(fields, "exchange")
-        .filter(|exchange| names_commodity(exchange))
+        .filter(|exchange| names_uncounted(exchange))
         .or_else(|| fields.values().find_map(within))
 }
 
 /// The exchange of the first quantity in a payload, on itself or on any
-/// nested order or leg, that is on a commodity or whose exchange nobody named
+/// nested order or leg, that is on such an exchange or whose exchange nobody named
 /// (then empty). `outer` is the exchange the enclosing order names.
 fn unproven_quantity(fields: &BTreeMap<String, Value>, outer: &str) -> Option<String> {
     fn within(value: &Value, outer: &str) -> Option<String> {
@@ -1263,7 +1330,7 @@ fn unproven_quantity(fields: &BTreeMap<String, Value>, outer: &str) -> Option<St
     }
     let exchange = text_of(fields, "exchange").unwrap_or_else(|| outer.to_owned());
     let counted = fields.contains_key("quantity");
-    if counted && (exchange.trim().is_empty() || names_commodity(&exchange)) {
+    if counted && (exchange.trim().is_empty() || names_uncounted(&exchange)) {
         return Some(exchange);
     }
     fields.values().find_map(|value| within(value, &exchange))
@@ -1454,11 +1521,24 @@ async fn cap_exit<B: Broker>(
         .net_position(&input.symbol, &input.exchange, product)
         .await
         .map_err(|_| RouterRefusal::PositionUnreadable)?;
-    let held = exit_open_quantity(net, side);
+    let mut held = exit_open_quantity(net, side);
+    if side == Side::Sell && product.eq_ignore_ascii_case("CNC") {
+        held = held.max(call.shares);
+    }
     let open = held.saturating_sub(waiting);
     if held > 0 && open < 1 {
         return Err(RouterRefusal::ExitAlreadyWaiting);
     }
+    cut_exit(order, input, call, open)
+}
+
+/// The exit for no more than the `open` units it may close.
+fn cut_exit(
+    order: GatedPlace,
+    input: &RuleInput,
+    call: &WriteCall<'_>,
+    open: i64,
+) -> Result<GatedPlace, RouterRefusal> {
     let results = input
         .evaluate("all", call.today, None, Some(open))
         .map_err(|error| RouterRefusal::RulesUnreadable(error.code()))?;

@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 
 use super::mapping;
 use crate::account::ReadError;
+use crate::kept::Kept;
 use crate::row::{self, Row, Stopped};
 
 fn symbol(row: Row<'_>) -> Result<String, Stopped> {
@@ -114,6 +115,44 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
         tag: row.maybe("tag"),
         placed_at: row.maybe("order_timestamp"),
     })
+}
+
+/// A GTT order as Upstox lists it: its rules, those of a side together. One
+/// that opens a position holds rules of both sides.
+pub(super) fn kept(row: Row<'_>) -> Result<Vec<Kept>, Stopped> {
+    let (instrument, exchange) = instrument(row)?;
+    let (id, symbol, product) = (
+        row.text("gtt_order_id")?,
+        symbol(row)?,
+        product(row, exchange)?,
+    );
+    let quantity = row.needed("quantity")?;
+    // Upstox writes a moment as milliseconds.
+    let expires_at = row.number("expires_at")?.map(|at| at.to_string());
+    let mut kept: Vec<Kept> = Vec::new();
+    for rule in row.parts("rules")? {
+        let (side, trigger) = (side(rule)?, rule.needed("trigger_price")?);
+        if let Some(same) = kept.iter_mut().find(|kept| kept.side == side) {
+            same.triggers.push(trigger);
+            same.triggers.sort_unstable();
+            continue;
+        }
+        kept.push(Kept {
+            id: id.clone(),
+            symbol: symbol.clone(),
+            exchange,
+            instrument: instrument.clone(),
+            side,
+            product,
+            quantity,
+            triggers: vec![trigger],
+            expires_at: expires_at.clone(),
+        });
+    }
+    if kept.is_empty() {
+        return Err("rules");
+    }
+    Ok(kept)
 }
 
 pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {

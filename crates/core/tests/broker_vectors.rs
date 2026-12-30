@@ -461,11 +461,17 @@ fn quantities_are_units_in_whole_lots() {
     assert!(groww::to_groww_quantity(Exchange::Mcx, 10, Some(10)).is_err());
 }
 
-/// No broker is proven to count a commodity order in units rather than lots,
-/// so each refuses the quantity whatever it is.
+/// No broker is proven to count a commodity or currency order in units rather
+/// than lots, so each refuses the quantity whatever it is.
 #[test]
-fn a_commodity_quantity_is_refused_at_every_broker() {
-    for exchange in [Exchange::Mcx, Exchange::Ncdex, Exchange::Nco] {
+fn a_commodity_or_currency_quantity_is_refused_at_every_broker() {
+    for exchange in [
+        Exchange::Mcx,
+        Exchange::Ncdex,
+        Exchange::Nco,
+        Exchange::Cds,
+        Exchange::Bcd,
+    ] {
         for &broker in Broker::ALL {
             assert_eq!(quantity_convention(broker, exchange), None);
         }

@@ -21,8 +21,8 @@
 //! - **Three refusals and stop.** An exit refused whole by the broker or the
 //!   exchange is sent again a second later. After three in one press it is
 //!   left, and the account never reads quiet.
-//! - **Commodities.** Whether a broker counts a commodity position in lots or
-//!   in units is not proven. Upstox's own exit-all closes that segment, with
+//! - **Commodities and currency.** Whether a broker counts such a position in
+//!   lots or in units is not proven. Upstox's own exit-all closes that segment, with
 //!   no quantity from us; a broker with no exit-all has the position left, and
 //!   the account never reads quiet. It is asked again after a refusal or when it closed
 //!   only a part. Upstox refuses it for more than ten positions and outside
@@ -40,13 +40,13 @@ use flinttrade_core::safety::gate::{Payload, Value as GateValue};
 
 use crate::emergency::{ExitAsked, Protections, hash_of};
 use crate::error::WriteError;
-use crate::router::names_commodity;
+use crate::router::names_uncounted;
 
 /// Exits of one contract the broker or exchange may refuse before it is left.
 const MAX_REFUSED: usize = 3;
 /// Looks at the account (four a second) before a refused exit goes again.
 const REFUSED_LOOKS: u32 = 4;
-/// Looks before a commodity segment is swept again after a sweep that was
+/// Looks before such a segment is swept again after a sweep that was
 /// taken: its orders cannot be compared with its positions.
 const SWEEP_LOOKS: u32 = 8;
 /// Looks for which an exit whose orders are not in the book keeps an account
@@ -67,9 +67,10 @@ pub(crate) struct Style {
     /// What stands between the contract and the number in an exit's tag. Not
     /// a hex digit.
     pub tag_joint: &'static str,
-    /// Whether an instrument is a commodity, whose orders and positions may
+    /// Whether an instrument is a commodity or a currency contract, whose
+    /// orders and positions may
     /// not count in the same unit.
-    pub commodity: fn(&str) -> bool,
+    pub uncounted: fn(&str) -> bool,
     /// The segment of an instrument that the broker's own exit-all closes;
     /// `None` when it has none.
     pub swept: fn(&str) -> Option<&str>,
@@ -104,7 +105,7 @@ impl Style {
         )
     }
 
-    /// The start of every tag of an exit-all of one commodity segment.
+    /// The start of every tag of an exit-all of one such segment.
     fn segment_stem(&self, segment: &str) -> String {
         format!("{}{segment}{}", self.tag_start, self.tag_joint)
     }
@@ -216,13 +217,13 @@ fn sequence(tag: &str, stem: &str) -> Option<u32> {
 }
 
 impl Snapshot {
-    /// The commodity segment the broker's exit-all closes `contract` in.
+    /// The segment the broker's exit-all closes `contract` in.
     fn segment<'a>(&self, contract: &'a Contract) -> Option<&'a str> {
         (self.style.swept)(&contract.token)
     }
 
-    fn commodity(&self, position: &Position) -> bool {
-        names_commodity(&position.exchange) || (self.style.commodity)(&position.contract.token)
+    fn uncounted(&self, position: &Position) -> bool {
+        names_uncounted(&position.exchange) || (self.style.uncounted)(&position.contract.token)
     }
 
     /// An exit of ours: it carries our tag, an emergency write placed it, or
@@ -275,7 +276,7 @@ impl Snapshot {
         !self.read_whole
             || self.orders.iter().any(|order| {
                 let token = &order.contract.token;
-                order.filled > 0 && !(self.style.commodity)(token) && !self.caught_up(token)
+                order.filled > 0 && !(self.style.uncounted)(token) && !self.caught_up(token)
             })
             || protected
                 .exits
@@ -431,7 +432,7 @@ impl Snapshot {
     fn exits(&self, open: &[&Position], protected: &Protections, writes: &mut Vec<EmergencyWrite>) {
         for buys_back in [true, false] {
             for position in open.iter().filter(|row| (row.net < 0) == buys_back) {
-                if !self.commodity(position) {
+                if !self.uncounted(position) {
                     writes.extend(self.close(position, protected));
                 }
             }
@@ -449,7 +450,7 @@ impl Snapshot {
         );
         let segments: BTreeSet<&str> = open
             .iter()
-            .filter(|row| self.commodity(row))
+            .filter(|row| self.uncounted(row))
             .filter_map(|row| self.segment(&row.contract))
             .filter(|segment| !segment.is_empty())
             .collect();
@@ -458,7 +459,7 @@ impl Snapshot {
         }
     }
 
-    /// The next exit-all of one commodity segment, or `None` when it has to
+    /// The next exit-all of one such segment, or `None` when it has to
     /// wait or is left.
     fn sweep(&self, segment: &str, protected: &Protections) -> Option<EmergencyWrite> {
         let stem = self.style.segment_stem(segment);

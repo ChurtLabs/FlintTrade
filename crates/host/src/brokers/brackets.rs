@@ -30,6 +30,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use flinttrade_brokers::router::KEPT_OPERATION;
 use flinttrade_core::Decimal;
 use flinttrade_core::accounts::book::OrderRow;
 use flinttrade_core::accounts::today::is_working;
@@ -38,6 +39,7 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::KillSwitch;
 use flinttrade_engine::Response;
+use flinttrade_engine::kept::KeptOrder;
 use flinttrade_engine::live::{LiveAccounts as _, LivePosition, OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_store::emergency_journal::EmergencyJournal;
@@ -153,7 +155,7 @@ impl Bracket {
         });
         asked["operation"]
             .as_str()
-            .is_some_and(|verb| verb.starts_with("place_"))
+            .is_some_and(|verb| verb.starts_with("place_") && verb != KEPT_OPERATION)
             && sum == Some(Decimal::from(quantity))
             && orders
                 .iter()
@@ -653,6 +655,14 @@ impl<T: LiveOrders> LiveOrders for Brackets<T> {
             }
             answer
         }
+    }
+
+    fn keep(&self, write: &LiveWrite<'_>, exit: &KeptOrder) -> Response {
+        self.orders.keep(write, exit)
+    }
+
+    fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
+        self.orders.cancel_kept(write, id)
     }
 
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {

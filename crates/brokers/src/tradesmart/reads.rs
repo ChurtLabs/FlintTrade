@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use tradesmart::{RawObject, RawValue};
 
 use crate::account::ReadError;
+use crate::kept::Kept;
 use crate::row::{Row, Stopped};
 
 /// An answer as the SDK kept it, its numbers still text.
@@ -202,6 +203,46 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
         message: row.maybe("rejreason"),
         tag: row.maybe("remarks"),
         placed_at: row.maybe("norentm"),
+    })
+}
+
+/// An alert that sends an order. What wakes it is told only where that is a
+/// price; one woken by anything else waits all the same.
+pub(super) fn kept(row: Row<'_>) -> Result<Kept, Stopped> {
+    let named = named(row)?;
+    let kind = row.text("ai_t")?;
+    let pair = matches!(kind.as_str(), "LMT_BOS_O" | "LMT_SOB_O");
+    let mut triggers = Vec::new();
+    let mut leg = row;
+    let mut quantity = Decimal::ZERO;
+    if pair {
+        leg = row
+            .part("place_order_params")?
+            .ok_or("place_order_params")?;
+        let other = row.part("place_order_params_leg2")?;
+        let other = other.ok_or("place_order_params_leg2")?;
+        if side(other)? != side(leg)? || product(other)? != product(leg)? {
+            return Err("place_order_params_leg2");
+        }
+        // Only one leg ever fires.
+        quantity = other.needed("qty")?;
+        for trigger in row.parts("oivariable")? {
+            triggers.push(trigger.needed("d")?);
+        }
+        triggers.sort_unstable();
+    } else if matches!(kind.as_str(), "LTP_A_O" | "LTP_B_O") {
+        triggers.push(row.needed("d")?);
+    }
+    Ok(Kept {
+        id: row.text("al_id")?,
+        symbol: named.symbol,
+        exchange: named.exchange,
+        instrument: named.instrument,
+        side: side(leg)?,
+        product: product(leg)?,
+        quantity: quantity.max(leg.needed("qty")?),
+        triggers,
+        expires_at: None,
     })
 }
 

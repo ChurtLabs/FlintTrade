@@ -35,13 +35,15 @@ use flinttrade_core::safety::kill::{Authorisation, KillSwitch};
 use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_engine::contracts::LoadedListings;
 use flinttrade_engine::http::Request as EngineRequest;
+use flinttrade_engine::kept::{KeptOrder, Stop};
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
-use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody, Unread};
+use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody, Unread, reduces};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_engine::market::{Exchange, LoadedMarket};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Engine, Response as EngineResponse, Services};
 use flinttrade_host::brokers::brackets::Brackets;
+use flinttrade_host::brokers::kept::KeptExits;
 use flinttrade_host::brokers::live::LiveReads;
 use flinttrade_host::brokers::loss_watch::{LiveDesk, LossWatch};
 use flinttrade_host::brokers::names::Names;
@@ -3941,6 +3943,392 @@ async fn a_bracket_waits_for_the_person_when_its_entry_has_no_clear_answer() {
     assert_eq!(all.len(), sent + 1);
     assert_eq!(all[sent]["transaction_type"], "SELL");
     assert_eq!(all[sent]["quantity"], 130);
+    live.desk.stop().await;
+}
+
+// ------------------------------------------- exits the broker keeps for days
+
+const KEEP_PATH: &str = "/v3/order/gtt/place";
+const KEPT_PATH: &str = "/v3/order/gtt";
+const DROP_PATH: &str = "/v3/order/gtt/cancel";
+
+type Keeping = Arc<KeptExits<Arc<LiveWriter>>>;
+
+fn keeping(live: &Writing) -> Keeping {
+    Arc::new(KeptExits::new(
+        Arc::clone(&live.writer),
+        Arc::clone(&live.reads),
+        EmergencyJournal::new(live.dir.path()),
+        live.dir.path().join(live_attempts::DB_NAME),
+    ))
+}
+
+/// Upstox holding this many shares, keeping these orders, and answering the
+/// next with the number `next`.
+fn shares(live: &Writing, held: i64, kept: &[(&str, i64)], next: &str) {
+    let holding = json!([{"isin": "INE002A01018", "exchange": "NSE", "quantity": held,
+        "instrument_token": "NSE_EQ|INE002A01018", "trading_symbol": "RELIANCE",
+        "t1_quantity": 0, "average_price": 2400, "product": "D"}]);
+    let holding = if held == 0 { json!([]) } else { holding };
+    live.upstox.will(HOLDINGS_PATH, 200, &data(&holding));
+    let rows: Vec<Value> = kept
+        .iter()
+        .map(|(id, quantity)| {
+            json!({"type": "SINGLE", "exchange": "NSE_EQ", "quantity": quantity, "product": "D",
+                "trading_symbol": "RELIANCE", "instrument_token": "NSE_EQ|INE002A01018",
+                "gtt_order_id": id, "expires_at": 1_798_569_000_000_u64,
+                "rules": [{"strategy": "ENTRY", "status": "SCHEDULED", "trigger_type": "BELOW",
+                    "trigger_price": 2400, "transaction_type": "SELL"}]})
+        })
+        .collect();
+    live.upstox.will(KEPT_PATH, 200, &data(&json!(rows)));
+    let answer = data(&json!({"gtt_order_ids": [next]}));
+    live.upstox.will(KEEP_PATH, 200, &answer);
+    live.upstox.will(DROP_PATH, 200, &answer);
+}
+
+/// A stop at 2400 under ten shares.
+fn under_shares() -> KeptOrder {
+    KeptOrder {
+        symbol: "RELIANCE".to_owned(),
+        exchange: "NSE".to_owned(),
+        side: Side::Sell,
+        product: Product::Cnc,
+        quantity: 10,
+        stop: Some(Stop {
+            trigger: number("2400"),
+            limit: number("2388"),
+        }),
+        target: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shares_of_earlier_days_can_be_sold_after_a_stop_but_no_more_than_are_held() {
+    let live = writing().await;
+    shares(&live, 10, &[], "GTT-1");
+    live.upstox.will(POSITIONS_PATH, 200, &data(&json!([])));
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    let sale = |quantity| OrderBody {
+        symbol: "RELIANCE".to_owned(),
+        exchange: "NSE".to_owned(),
+        product: Product::Cnc,
+        price: number("2500"),
+        ..call(Side::Sell, quantity)
+    };
+    // What the engine asks before it lets an order past a stop.
+    let held = ask(&live.reads, |reads| reads.positions("upstox:main"));
+    let held = held.await.expect("read");
+    let waiting = ask(&live.reads, |reads| reads.open_orders("upstox:main"));
+    let waiting = waiting.await.expect("read");
+    assert!(reduces(&sale(10), &held, &waiting));
+    assert!(!reduces(&sale(11), &held, &waiting));
+
+    EmergencyJournal::new(live.dir.path())
+        .activate(
+            EmergencySource::Mtm,
+            "upstox:main",
+            "2026-12-29",
+            "daily loss",
+        )
+        .expect("latched");
+    let sold = |quantity, proven| {
+        let order = sale(quantity);
+        live.write(person(), false, move |writer, write| {
+            writer.place(&write.reducing(proven), &order, Some(number("2500")))
+        })
+    };
+    assert_eq!(sold(11, false).await.code(), "mtm_breaker_active");
+    assert!(live.sent(PLACE_PATH).is_empty());
+    let answer = sold(10, true).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!((sent.len(), &sent[0]["quantity"]), (1, &json!(10)));
+    live.desk.stop().await;
+}
+
+impl Writing {
+    /// One write of a person's through `kept`.
+    async fn through(
+        &self,
+        kept: &Keeping,
+        write: impl FnOnce(&Keeping, &LiveWrite<'_>) -> EngineResponse + Send + 'static,
+    ) -> EngineResponse {
+        let kept = Arc::clone(kept);
+        self.write(person(), false, move |_, to| {
+            write(&kept, &to.reducing(true))
+        })
+        .await
+    }
+
+    async fn leave(&self, kept: &Keeping, exit: KeptOrder) -> EngineResponse {
+        self.through(kept, move |kept, write| kept.keep(write, &exit))
+            .await
+    }
+
+    async fn told(&self, kept: &Keeping) -> Value {
+        let told = self.through(kept, |kept, write| kept.kept(write)).await;
+        assert_eq!(told.status, 200, "{:?}", told.body);
+        told.body
+    }
+}
+
+async fn hold(kept: &Keeping, seconds: &[u64]) {
+    for seconds in seconds {
+        let (kept, now) = (Arc::clone(kept), std::time::Duration::from_secs(*seconds));
+        tokio::task::spawn_blocking(move || kept.round(now))
+            .await
+            .expect("looked");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_kept_at_upstox_shrinks_and_goes_with_its_position() {
+    let live = writing().await;
+    let kept = keeping(&live);
+    shares(&live, 10, &[], "GTT-1");
+    let answer = live.leave(&kept, under_shares()).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(
+        (&answer.body["order_id"], &answer.body["quantity"]),
+        (&json!("GTT-1"), &json!(10))
+    );
+    // Upstox sells at the trigger, and the answer says so.
+    assert_eq!(answer.body["stoploss_limit"], "2400");
+    let said = answer.body["approval"].as_str().unwrap_or_default();
+    assert!(said.contains("DDPI"), "{:?}", answer.body);
+    let sent = live.sent(KEEP_PATH);
+    assert_eq!(sent[0]["rules"][0]["trigger_price"].as_f64(), Some(2400.0));
+    assert_eq!(sent[0]["quantity"], 10);
+
+    shares(&live, 10, &[("GTT-1", 10), ("GTT-9", 3)], "GTT-2");
+    let told = live.told(&kept).await;
+    assert_eq!(told["kept"][0]["placed_here"], true, "{told}");
+    assert_eq!(told["kept"][0]["stoploss"], "2400");
+    assert_eq!(told["kept"][1]["placed_here"], false);
+    assert_eq!(told["can"]["pair"], false);
+    let of = |told: &Value, symbol: &str| {
+        let rows = told["positions"].as_array().expect("positions").clone();
+        rows.into_iter()
+            .find(|row| row["symbol"] == symbol)
+            .expect("position")
+    };
+    let row = of(&told, "RELIANCE");
+    assert_eq!(
+        (&row["stop_at_broker"], &row["not_known"]),
+        (&json!(10), &json!(3))
+    );
+    assert_eq!(row["without_stop"], 0);
+    // The short call has a day's stop only.
+    let row = of(&told, CALL);
+    assert_eq!(
+        (&row["stop_for_the_day"], &row["stop_at_broker"]),
+        (&json!(65), &json!(0))
+    );
+
+    // As long as they are held, and over one look that says otherwise.
+    hold(&kept, &[0, 15]).await;
+    shares(&live, 0, &[("GTT-1", 10), ("GTT-9", 3)], "GTT-2");
+    hold(&kept, &[30, 33]).await;
+    shares(&live, 10, &[("GTT-1", 10), ("GTT-9", 3)], "GTT-2");
+    hold(&kept, &[36, 51]).await;
+    assert_eq!(live.sent(DROP_PATH).len(), 0);
+
+    // Six were sold in the broker's app, and FlintTrade restarts.
+    let kept = keeping(&live);
+    shares(&live, 4, &[("GTT-1", 10), ("GTT-9", 3)], "GTT-2");
+    hold(&kept, &[0, 3, 9]).await;
+    assert_eq!(live.sent(DROP_PATH), [json!({"gtt_order_id": "GTT-1"})]);
+    assert_eq!(live.sent(KEEP_PATH).len(), 1, "not in the same breath");
+    shares(&live, 4, &[], "GTT-2");
+    hold(&kept, &[12, 15]).await;
+    let sent = live.sent(KEEP_PATH);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["quantity"], 4);
+
+    // The rest goes: so does the stop, and the one placed elsewhere stays.
+    shares(&live, 0, &[("GTT-2", 4), ("GTT-9", 3)], "GTT-3");
+    hold(&kept, &[30, 39, 42, 60, 75]).await;
+    assert_eq!(live.sent(DROP_PATH)[1], json!({"gtt_order_id": "GTT-2"}));
+    assert_eq!(live.sent(DROP_PATH).len(), 2);
+    assert_eq!(live.sent(KEEP_PATH).len(), 2);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zerodha_keeps_a_stop_and_a_target_together() {
+    const TRIGGERS: &str = "/gtt/triggers";
+    let live = kite_writing().await;
+    let kept = keeping(&live);
+    live.upstox.will(TRIGGERS, 200, &data(&json!([])));
+    let mut both = under_shares();
+    both.quantity = 25;
+    both.target = Some(number("2900"));
+    // The broker's list and its answer to a new one share a path, so the
+    // answer changes once the list was read.
+    let placed = data(&json!({"trigger_id": 112_127}));
+    live.upstox.will_after(TRIGGERS, TRIGGERS, &placed);
+    let answer = live.leave(&kept, both).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    // Ten are held.
+    assert_eq!(
+        (
+            &answer.body["order_id"],
+            &answer.body["quantity"],
+            &answer.body["stoploss_limit"],
+            &answer.body["target"]
+        ),
+        (&json!("112127"), &json!(10), &json!("2388"), &json!("2900"))
+    );
+
+    let leg = |price: i64| {
+        json!({"exchange": "NSE", "tradingsymbol": "RELIANCE", "product": "CNC",
+        "order_type": "LIMIT", "transaction_type": "SELL", "quantity": 10, "price": price,
+        "result": null})
+    };
+    let rows = json!([{"id": 112_127, "user_id": "ZR1234", "type": "two-leg",
+        "status": "active", "created_at": "2026-12-29 10:00:00",
+        "expires_at": "2027-12-29 00:00:00",
+        "condition": {"exchange": "NSE", "last_price": 2510, "tradingsymbol": "RELIANCE",
+            "trigger_values": [2400, 2900], "instrument_token": 738_561},
+        "orders": [leg(2388), leg(2900)], "meta": null}]);
+    live.upstox.will(TRIGGERS, 200, &data(&rows));
+    let told = live.told(&kept).await;
+    assert_eq!(told["can"]["pair"], true);
+    let row = &told["kept"][0];
+    assert_eq!(
+        (&row["stoploss"], &row["target"], &row["placed_here"]),
+        (&json!("2400"), &json!("2900"), &json!(true))
+    );
+
+    // The shares are sold in Zerodha's own app: the pair goes too.
+    live.upstox
+        .will("/portfolio/holdings", 200, &data(&json!([])));
+    live.upstox.will(
+        "/gtt/triggers/112127",
+        200,
+        &data(&json!({"trigger_id": 112_127})),
+    );
+    hold(&kept, &[0, 6]).await;
+    assert!(live.upstox.queries("/gtt/triggers/112127").is_empty());
+    hold(&kept, &[9]).await;
+    assert_eq!(live.upstox.queries("/gtt/triggers/112127").len(), 1);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_else_waits_to_close_what_a_kept_exit_closes() {
+    let live = writing().await;
+    let kept = keeping(&live);
+    shares(&live, 10, &[], "GTT-1");
+    let mut both = under_shares();
+    both.target = Some(number("2900"));
+    let refused = live.leave(&kept, both).await;
+    assert_eq!(refused.code(), "kept_pair_unsupported");
+    let mut reached = under_shares();
+    reached.stop = None;
+    reached.target = Some(number("2500"));
+    let refused = live.leave(&kept, reached).await;
+    assert_eq!(refused.code(), "exit_price_reached", "{:?}", refused.body);
+    assert!(live.sent(KEEP_PATH).is_empty());
+    assert_eq!(live.told(&kept).await["waiting"], json!([]));
+
+    assert_eq!(live.leave(&kept, under_shares()).await.status, 200);
+    shares(&live, 10, &[("GTT-1", 10)], "GTT-2");
+    let again = live.leave(&kept, under_shares()).await;
+    assert_eq!(again.code(), "exit_already_waiting", "{:?}", again.body);
+    let day = |price: &str| {
+        let order = OrderBody {
+            symbol: "RELIANCE".to_owned(),
+            exchange: "NSE".to_owned(),
+            product: Product::Cnc,
+            price: number(price),
+            exit_only: true,
+            ..call(Side::Sell, 10)
+        };
+        live.through(&kept, move |kept, write| {
+            kept.place(write, &order, Some(number("2510")))
+        })
+    };
+    let refused = day("2515").await;
+    assert_eq!(refused.code(), "kept_exit_waiting", "{:?}", refused.body);
+    // Closing now is never held back.
+    let sold = day("2505").await;
+    assert_eq!(sold.status, 200, "{:?}", sold.body);
+    let all = live
+        .through(&kept, |kept, write| kept.cancel_all(write))
+        .await;
+    assert_eq!(all.body["kept_exits"], 1);
+
+    // A person's own cancel ends the watch over it.
+    let gone = live
+        .through(&kept, |kept, write| kept.cancel_kept(write, "GTT-1"))
+        .await;
+    assert_eq!(gone.status, 200, "{:?}", gone.body);
+    assert_eq!(live.sent(DROP_PATH), [json!({"gtt_order_id": "GTT-1"})]);
+    // An order of the day is not cancelled by this way.
+    let before = live.upstox.sent(CANCEL_PATH).len();
+    let other = live
+        .through(&kept, |kept, write| kept.cancel_kept(write, "7"))
+        .await;
+    assert!(!other.status.is_success(), "{:?}", other.body);
+    assert_eq!(live.upstox.sent(CANCEL_PATH).len(), before);
+    shares(&live, 0, &[], "GTT-2");
+    hold(&kept, &[60, 75, 90]).await;
+    assert_eq!(live.sent(DROP_PATH).len(), 1);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_exit_with_no_answer_is_found_at_the_broker_and_never_sent_again() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let live = written_to("upstox:main", dir, upstox, desk, reads);
+    let kept = keeping(&live);
+    shares(&live, 10, &[], "GTT-1");
+    live.upstox.will_hang_up(KEEP_PATH);
+    let lost = live.leave(&kept, under_shares()).await;
+    assert_eq!(lost.body["order_outcome"], "unknown", "{:?}", lost.body);
+    let sent = live.sent(KEEP_PATH).len();
+    assert_eq!(live.told(&kept).await["waiting"][0]["state"], "unclear");
+
+    // Too soon to say it never arrived.
+    hold(&kept, &[0]).await;
+    assert_eq!(live.told(&kept).await["waiting"][0]["state"], "unclear");
+    *clock.0.lock().expect("clock") += Duration::seconds(31);
+    shares(&live, 10, &[("GTT-1", 10)], "GTT-2");
+    hold(&kept, &[0, 3]).await;
+    let told = live.told(&kept).await;
+    assert_eq!(
+        (&told["waiting"], &told["kept"][0]["placed_here"]),
+        (&json!([]), &json!(true))
+    );
+    let shown = live.through(&kept, |kept, write| kept.unclear(write)).await;
+    let unclear = &shown.body["unclear"][0];
+    assert_eq!(unclear["operation"], "place_kept_exit", "{:?}", shown.body);
+    assert_eq!(unclear["may_be"][0]["order_id"], "GTT-1");
+    assert_eq!(unclear["may_be"][0]["symbol"], "RELIANCE");
+    let said = Settle {
+        id: unclear["id"].as_str().expect("id").to_owned(),
+        seen: vec!["GTT-1".to_owned()],
+        found: Some("GTT-1".to_owned()),
+    };
+    let settled = live
+        .through(&kept, move |kept, write| kept.settle(write, &said))
+        .await;
+    assert_eq!(settled.status, 200, "{:?}", settled.body);
+    assert_eq!(live.sent(KEEP_PATH).len(), sent);
+
+    // The same when it never arrived: nothing is left to watch.
+    live.upstox.will_hang_up(KEEP_PATH);
+    shares(&live, 20, &[("GTT-1", 10)], "GTT-2");
+    live.upstox.will_hang_up(KEEP_PATH);
+    assert_eq!(live.leave(&kept, under_shares()).await.status, 500);
+    *clock.0.lock().expect("clock") += Duration::seconds(31);
+    hold(&kept, &[20, 23]).await;
+    assert_eq!(live.told(&kept).await["waiting"], json!([]));
+    assert_eq!(live.sent(DROP_PATH).len(), 0);
     live.desk.stop().await;
 }
 

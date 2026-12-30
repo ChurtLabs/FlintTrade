@@ -484,6 +484,8 @@ impl MarketReads for KotakNeoAccount {
 /// Its API has no way to approve a sale.
 impl crate::approval::SellApproval for KotakNeoAccount {}
 
+impl crate::kept::KeptReads for KotakNeoAccount {}
+
 impl OrderReads for KotakNeoAccount {
     fn prices<'a>(
         &'a self,

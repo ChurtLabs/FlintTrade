@@ -27,8 +27,12 @@ use crate::row::{Row, Stopped, is_over};
 static STYLE: Style = Style {
     tag_start: "FTE",
     tag_joint: "N",
-    // What a commodity position counts in is not documented.
-    commodity: |key| key.starts_with("mcx_fo|"),
+    // What a commodity or currency position counts in is not documented.
+    uncounted: |key| {
+        ["mcx_fo|", "cde_fo|", "bcs-fo|"]
+            .iter()
+            .any(|segment| key.starts_with(segment))
+    },
     swept: |_| None,
     only_closes: false,
 };

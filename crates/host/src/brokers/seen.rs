@@ -178,7 +178,10 @@ pub(super) fn forget(workspace: &Path, account: &AccountRef) -> Result<(), LiveA
     if !path.exists() {
         return Ok(());
     }
-    LiveAttemptsDb::open(&path)?.keep_seen(&selector(account), None)
+    let (db, selector) = (LiveAttemptsDb::open(&path)?, selector(account));
+    db.keep_seen(&selector, None)?;
+    // What a broker keeps stays there, and nobody can cancel it from here.
+    db.forget_kept_exits(&selector)
 }
 
 fn selector(account: &AccountRef) -> String {

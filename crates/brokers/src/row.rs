@@ -66,6 +66,17 @@ impl<'a> Row<'a> {
         parse_decimal(&text).map(Some).ok_or(())
     }
 
+    /// The numbers in the list `name`, at least one.
+    pub(crate) fn numbers(self, name: Stopped) -> Result<Vec<Decimal>, Stopped> {
+        let list = self.0.get(name).and_then(Value::as_array).ok_or(name)?;
+        let read = |value: &Value| match value {
+            Value::Number(number) => parse_decimal(&number.to_string()).ok_or(name),
+            _ => Err(name),
+        };
+        let numbers = list.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+        (!numbers.is_empty()).then_some(numbers).ok_or(name)
+    }
+
     pub(crate) fn needed(self, name: Stopped) -> Result<Decimal, Stopped> {
         self.number(name)?.ok_or(name)
     }

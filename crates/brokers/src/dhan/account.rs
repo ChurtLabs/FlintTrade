@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, Trade, Unread};
 use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::dhan::{from_dhan_exchange, to_dhan_product, to_dhan_side};
-use flinttrade_core::brokers::{Broker, is_commodity};
+use flinttrade_core::brokers::{Broker, is_uncounted};
 use flinttrade_core::ist::IstDateTime;
 use reqwest::Method;
 use rust_decimal::Decimal;
@@ -14,12 +14,14 @@ use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime};
 
+use super::adapter::FOREVER_PATH;
 use super::client::{AppAsk, CALL_LIMIT, Client, DhanWire, Failed};
 use super::reads;
 use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
+use crate::kept::{self, Kept, KeptReads};
 use crate::number::json_number;
 use crate::row;
 use crate::secret::AccessToken;
@@ -429,6 +431,15 @@ impl MarketReads for DhanAccount {
     }
 }
 
+impl KeptReads for DhanAccount {
+    fn kept<'a>(&'a self, session: &'a BrokerSession) -> Call<'a, Book<Kept>, ReadError> {
+        Box::pin(async move {
+            let rows = self.list(session, FOREVER_PATH).await?;
+            Ok(kept::one_each(kept::flat(row::book(&rows, reads::kept))))
+        })
+    }
+}
+
 impl SellApproval for DhanAccount {
     fn approvals<'a>(
         &'a self,
@@ -545,7 +556,7 @@ impl OrderReads for DhanAccount {
         Box::pin(async move {
             let (segment, id) = instrument(&order.instrument)?;
             let exchange = from_dhan_exchange(segment).map_err(|_| ReadError::Unsupported)?;
-            if is_commodity(exchange) {
+            if is_uncounted(exchange) {
                 return Err(ReadError::Unsupported);
             }
             let mut asked = json!({

@@ -25,6 +25,7 @@ use flinttrade_core::safety::gate::RequestIdentity;
 use flinttrade_core::safety::kill::KillSwitch;
 
 use crate::http::Response;
+use crate::kept::KeptOrder;
 use crate::live::{OpenOrder, OrderBody, live_path_locked};
 
 /// Who a write is for and where it goes.
@@ -115,6 +116,19 @@ pub trait LiveOrders: Send + Sync {
     fn brackets(&self, _write: &LiveWrite<'_>) -> Response {
         live_path_locked()
     }
+    /// Leaves `exit` with the broker, for days if need be.
+    fn keep(&self, _write: &LiveWrite<'_>, _exit: &KeptOrder) -> Response {
+        live_path_locked()
+    }
+    /// What the broker keeps for the account, and which positions have a stop
+    /// and of which kind. Sends nothing.
+    fn kept(&self, _write: &LiveWrite<'_>) -> Response {
+        live_path_locked()
+    }
+    /// Cancels the kept exit `id`.
+    fn cancel_kept(&self, _write: &LiveWrite<'_>, _id: &str) -> Response {
+        live_path_locked()
+    }
 }
 
 /// What a person says became of an order that got no clear answer.
@@ -175,6 +189,18 @@ impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
 
     fn brackets(&self, write: &LiveWrite<'_>) -> Response {
         (**self).brackets(write)
+    }
+
+    fn keep(&self, write: &LiveWrite<'_>, exit: &KeptOrder) -> Response {
+        (**self).keep(write, exit)
+    }
+
+    fn kept(&self, write: &LiveWrite<'_>) -> Response {
+        (**self).kept(write)
+    }
+
+    fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
+        (**self).cancel_kept(write, id)
     }
 }
 

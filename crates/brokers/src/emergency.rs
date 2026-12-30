@@ -623,6 +623,7 @@ impl EmergencyDispatcher {
                         monotonic,
                         today: now.date(),
                         last_price: None,
+                        shares: 0,
                     };
                     let outcome = if write.verb == "cancel_order" {
                         router

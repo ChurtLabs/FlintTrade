@@ -5,6 +5,7 @@ use std::future::Future;
 use flinttrade_core::brokers::{Broker as BrokerId, OrderStatus};
 use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
+use rust_decimal::Decimal;
 
 use crate::emergency::Protections;
 use crate::error::WriteError;
@@ -82,6 +83,19 @@ pub trait Broker {
         order: GatedPlace,
         tag: &str,
     ) -> impl Future<Output = Result<PlaceAck, WriteError>>;
+
+    /// Leaves an exit with the broker for days
+    /// ([`KeptExit`](crate::kept::KeptExit)). `last` is the instrument's
+    /// price now. A broker FlintTrade cannot leave one with answers
+    /// [`WriteError::VarietyNotPorted`], as the default does.
+    fn place_kept(
+        &self,
+        order: GatedPlace,
+        last: Decimal,
+    ) -> impl Future<Output = Result<PlaceAck, WriteError>> {
+        let _ = (order, last);
+        async { Err(WriteError::VarietyNotPorted) }
+    }
 
     /// Modifies an order.
     fn modify(&self, order: GatedModify) -> impl Future<Output = Result<(), WriteError>>;

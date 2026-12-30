@@ -27,6 +27,8 @@
 //! - [`bracket`]: one stop-loss or one target, each leg admitted; Practice,
 //!   GTT, broker-held varieties, both legs and a trailing stop are refused
 //!   (row 28).
+//! - [`kept`]: a stop, a target or both, left at the broker for days, for a
+//!   position that is open; what is kept, and cancelling one.
 //! - [`kill`]: latch and reset Layer 5, and close everything (row 74).
 //! - [`decision`]: the decision model: what is asked about an order's note
 //!   and what each answer means (row 36). It is asked with the state let go
@@ -72,6 +74,7 @@ pub mod decision;
 pub mod gtt;
 pub mod http;
 pub mod jwt;
+pub mod kept;
 pub mod kill;
 pub mod ledger;
 pub mod limits;
@@ -452,7 +455,8 @@ impl Engine {
         };
         match rest {
             "place" | "modify" | "cancel" | "cancel-all" | "unclear" | "settle" | "bracket"
-            | "brackets" | "smart-route" | "options-strategy" => true,
+            | "brackets" | "kept-exit" | "kept-exits" | "kept-exit-cancel" | "smart-route"
+            | "options-strategy" => true,
             _ => rest.split_once('/').is_some_and(|(broker, action)| {
                 !broker.is_empty()
                     && broker

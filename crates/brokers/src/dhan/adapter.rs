@@ -5,6 +5,7 @@ use flinttrade_core::codes::Side;
 use flinttrade_core::safety::emergency::{EmergencyPlan, EmergencyPolicy};
 use flinttrade_core::safety::gate::Value as GateValue;
 use reqwest::Method;
+use rust_decimal::Decimal;
 use serde_json::Value;
 
 use super::account::{ORDERS_PATH, POSITIONS_PATH};
@@ -16,12 +17,13 @@ use crate::emergency::Protections;
 use crate::error::WriteError;
 use crate::flatten::{Snapshot, cancels_an_exit};
 use crate::gated::{GatedCancel, GatedModify, GatedPlace, GatedWrite, is_canonical_order_id};
+use crate::kept::{CANCEL_VARIETY, KeptExit};
 use crate::request::Exit;
 use crate::split::one_by_one;
 use crate::transport::encode;
 
 const SUPER_PATH: &str = "/v2/super/orders";
-const FOREVER_PATH: &str = "/v2/forever/orders";
+pub(super) const FOREVER_PATH: &str = "/v2/forever/orders";
 const ALERTS_PATH: &str = "/v2/alerts/orders";
 
 /// The Dhan adapter. It sends a write once and never again.
@@ -68,10 +70,10 @@ impl<R: InstrumentResolver> DhanAdapter<R> {
         self.wire.holdings().await.map_err(read_error)
     }
 
-    /// Places one order.
-    async fn send(&self, order: Value) -> Result<String, WriteError> {
+    /// Places one order in the book at `path`.
+    async fn send(&self, path: &str, order: Value) -> Result<String, WriteError> {
         self.may_write()?;
-        let answer = self.wire.call(Method::POST, ORDERS_PATH, Some(&order));
+        let answer = self.wire.call(Method::POST, path, Some(&order));
         let answer = answer.await.map_err(unsent)?;
         let id = match answer.get("orderId") {
             Some(Value::String(id)) => id.clone(),
@@ -109,7 +111,7 @@ impl<R: InstrumentResolver> DhanAdapter<R> {
             return Err(WriteError::PositionUnconfirmed);
         }
         Ok(WriteSummary {
-            order_ids: vec![self.send(request).await?],
+            order_ids: vec![self.send(ORDERS_PATH, request).await?],
             total: 1,
             success: 1,
             errors: Vec::new(),
@@ -155,7 +157,21 @@ impl<R: InstrumentResolver> Broker for DhanAdapter<R> {
             .ok_or(WriteError::InstrumentUnresolved)?;
         let most = self.names.most_per_order(&key);
         let pieces = orders::place(&self.wire.user_id, fields, &key, most, tag)?;
-        one_by_one(pieces, async |piece| self.send(piece).await).await
+        one_by_one(pieces, async |piece| self.send(ORDERS_PATH, piece).await).await
+    }
+
+    async fn place_kept(&self, order: GatedPlace, last: Decimal) -> Result<PlaceAck, WriteError> {
+        let fields = order.fields();
+        let exit = KeptExit::read(fields)?;
+        let key = self
+            .names
+            .instrument_key(&fields.symbol, &fields.exchange)
+            .ok_or(WriteError::InstrumentUnresolved)?;
+        exit.may_go(last, self.names.most_per_order(&key))?;
+        let request = orders::kept(&self.wire.user_id, &exit, &key)?;
+        Ok(PlaceAck {
+            order_ids: vec![self.send(FOREVER_PATH, request).await?],
+        })
     }
 
     async fn modify(&self, order: GatedModify) -> Result<(), WriteError> {
@@ -178,6 +194,7 @@ impl<R: InstrumentResolver> Broker for DhanAdapter<R> {
         self.may_write()?;
         let id = order.order_id();
         let named = match order.extras().get("variety") {
+            Some(GateValue::Text(family)) if family == CANCEL_VARIETY => Some(Family::Forever),
             Some(GateValue::Text(family)) => Family::from_code(family),
             _ => None,
         };

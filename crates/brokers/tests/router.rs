@@ -10,7 +10,7 @@ use std::task::{Context, Poll, Waker};
 
 use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
-    AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
+    AccountAcls, KEPT_OPERATION, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
 };
 use flinttrade_brokers::transport::{Method, Request, Response, Transport, TransportError};
 use flinttrade_brokers::upstox::{InstrumentResolver, UpstoxAdapter, UpstoxSession};
@@ -166,6 +166,7 @@ struct Call {
     identity: RequestIdentity,
     adapter_id: &'static str,
     last_price: Option<Decimal>,
+    shares: i64,
     monotonic: Decimal,
     kill_switch: KillSwitch,
     mtm: MtmLatches,
@@ -179,6 +180,7 @@ impl Call {
             identity: request(Mode::Live),
             adapter_id: "upstox",
             last_price: Some(d("2500")),
+            shares: 0,
             monotonic: d("1000"),
             kill_switch: KillSwitch::new(),
             mtm: MtmLatches::new(),
@@ -204,6 +206,7 @@ impl Call {
             monotonic: self.monotonic,
             today: date!(2026 - 12 - 21),
             last_price: self.last_price,
+            shares: self.shares,
         }
     }
 }
@@ -538,6 +541,33 @@ fn an_exit_is_cut_to_the_open_position() {
 }
 
 #[test]
+fn shares_of_earlier_days_can_be_sold_as_an_exit() {
+    let sent_for = |product: &str, shares: i64, orders: &Json, seed: u8| {
+        let mock = Mock::default();
+        mock.answer("/v3/order/place", 200, &ACK());
+        mock.answer(ORDERS, 200, orders);
+        let none = json!({"status": "success", "data": []});
+        mock.answer("/v2/portfolio/short-term-positions", 200, &none);
+        let mut order = exit_order("40");
+        order.product = product.into();
+        let mut call = Call::live();
+        call.shares = shares;
+        let placed = place(&mut router(), &adapter(&mock, false), &order, &call, seed);
+        placed
+            .map(|_| body(mock.sent().last().unwrap())["quantity"].clone())
+            .map_err(|refused| refused.code())
+    };
+    assert_eq!(sent_for("CNC", 25, &no_orders(), 110), Ok(json!(25)));
+    let part = waiting("D", "SELL", "open", 15, 0);
+    assert_eq!(sent_for("CNC", 25, &part, 111), Ok(json!(10)));
+    // Shares that are owned close no other product's position.
+    for (seed, product, shares) in [(112, "CNC", 0), (113, "MIS", 25)] {
+        let refused = sent_for(product, shares, &no_orders(), seed);
+        assert_eq!(refused, Err("exit_position_closed"));
+    }
+}
+
+#[test]
 fn a_protective_stop_placed_as_an_exit_can_be_moved() {
     let mock = Mock::default();
     mock.answer("/v3/order/place", 200, &ACK());
@@ -797,13 +827,20 @@ fn changes_to_one_order_are_warned_about_and_then_refused() {
 }
 
 #[test]
-fn a_commodity_quantity_is_never_sent() {
+fn a_commodity_or_currency_quantity_is_never_sent() {
     let mock = Mock::default();
     mock.answer("/v3/order/modify", 200, &ACK());
     let broker = adapter(&mock, false);
     let mut router = router();
     let call = Call::live();
-    for (seed, exchange) in [(70, "MCX"), (71, "NCDEX"), (72, "NCO"), (73, " mcx ")] {
+    for (seed, exchange) in [
+        (70, "MCX"),
+        (71, "NCDEX"),
+        (72, "NCO"),
+        (73, " mcx "),
+        (77, "CDS"),
+        (78, "BCD"),
+    ] {
         let order = GateOrder {
             exchange: exchange.to_owned(),
             ..limit_order()
@@ -1252,6 +1289,7 @@ fn an_order_is_on_disk_before_it_is_sent_and_until_it_is_answered() {
     at_delta.end_past_days(now().date().next_day().unwrap());
     assert_eq!(at_delta.lifecycle_faults().len(), 1);
     kept[0].intent.adapter_id = "upstox".to_owned();
+    let kept_again = kept.clone();
 
     let mut after = router();
     after.keep_attempts(Box::new(record));
@@ -1259,6 +1297,14 @@ fn an_order_is_on_disk_before_it_is_sent_and_until_it_is_answered() {
     mock.answer("/v3/order/place", 200, &ACK());
     let held = place(&mut after, &broker, &limit_order(), &call, 95);
     assert_eq!(held.map_err(|r| r.code()), Err("lifecycle_faulted"));
+
+    // What the broker keeps for days is still open the next one.
+    let mut for_days = kept_again.clone();
+    for_days[0].intent.operation = KEPT_OPERATION.to_owned();
+    let mut keeping = router();
+    keeping.restore_lifecycle(LifecycleLedger::of_kept(for_days), now());
+    keeping.end_past_days(now().date().next_day().unwrap());
+    assert_eq!(keeping.lifecycle_faults().len(), 1);
 
     // Not on the same day, but on the next one.
     after.end_past_days(now().date());

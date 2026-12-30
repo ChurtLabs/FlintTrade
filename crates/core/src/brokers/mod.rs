@@ -382,19 +382,28 @@ pub const fn is_commodity(exchange: crate::codes::Exchange) -> bool {
     matches!(exchange, Exchange::Mcx | Exchange::Ncdex | Exchange::Nco)
 }
 
+/// Whether no broker is proven to count `exchange`'s quantities in units
+/// rather than lots: commodities, and currency contracts.
+#[must_use]
+pub const fn is_uncounted(exchange: crate::codes::Exchange) -> bool {
+    use crate::codes::Exchange;
+    is_commodity(exchange) || matches!(exchange, Exchange::Cds | Exchange::Bcd)
+}
+
 /// How `broker` counts an order's quantity on `exchange`; `None` where it is
 /// not proven, and no quantity is then sent.
 ///
-/// Every broker counts shares, and equity, index and currency contracts, in
-/// units. For commodities Upstox's order page says lots, INDmoney's says
-/// units, and Dhan's and Kotak Neo's do not say, so none is proven until one
-/// lot has been placed and read back.
+/// Every broker counts shares, and equity and index contracts, in units. For
+/// commodities Upstox's order page says lots, INDmoney's says units, and
+/// Dhan's and Kotak Neo's do not say. For currency contracts none says it
+/// plainly, and one lot is 1,000 units. So neither is proven until one lot has
+/// been placed and read back.
 #[must_use]
 pub const fn quantity_convention(
     _broker: Broker,
     exchange: crate::codes::Exchange,
 ) -> Option<QuantityConvention> {
-    if is_commodity(exchange) {
+    if is_uncounted(exchange) {
         None
     } else {
         Some(QuantityConvention::Units)

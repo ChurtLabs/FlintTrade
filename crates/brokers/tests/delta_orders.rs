@@ -487,6 +487,7 @@ fn send_at(
         monotonic: Decimal::ONE,
         today: date!(2026 - 12 - 28),
         last_price: Some(last),
+        shares: 0,
     };
     let mut router = router();
     match verb {

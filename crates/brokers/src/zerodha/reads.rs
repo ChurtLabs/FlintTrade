@@ -11,8 +11,10 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use time::Date;
 
+use super::flatten::may_trigger;
 use crate::account::ReadError;
 use crate::approval::Approved;
+use crate::kept::Kept;
 use crate::row::{self, Row, Stopped};
 
 struct Named {
@@ -168,6 +170,42 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
         tag: row.maybe("tag"),
         placed_at: row.maybe("order_timestamp"),
     })
+}
+
+/// A trigger as Kite lists it; `None` for one that is over.
+pub(super) fn kept(row: Row<'_>) -> Result<Option<Kept>, Stopped> {
+    if row
+        .maybe("status")
+        .is_some_and(|status| !may_trigger(&status))
+    {
+        return Ok(None);
+    }
+    let condition = row.part("condition")?.ok_or("condition")?;
+    let named = named(condition)?;
+    let legs = row.parts("orders")?;
+    let first = *legs.first().ok_or("orders")?;
+    let (side, product) = (side(first)?, product(first)?);
+    let mut quantity = Decimal::ZERO;
+    for leg in &legs {
+        // Only one leg ever fires.
+        quantity = quantity.max(leg.needed("quantity")?);
+        if self::side(*leg)? != side || self::product(*leg)? != product {
+            return Err("orders");
+        }
+    }
+    let mut triggers = condition.numbers("trigger_values")?;
+    triggers.sort_unstable();
+    Ok(Some(Kept {
+        id: row.id("id")?,
+        symbol: named.symbol,
+        exchange: named.exchange,
+        instrument: named.instrument,
+        side,
+        product,
+        quantity,
+        triggers,
+        expires_at: row.maybe("expires_at"),
+    }))
 }
 
 pub(super) fn trade(row: Row<'_>) -> Result<Trade, Stopped> {

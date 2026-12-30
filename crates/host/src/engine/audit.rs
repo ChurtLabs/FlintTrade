@@ -30,6 +30,7 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IST;
 use flinttrade_core::safety::emergency::DispatchResult;
 use flinttrade_engine::Response;
+use flinttrade_engine::kept::KeptOrder;
 use flinttrade_engine::kill::{AuditAction, AuditEntry, KillAudit};
 use flinttrade_engine::live::{OpenOrder, OrderBody};
 use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
@@ -259,7 +260,7 @@ fn order_event(operation: &str, answer: &Response) -> Option<&'static str> {
         });
     }
     Some(match operation {
-        "place" => "ORDER_PLACED",
+        "place" | "keep" => "ORDER_PLACED",
         "modify" => "ORDER_MODIFIED",
         "settle" => "ORDER_OUTCOME_SETTLED",
         _ => "ORDER_CANCELLED",
@@ -356,6 +357,38 @@ impl<T: LiveOrders> LiveOrders for AuditedOrders<T> {
             ];
             self.record(write, "settle", fields, &answer);
         }
+        answer
+    }
+
+    fn keep(&self, write: &LiveWrite<'_>, exit: &KeptOrder) -> Response {
+        let answer = self.orders.keep(write, exit);
+        let price = |price: Option<Decimal>| {
+            price.map_or_else(String::new, |price| price.normalize().to_string())
+        };
+        let fields = vec![
+            ("symbol", exit.symbol.clone()),
+            ("exchange", exit.exchange.clone()),
+            ("action", exit.side.code().to_owned()),
+            ("quantity", exit.quantity.to_string()),
+            ("stoploss", price(exit.stop.map(|stop| stop.trigger))),
+            ("target", price(exit.target)),
+            ("product", exit.product.code().to_owned()),
+            (
+                "orderid",
+                answer.body["order_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+        ];
+        self.record(write, "keep", fields, &answer);
+        answer
+    }
+
+    fn cancel_kept(&self, write: &LiveWrite<'_>, id: &str) -> Response {
+        let answer = self.orders.cancel_kept(write, id);
+        let fields = vec![("orderid", id.to_owned())];
+        self.record(write, "cancel_kept", fields, &answer);
         answer
     }
 
