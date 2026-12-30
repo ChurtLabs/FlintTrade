@@ -28,6 +28,7 @@ pub mod brief;
 pub mod brokers;
 pub mod charges;
 pub mod child;
+pub mod coming;
 pub mod daily_backup;
 pub mod engine;
 pub mod history;
@@ -72,6 +73,7 @@ use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::charges::ChargeRoutes;
+use crate::coming::ComingRoutes;
 use crate::engine::EngineRoutes;
 use crate::history::HistoryRoutes;
 use crate::journal::JournalRoutes;
@@ -111,6 +113,7 @@ pub struct Host {
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
+    coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
@@ -150,6 +153,7 @@ impl Host {
             history: None,
             daily: None,
             results: None,
+            coming: None,
             scan: None,
             brief: None,
             strategy_tests: None,
@@ -293,6 +297,13 @@ impl Host {
         self
     }
 
+    /// Serves what is coming: ex-days, results days and IPOs.
+    #[must_use]
+    pub fn with_coming(mut self, routes: ComingRoutes) -> Self {
+        self.coming = Some(routes);
+        self
+    }
+
     /// Tests strategies on past candles.
     #[must_use]
     pub fn with_strategy_tests(mut self, routes: StrategyTests) -> Self {
@@ -413,6 +424,11 @@ impl Host {
             && ResultsRoutes::serves(request.method(), request.uri().path())
         {
             return results.handle(request, peer).await;
+        }
+        if let Some(coming) = &self.coming
+            && ComingRoutes::serves(request.method(), request.uri().path())
+        {
+            return coming.handle(request, peer).await;
         }
         if let Some(brief) = &self.brief
             && BriefRoutes::serves(request.uri().path())

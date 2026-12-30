@@ -17,6 +17,7 @@ use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
 use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
+use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
     AccountRefusal, AccountStatusPage, ActionLogPage, Adoption, AdoptionPage, Ai, AiPermissionPage,
@@ -2392,6 +2393,34 @@ impl Client {
     ) -> Result<CompanyRead<CompanyEvents>, LinkError> {
         let answer = self.files_get(&route::price_events(symbol, from, to), session)?;
         company_read_of(&answer, "price events")
+    }
+
+    /// What is coming for every company, both days included. As slow as
+    /// [`Self::price_events`].
+    pub fn price_calendar(
+        &self,
+        session: &Session,
+        from: Date,
+        to: Date,
+    ) -> Result<CompanyRead<Calendar>, LinkError> {
+        let answer = self.files_get(&route::price_calendar(from, to), session)?;
+        company_read_of(&answer, "calendar")
+    }
+
+    /// The IPOs at `stage`.
+    pub fn price_ipos(
+        &self,
+        session: &Session,
+        stage: Stage,
+    ) -> Result<CompanyRead<IpoList>, LinkError> {
+        let answer = self.files_get(&route::price_ipos(stage), session)?;
+        company_read_of(&answer, "IPOs")
+    }
+
+    /// One IPO with its dates.
+    pub fn price_ipo(&self, session: &Session, id: &str) -> Result<CompanyRead<Ipo>, LinkError> {
+        let answer = self.files_get(&route::price_ipo(id), session)?;
+        company_read_of(&answer, "IPO")
     }
 
     /// How much of NSE's `symbol`'s trading was delivered, both days

@@ -12,6 +12,7 @@ pub mod chart;
 pub mod coming;
 pub mod company;
 pub mod covered_calls;
+pub mod dates;
 pub mod depth;
 pub mod group_stop;
 pub mod heatmap;
@@ -147,6 +148,7 @@ pub fn built_widget(
         WidgetKind::Heatmap => {
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Dates => panel_handle(cx.new(|cx| dates::DatesPanel::new(&h, saved, link, cx))),
         WidgetKind::OvernightRisk => {
             panel_handle(cx.new(|cx| overnight_risk::OvernightRiskPanel::new(&h, saved, link, cx)))
         }

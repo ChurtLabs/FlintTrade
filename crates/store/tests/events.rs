@@ -77,6 +77,36 @@ fn an_event_says_from_when_until_when_it_was_told() {
     assert_eq!(store.missing(days).unwrap(), []);
 }
 
+#[test]
+fn what_is_coming_is_of_every_company_and_only_of_the_days_asked() {
+    let folder = TempDir::new().unwrap();
+    let mut store = Events::open(folder.path()).unwrap();
+    let noon = IstDateTime::new(date!(2026 - 12 - 30), time!(12:00));
+    let ioc = action(Some(date!(2026 - 12 - 30)));
+    let bel = Event {
+        symbol: "BEL".to_owned(),
+        ..ioc.clone()
+    };
+    let later = action(Some(date!(2027 - 2 - 1)));
+    let rows = [ioc.clone(), bel.clone(), later, action(None)];
+    store.save(MONDAY, noon, &rows).unwrap();
+    // On Tuesday only IOC's still stands.
+    store
+        .save(TUESDAY, noon, std::slice::from_ref(&ioc))
+        .unwrap();
+    let days = (TUESDAY, date!(2027 - 1 - 28));
+    assert_eq!(
+        store.coming(days, (MONDAY, TUESDAY), noon).unwrap(),
+        [
+            Told {
+                replaced: true,
+                ..told(bel, MONDAY, MONDAY)
+            },
+            told(ioc, MONDAY, TUESDAY),
+        ]
+    );
+}
+
 /// Whether each of IOC's events is replaced, by its purpose.
 fn replaced(store: &Events, as_of: IstDateTime) -> Vec<(String, bool)> {
     let told = store.read("IOC", (MONDAY, MONDAY), as_of).unwrap();

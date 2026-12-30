@@ -1281,7 +1281,7 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
-  Morning brief, Scanner, Heatmap, Overnight risk
+  Morning brief, Scanner, Heatmap, Dates, Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
@@ -1466,6 +1466,14 @@ its link colour and its own settings in the saved layout.
   minutes while the market is closed. It says how many shares were not ranked
   and why, a price at its day's limit, and what could not be read. This is
   not the watchlists' scan view, which looks for a candle pattern in a list.
+- **Dates.** What is coming: ex-days of dividends, splits, bonuses and
+  rights with the last day to buy the share for them, results days, and IPOs.
+  The first two are from NSE's daily files, for the shares held and watched or
+  for every company, and say what the shares held in the account shown get.
+  IPOs come from Upstox and need an account signed in: price band, days of
+  bids, allotment and listing, and the smallest bid. No unofficial price is
+  shown, and FlintTrade does not apply for an IPO. A press on a share shows it
+  on the widget's link colour.
 - **Overnight risk.** How far the share on the widget's link colour opened
   from the close before, over about the last 400 days, and how many shares
   keep a bad night within the amount typed: the night one in 20 passed, or the

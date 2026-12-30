@@ -615,6 +615,20 @@ impl DailyRoutes {
             .await
     }
 
+    /// What NSE told of every company on the days `told` that happens on one
+    /// of `days`, and the days with no file. `None` when the store refuses.
+    pub(crate) async fn coming(
+        &self,
+        days: (Date, Date),
+        told: (Date, Date),
+    ) -> Option<(Vec<Told>, Vec<Date>)> {
+        self.events.fill(told).await?;
+        let as_of = self.events.clock.now();
+        self.events
+            .with_store(move |store| Ok((store.coming(days, told, as_of)?, store.missing(told)?)))
+            .await
+    }
+
     /// The corporate actions with a day in `days`, as told on the days
     /// `told`. `None` when nothing can be said.
     pub(crate) async fn actions(
@@ -746,7 +760,7 @@ fn settled(found: &Settled) -> Value {
     })
 }
 
-fn told(found: &Told) -> Value {
+pub(crate) fn told(found: &Told) -> Value {
     let event = &found.event;
     let day = |day: Option<Date>| day.map(|day| day.to_string());
     let mut row = json!({
