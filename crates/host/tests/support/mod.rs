@@ -68,7 +68,6 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
         .to_owned();
     let method = request.method().to_string();
     let path = request.uri().path().to_owned();
-    let query = request.uri().query().unwrap_or("").to_owned();
     seen.lock()
         .expect("seen")
         .push((method.clone(), path.clone(), auth));
@@ -111,14 +110,6 @@ fn answer(request: Request<Incoming>, seen: &Seen) -> Response<Body> {
             "data": {"is_active": true, "emergency_actions": {"complete": true, "accounts": []}}
         }),
         ("DELETE", "/api/v1/safety/kill-switch") => json!({"status": "success"}),
-        ("GET", "/api/v1/holidays") if query.contains("NSE") => json!({
-            "status": "success", "exchange": "NSE", "year": 2026,
-            "holidays": ["2026-12-25"], "count": 1
-        }),
-        ("GET", "/api/v1/holidays") => json!({
-            "status": "success", "exchange": "BSE", "year": 2026,
-            "holidays": [], "count": 0, "source": "fallback"
-        }),
         // What Flask knows of an Upstox account it cannot sign in.
         ("GET", "/api/v1/native/accounts") => json!({"status": "success", "data": {"accounts": [
             {"adapter_id": "upstox", "account_id": "main", "label": "Mine", "has_session": false,

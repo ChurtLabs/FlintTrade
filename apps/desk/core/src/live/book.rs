@@ -388,6 +388,7 @@ pub mod testing {
                 strike: (*strike).to_owned(),
                 kind: kind.to_owned(),
                 instrument: format!("NFO:{id}"),
+                price_step: None,
             })
             .collect();
         answer
@@ -402,6 +403,7 @@ pub mod testing {
             strike: strike.to_owned(),
             kind: kind.to_owned(),
             instrument: id.to_owned(),
+            price_step: None,
         };
         PriceInstruments {
             underlying: "NIFTY".to_owned(),
@@ -412,6 +414,7 @@ pub mod testing {
                 instrument: "NFO:49229".to_owned(),
                 expiry: Date::from_calendar_date(2026, Month::December, 29).expect("day"),
                 lot_size: 65,
+                price_step: None,
             },
             options: PriceOptions {
                 expiry: Date::from_calendar_date(2026, Month::December, 22).expect("day"),
@@ -683,6 +686,7 @@ mod tests {
                     strike: strike.to_string(),
                     kind: kind.to_owned(),
                     instrument: format!("NFO:{}", 100_000 + strike * 2 + n),
+                    price_step: None,
                 })
             })
             .collect();

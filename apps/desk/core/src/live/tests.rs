@@ -886,6 +886,7 @@ fn listed_share(share: &Share) -> Option<PriceShare> {
         symbol: symbol.to_owned(),
         company: format!("{symbol} Limited"),
         instrument: format!("{}:{symbol}-ID", share.exchange.code()),
+        price_step: None,
     })
 }
 

@@ -67,8 +67,8 @@ pub use phase::{
     pre_open_order_entry,
 };
 pub use special::{
-    MUHURAT_2026, SpecialKind, SpecialSession, builtin_special_sessions, special_session,
-    upcoming_sessions,
+    MUHURAT_2026, SpecialKind, SpecialSession, announced_sessions, builtin_special_sessions,
+    special_session, upcoming_sessions,
 };
 pub use venue::{DeploySegment, RunnerSchedule, Venue};
 

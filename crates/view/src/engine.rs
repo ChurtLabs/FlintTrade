@@ -792,6 +792,10 @@ pub struct PriceFuture {
     /// Units in one lot of it, as the broker lists the contract: a
     /// Practice order is a whole number of these.
     pub lot_size: u32,
+    /// The step its prices move in, in rupees as text: `0.05`. `None` when
+    /// it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_step: Option<String>,
 }
 
 /// The nearest option expiry's contracts.
@@ -817,6 +821,10 @@ pub struct PriceContract {
     pub kind: String,
     /// `NFO:50110`.
     pub instrument: String,
+    /// The step its prices move in, in rupees as text: `0.05`. `None` when
+    /// it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_step: Option<String>,
 }
 
 /// [`route::PRICE_SHARES`]'s answer, inside an [`Answer`] whose status is
@@ -838,6 +846,10 @@ pub struct PriceShare {
     pub company: String,
     /// FlintTrade's id for its live prices, `NSE:INE002A01018`.
     pub instrument: String,
+    /// The step its prices move in, in rupees as text: `0.05`. `None` when
+    /// it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_step: Option<String>,
 }
 
 /// One message of [`route::PRICE_STREAM`]: the `data` of one server-sent

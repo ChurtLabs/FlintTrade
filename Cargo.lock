@@ -1812,6 +1812,7 @@ dependencies = [
  "time",
  "tokio",
  "upstox-rust",
+ "zip 9.10.1",
 ]
 
 [[package]]
@@ -1855,6 +1856,7 @@ dependencies = [
  "duckdb",
  "flinttrade-core",
  "flinttrade-feed",
+ "flinttrade-store",
  "tempfile",
  "thiserror 2.0.24",
  "time",

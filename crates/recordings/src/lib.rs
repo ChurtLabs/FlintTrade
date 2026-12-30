@@ -28,6 +28,9 @@ use flinttrade_core::Decimal;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote};
 use flinttrade_feed::price;
+use flinttrade_store::files::{
+    SAVING, create_private_folders, private_new_file, remove_if_there, save_whole, sync_folder,
+};
 use time::Date;
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
@@ -43,6 +46,30 @@ const DAY: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day]
 const WRITTEN: &str = "csv";
 const PACKED: &str = "parquet";
 const PACKING: &str = "packing";
+/// An exchange's contract file in a day's folder: `contracts-NSE.json.gz`.
+const LISTING: &str = "contracts-";
+const LISTING_ENDING: &str = ".json.gz";
+
+/// One of NSE's daily files on shares, kept in the folder of the day it was
+/// made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NseList {
+    /// Each share's price band: `nse-bands.csv`.
+    Bands,
+    /// The surveillance measures on each share: `nse-surveillance.csv`.
+    Surveillance,
+}
+
+impl NseList {
+    const ALL: [Self; 2] = [Self::Bands, Self::Surveillance];
+
+    const fn file_name(self) -> &'static str {
+        match self {
+            Self::Bands => "nse-bands.csv",
+            Self::Surveillance => "nse-surveillance.csv",
+        }
+    }
+}
 
 /// The columns before the depth levels, in order.
 const COLUMNS: [(&str, &str); 19] = [
@@ -262,7 +289,7 @@ impl Recordings {
             let folder = entry
                 .file_type()
                 .map_err(io_at("cannot read", &entry.path()))?;
-            if folder.is_dir() && !parts(&entry.path())?.is_empty() {
+            if folder.is_dir() && !own_files(&entry.path())?.is_empty() {
                 days.push(day);
             }
         }
@@ -282,15 +309,15 @@ impl Recordings {
     }
 
     fn day_bytes(&self, day: Date) -> Result<u64> {
-        Ok(parts(&self.day_folder(day))?
+        Ok(own_files(&self.day_folder(day))?
             .iter()
-            .map(|part| part.bytes)
+            .map(|(_, bytes)| bytes)
             .sum())
     }
 
     /// Remove the oldest days until the recordings fit in `limit` bytes.
     /// `today` and later days always stay, so the recording can be over the
-    /// limit by up to a day. Only FlintTrade's own parts are removed.
+    /// limit by up to a day. Only FlintTrade's own files are removed.
     /// Returns the days removed.
     ///
     /// # Errors
@@ -304,8 +331,8 @@ impl Recordings {
                 break;
             }
             let size = self.day_bytes(day)?;
-            for part in parts(&self.day_folder(day))? {
-                fs::remove_file(&part.path).map_err(io_at("cannot remove", &part.path))?;
+            for (path, _) in own_files(&self.day_folder(day))? {
+                remove_if_there(&path).map_err(io_at("cannot remove", &path))?;
             }
             // Stays when the user keeps something of their own in it.
             let _ = fs::remove_dir(self.day_folder(day));
@@ -313,6 +340,64 @@ impl Recordings {
             removed.push(day);
         }
         Ok(removed)
+    }
+
+    /// Save the contract file `exchange` had on `day`, as it was downloaded,
+    /// beside that day's prices. A token names a contract only while it
+    /// lives, so without its own day's file a recording cannot be read
+    /// years later. A later file for the day replaces the one there.
+    ///
+    /// # Errors
+    ///
+    /// When the disk refuses it; the one there before then stays.
+    pub fn save_contracts(&self, day: Date, exchange: &str, packed: &[u8]) -> Result<()> {
+        self.save_file(day, &format!("{LISTING}{exchange}{LISTING_ENDING}"), packed)
+    }
+
+    /// Save the `list` NSE made on `day`, as it was downloaded.
+    ///
+    /// # Errors
+    ///
+    /// When the disk refuses it; the one there before then stays.
+    pub fn save_nse_list(&self, day: Date, list: NseList, file: &[u8]) -> Result<()> {
+        self.save_file(day, list.file_name(), file)
+    }
+
+    fn save_file(&self, day: Date, name: &str, file: &[u8]) -> Result<()> {
+        let folder = self.day_folder(day);
+        create_private_folders(&folder).map_err(io_at("cannot create", &folder))?;
+        let path = folder.join(name);
+        save_whole(&path, file).map_err(io_at("cannot save", &path))
+    }
+
+    /// The last contract file saved for `exchange`, and its day.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    pub fn newest_contracts(&self, exchange: &str) -> Result<Option<(Date, Vec<u8>)>> {
+        self.newest_file(&format!("{LISTING}{exchange}{LISTING_ENDING}"), Date::MAX)
+    }
+
+    /// The last `list` saved that NSE made before `before`, and its day.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    pub fn newest_nse_list(&self, list: NseList, before: Date) -> Result<Option<(Date, Vec<u8>)>> {
+        self.newest_file(list.file_name(), before)
+    }
+
+    fn newest_file(&self, name: &str, before: Date) -> Result<Option<(Date, Vec<u8>)>> {
+        for day in self.days()?.into_iter().rev().filter(|day| *day < before) {
+            let path = self.day_folder(day).join(name);
+            match fs::read(&path) {
+                Ok(file) => return Ok(Some((day, file))),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_at("cannot read", &path)(error)),
+            }
+        }
+        Ok(None)
     }
 
     /// Read `day`'s packed parts in the order they were recorded, all of
@@ -744,47 +829,45 @@ fn parts(folder: &Path) -> Result<Vec<Part>> {
     Ok(parts)
 }
 
-fn remove_if_there(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
+/// Whether `name` is a contract file or one of NSE's lists, or one cut short.
+fn is_list(name: &str) -> bool {
+    let name = name.strip_suffix(SAVING).unwrap_or(name);
+    NseList::ALL.iter().any(|list| list.file_name() == name)
+        || name
+            .strip_prefix(LISTING)
+            .and_then(|rest| rest.strip_suffix(LISTING_ENDING))
+            .is_some_and(|code| code.bytes().all(|b| b.is_ascii_uppercase()))
 }
 
-fn create_private_folders(folder: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
+/// FlintTrade's own files in a day's folder, with their sizes: the parts,
+/// the contract files and NSE's lists.
+fn own_files(folder: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let mut files: Vec<_> = parts(folder)?
+        .into_iter()
+        .map(|part| (part.path, part.bytes))
+        .collect();
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(io_at("cannot read", folder)(error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(io_at("cannot read", folder))?;
+        if !entry.file_name().to_str().is_some_and(is_list) {
+            continue;
+        }
+        match fs::symlink_metadata(entry.path()) {
+            Ok(found) if found.is_file() => files.push((entry.path(), found.len())),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_at("cannot read", &entry.path())(error)),
+        }
     }
-    builder.create(folder)
-}
-
-fn private_new_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options.open(path)
+    Ok(files)
 }
 
 fn sync(path: &Path) -> io::Result<()> {
     OpenOptions::new().write(true).open(path)?.sync_all()
-}
-
-/// Make a rename in `path`'s folder durable, where the system can.
-fn sync_folder(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    if let Some(folder) = path.parent() {
-        File::open(folder)?.sync_all()?;
-    }
-    let _ = path;
-    Ok(())
 }
 
 fn io_at(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> RecordingsError {

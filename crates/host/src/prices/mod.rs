@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use flinttrade_core::session::SpecialSession;
 use flinttrade_feed::model::{Detail, InstrumentId};
 use flinttrade_feed::subscribe::instrument_for;
 use flinttrade_view::engine::route::PRICE_STREAM_MOST;
@@ -61,6 +62,8 @@ pub const INSTRUMENTS_PATH: &str = "/api/v1/prices/instruments";
 
 /// The only broker whose feed the host runs today.
 const FEED_ADAPTER: &str = "upstox";
+/// How often the recorder looks for an account signed in or renewed.
+const SESSIONS_LOOK: Duration = Duration::from_secs(10);
 
 /// How the price service behaves.
 #[derive(Debug, Clone)]
@@ -91,6 +94,7 @@ pub struct PriceService {
     config: ServiceConfig,
     hubs: Mutex<BTreeMap<AccountRef, Arc<Hub>>>,
     recorder: OnceLock<Arc<Recorder>>,
+    announced: Mutex<Vec<SpecialSession>>,
 }
 
 impl std::fmt::Debug for PriceService {
@@ -143,7 +147,7 @@ fn refused(refusal: &LinkRefusal) -> Response<Body> {
 }
 
 /// The query's values by name, decoded; `None` for a value that is not.
-fn query(text: Option<&str>) -> Option<BTreeMap<String, String>> {
+pub(crate) fn query(text: Option<&str>) -> Option<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     for pair in text
         .unwrap_or("")
@@ -246,13 +250,35 @@ impl PriceService {
             config,
             hubs: Mutex::new(BTreeMap::new()),
             recorder: OnceLock::new(),
+            announced: Mutex::default(),
         })
     }
 
-    /// Records every account's feed with `recorder`, from the first stream
-    /// on. Set once, before the first stream.
+    /// Records every account's feed with `recorder`. Set once, before
+    /// the first stream.
     pub fn record_with(&self, recorder: Arc<Recorder>) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Keeps the accounts signed in to here on the feed, forever, so that
+    /// the recorder has prices with no desk open and no engine running.
+    pub async fn keep_recording(self: Arc<Self>) {
+        loop {
+            self.open_kept().await;
+            tokio::time::sleep(SESSIONS_LOOK).await;
+        }
+    }
+
+    /// Has every account's feed, now and later, open for the special sessions
+    /// `announced` by the exchanges.
+    pub fn set_announced(&self, announced: &[SpecialSession]) {
+        *self
+            .announced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = announced.to_vec();
+        for (_, hub) in self.hubs() {
+            hub.set_announced(announced);
+        }
     }
 
     /// Has every feed look again at what is wanted of it.
@@ -354,6 +380,13 @@ impl PriceService {
             );
             if let Some(recorder) = self.recorder.get() {
                 hub.record(recorder.feed(&account.adapter));
+            }
+            let announced = self
+                .announced
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !announced.is_empty() {
+                hub.set_announced(&announced);
             }
             hub
         }))
@@ -491,6 +524,7 @@ pub fn by_id(book: &FeedInstruments) -> Option<PriceInstruments> {
             instrument: id(&book.future.instrument_key)?,
             expiry: book.future.expiry,
             lot_size: book.future.lot_size,
+            price_step: None,
         },
         options: PriceOptions {
             expiry: book.options.expiry,
@@ -504,6 +538,7 @@ pub fn by_id(book: &FeedInstruments) -> Option<PriceInstruments> {
                         strike: contract.strike.clone(),
                         kind: contract.kind.clone(),
                         instrument: id(&contract.instrument_key)?,
+                        price_step: None,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,

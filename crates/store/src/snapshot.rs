@@ -42,10 +42,10 @@ const MANIFEST: &str = "manifest.json";
 const FORMAT: u32 = 1;
 /// Top-level workspace entries neither a snapshot nor a backup copies.
 const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, BACKUPS_DIR, "logs"];
-/// The recorded prices. They can be many gigabytes, and no migration changes
-/// them, so a snapshot leaves them out. A backup takes them when asked for
-/// prices.
-const RECORDINGS: &str = "recordings";
+/// The recorded prices and the downloaded ones. They can be many gigabytes,
+/// and no migration changes them, so a snapshot leaves them out. A backup
+/// takes them when asked for prices.
+const PRICES: [&str; 2] = ["recordings", "candles"];
 /// File-name endings a snapshot leaves out: locks and SQLite sidecars.
 const SKIPPED_SUFFIXES: &[&str] = &[".lock", "-wal", "-shm", "-journal"];
 
@@ -464,7 +464,7 @@ fn snapshot_files(
     odd: &mut dyn FnMut(&Path) -> Result<(), SnapshotError>,
 ) -> Result<Vec<PathBuf>, SnapshotError> {
     let mut files = workspace_files(root, odd)?;
-    files.retain(|path| !path.starts_with(RECORDINGS));
+    files.retain(|path| !PRICES.iter().any(|prices| path.starts_with(prices)));
     Ok(files)
 }
 

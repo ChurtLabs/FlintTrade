@@ -17,6 +17,8 @@ duckdb = { version = "=1.20001.0", default-features = false, features = ["bundle
 flinttrade-core = { workspace = true }
 # The price model, without the Upstox SDK.
 flinttrade-feed = { path = "../feed", default-features = false }
+# How files are made and replaced in the workspace.
+flinttrade-store = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 
