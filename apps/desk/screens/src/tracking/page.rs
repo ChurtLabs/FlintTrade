@@ -505,6 +505,9 @@ pub struct StoryEntry {
     /// A quiet word after it (how many times).
     #[serde(default)]
     pub note: Option<String>,
+    /// What a press on its words posts ([`Action::Press`]), if anything.
+    #[serde(default)]
+    pub press: Option<String>,
 }
 
 /// Which block, without its figures: a block is drawn again only when
@@ -767,9 +770,9 @@ fn block(key: String, page: Memo<Page>, id: String, dense: bool, guided: bool) -
             Kind::Field => pad(field(key, name.clone(), part)).into_element(),
             Kind::Pair => pad(pair(key, part, dense)).into_element(),
             Kind::Choices => pad(choices(key, part)).into_element(),
-            Kind::Figure => pad(figure(part)).into_element(),
+            Kind::Figure => pad(view().w_full().child(figure(part, dense))).into_element(),
             Kind::Lines => pad(lines(part)).into_element(),
-            Kind::Story => pad(story(part)).into_element(),
+            Kind::Story => pad(story(key, part)).into_element(),
             Kind::Plot => {
                 let shown = computed(move || match part.get() {
                     Some(Part::Plot { plot, .. }) => *plot,
@@ -1363,7 +1366,7 @@ fn foot(key: String, guide: Memo<Option<Guide>>) -> View {
 }
 
 /// One large figure and what it means.
-fn figure(part: Memo<Option<Part>>) -> View {
+fn figure(part: Memo<Option<Part>>, dense: bool) -> View {
     let found = computed(move || match part.get() {
         Some(Part::Figure { value, text, tone }) => (value, text, tone),
         _ => (String::new(), String::new(), Tone::Plain),
@@ -1371,8 +1374,8 @@ fn figure(part: Memo<Option<Part>>) -> View {
     view()
         .flex_row()
         .items_center()
-        .gap_5()
-        .p_4()
+        .when(dense, |v| v.gap_3().px_3().py_2())
+        .when(!dense, |v| v.gap_5().p_4())
         .rounded_lg()
         .bg(move || token(LOOK_TOKENS.card))
         .border_1()
@@ -1380,7 +1383,7 @@ fn figure(part: Memo<Option<Part>>) -> View {
         .child(
             text(move || found.get().0)
                 .flex_none()
-                .text_size(px(44.0))
+                .text_size(px(if dense { 20.0 } else { 44.0 }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_family(numbers)
                 .tabular_nums()
@@ -1391,7 +1394,8 @@ fn figure(part: Memo<Option<Part>>) -> View {
                 .flex_1()
                 .min_w_0()
                 .selectable(true)
-                .text_sm()
+                .when(dense, |t| t.text_xs())
+                .when(!dense, |t| t.text_sm())
                 .text_color(move || theme().foreground),
         )
 }
@@ -1596,7 +1600,7 @@ fn key(low: String, high: String) -> View {
 
 /// What happened: a mark in the entry's colour, what, why under it, and
 /// when at the right.
-fn story(part: Memo<Option<Part>>) -> View {
+fn story(key: String, part: Memo<Option<Part>>) -> View {
     let list = computed(move || match part.get() {
         Some(Part::Story { entries }) => entries,
         _ => Vec::new(),
@@ -1606,6 +1610,32 @@ fn story(part: Memo<Option<Part>>) -> View {
             .w_full()
             .children(list.get().into_iter().enumerate().map(|(i, entry)| {
                 let tone = entry.tone;
+                let what = match entry.press {
+                    None => text(entry.what)
+                        .selectable(true)
+                        .text_sm()
+                        .text_color(move || theme().foreground)
+                        .into_element(),
+                    Some(id) => {
+                        let key = key.clone();
+                        button()
+                            .test_id(&format!("press-{id}"))
+                            .w_full()
+                            .justify_start()
+                            .rounded_md()
+                            .hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
+                            .on_press(move || post(&key, Action::Press { id: id.clone() }))
+                            .child(
+                                view().flex_1().min_w_0().child(
+                                    text(entry.what)
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                ),
+                            )
+                            .into_element()
+                    }
+                };
                 view()
                     .flex_row()
                     .items_start()
@@ -1627,24 +1657,14 @@ fn story(part: Memo<Option<Part>>) -> View {
                                 tone => ink(tone),
                             }),
                     )
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(
-                                text(entry.what)
-                                    .selectable(true)
-                                    .text_sm()
-                                    .text_color(move || theme().foreground),
-                            )
-                            .children((!entry.why.is_empty()).then(|| {
-                                text(entry.why)
-                                    .selectable(true)
-                                    .text_xs()
-                                    .text_color(move || theme().muted_foreground)
-                            })),
-                    )
+                    .child(view().flex_1().min_w_0().gap_0p5().child(what).children(
+                        (!entry.why.is_empty()).then(|| {
+                            text(entry.why)
+                                .selectable(true)
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                        }),
+                    ))
                     .child(
                         view()
                             .flex_none()
@@ -1875,11 +1895,22 @@ fn drawn(key: &str, first: Option<&str>, look: &Column, cell: Cell) -> AnyElemen
                 .hover(|s| s.bg(move || token(LOOK_TOKENS.tab_hover)))
                 .on_press(move || post(&key, Action::Press { id: id.clone() }))
                 .child(
-                    text(cell.text)
-                        .number_of_lines(1)
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().foreground),
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            text(cell.text)
+                                .number_of_lines(1)
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                        )
+                        .children(cell.note.map(|note| {
+                            text(note)
+                                .number_of_lines(1)
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                        })),
                 )
                 .into_element();
         }

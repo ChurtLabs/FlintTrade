@@ -660,21 +660,26 @@ impl TopBarView {
                             });
                         })
                 };
+                let missing = app.read(cx).engine.read(cx).missing();
                 menu.item(row(
                     journal::TITLE,
                     Box::new(OpenJournal),
                     Desk::open_journal,
                 ))
-                .item(row(
-                    automation::TITLE,
-                    Box::new(OpenAutomation),
-                    Desk::open_automation,
-                ))
-                .item(row(
-                    evaluation::TITLE,
-                    Box::new(OpenEvaluation),
-                    Desk::open_evaluation,
-                ))
+                .when(!missing.automation, |menu| {
+                    menu.item(row(
+                        automation::TITLE,
+                        Box::new(OpenAutomation),
+                        Desk::open_automation,
+                    ))
+                })
+                .when(!missing.evaluation, |menu| {
+                    menu.item(row(
+                        evaluation::TITLE,
+                        Box::new(OpenEvaluation),
+                        Desk::open_evaluation,
+                    ))
+                })
                 .item(row(
                     strategies::TITLE,
                     Box::new(OpenStrategies),

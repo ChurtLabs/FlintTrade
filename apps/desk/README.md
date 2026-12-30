@@ -423,8 +423,11 @@ kept, merged or cut, and which writes stay in the terminal for now.
 
 - **Where it reads.** The engine on this computer, through the same link and
   session as System: `GET /api/v1/health`, `/api/v1/data/ticks/status`,
-  `/v1/historify/bars/summary` and `/api/v1/data/datasets`, every 30 seconds
-  while the section is open and on **Refresh**. Nothing is written.
+  `/api/v1/data/recorder`, `/v1/historify/bars/summary` and
+  `/api/v1/data/datasets`, every 30 seconds while the section is open and on
+  **Refresh**.
+- **What it changes.** Only the price recorder: on, off, and the space it may
+  use. A smaller limit that would delete recorded days asks first.
 - **What it shows.** Bars in the price store, ticks kept and recorded
   histories, in Indian grouping; the engine's stores and disk, as System words
   them; tick capture's state, its counts, the symbols it captures and each
@@ -580,9 +583,9 @@ that uses AI are cut.
 - **What stays in the terminal.** Uploading, starting, stopping and deleting a
   strategy; stopping a strategy running inside the engine; pausing and
   resuming a job; making and changing scan alerts; conditional triggers; price
-  alerts; the post-market report; strategy schedules; and the overnight
-  optimisation, which waits on a decision. The window lists them so nobody
-  looks for them here.
+  alerts; the post-market report; and strategy schedules. The window lists them
+  so nobody looks for them here. The overnight tests have a page of their own
+  in the Strategies window.
 - **Without the engine.** Signed out, with the engine stopped or the
   session ended, it says so and offers **Open System settings**. It shows
   nothing read, and never a made-up strategy, job or alert.
@@ -646,6 +649,12 @@ Ctrl+Shift+S (Cmd+Shift+S on a Mac); Escape closes it. It has two sections,
   match, the likely reason, and every trade that differs, side by side. The
   trades have no charges and no slippage, so the page never adds them up to
   a profit. A script needs a one-time download, which is asked for first.
+- **Overnight.** Turns on the engine's overnight run (`/api/v1/overnight`):
+  which saved strategies and shares it tests, whose charges count, the money
+  and the start time. The page says what the run does now, can stop it, and
+  shows its reports. A version that passed is said not to be in use, and the
+  page only opens the strategy. A test that could not be done is told apart
+  from one that did not pass.
 - **What it never does.** It starts no strategy and sends, changes or cancels
   no order. A saved strategy cannot be started from the desk yet.
 - **Without the engine.** Signed out, a script can still be read, but not
@@ -1170,7 +1179,8 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
-- **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Heatmap
+- **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
+  Morning brief, Scanner, Heatmap
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, P&L dashboard
@@ -1310,10 +1320,41 @@ its link colour and its own settings in the saved layout.
   share** looks up its code or company through the engine
   (`GET /api/v1/prices/shares`), which also gives the id its prices stream
   under. A new desk starts with NIFTY's future and five large NSE shares.
-  Shares can be watched and charted; the order gate refuses an order for
-  one until the engine takes share orders. Scan views read only the test market's
-  candles, so with live prices they list no matches yet. With no prices at
+  Shares can be watched, charted and ordered in Practice. Scan views read
+  only the test market's candles, so with live prices they list no matches yet. With no prices at
   all the widget shows the empty state; the saved lists are kept.
+- **Company.** The share on its link colour, or the one its contract is
+  written on: the company's results by quarter or year against a year
+  earlier, what NSE told of it in the last month (dividends, splits, bonuses,
+  board meetings, and apart from them what NSE changed or took back), and how
+  much of each day's trading was delivered. Over them stand its price band,
+  its price step and any surveillance it is under. Results come from Upstox
+  and need an account signed in; the rest comes from NSE's daily files, whose
+  first download can take most of a minute. A figure that was not given is
+  said so and never shown as zero.
+- **Morning brief.** What an AI model on the person's own computer makes of
+  the day's planned events and the news on a watchlist's NSE shares, at most
+  30 of them (`/api/v1/brief`). The engine gathers the events and news; the
+  widget then shows every one, the full text on a press, and the address it
+  goes to. Only a press on Send hands it to the connected Unsloth Studio,
+  through the same single sender as a strategy's draft (`ask_model.rs`), and
+  Stop ends it. No cloud AI is offered, as the news is Upstox's. The engine
+  checks the answer and keeps it for the day: how risky the day looks, a
+  summary, when the model would wait before a new trade and why, the saved
+  strategies it would leave on, what it was written from (a headline opens
+  its article) and what FlintTrade could not find out. Nothing acts on a
+  brief, and the widget says so.
+- **Scanner.** NSE's shares ranked by their live prices
+  (`GET /api/v1/prices/scan`): the day's movers, gaps at the open, more
+  volume than usual, turnover, and shares near the day's or the year's high
+  or low. It can keep to shares with futures and options, to a price range
+  and to a least turnover, and saves that with the layout. A click on a share
+  shows it on the widget's link colour. The prices come from Upstox and need
+  an account signed in; the engine reads them at most every 15 seconds, so
+  the widget asks no more often, only while it is on screen, and every five
+  minutes while the market is closed. It says how many shares were not ranked
+  and why, a price at its day's limit, and what could not be read. This is
+  not the watchlists' scan view, which looks for a candle pattern in a list.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
   close in seven steps of the theme's colours, of NIFTY's future
   and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with

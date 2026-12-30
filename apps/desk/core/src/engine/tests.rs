@@ -859,10 +859,38 @@ fn broker_refusals_are_told_apart() {
 }
 
 #[test]
-fn the_data_section_reads_four_routes_and_writes_nothing() {
+fn the_price_recorder_is_changed_one_setting_at_a_time() {
+    let told = r#"{"status":"success","data":{"enabled":false,"limit_bytes":20000000000,
+        "instruments":{},"state":"off","faults":[],"received":0,"written":0,"waiting":0,
+        "dropped":0,"used_bytes":0,"days":[]}}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(200, told.to_owned()),
+        Reply::Sized(200, told.to_owned()),
+        Reply::Sized(500, r#"{"status":"error"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let Ok(Part::Read(off)) = client.set_recorder(&session, Some(false), None) else {
+        panic!("the recorder");
+    };
+    assert!(!off.enabled);
+    client
+        .set_recorder(&session, None, Some(50_000_000_000))
+        .expect("a limit");
+    assert!(client.set_recorder(&session, Some(true), None).is_err());
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("PUT /api/v1/data/recorder HTTP/1.1"));
+    assert!(seen[0].ends_with(r#"{"enabled":false}"#), "{}", seen[0]);
+    assert!(seen[1].ends_with(r#"{"limit_bytes":50000000000}"#));
+}
+
+#[test]
+fn the_data_section_reads_five_routes_and_writes_nothing() {
     let fake = Fake::start(vec![
         recorded("health"),
         recorded("data_ticks"),
+        // An engine with no recorder of its own.
+        Reply::Sized(404, r#"{"status":"error"}"#.to_owned()),
         recorded("data_store"),
         recorded("data_datasets"),
     ]);
@@ -874,6 +902,7 @@ fn the_data_section_reads_four_routes_and_writes_nothing() {
         panic!("ticks: {:?}", snapshot.ticks);
     };
     assert_eq!(ticks.persisted_tick_count, Some(147_900));
+    assert_eq!(snapshot.recorder, None);
     let Part::Read(store) = &snapshot.store else {
         panic!("store");
     };
@@ -883,7 +912,7 @@ fn the_data_section_reads_four_routes_and_writes_nothing() {
     };
     assert_eq!(datasets.datasets.len(), 5);
     let (seen, connections) = fake.finish();
-    assert_eq!(connections, 4);
+    assert_eq!(connections, 5);
     let lines: Vec<&str> = seen
         .iter()
         .map(|r| r.lines().next().unwrap_or_default())
@@ -893,6 +922,7 @@ fn the_data_section_reads_four_routes_and_writes_nothing() {
         vec![
             "GET /api/v1/health HTTP/1.1",
             "GET /api/v1/data/ticks/status HTTP/1.1",
+            "GET /api/v1/data/recorder HTTP/1.1",
             "GET /v1/historify/bars/summary HTTP/1.1",
             "GET /api/v1/data/datasets HTTP/1.1",
         ],
@@ -1436,6 +1466,105 @@ fn past_candles_are_read_by_the_day() {
         "{}",
         seen[0]
     );
+}
+
+#[test]
+fn a_company_is_read_with_each_refusal_apart() {
+    use super::client::CompanyRead;
+    use flinttrade_view::company::Every;
+
+    let refused = |status, code: &str| Reply::Sized(status, format!(r#"{{"error":"{code}"}}"#));
+    let results = r#"{"status":"ok","data":{"company":"ITC Limited","statement":"consolidated",
+        "unit":"crore","results":[{"ended":"2026-09","revenue":"1","net_profit":null}]}}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(200, results.to_owned()),
+        refused(404, "no_results"),
+        refused(404, "not_found"),
+        refused(409, "results_sign_in_needed"),
+        refused(429, "results_busy"),
+        recorded("session_ended"),
+        Reply::Sized(200, r#"{"status":"ok","data":{"events":[]}}"#.to_owned()),
+        Reply::Sized(200, r#"{"status":"ok","data":{"days":[]}}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let read = || client.price_results(&session, "NSE:ITC", Every::Quarter);
+    let Ok(CompanyRead::Read(answer)) = read() else {
+        panic!("no results");
+    };
+    assert_eq!(answer.results[0].net_profit, None);
+    assert_eq!(read(), Ok(CompanyRead::None));
+    assert_eq!(read(), Ok(CompanyRead::Never));
+    assert_eq!(read(), Ok(CompanyRead::SignIn));
+    assert_eq!(read(), Ok(CompanyRead::Later));
+    assert_eq!(read(), Err(LinkError::SessionEnded));
+    let day = |day| time::Date::from_calendar_date(2026, time::Month::December, day).expect("day");
+    assert!(matches!(
+        client.price_events(&session, "M&M", day(1), day(30)),
+        Ok(CompanyRead::Read(_))
+    ));
+    assert!(matches!(
+        client.price_delivery(&session, "M&M", day(1), day(30)),
+        Ok(CompanyRead::Read(_))
+    ));
+    let (seen, _) = fake.finish();
+    for (at, path) in [
+        (
+            0,
+            "results?share=NSE%3AITC&every=quarter&statement=consolidated",
+        ),
+        (6, "events?symbol=M%26M&from=2026-12-01&to=2026-12-30"),
+        (7, "delivery?symbol=M%26M&from=2026-12-01&to=2026-12-30"),
+    ] {
+        let line = format!("GET /api/v1/prices/{path} HTTP/1.1\r\n");
+        assert!(seen[at].starts_with(&line), "{}", seen[at]);
+    }
+}
+
+#[test]
+fn ranked_shares_are_read_with_each_refusal_apart() {
+    use super::client::ScanRead;
+    use flinttrade_view::scanner::{Filters, Kind, ROWS, ScanAsk, Way};
+
+    let refused = |status, code: &str| Reply::Sized(status, format!(r#"{{"error":"{code}"}}"#));
+    let list = r#"{"status":"ok","data":{"list":"losers","day":"2026-12-30",
+        "as_of":"2026-12-30T10:30:00+05:30","shares":2400,"rows":[],
+        "left_out":{"untraded":2,"unknown":1,"filtered":0},"year_range_for":null,"missing":[]}}"#;
+    let fake = Fake::start(vec![
+        Reply::Sized(200, list.to_owned()),
+        refused(503, "scan_preparing"),
+        refused(503, "price_shares_unavailable"),
+        refused(409, "scan_sign_in_needed"),
+        refused(429, "scan_busy"),
+        refused(404, "not_found"),
+        recorded("session_ended"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let ask = ScanAsk {
+        list: Kind::Movers.ranking(Way::Down),
+        derivatives: true,
+        limits: Filters {
+            lowest: "20".into(),
+            highest: String::new(),
+            crore: "5".into(),
+        }
+        .read()
+        .expect("filters"),
+        rows: ROWS,
+    };
+    let read = || client.price_scan(&session, &ask);
+    assert!(matches!(read(), Ok(ScanRead::Read(list)) if list.shares == 2400));
+    assert_eq!(read(), Ok(ScanRead::Preparing));
+    assert_eq!(read(), Ok(ScanRead::Later));
+    assert_eq!(read(), Ok(ScanRead::SignIn));
+    assert_eq!(read(), Ok(ScanRead::Later));
+    assert_eq!(read(), Ok(ScanRead::Never));
+    assert_eq!(read(), Err(LinkError::SessionEnded));
+    let (seen, _) = fake.finish();
+    let line = "GET /api/v1/prices/scan?list=losers&among=derivatives&rows=50\
+        &lowest_price=20&least_turnover=50000000 HTTP/1.1\r\n";
+    assert!(seen[0].starts_with(line), "{}", seen[0]);
 }
 
 /// The recorded price stream's bytes.
@@ -2288,6 +2417,64 @@ fn a_strategy_not_saved_says_why_and_a_lost_answer_is_not_a_refusal() {
 }
 
 #[test]
+fn the_overnight_run_is_read_set_and_stopped() {
+    use super::client::Tested;
+    use flinttrade_view::engine::OvernightState;
+
+    let told = |state: &str, stopping: bool| {
+        Reply::Sized(
+            200,
+            format!(
+                r#"{{"status":"success","data":{{"settings":{{"on":true,"start":"18:00","shares":["NSE:INE154A01025"],"strategies":[3],"forecaster":false,"broker":"upstox","money":"100000"}},"state":"{state}","stopping":{stopping},"latest":null}}}}"#
+            ),
+        )
+    };
+    let fake = Fake::start(vec![
+        told("waiting", false),
+        Reply::Sized(
+            400,
+            r#"{"error":"overnight_invalid","message":"Something is chosen twice."}"#.to_owned(),
+        ),
+        told("testing", true),
+        Reply::Sized(409, r#"{"error":"not_running"}"#.to_owned()),
+        Reply::Sized(
+            200,
+            r#"{"status":"success","data":{"reports":[]}}"#.to_owned(),
+        ),
+        Reply::Sized(404, r#"{"error":"Not found"}"#.to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let Ok(Tested::Told(overnight)) = client.overnight(&session) else {
+        panic!("the run");
+    };
+    assert_eq!(overnight.state, OvernightState::Waiting);
+    assert!(matches!(
+        client.set_overnight(&session, &overnight.settings),
+        Ok(Tested::Refused(refusal)) if refusal.message.is_some()
+    ));
+    assert!(matches!(
+        client.stop_overnight(&session),
+        Ok(Tested::Told(overnight)) if overnight.stopping
+    ));
+    assert!(matches!(
+        client.stop_overnight(&session),
+        Ok(Tested::Refused(refusal)) if refusal.error == "not_running"
+    ));
+    assert!(matches!(
+        client.overnight_reports(&session),
+        Ok(Tested::Told(kept)) if kept.reports.is_empty()
+    ));
+    // An older engine.
+    assert_eq!(client.overnight(&session), Ok(Tested::NotThere));
+    let (seen, _) = fake.finish();
+    assert!(seen[1].starts_with("PUT /api/v1/overnight HTTP/1.1"));
+    assert!(seen[1].contains(r#""money":"100000""#), "{}", seen[1]);
+    assert!(seen[2].starts_with("POST /api/v1/overnight/stop HTTP/1.1"));
+    assert!(seen[4].starts_with("GET /api/v1/overnight/reports HTTP/1.1"));
+}
+
+#[test]
 fn a_strategy_test_is_started_followed_and_stopped() {
     use super::client::Tested;
     use flinttrade_view::engine::{DownloadState, TestLabel, TestState};
@@ -2365,6 +2552,46 @@ fn a_strategy_test_is_started_followed_and_stopped() {
 }
 
 #[test]
+fn a_brief_is_read_asked_for_and_handed_back() {
+    use super::client::Tested;
+
+    let ok = |data: &str| Reply::Sized(200, format!(r#"{{"status":"success","data":{data}}}"#));
+    let kept = r#"{"brief":{"version":"qwen, question 0123456789ab","day":"2026-12-30","known_at":"2026-12-30T08:50:00+05:30","risk":"usual","summary":"Quiet.","pauses":[],"playbooks":[]},"sources":{},"missing":["economic_calendar"]}"#;
+    let fake = Fake::start(vec![
+        ok("null"),
+        ok(
+            r#"{"question":"id1","day":"2026-12-30","name":"day_brief","system":"s","user":"{}","schema":{},"sources":{"e1":{"title":"T","symbols":[],"link":null}},"missing":[]}"#,
+        ),
+        ok(kept),
+        Reply::Sized(
+            422,
+            r#"{"error":"brief_not_usable","message":"why"}"#.to_owned(),
+        ),
+        Reply::Sized(404, r#"{"error":"Not found"}"#.to_owned()),
+    ]);
+    let (client, session) = (fake.client(), recorded_session());
+    assert_eq!(client.brief(&session), Ok(Tested::Told(None)));
+    assert!(matches!(
+        client.brief_question(&session, &["ITC".to_owned()]),
+        Ok(Tested::Told(question)) if question.sources["e1"].title == "T"
+    ));
+    assert!(matches!(
+        client.brief_answer(&session, "id1", "qwen", "{}"),
+        Ok(Tested::Told(kept)) if kept.brief.model() == "qwen"
+    ));
+    assert!(matches!(
+        client.brief_answer(&session, "id1", "qwen", "{}"),
+        Ok(Tested::Refused(why)) if why.message.as_deref() == Some("why")
+    ));
+    assert_eq!(client.brief(&session), Ok(Tested::NotThere));
+    let (seen, _) = fake.finish();
+    assert!(seen[1].starts_with("POST /api/v1/brief/question HTTP"));
+    assert!(seen[1].ends_with(r#"{"shares":["ITC"]}"#), "{}", seen[1]);
+    assert!(seen[2].starts_with("POST /api/v1/brief/answer HTTP"));
+    assert!(seen[2].contains(r#""question":"id1""#) && seen[2].contains(r#""text":"{}""#));
+}
+
+#[test]
 fn backups_updates_and_reports_are_read_and_acted_on() {
     use super::client::Local;
     use crate::upkeep::{Act, Part, Standing, body};
@@ -2429,4 +2656,23 @@ fn backups_updates_and_reports_are_read_and_acted_on() {
     assert!(seen[1].starts_with("POST /v1/updates/install "));
     assert!(seen[1].contains("application/json"));
     assert!(seen[4].starts_with("GET /v1/backups "));
+}
+
+#[test]
+fn a_part_is_missing_only_when_the_host_says_this_version_has_none() {
+    use flinttrade_view::engine::NOT_IN_THIS_VERSION;
+    // The words are the host's own.
+    let host = include_str!("../../../../../crates/host/src/proxy.rs");
+    assert!(host.contains(NOT_IN_THIS_VERSION));
+    let absent = format!(r#"{{"message":"{NOT_IN_THIS_VERSION}","status":"error"}}"#);
+    let fake = Fake::start(vec![
+        Reply::Sized(503, absent.clone()),
+        // Closed for a moment, and an engine that has it.
+        Reply::Sized(503, r#"{"status":"error","message":"Closing"}"#.to_owned()),
+        Reply::Sized(403, absent),
+    ]);
+    let missing = fake.client().missing(&recorded_session());
+    assert!(missing.automation);
+    assert!(!missing.evaluation && !missing.agent);
+    fake.finish();
 }

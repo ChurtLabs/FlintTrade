@@ -284,6 +284,7 @@ async fn the_question_holds_the_days_events_and_news_and_the_answer_is_kept() {
     let (status, answer) = host.answer(&question, &text.to_string()).await;
     assert_eq!(status, 200, "{answer}");
     let brief = &answer["data"]["brief"];
+    assert_eq!(brief["day"], question["day"]);
     // The expiry raises the risk whatever the model says, and ITC's results
     // pause it all day.
     assert_eq!(brief["risk"], "raised");

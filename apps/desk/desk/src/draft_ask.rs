@@ -10,27 +10,22 @@
 //! twice more, only at the same address. The model has no tools, and
 //! nothing here starts a strategy or reaches an order.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
-
-use flinttrade_desk_core::draft_view::{self, Fault, LIMITS, Listening, Question, Reply};
+use flinttrade_desk_core::draft_view::{self, Fault, Reply};
 use flinttrade_desk_core::import_view::{Draft, Origin, Reading};
 use flinttrade_screens::tracking::{
     Tone,
     page::{Look, Part},
     script::{Finding, Findings, Line, Script},
 };
-use flinttrade_studio::client::Client;
-use flinttrade_studio::key::Access;
 use flinttrade_view::assistant::{Problem, Reach};
 use flinttrade_view::words::strategies as w;
 use gpui_kit::*;
 
 use crate::{
     app::Desk,
+    ask_model::{self, Stopper},
     page::{Builder, button, tab},
-    studio::{StudioRunner, chat::Conversation, chat::problem_of_stream, stream},
+    studio::{StudioRunner, chat::Conversation},
 };
 
 /// What this page's buttons start with.
@@ -43,8 +38,6 @@ const LINE: &str = "draft:line:";
 const HIDDEN: &str = "draft:hidden";
 /// How tall the text is.
 const TEXT_H: f32 = 380.0;
-/// How often the answer is looked for.
-const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// What a press left for the window to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,9 +60,6 @@ enum Step {
     Writing(String, usize),
 }
 
-/// Where an answer lands once it is whole.
-type Landing = Arc<Mutex<Option<Result<String, Fault>>>>;
-
 /// A strategy an AI may draft. It sends [`Reading`] once the answer is in.
 pub struct DraftAsk {
     runner: Entity<StudioRunner>,
@@ -83,7 +73,7 @@ pub struct DraftAsk {
     shown: Option<usize>,
     fault: Option<Fault>,
     /// The Stop flag of the answer being written.
-    cancel: Option<Arc<AtomicBool>>,
+    cancel: Option<Stopper>,
     work: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -130,29 +120,14 @@ impl DraftAsk {
             shown: self.shown,
             reach: runner.reach(),
             address: runner.address().base_url(),
-            models: self.models(cx),
+            models: ask_model::models(self.conversation.read(cx)),
             model: self.model(cx),
         }
         .page(b);
     }
 
-    /// The loaded models.
-    fn models(&self, cx: &App) -> Vec<String> {
-        let models = self.conversation.read(cx).models();
-        let loaded = models.iter().filter(|model| model.loaded);
-        loaded.map(|model| model.id.clone()).collect()
-    }
-
-    /// The one to ask: the person's pick, else the Assistant's, else the
-    /// first.
     fn model(&self, cx: &App) -> Option<String> {
-        let models = self.models(cx);
-        let chat = self.conversation.read(cx).status().model;
-        [self.picked.clone(), chat]
-            .into_iter()
-            .flatten()
-            .find(|id| models.contains(id))
-            .or_else(|| models.first().cloned())
+        ask_model::model(self.conversation.read(cx), self.picked.as_ref())
     }
 
     /// Does what button `id` says.
@@ -176,7 +151,7 @@ impl DraftAsk {
 
     fn stop(&self) {
         if let Some(cancel) = &self.cancel {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.stop();
         }
     }
 
@@ -203,19 +178,14 @@ impl DraftAsk {
         address: &str,
         cx: &mut Context<'_, Self>,
     ) {
-        let question = draft.question();
-        match self.start(question, &model, address, cx) {
+        let request = draft_view::request(draft.question(), &model);
+        match ask_model::start(self.runner.read(cx), &request, address) {
             Ok(answer) => {
                 self.step = Step::Writing(model.clone(), ask);
+                self.cancel = Some(answer.stopper());
                 let address = address.to_owned();
                 self.work = Some(cx.spawn(async move |this, cx| {
-                    let answer = loop {
-                        cx.background_executor().timer(LOOK_EVERY).await;
-                        let ready = answer.lock().unwrap_or_else(PoisonError::into_inner).take();
-                        if let Some(answer) = ready {
-                            break answer;
-                        }
-                    };
+                    let answer = answer.wait(cx.background_executor()).await;
                     let _ = this.update(cx, |this, cx| {
                         this.answered(draft, model, ask, &address, answer, cx);
                     });
@@ -224,46 +194,6 @@ impl DraftAsk {
             Err(problem) => self.ended(Fault::Studio(problem)),
         }
         cx.notify();
-    }
-
-    /// Starts sending `question`; the answer lands in what is returned.
-    fn start(
-        &mut self,
-        question: Question,
-        model: &str,
-        address: &str,
-        cx: &App,
-    ) -> Result<Landing, Problem> {
-        let runner = self.runner.read(cx);
-        let to = runner.address();
-        // The person was shown one address, so it goes to no other.
-        if runner.reach() != Reach::Ready || to.base_url() != address {
-            return Err(Problem::NotConnected);
-        }
-        let key = runner.key(Access::Inference).ok_or(Problem::NotConnected)?;
-        let request = Client::new(to.clone())
-            .chat_stream(key, &draft_view::request(question, model))
-            .map_err(|_| Problem::Forbidden)?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = Some(Arc::clone(&cancel));
-        let answer = Landing::default();
-        let filled = Arc::clone(&answer);
-        let mut heard = Listening::to(model.to_owned());
-        // It may run for minutes, so it has a thread of its own.
-        std::thread::Builder::new()
-            .name("strategy-draft".to_owned())
-            .spawn(move || {
-                let ended = stream::stream(&to, request, LIMITS, &cancel, |events| {
-                    heard.take(events);
-                });
-                let whole = match ended {
-                    Ok(ended) => heard.finish(ended),
-                    Err(failure) => Err(Fault::Studio(problem_of_stream(&failure))),
-                };
-                *filled.lock().unwrap_or_else(PoisonError::into_inner) = Some(whole);
-            })
-            .map_err(|_| Problem::Unreadable)?;
-        Ok(answer)
     }
 
     /// Checks the model's answer: it is asked again, or the draft is done.
@@ -276,12 +206,7 @@ impl DraftAsk {
         answer: Result<String, Fault>,
         cx: &mut Context<'_, Self>,
     ) {
-        let stopped = self
-            .cancel
-            .as_ref()
-            .is_some_and(|cancel| cancel.load(Ordering::Relaxed));
         match answer {
-            _ if stopped => self.ended(Fault::Stopped),
             Err(fault) => {
                 if fault == Fault::Studio(Problem::KeyRefused) {
                     self.runner.update(cx, |runner, cx| runner.key_refused(cx));
@@ -539,8 +464,12 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn it_can_chat_and_nothing_else() {
-        let source = include_str!("draft_ask.rs");
-        let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+        let of = |source: &'static str| source.split("#[cfg(test)]").next().unwrap_or_default();
+        let code = [
+            of(include_str!("draft_ask.rs")),
+            of(include_str!("ask_model.rs")),
+        ]
+        .concat();
         for banned in [
             concat!("engine::", "client"),
             concat!("order_", "gate"),

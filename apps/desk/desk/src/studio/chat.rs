@@ -112,6 +112,11 @@ impl Conversation {
         }
     }
 
+    /// The Studio it talks to.
+    pub const fn runner(&self) -> &Entity<StudioRunner> {
+        &self.runner
+    }
+
     /// The messages, oldest first.
     pub fn turns(&self) -> &[Turn] {
         &self.turns

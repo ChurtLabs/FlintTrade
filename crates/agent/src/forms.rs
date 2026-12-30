@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::Date;
 
+time::serde::format_description!(iso_day, Date, "[year]-[month]-[day]");
+
 /// The name of exactly this form: the SHA-256 of its JSON.
 ///
 /// # Panics
@@ -62,7 +64,8 @@ pub struct Pause {
 pub struct Brief {
     /// The reader's exact version.
     pub version: String,
-    /// The trading day.
+    /// The trading day, `2026-12-29`.
+    #[serde(with = "iso_day")]
     pub day: Date,
     /// When its answer came. It is not known before then.
     pub known_at: IstDateTime,

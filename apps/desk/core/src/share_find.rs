@@ -122,6 +122,8 @@ mod tests {
             company: " A Company ".to_owned(),
             instrument: format!("{exchange}:X"),
             price_step: None,
+            band: None,
+            surveillance: None,
         }
     }
 

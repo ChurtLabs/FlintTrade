@@ -61,6 +61,8 @@ use std::collections::BTreeMap;
 use flinttrade_core::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::company::{PriceBand, Surveillance};
+
 /// The routes a client reads, as paths on the engine's address.
 pub mod route {
     /// Process liveness; public, and answers nothing about the account.
@@ -150,6 +152,36 @@ pub mod route {
     /// [`PRICE_STREAM`], and no broker account. Answers with
     /// [`super::PriceHistory`].
     pub const PRICE_HISTORY: &str = "/api/v1/prices/history";
+    /// A company's result figures ([`price_results`]), from an Upstox
+    /// account that is signed in. The same session as [`PRICE_STREAM`], as
+    /// for the next two. Answers with
+    /// [`CompanyResults`](crate::company::CompanyResults).
+    pub const PRICE_RESULTS: &str = "/api/v1/prices/results";
+    /// What NSE told of a company ([`price_events`]): at most 31 days, and
+    /// a first ask can take most of a minute. Answers with
+    /// [`CompanyEvents`](crate::company::CompanyEvents).
+    pub const PRICE_EVENTS: &str = "/api/v1/prices/events";
+    /// How much of an NSE share's trading was delivered
+    /// ([`price_delivery`]): at most 31 days, as slow as
+    /// [`PRICE_EVENTS`]. Answers with
+    /// [`DeliveryDays`](crate::company::DeliveryDays).
+    pub const PRICE_DELIVERY: &str = "/api/v1/prices/delivery";
+    /// NSE's shares ranked by their live prices ([`price_scan`]), from an
+    /// Upstox account that is signed in. The prices are at most 15 seconds
+    /// old, so asking more often gives the same ones. Answers with
+    /// [`ScanList`](crate::scanner::ScanList).
+    pub const PRICE_SCAN: &str = "/api/v1/prices/scan";
+    /// Today's morning brief, or null: a full session. Answers with
+    /// [`KeptBrief`](crate::brief::KeptBrief).
+    pub const BRIEF: &str = "/api/v1/brief";
+    /// Writes the brief's question for at most
+    /// [`SHARES`](crate::brief::SHARES) NSE shares. A first ask can take most
+    /// of a minute. Answers with
+    /// [`BriefQuestion`](crate::brief::BriefQuestion).
+    pub const BRIEF_QUESTION: &str = "/api/v1/brief/question";
+    /// Hands the model's whole answer back. Answers as [`BRIEF`]. It reaches
+    /// no order, and nothing acts on what is kept.
+    pub const BRIEF_ANSWER: &str = "/api/v1/brief/answer";
     /// The most instruments one [`PRICE_STREAM`] asks for, whatever their
     /// detail. It is below the fewest keys one Upstox connection holds in
     /// any one mode while more than one mode is in use (1500 in `full`),
@@ -165,6 +197,9 @@ pub mod route {
     /// The tick recorder's state: whether it records, its counters and the
     /// symbols it captures. Needs a session. Reads nothing from a broker.
     pub const TICK_STATUS: &str = "/api/v1/data/ticks/status";
+    /// The price recorder: read with GET, turned on or off or given more
+    /// room with PUT. Needs the session of the person at the screen.
+    pub const RECORDER: &str = "/api/v1/data/recorder";
     /// The local price store's tables: bars, symbols and the first and last
     /// bar in each. Needs a session; answers 500 when the store cannot be
     /// read. Downloads nothing.
@@ -185,6 +220,14 @@ pub mod route {
     /// Tests of a strategy on past prices: one is posted here, runs in the
     /// background and is read by its number. None reaches an order.
     pub const STRATEGY_TESTS: &str = "/api/v1/strategy-tests";
+    /// The overnight run, which tests saved strategies while the markets are
+    /// closed: read with GET, its settings replaced with PUT. It reaches no
+    /// order and changes no strategy.
+    pub const OVERNIGHT: &str = "/api/v1/overnight";
+    /// Ends tonight's run.
+    pub const OVERNIGHT_STOP: &str = "/api/v1/overnight/stop";
+    /// The reports kept, the newest first.
+    pub const OVERNIGHT_REPORTS: &str = "/api/v1/overnight/reports";
     /// The optional download that testing a script unchanged needs.
     pub const STRATEGY_TESTS_PYTHON: &str = "/api/v1/strategy-tests/python";
     /// The encrypted backups of the workspace. Each act on them is posted to
@@ -499,6 +542,61 @@ pub mod route {
         )
     }
 
+    /// [`PRICE_RESULTS`] for `share` (`NSE:RELIANCE`), a period `every`
+    /// quarter or year, for the company with its subsidiaries.
+    #[must_use]
+    pub fn price_results(share: &str, every: crate::company::Every) -> String {
+        format!(
+            "{PRICE_RESULTS}?share={}&every={}&statement=consolidated",
+            query_text(share),
+            every.code()
+        )
+    }
+
+    /// [`PRICE_EVENTS`] for the company of NSE's `symbol`, both days
+    /// included.
+    #[must_use]
+    pub fn price_events(symbol: &str, from: time::Date, to: time::Date) -> String {
+        format!(
+            "{PRICE_EVENTS}?symbol={}&from={from}&to={to}",
+            query_text(symbol)
+        )
+    }
+
+    /// [`PRICE_DELIVERY`] for NSE's `symbol`, both days included.
+    #[must_use]
+    pub fn price_delivery(symbol: &str, from: time::Date, to: time::Date) -> String {
+        format!(
+            "{PRICE_DELIVERY}?symbol={}&from={from}&to={to}",
+            query_text(symbol)
+        )
+    }
+
+    /// [`PRICE_SCAN`] for `ask`.
+    #[must_use]
+    pub fn price_scan(ask: &crate::scanner::ScanAsk) -> String {
+        let among = if ask.derivatives {
+            "derivatives"
+        } else {
+            "all"
+        };
+        let mut path = format!(
+            "{PRICE_SCAN}?list={}&among={among}&rows={}",
+            ask.list.code(),
+            ask.rows
+        );
+        for (name, limit) in [
+            ("lowest_price", ask.limits.lowest),
+            ("highest_price", ask.limits.highest),
+            ("least_turnover", ask.limits.turnover),
+        ] {
+            if let Some(limit) = limit {
+                path.push_str(&format!("&{name}={limit}"));
+            }
+        }
+        path
+    }
+
     /// What one broker account holds: `funds`, `holdings` or `positions`
     /// after [`BROKER_ACCOUNTS`]. Needs an operator session with
     /// `admin.accounts.read`. The engine asks the broker; 409 with a
@@ -569,6 +667,9 @@ pub struct Answer<T> {
     /// What was asked for.
     pub data: T,
 }
+
+/// What the host says for a part this version does not have, with a 503.
+pub const NOT_IN_THIS_VERSION: &str = "This part of FlintTrade is not in this version yet";
 
 /// A refusal: `{"status": "error", "message": "..."}`. The message is the
 /// engine's own English, kept for the log; a client words the refusal from
@@ -890,6 +991,12 @@ pub struct PriceShare {
     /// it is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_step: Option<String>,
+    /// Its price band today. `None` when no list says, as on BSE.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<PriceBand>,
+    /// The surveillance it is under today. `None` when no list says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surveillance: Option<Surveillance>,
 }
 
 /// [`route::PRICE_HISTORY`]'s answer, inside an [`Answer`] whose status is
@@ -2004,6 +2111,47 @@ pub struct RateLimit {
     pub quote: Option<f64>,
 }
 
+/// [`route::RECORDER`]'s data.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Recorder {
+    /// Whether the person has it on.
+    pub enabled: bool,
+    /// The room it may take.
+    pub limit_bytes: u64,
+    /// What it records, by FlintTrade's id, and in what detail.
+    #[serde(default)]
+    pub instruments: BTreeMap<String, String>,
+    /// Where it stands.
+    pub state: RecorderState,
+    /// What stops or harms it now, by code.
+    #[serde(default)]
+    pub faults: Vec<String>,
+    /// Prices written since the engine started.
+    pub written: u64,
+    /// Prices lost since then.
+    pub dropped: u64,
+    /// The room its days take; none while that can't be read.
+    #[serde(default)]
+    pub used_bytes: Option<u64>,
+    /// The days kept, oldest first: `2026-12-29`.
+    #[serde(default)]
+    pub days: Vec<String>,
+}
+
+/// Where the price recorder stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecorderState {
+    /// It keeps every price that arrives.
+    Recording,
+    /// No live prices arrive.
+    Waiting,
+    /// A fault stops it.
+    Paused,
+    /// Turned off.
+    Off,
+}
+
 /// [`route::TICK_STATUS`]'s data. The three flags are false while the
 /// engine has no native price source to record from; the counters are the
 /// recorder's own, kept while it runs.
@@ -2296,6 +2444,9 @@ pub struct TestResult {
     /// How they compare with the list given.
     #[serde(default)]
     pub comparison: Option<TestComparison>,
+    /// What is known about the prices it ran on.
+    #[serde(default)]
+    pub prices: TestPrices,
     /// How a script ended; none for a strategy.
     #[serde(default)]
     pub ended: Option<ScriptEnd>,
@@ -2308,6 +2459,35 @@ pub struct TestResult {
     /// What a script said went wrong.
     #[serde(default)]
     pub errors: String,
+}
+
+/// What is known about a test's prices.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct TestPrices {
+    /// Moves that were nobody's profit or loss, for a share.
+    #[serde(default)]
+    pub breaks: Option<TestBreaks>,
+}
+
+/// Large moves over a night the test held the share through.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct TestBreaks {
+    /// Those with a cause in NSE's files, such as a demerger.
+    #[serde(default)]
+    pub found: Vec<TestBreak>,
+    /// The days whose file could not be read, `2026-12-14`.
+    #[serde(default)]
+    pub not_checked: Vec<String>,
+}
+
+/// One of them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TestBreak {
+    /// The day, `2026-12-11`.
+    pub day: String,
+    /// Why, in NSE's words.
+    #[serde(default)]
+    pub causes: Vec<String>,
 }
 
 /// One closed trade. Its times are when its candles opened.
@@ -2454,6 +2634,108 @@ pub struct TestRefusal {
 pub struct TestProblem {
     /// What is wrong.
     pub message: String,
+}
+
+/// [`route::OVERNIGHT`]'s data.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Overnight {
+    /// What the user chose.
+    pub settings: OvernightSettings,
+    /// What the run is doing.
+    pub state: OvernightState,
+    /// It ends after the test under way.
+    pub stopping: bool,
+    /// The newest report, which grows while a run goes on.
+    #[serde(default)]
+    pub latest: Option<OvernightReport>,
+}
+
+/// What the overnight run is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OvernightState {
+    /// It waits for the night, or is off.
+    Waiting,
+    /// Past prices are read.
+    Prices,
+    /// It tests.
+    Testing,
+}
+
+/// What the overnight run tests, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OvernightSettings {
+    /// Whether it runs.
+    pub on: bool,
+    /// When it starts in India: `18:00`.
+    pub start: String,
+    /// The shares and funds, by FlintTrade's id.
+    pub shares: Vec<String>,
+    /// The saved strategies, by number.
+    pub strategies: Vec<i64>,
+    /// Whether the price range forecast is tested too.
+    pub forecaster: bool,
+    /// The broker whose published price the trades pay.
+    pub broker: Option<String>,
+    /// Rupees for each share.
+    pub money: Decimal,
+}
+
+/// What [`route::OVERNIGHT_REPORTS`] is read as.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OvernightReports {
+    /// The newest first.
+    pub reports: Vec<OvernightReport>,
+}
+
+/// What one night found.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OvernightReport {
+    /// When it began.
+    pub began: flinttrade_core::ist::IstDateTime,
+    /// Whether it got to its end.
+    pub finished: bool,
+    /// The first day no test was given: `2026-04-01`.
+    pub sealed_from: String,
+    /// The user's names of the ideas that are their strategies.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
+    /// What was tested.
+    pub tested: Vec<OvernightTested>,
+    /// What was not, and why, by code.
+    pub left: Vec<(String, String)>,
+}
+
+/// One idea that was tested.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OvernightTested {
+    /// The idea.
+    pub idea: String,
+    /// The versions tried.
+    pub versions: Vec<String>,
+    /// How it ended.
+    pub ending: OvernightEnding,
+}
+
+/// How the test of an idea ended.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OvernightEnding {
+    /// It passed every check. It is not in use: that is the user's choice.
+    Ready(OvernightFinding),
+    /// It did not pass them all.
+    Failed(OvernightFinding),
+    /// It could not be tested, for this reason.
+    Broken(String),
+}
+
+/// What a test found.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OvernightFinding {
+    /// The version picked for the latest days.
+    pub version: String,
+    /// Each check in words, and whether it passed.
+    pub checks: Vec<(String, bool)>,
 }
 
 /// [`route::STRATEGIES`]'s data.

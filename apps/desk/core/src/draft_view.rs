@@ -12,7 +12,9 @@ use flinttrade_studio::api::{ChatMessage, ChatRequest, FinishReason, Role};
 use flinttrade_studio::client::check_model;
 use flinttrade_studio::sse::StreamEvent;
 use flinttrade_view::assistant::Problem;
+use flinttrade_view::brief::BriefQuestion;
 use flinttrade_view::words::strategies as w;
+use serde_json::Value;
 
 use crate::studio::stream::{Ended, StreamLimits};
 
@@ -31,25 +33,52 @@ const SEED: i64 = 17;
 /// `question` as a request to `model`, streamed so that it can be stopped.
 #[must_use]
 pub fn request(question: Question, model: &str) -> ChatRequest {
-    let mut messages = vec![ChatMessage {
-        role: Role::System,
-        content: question.system,
-    }];
-    messages.extend(question.turns.into_iter().map(|turn| ChatMessage {
-        role: if turn.by_model {
+    let turns = question.turns.into_iter().map(|turn| {
+        let by = if turn.by_model {
             Role::Assistant
         } else {
             Role::User
-        },
-        content: turn.text,
-    }));
+        };
+        (by, turn.text)
+    });
+    asked(
+        model,
+        question.system,
+        turns.collect(),
+        question.name,
+        question.schema,
+    )
+}
+
+/// The morning brief's `question` as a request to `model`, streamed alike.
+#[must_use]
+pub fn brief_request(question: &BriefQuestion, model: &str) -> ChatRequest {
+    asked(
+        model,
+        question.system.clone(),
+        vec![(Role::User, question.user.clone())],
+        &question.name,
+        question.schema.clone(),
+    )
+}
+
+fn asked(
+    model: &str,
+    system: String,
+    turns: Vec<(Role, String)>,
+    name: &str,
+    schema: Value,
+) -> ChatRequest {
+    let turns = std::iter::once((Role::System, system)).chain(turns);
     ChatRequest {
         stream: true,
         ..ChatRequest::strict_json(
             model.to_owned(),
-            messages,
-            question.name,
-            question.schema,
+            turns
+                .map(|(role, content)| ChatMessage { role, content })
+                .collect(),
+            name,
+            schema,
             SEED,
         )
     }
@@ -149,7 +178,7 @@ mod tests {
     use flinttrade_strategy::file::CandleSize;
     use flinttrade_strategy_import::Options;
     use flinttrade_strategy_import::draft::{Draft, Source};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn draft() -> Draft {
         let options = Options {
@@ -167,6 +196,24 @@ mod tests {
             "choices": [{"delta": {"content": text}, "finish_reason": finish}],
         });
         StreamEvent::Chunk(serde_json::from_value(chunk).expect("a chunk"))
+    }
+
+    #[test]
+    fn a_brief_is_asked_for_with_the_engines_own_words() {
+        let question: BriefQuestion = serde_json::from_value(json!({
+            "question": "q", "day": "2026-12-30", "name": "day_brief",
+            "system": "Read it.", "user": "{}", "schema": {"type": "object"},
+            "sources": {}, "missing": []
+        }))
+        .expect("question");
+        let sent = serde_json::to_value(brief_request(&question, "qwen")).expect("json");
+        assert_eq!(sent["stream"], true);
+        assert_eq!(sent["response_format"]["json_schema"]["name"], "day_brief");
+        assert_eq!(
+            sent["messages"],
+            json!([{"role": "system", "content": "Read it."}, {"role": "user", "content": "{}"}])
+        );
+        assert!(sent.get("tools").is_none());
     }
 
     #[test]

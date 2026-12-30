@@ -670,6 +670,12 @@ pub mod desk {
     pub const WIDGET_WATCHLISTS: &str = "Watchlists";
     /// The news widget.
     pub const WIDGET_NEWS: &str = "News";
+    /// The company widget.
+    pub const WIDGET_COMPANY: &str = "Company";
+    /// The morning brief widget.
+    pub const WIDGET_BRIEF: &str = "Morning brief";
+    /// The scanner widget.
+    pub const WIDGET_SCANNER: &str = "Scanner";
     /// The heatmap widget.
     pub const WIDGET_HEATMAP: &str = "Heatmap";
     /// The assistant widget.
@@ -2297,6 +2303,9 @@ pub mod system {
             "ORDER_PLACED" => "Order placed",
             "ORDER_MODIFIED" => "Order changed",
             "ORDER_CANCELLED" => "Order cancelled",
+            "ORDER_REJECTED" => "Order refused",
+            "ORDER_OUTCOME_UNKNOWN" => "Order with no clear answer",
+            "BROKER_ACCOUNT_MUTATION_SETTLED" => "Broker account changed",
             "SAFETY_CHECK" => "Safety check",
             "KILL_SWITCH_ACTIVATED" => "Kill switch on",
             "KILL_SWITCH_RESET" => "Kill switch off",
@@ -3493,8 +3502,8 @@ pub mod data {
     pub const NOT_OPEN: &str = "The engine could not read this part just now. Try again in \
         a moment.";
     /// Above everything.
-    pub const READ_ONLY_NOTE: &str = "Read only. Nothing here downloads, records, changes or \
-        deletes data, and nothing here sends an order.";
+    pub const READ_ONLY_NOTE: &str = "Only the price recorder can be changed here, and \
+        nothing here sends an order.";
 
     // The figures.
     /// A tile: bars in the local price store.
@@ -3560,6 +3569,95 @@ pub mod data {
     pub const FAULT_OTHER: &str = "The recorder reported a fault.";
     /// After the faults.
     pub const FAULT_LOG: &str = "The engine's log has the detail.";
+
+    // The price recorder.
+    /// The heading over the recorder.
+    pub const RECORDER: &str = "Price recorder";
+    /// Under the heading.
+    pub const RECORDER_DETAIL: &str = "Keeps the live prices FlintTrade receives on this \
+        computer, so that strategies and models can be tested on them later. Backups leave them \
+        out.";
+    /// It keeps every price that arrives.
+    pub const RECORDER_ON: &str = "Recording";
+    /// On, with no live prices to keep.
+    pub const RECORDER_WAITING: &str = "Waiting for live prices";
+    /// Stopped by a fault below.
+    pub const RECORDER_PAUSED: &str = "Paused";
+    /// Turned off.
+    pub const RECORDER_OFF: &str = "Off";
+    /// The disk is nearly full.
+    pub const RECORDER_DISK_LOW: &str = "The disk is nearly full. Recording goes on by itself \
+        once there is room, so that orders and the journal always have some.";
+    /// One day fills the whole limit.
+    pub const RECORDER_FULL: &str = "Today's prices alone fill the space you allow. Allow more \
+        to go on recording.";
+    /// It could not write.
+    pub const RECORDER_NOT_WRITTEN: &str = "The prices could not be written to the disk.";
+    /// A finished day could not be made smaller.
+    pub const RECORDER_NOT_PACKED: &str = "A finished recording could not be packed, so it takes \
+        more room than it should.";
+    /// Its settings file does not read.
+    pub const RECORDER_SETTINGS: &str = "The recorder's settings could not be read, so it uses \
+        the usual ones.";
+    /// A line: the room it takes.
+    pub const RECORDER_ROOM: &str = "Space used";
+    /// A line: the days kept.
+    pub const RECORDER_DAYS: &str = "Days kept";
+    /// No day kept yet.
+    pub const RECORDER_NO_DAYS: &str = "None yet";
+    /// A line: what it records.
+    pub const RECORDER_KEEPS: &str = "Records";
+    /// A line: prices kept since the app started.
+    pub const RECORDER_KEPT: &str = "Prices since start-up";
+    /// A line: prices lost since then.
+    pub const RECORDER_LOST: &str = "Prices missed";
+    /// Over the choice of its limit.
+    pub const RECORDER_LIMIT: &str = "Space it may use";
+    /// Under the choice.
+    pub const RECORDER_LIMIT_DETAIL: &str = "When it is full, the oldest days are deleted to make \
+        room for new ones.";
+    /// Agrees to a limit that deletes days.
+    pub const RECORDER_DELETE: &str = "Delete the oldest days";
+    /// Keeps the limit as it is.
+    pub const RECORDER_KEEP: &str = "Keep them";
+    /// A change that was not taken.
+    pub const RECORDER_NOT_CHANGED: &str = "The recorder could not be changed. Try again.";
+
+    /// Bytes as a size in GB: `1.2 GB`, and `20 GB` when whole.
+    #[must_use]
+    pub fn gigabytes(bytes: u64) -> String {
+        let tenths = bytes.saturating_add(50_000_000) / 100_000_000;
+        if bytes > 0 && tenths == 0 {
+            return "Under 0.1 GB".to_owned();
+        }
+        match (tenths / 10, tenths % 10) {
+            (whole, 0) => format!("{} GB", count(whole)),
+            (whole, tenth) => format!("{}.{tenth} GB", count(whole)),
+        }
+    }
+
+    /// `1.2 GB of 20 GB`.
+    #[must_use]
+    pub fn room(used: u64, limit: u64) -> String {
+        format!("{} of {}", gigabytes(used), gigabytes(limit))
+    }
+
+    /// `12 days, 1 Dec 2026 to 29 Dec 2026`.
+    #[must_use]
+    pub fn days_kept(n: usize, span: &str) -> String {
+        format!("{}, {span}", super::brokers::counted(n, "day", "days"))
+    }
+
+    /// Before a limit that is smaller than what is kept.
+    #[must_use]
+    pub fn sure(used: u64, limit: u64) -> String {
+        format!(
+            "Your recordings take {}. Allowing only {} deletes the oldest days, and they can't be \
+             brought back.",
+            gigabytes(used),
+            gigabytes(limit)
+        )
+    }
 
     // The local price store.
     /// The heading over the store.
@@ -3917,8 +4015,6 @@ pub mod automation {
     pub const LATER_REPORT: &str = "The post-market report";
     /// Later: strategy schedules.
     pub const LATER_SCHEDULES: &str = "Start and stop a strategy on a schedule";
-    /// Later: the overnight optimisation job.
-    pub const LATER_OVERNIGHT: &str = "Overnight strategy optimisation";
 
     // The widget.
     /// The widget's part read from the engine.
@@ -4419,6 +4515,10 @@ pub mod agent {
     /// Under it.
     pub const NEEDS_ENGINE_DETAIL: &str =
         "It runs in the engine, on this computer. Press Sign in at the top of the desk.";
+    /// This version has no agent.
+    pub const ABSENT: &str = "The agent is not in this version yet";
+    /// What to do instead.
+    pub const ABSENT_DETAIL: &str = "It comes with a later update.";
     /// The session is not Practice.
     pub const NEEDS_PRACTICE: &str = "The agent trades in Practice only";
     /// Under it.
@@ -5599,6 +5699,906 @@ pub mod upkeep {
     ];
 }
 
+/// Words for the Strategies window's Overnight page.
+pub mod overnight {
+    /// The menu's part.
+    pub const OVERNIGHT: &str = "Overnight";
+    /// The page's title.
+    pub const TITLE: &str = "Overnight testing";
+    /// Under it.
+    pub const DETAIL: &str = "While the markets are closed, FlintTrade tests your saved \
+        strategies on past prices and keeps a report for the morning. It never changes a \
+        strategy and never places an order.";
+    /// What it needs.
+    pub const LEAVE_OPEN: &str = "Leave the computer on and FlintTrade open overnight.";
+
+    // What it is doing.
+    /// Turned off.
+    pub const OFF: &str = "Overnight testing is off";
+    /// It waits.
+    #[must_use]
+    pub fn starts(at: &str) -> String {
+        format!("On, starts at {at}")
+    }
+    /// What is tested, on how many shares.
+    #[must_use]
+    pub fn tests(strategies: usize, forecast: bool, shares: usize) -> String {
+        let of = |n: usize, one: &str, many: &str| match n {
+            1 => format!("1 {one}"),
+            n => format!("{n} {many}"),
+        };
+        let what = match (strategies, forecast) {
+            (0, _) => "The price range forecast".to_owned(),
+            (n, false) => of(n, "strategy", "strategies"),
+            (n, true) => format!(
+                "{} and the price range forecast",
+                of(n, "strategy", "strategies")
+            ),
+        };
+        format!("{what} on {}.", of(shares, "share", "shares"))
+    }
+    /// It reads prices.
+    pub const PRICES: &str = "Getting past prices";
+    /// It tests.
+    pub const TESTING: &str = "Testing now";
+    /// It was told to stop.
+    pub const STOPPING: &str = "Stopping when this test ends";
+    /// Ends tonight's.
+    pub const STOP: &str = "Stop for tonight";
+    /// Turns it off.
+    pub const TURN_OFF: &str = "Turn off";
+    /// Turns it on, from the form.
+    pub const TURN_ON: &str = "Turn on";
+    /// The same with it on already.
+    pub const SAVE: &str = "Save";
+    /// While the settings are sent.
+    pub const SAVING: &str = "Saving";
+    /// Opens the form while it is off.
+    pub const SET_UP: &str = "Set it up";
+    /// Opens the form.
+    pub const CHANGE: &str = "Change";
+    /// Leaves the form.
+    pub const CANCEL: &str = "Cancel";
+
+    // The report.
+    /// Over the newest.
+    #[must_use]
+    pub fn report(day: &str) -> String {
+        format!("Report of {day}")
+    }
+    /// There is none.
+    pub const NO_REPORT: &str = "There is no report yet. The first is ready the morning after \
+        its first night.";
+    /// It was cut short.
+    pub const CUT_SHORT: &str = "This night was cut short. It starts again if the night isn't \
+        over.";
+    /// It goes on.
+    pub const GROWING: &str = "Still testing. More may come.";
+    /// Neither a strategy nor anything else was there to test.
+    pub const NOTHING: &str = "Nothing was there to test.";
+    /// The days kept back.
+    #[must_use]
+    pub fn sealed(day: &str) -> String {
+        format!("Prices from {day} on were not used, so you can still try a strategy on them.")
+    }
+    /// The forecast, among the strategies.
+    pub const FORECAST: &str = "Price range forecast";
+    /// It passed.
+    #[must_use]
+    pub fn passed(checks: usize) -> String {
+        format!("Passed all {checks} checks")
+    }
+    /// It did not.
+    #[must_use]
+    pub fn failed(passed: usize, checks: usize) -> String {
+        format!("Passed {passed} of {checks} checks")
+    }
+    /// Why it did not, from the checks it missed.
+    #[must_use]
+    pub fn missed(checks: &[&str]) -> String {
+        let told: Vec<String> = checks.iter().map(|check| short_of(check)).collect();
+        format!("Why not: {}.", told.join("; "))
+    }
+    /// A missed check, from the engine's words for passing it.
+    fn short_of(check: &str) -> String {
+        match check {
+            "had enough trades" => "too few trades",
+            "made money after costs" => "no profit after costs",
+            "made money in both halves of the days" => "no profit in one half of the days",
+            "made money with every cost doubled" => "no profit with every cost doubled",
+            "made money entering late" => "no profit when it enters late",
+            "made money with today's lots and charges" => "no profit with today's lots and charges",
+            "did better than random entries" => "no better than random entries",
+            "is unlikely to be luck, after counting every try" => {
+                "it may be luck, after counting every try"
+            }
+            "did better than the simple rule" => "no better than the simple rule",
+            "missed by less than the weighted average, by more than luck" => {
+                "no closer than the weighted average"
+            }
+            "missed by less than the day, week and month average, by more than luck" => {
+                "no closer than the day, week and month average"
+            }
+            "did so in both halves of the days" => "not in both halves of the days",
+            "gave better odds than the usual share of big moves" => {
+                "no better odds than the usual share of big moves"
+            }
+            other => return format!("not shown that it {other}"),
+        }
+        .to_owned()
+    }
+    /// It was not tested.
+    pub const BROKEN: &str = "Could not be tested";
+    /// Under it: no fault of the strategy.
+    #[must_use]
+    pub fn broken(why: &str) -> String {
+        format!("{why} This says nothing about the strategy.")
+    }
+    /// The version that passed.
+    #[must_use]
+    pub fn waits(version: &str) -> String {
+        format!(
+            "Best version: {version}. It is not in use. Look at it, and use it only if you want to."
+        )
+    }
+    /// The version tried last.
+    #[must_use]
+    pub fn best(version: &str) -> String {
+        format!("Best version: {version}.")
+    }
+    /// The strategy with its settings unchanged.
+    pub const AS_SAVED: &str = "as you saved it";
+    /// A forecaster that learns from what the simple averages see.
+    pub const LEARNS_PAST: &str = "learns from the days before";
+    /// One that also sees how today has gone.
+    pub const LEARNS_TODAY: &str = "learns from the days before and from today so far";
+    /// One setting changed.
+    #[must_use]
+    pub fn changed(setting: &str, value: &str) -> String {
+        format!("{setting} set to {value}")
+    }
+    /// Opens the strategy.
+    pub const OPEN: &str = "Open the strategy";
+    /// Why its prices are missing.
+    #[must_use]
+    pub fn no_prices(share: &str, code: Option<&str>) -> String {
+        match code {
+            None => format!("There are no past prices of {share} for these days."),
+            Some("not_read") => {
+                format!("The run ended before the prices of {share} were read.")
+            }
+            Some(code) => format!(
+                "The past prices of {share} could not be read. {}",
+                prices(code)
+            ),
+        }
+    }
+    /// Over what was not tested.
+    pub const LEFT: &str = "Not tested this night";
+    /// Why an idea was left, by the engine's code.
+    #[must_use]
+    pub fn left(code: &str) -> &'static str {
+        match code {
+            "no_time" => "There was no time left before 07:00.",
+            "stopped" => "You stopped the run.",
+            "week_full" => "It tried five new versions in the last seven days, the most allowed.",
+            "nothing_new" => "Nothing about it is new since its last test.",
+            _ => "It was left for another night.",
+        }
+    }
+    /// Reads the older ones.
+    pub const EARLIER: &str = "All reports";
+    /// Back to the newest.
+    pub const NEWEST: &str = "Newest report";
+    /// Over them.
+    pub const EARLIER_TITLE: &str = "All reports";
+    /// A column.
+    pub const COL_NIGHT: &str = "Night";
+    /// A column.
+    pub const COL_PASSED: &str = "Passed";
+    /// A column.
+    pub const COL_FAILED: &str = "Did not pass";
+    /// A column.
+    pub const COL_REST: &str = "Not tested";
+    /// Opens one.
+    pub const SHOW: &str = "Show";
+
+    // The form.
+    /// Over the strategies.
+    pub const STRATEGIES: &str = "Strategies to test";
+    /// Under it.
+    pub const STRATEGIES_DETAIL: &str = "Up to 10. Each is tested as you saved it and with each \
+        of its settings one step up and down.";
+    /// None is saved.
+    pub const NO_STRATEGIES: &str = "You have no saved strategy yet. Import or make one first.";
+    /// Beside the strategies.
+    pub const FORECAST_TOO: &str = "Also test the price range forecast";
+    /// Over the shares.
+    pub const SHARES: &str = "Shares to test on";
+    /// Under it.
+    pub const SHARES_DETAIL: &str = "Up to 20 shares or funds. Press one to take it off.";
+    /// The share's box.
+    pub const FIND: &str = "Find a share by its code or company";
+    /// Over the brokers.
+    pub const BROKER: &str = "Broker's charges to count";
+    /// The money's box.
+    pub const MONEY: &str = "Money for each share, in rupees";
+    /// The start's box.
+    pub const START: &str = "Start time";
+    /// Under it.
+    pub const START_DETAIL: &str = "India time, 16:00 or later. No test starts after 07:00.";
+    /// Under the button.
+    pub const LOAD: &str = "It uses half of the processor while it runs.";
+    /// No share.
+    pub const NEEDS_SHARE: &str = "Choose a share to test on.";
+    /// Nothing to test.
+    pub const NEEDS_STRATEGY: &str = "Choose a strategy or the forecast.";
+    /// No broker.
+    pub const NEEDS_BROKER: &str = "Choose a broker, so its charges are counted.";
+    /// The money does not read.
+    pub const NEEDS_MONEY: &str = "Write the money as a number above zero.";
+    /// The time does not read, or is too early.
+    pub const NEEDS_START: &str = "Write a time from 16:00 to 23:59, such as 18:00.";
+    /// Too many shares.
+    pub const MOST_SHARES: &str = "20 shares is the most.";
+    /// Too many strategies.
+    pub const MOST_STRATEGIES: &str = "10 strategies is the most.";
+
+    // What went wrong.
+    /// The engine has none.
+    pub const NOT_THERE: &str = "This engine can't test overnight. It is an older one.";
+    /// No answer to a read.
+    pub const LOST: &str = "The engine did not answer, so this may be out of date.";
+    /// No answer to a change.
+    pub const UNKNOWN: &str = "The engine did not answer. Look here again in a moment.";
+    /// Why a change was not made, by the engine's code, where its own words
+    /// do not say it.
+    #[must_use]
+    pub fn refused(code: &str) -> &'static str {
+        match code {
+            "not_running" => "The run is already over.",
+            "overnight_invalid" => "These settings can't be used.",
+            _ => "It was not done. Is the disk full?",
+        }
+    }
+    fn prices(code: &str) -> &'static str {
+        match code {
+            "history_sign_in_needed" => {
+                "They come from Upstox. Sign in to Upstox before the night."
+            }
+            "history_busy" => "Upstox asked us to slow down.",
+            "history_not_kept" => "They could not be saved. Is the disk full?",
+            _ => "Upstox did not answer.",
+        }
+    }
+}
+
+/// Words for the Company widget: a share's results, events and delivery.
+pub mod company {
+    use crate::en_in;
+    use flinttrade_core::Decimal;
+    use time::Date;
+
+    // Its tabs.
+    /// Its results.
+    pub const TAB_RESULTS: &str = "Results";
+    /// What is coming and what happened.
+    pub const TAB_EVENTS: &str = "Events";
+    /// How much was delivered.
+    pub const TAB_DELIVERY: &str = "Delivery";
+
+    // Why there is nothing to show.
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to see a company's \
+        results, dividends and delivery.";
+    /// An index is chosen.
+    pub const PICK: &str = "Pick a share";
+    /// How to.
+    pub const PICK_DETAIL: &str = "Choose a share in a watchlist, a chart or the option chain on \
+        this widget's colour. An index has no company to show.";
+    /// While the first answer is on its way.
+    pub const READING: &str = "Reading…";
+    /// While NSE's files are on their way.
+    pub const READING_FILES: &str = "Reading NSE's daily files…";
+    /// Why it takes long.
+    pub const READING_FILES_DETAIL: &str = "The first time can take up to a minute. After that \
+        they are kept on this computer.";
+    /// No Upstox account is signed in.
+    pub const RESULTS_SIGN_IN: &str = "Results need Upstox";
+    /// How to.
+    pub const RESULTS_SIGN_IN_DETAIL: &str = "The figures come from Upstox. Sign in to an Upstox \
+        account under Settings, Brokers. Events and delivery work without one.";
+    /// The source has none.
+    pub const NO_RESULTS: &str = "No results for this share";
+    /// Why.
+    pub const NO_RESULTS_DETAIL: &str = "Upstox gives no figures for it. Funds and newly listed \
+        companies often have none.";
+    /// It could not be read now.
+    pub const LATER: &str = "Couldn't read this now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "The source is busy or not answering.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// This session or engine can't.
+    pub const NEVER: &str = "This can't be read here";
+    /// Why.
+    pub const NEVER_DETAIL: &str = "Your sign-in or this version of FlintTrade doesn't allow it.";
+    /// A share on BSE.
+    pub const NSE_ONLY: &str = "For NSE shares only";
+    /// Why.
+    pub const NSE_ONLY_DETAIL: &str = "These figures come from NSE's files. Pick the same company \
+        on NSE to see them.";
+
+    // What the exchange says of it.
+    /// Before its price band.
+    pub const BAND: &str = "Price band";
+    /// It has no fixed one.
+    pub const NO_BAND: &str = "No fixed price band";
+    /// Before the step its price moves in.
+    pub const STEP: &str = "Price step";
+    /// It is under no measure.
+    pub const NOT_WATCHED: &str = "Not under surveillance";
+    /// Over the measures.
+    pub const WATCHED: &str = "Under NSE surveillance";
+    /// What that means.
+    pub const WATCHED_DETAIL: &str = "Orders in it can need more margin, up to the full price, \
+        and its price band can be narrower. Your broker may refuse some orders.";
+    /// It settles by delivery only.
+    pub const DELIVERY_ONLY: &str = "Delivery only: it can't be bought and sold on the same day.";
+    /// Graded surveillance.
+    pub const GSM: &str = "Graded surveillance (GSM)";
+    /// Long-term additional surveillance.
+    pub const LONG_TERM_ASM: &str = "Long-term additional surveillance (ASM)";
+    /// Short-term additional surveillance.
+    pub const SHORT_TERM_ASM: &str = "Short-term additional surveillance (ASM)";
+    /// Enhanced surveillance.
+    pub const ESM: &str = "Enhanced surveillance (ESM)";
+    /// Insolvency.
+    pub const INSOLVENCY: &str = "Insolvency case";
+    /// Its first step.
+    pub const INSOLVENCY_ANNOUNCED: &str = "Insolvency case announced";
+
+    /// `RELIANCE on NSE`.
+    #[must_use]
+    pub fn code_on(symbol: &str, exchange: &str) -> String {
+        format!("{symbol} on {exchange}")
+    }
+
+    /// `Graded surveillance (GSM), stage 2`.
+    #[must_use]
+    pub fn at_stage(name: &str, stage: u8) -> String {
+        format!("{name}, stage {stage}")
+    }
+
+    /// `Price band 20%`.
+    #[must_use]
+    pub fn band(percent: u32) -> String {
+        format!("{BAND} {percent}%")
+    }
+
+    /// `Price step ₹0.05`.
+    #[must_use]
+    pub fn step(step: Decimal) -> String {
+        format!("{STEP} {}", en_in::rupees(step, 2))
+    }
+
+    // Results.
+    /// By three months.
+    pub const QUARTERS: &str = "Quarters";
+    /// By financial year.
+    pub const YEARS: &str = "Years";
+    /// The period's column.
+    pub const PERIOD: &str = "Period to";
+    /// Sales.
+    pub const REVENUE: &str = "Revenue";
+    /// Profit from the business.
+    pub const OPERATING: &str = "Operating profit";
+    /// What was left.
+    pub const NET: &str = "Net profit";
+    /// Net profit against a year earlier.
+    pub const GROWN: &str = "On a year ago";
+    /// What the figures are in and cover.
+    pub const RESULTS_NOTE: &str = "₹ crore, from Upstox. Consolidated: the company with its \
+        subsidiaries.";
+    /// A figure that was not given.
+    pub const NOT_GIVEN: &str = "not given";
+
+    /// `+12.5% on a year ago`.
+    #[must_use]
+    pub fn on_a_year_ago(percent: Decimal) -> String {
+        format!("{}% on a year ago", en_in::signed(percent, 1))
+    }
+
+    /// Over the latest period: `Latest, to Sep 2026`.
+    #[must_use]
+    pub fn latest(period: &str) -> String {
+        format!("Latest, to {period}")
+    }
+
+    // Events.
+    /// Still to come.
+    pub const COMING: &str = "Coming up";
+    /// Nothing is.
+    pub const NOTHING_COMING: &str = "Nothing announced in the last month.";
+    /// Already happened.
+    pub const PAST: &str = "Past month";
+    /// With no day.
+    pub const UNDATED: &str = "No date given";
+    /// What NSE changed.
+    pub const REPLACED: &str = "Changed or taken back by NSE";
+    /// How to read it.
+    pub const REPLACED_DETAIL: &str = "Don't count these with the ones above.";
+    /// An event's column.
+    pub const WHAT: &str = "What";
+    /// An event's day.
+    pub const DAY: &str = "Day";
+    /// Where they come from.
+    pub const EVENTS_NOTE: &str = "From NSE's daily files of the last month. For a dividend, split \
+        or bonus the day is the ex-day: buy before it to get it.";
+    /// A company's action of another kind.
+    pub const ACTION: &str = "Company action";
+    /// A board meeting.
+    pub const MEETING: &str = "Board meeting";
+    /// One for results.
+    pub const MEETING_FOR_RESULTS: &str = "Board meeting for results";
+    /// Results were sent in.
+    pub const RESULTS_SENT: &str = "Results sent in";
+    /// Between two things an action does.
+    pub const AND: &str = " and ";
+    /// Between the parts of an event's line.
+    pub const JOIN: &str = ", ";
+
+    /// What an action does, by the engine's code.
+    #[must_use]
+    pub fn does(code: &str) -> Option<&'static str> {
+        Some(match code {
+            "dividend" => "Dividend",
+            "distribution" => "Payout",
+            "split" => "Split",
+            "consolidation" => "Shares merged into fewer",
+            "bonus" => "Bonus shares",
+            "rights" => "Rights issue",
+            "buy_back" => "Buy-back",
+            "capital_reduction" => "Capital reduction",
+            "restructure" => "Merger or demerger",
+            "shareholders_meeting" => "Shareholders' meeting",
+            _ => return None,
+        })
+    }
+
+    /// `₹5.00 a share`.
+    #[must_use]
+    pub fn pays(amount: Decimal) -> String {
+        let places = amount.normalize().scale().max(2);
+        format!("{} a share", en_in::rupees(amount, places))
+    }
+
+    /// `2 shares become 10`.
+    #[must_use]
+    pub fn become_shares(before: Decimal, after: Decimal) -> String {
+        let (before, after) = (before.normalize(), after.normalize());
+        if before == Decimal::ONE {
+            format!("1 share becomes {after}")
+        } else {
+            format!("{before} shares become {after}")
+        }
+    }
+
+    /// `record day 10 Dec 2026`.
+    #[must_use]
+    pub fn record_day(day: Date) -> String {
+        format!("record day {}", en_in::date(day))
+    }
+
+    /// `moved from 18 Jan 2027`.
+    #[must_use]
+    pub fn moved_from(day: Date) -> String {
+        format!("moved from {}", en_in::date(day))
+    }
+
+    // Delivery.
+    /// The latest day's.
+    pub const DELIVERED: &str = "Delivered";
+    /// Shares traded.
+    pub const TRADED: &str = "Traded";
+    /// Of the whole month.
+    pub const MONTH: &str = "Past month";
+    /// What it means.
+    pub const DELIVERY_NOTE: &str = "The part of a day's trading that was delivered to buyers, not \
+        closed the same day. From NSE's daily files.";
+    /// It did not trade.
+    pub const NO_TRADES: &str = "No trading in the last month";
+    /// Of which series.
+    pub const NO_TRADES_DETAIL: &str = "NSE's files of the last month don't have this share.";
+
+    /// `Files not in yet: 29 Dec.`
+    #[must_use]
+    pub fn missing_days(days: &str) -> String {
+        format!("Files not in yet: {days}.")
+    }
+
+    /// `Files not in yet: 9 days.`
+    #[must_use]
+    pub fn missing_count(days: usize) -> String {
+        format!("Files not in yet: {days} days.")
+    }
+}
+
+/// Words for the morning brief: what a local AI model made of the day's
+/// events and news. Nothing acts on it, and no words here say that it does.
+pub mod brief {
+    // The brief.
+    /// Nothing that usually moves prices.
+    pub const USUAL: &str = "Usual day";
+    /// Something that may.
+    pub const RAISED: &str = "Raised risk";
+    /// Something that often does.
+    pub const HIGH: &str = "High risk";
+    /// Beside the risk.
+    pub const RISK_DETAIL: &str = "How much today's events and news may move prices.";
+    /// Over the stretches.
+    pub const PAUSES: &str = "When it would wait before a new trade";
+    /// There are none.
+    pub const NO_PAUSES: &str = "It sees no reason to wait today.";
+    /// The whole market.
+    pub const MARKET: &str = "All shares";
+    /// Over the strategies it would leave on.
+    pub const PLAYBOOKS: &str = "Saved strategies it would leave on";
+    /// Over what it was written from.
+    pub const SOURCES: &str = "Written from";
+    /// There was nothing.
+    pub const NO_SOURCES: &str = "No planned events or news were found for these shares.";
+    /// Under every brief.
+    pub const NOTE: &str = "An AI wrote this from the news, and it can be wrong. It is for you to \
+        read: FlintTrade does not act on it, and your strategies and orders run as before.";
+    /// Between two names.
+    pub const JOIN: &str = ", ";
+
+    /// `09:30 to 15:30`.
+    #[must_use]
+    pub fn from_until(from: &str, until: &str) -> String {
+        format!("{from} to {until}")
+    }
+
+    /// `Written by qwen, 30 Dec 2026, 08:50 IST`.
+    #[must_use]
+    pub fn written(model: &str, at: &str) -> String {
+        format!("Written by {model}, {at}")
+    }
+
+    // What FlintTrade could not find out.
+    /// Rate decisions and the budget are never known.
+    pub const NO_CALENDAR: &str = "FlintTrade doesn't know the days of rate decisions, the budget \
+        and other economic news. Check those yourself.";
+    /// Some of NSE's files could not be read.
+    pub const NO_EVENTS: &str = "Not all of NSE's files could be read, so a board meeting or an \
+        ex-date may be missing.";
+    /// No Upstox account is signed in.
+    pub const NEWS_SIGN_IN: &str = "There is no news in it: the news comes from Upstox. Sign in to \
+        an Upstox account under Settings, Brokers.";
+    /// Upstox did not give the news.
+    pub const NO_NEWS: &str = "There is no news in it: Upstox is busy or not answering.";
+
+    /// What the lack of `code` means, by the engine's code.
+    #[must_use]
+    pub fn missing(code: &str) -> Option<&'static str> {
+        Some(match code {
+            "economic_calendar" => NO_CALENDAR,
+            "company_events" => NO_EVENTS,
+            "news_sign_in" => NEWS_SIGN_IN,
+            "news_busy" | "news" => NO_NEWS,
+            _ => return None,
+        })
+    }
+
+    // Writing one.
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to have a brief written.";
+    /// Before the first one of a day.
+    pub const NONE_YET: &str = "No brief for today yet";
+    /// What it does.
+    pub const NONE_YET_DETAIL: &str = "An AI model on your own computer can read today's planned \
+        events and the news on your shares, and sum them up before you trade.";
+    /// Over the choice of shares.
+    pub const NEW: &str = "Write a new one";
+    /// Over the choice for the first one.
+    pub const SHARES_OF: &str = "Shares to read about";
+    /// The list has no shares.
+    pub const NO_SHARES: &str = "This watchlist has no NSE shares, so the brief covers only the \
+        day's index expiries.";
+    /// Gathers the events and news; nothing leaves the computer for a model.
+    pub const GATHER: &str = "Gather today's news";
+    /// While it does.
+    pub const GATHERING: &str = "Gathering today's events and news…";
+    /// Why it takes long.
+    pub const GATHERING_DETAIL: &str = "The first time can take up to a minute.";
+    /// Over what would be sent.
+    pub const SENT: &str = "What will be sent";
+    /// Shows the text itself.
+    pub const FULL_TEXT: &str = "Show the full text";
+    /// Goes back to the choice of shares.
+    pub const BACK: &str = "Change the shares";
+    /// While the model writes.
+    pub const CHECKING: &str = "Checking the answer…";
+    /// The model ran out of room.
+    pub const CUT: &str = "The model ran out of room before it finished. Load it with a longer \
+        context in Unsloth Studio, or pick a shorter watchlist.";
+    /// It is too late for today.
+    pub const CLOSED: &str = "A brief can be written on a weekday, until the market closes at \
+        15:30.";
+    /// Another question was written since.
+    pub const OLD: &str = "This news is out of date now. Gather it again.";
+    /// A share is not listed.
+    pub const NOT_LISTED: &str = "NSE doesn't list one of these shares any more. Take it off the \
+        watchlist, or pick another one.";
+    /// The answer can't be used.
+    pub const NOT_USABLE: &str = "The model's answer can't be used, so nothing was kept. Try a \
+        larger model.";
+    /// It could not be done now.
+    pub const LATER: &str = "This couldn't be done now. Try again in a minute.";
+    /// This session or engine can't.
+    pub const NEVER: &str = "Your sign-in or this version of FlintTrade can't write a brief.";
+
+    /// `12 shares of Morning.`
+    #[must_use]
+    pub fn shares_of(count: usize, list: &str) -> String {
+        if count == 1 {
+            format!("1 share of {list}.")
+        } else {
+            format!("{count} shares of {list}.")
+        }
+    }
+
+    /// `The first 30 of 42 shares of Morning.`
+    #[must_use]
+    pub fn first_of(most: usize, count: usize, list: &str) -> String {
+        format!("The first {most} of {count} shares of {list}.")
+    }
+
+    /// The model's answer can't be used, with the engine's reason.
+    #[must_use]
+    pub fn not_usable(why: &str) -> String {
+        format!(
+            "The model's answer can't be used ({why}), so nothing was kept. Try a larger model."
+        )
+    }
+
+    /// Where it goes and what goes with it.
+    #[must_use]
+    pub fn sent_to(address: &str) -> String {
+        format!(
+            "FlintTrade sends this to Unsloth Studio at {address}, with the names of your saved \
+             strategies. The model gets no tools and can't place orders."
+        )
+    }
+
+    /// While the model answers.
+    #[must_use]
+    pub fn writing(model: &str) -> String {
+        format!("{model} is reading and writing the brief")
+    }
+}
+
+/// Words for the Scanner widget: NSE's shares ranked by their live prices.
+pub mod scanner {
+    // Its lists.
+    /// The day's change.
+    pub const MOVERS: &str = "Movers";
+    /// Up most.
+    pub const GAINERS: &str = "Gainers";
+    /// Down most.
+    pub const LOSERS: &str = "Losers";
+    /// The open against the previous close.
+    pub const GAPS: &str = "Gaps";
+    /// Opened above it.
+    pub const GAP_UP: &str = "Opened up";
+    /// Opened below it.
+    pub const GAP_DOWN: &str = "Opened down";
+    /// More traded than usual.
+    pub const VOLUME: &str = "Unusual volume";
+    /// Rupees traded.
+    pub const TURNOVER: &str = "Turnover";
+    /// Near the day's high or low.
+    pub const DAY_RANGE: &str = "Day's range";
+    /// Its high.
+    pub const NEAR_DAY_HIGH: &str = "Near day's high";
+    /// Its low.
+    pub const NEAR_DAY_LOW: &str = "Near day's low";
+    /// Near the year's high or low.
+    pub const YEAR_RANGE: &str = "Year's range";
+    /// Its high.
+    pub const NEAR_YEAR_HIGH: &str = "Near year's high";
+    /// Its low.
+    pub const NEAR_YEAR_LOW: &str = "Near year's low";
+
+    // Its columns.
+    /// The share.
+    pub const SHARE: &str = "Share";
+    /// The last price.
+    pub const PRICE: &str = "Price";
+    /// The day's change.
+    pub const CHANGE: &str = "Change";
+    /// Shares traded.
+    pub const TRADED: &str = "Volume";
+    /// The open against the previous close.
+    pub const GAP: &str = "Gap";
+    /// Today's volume against a usual whole day's.
+    pub const USUAL_DAYS: &str = "Usual day";
+    /// How far below the high.
+    pub const BELOW_HIGH: &str = "Below high";
+    /// How far above the low.
+    pub const ABOVE_LOW: &str = "Above low";
+    /// The price is the high or the low itself.
+    pub const AT_IT: &str = "at it now";
+    /// A figure that was not given.
+    pub const NOT_GIVEN: &str = "not given";
+    /// The price is the highest allowed today.
+    pub const AT_UPPER: &str = "at upper limit";
+    /// The price is the lowest allowed today.
+    pub const AT_LOWER: &str = "at lower limit";
+
+    // What narrows it.
+    /// Only shares with futures and options.
+    pub const DERIVATIVES: &str = "F&O shares only";
+    /// Opens the filters.
+    pub const FILTER: &str = "Filter";
+    /// The lowest price's box.
+    pub const LOWEST: &str = "Price from, ₹";
+    /// The highest price's box.
+    pub const HIGHEST: &str = "Price up to, ₹";
+    /// The turnover's box.
+    pub const LEAST: &str = "Traded from, ₹ crore";
+    /// Uses what was typed.
+    pub const APPLY: &str = "Apply";
+    /// Drops the filters.
+    pub const CLEAR: &str = "Clear";
+    /// A box that holds no number.
+    pub const BAD_NUMBER: &str = "Type a number, or leave it empty.";
+    /// The highest price is below the lowest.
+    pub const BAD_RANGE: &str = "This is below the lowest price.";
+    /// Between two filters or counts.
+    pub const JOIN: &str = ", ";
+    /// Asks for more rows.
+    pub const MORE: &str = "Show more";
+
+    /// `from ₹100 to ₹500`.
+    #[must_use]
+    pub fn between(low: &str, high: &str) -> String {
+        format!("from {low} to {high}")
+    }
+
+    /// `from ₹100`.
+    #[must_use]
+    pub fn from_price(low: &str) -> String {
+        format!("from {low}")
+    }
+
+    /// `up to ₹500`.
+    #[must_use]
+    pub fn up_to(high: &str) -> String {
+        format!("up to {high}")
+    }
+
+    /// `with at least 10.0 Cr traded`.
+    #[must_use]
+    pub fn traded_least(amount: &str) -> String {
+        format!("with at least {amount} traded")
+    }
+
+    /// `Showing only shares from ₹100.`
+    #[must_use]
+    pub fn only(filters: &str) -> String {
+        format!("Showing only shares {filters}.")
+    }
+
+    // What the list is.
+    /// `Prices of 10:30:00 IST`.
+    #[must_use]
+    pub fn at_time(time: &str) -> String {
+        format!("Prices of {time}")
+    }
+
+    /// `Prices of 29 Dec 2026, the last trading day`.
+    #[must_use]
+    pub fn of_day(day: &str) -> String {
+        format!("Prices of {day}, the last trading day")
+    }
+
+    /// `1,200 did not trade`.
+    #[must_use]
+    pub fn untraded(count: &str) -> String {
+        format!("{count} did not trade")
+    }
+
+    /// `3 without the figures for it, or with a split or bonus that day`.
+    #[must_use]
+    pub fn unknown(count: &str) -> String {
+        format!("{count} without the figures for it, or with a split or bonus that day")
+    }
+
+    /// `40 by your filter`.
+    #[must_use]
+    pub fn filtered(count: &str) -> String {
+        format!("{count} by your filter")
+    }
+
+    /// `Not ranked: 1,200 did not trade.`
+    #[must_use]
+    pub fn left_out(counts: &str) -> String {
+        format!("Not ranked: {counts}.")
+    }
+
+    /// NSE's corporate actions could not be read.
+    pub const NO_ACTIONS: &str = "NSE's list of splits and bonuses couldn't be read, so a share \
+        that split today can look like a big fall.";
+    /// NSE's year ranges could not be read.
+    pub const NO_YEAR: &str = "NSE's highs and lows of the year couldn't be read, so this list \
+        can't be made now.";
+    /// NSE's daily volumes could not be read.
+    pub const NO_USUAL: &str = "NSE's volumes of the past month couldn't be read, so this list \
+        can't be made now.";
+
+    /// What the lack of `code` means, by the engine's code.
+    #[must_use]
+    pub fn missing(code: &str) -> Option<&'static str> {
+        Some(match code {
+            "corporate_actions" => NO_ACTIONS,
+            "year_range" => NO_YEAR,
+            "usual_volume" => NO_USUAL,
+            _ => return None,
+        })
+    }
+
+    /// Under every list.
+    pub const NOTE: &str = "NSE shares, from Upstox, read again every 15 seconds while the market \
+        is open. Click a share to show it in the widgets of this one's colour. A list is not \
+        advice.";
+    /// Under the volume list.
+    pub const VOLUME_NOTE: &str = "2.0× means twice as many shares traded today as on a usual \
+        whole day of the past month.";
+
+    // Why there is no list.
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to rank NSE's shares.";
+    /// While the first list is on its way.
+    pub const READING: &str = "Reading NSE's shares…";
+    /// Why it takes long.
+    pub const READING_DETAIL: &str = "The first list of a day can take some seconds.";
+    /// While the usual volumes are worked out.
+    pub const PREPARING: &str = "Working out a usual day…";
+    /// Why it takes long.
+    pub const PREPARING_DETAIL: &str = "NSE's volumes of the past month are being downloaded. \
+        This can take a minute, once a day.";
+    /// No Upstox account is signed in.
+    pub const SIGN_IN: &str = "The scanner needs Upstox";
+    /// How to.
+    pub const SIGN_IN_DETAIL: &str = "The live prices of every NSE share come from Upstox. Sign in \
+        to an Upstox account under Settings, Brokers.";
+    /// It could not be read now.
+    pub const LATER: &str = "Couldn't read the prices now";
+    /// What happens.
+    pub const LATER_DETAIL: &str = "Upstox or NSE is busy or not answering. This tries again by \
+        itself.";
+    /// A newer list could not be read.
+    pub const STALE: &str = "Newer prices couldn't be read. This tries again by itself.";
+    /// This session or engine can't.
+    pub const NEVER: &str = "This can't be read here";
+    /// Why.
+    pub const NEVER_DETAIL: &str = "Your sign-in or this version of FlintTrade doesn't allow it.";
+    /// The list is empty.
+    pub const NOTHING: &str = "No shares in this list";
+    /// Why.
+    pub const NOTHING_DETAIL: &str = "None fits it at the moment.";
+    /// Why, with a filter on.
+    pub const NOTHING_FILTERED_DETAIL: &str = "None fits it and your filter at the moment.";
+}
+
 /// Words for testing a strategy on past prices.
 pub mod strategy_test {
     use crate::en_in;
@@ -5776,6 +6776,28 @@ pub mod strategy_test {
     #[must_use]
     pub fn on(candles: u64, from: &str, to: &str) -> String {
         format!("{} candles, {from} to {to}", count(candles))
+    }
+    /// A price move that was nobody's profit or loss.
+    #[must_use]
+    pub fn price_break(day: &str, causes: &[String]) -> String {
+        format!(
+            "On {day} the share's price moved for a reason NSE gives as \u{201c}{}\u{201d}. The \
+                test counts that move as a profit or loss, though no holder made or lost it.",
+            causes.join(", ")
+        )
+    }
+    /// Moves that may be the same and could not be looked up.
+    #[must_use]
+    pub fn breaks_not_checked(days: usize) -> String {
+        if days == 1 {
+            "One large overnight move could not be checked for a demerger or a rights issue."
+                .to_owned()
+        } else {
+            format!(
+                "{days} large overnight moves could not be checked for a demerger or a rights \
+                    issue."
+            )
+        }
     }
     /// Always with the result.
     pub const NO_CHARGES: &str = "These trades have no charges and no slippage. They are for \
@@ -9351,6 +10373,9 @@ mod tests {
             desk::WIDGET_ORDERS,
             desk::WIDGET_WATCHLISTS,
             desk::WIDGET_NEWS,
+            desk::WIDGET_COMPANY,
+            desk::WIDGET_SCANNER,
+            desk::WIDGET_BRIEF,
             desk::WIDGET_HEATMAP,
             desk::WIDGET_ASSISTANT,
             desk::WIDGET_POMODORO,
@@ -10658,6 +11683,14 @@ mod tests {
             d::STORAGE_DETAIL,
             d::TICKS_DETAIL,
             d::TICKS_OFF_DETAIL,
+            d::RECORDER_DETAIL,
+            d::RECORDER_DISK_LOW,
+            d::RECORDER_FULL,
+            d::RECORDER_NOT_WRITTEN,
+            d::RECORDER_NOT_PACKED,
+            d::RECORDER_SETTINGS,
+            d::RECORDER_LIMIT_DETAIL,
+            d::RECORDER_NOT_CHANGED,
             d::FAULT_FEED,
             d::FAULT_WRITE,
             d::FAULT_TIME,
@@ -10741,10 +11774,14 @@ mod tests {
                 assert!(!word.to_lowercase().contains(american), "{word}");
             }
         }
-        // The part reads and never writes, and makes up no data.
+        // The part changes the recorder alone, and makes up no data.
         assert!(d::READ_ONLY_NOTE.contains("nothing here sends an order"));
         assert!(d::NEEDS_ENGINE_DETAIL.contains("Nothing is shown until then"));
         assert_eq!(d::count(147_900), "1,47,900");
+        assert_eq!(d::gigabytes(0), "0 GB");
+        assert_eq!(d::gigabytes(9_000_000), "Under 0.1 GB");
+        assert_eq!(d::room(1_240_000_000, 20_000_000_000), "1.2 GB of 20 GB");
+        assert_eq!(d::days_kept(1, "29 Dec 2026"), "1 day, 29 Dec 2026");
         assert_eq!(d::bars_of(3, 4), "3 of 4 bars");
         assert_eq!(d::missing(1), "1 bar missing");
         assert_eq!(d::missing(2), "2 bars missing");

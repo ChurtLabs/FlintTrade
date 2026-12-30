@@ -42,7 +42,7 @@ use gpui_kit::{Context, Subscription, Task};
 use zeroize::Zeroizing;
 
 use crate::logbook;
-use client::{Client, LinkError, Session, SignInError, Snapshot};
+use client::{Client, LinkError, Missing, Session, SignInError, Snapshot};
 use first_run::Need;
 use flinttrade_desk_core::first_run;
 use http::{Address, AddressRefused};
@@ -63,6 +63,9 @@ pub struct EngineLink {
     generation: u64,
     busy: Option<Task<()>>,
     looking: Option<Task<()>>,
+    /// What this install does not have, asked once per sign-in.
+    missing: Missing,
+    asking_missing: Option<Task<()>>,
     _on_quit: Subscription,
 }
 
@@ -98,6 +101,8 @@ impl EngineLink {
             generation: 0,
             busy: None,
             looking: None,
+            missing: Missing::default(),
+            asking_missing: None,
             _on_quit: on_quit,
         }
     }
@@ -385,6 +390,7 @@ impl EngineLink {
                 self.session = Some(Arc::new(session));
                 self.generation += 1;
                 self.state = LinkState::Checking;
+                self.ask_missing(cx);
                 self.refresh(cx);
             }
             Err(error) => {
@@ -411,6 +417,29 @@ impl EngineLink {
                 };
             }
         }
+    }
+
+    /// The parts of FlintTrade this install does not have, as last asked.
+    #[must_use]
+    pub const fn missing(&self) -> Missing {
+        self.missing
+    }
+
+    fn ask_missing(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(reader) = self.reader() else {
+            return;
+        };
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.missing(&reader.session) });
+        self.asking_missing = Some(cx.spawn(async move |this, cx| {
+            let missing = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.asking_missing = None;
+                this.missing = missing;
+                cx.notify();
+            });
+        }));
     }
 
     /// Signs out: forgets the session at once and asks the engine to retire

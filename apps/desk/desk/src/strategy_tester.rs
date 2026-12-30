@@ -23,6 +23,7 @@ use flinttrade_view::engine::{
     DownloadState, PriceShare, ScriptDownload, ScriptEnd, StrategyTest, TestComparison, TestLabel,
     TestResult, TestSide, TestState, TestTrade,
 };
+use flinttrade_view::evaluation::day_words;
 use flinttrade_view::words::strategy_test as w;
 use gpui_kit::*;
 
@@ -693,6 +694,21 @@ fn found(b: &mut Builder, result: &TestResult) {
             Tone::Warn,
         );
     }
+    if let Some(breaks) = &result.prices.breaks {
+        for (i, found) in breaks.found.iter().enumerate() {
+            b.small(
+                &format!("break-{i}"),
+                w::price_break(&day_words(&found.day), &found.causes),
+                Tone::Warn,
+            );
+        }
+        if !breaks.not_checked.is_empty() {
+            b.quiet(
+                "breaks-not-checked",
+                w::breaks_not_checked(breaks.not_checked.len()),
+            );
+        }
+    }
     for (i, (why, n)) in result.skipped.iter().chain(&result.refused).enumerate() {
         b.small(
             &format!("left-out-{i}"),
@@ -929,6 +945,28 @@ mod tests {
             panic!("no differences");
         };
         assert!(!table.rows[0][1].text.is_empty() && table.rows[0][2].text.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_fall_that_was_nobodys_loss_is_said_before_the_trades() {
+        let shown = page(|b| {
+            found(
+                b,
+                &result(
+                    r#","prices":{"rescaled":0,"breaks":{"found":[{"day":"2026-12-11","causes":["DEMERGER"]}],"not_checked":["2026-12-14"]}}"#,
+                ),
+            );
+        });
+        let Some(Part::Text { text, .. }) = part(&shown, "break-0") else {
+            panic!("no warning");
+        };
+        assert!(
+            text.contains("11 Dec 2026") && text.contains("DEMERGER"),
+            "{text}"
+        );
+        assert!(part(&shown, "breaks-not-checked").is_some());
+        let at = |id: &str| shown.blocks.iter().position(|b| b.id == id);
+        assert!(at("break-0") < at("trades"));
     }
 
     #[::core::prelude::v1::test]

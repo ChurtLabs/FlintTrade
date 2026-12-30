@@ -4,19 +4,23 @@
 //!
 //! It replaces the React terminal's Data settings page and its Local data
 //! panel, and the read half of its dataset controls; `docs/desk-data.md`
-//! lists what was kept, merged and cut. Four reads, with the session the
-//! System section signs in with, and nothing written:
+//! lists what was kept, merged and cut. Five reads, with the session the
+//! System section signs in with:
 //!
 //! - `GET /api/v1/health`: the stores and the disk, as System shows them;
 //! - `GET /api/v1/data/ticks/status`: tick capture's state, counts and
 //!   symbols;
+//! - `GET /api/v1/data/recorder`: the price recorder, shown in place of tick
+//!   capture by an engine that has one;
 //! - `GET /v1/historify/bars/summary`: the local price store, by bar
 //!   length;
 //! - `GET /api/v1/data/datasets`: the recorded histories and the native
 //!   feeds.
 //!
-//! None of these downloads, records, compacts or deletes anything, and
-//! nothing here sends, changes or cancels an order. The storage folders,
+//! The one write is `PUT /api/v1/data/recorder`: on, off, or the room it may
+//! take. A limit that would delete recorded days takes a second press. None
+//! of the rest downloads, compacts or deletes anything, and nothing here
+//! sends, changes or cancels an order. The storage folders,
 //! dataset leases, the download list, history downloads, expired option
 //! chains and backups stay in the terminal for now. Without a session
 //! (signed out, engine not running) the section says so and shows no
@@ -27,10 +31,11 @@ use flinttrade_screens::tracking::{
     board::{Cell, Table},
     page::Look,
 };
-use flinttrade_view::data::{Data, DatasetRow, StoreRow, TickCapture};
+use flinttrade_view::data::{self, Data, DatasetRow, StoreRow, TickCapture};
 use flinttrade_view::en_in;
+use flinttrade_view::engine::Recorder;
 use flinttrade_view::system::{Line, Tone};
-use flinttrade_view::words::data as w;
+use flinttrade_view::words::{data as w, desk};
 use gpui_kit::*;
 
 use super::{SettingsView, engine_part, later, press};
@@ -51,6 +56,28 @@ pub struct DataRead {
     unreadable: bool,
     reading: Option<Task<()>>,
     poll: Option<Task<()>>,
+    /// The person's last word on the recorder.
+    recorder: RecorderAsk,
+}
+
+/// A change of the price recorder: what it waits for, and how it went.
+#[derive(Default)]
+struct RecorderAsk {
+    /// A limit that deletes days, until the person agrees or not.
+    sure: Option<u64>,
+    /// On its way to the engine.
+    sending: Option<Task<()>>,
+    /// The last one was not taken.
+    failed: bool,
+}
+
+/// What the recorder's buttons post, after [`press::RECORDER`].
+mod id {
+    pub const ON: &str = "on";
+    pub const OFF: &str = "off";
+    pub const LIMIT: &str = "limit:";
+    pub const DELETE: &str = "delete";
+    pub const KEEP: &str = "keep";
 }
 
 impl SettingsView {
@@ -62,6 +89,7 @@ impl SettingsView {
             self.data.reading = None;
             self.data.read = None;
             self.data.unreadable = false;
+            self.data.recorder = RecorderAsk::default();
             return;
         }
         if self.data.poll.is_some() {
@@ -96,8 +124,87 @@ impl SettingsView {
                 self.data.read = None;
                 self.data.reading = None;
                 self.data.unreadable = false;
+                self.data.recorder = RecorderAsk::default();
             }
         }
+    }
+
+    /// The recorder as last read.
+    fn recorder_read(&self) -> Option<&Recorder> {
+        let (_, snapshot) = self.data.read.as_ref()?;
+        snapshot.recorder.as_ref()?.read()
+    }
+
+    /// A press of one of the recorder's buttons.
+    pub(super) fn press_recorder(&mut self, pressed: &str, cx: &mut Context<'_, Self>) {
+        let Some(now) = self.recorder_read() else {
+            return;
+        };
+        if self.data.recorder.sending.is_some() {
+            return;
+        }
+        if let Some(limit) = pressed.strip_prefix(id::LIMIT) {
+            let Ok(limit) = limit.parse::<u64>() else {
+                return;
+            };
+            if limit == now.limit_bytes {
+                self.data.recorder.sure = None;
+            } else if data::deletes(now, limit) {
+                self.data.recorder.sure = Some(limit);
+            } else {
+                self.send_recorder(None, Some(limit), cx);
+            }
+            cx.notify();
+            return;
+        }
+        match pressed {
+            id::ON | id::OFF => {
+                let on = pressed == id::ON;
+                if now.enabled != on {
+                    self.send_recorder(Some(on), None, cx);
+                }
+            }
+            id::DELETE => {
+                if let Some(limit) = self.data.recorder.sure {
+                    self.send_recorder(None, Some(limit), cx);
+                }
+            }
+            id::KEEP => self.data.recorder.sure = None,
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn send_recorder(
+        &mut self,
+        enabled: Option<bool>,
+        limit: Option<u64>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(reader) = self.data_reader(cx) else {
+            return;
+        };
+        let generation = reader.generation;
+        self.data.recorder.sure = None;
+        self.data.recorder.failed = false;
+        // An older read would show the recorder as it was.
+        self.data.reading = None;
+        let job = cx
+            .background_executor()
+            .spawn(async move { reader.client.set_recorder(&reader.session, enabled, limit) });
+        self.data.recorder.sending = Some(cx.spawn(async move |this, cx| {
+            let answer = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.data.recorder.sending = None;
+                match (answer, &mut this.data.read) {
+                    (Ok(part @ Part::Read(_)), Some((g, snapshot))) if *g == generation => {
+                        snapshot.recorder = Some(part);
+                    }
+                    _ => this.data.recorder.failed = true,
+                }
+                this.read_data(cx);
+            });
+        }));
     }
 
     /// The reader for a request, or `None` with the link asked to look
@@ -190,7 +297,7 @@ impl SettingsView {
             b.warning("data-unreadable", w::UNREADABLE);
         }
         match snapshot {
-            Some(snapshot) => snapshot_parts(b, snapshot),
+            Some(snapshot) => snapshot_parts(b, snapshot, &self.data.recorder),
             None => {
                 b.quiet("data-reading", w::READING);
             }
@@ -238,12 +345,16 @@ fn signed_out(b: &mut Builder, state: LinkState) {
         );
 }
 
-/// The figures, the storage, tick capture, the price store and the
-/// datasets, as read.
-fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot) {
+/// The figures, the storage, the recorder or tick capture, the price store
+/// and the datasets, as read.
+fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot, ask: &RecorderAsk) {
     let model = Data {
         health: Some(&snapshot.health),
-        ticks: snapshot.ticks.read(),
+        // The recorder is told in its own part.
+        ticks: snapshot
+            .ticks
+            .read()
+            .filter(|_| snapshot.recorder.is_none()),
         store: snapshot.store.read(),
         datasets: snapshot.datasets.read(),
     };
@@ -251,24 +362,41 @@ fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot) {
     if !tiles.is_empty() {
         b.tiles("data-tiles", &tiles);
     }
+    if let Some(recorder) = &snapshot.recorder {
+        b.heading("recorder", w::RECORDER, None)
+            .quiet("recorder-detail", w::RECORDER_DETAIL);
+        match recorder {
+            Part::Read(now) => recorder_part(b, now, ask),
+            Part::NotAllowed => {
+                b.quiet("recorder-refused", w::NOT_ALLOWED);
+            }
+            Part::NotOpen => {
+                b.quiet("recorder-closed", w::NOT_OPEN);
+            }
+        }
+    }
     b.heading("storage", w::STORAGE_HEADING, None)
         .quiet("storage-detail", w::STORAGE_DETAIL)
         .line_list("storage-lines", &model.storage());
 
-    b.heading("ticks", w::TICKS_HEADING, None)
-        .quiet("ticks-detail", w::TICKS_DETAIL);
-    match (&snapshot.ticks, model.tick_capture()) {
-        (Part::Read(_), Some(capture)) => tick_part(b, &capture),
-        (Part::NotAllowed, _) => {
-            b.quiet("ticks-refused", w::NOT_ALLOWED);
-        }
-        _ => {
-            b.quiet("ticks-closed", w::NOT_OPEN);
+    if snapshot.recorder.is_none() {
+        b.heading("ticks", w::TICKS_HEADING, None)
+            .quiet("ticks-detail", w::TICKS_DETAIL);
+        match (&snapshot.ticks, model.tick_capture()) {
+            (Part::Read(_), Some(capture)) => tick_part(b, &capture),
+            (Part::NotAllowed, _) => {
+                b.quiet("ticks-refused", w::NOT_ALLOWED);
+            }
+            _ => {
+                b.quiet("ticks-closed", w::NOT_OPEN);
+            }
         }
     }
 
-    b.heading("store", w::STORE_HEADING, None)
-        .quiet("store-detail", w::STORE_DETAIL);
+    if snapshot.store != Part::NotOpen {
+        b.heading("store", w::STORE_HEADING, None)
+            .quiet("store-detail", w::STORE_DETAIL);
+    }
     match &snapshot.store {
         Part::Read(_) => {
             let rows = model.store_rows();
@@ -281,13 +409,14 @@ fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot) {
         Part::NotAllowed => {
             b.quiet("store-refused", w::NOT_ALLOWED);
         }
-        Part::NotOpen => {
-            b.quiet("store-closed", w::NOT_OPEN);
-        }
+        // This version keeps none.
+        Part::NotOpen => {}
     }
 
-    b.heading("datasets", w::DATASETS_HEADING, None)
-        .quiet("datasets-detail", w::DATASETS_DETAIL);
+    if snapshot.datasets != Part::NotOpen {
+        b.heading("datasets", w::DATASETS_HEADING, None)
+            .quiet("datasets-detail", w::DATASETS_DETAIL);
+    }
     match &snapshot.datasets {
         Part::Read(_) => {
             let rows = model.dataset_rows();
@@ -301,9 +430,67 @@ fn snapshot_parts(b: &mut Builder, snapshot: &DataSnapshot) {
         Part::NotAllowed => {
             b.quiet("datasets-refused", w::NOT_ALLOWED);
         }
-        Part::NotOpen => {
-            b.quiet("datasets-closed", w::NOT_OPEN);
-        }
+        // This version keeps none.
+        Part::NotOpen => {}
+    }
+}
+
+/// The price recorder: its state, the switch, its counts and faults, and the
+/// room it may take.
+fn recorder_part(b: &mut Builder, now: &Recorder, ask: &RecorderAsk) {
+    let shown = data::recorder(now);
+    let busy = ask.sending.is_some();
+    let choice = |name: &str, label: &str, chosen: bool| {
+        let look = if chosen { Look::Primary } else { Look::Outline };
+        button(&format!("{}{name}", press::RECORDER), label, look, busy)
+    };
+    b.text("recorder-state", shown.state, state_tone(shown.tone))
+        .controls(
+            "recorder-switch",
+            vec![
+                choice(id::ON, desk::ON, now.enabled),
+                choice(id::OFF, desk::OFF, !now.enabled),
+            ],
+        );
+    if ask.failed {
+        b.warning("recorder-failed", w::RECORDER_NOT_CHANGED);
+    }
+    for (i, fault) in shown.faults.iter().enumerate() {
+        b.warning(&format!("recorder-fault-{i}"), *fault);
+    }
+    b.line_list("recorder-lines", &shown.lines);
+    let mut limits = data::LIMITS.to_vec();
+    if !limits.contains(&now.limit_bytes) {
+        limits.push(now.limit_bytes);
+        limits.sort_unstable();
+    }
+    b.quiet("recorder-limit", w::RECORDER_LIMIT)
+        .controls(
+            "recorder-limits",
+            limits
+                .into_iter()
+                .map(|limit| {
+                    choice(
+                        &format!("{}{limit}", id::LIMIT),
+                        &w::gigabytes(limit),
+                        limit == now.limit_bytes,
+                    )
+                })
+                .collect(),
+        )
+        .quiet("recorder-limit-detail", w::RECORDER_LIMIT_DETAIL);
+    if let Some(limit) = ask.sure {
+        let sure = now.used_bytes.map_or_else(
+            || w::RECORDER_LIMIT_DETAIL.to_owned(),
+            |used| w::sure(used, limit),
+        );
+        b.warning("recorder-sure", sure).controls(
+            "recorder-agree",
+            vec![
+                choice(id::DELETE, w::RECORDER_DELETE, false),
+                choice(id::KEEP, w::RECORDER_KEEP, true),
+            ],
+        );
     }
 }
 
@@ -385,6 +572,37 @@ fn dataset_list(b: &mut Builder, rows: &[DatasetRow]) {
 mod tests {
     use super::*;
     use flinttrade_screens::tracking::page::Part as Block;
+
+    fn recorder(used: u64) -> Recorder {
+        serde_json::from_value(serde_json::json!({
+            "enabled": true, "limit_bytes": 20_000_000_000_u64, "state": "recording",
+            "written": 5, "dropped": 0, "used_bytes": used, "days": ["2026-12-29"]
+        }))
+        .expect("a recorder")
+    }
+
+    fn ids(ask: &RecorderAsk) -> Vec<String> {
+        let mut b = Builder::window();
+        recorder_part(&mut b, &recorder(9_000_000_000), ask);
+        b.finish().blocks.into_iter().map(|b| b.id).collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_limit_that_deletes_days_asks_first() {
+        assert!(!ids(&RecorderAsk::default()).contains(&"recorder-agree".to_owned()));
+        let ask = RecorderAsk {
+            sure: Some(5_000_000_000),
+            ..RecorderAsk::default()
+        };
+        let ids = ids(&ask);
+        assert!(ids.contains(&"recorder-sure".to_owned()));
+        assert!(ids.contains(&"recorder-agree".to_owned()));
+        // The press itself never sends such a limit.
+        let source = include_str!("data.rs");
+        let asks = "} else if data::deletes(now, limit) {\n                \
+                    self.data.recorder.sure = Some(limit);";
+        assert_eq!(source.matches(asks).count(), 1);
+    }
 
     #[::core::prelude::v1::test]
     fn signed_out_offers_the_system_section_and_the_engine_settings() {
