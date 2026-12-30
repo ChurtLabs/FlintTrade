@@ -212,15 +212,15 @@ pub(super) fn waiting_units(
     Ok(waiting(&orders_of(orders)?, key, product, side))
 }
 
-/// One read of the account. `holdings` is `None` when they could not be
-/// read.
+/// One read of the account. `triggers` and `holdings` are each `None` when
+/// they could not be read.
 ///
 /// # Errors
 ///
 /// [`WriteError::ReadInvalid`] when a row that may matter cannot be read.
 pub(super) fn snapshot<R: InstrumentResolver>(
     orders: &Value,
-    triggers: &Value,
+    triggers: Option<&Value>,
     positions: &Value,
     holdings: Option<&Value>,
     names: &R,
@@ -230,14 +230,18 @@ pub(super) fn snapshot<R: InstrumentResolver>(
         return Err(WriteError::ReadInvalid);
     }
     let mut gtt = Vec::new();
-    for row in list(Some(triggers))? {
+    let rows = triggers.and_then(|triggers| list(Some(triggers)).ok());
+    let mut gtt_read = rows.is_some();
+    for row in rows.into_iter().flatten() {
         if row
             .get("status")
             .and_then(Value::as_str)
             .is_none_or(may_trigger)
         {
-            let id = row.get("id").and_then(Value::as_u64);
-            gtt.push((id.ok_or(WriteError::ReadInvalid)?.to_string(), Some(GTT)));
+            match row.get("id").and_then(Value::as_u64) {
+                Some(id) => gtt.push((id.to_string(), Some(GTT))),
+                None => gtt_read = false,
+            }
         }
     }
     let mut held = positions_of(positions, names)?;
@@ -251,7 +255,7 @@ pub(super) fn snapshot<R: InstrumentResolver>(
         orders,
         gtt,
         positions: held,
-        read_whole: mtf_read,
+        read_whole: gtt_read && mtf_read,
     })
 }
 

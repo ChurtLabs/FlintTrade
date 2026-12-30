@@ -1,8 +1,10 @@
 //! AI's Live permission: which AI may trade Live, on which account and until
 //! when.
 //!
-//! - `GET /api/v1/safety/ai-permission`: the permission given last, and the
-//!   last day one may be given for, for a signed-in session.
+//! - `GET /api/v1/safety/ai-permission`: the permission given last, the last
+//!   day one may be given for, and the `history`: who gave or ended each and
+//!   when, newest first (`null` when it can't be read). For a signed-in
+//!   session.
 //! - `PUT` with `{"pin": …, "ai": "codex", "broker": …, "account_id": …,
 //!   "until": "2026-12-31"}`: gives one, in place of any other. Only from a
 //!   screen, and only with the PIN.
@@ -22,7 +24,7 @@
 use flinttrade_core::ai_orders::AiSource;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::parse_date;
-use flinttrade_store::order_limits::AiPermission;
+use flinttrade_store::order_limits::{AiEnd, AiEnding, AiPermission, AiPermissionChange};
 use http::StatusCode;
 use serde_json::{Value, json};
 use time::{Date, Duration};
@@ -30,7 +32,7 @@ use time::{Date, Duration};
 use crate::http::{Request, Response};
 use crate::kill::newest_press;
 use crate::mode_switch::automation_caller;
-use crate::order_limits::signed_in;
+use crate::order_limits::{full_session, signed_in};
 use crate::{Services, State};
 
 /// The permission's route.
@@ -41,6 +43,9 @@ pub const LONGEST_DAYS: i64 = 30;
 
 /// The longest account id taken.
 const LONGEST_ACCOUNT: usize = 64;
+
+/// How many lines of the history the route gives, newest first.
+const HISTORY: u32 = 50;
 
 const fn name(ai: AiSource) -> &'static str {
     match ai {
@@ -90,7 +95,7 @@ pub(crate) fn check(
     match state.pressed_since_given(services.journal.as_ref()) {
         Some(false) => {}
         Some(true) => {
-            let _ = state.remembered.end_ai();
+            let _ = state.end_ai_as_pressed();
         }
         None => return Some(unavailable()),
     }
@@ -114,6 +119,20 @@ pub(crate) fn check(
     ))
 }
 
+/// One line of the history as the route gives it.
+fn line(change: &AiPermissionChange) -> Value {
+    let (broker, account) = change.account.split_once(':').unwrap_or_default();
+    json!({
+        "event": change.ended.map_or("given", AiEnd::code),
+        "ai": name(change.ai),
+        "broker": broker,
+        "account_id": account,
+        "until": change.until.to_string(),
+        "at_ms": change.at_ms,
+        "by": change.by,
+    })
+}
+
 fn report(state: &State, now: IstDateTime) -> Response {
     let permission = state.remembered.ai_permission().map(|given| {
         let (broker, account) = given.account.split_once(':').unwrap_or_default();
@@ -126,12 +145,17 @@ fn report(state: &State, now: IstDateTime) -> Response {
             "in_force": in_force(given, now),
         })
     });
+    let history = state
+        .remembered
+        .ai_permission_log(HISTORY)
+        .map(|changes| changes.iter().map(line).collect::<Vec<_>>());
     Response::new(
         StatusCode::OK,
         json!({
             "status": "success",
             "data": {
                 "permission": permission,
+                "history": history,
                 "today": now.date().to_string(),
                 "latest": latest(now.date()).to_string(),
             },
@@ -194,7 +218,7 @@ fn asked(request: &Request, now: IstDateTime) -> Result<AiPermission, String> {
 pub fn give(
     services: &Services,
     request: &Request,
-    save: impl FnOnce(AiPermission) -> Response,
+    save: impl FnOnce(AiPermission, &str) -> Response,
 ) -> Response {
     if automation_caller(request).is_some() {
         return Response::coded(
@@ -203,9 +227,9 @@ pub fn give(
             "AI's Live permission can be given only from the FlintTrade screen you signed in on. Nothing was changed.",
         );
     }
-    if !signed_in(services, request) {
+    let Some(session) = full_session(services, request) else {
         return Response::error(StatusCode::UNAUTHORIZED, "Unauthorized");
-    }
+    };
     let permission = match asked(request, services.clock.now()) {
         Ok(permission) => permission,
         Err(wrong) => {
@@ -221,11 +245,16 @@ pub fn give(
     if let Some(refused) = services.pin.check(pin, &request.peer).refusal() {
         return refused;
     }
-    save(permission)
+    save(permission, &session.subject())
 }
 
-/// Gives `permission`, now that the PIN was right.
-pub fn save(state: &mut State, services: &Services, mut permission: AiPermission) -> Response {
+/// Gives `permission` for `by`, now that the PIN was right.
+pub fn save(
+    state: &mut State,
+    services: &Services,
+    mut permission: AiPermission,
+    by: &str,
+) -> Response {
     if !state.open_limits() {
         return unavailable();
     }
@@ -241,7 +270,7 @@ pub fn save(state: &mut State, services: &Services, mut permission: AiPermission
         return unavailable();
     };
     permission.presses = presses;
-    if !state.remembered.give_ai(permission) {
+    if !state.remembered.give_ai(permission, by) {
         return unavailable();
     }
     report(state, services.clock.now())
@@ -249,12 +278,17 @@ pub fn save(state: &mut State, services: &Services, mut permission: AiPermission
 
 /// `DELETE /api/v1/safety/ai-permission`.
 pub fn stop(state: &mut State, services: &Services, request: &Request) -> Response {
-    if !signed_in(services, request) {
+    let Some(session) = full_session(services, request) else {
         return Response::error(StatusCode::UNAUTHORIZED, "Unauthorized");
-    }
+    };
     // Whether or not the file can be read now, it is ended.
     let read = state.open_limits();
-    if !state.remembered.end_ai() || !read {
+    let ending = AiEnding {
+        end: AiEnd::Stopped,
+        at_ms: Some(services.clock.now().unix_millis()),
+        by: session.subject(),
+    };
+    if !state.remembered.end_ai(ending) || !read {
         return unavailable();
     }
     report(state, services.clock.now())

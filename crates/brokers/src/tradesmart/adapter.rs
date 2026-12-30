@@ -73,6 +73,10 @@ impl<R: InstrumentResolver> TradeSmartAdapter<R> {
         rows!(self.client.positions().await)
     }
 
+    async fn alerts(&self) -> Result<Vec<Value>, WriteError> {
+        rows!(self.client.pending_gtts().await)
+    }
+
     async fn funded(&self) -> Result<Vec<Value>, WriteError> {
         let mtf = HoldingsOptions::default().product(Product::Mtf);
         rows!(self.client.holdings(mtf).await)
@@ -142,9 +146,16 @@ impl<R: InstrumentResolver> TradeSmartAdapter<R> {
     /// Orders before positions: a fill between the two reads then shows in
     /// the positions, never in the orders alone.
     async fn snapshot(&self) -> Result<Snapshot, WriteError> {
+        let orders = self.orders().await?;
+        // Asked twice, as the alerts are best cancelled first. An account
+        // whose alerts cannot be read is still closed.
+        let mut alerts = self.alerts().await.ok();
+        if alerts.is_none() {
+            alerts = self.alerts().await.ok();
+        }
         let answers = flatten::Answers {
-            orders: self.orders().await?,
-            alerts: rows!(self.client.pending_gtts().await)?,
+            orders,
+            alerts,
             positions: self.positions().await?,
             // An account whose margin-funded shares cannot be read still
             // closes the others.

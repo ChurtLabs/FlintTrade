@@ -123,14 +123,19 @@ impl<W: KiteWire, R: InstrumentResolver> ZerodhaAdapter<W, R> {
     /// the positions, never in the orders alone.
     async fn snapshot(&self) -> Result<Snapshot, WriteError> {
         let orders = self.read(ORDERS_PATH).await?;
-        let triggers = self.read(TRIGGERS_PATH).await?;
+        // Asked twice, as the triggers are best cancelled first. An account
+        // whose triggers cannot be read is still closed.
+        let mut triggers = self.read(TRIGGERS_PATH).await.ok();
+        if triggers.is_none() {
+            triggers = self.read(TRIGGERS_PATH).await.ok();
+        }
         let positions = self.read(POSITIONS_PATH).await?;
         // An account whose margin-funded shares cannot be read still closes
         // the others.
         let holdings = self.read(HOLDINGS_PATH).await.ok();
         flatten::snapshot(
             &orders,
-            &triggers,
+            triggers.as_ref(),
             &positions,
             holdings.as_ref(),
             &self.names,

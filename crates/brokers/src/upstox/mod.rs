@@ -118,12 +118,17 @@ impl<T: Transport, R: InstrumentResolver> UpstoxAdapter<T, R> {
     /// the positions, never in the orders alone.
     async fn snapshot(&self) -> Result<Snapshot, WriteError> {
         let orders = self.read(&mapping::order_book_request()).await?;
-        let gtt = self.read(&mapping::gtt_book_request()).await?;
+        // Asked twice, as its triggers are best cancelled first. An account
+        // whose triggers cannot be read is still closed.
+        let mut gtt = self.read(&mapping::gtt_book_request()).await.ok();
+        if gtt.is_none() {
+            gtt = self.read(&mapping::gtt_book_request()).await.ok();
+        }
         let positions = self.read(&mapping::positions_request()).await?;
         // An account whose margin-trading positions cannot be read still
         // closes the others.
         let mtf = self.read(&mapping::mtf_positions_request()).await.ok();
-        flatten::snapshot(&orders, &gtt, &positions, mtf.as_ref())
+        flatten::snapshot(&orders, gtt.as_ref(), &positions, mtf.as_ref())
     }
 
     async fn write(&self, request: &Request) -> Result<Response, WriteError> {

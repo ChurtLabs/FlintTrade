@@ -54,7 +54,7 @@ use flinttrade_core::safety::kill::{
 use flinttrade_store::emergency_journal::{
     EVERY_ACCOUNT, EmergencyJournal, EmergencySource, Episode, MANUAL_SESSION,
 };
-use flinttrade_store::order_limits::KillPress;
+use flinttrade_store::order_limits::{AiEnd, AiEnding, KillPress};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -356,7 +356,7 @@ impl State {
         // Not saved now, it is tried again on the next check.
         let _ = self.remembered.keep_press(self.kill.press.as_ref());
         if self.kill.switch.is_active() || self.pressed_since_given(journal) == Some(true) {
-            let _ = self.remembered.end_ai();
+            let _ = self.end_ai_as_pressed();
         } else {
             let _ = self.remembered.end_ai_again();
         }
@@ -586,7 +586,11 @@ pub fn activate(state: &mut Held<'_>, services: &Services, request: &Request) ->
         live: (closing && live) || unknown || earlier(|press| press.live),
         journalled: false,
     };
-    let _ = state.remembered.end_ai();
+    let _ = state.remembered.end_ai(AiEnding {
+        end: AiEnd::KillSwitch,
+        at_ms: Some(press.pressed_ms),
+        by: principal.actor_id.clone(),
+    });
     // Kept before the journal is asked, so neither failing alone loses it.
     let _ = state.remembered.keep_press(Some(&press));
     press.journalled = services

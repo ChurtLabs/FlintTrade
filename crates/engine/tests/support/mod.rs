@@ -364,8 +364,8 @@ impl Market for Shared {
         self.with(|w| w.session_open)
     }
 
-    fn trading_day(&self, _exchange: &str, _on: Date) -> Option<bool> {
-        Some(true)
+    fn trading_day(&self, _exchange: &str, on: Date) -> Option<bool> {
+        Some(on.weekday().number_from_monday() < 6)
     }
 }
 

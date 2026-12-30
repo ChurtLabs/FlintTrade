@@ -29,7 +29,7 @@ use http::StatusCode;
 use serde_json::Value;
 
 use crate::contracts::priced_by;
-use crate::day_limits::{range_warning, surveillance_warning};
+use crate::day_limits::{delivery_warning, range_warning, surveillance_warning};
 use crate::http::{InProcess, Request, Response};
 use crate::live::{
     Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Unread, Warnings,
@@ -784,6 +784,13 @@ pub struct Admitted<'s> {
     _turn: Turn<'s>,
 }
 
+impl Admitted<'_> {
+    /// Ends the order's turn on its account; what it is warned about.
+    pub(crate) fn finish(self) -> Warnings {
+        self.warnings
+    }
+}
+
 /// A change to a resting Live order that passed its checks.
 struct Change<'s> {
     current: OpenOrder,
@@ -802,7 +809,7 @@ fn measures(services: &Services, order: &OrderBody) -> Option<Measures> {
 
 /// Adds to `warnings` what the exchange limits today for an entry that has
 /// gone. The state is let go meanwhile.
-fn add_day_limits(
+pub(crate) fn add_day_limits(
     state: &mut Held<'_>,
     services: &Services,
     order: &OrderBody,
@@ -810,10 +817,11 @@ fn add_day_limits(
 ) {
     warnings.surveillance =
         measures(services, order).and_then(|share| surveillance_warning(order, &share));
+    let now = services.clock.now();
+    warnings.delivery = delivery_warning(order, services.market.as_ref(), now.date());
     if order.prices().next().is_none() {
         return;
     }
-    let now = services.clock.now();
     if let Some(key) = services.contracts.key(&order.exchange, &order.symbol, now) {
         warnings.price_range = state
             .unlocked(|| services.day_limits.range(&key))
@@ -1058,7 +1066,7 @@ pub fn live_place(
 /// The admission one Live leg runs: `Ok` when it passed every check, with
 /// the decision model's warning, if any. An order the account proves only
 /// reduces a position skips the model, and so does a bracket's exit leg
-/// ([`Check::Layers`]): the note is about its entry. The state is let go while the model is
+/// ([`Check::BracketExit`]): the note is about its entry. The state is let go while the model is
 /// asked, and the account is read again after, so the layers check it as it
 /// is then. That last look is on the account's turn, which the answer keeps
 /// until the order has gone. `replaces` is the resting order this one takes the place of, with
@@ -1102,7 +1110,7 @@ pub fn admit_live<'s>(
     if persons_exit && let Some(refused) = kill_block(state, services, selector, true) {
         return Err(refused);
     }
-    let model = if exit || check == Check::Layers {
+    let model = if exit || check != Check::Entry {
         None
     } else {
         let proposal = order.proposal(Mode::Live, trader);
@@ -1218,8 +1226,12 @@ fn live_layers(
     } else {
         &state.kill.switch
     };
+    let mut safety = state.safety_for(trader);
+    if check == Check::BracketExit && order.order_type == OrderType::StopLimit {
+        safety.price_deviation_pct = f64::INFINITY;
+    }
     let (refused, effect) = safety_refusal(
-        &state.safety_for(trader),
+        &safety,
         kill,
         &mut state.live_guards,
         (selector, trader),

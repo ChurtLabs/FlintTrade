@@ -173,6 +173,8 @@ pub struct Warnings {
     pub price_range: Option<String>,
     /// That the share is under surveillance.
     pub surveillance: Option<String>,
+    /// That the contract soon settles in shares.
+    pub delivery: Option<String>,
 }
 
 /// `answer` with `warnings` on it, when there are any.
@@ -189,6 +191,9 @@ pub fn with_warnings(mut answer: Response, warnings: Warnings) -> Response {
     }
     if let Some(warning) = warnings.surveillance {
         answer.body["surveillance"] = json!({"warning": warning});
+    }
+    if let Some(warning) = warnings.delivery {
+        answer.body["delivery"] = json!({"warning": warning});
     }
     answer
 }
@@ -1026,8 +1031,13 @@ pub enum Check {
     /// A new entry: the five layers, then the account's overtrading guard
     /// unless the order strictly reduces an open position.
     Entry,
-    /// The five layers only (a modify, a protective leg).
+    /// The five layers only (a modify).
     Layers,
+    /// A bracket's exit leg, before its entry is in: the five layers only. It
+    /// will only ever close what the entry opens, so its stop is not price
+    /// guarded, as an open position's isn't: an option's needs more room
+    /// between trigger and limit than the guard leaves.
+    BracketExit,
 }
 
 /// Runs the five layers (and the guard, for an entry) on `order` against
@@ -1091,7 +1101,7 @@ pub fn safety_refusal(
             trader,
         )
         .map(|entry| (entry.layers, entry.overtrading)),
-        Check::Layers => {
+        Check::Layers | Check::BracketExit => {
             safety::check_order(config, kill, &fields, &check_inputs).map(|layers| (layers, None))
         }
     };

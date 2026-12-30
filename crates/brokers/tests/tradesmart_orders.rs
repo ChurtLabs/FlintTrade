@@ -1079,3 +1079,16 @@ fn a_commodity_position_is_left_and_said() {
     assert!(!close_everything(&account).complete());
     assert_eq!(account.writes(), ["NIFTY29DEC26C26000 M S 65"]);
 }
+
+#[test]
+fn alerts_that_cannot_be_read_do_not_hold_back_the_close() {
+    let account = Account::new().holding(CALL, "M", 65).resting("1", SHARE);
+    account.book().alerts = vec![("901", "LTP_A_O")];
+    account.book().unread.insert("GetPendingGTTOrder");
+    // One may still be waiting, so it is not called finished.
+    assert!(!close_everything(&account).complete());
+    assert_eq!(
+        account.writes(),
+        ["CancelOrder 1", "NIFTY29DEC26C26000 M S 65"]
+    );
+}

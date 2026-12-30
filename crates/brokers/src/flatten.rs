@@ -170,7 +170,7 @@ pub(crate) struct Snapshot {
     pub gtt: Vec<(String, Option<&'static str>)>,
     pub positions: Vec<Position>,
     /// Whether everything was read. Where a broker's margin-funded shares, or
-    /// Dhan's own triggers, could not be, the rest is closed and the account
+    /// its resting triggers, could not be, the rest is closed and the account
     /// never reads quiet.
     pub read_whole: bool,
 }

@@ -20,15 +20,16 @@ Paths are short: `core` is `crates/core`, `brokers` is `crates/brokers`,
 `*_vectors` replays golden vectors recorded from the Python. The tests in
 `core/tests/order_safety_rules.rs` state one rule each on a plain order.
 
-Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safety rules and the engine's order routes (#659) on top.
+Checked on 22 Dec 2026 against `main` at `14b75ee`, with #648, the Phase 9 safety rules and the engine's order routes (#659) on top. The rows on AI orders, on exits (34, 38 to 41)
+and 95 were checked again on 30 Dec 2026.
 
 ## Summary
 
 | Status | Rules |
 |---|---|
-| matches | 60 |
-| deliberate difference | 28 |
-| missing | 14 |
+| matches | 66 |
+| deliberate difference | 33 |
+| missing | 3 |
 | **Total** | **102** |
 
 Rules this check added to the Rust, each stricter than before. Those the
@@ -84,6 +85,13 @@ is by default on Linux and macOS:
   asked for after the order, so it never delays one. The exchange can widen a
   range in the day and has the last word. An exit is not warned, and nothing
   is said when no range or list is known (`engine::day_limits`).
+- **A stock's future or option near its expiry is warned about.** On NSE and BSE
+  it settles in shares, not cash. From four trading days before the expiry an
+  entry carried overnight, in Practice or Live, carries `delivery` in its
+  answer: whether the shares must be paid for or handed over, that brokers ask
+  for more margin each day, and that they can refuse new orders or close it.
+  Nothing is refused here; an exit and an intraday order are not warned
+  (`engine::day_limits::delivery_warning`).
 - **A share that settles by delivery takes no intraday entry.** Those are
   NSE's series BE, BZ, ST and SZ in the same list. The entry is refused with
   400 `delivery_only`, in Practice too; delivery orders and exits go on.
@@ -194,7 +202,13 @@ is by default on Linux and macOS:
   until the next start. An order with no clear answer is never sent again: the
   bracket waits until the person settles it. `POST /api/v1/orders/brackets`
   lists a Live account's brackets not done yet and how many units are
-  unprotected.
+  unprotected. The price guard does not measure a bracket's stop, as it does
+  not measure the stop of an open position: the exchange's own gap between
+  trigger and limit holds it, and an option's needs that room to fill.
+
+  Resting triggers (GTT orders) that cannot be read, asked twice, do not hold
+  back a close of the whole account: its orders are cancelled and its positions
+  closed, and it is not called finished, as a trigger may still be waiting.
 
   Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
   that settle an order and for a bracket whose units are unprotected; the
@@ -292,8 +306,10 @@ is by default on Linux and macOS:
 - **AI's Live permission.** `engine::ai_permission` keeps which AI may trade
   Live, on which account and until when, given on the desk with the PIN and
   ended by the kill switch; `engine::orders` checks it before and after the
-  other checks. The Python has nothing like it. No AI is connected to these
-  routes yet, and the rules under AI orders below are still to come.
+  other checks. Who gave or ended it, and when, is kept in the same file in
+  the same step (`ai_permission_log`). The Python has nothing like it. No AI
+  is connected to these routes yet, and the rules under AI orders below are
+  still to come.
 - **The mode change in Rust, behind its own switch.** With
   `FLINTTRADE_RUST_SIGN_IN` on (off by default), the host makes the session
   itself (`engine::signin`): Live needs a screen, the PIN and a confirmed
@@ -349,7 +365,7 @@ is by default on Linux and macOS:
 | 31 | Modify and cancel are minted over the canonical fingerprint with `_op`, and the router re-verifies. | `core::safety::gate` canonical JSON; `brokers::gated::GatedModify`, `GatedCancel` | `canonical_vectors`, `verify_vectors`, `a_place_payload_cannot_modify` | matches |
 | 32 | An extended verb is minted by `gate_broker_write`: one of the 13 `GATED_WRITE_VERBS`, `_op` equal to the verb. | `core::safety::gate::gate_broker_write` | `the_write_verbs_are_the_engines`, `mint_vectors` | matches |
 | 33 | `execute_gated` re-verifies and dispatches an extended verb. | `WriteRouter::execute_gated`, `brokers::GatedWrite`, `Broker::execute` (added): the verb and `_op`, the latches, lock, ACL, read-only check and gate, then the tag, rate cap and ledger | `execute_gated_reverifies_and_dispatches_an_extended_verb`, `execute_gated_holds_the_latches_and_the_acl_for_ordinary_writes`, `emergency_writes_pass_the_latches_but_only_as_reducing_verbs` | matches |
-| 34 | Exit-all records a reduce-only proof for each contract before it requests exits. | None (in review in #648). | none | missing |
+| 34 | Exit-all records a reduce-only proof for each contract before it requests exits. | No record is made beforehand. `host::brokers::orders` (`exit_all`) closes from what the broker's own positions show, cancels what waits first, and reads the account back. | `a_person_closes_the_whole_account_and_again_when_more_is_opened`, `the_daily_loss_limit_cancels_and_closes_the_account_once` (`host/tests/brokers.rs`) | deliberate difference (`exit-proof-at-the-door`) |
 
 ## Decision model admission
 
@@ -358,10 +374,10 @@ is by default on Linux and macOS:
 | 35 | A typed verdict (`allow`, `reason`, `limits`); a denial or a clamp stops before SafetySystem and the sandbox; the model cannot raise a quantity or overturn a rule. | `engine::live::Verdict`, `decision_check` (added), for an AI order: a denial is 403 `decision_model_denied`, a clamp 409 `decision_model_clamp` naming the quantity, and neither places; an allowed order is placed at the quantity asked for, never the model's, and still runs every layer after it. | `the_decision_model_admits_ai_practice_entries_and_exits_skip_it`, `the_decision_model_cannot_raise_a_quantity` (`engine/tests/practice.rs`) | deliberate difference (`decision-model-warns-user`) |
 | 36 | Down is checked first and refuses Practice and Live; an uncertain answer clamps in Practice and denies in Live. | `engine::decision::NoteModel` (added) on `core::safety::decision_model::admit_new_order`: the model's state first, then the note's length, Live's qualification, an empty note as uncertain, and the three A/B questions at the engine's thresholds (deny 0.80, uncertain 0.55). The state is let go while the model is asked (`engine::Held::unlocked`), so the kill switch latches meanwhile and stops that order; the book, the account and the time are read again after. The host asks Unsloth Studio (`host::engine::studio`); it can verify no file and holds no qualification yet, so every Live AI entry is refused as not qualified. Differs: the model sets no quantity limit, so an uncertain answer or an empty note lets a Practice order through whole and still denies Live. | `a_model_that_is_down_refuses_every_ai_order_unasked`, `an_uncertain_answer_or_an_empty_note_lets_practice_through_whole`, `the_model_sets_no_quantity_limit`, `live_ai_needs_a_qualified_model_and_a_certain_answer`, `the_kill_switch_latches_while_the_model_is_asked_and_stops_that_order` (`engine/tests/decision.rs`), `a_connected_studio_admits_ai_practice_orders_and_a_failure_takes_it_out_of_use` (`host/tests/engine.rs`) | deliberate difference (`decision-model-no-quantity`) |
 | 37 | The model's weights and manifest are hashed against the pins before launch, and rechecked on Ready and each watch tick. | None. | none | missing |
-| 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | None (in review in #648). | none | missing |
-| 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | None (in review in #648). | none | missing |
-| 40 | Exit-all needs a server-side reducing proof: unavailable evidence is 503, ambiguous 409, and neither sends a square-off. | `engine::orders::exit_all` answers 503 when the positions cannot be read; the sender then closes only what the broker's own positions show, and answers `exit_all_incomplete` when it cannot prove the account closed. No 409 for ambiguous evidence yet. | `a_person_closes_a_whole_account_after_a_stop_too` (`engine/tests/live_orders.rs`), `a_person_closes_the_whole_account_and_again_when_more_is_opened` (`host/tests/brokers.rs`) | missing |
-| 41 | Cancel-all only requests cancellation; an acknowledgement is not a closed position. | None. | none | missing |
+| 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | `engine::live::reduces`: the same contract and product, on the other side, no more than is open less every order already waiting on that side. Positions or orders that can't be read prove nothing, and the order is checked as an entry. | `a_close_counts_the_closing_orders_already_waiting`, `while_stopped_a_person_can_cancel_and_close_but_not_open` (`engine/tests/live_orders.rs`) | matches |
+| 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | `brokers::router` (`cap_exit`): exits already waiting count against the position. A second one is cut to what is left, and refused with 403 `exit_already_waiting` when nothing is. Orders or positions that can't be read are 403 `position_unreadable`. | `an_exit_leaves_room_for_the_exits_already_waiting`, `an_exit_whose_position_cannot_be_read_is_not_sent` (`brokers/tests/router.rs`) | deliberate difference (`exit-proof-at-the-door`) |
+| 40 | Exit-all needs a server-side reducing proof: unavailable evidence is 503, ambiguous 409, and neither sends a square-off. | `engine::orders::exit_all` answers 503 when the positions cannot be read. After that nothing is sent that the broker's own positions do not show, and an account that cannot be proven closed is 502 `exit_all_incomplete`, never closed. | `a_person_closes_a_whole_account_after_a_stop_too` (`engine/tests/live_orders.rs`), `a_person_closes_the_whole_account_and_again_when_more_is_opened` (`host/tests/brokers.rs`) | deliberate difference (`exit-proof-at-the-door`) |
+| 41 | Cancel-all only requests cancellation; an acknowledgement is not a closed position. | `host::brokers::orders` (`cancel`, `cancel_all`) answers `cancel_confirmed: false` and closes no position. | `a_cancel_sends_the_order_number_and_cancel_all_every_one` (`host/tests/brokers.rs`) | matches |
 | 42 | The desk opens incident class `decision_model` when the model is Down, which closes a new Live place. | None. | none | missing |
 
 ## Unknown broker outcomes
@@ -428,13 +444,13 @@ is by default on Linux and macOS:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 83 | AI is off by default. | None (in review in #648). | none | missing |
-| 84 | Every AI order runs the AI policy, the five layers and the gate, then the router; no step is skipped. | None (in review in #648). | none | missing |
-| 85 | AI's own daily loss limit is half the account's cap and can only be lowered; an unreadable P&L refuses. | None (in review in #648). | none | missing |
-| 86 | One lot per AI order by default, in whole lots, never above the account's per-order limit. | None (in review in #648). | none | missing |
-| 87 | At most 5 new AI orders per symbol per day, on listed instruments only (none by default), MIS only. | None (in review in #648). | none | missing |
+| 83 | AI is off by default. | `engine::ai_permission`: an AI sends no Live order without a permission given on the desk with the PIN, for one AI, one account and an end date; none is given by default. Practice needs none. | `it_is_given_only_from_a_screen_with_the_pin`, `an_ai_trades_live_only_where_it_was_allowed` (`engine/tests/ai_permission.rs`) | matches |
+| 84 | Every AI order runs the AI policy, the five layers and the gate, then the router; no step is skipped. | `engine::orders::by_ai`: the permission, then the same admission as a person's order with AI's limits (`OrderLimits::for_trader`), then the permission again and the sender, which signs the gate and calls the router. | `an_ai_trades_live_only_where_it_was_allowed`, `an_ai_changes_an_order_only_as_it_could_place_it`, `a_stop_while_the_model_is_asked_holds_the_order` (`engine/tests/ai_permission.rs`) | matches |
+| 85 | AI's own daily loss limit is half the account's cap and can only be lowered; an unreadable P&L refuses. | AI stops at the account's own first loss step, and at the starting 3% when the user has switched theirs off (`OrderLimits::for_trader`, `State::keep_check`). An unreadable P&L refuses. | `with_the_loss_steps_off_a_losing_day_stops_ai_and_closes_nothing`, `ai_reaching_its_own_loss_step_stops_and_closes_nothing_of_the_users` (`engine/tests/order_limits.rs`) | deliberate difference (`ai-order-limits`) |
+| 86 | One lot per AI order by default, in whole lots, never above the account's per-order limit. | `core::orders::lots`, `engine::live::quantity_refusal`: one lot unless the user raises it, whole lots, never above the user's own limit or the freeze. | `an_order_from_automation_is_held_to_one_lot` (`engine/tests/lots.rs`), `an_ai_cannot_reprice_an_order_over_its_own_lots` (`engine/tests/ai_permission.rs`) | matches |
+| 87 | At most 5 new AI orders per symbol per day, on listed instruments only (none by default), MIS only. | The account's own count of entries in one contract, 10 a day, which holds AI also when the user has switched it off. No list of instruments and any product: the permission names the account instead. | `ai_keeps_the_starting_value_of_a_limit_the_user_switched_off` (`core/src/safety/limits.rs`) | deliberate difference (`ai-order-limits`) |
 | 88 | Every Live AI order is a LIMIT in the band; MARKET is refused. | `brokers::live::check` refuses MARKET and SL-M on Live for every actor. | `live_market_orders_are_refused_before_anything_is_sent`, `market_orders_are_refused` (`brokers/src/live.rs`) | matches |
-| 89 | The intent source is `ai:codex` or `ai:studio`, signed into the gate. | The gate signs any intent source; the two values are not enforced (in review in #648). | none | missing |
+| 89 | The intent source is `ai:codex` or `ai:studio`, signed into the gate. | `engine::orders::ai_identity` signs the source of the AI that asked; the sender lets no other agent write (`core::ai_orders::is_bound`). | `an_ai_trades_live_only_where_it_was_allowed` | matches |
 
 ## Rust order path
 
@@ -445,7 +461,7 @@ is by default on Linux and macOS:
 | 92 | The shadow is observe-only and runs the Rust check on the same inputs as the Python's. | `core::safety::shadow::run` | `shadow_requests_answer_as_the_composite_vectors`, the four tests in `core/src/safety/shadow.rs` | matches |
 | 93 | A context expires 10 seconds after it is minted and is signed with HMAC-SHA256. | `gate::DEFAULT_TTL_SECONDS`, `SafetyContext::verify` | `boundary_vectors`, `mint_vectors`, `contexts_the_engine_minted_verify_here` | matches |
 | 94 | Payload values are signed as the engine writes them. | `gate::Value` takes no float. | `canonical_vectors` | deliberate difference (`gate-payload-values`) |
-| 95 | Reconciliation, its schedule, the reduce-only decision with its exit holds, and broker-session expiry. | None (in review in #648). | none | missing |
+| 95 | Reconciliation, its schedule, the reduce-only decision with its exit holds, and broker-session expiry. | In part. The reduce-only decision is rows 38 and 39. `core::reconcile` holds the comparison, its schedule and the session's expiry, and nothing calls them yet. | none | missing |
 
 ## Rate limits
 
