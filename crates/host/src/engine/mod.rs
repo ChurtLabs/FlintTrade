@@ -142,6 +142,7 @@ use crate::brokers::news::{self, OrderListener};
 use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
 use crate::brokers::seen::{self, Seen};
 use crate::brokers::trades::{self, TradeKeeper};
+use crate::crypto::{self, Perpetuals};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
 use crate::previous_close::PreviousCloses;
@@ -380,6 +381,8 @@ pub struct Wiring {
     pub indmoney_instruments: String,
     /// Where the F&O ban list is read from ([`contracts::NSE_BAN_LIST`]).
     pub ban_list: String,
+    /// The crypto exchange's perpetuals, for Practice.
+    pub crypto: Perpetuals,
     /// The broker's margin calculator ([`margins::UPSTOX_MARGIN`]).
     pub margins: String,
     /// The broker's full quote ([`day_limits::UPSTOX_QUOTES`]).
@@ -621,6 +624,7 @@ pub fn services(
         &wiring.margins,
         runtime.clone(),
     )?);
+    services.crypto = Box::new(wiring.crypto.clone());
     services.day_limits = Box::new(HostDayLimits::new(
         Arc::clone(&wiring.prices),
         Arc::clone(&wiring.nse_lists),
@@ -774,6 +778,7 @@ pub fn start(wiring: &Wiring, upstream: Upstream) -> anyhow::Result<EngineRoutes
             .name("flinttrade-engine-ticks".to_owned())
             .spawn(move || ticks::deliver(&engine, &ticks, clock.as_ref(), quotes))?;
     }
+    tokio::spawn(crypto::keep(Arc::clone(&engine), wiring.crypto.clone()));
     {
         let prices = Arc::clone(&wiring.prices);
         let engine = Arc::clone(&engine);

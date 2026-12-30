@@ -31,6 +31,7 @@ use flinttrade_host::brokers;
 use flinttrade_host::charges::ChargeRoutes;
 use flinttrade_host::child::{Backend, ChildSpec, exit_code};
 use flinttrade_host::coming::ComingRoutes;
+use flinttrade_host::crypto::{CryptoRoutes, DELTA_INDIA, Perpetuals};
 use flinttrade_host::daily_backup::DailyBackup;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::history::{History, HistoryRoutes, UPSTOX_API};
@@ -333,6 +334,12 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     )?);
+    let perpetuals = Perpetuals::new(
+        DELTA_INDIA,
+        Arc::new(SystemClock),
+        tokio::runtime::Handle::current(),
+    )?;
+    host = host.with_crypto(CryptoRoutes::new(perpetuals.clone(), workspace.root()));
     host = host.with_brief(BriefRoutes::new(
         UPSTOX_API,
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
@@ -399,6 +406,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             candles: engine::closes::UPSTOX_CANDLES.to_owned(),
             daily: Some(daily),
             settle_every: engine::SETTLE_EVERY,
+            crypto: perpetuals,
             accounts: signed_in,
         };
         let routes = engine::start(&wiring, host.upstream())?;

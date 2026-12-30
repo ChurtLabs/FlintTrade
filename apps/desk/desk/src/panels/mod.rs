@@ -14,6 +14,7 @@ pub mod coming;
 pub mod commodities;
 pub mod company;
 pub mod covered_calls;
+pub mod crypto;
 pub mod dates;
 pub mod depth;
 pub mod group_stop;
@@ -153,6 +154,7 @@ pub fn built_widget(
         WidgetKind::Arbitrage => {
             panel_handle(cx.new(|cx| arbitrage::ArbitragePanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Crypto => panel_handle(cx.new(|cx| crypto::CryptoPanel::new(&h, cx))),
         WidgetKind::Commodities => {
             use commodities::{CommoditiesPanel, Kind};
             panel_handle(cx.new(|cx| CommoditiesPanel::new(Kind::Commodities, &h, saved, link, cx)))
@@ -329,6 +331,7 @@ mod tests {
             ("rebalance", include_str!("rebalance.rs")),
             ("group stop", include_str!("group_stop.rs")),
             ("arbitrage", include_str!("arbitrage.rs")),
+            ("crypto", include_str!("crypto.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -385,6 +388,12 @@ mod tests {
             if *name == "arbitrage" {
                 assert_eq!(source.matches("order_gate").count(), 1);
                 assert!(source.contains("crate::order_gate::submit_pair("));
+                continue;
+            }
+            // A crypto future has its own part of the gate, in Practice alone.
+            if *name == "crypto" {
+                assert_eq!(source.matches("order_gate").count(), 1);
+                assert!(source.contains("crate::order_gate::submit_crypto("));
                 continue;
             }
             // The orders widget asks the gate to cancel one, and no more.

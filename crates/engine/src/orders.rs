@@ -20,6 +20,7 @@ use flinttrade_core::orders::lots::Trader;
 use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::orders::symbol::parse_option_symbol;
 use flinttrade_core::practice::PlaceRequest;
+use flinttrade_core::practice::crypto::EXCHANGE as CRYPTO;
 use flinttrade_core::safety::SafetyConfig;
 use flinttrade_core::safety::closed::{Net, closed_results};
 use flinttrade_core::safety::gate::{ActorType, Mode as GateMode, RequestIdentity};
@@ -45,7 +46,9 @@ use crate::mode_switch::trader;
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
 use crate::practice::{FIRST_PRICE_WAIT, MARKET_TICK_MAX_AGE_SECONDS};
 use crate::session::{Mode, Session, live_session, order_mode, session};
-use crate::{Body, Held, Services, State, ai_permission, bracket, gtt, kept, loss_exit, words};
+use crate::{
+    Body, Held, Services, State, ai_permission, bracket, crypto, gtt, kept, loss_exit, words,
+};
 
 /// Every order route starts with this.
 pub const ORDERS_PREFIX: &str = "/api/v1/orders/";
@@ -432,6 +435,14 @@ fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Respon
     };
     match mode {
         Mode::Practice => practice_place(state, services, &body, trader(request)),
+        // The account's own setting at the exchange decides it there.
+        Mode::Live if body.get("leverage").is_some_and(|value| !value.is_null()) => {
+            Response::coded(
+                StatusCode::BAD_REQUEST,
+                "leverage_unsupported",
+                "Not placed. Leverage can be chosen only for a crypto future in Practice.",
+            )
+        }
         Mode::Live => live_place(state, services, &body, &session, None, trader(request)),
     }
 }
@@ -623,6 +634,9 @@ fn practice_admit(
     if let Some(refused) = rule_refusal(&order, "practice", now.date(), minutes_of(now)) {
         return Err(refused);
     }
+    if let Some(refused) = crypto::leverage_refusal(&order) {
+        return Err(refused);
+    }
     order.instrument = priced_by(
         services.contracts.as_ref(),
         &order.exchange,
@@ -672,6 +686,11 @@ fn practice_admit(
     {
         return Err(refused);
     }
+    let perpetual = if order.exchange == CRYPTO {
+        Some(crypto::ready(state, services, &order)?)
+    } else {
+        None
+    };
     // Asked for first, so the price is waited for while the rest goes on.
     let waited = first_price(state, services, &order);
     let units = state.practice.book.margin_units(&request);
@@ -681,6 +700,8 @@ fn practice_admit(
     let commodity = in_tables(&order.exchange);
     let unit_margin = if units == 0 || commodity {
         None
+    } else if let Some(perpetual) = &perpetual {
+        crypto::margin(&order, perpetual)
     } else {
         let opening = order.instrument.clone().map(|instrument| Opening {
             instrument,
@@ -1130,6 +1151,7 @@ fn practice_modify_check(
         exit_only: held.exit_only,
         instrument: None,
         note: String::new(),
+        leverage: None,
     };
     if quantity != held_quantity
         && let Some(refused) =
@@ -1814,6 +1836,7 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
         exit_only: false,
         instrument: None,
         note: String::new(),
+        leverage: None,
     })
 }
 

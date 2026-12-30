@@ -10,6 +10,7 @@ use time::Date;
 
 pub use self::expiry::{Delivery, Expired, Settled, Settlement};
 use super::config::{MAX_CAPITAL, PracticeConfig};
+use super::crypto::{EXCHANGE as CRYPTO, LIQUIDATION_STRATEGY};
 use super::margin::{estimate_margin, is_future_position};
 use super::{
     Capital, DailyPnl, EXPIRY_STRATEGY, FillCharges, GROUP_STOP_STRATEGY, MAX_PRICE, MAX_QUANTITY,
@@ -19,6 +20,7 @@ use super::{
 use crate::codes::{OrderType, Product, Side};
 use crate::instrument::commodity::Dated;
 use crate::ist::IstDateTime;
+use crate::orders::brokerage::{Liquidity, delta_fee};
 use crate::orders::charges::estimate_practice_fill;
 use crate::orders::lots::Trader;
 use crate::orders::rules::{
@@ -224,18 +226,23 @@ fn slip_tick(exchange: &str, symbol: &str, price: Decimal) -> Decimal {
     {
         return dated.commodity.price_step();
     }
+    if exchange == CRYPTO {
+        // A contract can be worth a few rupees.
+        return Decimal::new(1, 4);
+    }
     let cheap = matches!(exchange, "NSE" | "BSE") && price < Decimal::from(250);
     Decimal::new(if cheap { 1 } else { 5 }, 2)
 }
 
 /// `price` of `symbol` on `exchange` moved by `slippage` against `side`,
 /// onto a tick no better for it. Currency moves by a tenth of it: its whole
-/// day is often a few tenths of a percent, and its spread a step or two.
+/// day is often a few tenths of a percent, and its spread a step or two. So
+/// do crypto perpetuals, whose spread is as narrow.
 fn slipped(price: Decimal, exchange: &str, symbol: &str, side: Side, slippage: Decimal) -> Decimal {
     if slippage <= Decimal::ZERO || price <= Decimal::ZERO {
         return price;
     }
-    let slippage = if exchange == "CDS" {
+    let slippage = if matches!(exchange, "CDS" | CRYPTO) {
         slippage / Decimal::TEN
     } else {
         slippage
@@ -1503,6 +1510,30 @@ impl PracticeBook {
         }
     }
 
+    /// Ends a liquidated perpetual at `price`, where its margin is gone. The
+    /// exchange keeps what is left of it, so there is no fee on top.
+    pub(super) fn end_liquidated(
+        &mut self,
+        symbol: &str,
+        product: Product,
+        net: i64,
+        price: Decimal,
+        now: IstDateTime,
+    ) {
+        self.close_position(
+            CRYPTO,
+            symbol,
+            product,
+            net,
+            price,
+            LIQUIDATION_STRATEGY,
+            Some(PriceSource::Ltp),
+            Charging::Set(FillCharges::NotEstimated),
+            now,
+        );
+        self.refresh_used_margin();
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn close_position(
         &mut self,
@@ -1750,6 +1781,12 @@ impl PracticeBook {
         now: IstDateTime,
     ) {
         let charges = match charging {
+            Charging::Estimate if exchange == CRYPTO => {
+                match delta_fee(None, Liquidity::Taker, price * Decimal::from(quantity)) {
+                    Ok(fee) => FillCharges::Recorded(fee),
+                    Err(refused) => FillCharges::Unavailable(refused.code()),
+                }
+            }
             Charging::Estimate => match estimate_practice_fill(
                 symbol,
                 exchange,
@@ -1907,7 +1944,7 @@ impl PracticeBook {
         }
     }
 
-    fn record_daily_pnl(&mut self, at: IstDateTime) {
+    pub(super) fn record_daily_pnl(&mut self, at: IstDateTime) {
         let session = at.date();
         let realised: Decimal = self.positions.iter().map(|p| p.realised_pnl).sum();
         let unrealised: Decimal = self.positions.iter().map(|p| p.unrealised_pnl).sum();

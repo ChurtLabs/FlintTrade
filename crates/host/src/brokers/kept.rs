@@ -135,6 +135,7 @@ impl Left {
             exit_only: true,
             instrument: None,
             note: String::new(),
+            leverage: None,
         })
     }
 

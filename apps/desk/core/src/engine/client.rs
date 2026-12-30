@@ -19,6 +19,7 @@ use flinttrade_view::broker_held::{AccountChanges, ApprovalPage};
 use flinttrade_view::broker_sign_in::Problem;
 use flinttrade_view::brokers::masked_id;
 use flinttrade_view::company::{CompanyEvents, CompanyResults, DeliveryDays, Every};
+use flinttrade_view::crypto::CryptoTable;
 use flinttrade_view::dates::{Calendar, Ipo, IpoList, Stage};
 use flinttrade_view::engine::{
     AccountChanged, AccountFunds, AccountHolding, AccountList, AccountOrder, AccountPosition,
@@ -46,6 +47,7 @@ use zeroize::Zeroizing;
 use super::http::{self, Address, Failure, Limits, Method, Request, Response};
 use super::stream::{self, EventStream, Opened, StreamLimits};
 use crate::cancel_order::{self, Cancel, CancelAnswer};
+use crate::crypto::CryptoOrder;
 use crate::group_stops::GroupChange;
 use crate::kept_stops::{self, CancelKept, KeptAccount, KeptCheck, Leave, LeaveAnswer};
 use crate::live_check::{Checked, LiveCheck, Word};
@@ -2252,16 +2254,43 @@ impl Client {
         session: &Session,
         ticket: &Ticket,
     ) -> Result<OrderAnswer, LinkError> {
-        let body = ticket.body();
+        self.send_order(session, ticket.mode(), ticket.route(), &ticket.body())
+    }
+
+    /// Asks the engine to place a crypto future in Practice, once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::place_order`]'s: nothing was sent.
+    pub fn place_crypto(
+        &self,
+        session: &Session,
+        order: &CryptoOrder,
+    ) -> Result<OrderAnswer, LinkError> {
+        self.send_order(
+            session,
+            Mode::Practice,
+            practice_order::ROUTE,
+            &order.body(),
+        )
+    }
+
+    fn send_order(
+        &self,
+        session: &Session,
+        mode: Mode,
+        path: &str,
+        body: &[u8],
+    ) -> Result<OrderAnswer, LinkError> {
         let sent = http::send(
             self.address,
             &Request {
                 method: Method::Post,
-                path: ticket.route(),
+                path,
                 bearer: Some(session.bearer.as_str()),
-                json: Some(&body),
+                json: Some(body),
                 content_type: None,
-                mode: Some(ticket.mode()),
+                mode: Some(mode),
                 once: None,
             },
             self.broker_limits(),
@@ -2272,7 +2301,7 @@ impl Client {
             // It went out; whether the engine placed it is not known.
             Err(_) => return Ok(OrderAnswer::Unknown),
         };
-        practice_order::read_answer(ticket.mode(), answer.status, &answer.body)
+        practice_order::read_answer(mode, answer.status, &answer.body)
             .ok_or(LinkError::SessionEnded)
     }
 
@@ -2459,6 +2488,16 @@ impl Client {
     ) -> Result<CompanyRead<PriceCommodities>, LinkError> {
         let answer = self.files_get(route::PRICE_CURRENCIES, session)?;
         company_read_of(&answer, "currencies")
+    }
+
+    /// Delta Exchange's perpetual futures, with the funding of `on`.
+    pub fn price_crypto(
+        &self,
+        session: &Session,
+        on: Option<&str>,
+    ) -> Result<CompanyRead<CryptoTable>, LinkError> {
+        let answer = self.files_get(&route::price_crypto(on), session)?;
+        company_read_of(&answer, "crypto")
     }
 
     /// What each share's future stands above it, at what `account` pays, for

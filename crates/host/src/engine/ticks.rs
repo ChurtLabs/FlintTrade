@@ -9,7 +9,7 @@
 //!
 //! It refuses (and the engine then cancels the order) when:
 //!
-//! - the order carries no instrument id, or one that does not read or names
+//! - the order (but one in a crypto perpetual) carries no instrument id, or one that does not read or names
 //!   another exchange than the order's;
 //! - no account's feed holds a sign-in it may still use;
 //! - the broker does not serve the instrument, or one connection could not
@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::practice::crypto::EXCHANGE as CRYPTO;
 use flinttrade_engine::{Engine, TickFeed};
 use flinttrade_feed::model::{InstrumentId, Quote};
 use tokio::sync::mpsc;
@@ -79,6 +80,11 @@ impl HubTicks {
 
 impl TickFeed for HubTicks {
     fn subscribe(&self, exchange: &str, symbol: &str, instrument: Option<&str>) -> bool {
+        // The crypto exchange's prices come for whatever the account has an
+        // order in ([`crate::crypto`]), with no broker's feed.
+        if exchange.trim().eq_ignore_ascii_case(CRYPTO) {
+            return !symbol.trim().is_empty();
+        }
         let Some(instrument) = instrument.and_then(|text| text.parse::<InstrumentId>().ok()) else {
             return false;
         };

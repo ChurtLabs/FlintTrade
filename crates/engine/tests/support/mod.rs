@@ -15,11 +15,13 @@ use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::orders::nse_daily::Measures;
 use flinttrade_core::practice::Expired;
 use flinttrade_core::practice::PracticeConfig;
+use flinttrade_core::practice::crypto::Perpetual;
 use flinttrade_core::safety::closed::Fill;
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
 use flinttrade_core::safety::kill::Authorisation;
 use flinttrade_core::session::Calendar;
 use flinttrade_engine::contracts::ContractListings;
+use flinttrade_engine::crypto::CryptoPrices;
 use flinttrade_engine::day_limits::DayLimits;
 use flinttrade_engine::http::{InProcess, Request, Response};
 use flinttrade_engine::kept::{KeptOrder, WithEntry};
@@ -120,6 +122,8 @@ pub struct World {
     /// be read.
     pub unit_margin: Option<Decimal>,
     pub margin_asks: Vec<Opening>,
+    /// The crypto exchange's contracts, by symbol.
+    pub perpetuals: BTreeMap<String, Perpetual>,
     /// Every resting Live order; `None` when they cannot be read.
     pub open_orders: Option<Vec<OpenOrder>>,
     /// The Live writes that reached the sender.
@@ -485,6 +489,12 @@ impl ClosingPrices for Shared {
     }
 }
 
+impl CryptoPrices for Shared {
+    fn perpetual(&self, symbol: &str) -> Option<Perpetual> {
+        self.with(|w| w.perpetuals.get(symbol).cloned())
+    }
+}
+
 impl BrokerMargins for Shared {
     fn required(&self, sale: &Opening) -> Option<Decimal> {
         self.with(|w| {
@@ -705,6 +715,7 @@ fn build(
     services.contracts = Box::new(shared.clone());
     services.day_limits = Box::new(shared.clone());
     services.margins = Box::new(shared.clone());
+    services.crypto = Box::new(shared.clone());
     services.closes = Box::new(shared.clone());
     services.mode_switch = Box::new(shared.clone());
     services.emergency = Box::new(shared.clone());

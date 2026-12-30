@@ -14,8 +14,8 @@ use flinttrade_view::{
     en_in,
     practice::{self as practice_view, Blocked},
     words::{
-        self, arbitrage as pair_words, cancel as cancel_words, desk, live_order as live_words,
-        practice as practice_words,
+        self, arbitrage as pair_words, cancel as cancel_words, crypto as crypto_words, desk,
+        live_order as live_words, practice as practice_words,
     },
 };
 use gpui_kit::component::notification::Notification;
@@ -33,6 +33,7 @@ use crate::{
 };
 
 use flinttrade_desk_core::cancel_order::CancelAnswer;
+use flinttrade_desk_core::crypto::CryptoOrder;
 use flinttrade_desk_core::live_check::price_words;
 pub use flinttrade_desk_core::order_gate::*;
 
@@ -471,6 +472,117 @@ pub fn send(
             outcome
         })
     }))
+}
+
+/// What the desk says about a crypto order: that it was sent while there is
+/// no `outcome`, then what became of it.
+#[must_use]
+pub fn crypto_event(order: &CryptoOrder, outcome: Option<&Outcome>) -> Event {
+    let mode = Some(Mode::Practice);
+    let what = crypto_words::order(
+        words::side(order.side),
+        &en_in::quantity(i64::try_from(order.contracts).unwrap_or(i64::MAX)),
+        &order.symbol,
+        &flinttrade_view::crypto::dollars(order.price),
+        order.leverage,
+    );
+    let (tone, title, text) = match outcome {
+        None | Some(Outcome::Sent) => (
+            Tone::Info,
+            practice_words::ORDER_SENT,
+            practice_words::SENT_DETAIL.to_owned(),
+        ),
+        Some(Outcome::Refused(refusal)) => return refusal_event(mode, refusal),
+        Some(
+            Outcome::Filled { warning, .. }
+            | Outcome::Resting { warning, .. }
+            | Outcome::Accepted { warning, .. },
+        ) => (
+            placed_tone(warning),
+            practice_words::ORDER_PLACED,
+            and_warning(practice_words::FILLED, warning),
+        ),
+        Some(outcome @ Outcome::EngineRefused(_)) => (
+            Tone::Error,
+            practice_words::ORDER_NOT_PLACED,
+            outcome.words(mode),
+        ),
+        Some(outcome @ Outcome::Unknown) => (
+            Tone::Warning,
+            practice_words::ORDER_UNKNOWN,
+            outcome.words(mode),
+        ),
+    };
+    Event::new(Category::Orders, tone, title, format!("{what} {text}")).link(WidgetKind::Orders)
+}
+
+/// Hands a crypto `order` to [`crypto_gate`], and sends it to the engine's
+/// Practice account when it passes. What became of it is said as any
+/// order's is. Nothing goes while another is on its way.
+pub fn submit_crypto(order: CryptoOrder, window: &mut Window, cx: &mut App) {
+    let desk = Desk::global(cx);
+    let (account, practice, engine) = {
+        let d = desk.read(cx);
+        (d.account.clone(), d.practice.clone(), d.engine.clone())
+    };
+    if account.read(cx).crypto_sent() {
+        return;
+    }
+    watch_breaker(Some(window), cx);
+    let mode = practice.read(cx).mode();
+    let check = practice.read(cx).check_mode(crate::engine::now_ist(), cx);
+    let gated = account.update(cx, |a, cx| {
+        cx.notify();
+        crypto_gate(&order, mode, check, a)
+    });
+    if let Err(refusal) = gated {
+        logbook::note(&format!("order: crypto refused: {refusal:?}; nothing sent"));
+        notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
+        return;
+    }
+    let Some(Reader {
+        client,
+        session,
+        generation,
+    }) = engine.read(cx).reader()
+    else {
+        account.update(cx, |a, cx| {
+            a.crypto_answered();
+            cx.notify();
+        });
+        let refusal = Refusal::Practice(Blocked::SignedOut);
+        notices::announce(&refusal_event(mode, &refusal), Some(window), cx);
+        return;
+    };
+    logbook::note(&format!(
+        "order: crypto sent: {} {} x {}",
+        order.side.code(),
+        order.symbol,
+        order.contracts
+    ));
+    notices::announce(&crypto_event(&order, None), Some(window), cx);
+    let job = cx.background_executor().spawn({
+        let order = order.clone();
+        async move { client.place_crypto(&session, &order) }
+    });
+    cx.spawn(async move |cx| {
+        let result = job.await;
+        cx.update(|cx| {
+            if let Err(error @ (LinkError::SessionEnded | LinkError::NotRunning)) = &result {
+                engine.update(cx, |link, cx| link.read_failed(generation, error, cx));
+            }
+            let outcome = sent_outcome(&result)
+                .unwrap_or(Outcome::Refused(Refusal::Practice(Blocked::SignedOut)));
+            account.update(cx, |a, cx| {
+                a.crypto_answered();
+                cx.notify();
+            });
+            logbook::note(&format!("order: crypto answer: {outcome:?}"));
+            crate::app::say_in_main(crypto_event(&order, Some(&outcome)), cx);
+            practice.update(cx, |p, cx| p.read_again(cx));
+        });
+    })
+    .detach();
 }
 
 /// What the desk says once the engine has answered for a share and its
@@ -1199,8 +1311,20 @@ mod tests {
         let group = include_str!("panels/group_stop.rs");
         assert_eq!(group.matches(".change_group_stop(").count(), 1);
         assert_eq!(client.matches("mode: Some(Mode::Practice)").count(), 4);
-        // The order says the mode its ticket was made for.
-        assert_eq!(client.matches("mode: Some(ticket.mode())").count(), 1);
+        // One sender for an order: in the mode its ticket was made for, or a
+        // crypto future's, in Practice alone, which only this gate asks for.
+        assert_eq!(client.matches("self.send_order(").count(), 2);
+        let one_line = client.split_whitespace().collect::<Vec<_>>().join(" ");
+        let sent = "session, ticket.mode(), ticket.route(), &ticket.body()";
+        assert_eq!(one_line.matches(sent).count(), 1);
+        let crypto = "session, Mode::Practice, practice_order::ROUTE, &order.body()";
+        assert_eq!(one_line.matches(crypto).count(), 1);
+        assert_eq!(
+            include_str!("order_gate.rs")
+                .matches(concat!(".place", "_crypto("))
+                .count(),
+            1
+        );
         // A saved strategy's start and stop share one sender, marked
         // Practice too.
         assert_eq!(client.matches("self.strategy_run_press(").count(), 2);
@@ -1212,7 +1336,6 @@ mod tests {
         );
         // One sender, to the place route, or to the one that takes a stop or
         // a target with the order: the ticket says which by whether it has one.
-        assert_eq!(client.matches("path: ticket.route()").count(), 1);
         assert!(!client.contains("ORDER_BRACKET"));
         let order = include_str!("../../core/src/practice_order.rs");
         assert!(order.contains("pub const ROUTE: &str = route::ORDER_PLACE;"));

@@ -55,6 +55,7 @@ pub mod close_position;
 pub mod commodities;
 pub mod contrast;
 pub mod covered_call;
+pub mod crypto;
 pub mod dates;
 pub mod depth;
 pub mod depth_view;

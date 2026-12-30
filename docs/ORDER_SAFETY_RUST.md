@@ -133,6 +133,16 @@ is by default on Linux and macOS:
   overtrading guard counts them as one entry. A pair that closes goes on as any
   exit does. No broker takes two orders as one, so in Live it is refused
   (`pair_practice_only`).
+- **Practice trades crypto perpetual futures.** A `CRYPTO` quantity is whole
+  contracts of Delta Exchange India, valued in rupees at the exchange's fixed
+  85 to a dollar, at any hour. An order blocks its worth over its `leverage`, and
+  only that is at stake: the book ends the position when its loss reaches the
+  maintenance margin, marked by an order labelled `LIQUIDATED`, and pays or
+  takes funding every eight hours. Both need FlintTrade to be running: a
+  funding time more than ten minutes past is not paid. No options yet. The
+  desk's Crypto widget sends nothing in Live, and `leverage` is refused there
+  (`leverage_unsupported`), as the account's own setting at the exchange
+  decides it.
 
 - **Write latches in the broker router.** `WriteRouter` refuses an ordinary
   place, modify or cancel while the kill switch is latched

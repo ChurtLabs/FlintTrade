@@ -224,6 +224,9 @@ pub struct PracticeDesk {
     pub rate: OrderRateLimiter,
     /// The latest tick of each contract.
     pub ticks: Ticks,
+    /// When the crypto exchange's prices were last applied: funding is paid
+    /// when one of its times came since.
+    pub crypto_seen: Option<IstDateTime>,
 }
 
 /// HTTP 429 `order_rule_blocked` for the eleventh write in a second on one

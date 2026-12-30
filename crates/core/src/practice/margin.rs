@@ -8,7 +8,7 @@ use crate::codes::{Product, Side};
 use crate::orders::symbol::{parse_future_symbol, parse_option_symbol};
 
 /// Exchanges whose every contract counts as a derivative for margin.
-const DERIVATIVE_EXCHANGES: &[&str] = &["NFO", "BFO", "MCX", "CDS"];
+const DERIVATIVE_EXCHANGES: &[&str] = &["NFO", "BFO", "MCX", "CDS", "CRYPTO"];
 
 /// Exchanges a position is read as a future on when its symbol is not an
 /// option (the funds view's ledger leaves futures out).
@@ -22,6 +22,7 @@ const FUTURES_EXCHANGES: &[&str] = &[
     "MCX_COMM",
     "NSE_CURRENCY",
     "BSE_CURRENCY",
+    "CRYPTO",
 ];
 
 /// Which leverage setting applies to a contract: an option by side, then a

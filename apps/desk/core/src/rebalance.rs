@@ -668,6 +668,7 @@ mod tests {
             restored: false,
             expiry_date: None,
             expired: None,
+            unit_margin: None,
         };
         let order = |symbol: &str, status: &str| PracticeOrder {
             order_id: String::new(),
@@ -681,6 +682,7 @@ mod tests {
             status: status.to_owned(),
             filled_qty: 0,
             avg_fill_px: None,
+            strategy: String::new(),
             created_at: String::new(),
         };
         let book = Book::practice(

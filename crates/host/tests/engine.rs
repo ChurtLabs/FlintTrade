@@ -13,6 +13,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
 use flinttrade_feed::subscribe::Mode;
+use flinttrade_host::crypto::Perpetuals;
 use flinttrade_host::engine::emergency::FlaskEmergency;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::holidays::Holidays;
@@ -207,6 +208,12 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
 
             daily: None,
             settle_every: Duration::from_millis(100),
+            crypto: Perpetuals::new(
+                &format!("http://{flask_addr}"),
+                Arc::new(SystemClock),
+                tokio::runtime::Handle::current(),
+            )
+            .expect("crypto"),
             accounts: None,
         };
         let routes = engine::start(&wiring, host.upstream()).expect("engine");

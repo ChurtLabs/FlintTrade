@@ -7,6 +7,7 @@ mod support;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use flinttrade_host::crypto::Perpetuals;
 use flinttrade_host::engine::{self, Wiring};
 use flinttrade_host::holidays::Holidays;
 use flinttrade_host::link::{FlaskLink, LinkSecret};
@@ -70,6 +71,12 @@ async fn desk(sign_in: bool) -> Desk {
             NseLists::new(&format!("http://{flask}"), Arc::new(SystemClock)).expect("lists"),
         ),
         candles: format!("http://{flask}/candles"),
+        crypto: Perpetuals::new(
+            &format!("http://{flask}"),
+            Arc::new(SystemClock),
+            tokio::runtime::Handle::current(),
+        )
+        .expect("crypto"),
 
         daily: None,
         settle_every: engine::SETTLE_EVERY,
