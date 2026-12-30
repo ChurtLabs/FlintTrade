@@ -17,7 +17,7 @@ use crate::codes::Exchange;
 use crate::orders::nse_daily::{DailyFault, DailyFileError, fields, lines, refuse};
 
 /// The columns read, by the names the exchanges give them.
-const COLUMNS: [&str; 9] = [
+const COLUMNS: [&str; 10] = [
     "Src",
     "TradDt",
     "FinInstrmTp",
@@ -27,6 +27,7 @@ const COLUMNS: [&str; 9] = [
     "OptnTp",
     "UndrlygPric",
     "SttlmPric",
+    "NewBrdLotQty",
 ];
 
 /// One contract's settlement.
@@ -38,6 +39,8 @@ pub struct Settlement {
     /// The settlement price; on an option's last day, what it is worth at
     /// the final level.
     pub price: Decimal,
+    /// How many units one lot was that day.
+    pub lot: u32,
     /// The level the contract was finally settled at, on its last day.
     pub final_level: Option<Decimal>,
     /// The price of the index or share it is on; `None` when not given.
@@ -89,6 +92,7 @@ pub fn from_exchange(
             side,
             underlying,
             price,
+            lot,
         ] = at.map(|column| fields[column]);
         let date = |text| Date::parse(text, &Iso8601::DATE).map_err(|_| bad);
         let number = |text: &str| {
@@ -124,6 +128,7 @@ pub fn from_exchange(
         found.push(Settlement {
             contract: format!("{market}:{}:{expiry}:{terms}", symbol.to_ascii_uppercase()),
             price,
+            lot: lot.parse().ok().filter(|lot| *lot > 0).ok_or(bad)?,
             final_level,
             underlying: match underlying {
                 "" => None,
@@ -160,6 +165,7 @@ mod tests {
         assert_eq!(day, date!(2026 - 12 - 28));
         assert_eq!(rows[0].contract, "NFO:ABCAPITAL:2026-12-29:340:CE");
         assert_eq!(rows[0].price.to_string(), "65.21");
+        assert_eq!((rows[0].lot, rows[1].lot), (1550, 3600));
         assert_eq!(rows[0].underlying, Some("405.15".parse().expect("price")));
         assert_eq!(rows[1].contract, "NFO:BANDHANBNK:2026-12-29:FUT");
         assert_eq!(rows[2].contract, "NFO:ABCAPITAL:2026-12-29:262.5:CE");
@@ -220,6 +226,8 @@ mod tests {
             OPTION.replace("340.00", ""),
             OPTION.replace("65.21", ""),
             OPTION.replace("65.21", "-1"),
+            OPTION.replace("F1,1550", "F1,"),
+            OPTION.replace("F1,1550", "F1,0"),
             OPTION.replace(",,,,,", ","),
         ] {
             let error = refused(&file(&[FUTURE, &bad]));

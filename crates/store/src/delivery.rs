@@ -32,6 +32,8 @@ pub struct Delivered {
     pub traded: u64,
     /// The shares delivered; `None` when NSE gave no figure.
     pub delivered: Option<u64>,
+    /// When these figures could first be known.
+    pub known_at: IstDateTime,
 }
 
 /// The delivery figures of one workspace, beside its candles.
@@ -116,12 +118,50 @@ impl Deliveries {
         days: (Date, Date),
         as_of: IstDateTime,
     ) -> Result<Vec<Delivered>> {
-        let mut statement = self.connection.prepare(
-            "SELECT DISTINCT ON (day, series) day::VARCHAR, series, traded, delivered
+        self.select(
+            "SELECT DISTINCT ON (day, series)",
+            "ORDER BY day, series, known_at DESC, fetched_at DESC",
+            symbol,
+            days,
+            as_of,
+        )
+    }
+
+    /// As [`Self::read`], with every value each figure had up to `as_of`, in
+    /// the order they became known.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn versions(
+        &self,
+        symbol: &str,
+        days: (Date, Date),
+        as_of: IstDateTime,
+    ) -> Result<Vec<Delivered>> {
+        self.select(
+            "SELECT",
+            "ORDER BY known_at, day, series, fetched_at",
+            symbol,
+            days,
+            as_of,
+        )
+    }
+
+    fn select(
+        &self,
+        select: &str,
+        order: &str,
+        symbol: &str,
+        days: (Date, Date),
+        as_of: IstDateTime,
+    ) -> Result<Vec<Delivered>> {
+        let mut statement = self.connection.prepare(&format!(
+            "{select} day::VARCHAR, series, traded, delivered, known_at
              FROM deliveries
              WHERE symbol = ? AND day BETWEEN ?::DATE AND ?::DATE AND known_at <= ?
-             ORDER BY day, series, known_at DESC, fetched_at DESC",
-        )?;
+             {order}"
+        ))?;
         let mut rows = statement.query(params![
             symbol,
             days.0.to_string(),
@@ -135,6 +175,8 @@ impl Deliveries {
                 series: row.get(1)?,
                 traded: row.get(2)?,
                 delivered: row.get(3)?,
+                known_at: IstDateTime::from_unix_millis(row.get(4)?)
+                    .ok_or(CandlesError::Unreadable("time"))?,
             });
         }
         Ok(found)
