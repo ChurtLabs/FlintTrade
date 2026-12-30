@@ -3,11 +3,12 @@
 //! Three models work together, and none of them can do harm by itself.
 //!
 //! - [`forecast`]: how much a price will move, never which way.
-//! - [`choose`]: take or skip each trade a playbook raises.
+//! - [`choose`]: take or skip each trade a playbook raises. Once a trade is
+//!   open, [`keep`] asks whether to hold it, leave it or bring its stop nearer.
 //! - [`read`]: news and planned events as a day brief that can only pause.
 //!
 //! They pass each other [`forms`], and [`gate`] skips the trade whenever one
-//! of them is late, missing or wrong. [`night`] tests new versions while the
+//! of them is late, missing or wrong, and leaves an open one as it is. [`night`] tests new versions while the
 //! markets are closed and never puts one to use. [`ask`] holds the questions
 //! for models that answer in text.
 //!
@@ -21,6 +22,7 @@ pub mod choose;
 pub mod forecast;
 pub mod forms;
 pub mod gate;
+pub mod keep;
 pub mod night;
 pub mod read;
 pub mod stats;
@@ -44,6 +46,9 @@ pub enum ProveError {
     /// The chooser failed.
     #[error(transparent)]
     Choose(#[from] choose::ChooseError),
+    /// The model that looks after open trades failed.
+    #[error(transparent)]
+    Keep(#[from] keep::KeepError),
     /// The playbook's backtest failed.
     #[error(transparent)]
     Playbook(#[from] ProofError),
