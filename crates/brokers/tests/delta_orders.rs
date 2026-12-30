@@ -6,11 +6,13 @@
 //! shapes of Delta's API V2.
 
 use std::cell::Cell;
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::{BufRead, BufReader, Read, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use flinttrade_brokers::delta::{DeltaAccount, DeltaAdapter};
@@ -50,11 +52,19 @@ fn run<F: Future>(future: F) -> F::Output {
 }
 
 const NOW: OffsetDateTime = datetime!(2026-12-28 11:00 +5:30);
-const SECRET: &str = "appsecret";
 const COIN: u64 = 27;
 const OTHER: u64 = 3136;
 const CALL: u64 = 5001;
 const SPOT: u64 = 9001;
+
+/// The made-up key's secret half, another one each run.
+fn secret() -> &'static str {
+    static SECRET: OnceLock<String> = OnceLock::new();
+    SECRET.get_or_init(|| {
+        let part = || RandomState::new().build_hasher().finish();
+        format!("{:016x}{:016x}", part(), part())
+    })
+}
 
 fn symbol(product: u64) -> &'static str {
     match product {
@@ -253,7 +263,7 @@ impl Book {
 
 fn signature(text: &str) -> String {
     use std::fmt::Write as _;
-    let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret().as_bytes()).unwrap();
     mac.update(text.as_bytes());
     let mut hex = String::new();
     for byte in mac.finalize().into_bytes() {
@@ -336,7 +346,7 @@ impl Account {
     fn adapter_that(&self, read_only: bool) -> DeltaAdapter {
         let session = BrokerSession {
             user_id: "42".to_owned(),
-            token: AccessToken::new(format!("india_prod:appkey:{SECRET}")),
+            token: AccessToken::new(format!("india_prod:appkey:{}", secret())),
             read_only,
             expires_at: datetime!(2027-12-28 11:00 +5:30),
         };
