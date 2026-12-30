@@ -1267,6 +1267,7 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Commodities,
         WidgetKind::Currency,
         WidgetKind::Arbitrage,
+        WidgetKind::Crypto,
         WidgetKind::Dates,
         WidgetKind::OvernightRisk,
         WidgetKind::CoveredCalls,

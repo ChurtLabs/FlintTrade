@@ -1674,6 +1674,7 @@ fn positions_view(db: &Connection, today: Date) -> Result<Vec<Value>> {
         "SELECT p.symbol, p.exchange, p.product, p.net_qty, p.avg_price, p.buy_qty, p.buy_value,
                 p.sell_qty, p.sell_value, p.realised_pnl, p.unrealised_pnl, p.updated_at,
                 p.price_source, p.price_age_s,
+                CASE WHEN p.exchange = 'CRYPTO' THEN p.unit_margin END,
                 COALESCE((SELECT MIN(t.strategy = ?) FROM trades t
                           WHERE t.symbol = p.symbol AND t.exchange = p.exchange
                                 AND t.product = p.product), 0)
@@ -1699,7 +1700,7 @@ fn positions_view(db: &Connection, today: Date) -> Result<Vec<Value>> {
             "realized_pnl": realised,
             "unrealized_pnl": unrealised,
             "updated_at": stamp(row.get(11)?)?,
-            "restored": row.get::<_, bool>(14)?,
+            "restored": row.get::<_, bool>(15)?,
         });
         let expiry = parse_option_symbol(&symbol).and_then(|parts| {
             contract_expiry_date(&parts.expiry, &exchange)
@@ -1718,6 +1719,10 @@ fn positions_view(db: &Connection, today: Date) -> Result<Vec<Value>> {
         }
         if let Some(age) = row.get::<_, Option<i64>>(13)? {
             view["price_age_s"] = json!(age);
+        }
+        // What is at stake in a crypto future: its liquidation goes by it.
+        if let Some(margin) = row.get::<_, Option<f64>>(14)? {
+            view["unit_margin"] = json!(margin.to_string());
         }
         view["symbol"] = json!(symbol);
         view["exchange"] = json!(exchange);

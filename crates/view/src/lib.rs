@@ -73,6 +73,7 @@ pub mod broker_sign_in;
 pub mod brokers;
 pub mod charges;
 pub mod company;
+pub mod crypto;
 pub mod data;
 pub mod dates;
 pub mod decision_model;

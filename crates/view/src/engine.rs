@@ -164,6 +164,10 @@ pub mod route {
     pub const PRICE_COMMODITIES: &str = "/api/v1/prices/commodities";
     /// NSE's currency futures, in the same words.
     pub const PRICE_CURRENCIES: &str = "/api/v1/prices/currencies";
+    /// Delta Exchange India's perpetual futures and their prices
+    /// ([`price_crypto`]): answers [`crate::crypto::CryptoTable`] with no
+    /// broker account.
+    pub const PRICE_CRYPTO: &str = "/api/v1/prices/crypto";
     /// The most shares one [`price_shares`] names.
     pub const PRICE_SHARES_MOST: usize = 100;
     /// An instrument's past candles ([`price_history`]): at most 31 days of
@@ -735,6 +739,15 @@ pub mod route {
             }
         }
         path
+    }
+
+    /// [`PRICE_CRYPTO`], with the funding of the contract looked at.
+    #[must_use]
+    pub fn price_crypto(on: Option<&str>) -> String {
+        on.map_or_else(
+            || PRICE_CRYPTO.to_owned(),
+            |symbol| format!("{PRICE_CRYPTO}?on={}", query_text(symbol)),
+        )
     }
 
     /// [`PRICE_ARBITRAGE`] at what `account` pays, for the futures that
@@ -3683,6 +3696,9 @@ pub struct PracticePosition {
     /// Whether that expiry has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired: Option<bool>,
+    /// The margin each contract blocks, of a crypto future.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_margin: Option<Decimal>,
 }
 
 /// [`route::PRACTICE_ORDERS`]'s data.

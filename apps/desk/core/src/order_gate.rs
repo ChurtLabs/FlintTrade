@@ -33,10 +33,11 @@ use flinttrade_core::{
 };
 use flinttrade_view::{
     practice::Blocked,
-    words::{desk, live_order as live_words, practice as practice_words},
+    words::{crypto as crypto_words, desk, live_order as live_words, practice as practice_words},
 };
 
 use crate::{
+    crypto::CryptoOrder,
     engine::client::{AccountId, LinkError},
     exits::{ExitProblem, Exits},
     instrument::Instrument,
@@ -310,6 +311,10 @@ pub enum Refusal {
     /// A share and its future at once in Live, where a broker could fill one
     /// of them alone.
     PairInLive,
+    /// A crypto future in Live, which the desk does not send yet.
+    CryptoInLive,
+    /// A crypto order for no contracts.
+    CryptoCount,
     /// The lots were outside [`MIN_LOTS`]..=[`max_lots`].
     Lots(u32),
     /// The shares were outside [`MIN_LOTS`]..=[`MOST_SHARES`].
@@ -448,6 +453,8 @@ impl Refusal {
             Self::NoAccount => live_words::NO_ACCOUNT,
             Self::BasketInLive => live_words::NO_BASKET,
             Self::PairInLive => live_words::NO_PAIR,
+            Self::CryptoInLive => crypto_words::REFUSED_LIVE,
+            Self::CryptoCount => crypto_words::REFUSED_COUNT,
             Self::Lots(_) => desk::REFUSED_LOTS,
             Self::Shares(_) => desk::REFUSED_SHARES,
             Self::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,
@@ -475,6 +482,8 @@ pub struct Account {
     /// How often the kill switch was pressed here.
     presses: u64,
     next_id: u64,
+    /// A crypto order the engine has not answered yet.
+    crypto_sent: bool,
 }
 
 impl Account {
@@ -535,6 +544,17 @@ impl Account {
                 Outcome::Refused(_) | Outcome::EngineRefused(_) => false,
             })
             .fold(0, |lots, e| lots.saturating_add(e.lots))
+    }
+
+    /// Whether a crypto order is on its way to the engine.
+    #[must_use]
+    pub const fn crypto_sent(&self) -> bool {
+        self.crypto_sent
+    }
+
+    /// The crypto order on its way has its answer, or never went.
+    pub const fn crypto_answered(&mut self) {
+        self.crypto_sent = false;
     }
 
     fn note(&mut self, entry: Entry) {
@@ -755,6 +775,38 @@ pub fn pair_gate(
             Err(refusal)
         }
     }
+}
+
+/// The gate for a crypto future, in Practice alone: the mode, the engine's
+/// word on the session, the halt, then the count. The engine reads the price
+/// and the contract's terms from the exchange itself, and its own order list
+/// keeps the order. One goes at a time.
+///
+/// # Errors
+///
+/// The refusal. Nothing may be sent.
+pub fn crypto_gate(
+    order: &CryptoOrder,
+    mode: Option<Mode>,
+    check: Result<(), Blocked>,
+    account: &mut Account,
+) -> Result<(), Refusal> {
+    match mode {
+        Some(Mode::Practice) => {}
+        Some(Mode::Live) => return Err(Refusal::CryptoInLive),
+        _ => return Err(Refusal::NoMode),
+    }
+    check.map_err(Refusal::Practice)?;
+    if let Some(halt) = account.holds(mode)
+        && !order.closes()
+    {
+        return Err(Refusal::Halted(halt));
+    }
+    if order.contracts == 0 {
+        return Err(Refusal::CryptoCount);
+    }
+    account.crypto_sent = true;
+    Ok(())
 }
 
 /// What [`order_gate`] would decide for `order` now, with nothing
@@ -1013,6 +1065,54 @@ mod tests {
         reading: Option<practice_view::ModeReading>,
     ) -> Result<(), Blocked> {
         practice_view::check(signed_in, reading.as_ref(), placed())
+    }
+
+    #[test]
+    fn a_crypto_order_goes_in_practice_alone() {
+        let open = CryptoOrder {
+            symbol: "BTCUSD".to_owned(),
+            side: Side::Buy,
+            contracts: 5,
+            leverage: Some(3),
+            price: Decimal::ONE_HUNDRED,
+        };
+        let close = CryptoOrder {
+            leverage: None,
+            ..open.clone()
+        };
+        let mut account = Account::default();
+        for (mode, why) in [
+            (None, Refusal::NoMode),
+            (Some(Mode::Live), Refusal::CryptoInLive),
+        ] {
+            assert_eq!(crypto_gate(&open, mode, Ok(()), &mut account), Err(why));
+        }
+        let mode = Some(Mode::Practice);
+        let signed_out = Err(Blocked::SignedOut);
+        assert_eq!(
+            crypto_gate(&open, mode, signed_out, &mut account),
+            Err(Refusal::Practice(Blocked::SignedOut))
+        );
+        assert!(!account.crypto_sent());
+        // The kill switch stops what opens, never what closes.
+        set_kill_switch(&mut account, true);
+        assert_eq!(
+            crypto_gate(&open, mode, Ok(()), &mut account),
+            Err(Refusal::Halted(Halt::KillSwitch))
+        );
+        assert_eq!(crypto_gate(&close, mode, Ok(()), &mut account), Ok(()));
+        assert!(account.crypto_sent());
+        account.crypto_answered();
+        set_kill_switch(&mut account, false);
+        let none = CryptoOrder {
+            contracts: 0,
+            ..open.clone()
+        };
+        assert_eq!(
+            crypto_gate(&none, mode, Ok(()), &mut account),
+            Err(Refusal::CryptoCount)
+        );
+        assert_eq!(crypto_gate(&open, mode, Ok(()), &mut account), Ok(()));
     }
 
     #[test]

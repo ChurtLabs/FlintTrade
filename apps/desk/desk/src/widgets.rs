@@ -55,6 +55,8 @@ pub enum WidgetKind {
     Commodities,
     /// The gap between each share and its future.
     Arbitrage,
+    /// Crypto futures at Delta Exchange.
+    Crypto,
     /// NSE's currency futures and what a lot is worth.
     Currency,
     /// Ex-days, results days and IPOs to come.
@@ -136,6 +138,7 @@ impl WidgetGroup {
                 WidgetKind::Commodities,
                 WidgetKind::Currency,
                 WidgetKind::Arbitrage,
+                WidgetKind::Crypto,
                 WidgetKind::Dates,
                 WidgetKind::OvernightRisk,
             ],
@@ -212,6 +215,7 @@ impl WidgetKind {
             Self::Commodities => desk::WIDGET_COMMODITIES,
             Self::Currency => desk::WIDGET_CURRENCY,
             Self::Arbitrage => desk::WIDGET_ARBITRAGE,
+            Self::Crypto => desk::WIDGET_CRYPTO,
             Self::Dates => desk::WIDGET_DATES,
             Self::OvernightRisk => desk::WIDGET_OVERNIGHT,
             Self::CoveredCalls => desk::WIDGET_COVERED,
@@ -266,6 +270,7 @@ impl WidgetKind {
                 | Self::Commodities
                 | Self::Currency
                 | Self::Arbitrage
+                | Self::Crypto
                 | Self::Dates
                 | Self::OvernightRisk
                 | Self::CoveredCalls
@@ -293,6 +298,7 @@ impl WidgetKind {
         !matches!(
             self,
             Self::Portfolio
+                | Self::Crypto
                 | Self::GroupStop
                 | Self::Rebalance
                 | Self::Pomodoro
@@ -331,6 +337,7 @@ impl WidgetKind {
             Self::Commodities => crate::panels::commodities::NAME,
             Self::Currency => crate::panels::commodities::CURRENCY,
             Self::Arbitrage => crate::panels::arbitrage::NAME,
+            Self::Crypto => crate::panels::crypto::NAME,
             Self::Dates => crate::panels::dates::NAME,
             Self::OvernightRisk => crate::panels::overnight_risk::NAME,
             Self::CoveredCalls => crate::panels::covered_calls::NAME,
@@ -365,7 +372,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn every_widget_is_in_exactly_one_group() {
         let listed = all();
-        assert_eq!(listed.len(), 35);
+        assert_eq!(listed.len(), 36);
         assert!(
             listed
                 .iter()
@@ -385,7 +392,7 @@ mod tests {
             vec!["Trading", "Tracking", "Utilities", "Control", "Tools"]
         );
         assert_eq!(WidgetGroup::ALL[0].1.len(), 7);
-        assert_eq!(WidgetGroup::ALL[1].1.len(), 14);
+        assert_eq!(WidgetGroup::ALL[1].1.len(), 15);
         assert_eq!(WidgetGroup::ALL[2].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[3].1.len(), 4);
         assert_eq!(WidgetGroup::ALL[4].1.len(), 6);
@@ -414,6 +421,7 @@ mod tests {
             unlinked,
             vec![
                 WidgetKind::Portfolio,
+                WidgetKind::Crypto,
                 WidgetKind::Pomodoro,
                 WidgetKind::Calculator,
                 WidgetKind::Video,

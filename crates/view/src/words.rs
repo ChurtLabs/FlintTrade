@@ -692,6 +692,8 @@ pub mod desk {
     pub const WIDGET_CURRENCY: &str = "Currency";
     /// The arbitrage widget.
     pub const WIDGET_ARBITRAGE: &str = "Arbitrage";
+    /// The crypto widget.
+    pub const WIDGET_CRYPTO: &str = "Crypto";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -7166,6 +7168,185 @@ pub mod commodities {
     }
 }
 
+/// The Crypto widget: perpetual futures at Delta Exchange.
+pub mod crypto {
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see crypto futures";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// The prices are being read.
+    pub const READING: &str = "Reading Delta Exchange's prices";
+    /// Not now.
+    pub const LATER: &str = "Delta Exchange can't be reached just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Check the internet connection, then try again.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// Nothing trades.
+    pub const NONE: &str = "No contract trades just now";
+    /// Why.
+    pub const NONE_DETAIL: &str = "Delta Exchange may be down for maintenance.";
+    /// Back to the list.
+    pub const BACK: &str = "All contracts";
+    /// The rest of a long list.
+    pub const ALL: &str = "Show all";
+    /// The column of contracts.
+    pub const CONTRACT: &str = "Contract";
+    /// The column of prices.
+    pub const PRICE: &str = "Price";
+    /// The column of what was traded.
+    pub const TRADED: &str = "Traded, 24h";
+    /// The column of a held contract's profit or loss.
+    pub const PNL: &str = "P&L";
+    /// What the widget is for, at the list's foot.
+    pub const LIST_NOTE: &str = "Perpetual futures: they never expire and trade every day, all \
+        night. Prices are in dollars. Your account is in rupees, and Delta Exchange counts a \
+        dollar as ₹85, whatever the bank's rate.";
+    /// The held contracts.
+    pub const HELD: &str = "You hold in Practice";
+    /// What they were opened at.
+    pub const OPENED_AT: &str = "Opened at";
+    /// What is blocked for them.
+    pub const AT_STAKE: &str = "Margin at stake";
+    /// The price that ends them.
+    pub const ENDS_AT: &str = "Liquidated at";
+    /// None does.
+    pub const NEVER_ENDS: &str = "At no price";
+    /// Ends them.
+    pub const CLOSE: &str = "Close all of it";
+    /// The heading of the order.
+    pub const ORDER: &str = "Leverage and size";
+    /// The box for the count.
+    pub const CONTRACTS: &str = "Contracts";
+    /// The count is not one.
+    pub const NOT_A_COUNT: &str = "Type a whole number, 1 or more.";
+    /// Buys.
+    pub const BUY: &str = "Buy";
+    /// Sells.
+    pub const SELL: &str = "Sell";
+    /// An order is on its way.
+    pub const SENDING: &str = "Placing";
+    /// The heading of what the order comes to.
+    pub const FIGURES: &str = "What it comes to";
+    /// What the contracts are worth.
+    pub const WORTH: &str = "Worth";
+    /// The margin.
+    pub const MARGIN: &str = "Margin blocked";
+    /// The price that ends it when bought.
+    pub const ENDS_LONG: &str = "Bought: liquidated at";
+    /// The same when sold.
+    pub const ENDS_SHORT: &str = "Sold: liquidated at";
+    /// The fees.
+    pub const FEES: &str = "Fees, in and out";
+    /// What the fees hold.
+    pub const FEES_DETAIL: &str = "with GST";
+    /// The next funding.
+    pub const FUNDING: &str = "Next funding";
+    /// The funding of a day.
+    pub const FUNDING_DAY: &str = "Funding in a day";
+    /// At what rate.
+    pub const FUNDING_DAY_DETAIL: &str = "at this rate";
+    /// Not known.
+    pub const NOT_GIVEN: &str = "Not given";
+    /// The last day's heading.
+    pub const DAY: &str = "Last 24 hours";
+    /// The highest price.
+    pub const HIGH: &str = "Highest";
+    /// The lowest.
+    pub const LOW: &str = "Lowest";
+    /// What Practice does with the press.
+    pub const PRACTICE_NOTE: &str = "Practice fills it now, at the price shown. An opposite order \
+        first closes what you hold. Leverage counts only for what an order opens.";
+    /// Why Live has no button.
+    pub const LIVE_NOTE: &str = "Crypto futures are in Practice only for now. This widget sends \
+        nothing to Delta Exchange.";
+    /// No mode yet.
+    pub const NO_MODE_NOTE: &str = "Choose Practice at the top to try it.";
+    /// Above the size the exchange takes at its least margin.
+    pub const BIG_NOTE: &str = "Delta Exchange asks for more margin on a position this large. \
+        Practice doesn't count that.";
+    /// What liquidation is.
+    pub const RISK_NOTE: &str = "At the liquidation price the exchange closes the position and \
+        the whole margin is gone. Funding goes between buyers and sellers, not to the exchange, \
+        and its rate changes each time.";
+    /// What Practice can't do while it is not running.
+    pub const AWAY_NOTE: &str = "Practice counts funding and liquidation only while FlintTrade \
+        is running.";
+    /// The gate's word on an order in Live.
+    pub const REFUSED_LIVE: &str = "Crypto futures are in Practice only for now.";
+    /// The gate's word on a count of none.
+    pub const REFUSED_COUNT: &str = "The number of contracts must be 1 or more.";
+
+    /// When the prices were read.
+    #[must_use]
+    pub fn read_at(at: &str) -> String {
+        format!("Delta Exchange, at {at}.")
+    }
+    /// Under the big price.
+    #[must_use]
+    pub fn one_is(coins: &str, coin: &str, rupees: &str) -> String {
+        format!("One contract is {coins} {coin}, worth {rupees}.")
+    }
+    /// `+1.2% in 24 hours`.
+    #[must_use]
+    pub fn in_a_day(change: &str) -> String {
+        format!("{change}% in 24 hours")
+    }
+    /// The held contracts and their direction.
+    #[must_use]
+    pub fn holding(count: &str, bought: bool) -> String {
+        format!("{count} {}", if bought { "bought" } else { "sold" })
+    }
+    /// `10x`.
+    #[must_use]
+    pub fn times(leverage: u32) -> String {
+        format!("{leverage}x")
+    }
+    /// How far a price is.
+    #[must_use]
+    pub fn away(percent: &str) -> String {
+        format!("{percent}% away")
+    }
+    /// The coins under the box.
+    #[must_use]
+    pub fn is_coins(coins: &str, coin: &str) -> String {
+        format!("{coins} {coin}")
+    }
+    /// The little a high leverage forgives.
+    #[must_use]
+    pub fn thin(leverage: u32, percent: &str) -> String {
+        format!("At {leverage}x, a move of {percent}% against you takes the whole margin.")
+    }
+    /// Who pays at a funding, and what.
+    #[must_use]
+    pub fn funding(rupees: &str, buyers_pay: bool) -> String {
+        let who = if buyers_pay { "Buyer" } else { "Seller" };
+        format!("{who} pays {rupees}")
+    }
+    /// When it is, and its rate.
+    #[must_use]
+    pub fn funding_at(at: &str, percent: &str) -> String {
+        format!("{at}, {percent}%")
+    }
+    /// The order in a notice: `Buy 5 BTCUSD at $91,750.00, 10x.`
+    #[must_use]
+    pub fn order(
+        side: &str,
+        count: &str,
+        symbol: &str,
+        price: &str,
+        leverage: Option<u32>,
+    ) -> String {
+        let times = leverage.map_or_else(String::new, |leverage| format!(", {leverage}x"));
+        format!("{side} {count} {symbol} at {price}{times}.")
+    }
+}
+
 /// Words for the Arbitrage widget: a share bought and its future sold.
 pub mod arbitrage {
     /// The desk is not signed in.
@@ -13266,6 +13447,7 @@ mod tests {
             desk::WIDGET_COMMODITIES,
             desk::WIDGET_CURRENCY,
             desk::WIDGET_ARBITRAGE,
+            desk::WIDGET_CRYPTO,
             desk::WIDGET_COVERED,
             desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,

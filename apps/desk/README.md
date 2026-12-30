@@ -1281,8 +1281,8 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
-  Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Dates,
-  Overnight risk
+  Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Crypto,
+  Dates, Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
 - **Tools:** Basket, Payoff, Strategy builder, Covered calls, Rebalance,
@@ -1492,6 +1492,14 @@ its link colour and its own settings in the saved layout.
   closes the same way. Only the nearest future can be traded; the later ones
   are to look at. In Live there is no button: a broker could fill one of the
   two and not the other. It needs an account signed in.
+- **Crypto.** Delta Exchange India's perpetual futures, the most traded first,
+  at any hour and with no account needed. A press on one shows what a number
+  of contracts comes to at a chosen leverage: their worth in rupees, the
+  margin blocked, the price that liquidates them bought or sold, the fees and
+  what buyers and sellers pay each other every few hours. In Practice it buys,
+  sells and closes at the mark price, and Practice liquidates and takes that
+  payment as the exchange would, while FlintTrade runs. There is no button in
+  Live. Options there and price alerts are still to come.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or

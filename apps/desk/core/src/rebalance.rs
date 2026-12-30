@@ -668,6 +668,7 @@ mod tests {
             restored: false,
             expiry_date: None,
             expired: None,
+            unit_margin: None,
         };
         let order = |symbol: &str, status: &str| PracticeOrder {
             order_id: String::new(),
