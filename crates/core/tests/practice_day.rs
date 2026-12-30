@@ -120,3 +120,68 @@ fn closing_everything_takes_what_has_a_price_and_an_open_market() {
     assert!(book.positions.iter().all(|p| p.net_qty == 0));
     assert_eq!(book.capital.used_margin, Decimal::ZERO);
 }
+
+#[test]
+fn a_group_closes_what_was_sold_first_and_its_bought_options_last() {
+    const HIGHER: &str = "NIFTY29DEC2624500CE";
+    let now = at(date!(2026 - 12 - 21));
+    let mut book = book();
+    for request in [
+        filled(CALL, Side::Buy, 65, "100"),
+        PlaceRequest {
+            unit_margin: Some(d("500")),
+            ..filled(FUTURE, Side::Buy, 65, "24000")
+        },
+        PlaceRequest {
+            unit_margin: Some(d("500")),
+            ..filled(HIGHER, Side::Sell, 130, "50")
+        },
+        PlaceRequest {
+            product: Product::Cnc,
+            ..PlaceRequest::market("RELIANCE", "NSE", Side::Buy, 1, d("1500"))
+        },
+    ] {
+        book.place(&request, now).expect("placed");
+    }
+    // One order that closes the call at a better price, one that adds to it.
+    let mut rest = |side, price| {
+        let order = PlaceRequest {
+            fill_price: None,
+            ..filled(CALL, side, 65, price)
+        };
+        book.place(&order, now).expect("resting").order_id
+    };
+    let (target, more) = (rest(Side::Sell, "300"), rest(Side::Buy, "50"));
+    let nfo = |symbol: &str| ("NFO".to_owned(), symbol.to_owned(), Product::Nrml);
+    let group = [nfo(CALL), nfo(FUTURE), nfo(HIGHER)];
+    let held = |book: &PracticeBook, symbol: &str| {
+        let position = book.positions.iter().find(|p| p.symbol == symbol);
+        position.expect("position").net_qty
+    };
+
+    // The call sold has no price, so nothing else closes.
+    let mut marks = BTreeMap::from([
+        (format!("NFO:{CALL}"), (d("101"), now)),
+        (format!("NFO:{FUTURE}"), (d("24010"), now)),
+    ]);
+    let done = book.close_group(&group, &marks, |_, _| true, now);
+    assert_eq!(done.closed, Vec::<u64>::new());
+    assert_eq!(done.needs_price, vec![format!("NFO:{HIGHER}")]);
+    assert_eq!(
+        done.cancelled,
+        vec![more],
+        "the target still guards the call"
+    );
+
+    // Then the future waits for its market, and the bought call for it.
+    marks.insert(format!("NFO:{HIGHER}"), (d("51"), now));
+    let done = book.close_group(&group, &marks, |_, symbol| symbol != FUTURE, now);
+    assert_eq!(done.closed.len(), 1);
+    assert_eq!(held(&book, HIGHER), 0);
+    assert_eq!((held(&book, FUTURE), held(&book, CALL)), (65, 65));
+
+    let done = book.close_group(&group, &marks, |_, _| true, now);
+    assert_eq!((done.closed.len(), done.cancelled), (2, vec![target]));
+    assert_eq!((held(&book, FUTURE), held(&book, CALL)), (0, 0));
+    assert_eq!(held(&book, "RELIANCE"), 1, "not in the group");
+}

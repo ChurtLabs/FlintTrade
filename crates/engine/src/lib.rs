@@ -72,6 +72,7 @@ pub mod bracket;
 pub mod contracts;
 pub mod day_limits;
 pub mod decision;
+pub mod group_stops;
 pub mod gtt;
 pub mod http;
 pub mod jwt;
@@ -419,6 +420,7 @@ impl Engine {
                 | ai_permission::PERMISSION_PATH
         ) || path == orders::EXIT_ALL_PATH
             || strategies::route_of(path).is_some()
+            || group_stops::route_of(path).is_some()
             || path.starts_with(orders::ORDERS_PREFIX)
     }
 
@@ -438,6 +440,9 @@ impl Engine {
             return matches!(*method, Method::GET | Method::PUT | Method::DELETE);
         }
         if let Some(route) = strategies::route_of(path) {
+            return route.takes(method);
+        }
+        if let Some(route) = group_stops::route_of(path) {
             return route.takes(method);
         }
         if *method == Method::GET {
@@ -516,6 +521,9 @@ impl Engine {
                 _ => not_allowed(),
             };
         }
+        if let Some(route) = group_stops::route_of(path) {
+            return self.with_state(|state| group_stops::handle(state, services, request, route));
+        }
         if strategies::is_ours(path) {
             // Nothing of an order's: the state is not held for it.
             return strategies::handle(services, request);
@@ -554,6 +562,7 @@ impl Engine {
             if !filled.is_empty() || state.practice.holds(exchange, symbol) {
                 let _ = state.watch_practice_loss(market, at);
                 let _ = state.watch_kill_switch(market, at);
+                state.watch_groups(market, at);
                 let _ = state.keep_practice_guard(at);
             }
             filled
@@ -578,6 +587,7 @@ impl Engine {
             let closed = state
                 .watch_practice_loss(market, now)
                 .or_else(|| state.watch_kill_switch(market, now));
+            state.watch_groups(market, now);
             let _ = state.keep_practice_guard(now);
             closed
         })

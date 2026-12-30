@@ -21,10 +21,12 @@
 //!   without the other.
 //! - `guard_state`: each account's overtrading guard
 //!   ([`GuardRecord`]), so a restart does not end a wait or a day's count.
+//! - `group_stops`: each stop set for a group of positions, and how far its
+//!   closing is ([`GroupStop`]).
 //!
 //! Anything unreadable is an error, never a default: the caller then refuses
 //! new entries. Times come from the caller. Rust owns the schema from the
-//! start (`user_version` 3), and a commit waits for the disk.
+//! start (`user_version` 4), and a commit waits for the disk.
 
 use std::fs;
 use std::io;
@@ -33,6 +35,7 @@ use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::AiSource;
+use flinttrade_core::codes::Product;
 use flinttrade_core::orders::parse_date;
 use flinttrade_core::safety::daily::{Effect, Latch, State};
 use flinttrade_core::safety::limits::OrderLimits;
@@ -47,7 +50,7 @@ use crate::sqlite::{self, Durability, OpenOptions};
 pub const DB_NAME: &str = "order_limits.sqlite";
 
 /// The schema version this store writes.
-pub const USER_VERSION: i64 = 3;
+pub const USER_VERSION: i64 = 4;
 
 /// How long a statement waits for another process's lock. An order or a tick
 /// waits with it, so it is short.
@@ -101,6 +104,10 @@ CREATE TABLE IF NOT EXISTS guard_state (
     account TEXT PRIMARY KEY,
     record  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS group_stops (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    record TEXT NOT NULL
+);
 ";
 
 /// What went wrong.
@@ -128,6 +135,64 @@ pub type Result<T> = std::result::Result<T, OrderLimitsError>;
 /// What an AI account's name begins with here. No broker account's does: the
 /// part before its `:` is an adapter's name.
 const AI: &str = "ai/";
+
+/// One position of a group that has a stop of its own.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupLeg {
+    /// The exchange.
+    pub exchange: String,
+    /// The contract.
+    pub symbol: String,
+    /// The product.
+    pub product: Product,
+    /// Whether it was bought.
+    pub bought: bool,
+    /// What the position had already realised when the stop was set.
+    pub realised_before: Decimal,
+    /// What it had made for the group once it was closed. It then takes no
+    /// part in the group any more.
+    pub ended: Option<Decimal>,
+}
+
+/// Which side of the stop a group reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupReason {
+    /// The joint loss.
+    Loss,
+    /// The joint profit.
+    Profit,
+}
+
+/// The stop reached.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupReached {
+    /// Which side.
+    pub reason: GroupReason,
+    /// The joint profit or loss then.
+    pub pnl: Decimal,
+    /// When, in milliseconds.
+    pub at_ms: i64,
+}
+
+/// One stop for a group of positions, which close together.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupStop {
+    /// The user's name for it.
+    pub name: String,
+    /// Its positions.
+    pub legs: Vec<GroupLeg>,
+    /// The joint loss, in rupees, at which it closes.
+    pub loss: Option<Decimal>,
+    /// The joint profit at which it closes.
+    pub profit: Option<Decimal>,
+    /// When it was set, in milliseconds.
+    pub set_ms: i64,
+    /// Set once either was reached. It then closes, whatever prices do.
+    pub reached: Option<GroupReached>,
+    /// When none of its positions was left, in milliseconds.
+    pub finished_ms: Option<i64>,
+}
 
 /// The name under which the day of AI's orders on `account` is kept.
 #[must_use]
@@ -667,4 +732,60 @@ impl OrderLimitsDb {
         )?;
         Ok(())
     }
+
+    /// The stops of groups of positions, the first set first.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails or a record does not read.
+    pub fn group_stops(&self) -> Result<Vec<(i64, GroupStop)>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT id, record FROM group_stops ORDER BY id")?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, record) = row?;
+            let record = serde_json::from_str(&record)
+                .map_err(|_| OrderLimitsError::Unreadable("group stop"))?;
+            Ok((id, record))
+        })
+        .collect()
+    }
+
+    /// Saves a new group's stop and answers its number, which no other gets.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn add_group_stop(&self, stop: &GroupStop) -> Result<i64> {
+        self.connection.execute(
+            "INSERT INTO group_stops (record) VALUES (?)",
+            [group_record(stop)?],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    /// Saves a change to one, or removes it.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn save_group_stop(&self, id: i64, stop: Option<&GroupStop>) -> Result<()> {
+        match stop {
+            Some(stop) => self.connection.execute(
+                "UPDATE group_stops SET record = ? WHERE id = ?",
+                rusqlite::params![group_record(stop)?, id],
+            )?,
+            None => self
+                .connection
+                .execute("DELETE FROM group_stops WHERE id = ?", [id])?,
+        };
+        Ok(())
+    }
+}
+
+fn group_record(stop: &GroupStop) -> Result<String> {
+    serde_json::to_string(stop).map_err(|_| OrderLimitsError::Unreadable("group stop"))
 }

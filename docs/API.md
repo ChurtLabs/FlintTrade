@@ -488,6 +488,20 @@ The operations blueprint mounts at `/api/v1`, so the Vite/dev-proxy form is
 | `safety/ai-permission` (**DELETE**) | End it at once. Any signed-in session may, with no PIN. |
 | `safety/shadow` (**GET**) | Read the observe-only Rust safety shadow: totals since the first shadowed order, per-mode totals (`live`, `practice`), daily counters (`checked`, `agreed`, `mismatched`, `errored`) for the last `days` days (default 14, at most 60) and the latest `latest` disagreements and errors (default 20, at most 200), each with the IST time, mode, order fingerprint (contract, side, quantity, price; the account selector only as a 12-character hash), both decisions and the inputs the Rust check read. Requires an authenticated session with `admin.observability.read`. 503 when no shadow is bound; 400 for an out-of-range query. Read-only: the shadow never changes an order's outcome. |
 
+### One stop for a group (`/api/v1/group-stops`)
+
+Source: `crates/engine/src/group_stops.rs`. Answered only with the Rust order
+routes on. Practice only: a Live session is refused with `403
+group_stop_practice_only`, and an API key or an agent with `403 person_only`,
+except to read. `503 group_stops_unavailable` when they can't be read or saved.
+
+| Endpoint | Purpose |
+|---|---|
+| `group-stops` (**GET**) | `groups`, the first set first. Each has its `id`, `name`, `loss` and `profit` (rupees; null when not set), `pnl` (made together, before charges; null while a leg has no price of today or its market is shut), `set_ms`, and its `state`: `watching`, `waiting_for_prices`, `closing`, `not_closed` (still trying after a minute), `closed`, or `ended` (its positions were closed another way). `reason` (`loss` or `profit`), `reached_pnl` and `reached_ms` say when the stop was reached, `finished_ms` when nothing was left. `legs`: `exchange`, `symbol`, `product`, `quantity` (below 0 when sold, 0 once closed), `average`, `price` and `needs_price` (no price young enough to close at). A finished group is forgotten the next day. |
+| `group-stops` (**POST**) | Set one on 1 to 20 open positions: `{ "name": "…", "legs": [{ "exchange": "NFO", "symbol": "…", "product": "NRML" }], "loss": "2500", "profit": "4000" }`, with a loss, a profit or both. `201` with the group. `400 group_stop_empty`, `group_stop_amount` or `group_stop_legs`; `409 group_stop_not_held`, `group_stop_in_another` or `group_stop_reached` (it would close at once). |
+| `group-stops/{id}` (**PUT**) | Set both amounts again: `{ "loss": "2000", "profit": null }`. `409 group_stop_over` once it is closing. |
+| `group-stops/{id}` (**DELETE**) | Take it off, also while it closes; what is still open stays open. `404 group_stop_not_found`. |
+
 ### Saved strategies (`/api/v1/strategy-files`)
 
 Source: `crates/engine/src/strategies.rs`. Answered only with the Rust order

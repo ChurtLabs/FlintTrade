@@ -35,6 +35,9 @@
 //!   /api/v1/safety/ai-permission`), kept in the same file, given only with
 //!   the PIN and ended by the kill switch.
 //!
+//! - the stops for groups of Practice positions (`/api/v1/group-stops`),
+//!   kept in the same file and watched with the day's loss.
+//!
 //! - the user's strategies (`/api/v1/strategy-files`), kept in the
 //!   workspace's `strategies.db`. Saving one never starts it.
 //!

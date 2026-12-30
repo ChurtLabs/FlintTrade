@@ -787,6 +787,17 @@ position. When a 1% move against the user could lose more than the pause,
 the order goes on and the answer says so in `one_percent_move.warning`; this
 replaces the net delta and net vega limits there.
 
+A group of Practice positions can have one stop (`/api/v1/group-stops`). The
+engine adds up what its positions have made, before charges, and once that
+reaches the loss or the profit a person set, it closes them all at their live
+prices, whatever prices do next. What was sold closes first, then shares and
+futures bought, then bought options, which may be the hedge; each waits for the
+ones before it. Nothing is judged while a leg's market is shut or it has given
+no price that day. A leg with no live price is tried again until it closes, and
+after a minute the group says so. The stop is kept in `order_limits.sqlite`, so
+it goes on after a restart. AI can't set, change or remove one, and Live has
+none yet.
+
 Decided another way:
 
 - **Reconciliation**: Rust keeps no copy of an account to compare with the
