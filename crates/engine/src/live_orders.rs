@@ -33,6 +33,9 @@ pub struct LiveWrite<'a> {
     pub selector: &'a str,
     /// Who sends it, as the gate signs it.
     pub by: &'a RequestIdentity,
+    /// A person's cancel, or an order of theirs that the account proves only
+    /// closes a position: a stop or the daily loss limit does not hold it.
+    pub reduces: bool,
     pub(crate) latch: &'a dyn Fn() -> KillSwitch,
 }
 
@@ -47,7 +50,19 @@ impl<'a> LiveWrite<'a> {
         Self {
             selector,
             by,
+            reduces: false,
             latch,
+        }
+    }
+
+    /// The same write, saying whether it [`reduces`](Self::reduces).
+    #[must_use]
+    pub const fn reducing(&self, reduces: bool) -> Self {
+        Self {
+            selector: self.selector,
+            by: self.by,
+            reduces,
+            latch: self.latch,
         }
     }
 

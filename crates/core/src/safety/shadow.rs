@@ -324,6 +324,7 @@ pub fn run(request: &Request, calendar: &Calendar) -> Result<Answer, RequestErro
         selector: &request.selector,
         ltp: request.ltp,
         positions: &positions,
+        waiting: 0,
         used_margin: request.used_margin,
         total_balance: request.total_balance,
         net_delta: request.net_delta,

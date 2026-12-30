@@ -1,0 +1,74 @@
+//! The record of Live orders with no clear answer.
+
+use flinttrade_core::Decimal;
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::safety::lifecycle::{
+    AttemptRecord as _, DispatchIntent, DispatchState, FieldValue, LifecycleLedger, OrderIntent,
+};
+use flinttrade_store::live_attempts::{DB_NAME, LiveAttemptsDb, LiveAttemptsError};
+use time::macros::{date, time};
+
+#[test]
+fn an_attempt_comes_back_whole_and_the_next_one_gets_a_new_number() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("nested").join(DB_NAME);
+    let now = IstDateTime::new(date!(2026 - 12 - 29), time!(10:30:00.123456));
+    let intent = DispatchIntent {
+        adapter_id: "upstox".to_owned(),
+        account_id: "main".to_owned(),
+        operation: "place_order".to_owned(),
+        items: vec![OrderIntent {
+            symbol: "NIFTY".to_owned(),
+            price: Decimal::new(9_005, 2),
+            ..OrderIntent::default()
+        }],
+        modify_requested: [("price".to_owned(), FieldValue::Number(Decimal::new(1, 1)))].into(),
+        ..DispatchIntent::default()
+    };
+    let mut ledger = LifecycleLedger::new();
+    let mut db = LiveAttemptsDb::open(&path).expect("open");
+    for _ in 0..2 {
+        let id = ledger
+            .prepare_dispatch(intent.clone(), false, now)
+            .expect("prepared");
+        db.keep(ledger.attempt(&id).expect("there")).expect("kept");
+        ledger.mark_invoked(&id, now).expect("invoked");
+        db.keep(ledger.attempt(&id).expect("there")).expect("kept");
+    }
+    db.forget("attempt-000000000001").expect("forgotten");
+    drop(db);
+
+    let kept = LiveAttemptsDb::open(&path)
+        .expect("open")
+        .kept()
+        .expect("read");
+    let expected = ledger.attempt("attempt-000000000002").expect("there");
+    assert_eq!(kept, std::slice::from_ref(expected));
+    assert_eq!(kept[0].state, DispatchState::Invoked);
+
+    let mut after = LifecycleLedger::of_kept(kept);
+    assert_eq!(after.recover_after_restart(now), ["attempt-000000000002"]);
+    assert_eq!(after.unresolved_outcomes().len(), 1);
+    let next = after.prepare_dispatch(intent, false, now).expect("next");
+    assert_eq!(next, "attempt-000000000003");
+}
+
+#[test]
+fn what_does_not_read_is_an_error() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(DB_NAME);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    assert!(db.kept().expect("empty").is_empty());
+    db.connection()
+        .execute("INSERT INTO live_attempts VALUES ('attempt-1', '{}')", [])
+        .expect("written");
+    assert!(matches!(db.kept(), Err(LiveAttemptsError::Unreadable)));
+    db.connection()
+        .execute_batch("PRAGMA user_version = 2")
+        .expect("newer");
+    drop(db);
+    assert!(matches!(
+        LiveAttemptsDb::open(&path),
+        Err(LiveAttemptsError::Newer(2))
+    ));
+}

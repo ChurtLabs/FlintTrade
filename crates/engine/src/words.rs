@@ -118,7 +118,10 @@ pub fn safety_words(refusal: &SafetyRefusal) -> String {
                 money(*ltp)
             )
         }
-        SafetyRefusal::PositionsAtLimit { open, limit } => format!(
+        SafetyRefusal::PositionsAtLimit { open, waiting, limit } if *waiting > 0 => format!(
+            "You have {open} positions open and orders waiting to open {waiting} more, and your limit is {limit}. Close or cancel one, or change the limit in Settings."
+        ),
+        SafetyRefusal::PositionsAtLimit { open, limit, .. } => format!(
             "You have {open} positions open, and your limit is {limit}. Close one, or change the limit in Settings."
         ),
         SafetyRefusal::MarginAtLimit { limit_pct, .. } => format!(

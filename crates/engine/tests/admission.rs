@@ -34,9 +34,9 @@ fn every_submit_route_goes_through_admission_and_live_stays_locked() {
         ),
     ];
 
-    // Admission ran: a latched kill switch refuses each one.
+    // Admission ran: a latched kill switch refuses each one that opens.
     latch(&engine);
-    for (path, body) in &submits {
+    for (path, body) in &submits[..3] {
         let answer = engine.handle(&post(path, Some(&live), body));
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
         assert_eq!(answer.code(), "kill_switch_active", "{path}");
@@ -318,14 +318,16 @@ fn a_risk_increasing_modify_runs_the_layers_and_a_proven_reduction_skips_them() 
 }
 
 #[test]
-fn live_modify_cancel_and_cancel_all_are_blocked_while_layer_5_is_latched() {
+fn while_layer_5_is_latched_a_cancel_goes_on_and_a_change_to_an_entry_does_not() {
     let (engine, world) = engine();
     world.with(|w| w.open_order = Some(resting(10, "2500")));
     latch(&engine);
     let body = json!({"order_id": "77", "quantity": 5, "broker": "upstox"});
-    for path in [MODIFY, CANCEL, CANCEL_ALL, "/api/v1/orders/upstox/cancel"] {
+    let changed = engine.handle(&post(MODIFY, Some(&live_token()), &body));
+    assert_eq!(changed.code(), "kill_switch_active");
+    for path in [CANCEL, CANCEL_ALL, "/api/v1/orders/upstox/cancel"] {
         let answer = engine.handle(&post(path, Some(&live_token()), &body));
-        assert_eq!(answer.code(), "kill_switch_active", "{path}");
+        assert_eq!(answer.code(), "live_path_locked", "{path}");
     }
     let scoped = engine.handle(&post(
         CANCEL_ALL,

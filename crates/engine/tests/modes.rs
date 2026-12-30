@@ -383,16 +383,19 @@ fn the_latch_outlives_a_restart_and_a_reset_ends_it() {
     assert_eq!(latched.body["data"]["journal_recorded"], true);
     assert!(durable());
 
-    // A new process: the first Live write of any kind finds the latch.
-    let cancel = json!({"order_id": "1", "broker": "upstox", "account_id": "A1"});
-    for (path, body) in [
-        (PLACE, limit_buy(1)),
-        (CANCEL, cancel.clone()),
-        (MODIFY, cancel),
+    // A new process: the first Live write of any kind finds the latch. Only a
+    // cancel goes on, to the lock.
+    let named = json!({"order_id": "1", "broker": "upstox", "account_id": "A1"});
+    for (path, body, code) in [
+        (PLACE, limit_buy(1), "kill_switch_active"),
+        (MODIFY, named.clone(), "kill_switch_active"),
+        (CANCEL, named, "live_path_locked"),
     ] {
-        let (engine, _) = engine_in(dir.path());
-        let refused = engine.handle(&post(path, Some(&live_token()), &body));
-        assert_eq!(refused.code(), "kill_switch_active", "{path}");
+        let (engine, world) = engine_in(dir.path());
+        world.with(|w| w.open_order = Some(resting(10, "2500")));
+        let answer = engine.handle(&post(path, Some(&live_token()), &body));
+        assert_eq!(answer.code(), code, "{path}");
+        assert!(engine.with_state(|state| state.kill.switch.is_active()));
     }
 
     // Nor does a reset take a new process for an unlatched one.

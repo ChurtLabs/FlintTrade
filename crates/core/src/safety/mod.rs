@@ -338,6 +338,8 @@ pub enum Refusal {
     PositionsAtLimit {
         /// Open positions.
         open: usize,
+        /// More that resting orders would open.
+        waiting: usize,
         /// The limit.
         limit: i64,
     },
@@ -510,6 +512,8 @@ pub struct OrderCheckInputs<'a> {
     pub ltp: Option<Decimal>,
     /// The account's open positions.
     pub positions: &'a [PositionFields<'a>],
+    /// How many more positions the account's resting orders would open.
+    pub waiting: usize,
     /// Margin in use.
     pub used_margin: Decimal,
     /// The account balance.
@@ -564,8 +568,8 @@ pub struct CheckError {
 }
 
 /// Runs the five layers in the engine's order, L5, L4, L1, L2, L3, and
-/// stops at the first refusal. L4 does not refuse an order that only reduces
-/// an open position, though it still latches the losing day.
+/// stops at the first refusal. L4 and L3 do not refuse an order that only
+/// reduces an open position, though L4 still latches the losing day.
 ///
 /// # Errors
 ///
@@ -645,6 +649,7 @@ pub fn check_order(
     let r2 = position::check(
         &config.position_limits(),
         inputs.positions,
+        inputs.waiting,
         inputs.used_margin,
         inputs.total_balance,
         Some(order),
@@ -658,11 +663,12 @@ pub fn check_order(
         });
     }
 
-    results.push(greeks::check(
-        &config.greeks_limits(),
-        inputs.net_delta,
-        inputs.net_vega,
-    ));
+    // Past a Greeks limit is when a position most needs closing too.
+    results.push(if reducing {
+        LayerResult::pass(Layer::Portfolio)
+    } else {
+        greeks::check(&config.greeks_limits(), inputs.net_delta, inputs.net_vega)
+    });
     Ok(OrderCheck {
         results,
         daily_effect,

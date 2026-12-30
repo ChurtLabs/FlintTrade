@@ -291,14 +291,30 @@ impl KillState {
         }
     }
 
+    /// Whether the Live accounts are being closed now. An order of anyone's
+    /// own could then close a position twice.
+    #[must_use]
+    pub const fn closing_live(&self) -> bool {
+        self.working > 0
+    }
+
     /// The switch as a Live write about to leave meets it, the journal asked
-    /// first ([`Self::admit`]). It is on while the journal can't be read.
+    /// first ([`Self::admit`]). It is on while the journal can't be read. A
+    /// person's cancel or proven exit (`reduces`) meets it off, unless the
+    /// accounts are being closed.
     pub(crate) fn for_a_write(
         &mut self,
         journal: Option<&EmergencyJournal>,
         selector: &str,
+        reduces: bool,
     ) -> KillSwitch {
         let admitted = self.admit(journal, selector);
+        if reduces
+            && !self.closing_live()
+            && !matches!(admitted, Err(WriteRefusal::JournalUnavailable))
+        {
+            return KillSwitch::new();
+        }
         let mut switch = self.switch.clone();
         if admitted.is_err() && !switch.is_active() {
             switch.restore_episode();

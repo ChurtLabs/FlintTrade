@@ -10,6 +10,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 - **Practice orders run in Rust.** On Linux and macOS the Rust app now places, fills and settles Practice orders, with live prices from a signed-in Upstox account. Limit and stop orders fill when the price reaches them, and a resting order with no live price to fill it is refused instead of left waiting. Options and futures settle after they expire, also after a restart with no screen open. Live orders stay locked. Practice prices from Kotak Neo's server feed work only on the Python order routes: set `FLINTTRADE_RUST_ORDER_ROUTES=false` to go back to them. Windows still uses the Python ones.
 
+- **The Practice agent keeps to the AI order limit.** Its new orders carry at most the lots saved as the AI limit, one unless you changed it. It can still close a position of any size in one order.
+
 - **Index freeze limits per NSE/FAOP/77683.** BANKNIFTY is 600 (was 900) and FINNIFTY is 1,200 (was 1,800). NIFTY 1,800, MIDCPNIFTY 2,800, NIFTYNXT50 600 and NIFTYFPI 8,500 are unchanged. An order above the limit is refused, and the Order Pad label reads "Max 600 per order" for BANKNIFTY.
 - **Sign-in in the hour before 08:00 IST.** Sessions still end at 08:00 IST. Signing in during the hour before that boundary lasts until 08:00 IST the following day. A grant that would outlast the current session is refused with HTTP 409 and "Not started. Session ends at 08:00 IST. Sign in again to continue." The grant is not created. PIN unlock, a Live switch, a Mode downgrade, and a Setup resume keep that expiry and return it as `expires_at`. Setup create uses the same sign-in rule and also returns `expires_at`.
 

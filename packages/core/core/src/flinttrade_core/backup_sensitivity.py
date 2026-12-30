@@ -53,6 +53,7 @@ _DATABASES = frozenset(
         "order-lifecycle.sqlite3",
         "order_exposure_reservations.sqlite",
         "emergency_intents.sqlite",
+        "live_attempts.sqlite",
         "daily_pnl_state.sqlite",
         "order_limits.sqlite",
         "action_center.duckdb",
