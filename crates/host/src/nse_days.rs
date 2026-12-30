@@ -456,6 +456,25 @@ impl DailyRoutes {
             .await?
     }
 
+    /// What NSE wrote of `day` that moves the price of `symbol` for no one's
+    /// loss or gain; `None` when that day's file is not to be had.
+    pub(crate) async fn breaks(&self, symbol: &str, day: Date) -> Option<Vec<String>> {
+        self.events.fill((day, day)).await?;
+        let as_of = self.events.clock.now();
+        let symbol = symbol.to_owned();
+        let read = move |events: &mut Events| {
+            let is_kept = events.missing((day, day))?.is_empty();
+            Ok(is_kept.then(|| flinttrade_lab::breaks(events, &symbol, (day, day), as_of)))
+        };
+        let mut found = self
+            .events
+            .with_store(read)
+            .await??
+            .inspect_err(|error| eprintln!("flinttrade-host: {error}"))
+            .ok()?;
+        Some(found.remove(&day).unwrap_or_default())
+    }
+
     /// Whether `method` on `path` is answered here.
     #[must_use]
     pub fn serves(method: &Method, path: &str) -> bool {

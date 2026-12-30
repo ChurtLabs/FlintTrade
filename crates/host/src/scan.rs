@@ -405,7 +405,6 @@ impl Shared {
         let token = self.upstox.token()?;
         let keys: Vec<String> = listed
             .shares()
-            .iter()
             .filter_map(|share| key_for(&share.instrument).ok())
             .collect();
         let mut days = HashMap::new();

@@ -541,7 +541,11 @@ often an order was `refused` or an entry `skipped` and why, and
 `prices`: the moment they were read `as_of`, and how many of the kept candles
 were `rescaled` for a later split or bonus, `corrected` later (the first value
 is used, as a trader saw it) or `stretched` to hold their own open and close.
-Falls after a dividend, a rights issue or a demerger stay in the prices. The
+Falls after a dividend, a rights issue or a demerger stay in the prices, so for
+a share `breaks` names the days it was held into that opened 5% or more from
+the last close and for which NSE's files give such a cause: `found` (`day`,
+`causes`), and `not_checked`, the days whose file could not be read (at most 20
+days are looked up, the largest moves first). The
 `comparison` has its `label` (`matches`, `matches_except`, `does_not_match`,
 `not_compared`), `same`, `theirs`, `ours`, `outside`, every one of the
 `differences`, and the likely `reason`. A script's result also has how it

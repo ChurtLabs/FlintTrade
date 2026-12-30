@@ -16,6 +16,7 @@
 //! nothing here reaches an order.
 
 mod ask;
+mod falls;
 mod python;
 mod result;
 
@@ -27,6 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use flinttrade_core::Decimal;
+use flinttrade_core::codes::Exchange;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
@@ -36,7 +38,7 @@ use flinttrade_script::{ApartError, Setup, Times, test_apart};
 pub use flinttrade_script::{Download, Python};
 use flinttrade_strategy::candles_of;
 use flinttrade_strategy::file::CandleSize;
-use flinttrade_strategy::orders::Candle;
+use flinttrade_strategy::orders::{Candle, OrderUpdate};
 use flinttrade_strategy::plain::{PlainFiller, PlainRules};
 use flinttrade_strategy::runner::replay_while;
 use http::{Method, Request, Response, StatusCode};
@@ -48,7 +50,8 @@ use self::ask::{Ask, What};
 use self::python::PythonBox;
 use crate::engine;
 use crate::history::History;
-use crate::listed::{refuse, success};
+use crate::listed::{ListedBook, refuse, success};
+use crate::nse_days::DailyRoutes;
 use crate::proxy::Body;
 
 /// Where the routes are.
@@ -156,6 +159,8 @@ struct Tests {
 
 struct Shared {
     history: Arc<History>,
+    book: Arc<ListedBook>,
+    files: DailyRoutes,
     workspace: PathBuf,
     program: PathBuf,
     python: PythonBox,
@@ -174,7 +179,8 @@ impl std::fmt::Debug for StrategyTests {
 }
 
 impl StrategyTests {
-    /// Tests on `history` for the operator of `workspace`. A script is run
+    /// Tests on `history` for the operator of `workspace`. The exchanges'
+    /// `files` and `book` say why a share's price fell or jumped. A script is run
     /// by `program` ([`script_program`]) with the Python of `download`.
     ///
     /// # Errors
@@ -182,12 +188,15 @@ impl StrategyTests {
     /// When the secure connection for the download cannot be set up.
     pub fn new(
         history: Arc<History>,
+        (book, files): (Arc<ListedBook>, DailyRoutes),
         workspace: &Path,
         program: PathBuf,
         download: Download,
     ) -> anyhow::Result<Self> {
         Ok(Self(Arc::new(Shared {
             history,
+            book,
+            files,
             workspace: workspace.to_path_buf(),
             program,
             python: PythonBox::new(workspace, download)?,
@@ -337,35 +346,38 @@ fn accepted(data: &Value) -> Answer {
     }
 }
 
+/// A test's result, and what became of its orders.
+type Tested = (Value, Vec<OrderUpdate>);
+
 /// Runs one test to its end.
 async fn run(shared: Arc<Shared>, test: Arc<Test>, ask: Ask) -> State {
-    let (candles, prices) = match candles(&shared.history, &test, &ask).await {
+    let prices = match candles(&shared.history, &test, &ask).await {
         Ok(prices) => prices,
         Err(code) => return State::Failed(code, None),
     };
+    let Prices { candles, far, told } = prices;
     let first = candles.partition_point(|candle| candle.open_time.date() < ask.from);
     if first == candles.len() {
         return State::Failed("no_history", None);
     }
-    let work = move || {
-        let result = match &ask.what {
-            What::Strategy(file) => strategy(&test, &ask, file, &candles),
-            What::Script(script) => {
-                test.stage(State::Running, 0);
-                scripted(&shared, &test, script, &ask, &candles, first)
-            }
-        };
-        match result {
-            Ok(mut result) => {
-                result["prices"] = prices;
-                State::Done(result)
-            }
-            Err(failed) => failed,
+    let instrument = ask.instrument.clone();
+    let (book, files) = (Arc::clone(&shared.book), shared.files.clone());
+    let work = move || match &ask.what {
+        What::Strategy(file) => strategy(&test, &ask, file, &candles),
+        What::Script(script) => {
+            test.stage(State::Running, 0);
+            scripted(&shared, &test, script, &ask, &candles, first)
         }
     };
-    tokio::task::spawn_blocking(work)
-        .await
-        .unwrap_or(State::Failed("test_failed", None))
+    let (mut result, updates) = match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(tested)) => tested,
+        Ok(Err(failed)) => return failed,
+        Err(_) => return State::Failed("test_failed", None),
+    };
+    result["prices"] = told;
+    let held = falls::held_into(&far, &updates);
+    result["prices"]["breaks"] = falls::causes(&held, instrument.token(), &book, &files).await;
+    State::Done(result)
 }
 
 fn strategy(
@@ -373,7 +385,7 @@ fn strategy(
     ask: &Ask,
     file: &flinttrade_strategy::StrategyFile,
     candles: &[Candle],
-) -> Result<Value, State> {
+) -> Result<Tested, State> {
     test.stage(State::Running, candles.len());
     let failed = |why: String| State::Failed("strategy_stopped", Some(why));
     let mut runner = ask
@@ -402,7 +414,7 @@ fn strategy(
     let mut result = result::of(&updates, candles, file.test.fill, ask);
     result["kind"] = json!("strategy");
     result["skipped"] = result::counted(&skipped);
-    Ok(result)
+    Ok((result, updates))
 }
 
 fn scripted(
@@ -412,7 +424,7 @@ fn scripted(
     ask: &Ask,
     candles: &[Candle],
     first: usize,
-) -> Result<Value, State> {
+) -> Result<Tested, State> {
     let setup = Setup {
         symbol: &script.symbol,
         exchange: &script.exchange,
@@ -447,17 +459,22 @@ fn scripted(
     result["notes"] = json!(tested.notes);
     result["printed"] = json!(tested.said);
     result["errors"] = json!(tested.errors);
-    Ok(result)
+    Ok((result, tested.updates))
 }
 
-/// The candles of the size asked for, oldest first, and what was done to the
-/// kept ones they are from. A script also gets those of the days before its
-/// first.
-async fn candles(
-    history: &History,
-    test: &Test,
-    ask: &Ask,
-) -> Result<(Vec<Candle>, Value), &'static str> {
+/// What a test runs on.
+#[derive(Default)]
+struct Prices {
+    /// The candles of the size asked for, oldest first. A script also gets
+    /// those of the days before its first.
+    candles: Vec<Candle>,
+    /// The days a share opened far from its last close.
+    far: Vec<Date>,
+    /// What was done to the kept candles, as it is shown.
+    told: Value,
+}
+
+async fn candles(history: &History, test: &Test, ask: &Ask) -> Result<Prices, &'static str> {
     let length = ask.length();
     let from = match ask.what {
         What::Strategy(_) => ask.from,
@@ -467,7 +484,7 @@ async fn candles(
     test.stage(State::Prices, parts.len());
     for days in parts {
         if test.is_stopped() {
-            return Ok((Vec::new(), Value::Null));
+            return Ok(Prices::default());
         }
         history.fetch(&ask.instrument, length, days).await?;
         test.done.fetch_add(1, Ordering::Relaxed);
@@ -476,18 +493,24 @@ async fn candles(
     let (seen, as_of) = history
         .as_seen(&ask.instrument, length.interval(), days)
         .await?;
-    let prices = json!({
+    let told = json!({
         "as_of": as_of,
         "rescaled": seen.rescaled,
         "corrected": seen.corrected,
         "stretched": seen.stretched,
     });
     let candles: Vec<Candle> = seen.candles.iter().map(|c| candle(c, length)).collect();
+    let is_share = matches!(ask.instrument.exchange(), Exchange::Nse | Exchange::Bse);
+    let far = if is_share {
+        falls::far_openings(&seen.candles)
+    } else {
+        Vec::new()
+    };
     let candles = match ask.candle {
         CandleSize::Day => candles,
         size => candles_of(size, ask.instrument.exchange(), &candles),
     };
-    Ok((candles, prices))
+    Ok(Prices { candles, far, told })
 }
 
 fn candle(kept: &flinttrade_backtest::replay::Candle, length: Length) -> Candle {

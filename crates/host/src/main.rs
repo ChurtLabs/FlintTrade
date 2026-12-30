@@ -291,8 +291,15 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         workspace.root(),
     )?;
     let history = Arc::new(history);
+    let daily = DailyRoutes::new(
+        NSE_ARCHIVES,
+        BSE_FILES,
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?;
     host = host.with_strategy_tests(StrategyTests::new(
         Arc::clone(&history),
+        (Arc::clone(&listed), daily.clone()),
         workspace.root(),
         script_program()?,
         Python::DOWNLOAD,
@@ -305,12 +312,6 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_overnight(overnight.clone());
     tokio::spawn(overnight.keep());
     host = host.with_history(HistoryRoutes::new(history, workspace.root()));
-    let daily = DailyRoutes::new(
-        NSE_ARCHIVES,
-        BSE_FILES,
-        Arc::new(SystemClock),
-        workspace.root(),
-    )?;
     host = host.with_scan(ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),

@@ -204,7 +204,7 @@ async fn host(shares: usize) -> Running {
     }));
     let book = Arc::new(ListedBook::default());
     let listed = Listed::from_upstox(json!(file).to_string().as_bytes()).expect("file");
-    assert_eq!(listed.shares().len(), shares);
+    assert_eq!(listed.shares().count(), shares);
     book.load(Exchange::Nse, TODAY, listed);
     let clock = Arc::clone(&rig.clock) as Arc<dyn Clock>;
     let daily = DailyRoutes::new(&base, &base, Arc::clone(&clock), dir.path()).expect("daily");

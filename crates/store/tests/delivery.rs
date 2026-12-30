@@ -99,7 +99,7 @@ fn a_usual_day_is_the_average_of_the_days_with_trading() {
     store.save(DAY, later, &[itc(250, None)]).unwrap();
     let usual = |days, least| store.usual(days, least, later).unwrap();
     let itc = ("ITC".to_owned(), 200);
-    assert_eq!(usual((first, DAY), 2), [itc.clone()]);
+    assert_eq!(usual((first, DAY), 2), std::slice::from_ref(&itc));
     assert_eq!(usual((first, DAY), 1), [("IOC".to_owned(), 7), itc]);
     assert_eq!(usual((DAY, DAY), 1), [("ITC".to_owned(), 250)]);
 }

@@ -274,10 +274,9 @@ impl Listed {
         Some(())
     }
 
-    /// Every share, in the file's order.
-    #[must_use]
-    pub fn shares(&self) -> &[Share] {
-        &self.shares
+    /// Every share.
+    pub fn shares(&self) -> impl Iterator<Item = &Share> {
+        self.shares.iter()
     }
 
     /// The share with the code `symbol`, written in any case.
