@@ -29,7 +29,12 @@
 //!   Kit's, over the shell; while the desk is locked the shell is not drawn
 //!   at all.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+    sync::Arc,
+};
 
 use flinttrade_screens::icons::Glyph;
 use flinttrade_screens::shell::{
@@ -329,6 +334,7 @@ impl NshShell {
         };
         let data = serde_json::to_value(shown).map_err(|e| e.to_string())?;
         self.send(LAYOUT_EVENT, data, cx);
+        self.tell_on_show(cx);
         Ok(())
     }
 
@@ -398,12 +404,28 @@ impl NshShell {
     /// The shell reported the dock after a change of the user's: kept for
     /// the next save. A report about a layout shown before is dropped.
     /// Returns whether it was kept.
-    pub fn changed(&mut self, changed: Box<LayoutChanged>) -> bool {
+    pub fn changed(&mut self, changed: Box<LayoutChanged>, cx: &mut App) -> bool {
         if changed.serial != self.serial {
             return false;
         }
         self.shown = changed.state;
+        self.tell_on_show(cx);
         true
+    }
+
+    /// Tells each widget whether it is the front one of its tab group.
+    fn tell_on_show(&self, cx: &mut App) {
+        let front = keys_on_show(&self.shown);
+        let feeds: Vec<_> = {
+            let book = self.book.borrow();
+            book.screen_keys()
+                .into_iter()
+                .filter_map(|key| Some((front.contains(&key), book.feed(&key)?)))
+                .collect()
+        };
+        for (on, feed) in feeds {
+            feed.show(on, cx);
+        }
     }
 
     /// A widget left the dock for good.
@@ -451,6 +473,34 @@ fn watch(
         feed,
         _watch: watch,
     })
+}
+
+/// The keys of the widgets `state` shows: the front one of each tab group,
+/// and none in a dock that is closed.
+fn keys_on_show(state: &nsh_base::dock::DockAreaState) -> BTreeSet<String> {
+    fn front(panel: &nsh_base::dock::PanelState, keys: &mut BTreeSet<String>) {
+        if let nsh_base::dock::PanelInfo::Panel(data) = &panel.info {
+            keys.extend(data.get("id").and_then(Value::as_str).map(str::to_owned));
+        }
+        match panel.info.active_index() {
+            Some(active) => {
+                if let Some(child) = panel.children.get(active) {
+                    front(child, keys);
+                }
+            }
+            None => panel.children.iter().for_each(|child| front(child, keys)),
+        }
+    }
+    let mut keys = BTreeSet::new();
+    front(&state.center, &mut keys);
+    for dock in [&state.left_dock, &state.right_dock, &state.bottom_dock]
+        .into_iter()
+        .flatten()
+        .filter(|dock| dock.open())
+    {
+        front(dock.panel(), &mut keys);
+    }
+    keys
 }
 
 /// A leaf of a saved layout: a widget, as `{"info": {"panel": ...}}`.
@@ -1272,6 +1322,27 @@ mod tests {
         );
         let back: DockAreaState = serde_json::from_value(back).expect("GPUI Kit reads it");
         assert_eq!(back, saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_front_tab_of_each_open_group_is_on_show() {
+        let group = |active: usize, keys: &[&str]| {
+            json!({ "panel_name": "TabPanel", "info": { "tabs": { "active_index": active } },
+                "children": keys.iter().map(|k| keyed_leaf(k)).collect::<Vec<_>>() })
+        };
+        let dock = |open: bool, key: &str| json!({ "panel": group(0, &[key]), "placement": "left", "size": 200.0, "open": open });
+        let state = serde_json::from_value(json!({
+            "center": { "panel_name": "StackPanel",
+                "info": { "stack": { "sizes": [0.0, 0.0], "axis": 0 } },
+                "children": [group(1, &["w1", "w2"]), group(0, &["w3", "w4"]), group(5, &["w5"])] },
+            "left_dock": dock(true, "w6"),
+            "bottom_dock": dock(false, "w7"),
+        }))
+        .expect("a layout");
+        assert_eq!(
+            keys_on_show(&state).into_iter().collect::<Vec<_>>(),
+            ["w2", "w3", "w6"]
+        );
     }
 
     #[::core::prelude::v1::test]

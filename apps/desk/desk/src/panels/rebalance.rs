@@ -46,7 +46,7 @@ use crate::{
     order_gate::{self, DeskOrder, Intent, Outcome, Source},
     page::{Builder, button, column, noted},
     practice::PracticeDesk,
-    screen_host::{self, Mount, ScreenPanel},
+    screen_host::{self, Mount, OnShow, ScreenPanel},
     share::Share,
     ticket_view::read_price,
     widgets::WidgetKind,
@@ -171,7 +171,7 @@ pub struct RebalancePanel {
     asked: Option<Instant>,
     reading: Option<Task<()>>,
     streamed: BTreeSet<Instrument>,
-    drawn: bool,
+    on_show: OnShow,
     mount: Option<Mount>,
     focus: FocusHandle,
     _beat: Task<()>,
@@ -187,7 +187,7 @@ impl RebalancePanel {
             loop {
                 cx.background_executor().timer(BEAT).await;
                 let beaten = this.update(cx, |this, cx| {
-                    if std::mem::take(&mut this.drawn) {
+                    if this.on_show.seen() {
                         this.refresh(false, cx);
                         this.stream(cx);
                     }
@@ -206,7 +206,7 @@ impl RebalancePanel {
             asked: None,
             reading: None,
             streamed: BTreeSet::new(),
-            drawn: false,
+            on_show: OnShow::default(),
             mount: None,
             focus: cx.focus_handle(),
             _beat: beat,
@@ -766,6 +766,10 @@ fn cells(row: &Row, plan: &Plan) -> Vec<Cell> {
 }
 
 impl ScreenPanel for RebalancePanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Page(Box::new(page(&self.sight(cx))))
     }
@@ -831,7 +835,7 @@ impl Panel for RebalancePanel {
 
 impl Render for RebalancePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.drawn = true;
+        self.on_show.drawn();
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

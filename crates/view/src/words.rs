@@ -9892,6 +9892,63 @@ pub mod ticket {
     pub fn snapped(price: &str, step: &str) -> String {
         format!("Goes as {price}. Prices here move in steps of {step}.")
     }
+    /// The stop-loss field's label.
+    pub const STOP_LOSS: &str = "Stop-loss";
+    /// The target field's label.
+    pub const TARGET: &str = "Target";
+    /// The label of the step in which the stop follows the price.
+    pub const TRAIL_STEP: &str = "Trail step";
+    /// The exits' note where the broker takes one with an order.
+    pub const EXITS_EITHER: &str = "Optional. A stop-loss or a target to go with this order. This \
+        broker takes one of them.";
+    /// The exits' note where the broker takes both with an order.
+    pub const EXITS_WHOLE: &str = "Optional. A stop-loss, a target or both to go with this order. \
+        With both, a trail step makes the stop follow the price.";
+    /// The exits' note with one of them typed.
+    pub const EXITS_ONE: &str = "FlintTrade sends it to the exchange as this order fills, so keep \
+        FlintTrade running until then. It ends with the day.";
+    /// The exits' note with both of them typed.
+    pub const EXITS_BOTH: &str = "The broker holds both from the start, also while FlintTrade is \
+        closed, and cancels one when the other fills.";
+    /// The exits' note with a trail step typed.
+    pub const EXITS_TRAIL: &str = "The broker holds both, and moves the stop by this step as the \
+        price moves your way. If part of the position is closed or part of this order is \
+        cancelled, FlintTrade places the stop again and it then stays where it is.";
+    /// One of them does not read.
+    pub const EXIT_NOT_READ: &str = "Enter the stop-loss, target and trail step in rupees above \
+        zero, such as 175.50.";
+    /// Practice takes none.
+    pub const EXIT_LIVE_ONLY: &str = "A stop-loss or a target goes with a Live order only. \
+        Nothing was sent.";
+    /// The broker takes one.
+    pub const EXIT_ONE_ONLY: &str = "This broker takes a stop-loss or a target with an order, not \
+        both. Clear one of them.";
+    /// The broker's stop does not follow the price.
+    pub const EXIT_NO_TRAIL: &str = "This broker's stop doesn't follow the price. Clear the trail \
+        step.";
+    /// A trail step alone.
+    pub const EXIT_TRAIL_NEEDS_BOTH: &str = "A trail step needs both a stop-loss and a target.";
+    /// The trail step is too wide.
+    pub const EXIT_TRAIL_TOO_WIDE: &str = "The trail step can't be wider than the stop-loss lies \
+        from the order's price.";
+    /// A buy's stop.
+    pub const STOP_BELOW: &str = "The stop-loss of a buy must be below the order's price.";
+    /// A sell's stop.
+    pub const STOP_ABOVE: &str = "The stop-loss of a sell must be above the order's price.";
+    /// A buy's target.
+    pub const TARGET_ABOVE: &str = "The target of a buy must be above the order's price.";
+    /// A sell's target.
+    pub const TARGET_BELOW: &str = "The target of a sell must be below the order's price.";
+    /// What went with an order: `Stop-loss ₹170.00, target ₹200.00.`
+    #[must_use]
+    pub fn sent_with(stop: Option<&str>, target: Option<&str>) -> String {
+        match (stop, target) {
+            (Some(stop), Some(target)) => format!("Stop-loss {stop}, target {target}."),
+            (Some(stop), None) => format!("Stop-loss {stop}."),
+            (None, Some(target)) => format!("Target {target}."),
+            (None, None) => String::new(),
+        }
+    }
     /// The quantity's label for a share.
     pub const SHARES: &str = "Shares";
     /// A count of shares: `1 share`, `40 shares`.
@@ -12141,6 +12198,31 @@ pub mod held_since {
     pub const UNREADABLE: &str = "What was kept could not be read";
     /// Not read whole yet.
     pub const WAITING: &str = "Not read yet";
+}
+
+/// What a broker would block for the legs of a basket or a strategy.
+pub mod basket_margin {
+    /// The figure.
+    pub const MARGIN: &str = "Margin needed";
+    /// The broker gave none.
+    pub const NOT_KNOWN: &str = "Not known";
+    /// The account's sign-in has ended.
+    pub const SIGN_IN: &str = "The broker's sign-in has ended, so it gives no margin. Sign in \
+        again in Settings.";
+    /// It switched the read off.
+    pub const CLOSED: &str = "The broker gives no margin just now.";
+
+    /// `₹64,200 less with the hedge`.
+    #[must_use]
+    pub fn saved(amount: &str) -> String {
+        format!("{amount} less with the hedge")
+    }
+
+    /// Whose figure it is and what it leaves out.
+    #[must_use]
+    pub fn from(account: &str) -> String {
+        format!("Margin from {account}, for these legs alone. What you hold already isn't counted.")
+    }
 }
 
 /// What an order costs before it is sent, and the brokerage of an account.

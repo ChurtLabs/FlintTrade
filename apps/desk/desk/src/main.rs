@@ -48,6 +48,7 @@ mod live;
 mod live_orders_window;
 mod lock;
 mod look;
+mod margins;
 mod notice_panel;
 mod notices;
 mod nsh_look;

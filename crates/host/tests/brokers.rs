@@ -1085,7 +1085,8 @@ async fn an_account_at_a_broker_flask_does_not_know_is_listed_too() {
                "account_id": "kite", "name": "Long term", "enabled": true,
                "connected": true, "authenticated": true, "needs_reauth": false,
                "login_retryable": false, "latency_ms": 0, "error": "",
-               "checked_at": null, "expires_at": ends, "read_only": false})
+               "checked_at": null, "expires_at": ends, "read_only": false,
+               "exits_with_entry": false})
     );
     assert_eq!(
         page["data"]["summary"],

@@ -27,7 +27,7 @@ use serde_json::Value;
 use super::WidgetHandles;
 use crate::{
     engine::{EngineLink, now_ist},
-    screen_host::{self, Mount, ScreenPanel},
+    screen_host::{self, Mount, OnShow, ScreenPanel},
 };
 
 /// The name the layout knows this panel by.
@@ -47,6 +47,7 @@ pub struct PortfolioPanel {
     picked: Option<AccountId>,
     tab: Tab,
     reading: Option<Task<()>>,
+    on_show: OnShow,
     mount: Option<Mount>,
     focus: FocusHandle,
     _poll: Task<()>,
@@ -60,8 +61,10 @@ impl PortfolioPanel {
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 let read = this.update(cx, |this, cx| {
-                    // A broker slower than the poll still gets to answer.
-                    if this.reading.is_none() {
+                    // A broker slower than the poll still gets to answer, and
+                    // one that is not on show does not ask it.
+                    let wanted = this.on_show.seen() || this.read.is_none();
+                    if wanted && this.reading.is_none() {
                         this.refresh(cx);
                     }
                 });
@@ -77,6 +80,7 @@ impl PortfolioPanel {
             picked: None,
             tab: Tab::default(),
             reading: None,
+            on_show: OnShow::default(),
             mount: None,
             focus: cx.focus_handle(),
             _poll: poll,
@@ -117,7 +121,7 @@ impl PortfolioPanel {
         let job = cx.background_executor().spawn(async move {
             reader
                 .client
-                .portfolio(&reader.session, picked.as_ref(), now)
+                .portfolio_and_loans(&reader.session, picked.as_ref(), now)
         });
         self.reading = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -277,6 +281,10 @@ fn board(view: view::View, tab: Tab) -> Board {
 }
 
 impl ScreenPanel for PortfolioPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         Screen::Board(if self.engine.read(cx).reader().is_none() {
             screen_host::empty_board(Art::Box, w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL)
@@ -317,6 +325,7 @@ impl ScreenPanel for PortfolioPanel {
 
 impl Render for PortfolioPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.on_show.drawn();
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

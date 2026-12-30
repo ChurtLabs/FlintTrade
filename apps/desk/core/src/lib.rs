@@ -38,6 +38,7 @@
 
 pub mod analytics;
 pub mod basket;
+pub mod basket_margin;
 pub mod broker_works;
 pub mod calc_pad;
 pub mod cancel_order;
@@ -55,6 +56,7 @@ pub mod depth;
 pub mod depth_view;
 pub mod draft_view;
 pub mod engine;
+pub mod exits;
 pub mod feed;
 pub mod first_run;
 pub mod group_stops;

@@ -45,7 +45,7 @@ use crate::{
     engine::{EngineLink, client::LinkError, now_ist},
     instrument::Instrument,
     page::{Builder, button, column, noted, tab},
-    screen_host::{self, Mount, ScreenPanel},
+    screen_host::{self, Mount, OnShow, ScreenPanel},
     share::{Listed, Share},
 };
 
@@ -148,7 +148,7 @@ pub struct DatesPanel {
     /// When each was asked for, and whether it came.
     asked: HashMap<Ask, (Instant, bool)>,
     reading: HashMap<Ask, Task<()>>,
-    drawn: bool,
+    on_show: OnShow,
     mount: Option<Mount>,
     focus: FocusHandle,
     _beat: Task<()>,
@@ -169,8 +169,8 @@ impl DatesPanel {
             loop {
                 cx.background_executor().timer(BEAT).await;
                 let beaten = this.update(cx, |this, cx| {
-                    // Drawing marks it as seen; a hidden one is not drawn.
-                    if std::mem::take(&mut this.drawn) {
+                    // A hidden one does not read.
+                    if this.on_show.seen() {
                         this.ask(cx);
                         cx.notify();
                     }
@@ -191,7 +191,7 @@ impl DatesPanel {
             generation: None,
             asked: HashMap::new(),
             reading: HashMap::new(),
-            drawn: false,
+            on_show: OnShow::default(),
             mount: None,
             focus: cx.focus_handle(),
             _beat: beat,
@@ -754,6 +754,10 @@ fn one_ipo(b: &mut Builder, ipo: &Ipo) {
 }
 
 impl ScreenPanel for DatesPanel {
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        Some(&mut self.on_show)
+    }
+
     fn screen(&self, cx: &App) -> Screen {
         let signed_in = self.engine.read(cx).reader().is_some();
         let mine = mine(&self.known.held, self.watched(cx));
@@ -832,7 +836,7 @@ impl Panel for DatesPanel {
 
 impl Render for DatesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.drawn = true;
+        self.on_show.drawn();
         let mut mount = self.mount.take();
         let shown = screen_host::mounted(
             self,

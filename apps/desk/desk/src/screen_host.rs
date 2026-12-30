@@ -47,6 +47,38 @@ pub trait ScreenPanel: Render + Sized {
 
     /// What a press on its screen does.
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<'_, Self>);
+
+    /// Where it keeps whether it is on show, when it asks for it: a widget
+    /// that reads something over and over does so only while it is.
+    fn on_show(&mut self) -> Option<&mut OnShow> {
+        None
+    }
+}
+
+/// Whether a widget is on show. The NSH shell draws a widget's screen
+/// itself, so there the widget's own `render` never runs and the shell says
+/// so instead; a surface of the widget's own says so as it draws.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnShow {
+    told: bool,
+    drawn: bool,
+}
+
+impl OnShow {
+    /// The widget drew itself.
+    pub fn drawn(&mut self) {
+        self.drawn = true;
+    }
+
+    /// Whether it is on show, or was drawn since this was last asked.
+    pub fn seen(&mut self) -> bool {
+        std::mem::take(&mut self.drawn) || self.told
+    }
+
+    /// The shell shows it, or no longer does; whether that is new.
+    fn tell(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.told, on) != on
+    }
 }
 
 /// The widget's own NSH surface in the GPUI Kit shell, and what it was
@@ -158,6 +190,8 @@ pub trait Feed {
     fn act(&self, action: Action, window: &mut Window, cx: &mut App);
     /// Calls `changed` whenever the widget may show something new.
     fn watch(&self, changed: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
+    /// Tells the widget whether the shell shows it.
+    fn show(&self, on: bool, cx: &mut App);
 }
 
 impl<P: ScreenPanel> Feed for Entity<P> {
@@ -171,6 +205,14 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 
     fn watch(&self, changed: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription {
         cx.observe(self, move |_, cx| changed(cx))
+    }
+
+    fn show(&self, on: bool, cx: &mut App) {
+        self.update(cx, |p, cx| {
+            if p.on_show().is_some_and(|shown| shown.tell(on)) {
+                cx.notify();
+            }
+        });
     }
 }
 
@@ -306,6 +348,21 @@ pub fn practice_board<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_widget_is_seen_while_the_shell_shows_it_and_once_for_each_drawing() {
+        let mut shown = OnShow::default();
+        assert!(!shown.seen());
+        shown.drawn();
+        assert!(shown.seen());
+        assert!(!shown.seen());
+        assert!(shown.tell(true));
+        assert!(!shown.tell(true));
+        assert!(shown.seen());
+        assert!(shown.seen());
+        assert!(shown.tell(false));
+        assert!(!shown.seen());
+    }
     use flinttrade_view::words::practice as w;
 
     #[::core::prelude::v1::test]

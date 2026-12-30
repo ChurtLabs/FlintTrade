@@ -842,6 +842,8 @@ impl BrokerRoutes {
                 account: text("account_id").to_owned(),
             };
             told = true;
+            let whole = Broker::from_code(adapter)
+                .is_some_and(|broker| flinttrade_brokers::kept::keeps(broker).with_entry);
             let session = self.accounts.session(&place);
             let there = session.is_some();
             let ends = session
@@ -857,6 +859,7 @@ impl BrokerRoutes {
                 if let Some(session) = session {
                     row.insert("error".into(), json!(""));
                     row.insert("read_only".into(), json!(session.read_only));
+                    row.insert("exits_with_entry".into(), json!(whole));
                 }
             } else {
                 row.insert("has_session".into(), json!(there));

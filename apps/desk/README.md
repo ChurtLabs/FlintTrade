@@ -1393,6 +1393,10 @@ the strategy builder per position (lots × lot size), each labelled.
   the Practice account. A leg may be on any listed expiry; one on an
   expiry that does not trade here, or over 5 lots, has the basket refused whole. Every leg's order carries the basket's
   **Note for the decision model**, which empties with the basket.
+  With a broker account signed in, it shows the margin that broker would block
+  for the legs together, and how much the hedge takes off where the broker says
+  so. The broker is asked once the legs have stood still, and not for a widget
+  that is hidden.
 - **Payoff.** The basket's payoff at the first expiry and on a chosen day
   before it, the breakevens, the bounded maximum profit and loss, their ratio, the
   probability of profit and the net Greeks, from the core's
@@ -1401,7 +1405,8 @@ the strategy builder per position (lots × lot size), each labelled.
   share with options, built on the listed strikes around the money on the
   chosen expiry, with their payoff and Greeks before **Add to basket**. The
   strike gap goes no wider than the listed strikes allow, and a strategy
-  they cannot make says so.
+  they cannot make says so. It shows the margin the legs need, as the basket
+  does.
 - **P&L dashboard.** In Practice, the Practice account's P&L of the day by
   position. With no mode it says so.
 
@@ -1722,6 +1727,17 @@ screen runs headless in the tests, and later on the other platforms.
   it or a sell below it is refused). Its button reads **Live locked** and is disabled,
   the screen posts no Send in Live whatever it is sent, the view model
   builds no order in Live, and the gate refuses any mode but Practice.
+- **A stop-loss and a target with a Live order.** The Live layout has a field
+  for each, both optional. With one of them the engine sends it to the
+  exchange as the order fills, so FlintTrade has to be running until then, and
+  it ends with the day. A broker that takes the order, its stop and its target
+  in one (today Dhan) can have both, and a trail step: the broker holds them
+  from the start and moves the stop as the price moves your way. Elsewhere the
+  ticket says that the broker takes one. The gate refuses one on the wrong side
+  of the order's price, and a step wider than the stop lies from it, and never
+  sends the order without what was typed to go with it. The order then goes to
+  `POST /api/v1/orders/bracket` in place of `orders/place`. Practice takes
+  none, and neither does a sale of delivery shares.
 
 ## Sounds
 

@@ -270,6 +270,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The shell tells a widget that it is on show only through `on_show`:
+    /// one that keeps it without that would never read again.
+    #[::core::prelude::v1::test]
+    fn a_widget_that_reads_only_on_show_lets_the_shell_tell_it() {
+        let sources = [
+            include_str!("basket.rs"),
+            include_str!("brief.rs"),
+            include_str!("covered_calls.rs"),
+            include_str!("dates.rs"),
+            include_str!("overnight_risk.rs"),
+            include_str!("portfolio.rs"),
+            include_str!("rebalance.rs"),
+            include_str!("scanner.rs"),
+            include_str!("strategy.rs"),
+        ];
+        for source in sources {
+            assert!(source.contains("on_show.seen()"));
+            assert!(source.contains("Some(&mut self.on_show)"));
+        }
+    }
+
     #[::core::prelude::v1::test]
     fn the_widgets_place_orders_only_through_the_gate() {
         let sources = [

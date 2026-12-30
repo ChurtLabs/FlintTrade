@@ -65,6 +65,7 @@
 pub mod agent;
 pub mod assistant;
 pub mod automation;
+pub mod basket_margin;
 pub mod brief;
 pub mod broker_held;
 pub mod broker_sign_in;

@@ -148,7 +148,7 @@ fn an_option_at_the_market_goes_just_past_the_best_price() {
     old.apply(&book, later(-31));
     assert_eq!(build(&f, &context(practice, &old, None)).price, "179.25");
     // It is for one order: another instrument or a sent order drops it.
-    let asked = order(&f, practice, false).expect("order");
+    let asked = order(&f, practice, false, false).expect("order");
     assert!(asked.at_market);
     f.sent();
     assert!(!f.at_market);
@@ -242,7 +242,10 @@ fn live_is_shown_locked_and_sends_nothing() {
             for lots in ["1", "2", "5", "900", "x"] {
                 let f = form(instrument, side, lots);
                 assert_eq!(intent(&f, Some(Mode::Live), false), Err(Block::LiveLocked));
-                assert_eq!(order(&f, Some(Mode::Live), false), Err(Block::LiveLocked));
+                assert_eq!(
+                    order(&f, Some(Mode::Live), false, false),
+                    Err(Block::LiveLocked)
+                );
                 // Even with the engine's word, a price in the band and no
                 // halt, the Live ticket has no button to press.
                 let mut cx = context(Some(Mode::Live), &live_prices, None);
@@ -266,7 +269,7 @@ fn live_is_shown_locked_and_sends_nothing() {
     assert!(intent(&f, Some(Mode::Practice), false).is_ok());
     assert!(intent(&f, None, false).is_ok());
     // And the gate refuses a Live mode on its own as well.
-    let o = order(&f, Some(Mode::Practice), false).expect("order");
+    let o = order(&f, Some(Mode::Practice), false, false).expect("order");
     let mut account = Account::default();
     let decided = order_gate(
         &o,
@@ -286,6 +289,7 @@ fn upstox() -> crate::live_account::LiveAccount {
             account: "AB12CD".to_owned(),
         },
         name: "Upstox ••••12CD".to_owned(),
+        whole: false,
     }
 }
 
@@ -315,18 +319,92 @@ fn once_live_is_open_the_ticket_sends_a_limit_to_the_picked_account() {
     let mut f = form(CALL, Side::Buy, "2");
     f.limit = "12x".to_owned();
     assert_eq!(
-        order(&f, Some(Mode::Live), true),
+        order(&f, Some(Mode::Live), true, false),
         Err(Block::Limit(PriceProblem::NotRead))
     );
     assert!(!open(&f, Some(&to)).send_enabled);
     // One that does goes with the order; Practice never takes it.
     f.limit = "180.02".to_owned();
-    let limit = |mode, open| order(&f, Some(mode), open).expect("order").limit;
+    let limit = |mode, open| order(&f, Some(mode), open, false).expect("order").limit;
     assert_eq!(limit(Mode::Live, true), Some(d("180.02")));
     assert_eq!(limit(Mode::Practice, true), None);
     // A sent order takes its limit with it.
     f.sent();
     assert!(f.limit.is_empty());
+}
+
+#[test]
+fn a_live_order_takes_a_stop_or_a_target_or_both_where_the_broker_does() {
+    let live_prices = live();
+    let whole = crate::live_account::LiveAccount {
+        whole: true,
+        ..upstox()
+    };
+    let shown = |f: &Form, account| {
+        let mut cx = context(Some(Mode::Live), &live_prices, None);
+        cx.live_open = true;
+        cx.account = Some(account);
+        cx.check = Ok(());
+        build(f, &cx)
+    };
+    let one = upstox();
+    let mut f = form(CALL, Side::Buy, "1");
+    // Nothing typed: the fields say what may go with it.
+    let exits = |v: &TicketView| v.exits.clone().expect("exits");
+    assert_eq!(exits(&shown(&f, &one)).note, w::EXITS_EITHER);
+    assert_eq!(exits(&shown(&f, &one)).trail, None);
+    assert_eq!(exits(&shown(&f, &whole)).note, w::EXITS_WHOLE);
+    assert!(exits(&shown(&f, &whole)).trail.is_some());
+    // One goes at any broker.
+    assert!(f.set_exit(ExitField::Stop, "170.02") && !f.set_exit(ExitField::Stop, "170.02"));
+    let v = shown(&f, &one);
+    assert!(v.send_enabled && v.gate_ready, "{v:?}");
+    assert_eq!(exits(&v).note, w::EXITS_ONE);
+    let sent = order(&f, Some(Mode::Live), true, false).expect("order");
+    assert_eq!(sent.exits.stop, Some(d("170.02")));
+    // Both, only where the broker takes them.
+    f.set_exit(ExitField::Target, "200");
+    let v = shown(&f, &one);
+    assert!(!v.send_enabled);
+    assert!(v.problems.contains(&w::EXIT_ONE_ONLY.to_owned()));
+    let v = shown(&f, &whole);
+    assert!(v.send_enabled && v.gate_ready, "{v:?}");
+    assert_eq!(exits(&v).note, w::EXITS_BOTH);
+    f.set_exit(ExitField::Trail, "2");
+    assert_eq!(exits(&shown(&f, &whole)).note, w::EXITS_TRAIL);
+    // On the wrong side of the price it says so before it is sent.
+    f.set_exit(ExitField::Stop, "190");
+    let v = shown(&f, &whole);
+    assert!(!v.gate_ready);
+    assert_eq!(v.gate, w::STOP_BELOW);
+    // One that does not read sends nothing.
+    f.set_exit(ExitField::Stop, "17x");
+    assert_eq!(
+        order(&f, Some(Mode::Live), true, true),
+        Err(Block::Exits(ExitProblem::NotRead))
+    );
+    // Practice neither shows nor sends them.
+    assert_eq!(view(&f, Some(Mode::Practice)).exits, None);
+    let practice = order(&f, Some(Mode::Practice), true, true).expect("order");
+    assert!(practice.exits.is_none());
+    // They go with this order only.
+    f.set_exit(ExitField::Stop, "170.02");
+    assert!(f.settle(Some(d("0.05"))));
+    assert_eq!(f.stop, "170.00");
+    f.sent();
+    assert!(f.stop.is_empty() && f.target.is_empty() && f.trail.is_empty());
+}
+
+#[test]
+fn shares_sold_from_delivery_take_no_stop() {
+    let share = Instrument::Share(Share::new(Listed::Nse, "ITC").expect("share"));
+    let share = Form {
+        delivery: true,
+        stop: "500".to_owned(),
+        ..form(share, Side::Sell, "1")
+    };
+    assert!(!share.takes_exits());
+    assert_eq!(share.exits(true), Ok(Exits::default()));
 }
 
 #[test]
@@ -502,7 +580,7 @@ fn the_note_goes_with_the_order_and_belongs_to_its_instrument() {
     let mut f = form(CALL, Side::Buy, "1");
     assert!(f.set_note("Breakout on volume."));
     assert!(!f.set_note("Breakout on volume."));
-    let sent = order(&f, Some(Mode::Practice), false).expect("order");
+    let sent = order(&f, Some(Mode::Practice), false, false).expect("order");
     assert_eq!(sent.note, "Breakout on volume.");
     let shown = view(&f, Some(Mode::Practice));
     assert_eq!(shown.note, "Breakout on volume.");
@@ -529,7 +607,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     let before = view(&f, None);
     assert_eq!(before.gate, w::NOT_READY_NO_MODE);
     let mut account = Account::default();
-    let o = order(&f, None, false).expect("order");
+    let o = order(&f, None, false, false).expect("order");
     let decided = order_gate(
         &o,
         None,
@@ -554,7 +632,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     let v = build(&f, &cx);
     assert_eq!(v.gate, practice_view::Blocked::NoBroker.words());
     assert!(v.send_enabled, "the gate decides, and journals its refusal");
-    let o = order(&f, Some(Mode::Practice), false).expect("order");
+    let o = order(&f, Some(Mode::Practice), false, false).expect("order");
     order_gate(
         &o,
         Some(Mode::Practice),
@@ -572,7 +650,7 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     cx.halt = Some(Halt::KillSwitch);
     assert_eq!(build(&f, &cx).gate, desk::REFUSED_KILL_SWITCH);
     // One that only closes what is open still goes.
-    let shown = order(&f, Some(Mode::Practice), false).expect("order");
+    let shown = order(&f, Some(Mode::Practice), false, false).expect("order");
     let ticket = ticket_for(&live_prices, shown.intent, now()).expect("priced");
     let units = i64::try_from(ticket.quantity()).expect("units");
     let mut held: PracticePositions = serde_json::from_value(serde_json::json!({
@@ -600,7 +678,13 @@ fn a_refusal_is_shown_with_the_journals_heading() {
     assert_eq!(stale.live_price, w::PRICE_STALE);
 
     // Sent, then the engine's answer: the journal's headings.
-    let o = order(&form(CALL, Side::Sell, "2"), Some(Mode::Practice), false).expect("order");
+    let o = order(
+        &form(CALL, Side::Sell, "2"),
+        Some(Mode::Practice),
+        false,
+        false,
+    )
+    .expect("order");
     let Decision::Send { id, .. } = order_gate(
         &o,
         Some(Mode::Practice),
@@ -653,7 +737,7 @@ fn the_ticket_shows_the_gates_own_decision() {
             for halt in [None, Some(Halt::KillSwitch)] {
                 for instrument in [Instrument::NIFTY_FUT, CALL, Instrument::nifty_call(30_000)] {
                     let f = form(instrument, Side::Buy, "3");
-                    let Ok(o) = order(&f, mode, false) else {
+                    let Ok(o) = order(&f, mode, false, false) else {
                         assert_eq!(mode, Some(Mode::Live));
                         continue;
                     };
@@ -794,7 +878,7 @@ fn a_share_is_ordered_in_shares_intraday_or_for_delivery() {
     assert!(f.set_product(1));
     assert!(!f.set_product(1) && !f.set_product(9));
     assert_eq!(
-        order(&f, practice, false).expect("order").product,
+        order(&f, practice, false, false).expect("order").product,
         Product::Cnc
     );
     let back = Form::saved(Some(&f.to_saved()));
