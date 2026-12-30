@@ -25,9 +25,11 @@
 //! broker message never leaves in an answer.
 
 pub mod accounts;
+pub mod brackets;
 mod catalogue;
 pub mod link;
 pub mod live;
+pub mod loss_watch;
 pub mod names;
 pub mod orders;
 

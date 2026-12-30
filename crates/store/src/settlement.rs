@@ -40,6 +40,18 @@ pub struct Settled {
     pub known_at: IstDateTime,
 }
 
+/// What a day's file says of the contracts on one index or share that ended
+/// that day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastDay {
+    /// The file is not downloaded.
+    NoFile,
+    /// The exchange did not trade that day.
+    Closed,
+    /// The level they were finally settled at; `None` when none ended.
+    Traded(Option<Decimal>),
+}
+
 /// The settlement prices of one exchange, beside the workspace's candles.
 #[derive(Debug)]
 pub struct Settlements {
@@ -178,6 +190,45 @@ impl Settlements {
             });
         }
         Ok(found)
+    }
+
+    /// The level the contracts on `underlying` (`NFO:NIFTY`, `BFO:SENSEX`)
+    /// were finally settled at on `day`, by the newest file.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn last_day(&self, underlying: &str, day: Date) -> Result<LastDay> {
+        if !self.missing((day, day))?.is_empty() {
+            return Ok(LastDay::NoFile);
+        }
+        let on = day.to_string();
+        let traded: bool = self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM settlements WHERE day = ?::DATE)",
+            params![on],
+            |row| row.get(0),
+        )?;
+        if !traded {
+            return Ok(LastDay::Closed);
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT final_level::VARCHAR FROM (
+                 SELECT DISTINCT ON (contract) contract, final_level, known_at
+                 FROM settlements WHERE day = ?::DATE AND starts_with(contract, ?)
+                 ORDER BY contract, known_at DESC, fetched_at DESC)
+             WHERE final_level > 0 ORDER BY known_at DESC, contract LIMIT 1",
+        )?;
+        let mut rows = statement.query(params![on, format!("{underlying}:")])?;
+        let level = match rows.next()? {
+            Some(row) => Some(
+                row.get::<_, String>(0)?
+                    .parse::<Decimal>()
+                    .map_err(|_| CandlesError::Unreadable("price"))?
+                    .normalize(),
+            ),
+            None => None,
+        };
+        Ok(LastDay::Traded(level))
     }
 
     /// The days of `days`, both included, with no file downloaded, in order.

@@ -5,8 +5,8 @@
 //! through admission before anything is placed (row 8). A Practice place
 //! then reaches the Practice book; a Live place, change or cancel goes to
 //! the sender ([`crate::live_orders`]), which in the app answers HTTP 403
-//! `live_path_locked` and sends nothing. A bracket and exit-all are never
-//! handed to it: they stop at the same answer here.
+//! `live_path_locked` and sends nothing. So does a bracket, whose exit the
+//! sender keeps until the entry fills.
 
 use std::time::{Duration, Instant};
 
@@ -30,12 +30,12 @@ use serde_json::Value;
 use crate::contracts::priced_by;
 use crate::http::{InProcess, Request, Response};
 use crate::live::{
-    Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Warnings, decision_check,
-    live_path_locked, live_target, one_percent_warning, opened_by, order_type_of, price_of,
+    Check, LiveInputs, LivePosition, OpenOrder, OrderBody, Sizing, Unread, Warnings,
+    decision_check, live_target, one_percent_warning, opened_by, order_type_of, price_of,
     price_step_refusal, quantity_of, quantity_refusal, reduces, rule_refusal, safety_refusal,
-    state_unavailable, with_warnings,
+    state_unavailable, unread, with_warnings,
 };
-use crate::live_orders::{LiveOrders, LiveWrite, Turn};
+use crate::live_orders::{LiveOrders, LiveWrite, Settle, Turn};
 use crate::margins::{self, Opening};
 use crate::mode_switch::trader;
 use crate::order_limits::{PRACTICE_ACCOUNT, loss_steps};
@@ -98,6 +98,9 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
         }),
         "modify" | "cancel" | "cancel-all" => limited(state, services, request, |state| {
             dispatch(state, services, request, rest)
+        }),
+        "unclear" | "settle" | "brackets" => limited(state, services, request, |state| {
+            unclear(state, services, request, rest)
         }),
         "bracket" => bracket::place(state, services, request),
         "smart-route" => smart_route(state, services, request),
@@ -279,7 +282,7 @@ fn ai_identity(ai: AiSource) -> RequestIdentity {
 }
 
 /// Whoever is behind an order in `session`, as the gate signs them.
-fn identity(session: &Session, trader: Trader) -> RequestIdentity {
+pub fn identity(session: &Session, trader: Trader) -> RequestIdentity {
     RequestIdentity {
         jti: session.token_id(),
         actor_type: match trader {
@@ -312,7 +315,7 @@ fn turn<'s>(
 
 /// Hands one write to the sender, with the state let go. A write that
 /// `reduces` goes on after a stop when a person sends it.
-fn send(
+pub fn send(
     state: &mut Held<'_>,
     services: &Services,
     selector: &str,
@@ -727,7 +730,7 @@ pub struct Admitted<'s> {
     /// What it is warned about.
     pub warnings: Warnings,
     /// The contract's last price the checks used.
-    last: Option<Decimal>,
+    pub last: Option<Decimal>,
     /// The account proved that it only closes a position.
     exit: bool,
     _turn: Turn<'s>,
@@ -742,7 +745,7 @@ struct Change<'s> {
 }
 
 /// The step in rupees that prices of `order`'s contract move in now.
-fn step(services: &Services, order: &OrderBody) -> Option<Decimal> {
+pub(crate) fn step(services: &Services, order: &OrderBody) -> Option<Decimal> {
     let now = services.clock.now();
     services
         .contracts
@@ -775,10 +778,11 @@ fn waiting_live(
     selector: &str,
     inputs: &LiveInputs,
     replaces: Option<&str>,
-) -> Option<usize> {
-    let mut resting = services.live.open_orders(selector)?;
+) -> Result<usize, Unread> {
+    let resting = services.live.open_orders(selector);
+    let mut resting = resting.ok_or(Unread::Orders)?;
     resting.retain(|other| Some(other.order_id.as_str()) != replaces);
-    Some(opened_by(&resting, &inputs.positions))
+    Ok(opened_by(&resting, &inputs.positions))
 }
 
 /// The checks on a Practice modify: a new quantity's size, then, when any
@@ -1009,9 +1013,10 @@ pub fn admit_live<'s>(
         {
             return Err(refused);
         }
-        if services.live.safety_inputs(selector, order).is_none() {
-            return Err(state_unavailable());
-        }
+        services
+            .live
+            .safety_inputs(selector, order)
+            .map_err(unread)?;
         Ok(reduces_live(services, selector, order, replaced))
     })?;
     // A person's exit goes on after a stop, but doesn't wait for its turn while
@@ -1035,20 +1040,21 @@ pub fn admit_live<'s>(
         let mut inputs = services.live.safety_inputs(selector, order)?;
         if !exit && check == Check::Entry {
             // The margin in use once this order is in, not before it.
-            let margin = services.live.required_margin(selector, order)?;
-            let back = match replaces {
-                Some((_, held)) => services.live.required_margin(selector, held)?,
-                None => Decimal::ZERO,
+            let needed = |order| {
+                let margin = services.live.required_margin(selector, order);
+                margin.ok_or(Unread::Margin)
             };
+            let margin = needed(order)?;
+            let back = replaces.map_or(Ok(Decimal::ZERO), |(_, held)| needed(held))?;
             inputs.used_margin += (margin - back).max(Decimal::ZERO);
         }
         if !exit {
             inputs.waiting = waiting_live(services, selector, &inputs, replaced)?;
         }
         // The position may have closed since: this is no longer an exit.
-        (!exit || reduces_live(services, selector, order, replaced)).then_some(inputs)
+        Ok((!exit || reduces_live(services, selector, order, replaced)).then_some(inputs))
     });
-    let Some(inputs) = inputs else {
+    let Some(inputs) = inputs.map_err(unread)? else {
         return Err(state_unavailable());
     };
     let now = services.clock.now();
@@ -1293,6 +1299,84 @@ fn dispatch(
             })
         }
     }
+}
+
+/// `POST /api/v1/orders/unclear|settle|brackets`: a Live account's orders with
+/// no clear answer, a person's word on what became of one, and the brackets
+/// not done yet. None sends anything, so the kill switch stops none.
+fn unclear(state: &mut Held<'_>, services: &Services, request: &Request, action: &str) -> Response {
+    let (mode, session) = match order_mode(services.verifier.as_ref(), request) {
+        Ok(found) => found,
+        Err(refused) => return refused,
+    };
+    if mode == Mode::Practice {
+        return Response::coded(
+            StatusCode::CONFLICT,
+            "live_only",
+            "Practice orders always get a clear answer. Switch to Live to see a Live account's.",
+        );
+    }
+    if !session.live_unlocked() {
+        return Response::error(
+            StatusCode::FORBIDDEN,
+            "Live mode not unlocked. Verify PIN first",
+        );
+    }
+    let trader = trader(request);
+    if trader != Trader::User {
+        return Response::coded(
+            StatusCode::FORBIDDEN,
+            "person_only",
+            "Only a person can say what became of an order.",
+        );
+    }
+    let body = request.json_object();
+    let selector = match live_target(&body, None) {
+        Ok(selector) => selector,
+        Err(refused) => return refused,
+    };
+    let by = identity(&session, trader);
+    if action == "brackets" {
+        return send(state, services, &selector, &by, true, |orders, write| {
+            orders.brackets(write)
+        });
+    }
+    if action == "unclear" {
+        return send(state, services, &selector, &by, true, |orders, write| {
+            orders.unclear(write)
+        });
+    }
+    let Some(said) = settle_of(&body) else {
+        return Response::error(
+            StatusCode::BAD_REQUEST,
+            "id, seen and found are required; found is null when it was none of them",
+        );
+    };
+    let _turn = match turn(state, services, &selector) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
+    send(state, services, &selector, &by, true, |orders, write| {
+        orders.settle(write, &said)
+    })
+}
+
+/// What a body says became of an order; `None` when any part is not said.
+fn settle_of(body: &Body) -> Option<Settle> {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    Some(Settle {
+        id: text(body.get("id")?)?,
+        seen: body
+            .get("seen")?
+            .as_array()?
+            .iter()
+            .map(text)
+            .collect::<Option<_>>()?,
+        found: match body.get("found")? {
+            Value::Null => None,
+            found => Some(text(found)?),
+        },
+    })
 }
 
 /// HTTP 503 when the emergency journal cannot be read: nothing can then say
@@ -1592,7 +1676,7 @@ fn check_modify<'s>(
                 services.live.required_margin(selector, &proposed)?,
             ))
         })
-        .ok_or_else(state_unavailable)?;
+        .ok_or_else(|| unread(Unread::Margin))?;
     let no_increase =
         same_exposure && proposed.quantity <= held.quantity && proposed_margin <= held_margin;
     let mut last = None;
@@ -1604,9 +1688,9 @@ fn check_modify<'s>(
                 if !exit {
                     inputs.waiting = waiting_live(services, selector, &inputs, Some(&order_id))?;
                 }
-                Some((inputs, exit))
+                Ok((inputs, exit))
             })
-            .ok_or_else(state_unavailable)?;
+            .map_err(unread)?;
         inputs.used_margin += (proposed_margin - held_margin).max(Decimal::ZERO);
         last = inputs.ltp;
         let now = services.clock.now();
@@ -1649,14 +1733,16 @@ fn check_modify<'s>(
 }
 
 /// `POST /api/v1/positions/exit-all`: GTT, a Live session unlocked with
-/// the PIN, the operator's explicit `confirm`, Layer 5, then a readable
-/// position book to prove the exits only reduce. Then the lock.
+/// the PIN, a person rather than automation, their explicit `confirm`,
+/// Layer 5, then a readable position book to prove the exits only reduce. The
+/// sender then cancels every resting order, so none can open a position again,
+/// and closes every position.
 fn exit_all(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
     let body = request.json_object();
     if let Some(refused) = gtt::body_refusal(&body) {
         return refused;
     }
-    if let Err(refused) = live_session(
+    let session = match live_session(
         services.verifier.as_ref(),
         request,
         true,
@@ -1665,7 +1751,16 @@ fn exit_all(state: &mut Held<'_>, services: &Services, request: &Request) -> Res
             "This endpoint serves live mode only. Switch to Live mode first.",
         ),
     ) {
-        return refused;
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    let trader = trader(request);
+    if trader != Trader::User {
+        return Response::coded(
+            StatusCode::FORBIDDEN,
+            "person_only",
+            "Not sent. Only a person can close a whole account.",
+        );
     }
     if body.get("confirm") != Some(&Value::Bool(true)) {
         return Response::error(
@@ -1677,10 +1772,13 @@ fn exit_all(state: &mut Held<'_>, services: &Services, request: &Request) -> Res
         Ok(selector) => selector,
         Err(refused) => return refused,
     };
-    let person = trader(request) == Trader::User;
-    if let Some(refused) = kill_block(state, services, &selector, person) {
+    if let Some(refused) = kill_block(state, services, &selector, true) {
         return refused;
     }
+    let turn = match turn(state, services, &selector) {
+        Ok(turn) => turn,
+        Err(refused) => return refused,
+    };
     let positions = state.unlocked(|| services.live.positions(&selector));
     if positions.is_none() {
         return Response::error(
@@ -1688,7 +1786,17 @@ fn exit_all(state: &mut Held<'_>, services: &Services, request: &Request) -> Res
             "Exit-all needs a readable position book to prove it only reduces; nothing was sent.",
         );
     }
-    live_path_locked()
+    // Asked again: it may have been pressed while the account was read.
+    if let Some(refused) = kill_block(state, services, &selector, true) {
+        return refused;
+    }
+    // Closing an account can take longer than the kill switch waits for the
+    // writes on their way, and a press must go on to the other accounts.
+    drop(turn);
+    let by = identity(&session, trader);
+    send(state, services, &selector, &by, true, |orders, write| {
+        orders.exit_all(write)
+    })
 }
 
 /// `POST /api/v1/orders/smart-route`: 2 a second per user and 20 for the

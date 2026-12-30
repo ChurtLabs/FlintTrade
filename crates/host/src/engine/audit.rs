@@ -28,10 +28,11 @@ use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ist::IST;
+use flinttrade_core::safety::emergency::DispatchResult;
 use flinttrade_engine::Response;
 use flinttrade_engine::kill::{AuditAction, AuditEntry, KillAudit};
 use flinttrade_engine::live::{OpenOrder, OrderBody};
-use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_store::audit_chain::{AuditChain, AuditError};
 use flinttrade_store::pyjson::Value;
 use time::OffsetDateTime;
@@ -112,6 +113,48 @@ impl KillAudit for ChainAudit {
     }
 }
 
+/// The record of one close of a Live account at its daily loss limit: how it
+/// ended, never an order number.
+#[must_use]
+pub fn loss_close(
+    selector: &str,
+    pnl: Decimal,
+    limit: Decimal,
+    result: &DispatchResult,
+) -> (&'static str, Vec<(String, Value)>) {
+    let (adapter, account) = selector.split_once(':').unwrap_or_default();
+    let at = OffsetDateTime::now_utc().to_offset(IST);
+    let text = |value: String| Value::Str(value);
+    let fields = [
+        ("adapter_id", text(adapter.to_owned())),
+        ("account_id", text(account.to_owned())),
+        ("day_profit", text(pnl.normalize().to_string())),
+        ("limit", text(limit.normalize().to_string())),
+        ("complete", Value::Bool(result.complete())),
+        ("failures", text(result.failure_codes().join(","))),
+        ("closed_at", text(at.format(&Rfc3339).unwrap_or_default())),
+        ("source", text("rust_host".to_owned())),
+    ];
+    let fields = fields.map(|(name, value)| (name.to_owned(), value));
+    ("DAILY_LOSS_CLOSE", fields.into())
+}
+
+/// Writes one record to `chain`, trying again while the log is busy.
+pub fn keep_one(
+    chain: &dyn Fn() -> Result<AuditChain, AuditError>,
+    (event, fields): (&'static str, Vec<(String, Value)>),
+) {
+    for attempt in 1..=TRIES {
+        match chain().and_then(|chain| chain.append(event, fields.clone())) {
+            Ok(_) => break,
+            Err(error) if attempt == TRIES => {
+                eprintln!("flinttrade-host: {event} is not in the audit log: {error}");
+            }
+            Err(_) => std::thread::sleep(TRY_AGAIN),
+        }
+    }
+}
+
 /// How often a record is tried when the log is busy, and the wait between.
 const TRIES: u32 = 3;
 const TRY_AGAIN: Duration = Duration::from_secs(1);
@@ -189,16 +232,8 @@ impl<T> Drop for AuditedOrders<T> {
 }
 
 fn keep(chain: &dyn Fn() -> Result<AuditChain, AuditError>, waiting: &Receiver<Record>) {
-    for (event, fields) in waiting {
-        for attempt in 1..=TRIES {
-            match chain().and_then(|chain| chain.append(event, fields.clone())) {
-                Ok(_) => break,
-                Err(error) if attempt == TRIES => {
-                    eprintln!("flinttrade-host: {event} is not in the audit log: {error}");
-                }
-                Err(_) => std::thread::sleep(TRY_AGAIN),
-            }
-        }
+    for record in waiting {
+        keep_one(chain, record);
     }
 }
 
@@ -210,6 +245,9 @@ fn order_event(operation: &str, answer: &Response) -> Option<&'static str> {
     // Part of a cancel-all may have gone, so it is always recorded.
     if operation == "cancel_all" {
         return Some("ORDERS_CANCELLED_ALL");
+    }
+    if operation == "exit_all" {
+        return Some("POSITIONS_CLOSED_ALL");
     }
     if !answer.status.is_success() {
         return Some(if answer.body["order_outcome"] == "rejected" {
@@ -223,6 +261,7 @@ fn order_event(operation: &str, answer: &Response) -> Option<&'static str> {
     Some(match operation {
         "place" => "ORDER_PLACED",
         "modify" => "ORDER_MODIFIED",
+        "settle" => "ORDER_OUTCOME_SETTLED",
         _ => "ORDER_CANCELLED",
     })
 }
@@ -291,6 +330,36 @@ impl<T: LiveOrders> LiveOrders for AuditedOrders<T> {
         self.record(write, "cancel_all", fields, &answer);
         answer
     }
+
+    fn exit_all(&self, write: &LiveWrite<'_>) -> Response {
+        let answer = self.orders.exit_all(write);
+        let fields = vec![
+            ("complete", answer.body["complete"].to_string()),
+            ("outcomes", answer.body["outcomes"].to_string()),
+        ];
+        self.record(write, "exit_all", fields, &answer);
+        answer
+    }
+
+    fn unclear(&self, write: &LiveWrite<'_>) -> Response {
+        self.orders.unclear(write)
+    }
+
+    fn settle(&self, write: &LiveWrite<'_>, said: &Settle) -> Response {
+        let answer = self.orders.settle(write, said);
+        // Only what was settled: a refusal changed nothing.
+        if answer.status.is_success() {
+            let fields = vec![
+                ("attempt_id", said.id.clone()),
+                ("seen", said.seen.join(",")),
+                ("orderid", said.found.clone().unwrap_or_default()),
+            ];
+            self.record(write, "settle", fields, &answer);
+        }
+        answer
+    }
+
+    // `Brackets` stands in front and places each order through `place`.
 }
 
 #[cfg(test)]

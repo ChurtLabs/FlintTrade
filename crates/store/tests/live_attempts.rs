@@ -72,3 +72,33 @@ fn what_does_not_read_is_an_error() {
         Err(LiveAttemptsError::Newer(2))
     ));
 }
+
+#[test]
+fn an_account_sent_an_order_stays_listed_and_one_only_closed_is_not() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join(DB_NAME);
+    let now = IstDateTime::new(date!(2026 - 12 - 29), time!(10:30));
+    let mut ledger = LifecycleLedger::new();
+    let mut db = LiveAttemptsDb::open(&path).expect("open");
+    assert!(db.accounts().expect("none").is_empty());
+    for (account, emergency) in [("second", false), ("main", false), ("closed", true)] {
+        let intent = DispatchIntent {
+            adapter_id: "upstox".to_owned(),
+            account_id: account.to_owned(),
+            operation: "place_order".to_owned(),
+            ..DispatchIntent::default()
+        };
+        let id = ledger
+            .prepare_dispatch(intent, emergency, now)
+            .expect("prepared");
+        db.keep(ledger.attempt(&id).expect("there")).expect("kept");
+        db.forget(&id).expect("forgotten");
+    }
+    drop(db);
+    let db = LiveAttemptsDb::open(&path).expect("open");
+    assert!(db.kept().expect("read").is_empty());
+    assert_eq!(
+        db.accounts().expect("read"),
+        ["upstox:main", "upstox:second"]
+    );
+}

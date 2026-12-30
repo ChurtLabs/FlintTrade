@@ -955,6 +955,25 @@ impl WriteRouter {
         }
     }
 
+    /// Ends an attempt on a person's word ([`LifecycleLedger::settle`]), and
+    /// with it its fault and its copy on disk.
+    ///
+    /// # Errors
+    ///
+    /// The ledger's [`LifecycleError`]; the account then stays held.
+    pub fn settle(
+        &mut self,
+        attempt_id: &str,
+        selector: &str,
+        said: (&[String], Option<&str>),
+        book: (&[ObservedOrder], flinttrade_core::ist::IstDateTime),
+    ) -> Result<DispatchAttempt, LifecycleError> {
+        let settled = self.lifecycle.settle(attempt_id, selector, said, book)?;
+        self.faults.remove(attempt_id);
+        self.forget(attempt_id);
+        Ok(settled)
+    }
+
     /// Records a broker snapshot of one account's orders in the ledger.
     ///
     /// # Errors

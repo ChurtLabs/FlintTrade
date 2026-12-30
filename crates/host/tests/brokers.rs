@@ -29,20 +29,27 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractListing;
 use flinttrade_core::practice::PracticeConfig;
+use flinttrade_core::safety::emergency::DispatchResult;
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
-use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::kill::{Authorisation, KillSwitch};
+use flinttrade_core::safety::limits::OrderLimits;
 use flinttrade_engine::contracts::LoadedListings;
-use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody};
-use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
+use flinttrade_engine::http::Request as EngineRequest;
+use flinttrade_engine::kill::{EmergencyRunner as _, Principal};
+use flinttrade_engine::live::{LiveAccounts, OpenOrder, OrderBody, Unread};
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_engine::market::{Exchange, LoadedMarket};
 use flinttrade_engine::session::TokenVerifier;
 use flinttrade_engine::{Engine, Response as EngineResponse, Services};
+use flinttrade_host::brokers::brackets::Brackets;
 use flinttrade_host::brokers::live::LiveReads;
+use flinttrade_host::brokers::loss_watch::{LiveDesk, LossWatch};
 use flinttrade_host::brokers::names::Names;
 use flinttrade_host::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
-use flinttrade_host::engine::audit::AuditedOrders;
+use flinttrade_host::engine::audit::{AuditedOrders, keep_one, loss_close};
 use flinttrade_host::engine::contracts::{ContractFiles, keep_kite_loaded, keep_tradesmart_loaded};
+use flinttrade_host::engine::emergency::{EveryAccount, FlaskEmergency};
 use flinttrade_host::link::{
     AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret, NoFlask,
 };
@@ -54,8 +61,9 @@ use flinttrade_store::emergency_journal::{
     EMERGENCY_JOURNAL_FILE, EmergencyJournal, EmergencySource, NewIntent,
 };
 use flinttrade_store::live_attempts;
+use flinttrade_store::order_limits::{self, OrderLimitsDb};
 use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
-use http::{HeaderMap, Request, Response};
+use http::{HeaderMap, Method, Request, Response};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
@@ -91,6 +99,8 @@ impl Clock for Hands {
 
 /// A status and a body.
 type Answer = (u16, Vec<u8>);
+/// Paths and what they answer from then on.
+type Changes = Vec<(&'static str, Answer)>;
 
 /// An Upstox that answers by path, and keeps what it was sent: the body, else
 /// the query. A path with
@@ -99,6 +109,8 @@ type Answer = (u16, Vec<u8>);
 struct Upstox {
     base: String,
     answers: Arc<Mutex<HashMap<&'static str, Answer>>>,
+    /// What changes once a path was asked.
+    after: Arc<Mutex<HashMap<&'static str, Changes>>>,
     seen: Arc<Mutex<Vec<(String, String, String)>>>,
     queries: Arc<Mutex<Vec<(String, String)>>>,
 }
@@ -109,6 +121,7 @@ impl Upstox {
         let upstox = Self {
             base: format!("http://{}", listener.local_addr().expect("addr")),
             answers: Arc::default(),
+            after: Arc::default(),
             seen: Arc::default(),
             queries: Arc::default(),
         };
@@ -167,6 +180,11 @@ impl Upstox {
                 .or_else(|| answers.get(path.as_str()))
                 .cloned()
         };
+        let changes = self.after.lock().expect("after").remove(path.as_str());
+        self.answers
+            .lock()
+            .expect("answers")
+            .extend(changes.into_iter().flatten());
         let (status, body) = found.ok_or_else(|| std::io::Error::other("no answer"))?;
         let mut response = Response::new(full(Bytes::from(body)));
         *response.status_mut() = status.try_into().expect("status");
@@ -177,6 +195,13 @@ impl Upstox {
     /// that word.
     fn will(&self, path: &'static str, status: u16, body: &str) {
         self.will_send(path, status, body.as_bytes().to_vec());
+    }
+
+    /// What `path` answers once `asked` was asked.
+    fn will_after(&self, asked: &'static str, path: &'static str, body: &str) {
+        let change = (path, (200, body.as_bytes().to_vec()));
+        let mut after = self.after.lock().expect("after");
+        after.entry(asked).or_default().push(change);
     }
 
     fn will_send(&self, path: &'static str, status: u16, body: Vec<u8>) {
@@ -1230,6 +1255,7 @@ async fn a_way_back_without_a_state_answers_only_a_page_of_a_broker_that_has_non
 
 // ------------------------------------------ what a Live order's checks read
 
+const GTT_BOOK_PATH: &str = "/v3/order/gtt";
 const POSITIONS_PATH: &str = "/v2/portfolio/short-term-positions";
 const MTF_PATH: &str = "/v3/portfolio/mtf-positions";
 const HOLDINGS_PATH: &str = "/v2/portfolio/long-term-holdings";
@@ -1415,7 +1441,7 @@ async fn an_orders_checks_read_the_whole_account_in_flinttrades_names() {
     let entry = call(Side::Sell, 65);
     let asked = entry.clone();
     let before = ask(&reads, move |r| r.safety_inputs("upstox:main", &asked)).await;
-    assert_eq!(before, None, "not signed in");
+    assert_eq!(before, Err(Unread::Account), "not signed in");
     desk.sign_in().await;
 
     let asked = entry.clone();
@@ -1503,12 +1529,12 @@ async fn a_book_that_is_not_whole_leaves_the_days_result_out_but_not_the_positio
         let reads = reads(&desk, &clock);
         let whole = exit.clone();
         let inputs = ask(&reads, move |r| r.safety_inputs("upstox:main", &whole)).await;
-        assert!(inputs.is_some_and(|inputs| inputs.daily_pnl.is_some()));
+        assert!(inputs.is_ok_and(|inputs| inputs.daily_pnl.is_some()));
 
         upstox.will(path, status, &body);
         let reads = self::reads(&desk, &clock);
         let inputs = ask(&reads, move |r| r.safety_inputs("upstox:main", &exit)).await;
-        let inputs = inputs.unwrap_or_else(|| panic!("{path}: an exit still has its inputs"));
+        let inputs = inputs.unwrap_or_else(|_| panic!("{path}: an exit still has its inputs"));
         assert_eq!(inputs.daily_pnl, None, "{path}");
         assert!(
             inputs
@@ -1529,7 +1555,7 @@ async fn a_new_entry_waits_for_the_options_risk_and_an_exit_does_not() {
     upstox.will(GREEKS_PATH, 500, "{}");
     let entry = call(Side::Sell, 65);
     let entry = ask(&reads, move |r| r.safety_inputs("upstox:main", &entry)).await;
-    assert_eq!(entry, None);
+    assert_eq!(entry, Err(Unread::Greeks));
     let exit = call(Side::Buy, 65);
     let exit = ask(&reads, move |r| r.safety_inputs("upstox:main", &exit)).await;
     let exit = exit.expect("an exit");
@@ -1550,7 +1576,7 @@ async fn an_order_book_that_is_not_whole_is_unavailable_never_empty() {
     );
     let exit = call(Side::Buy, 65);
     let exit = ask(&reads, move |r| r.safety_inputs("upstox:main", &exit)).await;
-    assert_eq!(exit, None, "nothing proves it only closes");
+    assert_eq!(exit, Err(Unread::Orders), "nothing proves it only closes");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1981,6 +2007,310 @@ async fn a_person_can_still_cancel_and_close_after_the_daily_loss_limit() {
     live.desk.stop().await;
 }
 
+impl Writing {
+    /// The daily loss limit's watch on the account, once it was sent an order.
+    async fn watched(&self) -> Arc<LiveDesk> {
+        assert_eq!(self.place(call(Side::Buy, 65)).await.status, 200);
+        let log = self.dir.path().join("audit");
+        let record = move |selector: &str, pnl, limit, result: &DispatchResult| {
+            let chain = || Ok(AuditChain::at(&log));
+            keep_one(&chain, loss_close(selector, pnl, limit, result));
+        };
+        Arc::new(LiveDesk::new(
+            Arc::clone(&self.reads),
+            Arc::clone(&self.writer),
+            self.dir.path(),
+            Box::new(record),
+        ))
+    }
+
+    /// Saves a daily loss limit of `rupees`.
+    fn limit(&self, rupees: i64) {
+        let limits = OrderLimits {
+            loss_pause_pct: Decimal::ZERO,
+            loss_close_pct: Decimal::ZERO,
+            loss_close_rupees: rupees.into(),
+            ..OrderLimits::START
+        };
+        OrderLimitsDb::open(&self.dir.path().join(order_limits::DB_NAME))
+            .and_then(|db| db.save_limits(&limits, 1, date!(2026 - 12 - 29)))
+            .expect("saved");
+    }
+}
+
+/// One round of the watch, at `now` seconds.
+async fn round(watch: &Arc<Mutex<LossWatch>>, desk: &Arc<LiveDesk>, now: u64) -> Vec<String> {
+    let (watch, desk) = (Arc::clone(watch), Arc::clone(desk));
+    let now = std::time::Duration::from_secs(now);
+    tokio::task::spawn_blocking(move || watch.lock().expect("watch").round(&*desk, now))
+        .await
+        .expect("round")
+}
+
+/// The account a lot short at 100, now at `last`: down 65 times the rise.
+fn losing(live: &Writing, last: i64) {
+    let mut short = position(-65);
+    short["last_price"] = json!(last);
+    live.upstox
+        .will(POSITIONS_PATH, 200, &data(&json!([short])));
+    live.upstox.will(
+        PRICE_PATH,
+        200,
+        &data(&json!({
+            "NSE_FO:NIFTY": {"instrument_token": "NSE_FO|35000", "last_price": last, "cp": 95},
+            "NSE_EQ:RELIANCE": {"instrument_token": "NSE_EQ|INE002A01018", "last_price": 2500,
+                                "cp": 2500},
+        })),
+    );
+    live.upstox.will(GTT_BOOK_PATH, 200, &data(&json!([])));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_daily_loss_limit_cancels_and_closes_the_account_once() {
+    let live = writing().await;
+    let (desk, watch) = (live.watched().await, Arc::default());
+    let before = live.sent(PLACE_PATH).len();
+    live.limit(2_000);
+    // Down 1,950: inside the limit.
+    losing(&live, 130);
+    assert!(round(&watch, &desk, 0).await.is_empty());
+    assert_eq!(live.sent(PLACE_PATH).len(), before);
+
+    // Down 2,600. The waiting stop goes first, then the lot is bought back.
+    losing(&live, 140);
+    let over = json!([{"order_id": "7", "instrument_token": "NSE_FO|35000",
+        "trading_symbol": "NIFTY 24500 CE 29 DEC 26", "transaction_type": "BUY", "product": "I",
+        "order_type": "SL", "validity": "DAY", "quantity": 65, "filled_quantity": 0,
+        "pending_quantity": 0, "price": 121, "trigger_price": 120, "average_price": 0,
+        "status": "cancelled"}]);
+    live.upstox
+        .will_after(CANCEL_PATH, ORDERS_PATH, &data(&over));
+    live.upstox
+        .will_after(PLACE_PATH, POSITIONS_PATH, &data(&json!([])));
+    assert_eq!(round(&watch, &desk, 30).await, ["upstox:main"]);
+    assert_eq!(live.upstox.sent(CANCEL_PATH).len(), 1);
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!(sent.len(), before + 1, "{sent:?}");
+    assert_eq!(sent[before]["transaction_type"], "BUY");
+    assert_eq!(sent[before]["quantity"], 65);
+
+    // No new entry today, and nothing is closed twice.
+    let entry = live.place(call(Side::Buy, 65)).await;
+    assert_eq!(entry.code(), "mtm_breaker_active");
+    assert!(round(&watch, &desk, 900).await.is_empty());
+    assert_eq!(live.sent(PLACE_PATH).len(), before + 1);
+    assert!(!live.writer.loss_close_unfinished("upstox:main"));
+    let log = std::fs::read_dir(live.dir.path().join("audit")).expect("log");
+    let log: String = log
+        .filter_map(|file| std::fs::read_to_string(file.ok()?.path()).ok())
+        .collect();
+    assert_eq!(log.matches("DAILY_LOSS_CLOSE").count(), 1, "{log}");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_with_no_answer_holds_the_persons_own_until_it_is_finished() {
+    let live = writing().await;
+    let (desk, watch) = (live.watched().await, Arc::default());
+    live.limit(2_000);
+    losing(&live, 140);
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    live.upstox.will_hang_up(PLACE_PATH);
+    assert_eq!(round(&watch, &desk, 0).await, ["upstox:main"]);
+    assert!(live.writer.loss_close_unfinished("upstox:main"));
+    let cancel = || {
+        live.write(person(), false, |writer, write| {
+            writer.cancel(&write.reducing(true), "7")
+        })
+    };
+    assert_eq!(cancel().await.code(), "daily_loss_closing");
+
+    // It had filled. The next round sees the account flat and ends the close,
+    // though the day is no longer past the limit.
+    losing(&live, 90);
+    live.upstox.will(POSITIONS_PATH, 200, &data(&json!([])));
+    assert_eq!(round(&watch, &desk, 60).await, ["upstox:main"]);
+    assert!(!live.writer.loss_close_unfinished("upstox:main"));
+    assert_eq!(cancel().await.status, 200);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_that_could_send_nothing_leaves_the_person_free_to_close() {
+    let live = writing().await;
+    live.limit(2_000);
+    losing(&live, 140);
+    live.upstox.will(GTT_BOOK_PATH, 500, "{}");
+    live.upstox.will(ORDERS_PATH, 500, "{}");
+    let writer = Arc::clone(&live.writer);
+    let close = move || writer.close_for_loss("upstox:main", (-2_600).into(), (-2_000).into());
+    let result = tokio::task::spawn_blocking(close).await.expect("closed");
+    assert!(!result.complete());
+    assert!(live.sent(PLACE_PATH).is_empty());
+    // Still to be finished, and the person can close it first.
+    assert!(live.writer.loss_close_unfinished("upstox:main"));
+    let cancelled = live
+        .write(person(), false, |writer, write| {
+            writer.cancel(&write.reducing(true), "7")
+        })
+        .await;
+    assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_kill_switch_closes_an_account_signed_in_only_here() {
+    let live = writing().await;
+    losing(&live, 90);
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    live.upstox
+        .will_after(PLACE_PATH, POSITIONS_PATH, &data(&json!([])));
+    // A Python engine that is gone: its switch is not on, so the press is
+    // not complete, and the account is closed all the same.
+    let gone = "127.0.0.1:1".parse().expect("addr");
+    let runtime = tokio::runtime::Handle::current();
+    let (reads, writer) = (Arc::clone(&live.reads), Arc::clone(&live.writer));
+    let runner = EveryAccount::new(
+        Some(FlaskEmergency::new(gone, runtime)),
+        reads,
+        Some(writer),
+    );
+    let press = move || {
+        let principal = Principal {
+            actor_id: "owner".to_owned(),
+            token_id: "session-1".to_owned(),
+        };
+        let path = "/api/v1/safety/kill-switch";
+        let request = EngineRequest::new(Method::POST, path, HeaderMap::new(), vec![], "peer");
+        runner.run(&principal, &request)
+    };
+    let report = tokio::task::spawn_blocking(press).await.expect("pressed");
+    assert!(!report.complete);
+    let account = &report.actions["targets"][0];
+    assert_eq!(account["selector"], "upstox:main", "{}", report.actions);
+    assert_eq!(account["complete"], true, "{}", report.actions);
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["transaction_type"], "BUY");
+    assert_eq!(sent[0]["quantity"], 65);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_python_the_kill_switch_answers_for_every_account_itself() {
+    let live = writing().await;
+    let press = |reads: &Arc<LiveReads>, writer: Option<&Arc<LiveWriter>>| {
+        let runner = EveryAccount::new(None, Arc::clone(reads), writer.cloned());
+        let press = move || {
+            let principal = Principal {
+                actor_id: "owner".to_owned(),
+                token_id: "session-1".to_owned(),
+            };
+            let path = "/api/v1/safety/kill-switch";
+            let request = EngineRequest::new(Method::POST, path, HeaderMap::new(), vec![], "peer");
+            let report = runner.run(&principal, &request);
+            let reset = runner.authorise_reset(&principal, &request);
+            assert_eq!(reset.authorisation, Authorisation::Granted);
+            report
+        };
+        async move { tokio::task::spawn_blocking(press).await.expect("pressed") }
+    };
+    // Live orders are locked: nothing is closed, and it says so.
+    let locked = press(&live.reads, None).await;
+    assert!(!locked.complete, "{}", locked.actions);
+    assert!(live.sent(PLACE_PATH).is_empty());
+
+    losing(&live, 90);
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    live.upstox
+        .will_after(PLACE_PATH, POSITIONS_PATH, &data(&json!([])));
+    let closed = press(&live.reads, Some(&live.writer)).await;
+    assert!(closed.complete, "{}", closed.actions);
+    assert_eq!(live.sent(PLACE_PATH).len(), 1);
+    live.desk.stop().await;
+
+    // With no account at all there is nothing left open.
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    let none = press(&reads, None).await;
+    assert!(none.complete, "{}", none.actions);
+    desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_closes_the_whole_account_and_again_when_more_is_opened() {
+    let live = writing().await;
+    let all = || {
+        live.write(person(), false, |writer, write| {
+            writer.exit_all(&write.reducing(true))
+        })
+    };
+    let flat = data(&json!([]));
+    live.upstox.will(ORDERS_PATH, 200, &flat);
+    for closed in 1..=2 {
+        losing(&live, 90);
+        live.upstox.will_after(PLACE_PATH, POSITIONS_PATH, &flat);
+        let answer = all().await;
+        assert_eq!(answer.status, 200, "{:?}", answer.body);
+        assert_eq!(answer.body["complete"], true);
+        let sent = live.sent(PLACE_PATH);
+        assert_eq!(sent.len(), closed, "{sent:?}");
+        assert_eq!(sent[closed - 1]["transaction_type"], "BUY");
+        assert_eq!(sent[closed - 1]["quantity"], 65);
+    }
+    // Nothing latched: a new order goes.
+    assert_eq!(live.place(call(Side::Buy, 65)).await.status, 200);
+
+    // What cannot be proved closed is never called closed.
+    let before = live.sent(PLACE_PATH).len();
+    losing(&live, 90);
+    live.upstox.will(GTT_BOOK_PATH, 500, "{}");
+    live.upstox.will(ORDERS_PATH, 500, "{}");
+    let answer = all().await;
+    assert_eq!(answer.code(), "exit_all_incomplete", "{:?}", answer.body);
+    assert_eq!(answer.body["complete"], false);
+    assert_eq!(live.sent(PLACE_PATH).len(), before);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_checked_before_the_account_was_closed_is_not_sent_after_it() {
+    let live = writing().await;
+    losing(&live, 90);
+    live.upstox.will(POSITIONS_PATH, 200, &data(&json!([])));
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!([])));
+    let closing = live.write(person(), false, |writer, write| {
+        writer.exit_all(&write.reducing(true))
+    });
+    let entry = async {
+        // Once the close has begun to read the account.
+        while live.upstox.sent(GTT_BOOK_PATH).is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        live.place(call(Side::Buy, 65)).await
+    };
+    let (closed, entry) = tokio::join!(closing, entry);
+    assert_eq!(closed.status, 200, "{:?}", closed.body);
+    assert_eq!(entry.code(), "live_account_busy", "{:?}", entry.body);
+    assert!(live.sent(PLACE_PATH).is_empty());
+    // The next one goes.
+    assert_eq!(live.place(call(Side::Buy, 65)).await.status, 200);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_days_loss_does_not_stop_today() {
+    let live = writing().await;
+    let journal = EmergencyJournal::new(live.dir.path());
+    let source = EmergencySource::Mtm;
+    journal
+        .activate(source, "upstox:main", "2026-12-28", "daily loss")
+        .expect("latched");
+    assert_eq!(live.place(call(Side::Buy, 65)).await.status, 200);
+    assert_eq!(journal.active(source, "upstox:main").expect("read"), None);
+    live.desk.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_nobody_allowed_sends_nothing() {
     let live = writing().await;
@@ -2077,6 +2407,94 @@ async fn an_order_with_no_answer_is_remembered_after_a_restart() {
         .write(person(), false, |writer, write| writer.cancel(write, "7"))
         .await;
     assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_settles_an_order_with_no_answer_and_new_orders_go_again() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let mut live = written_to("upstox:main", dir, upstox, desk, reads);
+    let order = call(Side::Buy, 65);
+    live.upstox.will_hang_up(PLACE_PATH);
+    assert_eq!(live.place(order.clone()).await.status, 500);
+    live.upstox
+        .will(PLACE_PATH, 200, &data(&json!({"order_ids": ["52"]})));
+    // As well after a restart.
+    live.writer = writer(live.dir.path(), &live.upstox, &live.reads);
+
+    let look = || live.write(person(), true, |writer, write| writer.unclear(write));
+    let settle = |id: &Value, seen: &[&str], found: Option<&str>| {
+        let said = Settle {
+            id: id.as_str().expect("id").to_owned(),
+            seen: seen.iter().map(|id| (*id).to_owned()).collect(),
+            found: found.map(str::to_owned),
+        };
+        live.write(person(), true, move |writer, write| {
+            writer.settle(write, &said)
+        })
+    };
+    let shown = look().await;
+    let unclear = &shown.body["unclear"][0];
+    assert_eq!(unclear["operation"], "place_order", "{:?}", shown.body);
+    assert_eq!(unclear["orders"][0]["symbol"], CALL);
+    assert_eq!(unclear["may_be"][0]["order_id"], "7");
+    assert_eq!(unclear["may_be"][0]["symbol"], CALL);
+    assert_eq!(unclear["can_settle"], false);
+    let id = &unclear["id"];
+    let early = settle(id, &["7"], Some("7")).await;
+    assert_eq!(early.code(), "settle_too_soon");
+
+    *clock.0.lock().expect("clock") += time::Duration::seconds(31);
+    assert_eq!(look().await.body["unclear"][0]["can_settle"], true);
+    // One came in since they looked.
+    let mut late = working(65);
+    late["order_id"] = json!("8");
+    live.upstox
+        .will(ORDERS_PATH, 200, &data(&json!([working(65), late])));
+    let changed = settle(id, &["7"], None).await;
+    assert_eq!(changed.code(), "settle_orders_changed");
+    // Nor on a book that cannot be read.
+    live.upstox.will(ORDERS_PATH, 500, "{}");
+    assert_eq!(settle(id, &[], None).await.code(), "orders_unavailable");
+    let held = live.place(order.clone()).await;
+    assert_eq!(held.code(), "lifecycle_faulted", "{:?}", held.body);
+
+    live.upstox
+        .will(ORDERS_PATH, 200, &data(&json!([working(65)])));
+    let log = live.dir.path().join("audit");
+    let audited = AuditedOrders::new(Arc::clone(&live.writer), {
+        let log = log.clone();
+        move || Ok(AuditChain::at(&log))
+    });
+    let said = Settle {
+        id: id.as_str().expect("id").to_owned(),
+        seen: vec!["7".to_owned()],
+        found: Some("7".to_owned()),
+    };
+    let settled = live
+        .write(person(), true, move |_, write| {
+            // Refused, so not in the log.
+            let other = Settle {
+                found: Some("9".to_owned()),
+                ..said.clone()
+            };
+            assert_eq!(audited.settle(write, &other).status, 400);
+            audited.settle(write, &said)
+        })
+        .await;
+    assert_eq!(settled.status, 200, "{:?}", settled.body);
+    let report = AuditChain::at(&log).verify().expect("verify");
+    assert_eq!((report.checked, report.broken), (1, None));
+    assert_eq!(settled.body["still_unclear"], 0);
+    assert_eq!(look().await.body["unclear"], json!([]));
+    let again = settle(id, &["7"], Some("7")).await;
+    assert_eq!(again.status, 404);
+    // For good, and new orders go.
+    live.writer = writer(live.dir.path(), &live.upstox, &live.reads);
+    let placed = live.place(order).await;
+    assert_eq!(placed.status, 200, "{:?}", placed.body);
     live.desk.stop().await;
 }
 
@@ -2255,7 +2673,7 @@ async fn a_zerodha_orders_checks_read_the_account_in_flinttrades_names() {
         r.safety_inputs("zerodha:main", &entry)
     })
     .await;
-    assert_eq!(inputs, None);
+    assert_eq!(inputs, Err(Unread::Greeks));
     live.desk.stop().await;
 }
 
@@ -2663,7 +3081,7 @@ async fn a_new_order_at_delta_has_no_checks_yet_so_the_engine_refuses_it() {
         r.safety_inputs("deltaexchange:coins", &order)
     })
     .await;
-    assert!(inputs.is_none());
+    assert_eq!(inputs, Err(Unread::Calendar));
     // Another exchange's contract is not one of its.
     let price = call(Side::Buy, 65);
     let margin = ask(&live.reads, move |r| {
@@ -2768,5 +3186,258 @@ async fn an_order_goes_from_the_route_to_upstox_and_back_only_when_live_is_open(
     let stopped = order(&open, "place", &close).await;
     assert_eq!(stopped.status, 403, "{:?}", stopped.body);
     assert_eq!(live.sent(PLACE_PATH).len(), 1);
+    live.desk.stop().await;
+}
+
+type Bracketed = Arc<Brackets<Arc<LiveWriter>>>;
+
+fn bracketed(live: &Writing) -> Bracketed {
+    Arc::new(Brackets::new(
+        Arc::clone(&live.writer),
+        Arc::clone(&live.reads),
+        EmergencyJournal::new(live.dir.path()),
+        live.dir.path().join(live_attempts::DB_NAME),
+    ))
+}
+
+/// Two lots bought at 90 with a stop at 80, and their stop.
+fn with_stop() -> (OrderBody, OrderBody) {
+    let stop = OrderBody {
+        order_type: OrderType::StopLimit,
+        price: number("78"),
+        trigger_price: number("80"),
+        ..call(Side::Sell, 130)
+    };
+    (call(Side::Buy, 130), stop)
+}
+
+async fn enter(live: &Writing, brackets: &Bracketed) -> EngineResponse {
+    let brackets = Arc::clone(brackets);
+    live.write(person(), false, move |_, write| {
+        let (entry, exit) = with_stop();
+        brackets.bracket(write, &entry, Some(number("90")), &exit)
+    })
+    .await
+}
+
+async fn look(brackets: &Bracketed, seconds: u64) {
+    let brackets = Arc::clone(brackets);
+    tokio::task::spawn_blocking(move || brackets.round(std::time::Duration::from_secs(seconds)))
+        .await
+        .expect("looked");
+}
+
+/// The brackets not done yet.
+async fn waiting(live: &Writing, brackets: &Bracketed) -> Vec<Value> {
+    let brackets = Arc::clone(brackets);
+    let told = live
+        .write(person(), true, move |_, write| brackets.brackets(write))
+        .await;
+    assert_eq!(told.status, 200, "{:?}", told.body);
+    told.body["brackets"].as_array().expect("brackets").clone()
+}
+
+/// The entry, order 51, with this many of its 130 units filled.
+fn entry_row(filled: i64, status: &str) -> Value {
+    let mut row = working(130);
+    row["order_id"] = json!("51");
+    row["order_type"] = json!("LIMIT");
+    row["price"] = json!(90);
+    row["trigger_price"] = json!(0);
+    row["filled_quantity"] = json!(filled);
+    row["pending_quantity"] = json!(130 - filled);
+    row["status"] = json!(status);
+    row
+}
+
+fn exit_row(id: &str, quantity: i64, status: &str) -> Value {
+    let mut row = working(quantity);
+    row["order_id"] = json!(id);
+    row["transaction_type"] = json!("SELL");
+    row["price"] = json!(78);
+    row["trigger_price"] = json!(80);
+    row["status"] = json!(status);
+    row
+}
+
+/// The account from here on: these orders and this open position. The next
+/// order is given the number `next`.
+fn account(live: &Writing, orders: &[Value], open: i64, next: &str) {
+    live.upstox.will(ORDERS_PATH, 200, &data(&json!(orders)));
+    live.upstox
+        .will(POSITIONS_PATH, 200, &data(&json!([position(open)])));
+    live.upstox
+        .will(PLACE_PATH, 200, &data(&json!({"order_ids": [next]})));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_brackets_stop_is_sent_as_its_entry_fills_and_never_for_more() {
+    let live = writing().await;
+    let brackets = bracketed(&live);
+    account(&live, &[], 0, "51");
+    let answer = enter(&live, &brackets).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    assert_eq!(answer.body["order_id"], "51");
+    assert_eq!(live.sent(PLACE_PATH).len(), 1, "only the entry");
+
+    account(&live, &[entry_row(0, "open")], 0, "61");
+    look(&brackets, 3).await;
+    assert_eq!(live.sent(PLACE_PATH).len(), 1);
+    assert_eq!(waiting(&live, &brackets).await[0]["state"], "waiting");
+
+    // Half of it fills, and FlintTrade restarts.
+    account(&live, &[entry_row(65, "open")], 65, "61");
+    let brackets = bracketed(&live);
+    look(&brackets, 6).await;
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for (field, value) in [
+        ("transaction_type", json!("SELL")),
+        ("quantity", json!(65)),
+        ("order_type", json!("SL")),
+    ] {
+        assert_eq!(sent[1][field], value, "{field}");
+    }
+    assert_eq!(sent[1]["trigger_price"].as_f64(), Some(80.0));
+    assert_eq!(sent[1]["price"].as_f64(), Some(78.0));
+
+    let first = exit_row("61", 65, "trigger pending");
+    account(&live, &[entry_row(65, "open"), first.clone()], 65, "62");
+    look(&brackets, 9).await;
+    assert_eq!(live.sent(PLACE_PATH).len(), 2);
+
+    account(
+        &live,
+        &[entry_row(130, "complete"), first.clone()],
+        130,
+        "62",
+    );
+    look(&brackets, 12).await;
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2]["quantity"], 65);
+
+    // Done once the exchange has both.
+    assert_eq!(waiting(&live, &brackets).await[0]["state"], "protected");
+    let second = exit_row("62", 65, "trigger pending");
+    account(
+        &live,
+        &[entry_row(130, "complete"), first, second],
+        130,
+        "63",
+    );
+    look(&brackets, 15).await;
+    assert_eq!(waiting(&live, &brackets).await, Vec::<Value>::new());
+    assert_eq!(live.sent(PLACE_PATH).len(), 3);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_the_exchange_turned_down_is_sent_again_and_says_it_is_unprotected() {
+    let live = writing().await;
+    let brackets = bracketed(&live);
+    account(&live, &[], 0, "51");
+    assert_eq!(enter(&live, &brackets).await.status, 200);
+
+    // The broker refuses it: tried again, but not at once.
+    account(&live, &[entry_row(130, "complete")], 130, "61");
+    live.upstox.will(PLACE_PATH, 400, r#"{"status":"error"}"#);
+    look(&brackets, 3).await;
+    look(&brackets, 4).await;
+    assert_eq!(live.sent(PLACE_PATH).len(), 2);
+    let told = waiting(&live, &brackets).await;
+    assert_eq!(told[0]["state"], "unprotected");
+    assert_eq!(told[0]["unprotected"], 130);
+    account(&live, &[entry_row(130, "complete")], 130, "61");
+    look(&brackets, 6).await;
+    assert_eq!(live.sent(PLACE_PATH).len(), 3);
+
+    // The exchange turns down the one the broker took, as the price is past
+    // the stop by now: it goes as the limit order it would have become.
+    let mut turned_down = exit_row("61", 130, "rejected");
+    turned_down["pending_quantity"] = json!(0);
+    account(&live, &[entry_row(130, "complete"), turned_down], 130, "62");
+    let fallen = json!({"NSE_FO:NIFTY": {"instrument_token": "NSE_FO|35000", "last_price": 79,
+        "cp": 95}});
+    live.upstox.will(PRICE_PATH, 200, &data(&fallen));
+    look(&brackets, 9).await;
+    assert_eq!(waiting(&live, &brackets).await[0]["state"], "unprotected");
+    look(&brackets, 30).await;
+    let sent = live.sent(PLACE_PATH);
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(sent[3]["order_type"], "LIMIT");
+    assert_eq!(sent[3]["price"].as_f64(), Some(78.0));
+    assert_eq!(sent[3]["quantity"], 130);
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bracket_never_opens_a_position_the_other_way() {
+    let live = writing().await;
+    let brackets = bracketed(&live);
+    account(&live, &[], 0, "51");
+    assert_eq!(enter(&live, &brackets).await.status, 200);
+    // One lot was sold by hand before the stop went.
+    account(&live, &[entry_row(130, "complete")], 65, "61");
+    look(&brackets, 3).await;
+    assert_eq!(live.sent(PLACE_PATH)[1]["quantity"], 65);
+    let stop = exit_row("61", 65, "trigger pending");
+    account(&live, &[entry_row(130, "complete"), stop], 65, "62");
+    for seconds in [6, 9, 36, 39] {
+        look(&brackets, seconds).await;
+    }
+    assert_eq!(live.sent(PLACE_PATH).len(), 2);
+    assert_eq!(waiting(&live, &brackets).await, Vec::<Value>::new());
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bracket_waits_for_the_person_when_its_entry_has_no_clear_answer() {
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let (desk, reads) = reading(dir.path(), &upstox, &clock).await;
+    desk.sign_in().await;
+    let live = written_to("upstox:main", dir, upstox, desk, reads);
+    let brackets = bracketed(&live);
+    // A refusal leaves nothing to wait for.
+    account(&live, &[], 0, "51");
+    live.upstox.will(PLACE_PATH, 400, r#"{"status":"error"}"#);
+    assert_eq!(enter(&live, &brackets).await.status, 400);
+    assert_eq!(waiting(&live, &brackets).await, Vec::<Value>::new());
+
+    live.upstox.will_hang_up(PLACE_PATH);
+    assert_eq!(enter(&live, &brackets).await.status, 500);
+    account(&live, &[entry_row(130, "complete")], 130, "61");
+    let sent = live.sent(PLACE_PATH).len();
+    look(&brackets, 3).await;
+    assert_eq!(live.sent(PLACE_PATH).len(), sent, "not known yet");
+    assert_eq!(waiting(&live, &brackets).await[0]["state"], "unclear");
+
+    let asked = Arc::clone(&brackets);
+    let shown = live
+        .write(person(), true, move |_, write| asked.unclear(write))
+        .await;
+    let id = shown.body["unclear"][0]["id"].as_str().expect("id");
+    let settle = |seen: &str| {
+        let said = Settle {
+            id: id.to_owned(),
+            seen: vec![seen.to_owned()],
+            found: Some(seen.to_owned()),
+        };
+        let brackets = Arc::clone(&brackets);
+        live.write(person(), true, move |_, write| {
+            brackets.settle(write, &said)
+        })
+    };
+    // Too soon to say: the bracket still waits.
+    assert_eq!(settle("51").await.status, 409);
+    assert_eq!(waiting(&live, &brackets).await[0]["state"], "unclear");
+    *clock.0.lock().expect("clock") += time::Duration::seconds(31);
+    let settled = settle("51").await;
+    assert_eq!(settled.status, 200, "{:?}", settled.body);
+    look(&brackets, 40).await;
+    let all = live.sent(PLACE_PATH);
+    assert_eq!(all.len(), sent + 1);
+    assert_eq!(all[sent]["transaction_type"], "SELL");
+    assert_eq!(all[sent]["quantity"], 130);
     live.desk.stop().await;
 }

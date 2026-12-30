@@ -3,7 +3,7 @@
 
 use flinttrade_core::data::nse_settlement::Settlement;
 use flinttrade_core::ist::IstDateTime;
-use flinttrade_store::settlement::Settlements;
+use flinttrade_store::settlement::{LastDay, Settlements};
 use tempfile::TempDir;
 use time::Date;
 use time::macros::{date, time};
@@ -55,4 +55,34 @@ fn a_price_is_known_from_midnight_and_its_correction_from_its_download() {
     };
     store.save(DAY, later, &[lot]).unwrap();
     assert_eq!(store.read(CALL, days, later).unwrap()[0].lot, 75);
+}
+
+#[test]
+fn a_last_day_gives_the_final_level_and_tells_a_holiday_from_a_missing_file() {
+    let folder = TempDir::new().unwrap();
+    let mut store = Settlements::open(folder.path()).unwrap();
+    let evening = IstDateTime::new(NEXT, time!(21:05));
+    let going_on = Settlement {
+        contract: "NFO:NIFTYNXT50:2027-01-26:FUT".to_owned(),
+        final_level: None,
+        ..call("70000")
+    };
+    assert_eq!(store.last_day("NFO:NIFTY", NEXT).unwrap(), LastDay::NoFile);
+    store.save(DAY, evening, &[]).unwrap();
+    assert_eq!(store.last_day("NFO:NIFTY", DAY).unwrap(), LastDay::Closed);
+    store.save(NEXT, evening, &[call("0"), going_on]).unwrap();
+    let level = LastDay::Traded("25919.5".parse().ok());
+    assert_eq!(store.last_day("NFO:NIFTY", NEXT).unwrap(), level);
+    let none = LastDay::Traded(None);
+    assert_eq!(store.last_day("NFO:NIFTYNXT50", NEXT).unwrap(), none);
+    assert_eq!(store.last_day("NFO:NIFT", NEXT).unwrap(), none);
+
+    let corrected = Settlement {
+        final_level: "25920".parse().ok(),
+        ..call("0")
+    };
+    let night = IstDateTime::new(NEXT, time!(23:00));
+    store.save(NEXT, night, &[corrected]).unwrap();
+    let level = LastDay::Traded("25920".parse().ok());
+    assert_eq!(store.last_day("NFO:NIFTY", NEXT).unwrap(), level);
 }

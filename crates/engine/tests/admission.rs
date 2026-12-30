@@ -71,6 +71,15 @@ fn every_submit_route_goes_through_admission_and_live_stays_locked() {
     for (path, body) in &submits {
         let answer = engine.handle(&post(path, Some(&live), body));
         assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        // Exit-all says it in words of its own.
+        if *path != EXIT_ALL {
+            assert_eq!(answer.code(), "account_unread", "{path}");
+            assert_eq!(
+                answer.message(),
+                "Not sent. FlintTrade couldn't read your open positions. Try again in a moment.",
+                "{path}"
+            );
+        }
     }
 }
 

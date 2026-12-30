@@ -851,7 +851,11 @@ pub struct OpenOrder {
 /// a route that needs one then sends nothing.
 pub trait LiveAccounts: Send + Sync {
     /// The five layers' inputs for `order` on `selector`.
-    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs>;
+    ///
+    /// # Errors
+    ///
+    /// The first read that was not available.
+    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Result<LiveInputs, Unread>;
     /// The resting order `order_id` on `selector`.
     fn open_order(&self, selector: &str, order_id: &str) -> Option<OpenOrder>;
     /// Every resting order on `selector`.
@@ -863,7 +867,7 @@ pub trait LiveAccounts: Send + Sync {
 }
 
 impl<T: LiveAccounts + ?Sized> LiveAccounts for Arc<T> {
-    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs> {
+    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Result<LiveInputs, Unread> {
         (**self).safety_inputs(selector, order)
     }
 
@@ -889,8 +893,8 @@ impl<T: LiveAccounts + ?Sized> LiveAccounts for Arc<T> {
 pub struct NoLiveAccounts;
 
 impl LiveAccounts for NoLiveAccounts {
-    fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Option<LiveInputs> {
-        None
+    fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Result<LiveInputs, Unread> {
+        Err(Unread::Account)
     }
 
     fn open_order(&self, _selector: &str, _order_id: &str) -> Option<OpenOrder> {
@@ -908,6 +912,49 @@ impl LiveAccounts for NoLiveAccounts {
     fn positions(&self, _selector: &str) -> Option<Vec<LivePosition>> {
         None
     }
+}
+
+/// What the checks of a Live order need and could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// The exchange's holidays and sessions.
+    Calendar,
+    /// The account itself: it is not signed in, or its broker is not known.
+    Account,
+    /// The contract, in the broker's own list.
+    Contract,
+    /// The open positions.
+    Positions,
+    /// The resting orders.
+    Orders,
+    /// The delta and vega of the account's options.
+    Greeks,
+    /// The margin the order needs.
+    Margin,
+}
+
+/// HTTP 503 naming the read that was not available. Nothing was sent.
+#[must_use]
+pub fn unread(what: Unread) -> Response {
+    let why = match what {
+        Unread::Calendar => "FlintTrade doesn't have the exchange's holiday list yet",
+        Unread::Account => "This account isn't signed in",
+        Unread::Contract => "FlintTrade couldn't find this contract in your broker's list",
+        Unread::Positions => "FlintTrade couldn't read your open positions",
+        Unread::Orders => "FlintTrade couldn't read your open orders",
+        Unread::Greeks => "FlintTrade couldn't read your options' delta and vega",
+        Unread::Margin => "FlintTrade couldn't read the margin this order needs",
+    };
+    let next = match what {
+        Unread::Account => "Sign in to your broker, then try again.",
+        Unread::Calendar => "Nothing new can be ordered there until it does.",
+        _ => "Try again in a moment.",
+    };
+    Response::coded(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "account_unread",
+        &format!("Not sent. {why}. {next}"),
+    )
 }
 
 /// HTTP 503 when an account read the checks need is unavailable.

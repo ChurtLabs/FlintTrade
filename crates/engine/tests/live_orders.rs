@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::AiSource;
-use flinttrade_core::codes::Side;
+use flinttrade_core::codes::{OrderType, Side};
 use flinttrade_core::safety::gate::{ActorType, Mode};
 use flinttrade_engine::live_orders::Turns;
 use flinttrade_engine::{Engine, InProcess, Response};
@@ -128,19 +128,6 @@ fn a_refused_order_is_never_sent() {
             .collect();
     });
     assert_eq!(place(&limit_buy(1)).code(), "positions_at_limit");
-    // What the engine can't send whole stays locked: a bracket's two orders
-    // and closing the account.
-    world.with(|w| w.positions = Vec::new());
-    let bracket = bracket_body(&json!({"stoploss": "2450"}));
-    assert_eq!(
-        ask(&engine, &world, BRACKET, &bracket).code(),
-        "live_path_locked"
-    );
-    let all = json!({"confirm": true, "broker": "upstox", "account_id": "A1"});
-    assert_eq!(
-        ask(&engine, &world, EXIT_ALL, &all).code(),
-        "live_path_locked"
-    );
     assert!(world.with(|w| w.sent.is_empty()));
 }
 
@@ -502,4 +489,184 @@ fn an_account_has_one_turn_and_gives_it_back() {
     drop(held);
     assert!(turns.finished(moment) && !turns.any());
     assert!(turns.take("upstox:A1", moment).is_some());
+}
+
+#[test]
+fn only_a_person_in_live_settles_an_order_with_no_clear_answer() {
+    const UNCLEAR: &str = "/api/v1/orders/unclear";
+    const SETTLE: &str = "/api/v1/orders/settle";
+    assert!(Engine::serves(UNCLEAR) && Engine::serves(SETTLE));
+    let (engine, world) = engine_sending();
+    let said = json!({"broker": "upstox", "account_id": "A1", "id": "a-1",
+        "seen": ["7", "8"], "found": "8"});
+    // Nothing is sent, so a stop does not hold it back.
+    latch(&engine);
+    assert_eq!(ask(&engine, &world, UNCLEAR, &said).status, StatusCode::OK);
+    assert_eq!(ask(&engine, &world, SETTLE, &said).status, StatusCode::OK);
+    let mut none = said.clone();
+    none["found"] = Value::Null;
+    assert_eq!(ask(&engine, &world, SETTLE, &none).status, StatusCode::OK);
+    let told: Vec<String> = world.with(|w| w.sent.iter().map(|s| s.order_id.clone()).collect());
+    assert_eq!(
+        told,
+        [
+            "",
+            "a-1 [\"7\", \"8\"] Some(\"8\")",
+            "a-1 [\"7\", \"8\"] None"
+        ]
+    );
+    assert_eq!(world.with(|w| w.sent[1].selector.clone()), "upstox:A1");
+
+    // What is not said is never taken as "none of them".
+    for missing in ["id", "seen", "found"] {
+        let mut body = said.clone();
+        body.as_object_mut().expect("object").remove(missing);
+        let answer = ask(&engine, &world, SETTLE, &body);
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{missing}");
+    }
+    for path in [UNCLEAR, SETTLE] {
+        let practice = engine.handle(&post(path, Some(&practice_token()), &said));
+        assert_eq!(practice.code(), "live_only");
+        for automation in [
+            InProcess::Ai(AiSource::Codex),
+            InProcess::ExecutionBinding,
+            InProcess::PracticeAgent,
+        ] {
+            let mut request = post(path, Some(&live_token()), &said);
+            request.in_process = Some(automation);
+            assert_eq!(engine.handle(&request).status, StatusCode::FORBIDDEN);
+        }
+    }
+    assert_eq!(world.with(|w| w.sent.len()), 3);
+}
+
+#[test]
+fn a_person_closes_a_whole_account_after_a_stop_too() {
+    let (engine, world) = engine_sending();
+    let all = json!({"confirm": true, "broker": "upstox", "account_id": "A1"});
+    let refused = |body: &Value| ask(&engine, &world, EXIT_ALL, body).status;
+    assert_eq!(
+        refused(&json!({"broker": "upstox", "account_id": "A1"})),
+        StatusCode::BAD_REQUEST
+    );
+    world.with(|w| w.inputs_unavailable = true);
+    assert_eq!(refused(&all), StatusCode::SERVICE_UNAVAILABLE);
+    world.with(|w| w.inputs_unavailable = false);
+    let mut request = post(EXIT_ALL, Some(&live_token()), &all);
+    request.in_process = Some(InProcess::ExecutionBinding);
+    assert_eq!(engine.handle(&request).code(), "person_only");
+    assert!(world.with(|w| w.sent.is_empty()));
+
+    assert_eq!(ask(&engine, &world, EXIT_ALL, &all).status, StatusCode::OK);
+    latch(&engine);
+    assert_eq!(ask(&engine, &world, EXIT_ALL, &all).status, StatusCode::OK);
+    let sent = world.with(|w| w.sent.clone());
+    let what: Vec<_> = sent.iter().map(|s| (s.what, s.selector.as_str())).collect();
+    assert_eq!(what, [("exit_all", "upstox:A1"); 2]);
+}
+
+#[test]
+fn closing_an_account_holds_up_no_stop() {
+    let (engine, world) = engine_sending();
+    let engine = Arc::new(engine);
+    world.with(|w| w.emergency_complete = Some(true));
+    let (stop, halfway) = Halfway::new();
+    world.with(|w| w.while_sending = Some(stop));
+    let all = json!({"confirm": true, "broker": "upstox", "account_id": "A1"});
+    let answer = aside(&engine, EXIT_ALL, all);
+    halfway.wait();
+    // It would wait for a write on its way.
+    let pressed = aside(&engine, KILL, json!({"action": "close"}))
+        .recv_timeout(PATIENCE)
+        .expect("not held up");
+    assert_eq!(pressed.status, StatusCode::OK, "{:?}", pressed.body);
+    halfway.go_on();
+    let answer = answer.recv_timeout(PATIENCE).expect("answered");
+    assert_eq!(answer.status, StatusCode::OK);
+}
+
+#[test]
+fn a_bracket_hands_its_entry_and_its_one_exit_over_together() {
+    let (engine, world) = engine_sending();
+    let place = |extra: &Value| ask(&engine, &world, BRACKET, &bracket_body(extra));
+    let answer = place(&json!({"stoploss": "2450"}));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(answer.body["legs"], json!(["entry", "stop_loss"]));
+    let sent = world.with(|w| std::mem::take(&mut w.sent));
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].what, sent[0].last), ("bracket", Some(d("2500"))));
+    let (entry, exit) = (sent[0].order.as_ref(), sent[0].exit.as_ref());
+    let (entry, exit) = (entry.expect("entry"), exit.expect("exit"));
+    assert_eq!((entry.side, entry.quantity), (Side::Buy, 1));
+    assert_eq!((exit.side, exit.quantity), (Side::Sell, 1));
+    assert_eq!(exit.order_type, OrderType::StopLimit);
+    assert_eq!(exit.trigger_price, d("2450"));
+    // Past the trigger, so a quick fall still fills it.
+    assert!(exit.price < d("2450"), "{}", exit.price);
+
+    // Afresh: the overtrading guard would hold a second entry back.
+    let (engine, world) = engine_sending();
+    let place = |extra: &Value| ask(&engine, &world, BRACKET, &bracket_body(extra));
+    let answer = place(&json!({"target": "2600"}));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let exit = world.with(|w| w.sent.remove(0)).exit.expect("exit");
+    assert_eq!(
+        (exit.order_type, exit.price, exit.trigger_price),
+        (OrderType::Limit, d("2600"), Decimal::ZERO)
+    );
+    // The account's turn is given back.
+    assert_eq!(
+        ask(&engine, &world, PLACE, &on("TCS")).status,
+        StatusCode::OK
+    );
+
+    let (engine, world) = engine_sending();
+    let place = |extra: &Value| ask(&engine, &world, BRACKET, &bracket_body(extra));
+    for wrong in [
+        json!({"stoploss": "2500"}),
+        json!({"stoploss": "2510"}),
+        json!({"target": "2500"}),
+        json!({"target": "2490"}),
+    ] {
+        let answer = place(&wrong);
+        assert_eq!(
+            answer.code(),
+            "exit_wrong_side",
+            "{wrong} {:?}",
+            answer.body
+        );
+    }
+    latch(&engine);
+    assert_eq!(
+        place(&json!({"stoploss": "2450"})).code(),
+        "kill_switch_active"
+    );
+    assert!(world.with(|w| w.sent.is_empty()));
+}
+
+#[test]
+fn a_brackets_exit_sits_on_the_contracts_own_price_step() {
+    let (engine, world) = engine_sending();
+    world.with(|w| w.price_steps.insert("NSE:RELIANCE".to_owned(), d("2.5")));
+    let place = |extra: &Value| ask(&engine, &world, BRACKET, &bracket_body(extra));
+    // Refused before the entry goes, which would leave it unprotected.
+    let off = place(&json!({"stoploss": "2451"}));
+    assert_eq!(off.code(), "price_step", "{:?}", off.body);
+    assert!(world.with(|w| w.sent.is_empty()));
+    let answer = place(&json!({"stoploss": "2447.5"}));
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let exit = world.with(|w| w.sent.remove(0)).exit.expect("exit");
+    assert_eq!(exit.price % d("2.5"), Decimal::ZERO, "{}", exit.price);
+}
+
+#[test]
+fn only_a_person_in_live_sees_the_brackets_not_done_yet() {
+    const BRACKETS: &str = "/api/v1/orders/brackets";
+    let (engine, world) = engine_sending();
+    let body = json!({"broker": "upstox", "account_id": "A1"});
+    latch(&engine);
+    assert_eq!(ask(&engine, &world, BRACKETS, &body).status, StatusCode::OK);
+    let practice = engine.handle(&post(BRACKETS, Some(&practice_token()), &body));
+    assert_eq!(practice.code(), "live_only");
+    assert_eq!(world.with(|w| w.sent.len()), 1);
 }

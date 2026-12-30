@@ -23,8 +23,9 @@ use flinttrade_core::instrument::symbol::{ContractExpiry, parse_contract};
 use flinttrade_core::instrument::{InstrumentKind, SymbolStyle};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::safety::closed::{Carried, Fill};
+use flinttrade_core::session::{Contract, Instrument, Venue};
 use flinttrade_engine::live::{
-    LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, reduces,
+    LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Unread, reduces,
 };
 use flinttrade_engine::market::LoadedMarket;
 use time::format_description::well_known::Rfc3339;
@@ -33,6 +34,7 @@ use time::{OffsetDateTime, PrimitiveDateTime};
 use tokio::runtime::Handle;
 
 use super::Accounts;
+use super::loss_watch::AccountDay;
 use super::names::{Called, Names};
 use crate::link::AccountRef;
 use crate::prices::hub::Clock;
@@ -227,6 +229,18 @@ impl LiveReads {
         })
     }
 
+    /// Every account FlintTrade holds, by selector, and whether it is at a
+    /// broker signed in to here; `None` when they cannot be read.
+    #[must_use]
+    pub fn accounts(&self) -> Option<Vec<(String, bool)>> {
+        let held = self.runtime.block_on(self.accounts.everywhere())?;
+        let told = held.into_iter().map(|place| {
+            let here = self.accounts.broker(&place.adapter).is_some();
+            (format!("{}:{}", place.adapter, place.account), here)
+        });
+        Some(told.collect())
+    }
+
     pub(super) fn now(&self) -> IstDateTime {
         self.clock.now()
     }
@@ -305,6 +319,30 @@ impl LiveReads {
             (asked, Arc::clone(&desk.session), Arc::clone(&books)),
         );
         Some(books)
+    }
+
+    /// The account's whole order book as it is now, each order with
+    /// FlintTrade's symbol where it has one; `None` when it cannot be read or
+    /// some of it cannot be told.
+    pub(super) fn order_book(&self, desk: &Desk) -> Option<Vec<(Option<String>, OrderRow)>> {
+        self.written(desk, false);
+        let books = self.books(desk)?;
+        let at = self.clock.now();
+        let named = books.orders.as_ref()?.iter().map(|order| {
+            let symbol = desk
+                .names
+                .symbol(order.exchange.code(), &order.instrument, at);
+            (symbol, order.clone())
+        });
+        Some(named.collect())
+    }
+
+    /// Every order of the account's day as the broker has it now, asked for
+    /// alone; `None` when they cannot be read or some of them cannot be told.
+    pub(super) fn orders_now(&self, selector: &str) -> Option<Vec<OrderRow>> {
+        let desk = self.desk(selector)?;
+        let orders = self.wait(desk.broker.orders(&desk.session))?;
+        whole_book(Ok(self.heard(&desk, orders)?))
     }
 
     /// FlintTrade's symbol for a broker's instrument, else the broker's own:
@@ -526,14 +564,78 @@ impl LiveReads {
     }
 }
 
-impl LiveAccounts for LiveReads {
-    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Option<LiveInputs> {
-        let now = self.clock.now();
-        let calendar = self.market.calendar(&order.exchange, now.date())?;
+impl LiveReads {
+    /// The account's day as the broker has it now; `None` when anything it
+    /// comes from could not be read.
+    pub(super) fn day(&self, selector: &str) -> Option<AccountDay> {
         let desk = self.desk(selector)?;
-        let names = &desk.names;
-        let key = names.key(&order.exchange, &order.symbol, now)?;
         let books = self.books(&desk)?;
+        let added = books.add_up();
+        if !books.all() || !added.odd.is_empty() {
+            return None;
+        }
+        let asked: Vec<String> = today::priced(&added.nets)
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect();
+        let prices = if asked.is_empty() {
+            BTreeMap::new()
+        } else {
+            let prices = self.wait(desk.broker.prices(&desk.session, &asked))?;
+            self.heard(&desk, prices)?
+        };
+        let funds = books.funds.as_ref()?;
+        let rupees = |currency: &Option<String>| currency.as_deref().is_none_or(|c| c == "INR");
+        Some(AccountDay {
+            pnl: today::profit(&added.nets, &prices).ok()?,
+            opening: funds.opening,
+            rupees: rupees(&funds.currency)
+                && books.positions.iter().all(|row| rupees(&row.currency)),
+            held: Self::held(&desk.names, &added, self.clock.now())
+                .into_iter()
+                .map(|held| (held.exchange, held.symbol))
+                .collect(),
+            waiting: books.orders.as_ref()?.iter().any(today::is_working),
+        })
+    }
+
+    /// Whether `exchange` trades `symbol` now, or any contract when none is
+    /// given. One whose holiday list is not here goes by the usual hours.
+    pub(super) fn open(&self, exchange: &str, symbol: Option<&str>) -> bool {
+        let Some(venue) = Venue::parse(exchange) else {
+            return true;
+        };
+        let now = self.clock.now();
+        // A name that cannot be read goes by its exchange's hours.
+        let symbol = symbol
+            .filter(|name| Contract::from_canonical_symbol(Some(name)) != Contract::Unreadable);
+        let instrument = Instrument {
+            symbol,
+            contract: Contract::from_canonical_symbol(symbol),
+            expiry_calendar: None,
+            risk_increasing: false,
+            pre_open: false,
+        };
+        self.market
+            .calendar(exchange, now.date())
+            .unwrap_or_default()
+            .session_active(venue, now, &instrument)
+    }
+}
+
+impl LiveAccounts for LiveReads {
+    fn safety_inputs(&self, selector: &str, order: &OrderBody) -> Result<LiveInputs, Unread> {
+        let now = self.clock.now();
+        let calendar = self
+            .market
+            .calendar(&order.exchange, now.date())
+            .ok_or(Unread::Calendar)?;
+        let desk = self.desk(selector).ok_or(Unread::Account)?;
+        let names = &desk.names;
+        let key = names
+            .key(&order.exchange, &order.symbol, now)
+            .ok_or(Unread::Contract)?;
+        let books = self.books(&desk).ok_or(Unread::Positions)?;
         let added = books.add_up();
         let positions = Self::held(names, &added, now);
 
@@ -552,7 +654,12 @@ impl LiveAccounts for LiveReads {
         let (net_delta, net_vega) = if closes {
             (0.0, 0.0)
         } else {
-            self.greeks(&desk, &books, &added.nets, (order, &key))?
+            self.greeks(&desk, &books, &added.nets, (order, &key))
+                .ok_or(if books.orders.is_none() {
+                    Unread::Orders
+                } else {
+                    Unread::Greeks
+                })?
         };
 
         let carried = Self::carried(names, &added.nets, &prices, now);
@@ -565,7 +672,7 @@ impl LiveAccounts for LiveReads {
             && used.is_some();
         let daily_pnl = today::profit(&added.nets, &prices).ok().filter(|_| sound);
         let used = used.unwrap_or_default();
-        Some(LiveInputs {
+        Ok(LiveInputs {
             ltp: prices.get(&key).map(|price| price.last),
             positions,
             waiting: 0,

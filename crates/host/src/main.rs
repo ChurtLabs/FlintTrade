@@ -72,7 +72,8 @@ struct Args {
     ready_timeout: u64,
     /// Serve the order routes here, in Rust, instead of Flask's. On by
     /// default on Linux and macOS; on Windows, where Flask still holds the
-    /// workspace, off. Live stays locked on them.
+    /// workspace, off. With no Python backend they are always on. Live stays
+    /// locked on them.
     #[arg(
         long,
         env = engine::SWITCH_ENV,
@@ -108,11 +109,11 @@ struct Args {
 }
 
 impl Args {
-    /// Whether Practice orders run here. Unless the user says, they do where
-    /// there is a Python backend to share the workspace with, but not on Windows.
+    /// Whether the order routes are served here. With no Python backend nothing
+    /// else can serve them. Beside one they are unless the user says
+    /// otherwise, but not on Windows, where Flask holds the workspace.
     fn rust_order_routes(&self) -> bool {
-        self.rust_order_routes
-            .unwrap_or(cfg!(unix) && !self.command.is_empty())
+        self.command.is_empty() || self.rust_order_routes.unwrap_or(cfg!(unix))
     }
 }
 
@@ -181,11 +182,6 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     daily_backup.before_start().await;
     let alone = args.command.is_empty();
     let rust_order_routes = args.rust_order_routes();
-    if alone && rust_order_routes {
-        anyhow::bail!(
-            "the Rust order routes still need the Python backend: give its command after --"
-        );
-    }
     let rust_sign_in = args.rust_sign_in || alone;
     if rust_sign_in {
         // Before the backend, which keeps the secret it first reads.
@@ -331,7 +327,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         Arc::new(SystemClock),
         workspace.root(),
     )?);
-    host = host.with_daily(daily);
+    host = host.with_daily(daily.clone());
     host = host.with_results(ResultsRoutes::new(
         UPSTOX_API,
         Arc::clone(&listed),
@@ -365,7 +361,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         host = host.with_sign_in(routes);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
-    if let (true, Some(flask)) = (rust_order_routes, flask) {
+    if rust_order_routes {
         let wiring = Wiring {
             workspace: workspace.root().to_path_buf(),
             flask,
@@ -377,6 +373,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
             ban_list: engine::contracts::NSE_BAN_LIST.to_owned(),
             margins: engine::margins::UPSTOX_MARGIN.to_owned(),
             candles: engine::closes::UPSTOX_CANDLES.to_owned(),
+            daily: Some(daily),
             settle_every: engine::SETTLE_EVERY,
             accounts: signed_in,
         };
@@ -536,13 +533,13 @@ mod tests {
     }
 
     #[test]
-    fn without_python_practice_is_off_unless_it_is_asked_for() {
+    fn without_python_the_orders_are_always_served_here() {
         let alone = |more: &[&str]| {
             Args::try_parse_from([&["flinttrade-host"], more].concat())
                 .expect("read")
                 .rust_order_routes()
         };
-        assert!(!alone(&[]));
-        assert!(alone(&["--rust-order-routes=on"]));
+        assert!(alone(&[]));
+        assert!(alone(&["--rust-order-routes=off"]));
     }
 }

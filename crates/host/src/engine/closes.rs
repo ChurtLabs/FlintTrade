@@ -1,7 +1,11 @@
-//! The closing prices expired Practice contracts settle at, from Upstox's
-//! daily candles.
+//! What expired Practice contracts settle at: the exchange's own final level from
+//! its daily file ([`DailyRoutes::final_level`]), else the closing price from
+//! Upstox's daily candles.
 //!
-//! It is a read, asked with the access token a price feed holds in memory
+//! The file is out in the evening of the expiry day. Until it is, the contract
+//! waits, for three days at most; then the close stands in.
+//!
+//! The close is a read, asked with the access token a price feed holds in memory
 //! ([`crate::prices::hub::Hub::usable_token`]), or with the saved Upstox
 //! sign-in when no price screen is open. With no account signed in, or an answer that does not read, the price is not known and the
 //! contract waits for the next check.
@@ -11,23 +15,28 @@
 //! taken for a day without trading once a later day has one; until then its
 //! candle may just not be out yet.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
-use flinttrade_engine::settlement::ClosingPrices;
+use flinttrade_core::practice::Expired;
+use flinttrade_engine::settlement::{ClosingPrices, FinalLevel};
 use serde_json::Value;
 use time::Date;
 use time::macros::format_description;
 use tokio::runtime::Handle;
 
 use crate::link::{AccessToken, encode};
+use crate::nse_days::DailyRoutes;
 use crate::prices::PriceService;
 
 /// Upstox's candles of past days.
 pub const UPSTOX_CANDLES: &str = "https://api.upstox.com/v3/historical-candle";
 /// How long one question may take.
 const CALL_LIMIT: Duration = Duration::from_secs(10);
+/// How long the exchange is left alone after a level that was not out yet.
+const ASK_AGAIN: Duration = Duration::from_secs(15 * 60);
 /// The most bytes read of an answer.
 const ANSWER_LIMIT: usize = 256 << 10;
 /// How far before an expiry its last trading day is looked for.
@@ -37,6 +46,9 @@ const LOOK_AHEAD: time::Duration = time::Duration::days(10);
 
 /// Upstox's daily candles, asked with a signed-in account's token.
 pub struct UpstoxCloses {
+    /// The exchanges' daily files, and when each level not out yet was last asked for.
+    daily: Option<DailyRoutes>,
+    waiting: Mutex<BTreeMap<Expired, Instant>>,
     prices: Arc<PriceService>,
     base: String,
     http: reqwest::Client,
@@ -90,8 +102,15 @@ impl UpstoxCloses {
     /// # Errors
     ///
     /// When the secure connection cannot be set up on this computer.
-    pub fn new(prices: Arc<PriceService>, base: &str, runtime: Handle) -> anyhow::Result<Self> {
+    pub fn new(
+        daily: Option<DailyRoutes>,
+        prices: Arc<PriceService>,
+        base: &str,
+        runtime: Handle,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
+            daily,
+            waiting: Mutex::default(),
             prices,
             base: base.trim_end_matches('/').to_owned(),
             http: reqwest::Client::builder()
@@ -137,6 +156,25 @@ impl UpstoxCloses {
 }
 
 impl ClosingPrices for UpstoxCloses {
+    fn final_level(&self, expired: &Expired, _today: Date) -> FinalLevel {
+        let Some(daily) = self.daily.as_ref() else {
+            return FinalLevel::Unavailable;
+        };
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = waiting.get(expired).copied();
+        if asked.is_some_and(|asked| asked.elapsed() < ASK_AGAIN) {
+            return FinalLevel::Later;
+        }
+        let ask = daily.final_level(&expired.exchange, &expired.underlying, expired.expiry);
+        let level = self.runtime.block_on(ask);
+        if level == FinalLevel::Later {
+            waiting.insert(expired.clone(), Instant::now());
+        } else {
+            waiting.remove(expired);
+        }
+        level
+    }
+
     fn close_on(&self, key: &str, expiry: Date, today: Date) -> Option<Decimal> {
         let token = self
             .prices
@@ -241,7 +279,7 @@ mod tests {
             Arc::new(SystemClock),
             ServiceConfig::default(),
         );
-        let closes = UpstoxCloses::new(prices, &base, Handle::current()).expect("client");
+        let closes = UpstoxCloses::new(None, prices, &base, Handle::current()).expect("client");
         let price = closes
             .ask(
                 &AccessToken::new("a-token"),
