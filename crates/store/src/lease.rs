@@ -185,7 +185,9 @@ impl SharedLocks {
     }
 }
 
-/// Makes `root` for this user only, or leaves the folder that is there.
+/// Makes `root` for this user only. A folder of the user's own that is there
+/// becomes so too: the desk can make it first, as its settings folder is the
+/// workspace on macOS, and the vault opens in no folder that others can read.
 fn make_private(root: &Path) -> io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -194,9 +196,26 @@ fn make_private(root: &Path) -> io::Result<()> {
         builder.mode(0o700);
     }
     match builder.create(root) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && root.is_dir() => {
+            #[cfg(unix)]
+            close_to_others(root)?;
+            Ok(())
+        }
         other => other,
     }
+}
+
+/// Leaves a folder that is someone else's, or one many share, as it is.
+#[cfg(unix)]
+fn close_to_others(folder: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let metadata = std::fs::symlink_metadata(folder)?;
+    let mode = metadata.mode() & 0o7777;
+    let own = metadata.uid() == rustix::process::getuid().as_raw();
+    if own && mode & 0o7000 == 0 && mode & 0o077 != 0 {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// Takes the kernel lock on `path`, made when it is not there, or fails at

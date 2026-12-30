@@ -54,6 +54,8 @@ serde_json = { workspace = true }
 # Names the session an account change was asked in. Already in the lock.
 sha2 = "=0.11.3"
 tempfile = "3.27.0"
+# This computer's memory, processor and network. Already in the lock.
+sysinfo = { version = "=0.40.5", default-features = false, features = ["network", "system"] }
 time = { workspace = true }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "signal", "process"] }
 upstox-rust = { workspace = true }

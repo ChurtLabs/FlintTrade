@@ -304,6 +304,39 @@ impl AuditChain {
         Ok(check(&self.files()?).0)
     }
 
+    /// The records of one IST day, oldest first; none when nothing was
+    /// recorded. A last line a crash left half written is passed over, as
+    /// the next append cuts it off.
+    ///
+    /// # Errors
+    ///
+    /// When the lock or the day's file could not be used, or a line in it
+    /// does not read. [`verify`](Self::verify) checks the chain itself.
+    pub fn day(&self, day: Date) -> Result<Vec<Value>, AuditError> {
+        // Reading makes no folder.
+        if !self.dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let _held = self.lock()?;
+        let Some(path) = self.files()?.remove(&day) else {
+            return Ok(Vec::new());
+        };
+        let text = read(&path)?;
+        let whole = if compressed(&path) {
+            text.as_str()
+        } else {
+            text.rfind('\n').map_or("", |end| &text[..end])
+        };
+        whole
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                pyjson::parse_any_float(line)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid JSON").into())
+            })
+            .collect()
+    }
+
     fn lock(&self) -> Result<File, AuditError> {
         Ok(lease::lock_within(&self.dir.join(LOCK_FILE), LOCK_WAIT)?)
     }
