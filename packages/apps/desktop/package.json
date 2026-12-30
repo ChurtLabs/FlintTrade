@@ -35,7 +35,7 @@
   "dependencies": {
     "sigstore": "5.0.2",
     "snappyjs": "0.7.0",
-    "tar": "8.1.7",
+    "tar": "8.2.2",
     "yauzl": "3.4.0"
   },
   "devDependencies": {
