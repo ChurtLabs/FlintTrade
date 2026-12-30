@@ -14,9 +14,12 @@ use anyhow::Result;
 use clap::Parser;
 use std::sync::Arc;
 
+use flinttrade_brokers::BrokerAccount;
 use flinttrade_brokers::delta::DeltaAccount;
+use flinttrade_brokers::dhan::DhanAccount;
 use flinttrade_brokers::groww::GrowwAccount;
 use flinttrade_brokers::indmoney::IndMoneyAccount;
+use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -201,16 +204,22 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     // Where Flask holds the workspace, it keeps the broker accounts too.
     let mut accounts = None;
     if let Some(lease) = lease.as_ref() {
+        let mut signed_in_here: Vec<Arc<dyn BrokerAccount>> = vec![
+            Arc::new(UpstoxAccount::live()?),
+            Arc::new(ZerodhaAccount::default()),
+            Arc::new(TradeSmartAccount::default()),
+            Arc::new(DeltaAccount::live()?),
+            Arc::new(GrowwAccount::live()?),
+            Arc::new(IndMoneyAccount::live()?),
+        ];
+        if alone {
+            // Flask signs in to these where it runs.
+            signed_in_here.push(Arc::new(DhanAccount::live()?));
+            signed_in_here.push(Arc::new(KotakNeoAccount::live()?));
+        }
         let (routes, over) = brokers::start(brokers::Wiring {
             lease: Arc::clone(lease),
-            brokers: vec![
-                Arc::new(UpstoxAccount::live()?),
-                Arc::new(ZerodhaAccount::default()),
-                Arc::new(TradeSmartAccount::default()),
-                Arc::new(DeltaAccount::live()?),
-                Arc::new(GrowwAccount::live()?),
-                Arc::new(IndMoneyAccount::live()?),
-            ],
+            brokers: signed_in_here,
             redirect: brokers::redirect(
                 std::env::var("FLINTTRADE_OAUTH_REDIRECT_URI").ok(),
                 public_port,

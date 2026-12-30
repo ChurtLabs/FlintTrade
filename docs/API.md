@@ -182,8 +182,8 @@ catalogued native broker is evidence-gated.
 
 | Endpoint | Current behaviour |
 |---|---|
-| `native/brokers` (**GET**) | Native broker catalogue with connectability, native-connect blocker reasons, static-outbound-IP requirement, login-method schemas, OAuth/postback URLs, and MCP metadata. |
-| `native/accounts` (**GET**) | Vault-backed native account list (metadata only). Not a live session refresh. |
+| `native/brokers` (**GET**) | Native broker catalogue with connectability, native-connect blocker reasons, static-outbound-IP requirement, login-method schemas, OAuth/postback URLs, and MCP metadata. Without Python the engine host answers with the brokers it signs in to itself. |
+| `native/accounts` (**GET**) | Vault-backed native account list (metadata only). Not a live session refresh. Without Python the engine host answers this and `accounts/status`; both are `503` `account_setup_vault_closed` until setup has made the vault. |
 | `native/accounts` (**POST**) | Connect a Dhan or Kotak Neo account, or an Upstox account with a pasted `access_token`. Needs an operator session with `admin.accounts.write` and an `Idempotency-Key` header holding a UUIDv4. Body `{adapter_id, account_id, label?, credentials, is_primary?}`. Returns the durable `receipt` and `runtimeStatus`; the same key returns the same receipt without calling the broker again. Any other broker returns `503`. |
 | `native/oauth/start` (**POST**) | Open the broker's own sign-in page, for Upstox. Needs an operator session with `admin.accounts.write`. Body `{adapter_id, account_id, label?, api_key?, api_secret?}`; without the keys, the ones the vault keeps for the account are used. Returns `{auth_url, state, redirect_uri}`. The page is good for ten minutes and one use. Any other broker returns `503`. |
 | `native/oauth/callback` (**GET**) | Where the broker sends the person back. Finishes the sign-in that `state` belongs to and answers a small page that says how it went. |
