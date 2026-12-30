@@ -54,6 +54,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 mod ai;
+mod approve;
 mod broker_sign_in;
 mod brokerage;
 mod brokers;
@@ -105,6 +106,8 @@ mod press {
     pub const BROKER: &str = "broker:";
     pub const BROKER_FIELD: &str = "broker-box:";
     pub const BROKERAGE: &str = "brokerage:";
+    /// Approving the sale of shares held; what follows is `approve`'s.
+    pub const APPROVE: &str = "approve-selling:";
     pub const BROKERAGE_FIELD: &str = "brokerage-box:";
     pub const DATA_REFRESH: &str = "data-refresh";
     pub const RECORDER: &str = "recorder:";
@@ -265,6 +268,8 @@ pub struct SettingsView {
     sign_in: Option<broker_sign_in::SignIn>,
     /// The account whose brokerage is shown there.
     brokerage: Option<brokerage::Rates>,
+    /// The account whose sales are being approved there.
+    approving: Option<approve::Approving>,
     /// What the Data section read, and its reading loop.
     data: DataRead,
     /// What was typed over the order limits in Risk and safety.
@@ -332,6 +337,7 @@ impl SettingsView {
             brokers: BrokersRead::default(),
             sign_in: None,
             brokerage: None,
+            approving: None,
             data: DataRead::default(),
             risk: RiskForm::new(),
             ai: AiForm::new(),
@@ -939,6 +945,8 @@ impl SettingsView {
             self.press_broker(id, cx);
         } else if let Some(id) = id.strip_prefix(press::BROKERAGE) {
             self.press_brokerage(id, cx);
+        } else if let Some(id) = id.strip_prefix(press::APPROVE) {
+            self.press_approve(id, cx);
         } else if let Some(id) = id.strip_prefix(press::UPKEEP) {
             self.press_upkeep(id, cx);
         } else if let Some(id) = id.strip_prefix(press::RECORDER) {

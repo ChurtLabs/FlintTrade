@@ -7,10 +7,19 @@
 //! and emptied then and whenever another section is shown. An engine on its
 //! older order routes has no such permission, and then nothing is shown.
 
-use flinttrade_screens::tracking::{Tone, page::Control, page::Field, page::Look};
-use flinttrade_view::brokers::{AccountRow, Brokers};
+use flinttrade_core::ist::IstDateTime;
+use flinttrade_screens::tracking::{
+    Tone,
+    board::{Cell, Table},
+    page::Control,
+    page::Field,
+    page::Look,
+};
+use flinttrade_view::brokers::{AccountRow, Brokers, account_name};
 use flinttrade_view::en_in;
-use flinttrade_view::engine::{Ai, AiPermissionPage, BrokerCatalogue, VaultAccounts};
+use flinttrade_view::engine::{
+    Ai, AiPermissionChange, AiPermissionEvent, AiPermissionPage, BrokerCatalogue, VaultAccounts,
+};
 use flinttrade_view::words::settings as w;
 use gpui_kit::*;
 use time::Date;
@@ -22,8 +31,11 @@ use crate::engine::{
     client::{Change, LinkError, Part},
     entry::{Kind, SecretEntry},
 };
-use crate::page::{Builder, button};
+use crate::page::{Builder, button, column, noted};
 use crate::settings_panel::Section;
+
+/// How many of its changes are listed.
+const CHANGES: usize = 10;
 
 /// The last days offered, in days from today.
 const LENGTHS: [i64; 4] = [0, 7, 14, 30];
@@ -433,9 +445,43 @@ fn ai_blocks(b: &mut Builder, form: &AiForm) {
         }
         Some(all) => give_blocks(b, form, page, all.iter().zip(&rows)),
     }
+    history(b, page);
     if let Some(note) = &form.note {
         b.small("ai-live-note", note.clone(), Tone::Bad);
     }
+}
+
+/// Who was allowed and when it ended, the newest [`CHANGES`].
+fn history(b: &mut Builder, page: &AiPermissionPage) {
+    let changes = page.history.as_deref().unwrap_or_default();
+    if changes.is_empty() {
+        return;
+    }
+    let row = |change: &AiPermissionChange| {
+        let at = change.at_ms.and_then(IstDateTime::from_unix_millis);
+        let account = account_name(&change.broker, &change.account_id);
+        let ai = name(change.ai);
+        let words = match change.event {
+            AiPermissionEvent::Given => w::ai_live_given(ai, &account, &en_in::date(change.until)),
+            AiPermissionEvent::Stopped => w::ai_live_stopped(ai, &account),
+            AiPermissionEvent::KillSwitch => w::ai_live_killed(ai, &account),
+        };
+        vec![
+            noted(
+                at.map_or_else(|| w::AI_LIVE_NO_TIME.to_owned(), en_in::date_time),
+                None,
+                Tone::Muted,
+            ),
+            Cell::plain(words),
+        ]
+    };
+    b.quiet("ai-live-history", w::AI_LIVE_HISTORY).table(
+        "ai-live-changes",
+        Table {
+            columns: vec![column("", 190.0, false), column("", 480.0, true)],
+            rows: changes.iter().take(CHANGES).map(row).collect(),
+        },
+    );
 }
 
 fn give_blocks<'a>(
@@ -590,6 +636,29 @@ mod tests {
         form.take(1, without);
         let ids = shown(&form).0;
         assert!(has(&ids, "ai-live-none") && has(&ids, "ai-live-no-accounts"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn its_changes_are_listed_without_the_whole_account_id() {
+        let mut form = AiForm::new();
+        let mut now = read(serde_json::Value::Null, None);
+        let Some(Part::Read(page)) = &mut now.page else {
+            panic!("a page");
+        };
+        let change = |event, at_ms: Option<i64>| {
+            serde_json::json!({"event": event, "ai": "codex", "broker": "upstox",
+                "account_id": "AB12345678", "until": "2026-12-31", "at_ms": at_ms, "by": ""})
+        };
+        page.history = serde_json::from_value(serde_json::json!([
+            change("kill_switch", None),
+            change("given", Some(1_798_600_000_000)),
+        ]))
+        .expect("history");
+        form.take(1, now);
+        let sent = shown(&form).1;
+        assert!(sent.contains("on Upstox ••••5678 by the kill switch"));
+        assert!(sent.contains(w::AI_LIVE_NO_TIME) && sent.contains("until 31 Dec 2026"));
+        assert!(!sent.contains("AB12345678"));
     }
 
     #[::core::prelude::v1::test]

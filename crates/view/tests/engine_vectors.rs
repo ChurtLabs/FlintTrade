@@ -255,15 +255,15 @@ fn the_order_audit_reads_in_words_and_rupees() {
 #[test]
 fn journal_answers_round_trip_and_score_as_the_terminal_did() {
     use flinttrade_core::journal::review::YearMonth;
-    use flinttrade_view::engine::{DailyNote, JournalPage, route};
+    use flinttrade_view::engine::{DailyNote, JournalPage, Traded, route};
     use flinttrade_view::journal::{Journal, NoteState, Shade, SideFilter, note_view};
     use time::macros::date;
 
     let start = date!(2026 - 12 - 14);
     let end = date!(2026 - 12 - 16);
     assert_eq!(
-        route::journal_fills(start, end, Some("Mean & revert")),
-        "/api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000\
+        route::journal_fills(Traded::Practice, start, end, Some("Mean & revert")),
+        "/api/v1/trades/journal?mode=practice&start_date=2026-12-14&end_date=2026-12-16&limit=1000\
          &strategy=Mean%20%26%20revert"
     );
     assert_eq!(route::journal_note(end), "/api/v1/journal/notes/2026-12-16");
@@ -272,7 +272,7 @@ fn journal_answers_round_trip_and_score_as_the_terminal_did() {
     assert_eq!(status, 200);
     let page = page.data;
     assert_eq!((page.trades.len(), page.total), (9, 9));
-    let journal = Journal::new(&page, start, end);
+    let journal = Journal::new(&page, Traded::Practice, start, end);
     assert_eq!(journal.slice_note(), None);
     assert_eq!(journal.range_words(), "14 Dec 2026 to 16 Dec 2026");
 
@@ -291,7 +291,7 @@ fn journal_answers_round_trip_and_score_as_the_terminal_did() {
     assert_eq!(net.tone, Tone::Good);
     assert_eq!(
         net.detail.as_deref(),
-        Some("Gross +₹3,134.50, charges ₹158.23")
+        Some("Gross +₹3,134.50, charges ₹158.23, not known for 5 fills")
     );
     assert_eq!(
         tile("Closed fills").detail.as_deref(),
@@ -358,13 +358,16 @@ fn journal_answers_round_trip_and_score_as_the_terminal_did() {
     assert_eq!(list.rows.len(), 4);
     assert_eq!(list.rows[0].time, "16 Dec 2026, 10:26 IST");
     assert_eq!(list.rows[0].value, "₹18,03,082.50");
-    assert_eq!(list.footer, "4 fills, realised +₹2,992.50, charges ₹126.83");
+    assert_eq!(
+        list.footer,
+        "4 fills, realised +₹2,992.50, charges ₹126.83, not known for 1 fill"
+    );
     assert!(list.csv.lines().nth(1).is_some_and(|line| line
         == "2026-12-16 10:26:40,NIFTY26DECFUT,NFO,Sell,75,24041.1,1803082.5,2152.5,55.75,manual"));
 
     // A cut range says so.
     let (_, capped) = round_trip::<Answer<JournalPage>>("journal_fills_capped");
-    let capped = Journal::new(&capped.data, start, end);
+    let capped = Journal::new(&capped.data, Traded::Practice, start, end);
     assert_eq!(
         capped.slice_note().as_deref(),
         Some("Showing the first 3 of 9 fills. Narrow the days to score them all.")
@@ -377,7 +380,7 @@ fn journal_answers_round_trip_and_score_as_the_terminal_did() {
             .all(|t| t.strategy.as_deref() == Some("Breakout"))
     );
     let (_, none) = round_trip::<Answer<JournalPage>>("journal_fills_empty");
-    assert!(Journal::new(&none.data, start, end).is_empty());
+    assert!(Journal::new(&none.data, Traded::Practice, start, end).is_empty());
 
     // Notes: read, saved, cleared, and a day that does not exist refused.
     for name in ["journal_note_empty", "journal_note_cleared"] {

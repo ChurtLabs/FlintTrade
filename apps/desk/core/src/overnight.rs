@@ -21,6 +21,8 @@ pub const MOST_STRATEGIES: usize = 10;
 const EARLIEST: Time = time!(16:00);
 /// What a saved strategy's idea is named, before its number.
 const SAVED: &str = "saved strategy ";
+/// What comes before it where AI chose which of its trades to take.
+const CHOSEN: &str = "chooser: ";
 
 /// A share to test on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +188,7 @@ fn clock(text: &str) -> Option<Time> {
 /// The number of the saved strategy an idea is, if it is one.
 #[must_use]
 pub fn strategy_of(idea: &str) -> Option<i64> {
+    let idea = idea.strip_prefix(CHOSEN).unwrap_or(idea);
     idea.strip_prefix(SAVED)?.parse().ok()
 }
 
@@ -480,6 +483,7 @@ mod tests {
         assert_eq!(name(&report, &report.tested[2].idea), w::FORECAST);
         assert_eq!(strategy_of(&report.tested[0].idea), Some(3));
         assert_eq!(strategy_of(&report.tested[2].idea), None);
+        assert_eq!(strategy_of("chooser: saved strategy 7"), Some(7));
     }
 
     #[::core::prelude::v1::test]

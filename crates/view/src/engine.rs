@@ -395,11 +395,18 @@ pub mod route {
     pub const EVALUATION_MOST: u32 = 100;
 
     /// [`JOURNAL_FILLS`] for the IST days `start` to `end`, both included,
-    /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills.
+    /// for one strategy when given, at most [`JOURNAL_LIMIT`] fills, of the
+    /// Practice account or of the brokers.
     #[must_use]
-    pub fn journal_fills(start: time::Date, end: time::Date, strategy: Option<&str>) -> String {
+    pub fn journal_fills(
+        kind: super::Traded,
+        start: time::Date,
+        end: time::Date,
+        strategy: Option<&str>,
+    ) -> String {
         let mut path = format!(
-            "{JOURNAL_FILLS}?start_date={}&end_date={}&limit={JOURNAL_LIMIT}",
+            "{JOURNAL_FILLS}?mode={}&start_date={}&end_date={}&limit={JOURNAL_LIMIT}",
+            kind.code(),
             iso_date(start),
             iso_date(end)
         );
@@ -664,6 +671,18 @@ pub mod route {
         )
     }
 
+    /// What changed on the accounts signed in while the engine was not
+    /// looking. Same session as [`BROKER_ACCOUNTS`]; it asks no broker.
+    pub const ACCOUNT_CHANGES: &str = "/api/v1/native/accounts/changes";
+    /// The [`account_reading`] of which shares may be sold.
+    pub const SELL_APPROVAL: &str = "approval";
+    /// Has the depository send the person their TPIN; as [`account_reading`].
+    pub const SELL_APPROVAL_PIN: &str = "approval/pin";
+    /// The page to approve on; as [`account_reading`]. It sells nothing.
+    pub const SELL_APPROVAL_PAGE: &str = "approval/page";
+    /// Where the engine keeps such a page of its own.
+    pub const APPROVAL_FORMS: &str = "/api/v1/native/accounts/approval/";
+
     /// One broker account, to remove it.
     #[must_use]
     pub fn broker_account(adapter: &str, account: &str) -> String {
@@ -900,6 +919,9 @@ pub struct AccountHolding {
     pub symbol: String,
     /// The exchange.
     pub exchange: String,
+    /// The ISIN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isin: Option<String>,
     /// How many are held: pledged ones and those on their way included.
     pub quantity: Decimal,
     /// Bought and not delivered yet.
@@ -1809,6 +1831,30 @@ pub struct AuditEvent {
     pub reason: String,
 }
 
+/// Whose fills the journal shows. Practice results are never shown among
+/// real ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Traded {
+    /// The Practice account's.
+    Practice,
+    /// Those made at the user's brokers, in FlintTrade or elsewhere.
+    AtBrokers,
+}
+
+impl Traded {
+    /// Both, in the order the journal offers them.
+    pub const ALL: [Self; 2] = [Self::Practice, Self::AtBrokers];
+
+    /// As the engine writes it.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Practice => "practice",
+            Self::AtBrokers => "live",
+        }
+    }
+}
+
 /// [`route::JOURNAL_FILLS`]'s data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JournalPage {
@@ -1816,6 +1862,18 @@ pub struct JournalPage {
     pub trades: Vec<JournalFill>,
     /// How many fills the range holds before the cut.
     pub total: u64,
+}
+
+impl JournalPage {
+    /// Whether every fill is of `kind`. An engine that does not know the
+    /// brokers' trades answers with others.
+    #[must_use]
+    pub fn is_of(&self, kind: Traded) -> bool {
+        self.trades.iter().all(|fill| match kind {
+            Traded::Practice => fill.mode.as_deref() != Some("live"),
+            Traded::AtBrokers => fill.mode.as_deref() == Some("live"),
+        })
+    }
 }
 
 /// One fill the engine journalled. Amounts are floats on the wire, read
@@ -1860,6 +1918,12 @@ pub struct JournalFill {
     /// Charges.
     #[serde(default, with = "flinttrade_core::journal::money::wire::option")]
     pub fees: Option<Decimal>,
+    /// `live` for a fill made at a broker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// The broker account of such a fill, as `broker:account`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl JournalFill {
@@ -3838,6 +3902,10 @@ pub struct AiPermissionPage {
     /// The permission given last, until it is ended.
     #[serde(default)]
     pub permission: Option<AiPermission>,
+    /// The newest changes of it first; `None` when they can't be read or the
+    /// engine keeps none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<AiPermissionChange>>,
     /// The engine's day (IST).
     #[serde(with = "iso_day")]
     pub today: time::Date,
@@ -3861,6 +3929,38 @@ pub struct AiPermission {
     /// It still may today; after its last day the AI only closes and
     /// cancels.
     pub in_force: bool,
+}
+
+/// One change of AI's Live permission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiPermissionChange {
+    /// What was done.
+    pub event: AiPermissionEvent,
+    /// The AI.
+    pub ai: Ai,
+    /// The broker: `upstox`.
+    pub broker: String,
+    /// The account's id at the broker. A client shows it masked.
+    pub account_id: String,
+    /// The last day it was given for (IST).
+    #[serde(with = "iso_day")]
+    pub until: time::Date,
+    /// When, in milliseconds since the Unix epoch, where known.
+    #[serde(default)]
+    pub at_ms: Option<i64>,
+}
+
+/// What was done to AI's Live permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPermissionEvent {
+    /// It was given, in place of any other.
+    Given,
+    /// The kill switch ended it.
+    KillSwitch,
+    /// It was taken away.
+    #[serde(other)]
+    Stopped,
 }
 
 /// One of FlintTrade's AIs.

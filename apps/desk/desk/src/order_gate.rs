@@ -947,6 +947,8 @@ mod tests {
         // test, and the download a script's test needs, reach no order.
         // Backups, updates and problem reports share the last one, and the
         // engine has only those three parts to name to it.
+        // The same sender has a depository send its TPIN and gives the page to
+        // approve sales on, which sells nothing.
         // A Live account's unclear orders and its stops are asked about, and
         // a person's word on one is told, through one more sender: the
         // engine asks the broker for a read and sends it no order.
@@ -959,6 +961,10 @@ mod tests {
             1
         );
         assert_eq!(client.matches("Method::Post").count(), 19);
+        assert_eq!(client.matches("self.local_send(").count(), 3);
+        for told in ["SELL_APPROVAL_PIN", "SELL_APPROVAL_PAGE"] {
+            assert_eq!(client.matches(&format!("route::{told};")).count(), 1);
+        }
         assert_eq!(client.matches("self.live_ask").count(), 3);
         for told in ["UNCLEAR_ORDERS", "BRACKETS", "SETTLE_ORDER"] {
             assert_eq!(client.matches(&format!("route::{told}")).count(), 1);

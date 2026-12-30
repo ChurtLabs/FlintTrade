@@ -62,14 +62,23 @@ does until Phase 10 removes the React terminal.
 The Journal is its own window, like Settings, so the dock and its Orders widget
 stay as they are. It opens from the Tools menu, the profile menu (**Journal**,
 under Settings) or Ctrl+Shift+J (Cmd+Shift+J on a Mac); Escape closes it. Over
-the tabs are the **From** and **To** boxes (IST days as YYYY-MM-DD), the
+the tabs are **Practice** and **At your brokers** (whose fills are shown; it opens
+on the brokers' only in Live), the **From** and **To** boxes (IST days as YYYY-MM-DD), the
 **Strategy** box, **Show** (or Enter) and **Refresh**, and the quick ranges
 **Today**, **7 days** (the default, as in the React tool), **This month**,
-**90 days** and **This year**. Its tabs:
+**90 days** and **This year**.
+
+At your brokers shows what the engine read from each signed-in account
+(`mode=live`; see [RUST.md](RUST.md)). No broker says which strategy a trade came
+from, so the account stands where the strategy does and there is no Strategy box.
+A closing trade whose cost is not known shows no result and is left out of the
+totals, and the window says so. The two are never shown together.
+
+Its tabs:
 
 | Tab | What it shows |
 |---|---|
-| Performance | Net P&L (gross and charges under it), closed fills (won and lost), win rate, profit factor, expectancy, average win and loss, reward to risk, best and worst fill, largest drawdown; the equity curve; current streak and the longest runs; P&L by strategy, with restored fills left out of the scores; P&L by month, by weekday and by symbol |
+| Performance | Net P&L (gross under it, and the charges on every fill, opening ones too, saying how many are not known), closed fills (won and lost), win rate, profit factor, expectancy, average win and loss, reward to risk, best and worst fill, largest drawdown; the equity curve; current streak and the longest runs; P&L by strategy, with restored fills left out of the scores; P&L by month, by weekday and by symbol |
 | Calendar | Trading, green and red days and the net over three months; three months ending with the chosen one, Monday first, each day shaded by its share of the largest day, today ringed, later days greyed, month totals, a legend, and each day's P&L and fill count on hover; previous, this and next month |
 | Breakdown | Average per closed fill, trading, green and red days; holding time (average, median, shortest, longest); win rate by week and by month; the five best and worst days; the eight instruments with the largest P&L either way; wins by multiple of the average loss |
 | Fills | Every fill, newest first, in IST: time, symbol, exchange, side, quantity, price, value, P&L, charges, strategy; All, Buy and Sell with counts; a symbol search; **Copy as CSV**; a footer with the count, realised P&L and charges of the rows shown |

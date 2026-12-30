@@ -33,6 +33,7 @@ use gpui_kit::component::dock::{PanelInfo, panel_handle, register_panel};
 use gpui_kit::*;
 
 use crate::{
+    account_changes::ChangesRead,
     automation_window::AutomationView,
     basket::BasketStore,
     engine::{
@@ -162,6 +163,8 @@ pub struct Desk {
     pub practice: Entity<PracticeDesk>,
     /// The Live orders that need the person.
     pub live_orders: Entity<LiveOrders>,
+    /// What changed at the brokers while FlintTrade was not looking.
+    pub account_changes: Entity<ChangesRead>,
     /// The desk's connection to the Unsloth Studio the user runs, which
     /// the Studio window shows. Its key is dropped when the desk quits.
     pub studio: Entity<StudioRunner>,
@@ -531,6 +534,10 @@ impl Desk {
             setup_offered: false,
             settings_section: Section::FIRST,
             _own_engine: own_engine,
+            account_changes: {
+                let engine = engine.clone();
+                cx.new(|cx| ChangesRead::new(engine, cx))
+            },
             engine,
             live_orders: {
                 let practice = practice.clone();

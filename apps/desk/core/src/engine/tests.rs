@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use flinttrade_core::Decimal;
-use flinttrade_view::engine::{Ai, Condition};
+use flinttrade_view::engine::{Ai, Condition, Traded};
 use serde_json::Value;
 
 use super::client::{
@@ -509,7 +509,7 @@ fn the_journal_reads_fills_and_the_days_note_with_the_session() {
     let session = recorded_session();
     let start = time::macros::date!(2026 - 12 - 14);
     let end = time::macros::date!(2026 - 12 - 16);
-    let Ok(Part::Read(page)) = client.journal(&session, start, end, None) else {
+    let Ok(Part::Read(page)) = client.journal(&session, Traded::Practice, start, end, None) else {
         panic!("journal");
     };
     assert_eq!((page.trades.len(), page.total), (9, 9));
@@ -517,7 +517,9 @@ fn the_journal_reads_fills_and_the_days_note_with_the_session() {
         panic!("note");
     };
     assert!(note.content.starts_with("Waited for the opening range"));
-    let Ok(Part::Read(page)) = client.journal(&session, start, end, Some("Breakout")) else {
+    let Ok(Part::Read(page)) =
+        client.journal(&session, Traded::Practice, start, end, Some("Breakout"))
+    else {
         panic!("journal");
     };
     assert!(page.trades.is_empty());
@@ -530,9 +532,9 @@ fn the_journal_reads_fills_and_the_days_note_with_the_session() {
     assert_eq!(
         lines,
         vec![
-            "GET /api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000 HTTP/1.1",
+            "GET /api/v1/trades/journal?mode=practice&start_date=2026-12-14&end_date=2026-12-16&limit=1000 HTTP/1.1",
             "GET /api/v1/journal/notes/2026-12-16 HTTP/1.1",
-            "GET /api/v1/trades/journal?start_date=2026-12-14&end_date=2026-12-16&limit=1000&strategy=Breakout HTTP/1.1",
+            "GET /api/v1/trades/journal?mode=practice&start_date=2026-12-14&end_date=2026-12-16&limit=1000&strategy=Breakout HTTP/1.1",
         ]
     );
     let (_, body) = vector("sign_in");
@@ -542,6 +544,19 @@ fn the_journal_reads_fills_and_the_days_note_with_the_session() {
         seen.iter()
             .all(|r| r.contains(&format!("Authorization: Bearer {bearer}")))
     );
+}
+
+#[test]
+fn practice_fills_are_never_taken_for_the_brokers() {
+    // An engine that does not know the brokers' trades sends its own.
+    let fake = Fake::start(vec![recorded("journal_fills")]);
+    let day = time::macros::date!(2026 - 12 - 16);
+    let answer = fake
+        .client()
+        .journal(&recorded_session(), Traded::AtBrokers, day, day, None);
+    assert_eq!(answer, Ok(Part::NotOpen));
+    let (seen, _) = fake.finish();
+    assert!(seen[0].starts_with("GET /api/v1/trades/journal?mode=live&"));
 }
 
 #[test]
@@ -751,7 +766,10 @@ fn journal_refusals_are_told_apart() {
     let client = fake.client();
     let session = recorded_session();
     let day = time::macros::date!(2026 - 12 - 16);
-    assert_eq!(client.journal(&session, day, day, None), Ok(Part::NotOpen));
+    assert_eq!(
+        client.journal(&session, Traded::Practice, day, day, None),
+        Ok(Part::NotOpen)
+    );
     assert_eq!(client.note(&session, day), Ok(Part::NotOpen));
     assert_eq!(
         client.save_note(&session, day, "x"),
@@ -2100,6 +2118,61 @@ fn setup_status(vault_open: bool, finished: bool) -> Reply {
 fn sent_body(request: &str) -> Value {
     let body = request.split("\r\n\r\n").nth(1).expect("body");
     serde_json::from_str(body).expect("JSON body")
+}
+
+#[test]
+fn a_sale_is_approved_on_a_page_and_nothing_else_is_sent() {
+    use super::client::{AccountId, Held};
+    use crate::selling::{Need, to_approve};
+
+    let ok = |data: &str| Reply::Sized(200, format!(r#"{{"status":"success","data":{data}}}"#));
+    let own = "/api/v1/native/accounts/approval/ab12";
+    let fake = Fake::start(vec![
+        ok(
+            r#"{"needed":true,"way":"page","pin":true,"shares":{"unread":[],"rows":[
+            {"isin":"INE154A01025","held":"10","approved":"4"}]}}"#,
+        ),
+        Reply::Sized(
+            409,
+            r#"{"error":"account_read_unavailable","reason":"maintenance"}"#.to_owned(),
+        ),
+        ok(r#"{"sent":true}"#),
+        ok(&format!(r#"{{"url":"{own}"}}"#)),
+        ok(r#"{"url":"http://elsewhere.example/"}"#),
+        Reply::Sized(
+            409,
+            r#"{"error":"account_approval_unavailable","reason":"sign_in_needed"}"#.to_owned(),
+        ),
+        Reply::Sized(404, "{}".to_owned()),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let id = AccountId {
+        adapter: "dhan".to_owned(),
+        account: "11 00".to_owned(),
+    };
+    let read = client.selling(&session, &id).expect("read");
+    assert_eq!(read.need(), Some(Need::Page { pin: true }));
+    assert_eq!(read.holdings, Held::Closed);
+    let shares = to_approve(&read.shares());
+    assert_eq!(client.send_pin(&session, &id), Ok(Held::Read(())));
+    let page = client.approval_page(&session, &id, &shares).expect("page");
+    assert!(matches!(page, Held::Read(Some(url)) if url.ends_with(own)));
+    let odd = client.approval_page(&session, &id, &shares);
+    assert_eq!(odd, Ok(Held::Read(None)));
+    let out = client.send_pin(&session, &id);
+    assert_eq!(out, Ok(Held::SignInNeeded));
+    // An engine that compares nothing.
+    assert_eq!(client.account_changes(&session), Ok(None));
+
+    let seen = fake.finish().0;
+    let first = |i: usize| seen[i].lines().next().unwrap_or_default().to_owned();
+    let at = "/api/v1/native/accounts/dhan/11%2000/";
+    assert_eq!(first(0), format!("GET {at}approval HTTP/1.1"));
+    assert_eq!(first(2), format!("POST {at}approval/pin HTTP/1.1"));
+    assert_eq!(first(3), format!("POST {at}approval/page HTTP/1.1"));
+    let asked = serde_json::json!({"shares": [{"isin": "INE154A01025", "quantity": 6}]});
+    assert_eq!(sent_body(&seen[3]), asked);
 }
 
 #[test]

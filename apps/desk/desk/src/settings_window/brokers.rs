@@ -22,6 +22,7 @@
 //! cancels an order. Without a session (signed out, engine not running) the
 //! section says so and shows no account at all; it never makes one up.
 
+use flinttrade_desk_core::held_since;
 use flinttrade_screens::tracking::{
     Tone as PageTone,
     board::{Cell, Table},
@@ -31,9 +32,12 @@ use flinttrade_view::brokers::{AccountRow, BrokerRow, Brokers, LimitRow};
 use flinttrade_view::en_in;
 use flinttrade_view::engine::VaultAccounts;
 use flinttrade_view::system::Tone;
-use flinttrade_view::words::{self, broker_sign_in as sign_in, brokers as w, charges};
+use flinttrade_view::words::{
+    self, broker_sign_in as sign_in, brokers as w, charges, held_since as since_words, selling,
+};
 use gpui_kit::*;
 
+use super::approve::{self, approve_page};
 use super::broker_sign_in::{again_press, connect_press, remove_press, sign_in_page};
 use super::brokerage::{open_press, rates_page};
 use super::upkeep::address_part;
@@ -186,6 +190,10 @@ impl SettingsView {
             rates_page(b, rates);
             return;
         }
+        if let Some(approving) = &self.approving {
+            approve_page(b, approving);
+            return;
+        }
         let snapshot = self
             .brokers
             .read
@@ -210,7 +218,10 @@ impl SettingsView {
             b.warning("brokers-unreadable", w::UNREADABLE);
         }
         match snapshot {
-            Some(snapshot) => snapshot_parts(b, snapshot),
+            Some(snapshot) => {
+                let since = self.desk.read(cx).account_changes.read(cx).rows();
+                snapshot_parts(b, snapshot, &since);
+            }
             None => {
                 b.quiet("brokers-reading", w::READING);
             }
@@ -254,7 +265,7 @@ fn signed_out(b: &mut Builder, id: &str, state: LinkState) {
 }
 
 /// The figures, the accounts, the brokers and the limits, as read.
-fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot) {
+fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot, since: &[held_since::Row]) {
     let model = Brokers {
         catalogue: snapshot.catalogue.read(),
         accounts: snapshot.accounts.read(),
@@ -279,6 +290,7 @@ fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot) {
         b.quiet("accounts-none", w::NO_ACCOUNTS);
     } else {
         account_list(b, &account_rows, snapshot.accounts.read());
+        held_since_part(b, since);
     }
 
     b.heading("catalogue", w::BROKERS_HEADING, None)
@@ -322,6 +334,37 @@ fn snapshot_parts(b: &mut Builder, snapshot: &BrokerSnapshot) {
         .quiet("data-off", w::DATA_OFF_NOTE);
 }
 
+/// What changed on each account while FlintTrade was not looking.
+fn held_since_part(b: &mut Builder, rows: &[held_since::Row]) {
+    if rows.is_empty() {
+        return;
+    }
+    let row = |row: &held_since::Row| {
+        let mut words = row.changes.iter().map(String::as_str).collect::<Vec<_>>();
+        if words.is_empty() {
+            words.push(row.state.as_str());
+        }
+        let tone = if row.changes.is_empty() {
+            PageTone::Muted
+        } else {
+            PageTone::Warn
+        };
+        vec![
+            noted(row.account.as_str(), row.since.clone(), PageTone::Plain),
+            noted(words.join("; "), None, tone),
+        ]
+    };
+    b.heading("held-since", since_words::HEADING, None)
+        .quiet("held-since-detail", since_words::DETAIL)
+        .table(
+            "held-since-rows",
+            Table {
+                columns: vec![column("", 260.0, false), column("", 410.0, true)],
+                rows: rows.iter().map(row).collect(),
+            },
+        );
+}
+
 /// Words joined with a middle dot, the empty ones left out.
 fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let kept: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
@@ -329,8 +372,8 @@ fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> Option<String> {
 }
 
 /// One row per account: its name and tags over its broker and masked id,
-/// then its state over why, signing in again where that is what it needs,
-/// and removing it.
+/// then its state over why, signing in again where that is what it needs or
+/// approving sales where it is signed in, its brokerage, and removing it.
 fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccounts>) {
     // Only the vault's own list can be acted on: the rows follow its order.
     let held = |i: usize| vault.and_then(|list| list.accounts.get(i));
@@ -338,11 +381,11 @@ fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccoun
         "accounts-rows",
         Table {
             columns: vec![
-                column("", 180.0, false),
-                column("", 180.0, true),
+                column("", 170.0, false),
+                column("", 210.0, true),
                 column("", 120.0, false),
-                column("", 100.0, false),
-                column("", 90.0, false),
+                column("", 95.0, false),
+                column("", 85.0, false),
             ],
             rows: rows
                 .iter()
@@ -352,7 +395,6 @@ fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccoun
                         .chain(row.tags.iter().copied())
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    let out = held(i).filter(|_| row.next.is_some());
                     vec![
                         noted(
                             title,
@@ -364,8 +406,12 @@ fn account_list(b: &mut Builder, rows: &[AccountRow], vault: Option<&VaultAccoun
                             joined([row.detail.as_deref().or(row.next).unwrap_or_default()]),
                             state_tone(row.tone),
                         ),
-                        out.map_or_else(Cell::default, |_| {
-                            Cell::press(sign_in::SIGN_IN_AGAIN, again_press(i))
+                        held(i).map_or_else(Cell::default, |_| {
+                            if row.next.is_some() {
+                                Cell::press(sign_in::SIGN_IN_AGAIN, again_press(i))
+                            } else {
+                                Cell::press(selling::APPROVE, approve::open_press(i))
+                            }
                         }),
                         held(i).map_or_else(Cell::default, |_| {
                             Cell::press(charges::BROKERAGE, open_press(i))
