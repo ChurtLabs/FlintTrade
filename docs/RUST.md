@@ -25,6 +25,7 @@ crates/
   recordings/       flinttrade-recordings: the live prices the host records: one folder a day, text while it is written and Parquet after
   report/           flinttrade-report: problem and crash reports: the short list of facts one may hold, the note's cleaning and the user's copies, with no network
   remote/           flinttrade-remote: remote access over Tailscale: pairing, paired devices and the gateway that refuses Live writes from any remote device
+  lab/              flinttrade-lab: hands the workspace's downloaded prices to backtests and model tests as they were known at the time
   learn/            flinttrade-learn: the Learn area's lessons and trading words, built in from docs/learn, sorted by kind of trader; its tests check the pages' links and sums
   strategy/         flinttrade-strategy: the saved strategy file, its code view and the runner that turns finished candles into order requests, with no input or output
   strategy-import/  flinttrade-strategy-import: turns strategies from other platforms (Pine Script, Python, OpenAlgo Flow, AmiBroker, Chartink) into the strategy file, with a line-by-line report, with no input or output
@@ -53,7 +54,7 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 
 ### Replay
 
-`flinttrade_backtest::replay` backtests one contract using only what was known at the time. `Replay::run` walks the candles in order and, after each one becomes known, asks a `Strategy` what to do. `StrategyReplay::run` does the same with a saved strategy file. Nothing in the app calls either yet: the recorded market data joins them next.
+`flinttrade_backtest::replay` backtests one contract using only what was known at the time. `Replay::run` walks the candles in order and, after each one becomes known, asks a `Strategy` what to do. `StrategyReplay::run` does the same with a saved strategy file. Nothing in the app calls either yet. `flinttrade-lab` gives them the workspace's downloaded prices.
 
 - **What a strategy sees.** Each candle, and each value in a `KnownSeries` (open interest, delivery, results), carries the time it became known. The `View` holds nothing later than the moment of the decision, and a corrected value is seen as it stood then.
 - **When an order fills.** Only on a candle that opened at or after the moment the order was made. A limit fills when the price trades past it, not when it touches it. A stop jumped over fills at the open. When a stop and its target lie in one candle the stop is taken. An order larger than the candle's volume waits. A candle whose volume is zero, which some sources add for a quiet minute, fills nothing, sets off no stop and is not counted by `late_candles`. An intraday position still held when nothing trades again that day closes at the last known price and is counted in `untraded_closes`.
@@ -65,7 +66,21 @@ The pairs strategy's regression and z-score, the metrics and Monte Carlo have no
 - **What it refuses.** A strategy file with a problem or a line that was not converted, candles of another size than its own, a contract the charges table does not cover, MTF (its interest is not known), a position held to expiry without a settlement price or on a contract settled by delivery, and candles marked known before they ended. The run stops with a `PlayError` instead of a guess.
 - **Reading ahead.** `find_peek` runs a strategy again with the later candles hidden and returns the first decision that changed. `cost_multiple` and `late_candles` repeat a run with higher costs or late entries. `trade_from` lets a strategy warm up on earlier candles without trading, and `rules_on` uses another day's lots and charges.
 
-It does not check exchange price bands or freeze quantities, and it handles one contract at a time. Candle prices must be as traded that day, not adjusted later for a split or bonus.
+It does not check exchange price bands or freeze quantities, and it handles one contract at a time. Candle prices should be as traded that day. On prices divided later for a split or bonus, quantities and charges for each share are on the new scale too.
+
+### Prices for tests
+
+`flinttrade_lab::Lab` reads the workspace's downloaded prices for backtests and model tests. Nothing in the app calls it yet. A whole run reads as of one moment, so it gives the same answer when it is repeated as of that moment.
+
+- **Candles.** `Lab::history` gives one contract's daily candles, or its minutes made into longer ones, each marked with the time it became known. A day that was never downloaded stops the run.
+- **Splits and bonuses.** Upstox divides a share's older prices afterwards. When every price of a day moved by the same factor, the new prices are used as if known at the time, and `rescaled` counts them. The factor comes from the prices, never from the announcement.
+- **Corrections.** A candle changed in any other way was corrected later. The test uses the first one, as a trader saw it, and `corrected` counts them.
+- **Opening trades.** Upstox gives a few candles whose open or close lies just outside their own high and low. The range is stretched to hold it, and `stretched` counts them.
+- **Futures and options.** `Lab::final_level` gives the level NSE or BSE finally settled at, which is not the last price nor the underlying's close, and `Lab::lots` the lot sizes of those days.
+- **Delivery.** `Lab::delivered` gives each day's delivered share as a fact, from the evening its file could be read.
+- **Falls that are not losses.** Prices are not adjusted for dividends, rights or demergers. `Lab::breaks` names those days, so that a test need not hold a share across one.
+
+The tests prove that reading ahead is caught: a strategy that works out its trades from the whole file is flagged by `find_peek`, and one that decides from the candles it was shown is not.
 
 ### Proof
 
@@ -348,7 +363,7 @@ Still to come in Phase 8: trading datasets, Laya and decision training, evaluati
 - **The gate** (`gate`). A trade is skipped when any answer is missing, late or makes no sense, when there is a pause, or when it has no stop. Each decision names the exact versions and forms behind it, and skipped trades are kept too. An `OrderRequest` is always one lot, and its note is filled from the recorded facts, never by a model. It still has to pass the user's limits, the order gate and the stop button.
 - **The overnight run** (`night`) tests ideas one at a time while the markets are closed, starts none after 07:00, and saves its report after each. An idea gets five new versions in seven days. It never puts a version to use: one that passed waits in the report for the user, and the sealed dates stay shut.
 
-**First results.** On five-minute candles of the NIFTYBEES and BANKBEES funds, tested up to December 2025, neither learned model passed, so neither is to be used. The forecaster missed by less than both averages, in both halves of 709 days, but by no more than luck could explain. The chooser took 31 of 877 opening range breakouts and lost money on those too. To test them on your own candles, saved as described at the top of `crates/agent/examples/models.rs`:
+**First results.** On five-minute candles of the NIFTYBEES and BANKBEES funds, tested up to December 2025, neither learned model passed, so neither is to be used. The forecaster missed by less than both averages, in both halves of 709 days, but by no more than luck could explain. The chooser took 31 of 877 opening range breakouts and lost money on those too. The same versions were then tested on 15 large NSE shares and failed again. The forecaster's lead was still within luck. The chooser took none of 6,512 breakouts, which lost money on average. To test them on your own candles, saved as described at the top of `crates/agent/examples/models.rs`:
 
 ```sh
 cargo run --release -p flinttrade-agent --example models -- FOLDER NIFTYBEES BANKBEES
