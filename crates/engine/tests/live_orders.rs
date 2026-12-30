@@ -437,6 +437,28 @@ fn while_stopped_a_person_can_cancel_and_close_but_not_open() {
 }
 
 #[test]
+fn a_close_counts_the_closing_orders_already_waiting() {
+    let (engine, world) = engine_sending();
+    let mut waiting = resting(6, "2500");
+    waiting.side = Side::Sell;
+    world.with(|w| {
+        w.positions = vec![position("RELIANCE", "10")];
+        w.open_orders = Some(vec![waiting]);
+    });
+    latch(&engine);
+    // With 6 of the 10 waiting to be sold, a fifth unit could turn it short.
+    let over = ask(&engine, &world, PLACE, &sell(5));
+    assert_eq!(over.code(), "kill_switch_active", "{:?}", over.body);
+    let closed = ask(&engine, &world, PLACE, &sell(4));
+    assert_eq!(closed.status, StatusCode::OK, "{:?}", closed.body);
+    // Orders that can't be read may be closing it already.
+    world.with(|w| w.open_orders = None);
+    let unread = ask(&engine, &world, PLACE, &sell(4));
+    assert_ne!(unread.status, StatusCode::OK, "{:?}", unread.body);
+    assert_eq!(world.with(|w| w.sent.len()), 1);
+}
+
+#[test]
 fn while_stopped_an_ai_can_neither_cancel_nor_close() {
     let (engine, world) = engine_sending();
     world.with(|w| w.positions = vec![position("RELIANCE", "10")]);

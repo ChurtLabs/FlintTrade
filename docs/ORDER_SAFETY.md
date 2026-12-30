@@ -641,38 +641,38 @@ position checks, and manual review of live-mode settings.
 
 ## AI Orders
 
-AI is off by default. Once the operator turns it on, AI may place orders,
-Live included, without waiting for the operator's approval on each one
-("Full Autonomy"). On the Rust order routes Live also needs
-[a permission given on the desk](#ai-trading-in-live). These limits always
-apply:
+AI is off by default. On the Rust order routes it may place orders without
+waiting for your approval on each one, and Live also needs
+[a permission given on the desk](#ai-trading-in-live). Live is still locked,
+and no AI is connected to these routes yet. These limits always apply:
 
-- Every AI order runs the AI policy, then the five safety layers and the
-  order gate, then the broker write router. No step can be skipped.
-- The kill switch, the risk limits and the account's daily loss cap apply as
-  to any other order.
-- AI's own daily loss limit is half the account's cap. The account cap is the
-  tighter of the MTM circuit breaker's limit and the L4 pause. The AI limit
-  can be set lower, never higher. At or beyond it, new AI orders are refused,
-  and a P&L that cannot be read refuses too.
-- One lot per AI order by default, in whole lots, and never above the
-  account's own per-order limit. The Practice agent keeps to the
-  same limit for a new order; closing a position has none.
-- At most 5 new orders per symbol per day, on listed instruments only (none
-  by default) and the MIS product.
-- Every Live AI order is a LIMIT within the price band. MARKET is refused.
-- The order must carry the intent source `ai:codex` (cloud AI through the
-  operator's ChatGPT sign-in with Codex) or `ai:studio` (local AI in Unsloth
-  Studio). The intent source is signed into the gate.
+- Every AI order passes the same checks as yours: the lots limit, the
+  decision model, the five safety layers, the overtrading guard, the order
+  gate and the broker write router. No step can be skipped.
+- Where the decision model only warns you, it stops an AI's order. It also
+  stops one when it can't answer.
+- The kill switch stops AI completely, closing and cancelling included.
+- AI keeps to your account's limits. One you have switched off holds AI at
+  its starting value: entries paused at a day's loss of 3%, and 10 entries a
+  day in one contract. A day's profit or loss that can't be read refuses the
+  order.
+- One lot per AI order unless you raise it, in whole lots, and never above
+  your own limit. The Practice agent keeps to the same limit for a new order;
+  closing a position has none.
+- Every Live order is a LIMIT, or a stop with a limit, within the price band.
+  MARKET is refused.
+- The order says which AI sent it: `ai:codex` (cloud AI through your ChatGPT
+  sign-in with Codex) or `ai:studio` (local AI in Unsloth Studio). That is
+  signed into the gate.
 
-These rules are `flinttrade_core::ai_orders::AiOrderPolicy` and the AI order
-tools in `flinttrade_brokers::ai_tools`, **in review** in #648. Nothing is
-wired into the engine or an AI backend yet, and Live stays locked. Until they
-land, the Python agent (`autonomous_agent.py`) places nothing without a gated
-order executor (L1–L5, `gate_order`, `BrokerRouter`), queues new entries for
-the operator's approval when an approval queue is set, stops new entries at a
-fixed −₹10,000 daily P&L, sizes one unit and allows 5 trades per symbol. The
-Rust rules replace those.
+A stricter policy, `flinttrade_core::ai_orders::AiOrderPolicy` with the AI
+order tools in `flinttrade_brokers::ai_tools`, is built and tested, but
+nothing calls it.
+
+The Python agent (`autonomous_agent.py`) places nothing without a gated order
+executor (L1–L5, `gate_order`, `BrokerRouter`), queues new entries for the
+operator's approval when an approval queue is set, stops new entries at a
+fixed −₹10,000 daily P&L, sizes one unit and allows 5 trades per symbol.
 
 ## Rust Order Path
 

@@ -2100,6 +2100,7 @@ async fn a_cancel_sends_the_order_number_and_cancel_all_every_one() {
         .await;
     assert_eq!(answer.status, 200, "{:?}", answer.body);
     assert_eq!(answer.body["cancelled"], 12);
+    assert_eq!(answer.body["cancel_confirmed"], false);
     assert_eq!(asked(&live).len(), 13);
 
     live.upstox.will(CANCEL_PATH, 400, r#"{"status":"error"}"#);
