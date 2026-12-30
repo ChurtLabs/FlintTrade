@@ -555,14 +555,16 @@ async def test_request_drain_retry_rechecks_completed_false_worker(owned_factory
         results.append(result)
         if len(results) == 1:
             returned_false.set()
-            assert publish_result.wait(5)
+            assert publish_result.wait(30)
         return result
 
     monkeypatch.setattr(tracker, "wait_for_idle", held_result)
     app.config["RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS"] = 0
     try:
         with pytest.raises(RuntimeError, match="active requests"):
-            await runtime.stop(timeout=0.15)
+            # The held drain uses up this deadline. It leaves the earlier shutdown
+            # steps room on a busy machine, so none of them times out first.
+            await runtime.stop(timeout=2)
         assert returned_false.is_set()
         worker = runtime._shutdown_sync_workers["request-drain"]
         assert not sessions.closed
