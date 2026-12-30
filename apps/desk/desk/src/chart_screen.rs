@@ -20,7 +20,7 @@
 //! cannot be turned on.
 
 use flinttrade_desk_core::chart_view::{
-    self, ChartState, DAY, INTERVALS, Shape, Span, Study, Style, Tool,
+    self, ChartState, DAY, INTERVALS, Pointed, Shape, Span, Study, Style, Tool,
 };
 use flinttrade_desk_core::signals::{Adopted, BarSignals, Signal};
 use flinttrade_screens::tracking::Choice;
@@ -231,6 +231,18 @@ impl LiveChart {
     #[must_use]
     pub const fn state(&self) -> &ChartState {
         &self.state
+    }
+
+    /// Follows the pointer of a linked chart, or stops. Whether that changed
+    /// anything.
+    pub fn link(&mut self, linked: Option<Pointed>) -> bool {
+        self.state.link(linked)
+    }
+
+    /// What the pointer is on here, for the linked charts.
+    #[must_use]
+    pub fn pointed(&self) -> Option<Pointed> {
+        self.state.pointed(&self.series)
     }
 
     /// What the pointer did on the chart's screen.
@@ -530,6 +542,7 @@ fn bar(index: f64, c: &Candle) -> Bar {
 /// the indicators, the drawings, the last price, the corner's words and the
 /// crosshair's readout, every label worded.
 #[must_use]
+#[allow(clippy::cast_precision_loss)]
 pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
     let frame = state.frame(series);
     let view = frame.view;
@@ -577,6 +590,9 @@ pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
             .map(|(at, text)| Tag { at, text })
             .collect(),
         pending: state.pending(),
+        linked: state
+            .linked(series)
+            .map(|(place, price)| (series.first_index as f64 + place as f64, price)),
         readout: state.readout(series).map(|r| Readout {
             price: r.price,
             time: r.time,
@@ -607,7 +623,7 @@ pub fn screen(state: &ChartState, series: &Series, id: usize) -> CandleChart {
 
 /// Fills in `shown`'s indicators and corner words, its candles being
 /// `series.candles[from..to]`: the figures are the candle's under the
-/// pointer, or else the newest one's.
+/// pointer, here or in a linked chart, or else the newest one's.
 fn legend(
     state: &ChartState,
     series: &Series,
@@ -619,7 +635,10 @@ fn legend(
     let Some(newest) = candles.len().checked_sub(1) else {
         return;
     };
-    let at = state.hovered(series).unwrap_or(newest);
+    let at = state
+        .hovered(series)
+        .or_else(|| state.linked(series).map(|(place, _)| place))
+        .unwrap_or(newest);
     let candle = &candles[at];
     let before = at.checked_sub(1).map_or(candle.open, |k| candles[k].close);
     shown.legend = Legend {
@@ -827,6 +846,26 @@ mod tests {
         let back = chart.screen(0, None).expect("a chart");
         assert_eq!(back.frame.first, zoomed.frame.first);
         assert!(back.live.is_some());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_linked_chart_shows_where_the_others_pointer_is() {
+        let (mut one, mut two) = (chart(), chart());
+        assert!(one.pointed().is_none());
+        one.input(ChartInput::Hover { x: 400.0, y: 100.0 });
+        let on = one.pointed().expect("a candle");
+        assert!(two.link(Some(on)));
+        let (mine, other) = (
+            one.screen(0, None).expect("a chart"),
+            two.screen(0, None).expect("a chart"),
+        );
+        let (index, price) = other.linked.expect("the same moment");
+        assert!((other.frame.x(index) - 400.0).abs() <= other.frame.bar_w);
+        assert_eq!(price, on.price);
+        assert_eq!(other.legend.figures, mine.legend.figures);
+        assert!(mine.linked.is_none());
+        assert!(two.link(None));
+        assert!(two.screen(0, None).expect("a chart").linked.is_none());
     }
 
     #[::core::prelude::v1::test]

@@ -512,6 +512,7 @@ mod tests {
                     idle_lock_minutes: 20,
                     scalper_hotkeys: hotkeys,
                     sounds,
+                    aloud: crate::voice::Aloud::Off,
                     display_name: String::new(),
                     close_to_tray: true,
                     engine_url: DEFAULT_ENGINE_URL.to_owned(),

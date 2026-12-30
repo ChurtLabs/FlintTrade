@@ -1300,7 +1300,10 @@ this desk does not know keeps its place and its link colour.
 Each widget's tab menu picks one of five link colours
 or Not linked, shown as a dot on its title. Widgets with the same colour
 follow the same instrument: choose the call in one chart and every other
-chart of that colour shows the call too. A new widget takes the default
+chart of that colour shows the call too. The crosshair goes along: with the
+pointer on a candle of one chart, the others of that colour mark the same
+moment and price, whatever length their candles are, and read that candle's
+figures. A new widget takes the default
 link colour from Settings > Appearance. Pomodoro, the calculator and video
 have no instrument and no link, and neither do safety and automation, which
 cover the whole account, nor the basket, the payoff and the P&L dashboard,

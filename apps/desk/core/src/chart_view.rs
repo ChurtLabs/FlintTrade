@@ -20,6 +20,7 @@ use flinttrade_core::chart::drawing::{
     Drawing, DrawingSet, Figure, Point as Anchor, Segment, normalise,
 };
 use flinttrade_core::indicators;
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::en_in;
 use flinttrade_view::words::desk;
 use serde::{Deserialize, Serialize};
@@ -368,6 +369,15 @@ pub struct Readout {
     pub time: Option<String>,
 }
 
+/// What the pointer is on in a chart, for the charts linked with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointed {
+    /// When the candle under it opened.
+    pub time: IstDateTime,
+    /// The price there.
+    pub price: f64,
+}
+
 /// One chart's zoom, pan, tool, drawings and pointer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartState {
@@ -386,6 +396,8 @@ pub struct ChartState {
     pending: Option<(f64, f64)>,
     /// Where the pointer is over the chart's area.
     hover: Option<(f32, f32)>,
+    /// What the pointer is on in a chart linked with this one.
+    linked: Option<Pointed>,
     /// The pan when a drag began.
     drag: Option<f32>,
     area: (f32, f32),
@@ -431,6 +443,7 @@ impl ChartState {
             next_id,
             pending: None,
             hover: None,
+            linked: None,
             drag: None,
             area: FIRST_AREA,
             scale: 1.0,
@@ -765,6 +778,40 @@ impl ChartState {
         self.hover = at.filter(|(x, y)| x.is_finite() && y.is_finite());
     }
 
+    /// Follows the pointer of a linked chart, or stops. Whether that changed
+    /// anything.
+    pub fn link(&mut self, linked: Option<Pointed>) -> bool {
+        let changed = self.linked != linked;
+        self.linked = linked;
+        changed
+    }
+
+    /// What the pointer is on, while it is over a candle.
+    #[must_use]
+    pub fn pointed(&self, series: &Series) -> Option<Pointed> {
+        let at = self.hover?;
+        let candle = &series.candles[self.hovered(series)?];
+        Some(Pointed {
+            time: candle.time,
+            price: self.frame(series).view.price(at.1),
+        })
+    }
+
+    /// The candle the linked chart's pointer is on, by its place in
+    /// `series`, and the price there. The charts' candles may be of other
+    /// lengths: it is the one that holds the moment, or the day's first.
+    #[must_use]
+    pub fn linked(&self, series: &Series) -> Option<(usize, f64)> {
+        let Pointed { time, price } = self.linked?;
+        let day = |k: usize| {
+            let candle = series.candles.get(k)?;
+            (candle.time.date() == time.date()).then_some(k)
+        };
+        let after = series.candles.partition_point(|c| c.time <= time);
+        let place = after.checked_sub(1).and_then(day).or_else(|| day(after))?;
+        Some((place, price))
+    }
+
     /// A right click: a trend line half drawn is dropped.
     pub fn cancel(&mut self) {
         self.pending = None;
@@ -1043,7 +1090,6 @@ pub fn time_labels(series: &Series, view: &View, scale: f32) -> Vec<(f64, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flinttrade_core::ist::IstDateTime;
     use std::rc::Rc;
     use time::{Date, Month, Time};
 
@@ -1291,6 +1337,45 @@ mod tests {
         assert!(chart.pending().is_none());
         assert!(chart.clear());
         assert!(!chart.clear());
+    }
+
+    #[test]
+    fn a_linked_chart_marks_the_same_moment_in_candles_of_another_length() {
+        let minutes = day(300);
+        let long = minutes.grouped(15);
+        assert!(long.candles.len() > 2);
+        let mut state = ChartState::default();
+        assert_eq!(state.linked(&long), None);
+        let on = |k: usize| Pointed {
+            time: minutes.candles[k].time,
+            price: 101.5,
+        };
+        // Every minute falls in the longer candle that holds it.
+        for k in 0..minutes.candles.len() {
+            assert!(state.link(Some(on(k))) && !state.link(Some(on(k))));
+            let (place, price) = state.linked(&long).expect("a candle");
+            assert_eq!(price, 101.5);
+            assert!(long.candles[place].time <= on(k).time);
+            assert!(
+                long.candles
+                    .get(place + 1)
+                    .is_none_or(|next| next.time > on(k).time)
+            );
+        }
+        // A daily candle's moment is before the day's first minute.
+        let today = minutes.candles[0].time.date();
+        state.link(Some(Pointed {
+            time: IstDateTime::new(today, Time::MIDNIGHT),
+            price: 1.0,
+        }));
+        assert_eq!(state.linked(&minutes), Some((0, 1.0)));
+        // A day the chart does not have marks nothing.
+        let other = today.previous_day().expect("a day");
+        state.link(Some(Pointed {
+            time: IstDateTime::new(other, Time::MIDNIGHT),
+            price: 1.0,
+        }));
+        assert_eq!(state.linked(&minutes), None);
     }
 
     #[test]
