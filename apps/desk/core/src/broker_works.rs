@@ -139,6 +139,7 @@ mod tests {
                 unread: Vec::new(),
             }),
             positions: Held::NoAnswer,
+            loans: None,
         };
         let now = IstDateTime::new(
             time::macros::date!(2026 - 12 - 29),

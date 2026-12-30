@@ -219,6 +219,36 @@ pub struct KeptExit {
     pub placed_here: bool,
 }
 
+/// [`crate::engine::route::LOSS_EXIT`]'s answer: the broker's own daily loss
+/// exit on an account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct LossExitTold {
+    /// The person asked FlintTrade to keep it set each day.
+    pub asked_for: bool,
+    /// The broker said what it has.
+    pub read: bool,
+    /// What it has now.
+    #[serde(default)]
+    pub at_broker: Option<LossExitSet>,
+    /// Why the one asked for is not known to be on.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
+}
+
+/// A daily loss exit the broker has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct LossExitSet {
+    /// The loss it closes everything at, in rupees.
+    #[serde(default)]
+    pub loss: Option<Decimal>,
+    /// The profit it closes everything at, in rupees.
+    #[serde(default)]
+    pub profit: Option<Decimal>,
+    /// FlintTrade set it.
+    #[serde(default)]
+    pub set_here: bool,
+}
+
 /// One FlintTrade left with the broker that is not known to be there now.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct WaitingExit {

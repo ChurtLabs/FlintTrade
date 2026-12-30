@@ -266,6 +266,9 @@ pub mod route {
     pub const KEPT_EXIT: &str = "/api/v1/orders/kept-exit";
     /// Cancels one the broker keeps (POST).
     pub const KEPT_EXIT_CANCEL: &str = "/api/v1/orders/kept-exit-cancel";
+    /// The broker's own daily loss exit on a Live account: how it is, or to
+    /// turn it on or off (POST). Rust engine only.
+    pub const LOSS_EXIT: &str = "/api/v1/orders/loss-exit";
     /// One stop for a group of Practice positions: the groups (GET), and one
     /// more (POST).
     pub const GROUP_STOPS: &str = "/api/v1/group-stops";
@@ -705,6 +708,9 @@ pub mod route {
     /// What changed on the accounts signed in while the engine was not
     /// looking. Same session as [`BROKER_ACCOUNTS`]; it asks no broker.
     pub const ACCOUNT_CHANGES: &str = "/api/v1/native/accounts/changes";
+    /// The [`account_reading`] of what the broker has lent on margin-funded
+    /// shares, as an estimate.
+    pub const MTF_LOANS: &str = "mtf-loans";
     /// The [`account_reading`] of which shares may be sold.
     pub const SELL_APPROVAL: &str = "approval";
     /// Has the depository send the person their TPIN; as [`account_reading`].
@@ -1009,6 +1015,72 @@ pub struct AccountPosition {
     /// The currency its figures are in, where it is not the rupee.
     #[serde(default)]
     pub currency: Option<String>,
+}
+
+impl AccountPosition {
+    /// Whether these are shares bought partly with the broker's money.
+    #[must_use]
+    pub fn is_funded(&self) -> bool {
+        self.product == "MTF" && self.quantity > Decimal::ZERO
+    }
+}
+
+/// What the broker has lent on an account's margin-funded shares and what a
+/// day of it costs, as the engine estimates it: no broker says either.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MtfLoans {
+    /// What was paid for all of them; `None` when one can't be worked out,
+    /// as for the next two.
+    #[serde(default)]
+    pub value: Option<Decimal>,
+    /// The person's own part of it.
+    #[serde(default)]
+    pub own: Option<Decimal>,
+    /// The broker's part.
+    #[serde(default)]
+    pub loan: Option<Decimal>,
+    /// What a day of the loan costs, in rupees.
+    #[serde(default)]
+    pub interest_a_day: Option<Decimal>,
+    /// Where the interest is from; `None` when the broker's rate depends on
+    /// the plan.
+    #[serde(default)]
+    pub rate: Option<MtfRate>,
+    /// Each position.
+    pub positions: Vec<MtfLoan>,
+}
+
+/// Where a broker's MTF interest was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MtfRate {
+    /// The broker's page.
+    pub source: String,
+    /// The day FlintTrade's list was made from it.
+    #[serde(with = "iso_day")]
+    pub read_on: time::Date,
+}
+
+/// The loan on one margin-funded position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MtfLoan {
+    /// The exchange.
+    pub exchange: String,
+    /// The broker's trading symbol.
+    pub symbol: String,
+    /// The shares held.
+    pub quantity: Decimal,
+    /// What was paid for them.
+    #[serde(default)]
+    pub value: Option<Decimal>,
+    /// The person's own part of it.
+    #[serde(default)]
+    pub own: Option<Decimal>,
+    /// The broker's part.
+    #[serde(default)]
+    pub loan: Option<Decimal>,
+    /// Why the loan isn't known, in the engine's code.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// An order of the day at the broker.

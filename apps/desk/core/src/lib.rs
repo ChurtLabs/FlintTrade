@@ -12,6 +12,8 @@
 //! - [`order_gate`]: the one decision every desk order goes through, and
 //!   the account's journal, kill switch and MTM breaker.
 //! - [`risk_limits`]: the engine's order limits as Settings changes them.
+//! - [`results_moves`]: how far a share moved on its results days, and how
+//!   far its options are priced to move.
 //! - [`live_check`]: the Live orders that need the person: no clear answer,
 //!   or no stop at the exchange.
 //! - [`practice_order`]: a Practice order as the engine's place route
@@ -66,6 +68,7 @@ pub mod live_account;
 pub mod live_check;
 pub mod live_sheet;
 pub mod logbook;
+pub mod loss_exit;
 pub mod market;
 pub mod news_view;
 pub mod oi_book;
@@ -85,6 +88,7 @@ pub mod practice_order;
 pub mod practice_sheet;
 pub mod quotes;
 pub mod rebalance;
+pub mod results_moves;
 pub mod risk_limits;
 pub mod safety_view;
 pub mod scan_view;

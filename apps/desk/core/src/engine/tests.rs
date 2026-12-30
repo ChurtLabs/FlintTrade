@@ -2005,6 +2005,64 @@ fn with_no_engine_a_practice_order_is_not_sent() {
 }
 
 #[test]
+fn the_brokers_loans_are_asked_for_only_with_margin_funded_shares() {
+    use super::client::Held;
+
+    let ok = |data: &str| {
+        Reply::Sized(
+            200,
+            format!(r#"{{"status":"success","data":{data},"read_at":"2026-12-29T10:41:00"}}"#),
+        )
+    };
+    let accounts =
+        r#"{"accounts":[{"adapter_id":"upstox","account_id":"main","has_session":true}]}"#;
+    let closed = || Reply::Sized(503, String::from("{}"));
+    let position = |quantity: &str| {
+        ok(&format!(
+            r#"{{"rows":[{{"symbol":"ITC","exchange":"NSE","product":"MTF",
+            "quantity":"{quantity}"}}],"unread":[]}}"#
+        ))
+    };
+    let fake = Fake::start(vec![
+        closed(),
+        ok(accounts),
+        closed(),
+        closed(),
+        position("100"),
+        ok(
+            r#"{"estimate":true,"value":"40000","own":"10000","loan":"30000",
+            "interest_a_day":null,"rate":{"source":"page","read_on":"2026-12-28"},
+            "positions":[]}"#,
+        ),
+        // Sold again: nothing is lent.
+        closed(),
+        ok(accounts),
+        closed(),
+        closed(),
+        position("0"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let now = flinttrade_core::ist::IstDateTime::new(
+        time::macros::date!(2026 - 12 - 29),
+        time::macros::time!(10:41),
+    );
+    let read = || {
+        let read = client.portfolio(&session, None, now).expect("read");
+        read.held.expect("the account").loans
+    };
+    let Some(Held::Read(told)) = read() else {
+        panic!("the loans");
+    };
+    assert_eq!(told.loan, Some(30_000.into()));
+    assert_eq!(told.interest_a_day, None);
+    assert_eq!(read(), None);
+    let (seen, _) = fake.finish();
+    assert_eq!(seen.len(), 11);
+    assert!(seen[5].starts_with("GET /api/v1/native/accounts/upstox/main/mtf-loans HTTP"));
+}
+
+#[test]
 fn the_portfolio_reads_the_primary_account_and_says_why_a_part_is_missing() {
     use super::client::{AccountId, Held, Part};
 
@@ -2924,7 +2982,7 @@ fn a_part_is_missing_only_when_the_host_says_this_version_has_none() {
     fake.finish();
 }
 
-const VAULT: &str = r#"{"status":"success","data":{"accounts":[{"adapter_id":"upstox","account_id":"AB1234567","has_session":true,"is_primary":true},{"adapter_id":"dhan","account_id":"99","has_session":false}]}}"#;
+const VAULT: &str = r#"{"status":"success","data":{"accounts":[{"adapter_id":"upstox","account_id":"AB1234567","label":"upstox","has_session":true,"is_primary":true},{"adapter_id":"dhan","account_id":"99","has_session":false}]}}"#;
 const CATALOGUE: &str =
     r#"{"status":"success","data":{"brokers":[{"adapter_id":"upstox","display_name":"Upstox"}]}}"#;
 
@@ -2937,6 +2995,8 @@ fn a_stop_is_left_and_cancelled_at_the_broker_once_and_marked_live() {
         told(200, VAULT.to_owned()),
         told(200, CATALOGUE.to_owned()),
         told(200, testing::answer().to_string()),
+        // This broker has no daily loss exit of its own.
+        told(501, "{}".to_owned()),
         told(
             409,
             r#"{"status":"error","code":"exit_already_waiting","message":"Not sent. Orders already wait to close it."}"#.to_owned(),
@@ -2954,6 +3014,7 @@ fn a_stop_is_left_and_cancelled_at_the_broker_once_and_marked_live() {
     let session = recorded_session();
     let read = client.kept_exits(&session).expect("read");
     let account = &read.accounts()[0];
+    // Its label is only the broker's code, which nobody typed.
     assert_eq!(account.name, "Upstox ••••4567");
     let (position, can) = read
         .position(&account.id, "NSE:SBIN:CNC")
@@ -2982,12 +3043,48 @@ fn a_stop_is_left_and_cancelled_at_the_broker_once_and_marked_live() {
 
     let (seen, _) = fake.finish();
     assert!(seen[2].starts_with("POST /api/v1/orders/kept-exits "));
-    assert!(seen[3].starts_with("POST /api/v1/orders/kept-exit "));
-    assert!(seen[4].starts_with("POST /api/v1/orders/kept-exit-cancel "));
-    for one in &seen[3..5] {
+    assert!(seen[3].starts_with("POST /api/v1/orders/loss-exit "));
+    assert!(!seen[3].contains(r#""on""#));
+    assert!(seen[4].starts_with("POST /api/v1/orders/kept-exit "));
+    assert!(seen[5].starts_with("POST /api/v1/orders/kept-exit-cancel "));
+    for one in &seen[4..6] {
         assert!(one.to_lowercase().contains("live"), "{one}");
         assert!(one.contains(r#""account_id":"AB1234567""#), "{one}");
     }
+}
+
+#[test]
+fn the_brokers_daily_loss_exit_is_turned_once_and_marked_live() {
+    use crate::loss_exit::{Told, Turn};
+    let told = |status: u16, text: &str| Reply::Sized(status, text.to_owned());
+    let fake = Fake::start(vec![
+        told(
+            200,
+            r#"{"status":"success","asked_for":true,"read":true,"at_broker":null,"waiting_for":null}"#,
+        ),
+        told(
+            503,
+            r#"{"status":"error","code":"loss_exit_not_ended","message":"Not changed."}"#,
+        ),
+        told(401, "{}"),
+    ]);
+    let client = fake.client();
+    let session = recorded_session();
+    let turn = |on| {
+        let account = crate::kept_stops::testing::account();
+        client.turn_loss_exit(&session, &Turn { account, on })
+    };
+    assert!(matches!(turn(true), Ok(Some(Told::Stands(told))) if told.asked_for));
+    assert_eq!(
+        turn(false),
+        Ok(Some(Told::Refused("Not changed.".to_owned())))
+    );
+    assert_eq!(turn(true), Err(LinkError::SessionEnded));
+    let (seen, _) = fake.finish();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].starts_with("POST /api/v1/orders/loss-exit "));
+    assert!(seen[0].contains(r#""on":true"#) && seen[1].contains(r#""on":false"#));
+    assert!(seen.iter().all(|one| one.to_lowercase().contains("live")));
 }
 
 #[test]

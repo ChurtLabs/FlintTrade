@@ -1,7 +1,8 @@
 //! The Company widget: the share on its link colour, read once a share is
 //! there. Its results by quarter or year, what NSE told of its company in
 //! the last month (dividends, splits, bonuses, board meetings), how much of
-//! its trading was delivered, and over them its price band, its price step
+//! its trading was delivered, how far it moved on its results days beside
+//! what its options price in now, and over them its price band, its price step
 //! and the surveillance it is under.
 //!
 //! The engine reads each from NSE's daily files or Upstox. A first read of
@@ -15,7 +16,8 @@
 //! ([`flinttrade_view::company`]).
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -29,7 +31,7 @@ use flinttrade_view::company::{
     CompanyEvent, CompanyEvents, CompanyResults, DeliveryDays, Every, crore, day, grown,
     missing_line,
 };
-use flinttrade_view::engine::PriceShare;
+use flinttrade_view::engine::{PastCandle, PriceShare};
 use flinttrade_view::words::company as w;
 use flinttrade_view::{en_in, theme::LinkColour, words::desk};
 use gpui_kit::component::{
@@ -42,17 +44,21 @@ use serde_json::Value;
 use time::Date;
 
 use super::WidgetHandles;
+use super::payoff::Following;
 use super::share_box::{ShareBox, share_on_link};
 use crate::{
+    chain_view,
     engine::{
         EngineLink, Reader,
-        client::{BrokerRead, CompanyRead, LinkError},
+        client::{BrokerRead, CompanyRead, LinkError, PastRead},
         now_ist,
     },
     instrument::Instrument,
     page::{Builder, button, column, note, noted, tab},
+    results_moves::{self, Move, SEASONS, Stretch},
     screen_host::{self, Mount, ScreenPanel},
     share::{Listed, Share},
+    underlying::{Strike, Underlying},
 };
 
 /// The name the layout knows this panel by.
@@ -67,10 +73,17 @@ const FRESH: Duration = Duration::from_mins(15);
 /// The most periods drawn as bars.
 const BARS: usize = 8;
 
+/// The days of closes read for the moves: past the oldest results looked at.
+const CLOSES: i64 = 500;
+
+/// Strikes either side of the money, for the call and the put there.
+const NEAR: usize = 3;
+
 mod press {
     pub const RESULTS: &str = "tab-results";
     pub const EVENTS: &str = "tab-events";
     pub const DELIVERY: &str = "tab-delivery";
+    pub const MOVES: &str = "tab-moves";
     pub const QUARTERS: &str = "quarters";
     pub const YEARS: &str = "years";
     pub const AGAIN: &str = "again";
@@ -87,6 +100,8 @@ pub enum Tab {
     Events,
     /// How much was delivered.
     Delivery,
+    /// How far it moves when results come.
+    Moves,
 }
 
 /// One thing the engine is asked for.
@@ -97,12 +112,16 @@ enum Ask {
     Results(Every),
     Events,
     Delivery,
+    /// Its closes.
+    Closes,
+    /// The events of one of [`Known::stretches`].
+    Sent(usize),
 }
 
 impl Ask {
     /// Whether the engine may have to download files for it.
     const fn slow(self) -> bool {
-        matches!(self, Self::Events | Self::Delivery)
+        matches!(self, Self::Events | Self::Delivery | Self::Sent(_))
     }
 }
 
@@ -122,6 +141,36 @@ pub struct Known {
     pub events: Told<CompanyEvents>,
     /// Its delivery.
     pub delivery: Told<DeliveryDays>,
+    /// Its daily candles.
+    pub closes: Told<Vec<PastCandle>>,
+    /// The days its past results came in.
+    pub stretches: Vec<Stretch>,
+    /// What each of them said, by its place; `None` when it can't be read.
+    pub sent: BTreeMap<usize, Option<Sent>>,
+    /// How far it moved on them, the newest first.
+    pub moves: Vec<Move>,
+}
+
+/// What one stretch of days said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// The day results came, if one did.
+    pub on: Option<Date>,
+    /// Every day's file was read.
+    pub whole: bool,
+}
+
+/// What its options price in now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priced {
+    /// It has none.
+    NoOptions,
+    /// They are not priced, or not read yet.
+    Waiting,
+    /// None ends after the results.
+    NoExpiry,
+    /// This much, as a part of its price, by this day.
+    By(Decimal, Date),
 }
 
 /// An answer on its way into [`Known`].
@@ -130,9 +179,72 @@ enum Answer {
     Results(Every, CompanyRead<CompanyResults>),
     Events(CompanyRead<CompanyEvents>),
     Delivery(CompanyRead<DeliveryDays>),
+    Closes(CompanyRead<Vec<PastCandle>>),
+    Sent(usize, Option<Sent>),
 }
 
 impl Known {
+    /// Nothing read yet, on `today`.
+    fn on(today: Date) -> Self {
+        Self {
+            stretches: results_moves::stretches(today),
+            ..Self::default()
+        }
+    }
+
+    /// The day the next results are planned for.
+    fn next_results(&self, today: Date) -> Option<Date> {
+        let Some(CompanyRead::Read(events)) = &self.events else {
+            return None;
+        };
+        let around = events.around(today);
+        let mut coming = around.coming.iter();
+        coming.find(|event| event.for_results)?.on()
+    }
+
+    /// The days its results came, a quarter each, the newest first.
+    fn results_days(&self) -> Vec<Date> {
+        let mut by_quarter = BTreeMap::new();
+        for (at, stretch) in self.stretches.iter().enumerate() {
+            if let Some(Some(Sent { on: Some(day), .. })) = self.sent.get(&at) {
+                let first = by_quarter.entry(stretch.quarter).or_insert(*day);
+                *first = (*first).min(*day);
+            }
+        }
+        by_quarter.into_values().rev().take(SEASONS).collect()
+    }
+
+    /// The next stretch to read: none once enough quarters have their day.
+    /// The rest of a quarter whose day is known is left out.
+    fn next_stretch(&self) -> Option<usize> {
+        if self.results_days().len() >= SEASONS {
+            return None;
+        }
+        let known = |quarter: Date| {
+            self.sent.iter().any(|(at, sent)| {
+                sent.is_some_and(|sent| sent.on.is_some())
+                    && self
+                        .stretches
+                        .get(*at)
+                        .is_some_and(|s| s.quarter == quarter)
+            })
+        };
+        (0..self.stretches.len())
+            .find(|at| !self.sent.contains_key(at) && !known(self.stretches[*at].quarter))
+    }
+
+    /// Works the moves out again from what was read.
+    fn work_out(&mut self) {
+        let Some(CompanyRead::Read(candles)) = &self.closes else {
+            return;
+        };
+        self.moves = self
+            .results_days()
+            .into_iter()
+            .filter_map(|day| results_moves::around(candles, day))
+            .collect();
+    }
+
     fn take(&mut self, answer: Answer) {
         match answer {
             Answer::Listed(listed) => self.listed = listed,
@@ -140,6 +252,14 @@ impl Known {
             Answer::Results(Every::Year, read) => self.years = Some(read),
             Answer::Events(read) => self.events = Some(read),
             Answer::Delivery(read) => self.delivery = Some(read),
+            Answer::Closes(read) => {
+                self.closes = Some(read);
+                self.work_out();
+            }
+            Answer::Sent(at, sent) => {
+                self.sent.insert(at, sent);
+                self.work_out();
+            }
         }
     }
 }
@@ -152,7 +272,7 @@ pub enum Sight {
     /// No share is chosen.
     NoShare,
     /// This share, as far as it was read.
-    Of(Share, Box<Known>),
+    Of(Share, Arc<Known>, Priced),
 }
 
 /// The company panel.
@@ -167,7 +287,11 @@ pub struct CompanyPanel {
     share_box: ShareBox,
     /// The link generation and the share `known` was read for.
     read_for: Option<(u64, Share)>,
-    known: Known,
+    known: Arc<Known>,
+    /// The day `known` was begun on.
+    begun: Date,
+    /// The strikes streamed for [`Tab::Moves`].
+    streamed: BTreeSet<Strike>,
     /// When each was last asked for.
     asked: HashMap<Ask, Instant>,
     /// The quick read and the slow one on their way. They are kept until
@@ -180,7 +304,12 @@ pub struct CompanyPanel {
     _subs: Vec<Subscription>,
 }
 
-fn read(reader: &Reader, share: Share, ask: Ask) -> Result<Answer, LinkError> {
+fn read(
+    reader: &Reader,
+    share: Share,
+    ask: Ask,
+    stretch: Option<Stretch>,
+) -> Result<Answer, LinkError> {
     let (client, session) = (&reader.client, &reader.session);
     let symbol = share.symbol.as_str();
     let id = format!("{}:{symbol}", share.exchange.code());
@@ -194,6 +323,35 @@ fn read(reader: &Reader, share: Share, ask: Ask) -> Result<Answer, LinkError> {
         Ask::Results(every) => Answer::Results(every, client.price_results(session, &id, every)?),
         Ask::Events => Answer::Events(client.price_events(session, symbol, from, to)?),
         Ask::Delivery => Answer::Delivery(client.price_delivery(session, symbol, from, to)?),
+        Ask::Closes => {
+            let from = to.saturating_sub(time::Duration::days(CLOSES));
+            let read = client.price_history(session, &share.key(), "1d", from, to)?;
+            Answer::Closes(match read {
+                PastRead::Read(history) => CompanyRead::Read(history.candles),
+                PastRead::Later => CompanyRead::Later,
+                PastRead::Never => CompanyRead::Never,
+            })
+        }
+        Ask::Sent(at) => {
+            let read = match stretch {
+                Some(days) => client.price_events(session, symbol, days.from, days.to)?,
+                None => CompanyRead::Never,
+            };
+            Answer::Sent(
+                at,
+                match read {
+                    CompanyRead::Read(told) => Some(Sent {
+                        on: results_moves::day_sent(&told),
+                        // Today's file comes in the evening.
+                        whole: told
+                            .missing
+                            .iter()
+                            .all(|missing| day(missing).is_some_and(|day| day >= to)),
+                    }),
+                    _ => None,
+                },
+            )
+        }
     })
 }
 
@@ -220,6 +378,7 @@ impl CompanyPanel {
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let engine = h.practice.read(cx).engine().clone();
+        Following::until_closed(h, cx);
         let mut panel = Self {
             h: h.clone(),
             link: super::saved_link(saved, default_link),
@@ -228,7 +387,9 @@ impl CompanyPanel {
             share: saved_as(saved, "share"),
             share_box: ShareBox::default(),
             read_for: None,
-            known: Known::default(),
+            known: Arc::default(),
+            begun: Date::MIN,
+            streamed: BTreeSet::new(),
             asked: HashMap::new(),
             quick: None,
             slow: None,
@@ -237,6 +398,16 @@ impl CompanyPanel {
             _subs: vec![
                 cx.observe(&h.links, |this, _, cx| this.follow(cx)),
                 cx.observe(&h.appearance, |_, _, cx| cx.notify()),
+                cx.observe(&h.market, |this, _, cx| {
+                    // Only this tab shows a live price.
+                    if this.tab == Tab::Moves {
+                        // Its contracts may have just been named.
+                        if this.streamed.is_empty() {
+                            this.stream(cx);
+                        }
+                        cx.notify();
+                    }
+                }),
                 cx.observe(&engine, |this, _, cx| this.follow(cx)),
             ],
             engine,
@@ -258,13 +429,70 @@ impl CompanyPanel {
             .reader()
             .map(|r| r.generation)
             .zip(self.share);
-        if now != self.read_for {
+        let today = now_ist().date();
+        if now != self.read_for || today != self.begun {
             self.read_for = now;
-            self.known = Known::default();
+            self.begun = today;
+            self.known = Arc::new(Known::on(today));
             self.asked.clear();
+            self.streamed.clear();
         }
+        self.stream(cx);
         self.ask(cx);
         cx.notify();
+    }
+
+    /// The options that say what is priced in: the share, and the expiry as
+    /// the market names it, `None` for the nearest.
+    fn options(&self, cx: &App) -> Result<(Underlying, Option<Date>, Date), Priced> {
+        let on = self
+            .share
+            .and_then(Underlying::of_share)
+            .ok_or(Priced::NoOptions)?;
+        let live = &self.h.market.read(cx).live;
+        let chain = live
+            .book()
+            .and_then(|book| book.chain(on))
+            .ok_or(Priced::Waiting)?;
+        let expiries = chain.expiries();
+        if expiries.is_empty() {
+            return Err(Priced::Waiting);
+        }
+        let results = self.known.next_results(self.begun);
+        let expiry = results_moves::expiry_after(&expiries, results).ok_or(Priced::NoExpiry)?;
+        Ok((on, chain.named(expiry), expiry))
+    }
+
+    /// Has the strikes at the money streamed while the moves are shown.
+    fn stream(&mut self, cx: &mut Context<'_, Self>) {
+        let on = self.share.and_then(Underlying::of_share);
+        let wanted = on.filter(|_| self.tab == Tab::Moves).map(|on| {
+            // Before its contracts are named, asking has them read.
+            let expiry = self.options(cx).ok().and_then(|(_, named, _)| named);
+            let live = &self.h.market.read(cx).live;
+            self.streamed = chain_view::near_money(live, on, expiry, NEAR, &self.streamed);
+            chain_view::wanted(on, expiry, &self.streamed)
+        });
+        let id = cx.entity_id().as_u64();
+        self.h
+            .links
+            .update(cx, |l, cx| l.chain_shows(id, wanted, cx));
+    }
+
+    fn priced(&self, cx: &App) -> Priced {
+        let (on, named, expiry) = match self.options(cx) {
+            Ok(found) => found,
+            Err(why) => return why,
+        };
+        let live = &self.h.market.read(cx).live;
+        let spot = on
+            .share()
+            .and_then(|share| live.live_quote(Instrument::Share(share)))
+            .or_else(|| live.live_quote(Instrument::future(on)));
+        chain_view::build_live(live, on, named, NEAR, now_ist())
+            .zip(spot)
+            .and_then(|(view, spot)| results_moves::priced(&view, spot.last))
+            .map_or(Priced::Waiting, |part| Priced::By(part, expiry))
     }
 
     /// What the page needs that was not asked for lately, first things
@@ -272,12 +500,17 @@ impl CompanyPanel {
     fn wanted(&self, slow: bool) -> Option<Ask> {
         let (_, share) = self.read_for?;
         let shown = match self.tab {
-            Tab::Results => Ask::Results(self.every),
-            Tab::Events => Ask::Events,
-            Tab::Delivery => Ask::Delivery,
+            Tab::Results => vec![Ask::Results(self.every)],
+            Tab::Events => vec![Ask::Events],
+            Tab::Delivery => vec![Ask::Delivery],
+            Tab::Moves => {
+                let mut asks = vec![Ask::Closes, Ask::Events];
+                asks.extend(self.known.next_stretch().map(Ask::Sent));
+                asks
+            }
         };
-        [Ask::Listed, shown]
-            .into_iter()
+        std::iter::once(Ask::Listed)
+            .chain(shown)
             .filter(|ask| ask.slow() == slow)
             .filter(|ask| !ask.slow() || share.exchange == Listed::Nse)
             .find(|ask| self.asked.get(ask).is_none_or(|at| at.elapsed() >= FRESH))
@@ -298,9 +531,13 @@ impl CompanyPanel {
                 continue;
             };
             self.asked.insert(ask, Instant::now());
+            let stretch = match ask {
+                Ask::Sent(at) => self.known.stretches.get(at).copied(),
+                _ => None,
+            };
             let job = cx
                 .background_executor()
-                .spawn(async move { read(&reader, share, ask) });
+                .spawn(async move { read(&reader, share, ask, stretch) });
             let task = cx.spawn(async move |this, cx| {
                 let result = job.await;
                 let _ = this.update(cx, |this, cx| {
@@ -311,7 +548,14 @@ impl CompanyPanel {
                     }
                     if this.read_for == Some((generation, share)) {
                         match result {
-                            Ok(answer) => this.known.take(answer),
+                            Ok(answer) => {
+                                Arc::make_mut(&mut this.known).take(answer);
+                                if ask == Ask::Events {
+                                    // The results day chooses the expiry.
+                                    this.streamed.clear();
+                                    this.stream(cx);
+                                }
+                            }
                             Err(error) => {
                                 this.failed(ask);
                                 let engine = this.engine.clone();
@@ -335,12 +579,14 @@ impl CompanyPanel {
 
     /// An answer that never came: the page offers to try again.
     fn failed(&mut self, ask: Ask) {
-        match ask {
-            Ask::Listed => {}
-            Ask::Results(every) => self.known.take(Answer::Results(every, CompanyRead::Later)),
-            Ask::Events => self.known.take(Answer::Events(CompanyRead::Later)),
-            Ask::Delivery => self.known.take(Answer::Delivery(CompanyRead::Later)),
-        }
+        Arc::make_mut(&mut self.known).take(match ask {
+            Ask::Listed => return,
+            Ask::Results(every) => Answer::Results(every, CompanyRead::Later),
+            Ask::Events => Answer::Events(CompanyRead::Later),
+            Ask::Delivery => Answer::Delivery(CompanyRead::Later),
+            Ask::Closes => Answer::Closes(CompanyRead::Later),
+            Ask::Sent(at) => Answer::Sent(at, None),
+        });
     }
 
     /// Forgets what the tab shows and asks for it again.
@@ -348,21 +594,30 @@ impl CompanyPanel {
         if self.known.listed.is_none() {
             self.asked.remove(&Ask::Listed);
         }
+        let known = Arc::make_mut(&mut self.known);
         match self.tab {
             Tab::Results => {
                 self.asked.remove(&Ask::Results(self.every));
                 match self.every {
-                    Every::Quarter => self.known.quarters = None,
-                    Every::Year => self.known.years = None,
+                    Every::Quarter => known.quarters = None,
+                    Every::Year => known.years = None,
                 }
             }
             Tab::Events => {
                 self.asked.remove(&Ask::Events);
-                self.known.events = None;
+                known.events = None;
             }
             Tab::Delivery => {
                 self.asked.remove(&Ask::Delivery);
-                self.known.delivery = None;
+                known.delivery = None;
+            }
+            Tab::Moves => {
+                self.asked.remove(&Ask::Closes);
+                known.closes = None;
+                self.asked.retain(|ask, _| !matches!(ask, Ask::Sent(_)));
+                known
+                    .sent
+                    .retain(|_, sent| sent.is_some_and(|sent| sent.whole));
             }
         }
         self.ask(cx);
@@ -371,6 +626,7 @@ impl CompanyPanel {
 
     fn show(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
         self.tab = tab;
+        self.stream(cx);
         self.h.save.update(cx, |_, cx| cx.notify());
         self.ask(cx);
         cx.notify();
@@ -403,7 +659,13 @@ impl CompanyPanel {
             return Sight::NoEngine;
         }
         self.share.map_or(Sight::NoShare, |share| {
-            Sight::Of(share, Box::new(self.known.clone()))
+            // Only one tab shows what is priced in, and it costs a chain.
+            let priced = if self.tab == Tab::Moves {
+                self.priced(cx)
+            } else {
+                Priced::Waiting
+            };
+            Sight::Of(share, Arc::clone(&self.known), priced)
         })
     }
 }
@@ -437,7 +699,7 @@ pub fn page(
     if let Some(asked) = asked.filter(|_| *sight != Sight::NoEngine) {
         b.pair("share", vec![asked]);
     }
-    let (share, known) = match sight {
+    let (share, known, priced) = match sight {
         Sight::NoEngine => {
             b.empty("nothing", w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL);
             return b.finish();
@@ -446,7 +708,7 @@ pub fn page(
             b.empty("nothing", w::PICK, w::PICK_DETAIL);
             return b.finish();
         }
-        Sight::Of(share, known) => (share, known),
+        Sight::Of(share, known, priced) => (share, known, priced),
     };
     b.place(format!(
         "{} {} {shown:?}",
@@ -460,6 +722,7 @@ pub fn page(
             tab(press::RESULTS, w::TAB_RESULTS, shown == Tab::Results),
             tab(press::EVENTS, w::TAB_EVENTS, shown == Tab::Events),
             tab(press::DELIVERY, w::TAB_DELIVERY, shown == Tab::Delivery),
+            tab(press::MOVES, w::TAB_MOVES, shown == Tab::Moves),
         ],
     );
     match shown {
@@ -479,7 +742,7 @@ pub fn page(
                 results(&mut b, read);
             }
         }
-        Tab::Events | Tab::Delivery if share.exchange != Listed::Nse => {
+        Tab::Events | Tab::Delivery | Tab::Moves if share.exchange != Listed::Nse => {
             b.empty("nse-only", w::NSE_ONLY, w::NSE_ONLY_DETAIL);
         }
         Tab::Events => {
@@ -494,6 +757,7 @@ pub fn page(
                 delivery(&mut b, read);
             }
         }
+        Tab::Moves => moves(&mut b, known, *priced, today),
     }
     b.finish()
 }
@@ -788,6 +1052,134 @@ fn delivery(b: &mut Builder, read: &DeliveryDays) {
     not_in(b, &read.missing);
 }
 
+/// The next results day, what options price in, and the moves on past ones.
+fn moves(b: &mut Builder, known: &Known, priced: Priced, today: Date) {
+    let percent = |part: Decimal| en_in::percent((part * Decimal::ONE_HUNDRED).abs(), 1);
+    match (&known.events, known.next_results(today)) {
+        (_, Some(day)) => {
+            b.heading("next", &w::next_results(day), None)
+                .quiet("next-detail", w::NEXT_DETAIL);
+        }
+        (None, None) => {
+            b.quiet("next-reading", w::READING_FILES);
+        }
+        (Some(CompanyRead::Read(_)), None) => {
+            b.heading("next", w::NO_NEXT, None)
+                .quiet("next-detail", w::NO_NEXT_DETAIL);
+        }
+        (Some(_), None) => {
+            b.warning("next-later", w::SOME_UNREAD);
+        }
+    }
+    let tile = |label: &str, value: String, detail: String| Tile {
+        label: label.to_owned(),
+        value,
+        tone: Tone::Plain,
+        detail: Some(detail),
+    };
+    let mut tiles = Vec::new();
+    if let Priced::By(part, day) = priced {
+        tiles.push(tile(
+            w::PRICED,
+            format!("±{}", percent(part)),
+            w::priced_by(day),
+        ));
+    }
+    if let Some(usual) = results_moves::usual(&known.moves) {
+        tiles.push(tile(
+            w::USUAL_MOVE,
+            format!("±{}", percent(usual)),
+            w::middle_of(known.moves.len()),
+        ));
+    }
+    if let Some(largest) = known.moves.iter().max_by_key(|m| m.both.abs()) {
+        tiles.push(tile(
+            w::LARGEST_MOVE,
+            signed(largest.both),
+            en_in::date(largest.day),
+        ));
+    }
+    if !tiles.is_empty() {
+        b.add("figures", Block::Tiles { tiles });
+    }
+    match priced {
+        Priced::NoOptions => b.quiet("priced", w::NO_OPTIONS),
+        Priced::Waiting => b.quiet("priced", w::NOT_PRICED),
+        Priced::NoExpiry => b.quiet("priced", w::NO_EXPIRY),
+        Priced::By(..) => b,
+    };
+    b.heading("past-moves", w::PAST_MOVES, None);
+    past_moves(b, known);
+    b.quiet("moves-note", w::MOVES_NOTE);
+}
+
+/// `+2.4%`, from a part of the price.
+fn signed(part: Decimal) -> String {
+    format!("{}%", en_in::signed(part * Decimal::ONE_HUNDRED, 1))
+}
+
+fn past_moves(b: &mut Builder, known: &Known) {
+    if !known.moves.is_empty() {
+        let cell = |part: Option<Decimal>| {
+            Cell::toned(
+                part.map_or_else(|| desk::NO_VALUE.to_owned(), signed),
+                sign(part),
+            )
+        };
+        let rows = known
+            .moves
+            .iter()
+            .map(|m| {
+                vec![
+                    Cell::plain(en_in::date(m.day)),
+                    cell(Some(m.that_day)),
+                    cell(m.next_day),
+                    cell(Some(m.both)),
+                ]
+            })
+            .collect();
+        b.table(
+            "moves",
+            Table {
+                columns: vec![
+                    column(w::RESULTS_DAY, 104.0, true),
+                    figure(w::THAT_DAY, 76.0),
+                    figure(w::NEXT_DAY, 76.0),
+                    figure(w::BOTH_DAYS, 70.0),
+                ],
+                rows,
+            },
+        );
+    }
+    let looking = known.next_stretch().is_some();
+    if looking {
+        b.quiet(
+            "looking",
+            w::looking(known.sent.len(), known.stretches.len()),
+        )
+        .quiet("looking-detail", w::LOOKING_DETAIL);
+    } else if known.results_days().is_empty() {
+        b.quiet("none-found", w::NONE_FOUND);
+    }
+    let no_closes = matches!(known.closes, Some(CompanyRead::Later | CompanyRead::Never));
+    if no_closes {
+        b.warning("no-closes", w::NO_CLOSES);
+    }
+    let unread = known
+        .sent
+        .values()
+        .any(|sent| sent.is_none_or(|sent| !sent.whole));
+    if unread {
+        b.warning("some-unread", w::SOME_UNREAD);
+    }
+    if no_closes || unread && !looking {
+        b.controls(
+            "retry",
+            vec![button(press::AGAIN, w::AGAIN, Look::Outline, false)],
+        );
+    }
+}
+
 fn not_in(b: &mut Builder, missing: &[String]) {
     if let Some(line) = missing_line(missing) {
         b.quiet("missing", line);
@@ -817,6 +1209,7 @@ impl ScreenPanel for CompanyPanel {
             press::RESULTS => self.show(Tab::Results, cx),
             press::EVENTS => self.show(Tab::Events, cx),
             press::DELIVERY => self.show(Tab::Delivery, cx),
+            press::MOVES => self.show(Tab::Moves, cx),
             press::QUARTERS => self.by(Every::Quarter, cx),
             press::YEARS => self.by(Every::Year, cx),
             press::AGAIN => self.again(cx),
@@ -900,7 +1293,7 @@ mod tests {
     }
 
     fn of(known: Known) -> Sight {
-        Sight::Of(share(Listed::Nse), Box::new(known))
+        Sight::Of(share(Listed::Nse), Arc::new(known), Priced::Waiting)
     }
 
     fn ids(page: &Page) -> Vec<&str> {
@@ -961,7 +1354,7 @@ mod tests {
             (results(Some(CompanyRead::Later)), Tab::Results, w::LATER),
             (results(Some(CompanyRead::Never)), Tab::Results, w::NEVER),
             (
-                Sight::Of(share(Listed::Bse), Box::default()),
+                Sight::Of(share(Listed::Bse), Arc::default(), Priced::Waiting),
                 Tab::Events,
                 w::NSE_ONLY,
             ),
@@ -1039,7 +1432,7 @@ mod tests {
             listed: Some(listed),
             ..Known::default()
         });
-        for shown in [Tab::Results, Tab::Events, Tab::Delivery] {
+        for shown in [Tab::Results, Tab::Events, Tab::Delivery, Tab::Moves] {
             let page = page(&sight, shown, Every::Quarter, today());
             let ids = ids(&page);
             assert!(ids.contains(&"measure-0") && ids.contains(&"delivery-only"));
@@ -1073,6 +1466,95 @@ mod tests {
         assert_eq!(rows[0][3].text, w::NOT_GIVEN);
         assert_eq!(rows[1][3].text, "25.0%");
         assert!(ids(&page).contains(&"missing"));
+    }
+
+    fn closes(rows: &[(&str, &str)]) -> CompanyRead<Vec<PastCandle>> {
+        CompanyRead::Read(
+            rows.iter()
+                .map(|(day, close)| {
+                    let row = serde_json::json!([
+                        format!("{day}T09:00:00+05:30"),
+                        "1",
+                        "1",
+                        "1",
+                        close,
+                        10,
+                        0
+                    ]);
+                    serde_json::from_value(row).expect("candle")
+                })
+                .collect(),
+        )
+    }
+
+    #[::core::prelude::v1::test]
+    fn past_results_are_looked_for_until_each_quarter_has_its_day() {
+        let mut known = Known::on(today());
+        let sent = |on: Option<&str>| {
+            Some(Sent {
+                on: on.and_then(day),
+                whole: true,
+            })
+        };
+        assert_eq!(known.next_stretch(), Some(0));
+        // Found in October, so November is not read.
+        known.take(Answer::Sent(0, sent(Some("2026-10-16"))));
+        assert_eq!(known.next_stretch(), Some(2));
+        known.take(Answer::Sent(2, sent(None)));
+        assert_eq!(known.next_stretch(), Some(3));
+        // One that can't be read is passed over, and said.
+        known.take(Answer::Sent(3, None));
+        assert_eq!(known.next_stretch(), Some(4));
+        known.take(Answer::Closes(closes(&[
+            ("2026-10-15", "100"),
+            ("2026-10-16", "102"),
+            ("2026-10-19", "95"),
+        ])));
+        assert_eq!(known.moves.len(), 1);
+        let page = page(&of(known), Tab::Moves, Every::Quarter, today());
+        let row: Vec<&str> = table(&page, "moves").rows[0]
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect();
+        assert_eq!(row, ["16 Oct 2026", "+2.0%", "-6.9%", "-5.0%"]);
+        let ids = ids(&page);
+        assert!(ids.contains(&"looking") && ids.contains(&"some-unread"));
+        assert!(!ids.contains(&"none-found") && !ids.contains(&"retry"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_next_results_day_and_what_options_price_in_are_shown() {
+        let meeting = CompanyEvent {
+            kind: "meeting".into(),
+            day: Some("2027-01-15".into()),
+            for_results: true,
+            ..CompanyEvent::default()
+        };
+        let known = Known {
+            events: Some(CompanyRead::Read(CompanyEvents {
+                events: vec![meeting],
+                ..CompanyEvents::default()
+            })),
+            ..Known::on(today())
+        };
+        let by = Date::from_calendar_date(2027, Month::January, 26).expect("day");
+        let part = Decimal::new(52, 3);
+        let sight = |priced| Sight::Of(share(Listed::Nse), Arc::new(known.clone()), priced);
+        let page = |priced| page(&sight(priced), Tab::Moves, Every::Quarter, today());
+        let priced = page(Priced::By(part, by));
+        let Some(Block::Tiles { tiles }) = priced
+            .blocks
+            .iter()
+            .find(|b| b.id == "figures")
+            .map(|b| &b.part)
+        else {
+            panic!("no tiles");
+        };
+        assert_eq!(tiles[0].value, "±5.2%");
+        assert_eq!(tiles[0].detail.as_deref(), Some("either way by 26 Jan"));
+        assert!(!ids(&priced).contains(&"priced"));
+        let without = page(Priced::NoOptions);
+        assert!(ids(&without).contains(&"priced") && !ids(&without).contains(&"figures"));
     }
 
     #[::core::prelude::v1::test]

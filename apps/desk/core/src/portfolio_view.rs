@@ -11,12 +11,12 @@ use flinttrade_core::ist::IstDateTime;
 use flinttrade_view::{
     brokers::{AccountRow, Brokers},
     en_in,
-    engine::{AccountFunds, AccountHolding, AccountList, AccountPosition},
+    engine::{AccountFunds, AccountHolding, AccountList, AccountPosition, MtfLoans},
     words::{kept_stops, portfolio as w, practice},
 };
 use rust_decimal::prelude::ToPrimitive;
 
-use crate::engine::client::{AccountId, Held, Part, PortfolioSnapshot, account_shown};
+use crate::engine::client::{AccountHeld, AccountId, Held, Part, PortfolioSnapshot, account_shown};
 
 /// The falls the margin tab works out, in percent.
 const FALLS: [i64; 4] = [5, 10, 20, 30];
@@ -33,11 +33,19 @@ pub enum Tab {
     Margin,
     /// The holdings pledged for margin.
     Pledged,
+    /// The shares bought partly with the broker's money.
+    Funded,
 }
 
 impl Tab {
     /// The views, in order.
-    pub const ALL: [Self; 4] = [Self::Holdings, Self::Positions, Self::Margin, Self::Pledged];
+    pub const ALL: [Self; 5] = [
+        Self::Holdings,
+        Self::Positions,
+        Self::Margin,
+        Self::Pledged,
+        Self::Funded,
+    ];
 }
 
 /// The colour of a figure.
@@ -216,10 +224,23 @@ pub fn view(read: Option<&PortfolioSnapshot>, picked: Option<&AccountId>, tab: T
         Tab::Pledged => part(&held.holdings, &broker, |list| {
             pledged(list, held.funds.read())
         }),
+        Tab::Funded => match &held.loans {
+            Some(read) => part(read, &broker, loans),
+            None => part(&held.positions, &broker, |_| {
+                Sheet::only(Body::empty(
+                    w::NO_FUNDED,
+                    if held.id.adapter == "groww" {
+                        w::FUNDED_NOT_SHOWN
+                    } else {
+                        w::NO_FUNDED_DETAIL
+                    },
+                ))
+            }),
+        },
     };
     View {
         accounts: picks,
-        tabs: tabs(&held.holdings, &held.positions),
+        tabs: tabs(held),
         read_at: Some(read_at(read.read_at)),
         sheet,
     }
@@ -234,10 +255,8 @@ pub(crate) fn read_at(at: IstDateTime) -> String {
     practice::read_at(&format!("{} IST", en_in::time(at.time())))
 }
 
-fn tabs(
-    holdings: &Held<AccountList<AccountHolding>>,
-    positions: &Held<AccountList<AccountPosition>>,
-) -> Vec<String> {
+fn tabs(held: &AccountHeld) -> Vec<String> {
+    let (holdings, positions) = (&held.holdings, &held.positions);
     let named = |name: &str, count: Option<usize>| {
         count
             .filter(|n| *n > 0)
@@ -254,6 +273,12 @@ fn tabs(
                 holdings
                     .read()
                     .map(|l| l.rows.iter().filter(|h| is_pledged(h)).count()),
+            ),
+            Tab::Funded => named(
+                w::FUNDED,
+                positions
+                    .read()
+                    .map(|l| l.rows.iter().filter(|p| p.is_funded()).count()),
             ),
         })
         .collect()
@@ -783,10 +808,62 @@ fn pledged(list: &AccountList<AccountHolding>, funds: Option<&AccountFunds>) -> 
     }
 }
 
+/// The margin-funded shares over what the broker has lent on them, all of
+/// it an estimate.
+fn loans(told: &MtfLoans) -> Sheet {
+    let rows =
+        told.positions
+            .iter()
+            .map(|p| {
+                vec![
+                    Cell {
+                        text: p.symbol.clone(),
+                        note: Some(p.reason.as_deref().map_or_else(
+                            || p.exchange.clone(),
+                            |why| w::loan_unknown(why).to_owned(),
+                        )),
+                        ..Cell::default()
+                    },
+                    Cell {
+                        text: quantity(p.quantity),
+                        ..Cell::default()
+                    },
+                    amount(p.value),
+                    amount(p.own),
+                    amount(p.loan),
+                ]
+            })
+            .collect();
+    let rate = told.rate.as_ref().map_or_else(
+        || w::NO_RATE.to_owned(),
+        |rate| w::rate_read(&en_in::date(rate.read_on)),
+    );
+    Sheet {
+        summary: Some((
+            plain(w::LOAN_ABOUT, told.loan, None),
+            vec![
+                plain(w::PAID, told.value, None),
+                plain(w::OWN_ABOUT, told.own, None),
+                plain(w::INTEREST_ABOUT, told.interest_a_day, None),
+            ],
+        )),
+        body: Body::Table {
+            columns: vec![
+                (w::SHARE, 120.0),
+                (w::QUANTITY, 64.0),
+                (w::PAID_SHORT, 104.0),
+                (w::OWN_SHORT, 104.0),
+                (w::LOAN_SHORT, 104.0),
+            ],
+            rows,
+        },
+        foot: Some(format!("{} {rate}", w::LOANS_NOTE)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::client::AccountHeld;
     use serde_json::json;
 
     fn from<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
@@ -820,6 +897,7 @@ mod tests {
                      "average_price": "3000", "last_price": "2900", "close_price": "2920"}
                 ]}))),
                 positions: Held::Read(from(json!({"rows": [], "unread": []}))),
+                loans: None,
             }),
             read_at: IstDateTime::new(
                 time::macros::date!(2026 - 12 - 29),
@@ -847,7 +925,7 @@ mod tests {
         let v = view(Some(&read()), None, Tab::Holdings);
         assert_eq!(
             v.tabs,
-            ["Holdings (2)", "Positions", "Margin", "Pledged (1)"]
+            ["Holdings (2)", "Positions", "Margin", "Pledged (1)", "MTF"]
         );
         assert_eq!(v.read_at.as_deref(), Some("Read at 10:41:00 IST"));
         let (total, parts) = v.sheet.summary.as_ref().expect("summary");
@@ -930,6 +1008,46 @@ mod tests {
         assert_eq!(row[3].text, "12.5%");
         assert_eq!(row[4].text, "1,01,500.00");
         assert_eq!(haircut_percent(Decimal::from(15)), Decimal::from(15));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_loan_is_an_estimate_and_one_not_known_is_never_zero() {
+        let mut read = read();
+        assert_eq!(heading(&view(Some(&read), None, Tab::Funded)), w::NO_FUNDED);
+        let mut told = json!({"estimate": true, "value": "40000", "own": "10000",
+            "loan": "30000", "interest_a_day": "12.05",
+            "rate": {"source": "https://example.com", "read_on": "2026-12-28"},
+            "positions": [{"exchange": "NSE", "symbol": "ITC", "instrument": "NSE_EQ|1",
+                "quantity": "100", "average_price": "400", "value": "40000", "own": "10000",
+                "loan": "30000", "reason": null}]});
+        let mut set = |told: &serde_json::Value| {
+            if let Some(held) = &mut read.held {
+                held.loans = Some(Held::Read(from(told.clone())));
+            }
+            view(Some(&read), None, Tab::Funded).sheet
+        };
+        let sheet = set(&told);
+        let (loan, parts) = sheet.summary.as_ref().expect("summary");
+        assert_eq!(loan.value, "₹30,000.00");
+        assert_eq!(parts[2].value, "₹12.05");
+        assert_eq!(rows(&sheet)[0][4].text, "30,000.00");
+        assert!(sheet.foot.expect("foot").contains("28 Dec 2026"));
+
+        for part in ["value", "own", "loan", "interest_a_day", "rate"] {
+            told[part] = serde_json::Value::Null;
+        }
+        told["positions"][0]["loan"] = serde_json::Value::Null;
+        told["positions"][0]["reason"] = json!("price_not_given");
+        let sheet = set(&told);
+        let (loan, parts) = sheet.summary.as_ref().expect("summary");
+        assert_eq!(loan.value, w::NOT_GIVEN);
+        assert!(parts.iter().all(|part| part.value == w::NOT_GIVEN));
+        assert_eq!(rows(&sheet)[0][4].text, w::NOT_GIVEN);
+        assert_eq!(
+            rows(&sheet)[0][0].note.as_deref(),
+            Some(w::loan_unknown("price_not_given"))
+        );
+        assert!(sheet.foot.expect("foot").ends_with(w::NO_RATE));
     }
 
     #[::core::prelude::v1::test]
