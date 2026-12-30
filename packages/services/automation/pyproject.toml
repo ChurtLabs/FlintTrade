@@ -7,7 +7,7 @@ dependencies = [
     "flinttrade-core",
     "flinttrade-ai",
     "httpx==0.28.1",
-    "apscheduler==3.11.3",
+    "apscheduler==3.11.4",
     "pyotp==2.10.0",
 ]
 
