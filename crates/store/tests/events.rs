@@ -137,3 +137,30 @@ fn a_moved_meeting_replaces_the_one_on_its_old_day() {
     store.save(date!(2026 - 12 - 30), now, &[moved]).unwrap();
     assert_eq!(replaced(&store, now), [("first".to_owned(), true)]);
 }
+
+#[test]
+fn a_days_actions_are_of_every_company_and_unknown_when_nothing_was_told() {
+    let folder = TempDir::new().unwrap();
+    let mut store = Events::open(folder.path()).unwrap();
+    let wednesday = date!(2026 - 12 - 30);
+    let noon = IstDateTime::new(wednesday, time!(12:00));
+    let itc = Event {
+        symbol: "ITC".to_owned(),
+        ..action(Some(date!(2026 - 12 - 31)))
+    };
+    let told = [action(Some(wednesday)), action(None), itc];
+    store.save(MONDAY, noon, &told).unwrap();
+    let days = (wednesday, wednesday);
+    let ioc = || ("IOC".to_owned(), action(None).purpose);
+    assert_eq!(
+        store.actions(days, (MONDAY, TUESDAY)).unwrap(),
+        Some(vec![ioc()])
+    );
+    let both = (wednesday, date!(2026 - 12 - 31));
+    let found = store.actions(both, (MONDAY, MONDAY)).unwrap().unwrap();
+    assert_eq!(found.len(), 2);
+    let quiet = date!(2027 - 1 - 5);
+    let none = store.actions((quiet, quiet), (MONDAY, MONDAY)).unwrap();
+    assert_eq!(none, Some(vec![]));
+    assert_eq!(store.actions(days, (TUESDAY, TUESDAY)).unwrap(), None);
+}

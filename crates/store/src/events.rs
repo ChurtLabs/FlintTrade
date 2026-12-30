@@ -151,6 +151,40 @@ impl Events {
         Ok(found)
     }
 
+    /// The corporate actions of every company with a day in `days`, both
+    /// included, as told on any of the days `told`: each company's code and
+    /// NSE's words. One NSE later changed is given too. `None` when nothing
+    /// at all was told on those days, so nothing can be said.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn actions(
+        &self,
+        days: (Date, Date),
+        told: (Date, Date),
+    ) -> Result<Option<Vec<(String, String)>>> {
+        let told = [told.0.to_string(), told.1.to_string()];
+        let any: bool = self.connection.query_row(
+            "SELECT count(*) > 0 FROM events WHERE told BETWEEN ?::DATE AND ?::DATE",
+            params![told[0], told[1]],
+            |row| row.get(0),
+        )?;
+        if !any {
+            return Ok(None);
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT DISTINCT symbol, purpose FROM events
+             WHERE kind = 'action' AND told BETWEEN ?::DATE AND ?::DATE
+                 AND day BETWEEN ?::DATE AND ?::DATE ORDER BY symbol, purpose",
+        )?;
+        let rows = statement.query_map(
+            params![told[0], told[1], days.0.to_string(), days.1.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(Some(rows.collect::<std::result::Result<_, _>>()?))
+    }
+
     /// The days of `days`, both included, with no file downloaded, in order.
     ///
     /// # Errors

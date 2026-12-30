@@ -42,11 +42,13 @@ pub mod proxy;
 pub mod recorder;
 pub mod reports;
 pub mod results;
+pub mod scan;
 pub mod signin;
 pub mod status;
 pub mod strategy_tests;
 pub mod terminal;
 pub mod updates;
+mod upstox;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -76,6 +78,7 @@ use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
 use crate::reports::ReportRoutes;
 use crate::results::ResultsRoutes;
+use crate::scan::ScanRoutes;
 use crate::signin::SignInRoutes;
 use crate::status::StatusRoutes;
 use crate::strategy_tests::StrategyTests;
@@ -100,6 +103,7 @@ pub struct Host {
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
     results: Option<ResultsRoutes>,
+    scan: Option<ScanRoutes>,
     strategy_tests: Option<StrategyTests>,
     overnight: Option<Overnight>,
     status: Option<Arc<StatusRoutes>>,
@@ -135,6 +139,7 @@ impl Host {
             history: None,
             daily: None,
             results: None,
+            scan: None,
             strategy_tests: None,
             overnight: None,
             status: None,
@@ -244,6 +249,13 @@ impl Host {
     #[must_use]
     pub fn with_daily(mut self, routes: DailyRoutes) -> Self {
         self.daily = Some(routes);
+        self
+    }
+
+    /// Ranks NSE's shares by their live prices.
+    #[must_use]
+    pub fn with_scan(mut self, routes: ScanRoutes) -> Self {
+        self.scan = Some(routes);
         self
     }
 
@@ -362,6 +374,11 @@ impl Host {
             && ResultsRoutes::serves(request.method(), request.uri().path())
         {
             return results.handle(request, peer).await;
+        }
+        if let Some(scan) = &self.scan
+            && ScanRoutes::serves(request.method(), request.uri().path())
+        {
+            return scan.handle(request, peer).await;
         }
         if let Some(tests) = &self.strategy_tests
             && StrategyTests::serves(request.uri().path())

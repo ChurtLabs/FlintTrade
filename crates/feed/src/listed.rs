@@ -274,6 +274,12 @@ impl Listed {
         Some(())
     }
 
+    /// Every share, in the file's order.
+    #[must_use]
+    pub fn shares(&self) -> &[Share] {
+        &self.shares
+    }
+
     /// The share with the code `symbol`, written in any case.
     #[must_use]
     pub fn share(&self, symbol: &str) -> Option<&Share> {
