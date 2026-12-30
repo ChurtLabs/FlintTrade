@@ -22,14 +22,17 @@
 //! to Flask. A second switch, also off by default, serves setup, sign-in,
 //! the PIN and sign-out ([`signin`]).
 
+pub mod backups;
 pub mod brokers;
 pub mod child;
 pub mod daily_backup;
 pub mod engine;
 pub mod link;
+mod local;
 pub mod prices;
 pub mod proxy;
 pub mod recorder;
+pub mod reports;
 pub mod signin;
 pub mod terminal;
 
@@ -46,12 +49,14 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use crate::backups::BackupRoutes;
 use crate::brokers::BrokerRoutes;
 use crate::engine::EngineRoutes;
 use crate::link::{AccountRef, LINK_HEADER, is_private_path};
 use crate::prices::PriceService;
 use crate::proxy::{Body, Upstream};
 use crate::recorder::RecorderRoutes;
+use crate::reports::ReportRoutes;
 use crate::signin::SignInRoutes;
 use crate::terminal::{Route, Terminal};
 
@@ -62,6 +67,8 @@ pub struct Host {
     upstream: Upstream,
     prices: Option<Arc<PriceService>>,
     engine: Option<Arc<EngineRoutes>>,
+    backups: Option<Arc<BackupRoutes>>,
+    reports: Option<Arc<ReportRoutes>>,
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
@@ -70,11 +77,23 @@ pub struct Host {
 impl Host {
     /// A host that serves `terminal` (if built) and passes the rest to `upstream`.
     pub fn new(terminal: Option<Terminal>, upstream: SocketAddr) -> Self {
+        Self::with_upstream(terminal, Upstream::new(upstream))
+    }
+
+    /// A host with no Flask behind it: it answers what Rust serves, and 503
+    /// to the rest.
+    pub fn alone(terminal: Option<Terminal>) -> Self {
+        Self::with_upstream(terminal, Upstream::none())
+    }
+
+    fn with_upstream(terminal: Option<Terminal>, upstream: Upstream) -> Self {
         Self {
             terminal: terminal.map(Arc::new),
-            upstream: Upstream::new(upstream),
+            upstream,
             prices: None,
             engine: None,
+            backups: None,
+            reports: None,
             sign_in: None,
             recorder: None,
             brokers: None,
@@ -99,6 +118,20 @@ impl Host {
     #[must_use]
     pub fn with_brokers(mut self, routes: BrokerRoutes) -> Self {
         self.brokers = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves the backup routes too.
+    #[must_use]
+    pub fn with_backups(mut self, routes: BackupRoutes) -> Self {
+        self.backups = Some(Arc::new(routes));
+        self
+    }
+
+    /// Serves the problem and crash report routes too.
+    #[must_use]
+    pub fn with_reports(mut self, routes: ReportRoutes) -> Self {
+        self.reports = Some(Arc::new(routes));
         self
     }
 
@@ -161,6 +194,16 @@ impl Host {
             && brokers.serves(request.method(), request.uri().path())
         {
             return brokers.handle(request, peer, &self.upstream).await;
+        }
+        if let Some(backups) = &self.backups
+            && BackupRoutes::serves(request.uri().path())
+        {
+            return backups.handle(request, peer).await;
+        }
+        if let Some(reports) = &self.reports
+            && ReportRoutes::serves(request.uri().path())
+        {
+            return reports.handle(request, peer).await;
         }
         if let Some(engine) = &self.engine
             && EngineRoutes::serves(request.method(), request.uri().path())

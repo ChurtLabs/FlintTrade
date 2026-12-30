@@ -5,8 +5,8 @@ The release version comes from ``VERSION`` (``vX.Y.Z``), the repository's one
 version source; the desk's crates stay at 0.0.0 like every other crate. The
 cargo-packager settings are in ``apps/desk/packaging/installers.toml``.
 
-For each format this builds the desk once in release mode (``--locked``),
-runs ``cargo packager`` (pinned to 0.11.8, see ``PACKAGER_VERSION``) into a
+This builds the desk and the engine it starts (``flinttrade-host``) once in
+release mode (``--locked``). For each format it then runs ``cargo packager`` (pinned to 0.11.8, see ``PACKAGER_VERSION``) into a
 fresh folder, and copies the one installer it makes to the output folder
 under its canonical name::
 
@@ -23,10 +23,12 @@ certificate or key is read or passed.
 Usage::
 
     python3 scripts/build-desk-installers.py                       # this computer's formats
+    scripts/build-linux-installers.sh                              # Linux, for older systems too
     python3 scripts/build-desk-installers.py --formats deb,appimage --out dist-desk
     python3 scripts/build-desk-installers.py --target x86_64-apple-darwin --formats dmg
 
-See docs/INSTALL-DESK.md. Stdlib only (Python 3.11+ for tomllib).
+See docs/INSTALL-DESK.md. Stdlib only, but for
+``tomli`` on a Python older than 3.11.
 """
 
 from __future__ import annotations
@@ -40,15 +42,21 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import urllib.request
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10, on Ubuntu 22.04
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DESK = ROOT / "apps" / "desk"
 CONFIG = DESK / "packaging" / "installers.toml"
 VERSION_FILE = ROOT / "VERSION"
 BINARY = "flinttrade-desk"
+# The engine, from the root workspace. The desk starts it from beside itself.
+ENGINE = "flinttrade-host"
 ARTEFACT_PREFIX = "FlintTrade-Desk"
 # cargo-packager, pinned exactly. The workflow installs this version.
 PACKAGER_VERSION = "0.11.8"
@@ -151,21 +159,23 @@ def host_triple() -> str:
     raise RuntimeError("rustc -vV printed no host triple")
 
 
-def target_dir() -> Path:
+def target_dir(workspace: Path) -> Path:
     output = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
-        cwd=DESK, check=True, capture_output=True, text=True,
+        cwd=workspace, check=True, capture_output=True, text=True,
     ).stdout
     return Path(json.loads(output)["target_directory"])
 
 
-def build_desk(triple: str) -> Path:
-    """Build the desk for *triple* and return the folder holding its binary."""
-    subprocess.run(
-        ["cargo", "build", "--release", "--locked", "-p", BINARY, "--target", triple],
-        cwd=DESK, check=True,
-    )
-    return target_dir() / triple / "release"
+def build_binaries(triple: str, into: Path) -> None:
+    """Build the desk and the engine for *triple* and copy both to *into*."""
+    suffix = ".exe" if target_os(triple) == "windows" else ""
+    for name, workspace in ((BINARY, DESK), (ENGINE, ROOT)):
+        subprocess.run(
+            ["cargo", "build", "--release", "--locked", "-p", name, "--target", triple],
+            cwd=workspace, check=True,
+        )
+        shutil.copy2(target_dir(workspace) / triple / "release" / f"{name}{suffix}", into)
 
 
 def checked_packager() -> None:
@@ -236,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "dist-desk", help="output folder (default: dist-desk)")
     parser.add_argument(
         "--binaries-dir", type=Path,
-        help="package the desk binary already built in this folder instead of building it",
+        help="package the desk and engine binaries already built in this folder instead of building them",
     )
     args = parser.parse_args(argv)
 
@@ -247,7 +257,6 @@ def main(argv: list[str] | None = None) -> int:
     names = {fmt: canonical_name(version, triple, fmt) for fmt in formats}
 
     checked_packager()
-    binaries_dir = args.binaries_dir.resolve() if args.binaries_dir else build_desk(triple)
     out: Path = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     stale = out / _sums_module().SUMS_NAME
@@ -256,14 +265,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if "appimage" in formats:
         prepare_appimage_launcher(triple)
-    for fmt in formats:
-        with tempfile.TemporaryDirectory(prefix=f"desk-{fmt}-") as scratch:
-            config = packager_config(version, triple, binaries_dir, Path(scratch))
-            made = package(fmt, config)
-            shutil.copyfile(made, out / names[fmt])
-            if fmt == "appimage":
-                (out / names[fmt]).chmod(0o755)
-            print(f"{names[fmt]} <- {made.name}")
+    with tempfile.TemporaryDirectory(prefix="desk-binaries-") as built:
+        binaries_dir = args.binaries_dir.resolve() if args.binaries_dir else Path(built)
+        if not args.binaries_dir:
+            build_binaries(triple, binaries_dir)
+        for fmt in formats:
+            with tempfile.TemporaryDirectory(prefix=f"desk-{fmt}-") as scratch:
+                config = packager_config(version, triple, binaries_dir, Path(scratch))
+                made = package(fmt, config)
+                shutil.copyfile(made, out / names[fmt])
+                if fmt == "appimage":
+                    (out / names[fmt]).chmod(0o755)
+                print(f"{names[fmt]} <- {made.name}")
 
     sums = _sums_module()
     sums.write_sums(out)

@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use bytes::Bytes;
 use http::header::{CONNECTION, UPGRADE};
-use http::{HeaderMap, HeaderName, Request, Response, StatusCode, Uri};
+use http::{HeaderMap, HeaderName, Method, Request, Response, StatusCode, Uri};
 use http_body_util::BodyExt;
 use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
@@ -54,39 +54,56 @@ where
         .build(connector)
 }
 
-/// A client for the Flask child on one loopback port.
+/// A client for the Flask child on one loopback port, or for none.
 #[derive(Clone)]
 pub struct Upstream {
-    addr: SocketAddr,
+    addr: Option<SocketAddr>,
     client: Client<HttpConnector, Body>,
 }
 
 impl Upstream {
     /// A client for `addr`.
     pub fn new(addr: SocketAddr) -> Self {
+        Self::to(Some(addr))
+    }
+
+    /// No Flask: every request that comes here is one Rust does not answer
+    /// yet, and is told so.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::to(None)
+    }
+
+    fn to(addr: Option<SocketAddr>) -> Self {
         Self {
             addr,
             client: flask_client(),
         }
     }
 
-    /// Where the child listens.
-    pub fn addr(&self) -> SocketAddr {
+    /// Where the child listens, when there is one.
+    pub fn addr(&self) -> Option<SocketAddr> {
         self.addr
     }
 
     /// Sends `request` on and returns the answer as it streams.
     pub async fn forward(&self, request: Request<Incoming>) -> Response<Body> {
+        let Some(addr) = self.addr else {
+            return without_flask(&request);
+        };
         if is_upgrade(request.headers()) {
-            return self.forward_upgrade(request).await;
+            return Self::forward_upgrade(addr, request).await;
         }
         self.send(request.map(BodyExt::boxed)).await
     }
 
     /// Sends on a request whose body has been read already.
     pub async fn send(&self, request: Request<Body>) -> Response<Body> {
+        let Some(addr) = self.addr else {
+            return not_here();
+        };
         let (mut parts, body) = request.into_parts();
-        let Some(uri) = self.child_uri(&parts.uri) else {
+        let Some(uri) = child_uri(addr, &parts.uri) else {
             return bad_gateway();
         };
         parts.uri = uri;
@@ -104,8 +121,8 @@ impl Upstream {
 
     /// An upgrade goes on a connection of its own; on 101 both sides are
     /// joined until either closes. Any other answer is passed back as it is.
-    async fn forward_upgrade(&self, mut request: Request<Incoming>) -> Response<Body> {
-        let Ok(stream) = tokio::net::TcpStream::connect(self.addr).await else {
+    async fn forward_upgrade(addr: SocketAddr, mut request: Request<Incoming>) -> Response<Body> {
+        let Ok(stream) = tokio::net::TcpStream::connect(addr).await else {
             return bad_gateway();
         };
         let _ = stream.set_nodelay(true);
@@ -148,11 +165,29 @@ impl Upstream {
         let (parts, _) = response.into_parts();
         Response::from_parts(parts, empty())
     }
+}
 
-    fn child_uri(&self, uri: &Uri) -> Option<Uri> {
-        let path = uri.path_and_query().map_or("/", |p| p.as_str());
-        format!("http://{}{path}", self.addr).parse().ok()
+fn child_uri(addr: SocketAddr, uri: &Uri) -> Option<Uri> {
+    let path = uri.path_and_query().map_or("/", |p| p.as_str());
+    format!("http://{addr}{path}").parse().ok()
+}
+
+/// The answer to a request only Flask could serve, when there is none. The
+/// desk reads 503 as "not open" and goes on with the rest.
+fn without_flask(request: &Request<Incoming>) -> Response<Body> {
+    if request.method() == Method::GET && request.uri().path() == "/healthz" {
+        let mut response = json_error(StatusCode::OK, "");
+        *response.body_mut() = full(Bytes::from_static(b"{\"status\":\"ok\"}\n"));
+        return response;
     }
+    not_here()
+}
+
+fn not_here() -> Response<Body> {
+    json_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This part of FlintTrade is not in this version yet",
+    )
 }
 
 fn is_upgrade(headers: &HeaderMap) -> bool {

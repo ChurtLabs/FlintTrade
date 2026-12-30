@@ -576,3 +576,66 @@ fn links_are_neither_followed_nor_written_through() {
     let again = backups.make(Reason::Asked, "0.1.0").expect("again");
     assert_eq!(again.missing[0].path, "strategies");
 }
+
+#[test]
+fn a_restore_can_wait_for_the_next_start() {
+    let old = used();
+    let file = old
+        .set_up()
+        .make(Reason::Asked, "0.1.0")
+        .expect("made")
+        .path;
+    let new = Computer::new();
+    new.write("strategies/mine.py", "new");
+    let backups = new.backups();
+
+    let wrong = SecretString::from("not the passphrase");
+    assert!(backups.prepare_restore(&file, &wrong).is_err());
+    assert!(backups.waiting().is_none());
+    let before = new.everything();
+    backups.prepare_restore(&file, &passphrase()).expect("wait");
+    assert_eq!(new.everything(), before);
+    backups.cancel_restore().expect("cancel");
+    let start = || {
+        let lease = WorkspaceLease::acquire(&new.workspace()).expect("lease");
+        backups.finish_restore(&lease).expect("start")
+    };
+    assert_eq!(start(), None);
+    assert_eq!(new.everything(), before);
+
+    // A wrong try does not lose the one that waits.
+    backups.prepare_restore(&file, &passphrase()).expect("wait");
+    assert!(backups.prepare_restore(&file, &wrong).is_err());
+    assert_eq!(backups.waiting().expect("waits").path, file);
+    let done = start().expect("restored");
+    assert_eq!(done.error, None);
+    assert_eq!(done.accounts, Some(Accounts::ToConnect));
+    assert!(new.read("workspace.json").contains("dark"));
+    assert_eq!(backups.last_restore(), Some(done));
+    assert!(!new.has("backups/.waiting") && !new.has("backups/.work"));
+    assert!(backups.settings().expect("settings").is_some());
+    assert_eq!(start(), None);
+}
+
+#[test]
+fn a_waiting_restore_that_fails_is_tried_once_and_changes_nothing() {
+    let old = used();
+    let file = old
+        .set_up()
+        .make(Reason::Asked, "0.1.0")
+        .expect("made")
+        .path;
+    let backups = old.backups();
+    old.write("workspace.json", settings("old", 6, "light"));
+    backups.prepare_restore(&file, &passphrase()).expect("wait");
+    old.write("workspace.json", "{ not settings");
+    let before = old.everything();
+    let lease = WorkspaceLease::acquire(&old.workspace()).expect("lease");
+    let done = backups
+        .finish_restore(&lease)
+        .expect("start")
+        .expect("tried");
+    assert!(done.error.expect("why").contains("nothing was changed"));
+    assert_eq!(old.everything(), before);
+    assert_eq!(backups.finish_restore(&lease).expect("start"), None);
+}

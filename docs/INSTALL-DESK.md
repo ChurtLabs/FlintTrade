@@ -6,19 +6,26 @@ release at a time, with a `SHA256SUMS.txt` over all five:
 | System | File |
 |---|---|
 | Windows 10 or 11, x64 | `FlintTrade-Desk-<version>-win-x64-setup.exe` (NSIS) |
-| Linux x64, Ubuntu 26.04 or later (or a Debian as new) | `FlintTrade-Desk-<version>-linux-x64.deb` |
-| Linux x64, any distribution as new as Ubuntu 26.04 | `FlintTrade-Desk-<version>-linux-x64.AppImage` |
+| Linux x64, Ubuntu 22.04 or later, Debian 12 or later | `FlintTrade-Desk-<version>-linux-x64.deb` |
+| Linux x64, most distributions from 2022 on | `FlintTrade-Desk-<version>-linux-x64.AppImage` |
 | macOS 13 or later, Apple Silicon | `FlintTrade-Desk-<version>-mac-arm64.dmg` |
 | macOS 13 or later, Intel | `FlintTrade-Desk-<version>-mac-x64.dmg` |
 
 `<version>` is the release version from the repository's `VERSION` file,
-for example `0.1.0`. The Linux files are built on Ubuntu 26.04, so they need
-its C library or newer, the same floor as FlintTrade's other Linux packages.
+for example `0.1.0`. The Linux files are built on Ubuntu 22.04, so they need
+its C library (glibc 2.35) or a newer one.
 
-The installers hold the desk only. The desk reads the FlintTrade engine on
-this computer (`127.0.0.1:5100`), so the engine is installed and started the
-usual way ([Desktop app](DESKTOP.md) or the [User Guide](USER_GUIDE.md))
-until the two become one program.
+Each installer holds the desk and FlintTrade's engine (`flinttrade-host`), and
+needs no Python. The desk starts the engine when it opens, on
+`127.0.0.1:5100`, and the engine stops when the desk does. If another
+FlintTrade already runs there, the desk uses that one.
+
+**Not everything is in it yet.** FlintTrade is moving from Python to Rust. The
+installed engine answers only the parts that have moved, such as your account
+and sign-in; the desk shows the rest as not open. For brokers, prices and
+orders today, start FlintTrade the usual way
+([Desktop app](DESKTOP.md) or the [User Guide](USER_GUIDE.md)) before you open
+the desk.
 
 ## Where the files come from
 
@@ -27,7 +34,9 @@ builds them for a release tag, or when it is run by hand from the Actions
 tab. When Release Please makes a release, it starts the workflow on the new
 `v<version>` tag; a release published by hand starts it too. A run on a tag
 checks that the tag equals `v` + `VERSION` and points at the commit being
-built. It never runs on pull requests, merge queues or pushes. Each run
+built. It never runs on pull requests, merge queues or pushes. Before it
+uploads an installer, it installs it on the system it is for and checks that
+its engine starts, answers and ends (`scripts/try-desk-installer.py`). Each run
 uploads one artifact, `flinttrade-desk-installers-<version>`, that holds the
 five installers and `SHA256SUMS.txt`.
 
@@ -81,7 +90,7 @@ program. Your data stays where it is:
 |---|---|---|---|
 | Workspace (PIN, stores) | `~/.flinttrade` | `~/Library/Application Support/flinttrade` | `%APPDATA%\flinttrade` |
 | Layouts and look | `~/.config/FlintTrade` | `~/Library/Application Support/FlintTrade` | `%APPDATA%\FlintTrade` |
-| Desk log | `~/.local/state/FlintTrade/logs` | `~/Library/Logs/FlintTrade` | `%LOCALAPPDATA%\FlintTrade\logs` |
+| Desk and engine logs | `~/.local/state/FlintTrade/logs` | `~/Library/Logs/FlintTrade` | `%LOCALAPPDATA%\FlintTrade\logs` |
 
 `FLINTTRADE_WORKSPACE_DIR`, then `FLINTTRADE_HOME`, move the workspace
 elsewhere, as for the rest of FlintTrade.
@@ -149,13 +158,14 @@ The workspace, layouts and log stay until you delete those folders yourself.
 The packaging tool is [cargo-packager](https://github.com/crabnebula-dev/cargo-packager),
 pinned to 0.11.8. Its settings are in `apps/desk/packaging/installers.toml`;
 `scripts/build-desk-installers.py` adds the version from `VERSION`, builds
-the desk with `--locked`, packages each format and writes
+the desk and the engine with `--locked`, packages each format and writes
 `SHA256SUMS.txt`:
 
 ```sh
+# Linux: in an Ubuntu 22.04 container, so it needs Docker and nothing else
+scripts/build-linux-installers.sh
+# macOS and Windows
 cargo install cargo-packager --version 0.11.8 --locked
-# Linux (needs the libraries listed in .github/workflows/desk.yml)
-APPIMAGE_EXTRACT_AND_RUN=1 python3 scripts/build-desk-installers.py --formats deb,appimage
 # macOS, one call per kind of Mac
 python3 scripts/build-desk-installers.py --target aarch64-apple-darwin --formats dmg
 python3 scripts/build-desk-installers.py --target x86_64-apple-darwin --formats dmg

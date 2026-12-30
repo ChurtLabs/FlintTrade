@@ -1,0 +1,21 @@
+[package]
+name = "flinttrade-report"
+description = "Problem and crash reports that hold a short list of allowed facts and nothing about the person"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+getrandom = { version = "0.4.4", features = ["std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"

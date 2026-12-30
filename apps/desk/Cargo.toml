@@ -27,6 +27,8 @@ flinttrade-studio = { path = "../../crates/studio" }
 # chart and the option chain (core/src/signals.rs). No Python, and without
 # the `onnx` feature no tract: the desk scores no ONNX model.
 flinttrade-models = { path = "../../crates/models", default-features = false }
+# Records a crash of the desk by where the code failed, without its message.
+flinttrade-report = { path = "../../crates/report" }
 # The notice history (notices.db) only: no DuckDB and no command line.
 flinttrade-store = { path = "../../crates/store", default-features = false }
 # Strategies: the file, and what turns another platform's script into one

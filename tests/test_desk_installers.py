@@ -2,7 +2,8 @@
 
 Covers scripts/check-sha256sums.py (the check that SHA256SUMS.txt matches
 the artefacts beside it), the naming and version rules in
-scripts/build-desk-installers.py, apps/desk/packaging/installers.toml and
+scripts/build-desk-installers.py, the trial of a finished installer in
+scripts/try-desk-installer.py, apps/desk/packaging/installers.toml and
 .github/workflows/desk-installers.yml. See docs/INSTALL-DESK.md.
 """
 
@@ -35,6 +36,7 @@ def _load(name: str, filename: str) -> ModuleType:
 
 sums = _load("check_sha256sums", "check-sha256sums.py")
 build = _load("build_desk_installers", "build-desk-installers.py")
+trial = _load("try_desk_installer", "try-desk-installer.py")
 
 
 def _artefacts(folder: Path) -> dict[str, bytes]:
@@ -172,7 +174,13 @@ def test_version_comes_from_the_version_file(tmp_path: Path) -> None:
 def test_packager_config_is_unsigned_and_absolute(tmp_path: Path) -> None:
     config = build.packager_config("0.1.0", "x86_64-unknown-linux-gnu", tmp_path / "bin", tmp_path / "out")
     assert config["version"] == "0.1.0"
-    assert config["binaries"] == [{"path": "flinttrade-desk", "main": True}]
+    # The desk finds its engine by this name, beside itself.
+    assert config["binaries"] == [
+        {"path": "flinttrade-desk", "main": True},
+        {"path": "flinttrade-host", "main": False},
+    ]
+    launch = (ROOT / "apps" / "desk" / "core" / "src" / "engine" / "launch.rs").read_text(encoding="utf-8")
+    assert 'const PROGRAM: &str = "flinttrade-host";' in launch
     for icon in config["icons"]:
         assert Path(icon).is_absolute() and Path(icon).is_file(), icon
     for resource in config["resources"]:
@@ -283,3 +291,46 @@ def test_workflow_builds_every_target_and_sums_them() -> None:
     run = "\n".join(step.get("run", "") for step in workflow["jobs"]["checksums"]["steps"])
     assert "scripts/check-sha256sums.py dist-desk --write" in run
     assert "sha256sum --check" in run
+
+
+def test_linux_installers_are_built_on_an_older_system() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = {step.get("name", ""): step for step in workflow["jobs"]["build"]["steps"]}
+    linux = steps["Build the Linux installers"]
+    assert linux["if"] == "runner.os == 'Linux'"
+    assert steps["Build the installers"]["if"] == "runner.os != 'Linux'"
+    script = (ROOT / "scripts" / "build-linux-installers.sh").read_text(encoding="utf-8")
+    assert re.search(r'^IMAGE="ubuntu@sha256:[0-9a-f]{64}"$', script, re.M)
+    assert f"CARGO_PACKAGER_VERSION:-{build.PACKAGER_VERSION}" in script
+
+
+# --- trying a finished installer -------------------------------------------
+
+
+def test_the_engine_must_be_beside_the_desk(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="found 0"):
+        trial.programs(tmp_path)
+    engine = tmp_path / "usr" / "bin" / "flinttrade-host"
+    engine.parent.mkdir(parents=True)
+    engine.write_bytes(b"")
+    with pytest.raises(RuntimeError, match="not beside"):
+        trial.programs(tmp_path)
+    desk = engine.with_name("flinttrade-desk")
+    desk.write_bytes(b"")
+    assert trial.programs(tmp_path) == (desk, engine)
+
+
+def test_a_folder_with_no_installer_fails(tmp_path: Path) -> None:
+    assert trial.main([str(tmp_path)]) == 1
+
+
+def test_every_leg_tries_its_installers_before_uploading_them() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = [step.get("name", "") for step in workflow["jobs"]["build"]["steps"]]
+    tried = workflow["jobs"]["build"]["steps"][steps.index("Install each one and start its engine")]
+    assert tried["run"] == "python scripts/try-desk-installer.py dist-desk"
+    assert "if" not in tried and "continue-on-error" not in tried
+    assert steps.index("Install each one and start its engine") < steps.index("Upload the installers")
+    made = {suffix for _, suffix in build.FORMATS.values()}
+    tried_kinds = {suffix for kinds in trial.INSTALL.values() for suffix in kinds}
+    assert {Path(f"a{suffix}").suffix for suffix in made} == tried_kinds

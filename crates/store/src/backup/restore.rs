@@ -8,13 +8,16 @@ use age::secrecy::SecretString;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Opened};
 use super::kinds::{self, Kind, SAFETY};
 use super::{
     BackupError, Backups, DESK_PART, FORMAT, KEEP_DAILY, Manifest, Result, Settings, WORK,
-    WORKSPACE_PART, fresh_dir, io_error, is_desk_file,
+    WORKSPACE_PART, fresh_dir, io_error, is_desk_file, rfc3339,
 };
+use time::OffsetDateTime;
+
 use crate::lease::WorkspaceLease;
 use crate::pyjson::{self, Value};
 use crate::snapshot::{private_new_file, slash_path, workspace_files};
@@ -22,6 +25,10 @@ use crate::sqlite;
 use crate::swap::{self, Change};
 use crate::vault::VAULT_FILE;
 
+/// The files of a restore that waits, and what says that it does.
+const WAITING: &str = ".waiting";
+const WAITING_LIST: &str = "waiting.json";
+const LAST_RESTORE: &str = "last-restore.json";
 const WORKSPACE_JSON: &str = "workspace.json";
 /// The settings that belong with this computer's keys: they name the vault's
 /// accounts, and the files that hold the service keys.
@@ -38,12 +45,44 @@ const WITH_KEYS: &[&str] = &[
 const REVISION: &str = "workspace_generation";
 
 /// What became of the broker accounts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Accounts {
     /// This computer's own accounts and keys stay as they were.
     Kept,
     /// There were none here: each broker is to be connected again.
     ToConnect,
+}
+
+/// A backup that was opened and checked, and goes in at the next start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    /// The backup.
+    pub path: PathBuf,
+    /// What it says about itself.
+    pub manifest: Manifest,
+    public_key: String,
+    wrapped_key: String,
+}
+
+/// How the last restore that waited for a start went, for the screen that
+/// shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastRestore {
+    /// When, in RFC 3339 UTC.
+    pub at_utc: String,
+    /// The backup.
+    pub path: PathBuf,
+    /// What went wrong, in words for the user. Nothing was changed then.
+    pub error: Option<String>,
+    /// How many files were put back.
+    pub restored: usize,
+    /// This computer's safety records that stayed.
+    pub kept: Vec<String>,
+    /// Where the files it replaced are.
+    pub replaced_dir: Option<PathBuf>,
+    /// The broker accounts, when it went well.
+    pub accounts: Option<Accounts>,
 }
 
 /// What a restore did.
@@ -99,6 +138,147 @@ impl Backups {
         done
     }
 
+    /// Open and check the backup `file` while FlintTrade runs, and leave it
+    /// for [`Backups::finish_restore`] at the next start. Nothing in the
+    /// workspace changes until then. It takes the place of one that waited.
+    ///
+    /// # Errors
+    ///
+    /// When the passphrase is wrong, or the backup is damaged or not one. One
+    /// that waited then still does.
+    pub fn prepare_restore(&self, file: &Path, passphrase: &SecretString) -> Result<Waiting> {
+        let _lock = self.lock()?;
+        let work = self.own_dir().join(WORK);
+        let done = fresh_dir(&work).and_then(|()| {
+            let opened = archive::open(file, passphrase, &work)?;
+            let waiting = Waiting {
+                path: file.to_path_buf(),
+                manifest: opened.manifest,
+                public_key: opened.public,
+                wrapped_key: STANDARD.encode(&opened.wrapped),
+            };
+            self.forget_waiting()?;
+            let held = self.own_dir().join(WAITING);
+            fs::rename(&work, &held).map_err(io_error("cannot keep", &held))?;
+            // The list goes last: without it nothing waits.
+            self.replace(
+                WAITING_LIST,
+                &serde_json::to_vec(&waiting).unwrap_or_default(),
+            )?;
+            Ok(waiting)
+        });
+        let _ = fs::remove_dir_all(&work);
+        done
+    }
+
+    /// The backup that goes in at the next start, if one does.
+    #[must_use]
+    pub fn waiting(&self) -> Option<Waiting> {
+        let body = fs::read(self.own_dir().join(WAITING_LIST)).ok()?;
+        serde_json::from_slice(&body).ok()
+    }
+
+    /// Do not restore the backup that waits.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be removed.
+    pub fn cancel_restore(&self) -> Result<()> {
+        let _lock = self.lock()?;
+        self.forget_waiting()
+    }
+
+    fn forget_waiting(&self) -> Result<()> {
+        let list = self.own_dir().join(WAITING_LIST);
+        match fs::remove_file(&list) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(io_error("cannot remove", &list)(error));
+            }
+            _ => {}
+        }
+        let held = self.own_dir().join(WAITING);
+        if held.symlink_metadata().is_ok() {
+            fs::remove_dir_all(&held).map_err(io_error("cannot remove", &held))?;
+        }
+        Ok(())
+    }
+
+    /// Put the backup that waits in place, before anything opens the
+    /// workspace's files. `None` when none waits.
+    ///
+    /// It is tried once. If it fails, or the computer stops part way, the
+    /// workspace is as it was and the user can restore again.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be taken up at all. A restore that was tried and failed
+    /// is in the answer, and in [`Backups::last_restore`].
+    pub fn finish_restore(&self, lease: &WorkspaceLease) -> Result<Option<LastRestore>> {
+        let here = Self::new(lease.workspace(), self.desk.clone());
+        if here
+            .own_dir()
+            .join(WAITING_LIST)
+            .symlink_metadata()
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let _lock = here.lock()?;
+        let Some(waiting) = here.waiting() else {
+            here.forget_waiting()?;
+            return Ok(None);
+        };
+        let held = here.own_dir().join(WAITING);
+        let work = here.own_dir().join(WORK);
+        if work.symlink_metadata().is_ok() {
+            fs::remove_dir_all(&work).map_err(io_error("cannot clear", &work))?;
+        }
+        let taken = fs::rename(&held, &work).map_err(io_error("cannot take up", &held));
+        here.forget_waiting()?;
+        let done = taken.and_then(|()| {
+            let wrapped = STANDARD
+                .decode(&waiting.wrapped_key)
+                .map_err(|_| BackupError::Damaged("its key cannot be read"))?;
+            let opened = Opened {
+                manifest: waiting.manifest,
+                public: waiting.public_key,
+                wrapped,
+            };
+            here.place(lease, opened, &work)
+        });
+        let _ = fs::remove_dir_all(&work);
+        let mut last = LastRestore {
+            at_utc: rfc3339(OffsetDateTime::now_utc()),
+            path: waiting.path,
+            error: None,
+            restored: 0,
+            kept: Vec::new(),
+            replaced_dir: None,
+            accounts: None,
+        };
+        match done {
+            Ok(restored) => {
+                last.restored = restored.restored;
+                last.kept = restored.kept;
+                last.replaced_dir = restored.replaced_dir;
+                last.accounts = Some(restored.accounts);
+            }
+            Err(error) => last.error = Some(error.to_string()),
+        }
+        here.replace(
+            LAST_RESTORE,
+            &serde_json::to_vec_pretty(&last).unwrap_or_default(),
+        )?;
+        Ok(Some(last))
+    }
+
+    /// How the last restore that waited for a start went.
+    #[must_use]
+    pub fn last_restore(&self) -> Option<LastRestore> {
+        let body = fs::read(self.own_dir().join(LAST_RESTORE)).ok()?;
+        serde_json::from_slice(&body).ok()
+    }
+
     fn restore_from(
         &self,
         lease: &WorkspaceLease,
@@ -107,6 +287,11 @@ impl Backups {
         work: &Path,
     ) -> Result<RestoredBackup> {
         let opened = archive::open(file, passphrase, work)?;
+        self.place(lease, opened, work)
+    }
+
+    /// Put the opened backup, whose files are in `work`, in place.
+    fn place(&self, lease: &WorkspaceLease, opened: Opened, work: &Path) -> Result<RestoredBackup> {
         let accounts = self.settle_settings(&work.join(WORKSPACE_PART))?;
         let (changes, restored, kept) = self.plan(&opened.manifest, work)?;
         let (replaced_dir, _) = swap::swap(lease, &changes)?;

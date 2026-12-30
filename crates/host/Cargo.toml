@@ -24,6 +24,8 @@ flinttrade-feed = { workspace = true }
 # The remote-access gateway, off unless --remote-listen is given.
 flinttrade-remote = { path = "../remote" }
 flinttrade-recordings = { path = "../recordings" }
+# Problem and crash reports without personal data.
+flinttrade-report = { path = "../report" }
 flinttrade-store = { workspace = true, features = ["backup"] }
 # The decision model's routes, address rules and order key.
 flinttrade-studio = { workspace = true }

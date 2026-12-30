@@ -1913,6 +1913,7 @@ dependencies = [
  "flinttrade-core",
  "flinttrade-desk-core",
  "flinttrade-feed",
+ "flinttrade-report",
  "flinttrade-screens",
  "flinttrade-store",
  "flinttrade-strategy",
@@ -1982,6 +1983,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "flinttrade-report"
+version = "0.0.0"
+dependencies = [
+ "flinttrade-core",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 
