@@ -239,7 +239,7 @@ impl<T: LiveOrders> KeptExits<T> {
     }
 
     /// Has the account looked at in the next round.
-    fn soon(&self, selector: &str) {
+    pub(super) fn soon(&self, selector: &str) {
         held(&self.watch).looked.remove(selector);
     }
 

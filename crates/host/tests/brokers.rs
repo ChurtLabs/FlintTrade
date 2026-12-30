@@ -47,6 +47,7 @@ use flinttrade_host::brokers::kept::KeptExits;
 use flinttrade_host::brokers::live::LiveReads;
 use flinttrade_host::brokers::loss_watch::{LiveDesk, LossWatch};
 use flinttrade_host::brokers::names::Names;
+use flinttrade_host::brokers::news::{self, OrderListener};
 use flinttrade_host::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::seen::Seen as Look;
 use flinttrade_host::brokers::trades::TradeKeeper;
@@ -73,7 +74,8 @@ use flinttrade_store::emergency_journal::{
 use flinttrade_store::live_attempts::{self, LiveAttemptsDb};
 use flinttrade_store::order_limits::{self, OrderLimitsDb};
 use flinttrade_store::{AuditChain, Workspace, WorkspaceLease};
-use http::{HeaderMap, Method, Request, Response};
+use futures_util::{SinkExt as _, StreamExt as _};
+use http::{HeaderMap, HeaderValue, Method, Request, Response};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
@@ -82,8 +84,10 @@ use serde_json::{Value, json};
 use support::{Seen, flask, random_secret};
 use time::macros::{date, datetime};
 use time::{Duration, OffsetDateTime};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
 use upstox_client::apis::configuration::Configuration;
 
 const REDIRECT: &str = "http://127.0.0.1:5100/api/v1/native/oauth/callback";
@@ -202,6 +206,9 @@ impl Upstox {
         let (status, body) = found.ok_or_else(|| std::io::Error::other("no answer"))?;
         let mut response = Response::new(full(Bytes::from(body)));
         *response.status_mut() = status.try_into().expect("status");
+        // The SDK's feeds read no answer that does not say it is JSON.
+        let json = HeaderValue::from_static("application/json");
+        response.headers_mut().insert("content-type", json);
         Ok(response)
     }
 
@@ -5805,5 +5812,97 @@ async fn a_new_order_goes_from_the_route_to_delta_within_the_limits() {
     assert_eq!(placed.status, 200, "{:?}", placed.body);
     assert_eq!(placed.body["order_id"], "51");
     assert_eq!(written(), 1);
+    live.desk.stop().await;
+}
+
+const NEWS_PATH: &str = "/v2/feed/portfolio-stream-feed/authorize";
+
+/// Where Upstox says that an order changed.
+async fn news_from(upstox: &Upstox) -> TcpListener {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let at = format!("ws://{}", listener.local_addr().expect("addr"));
+    let answer = data(&json!({"authorized_redirect_uri": at}));
+    upstox.will(NEWS_PATH, 200, &answer);
+    listener
+}
+
+async fn within<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(10), work)
+        .await
+        .expect("in time")
+}
+
+async fn listened_to(listener: &TcpListener) -> WebSocketStream<TcpStream> {
+    let (stream, _) = within(listener.accept()).await.expect("accept");
+    tokio_tungstenite::accept_async(stream)
+        .await
+        .expect("handshake")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn word_of_a_fill_has_the_account_looked_at_before_its_turn() {
+    let live = writing().await;
+    let kept = keeping(&live);
+    shares(&live, 10, &[], "GTT-1");
+    let answer = live.leave(&kept, under_shares()).await;
+    assert_eq!(answer.status, 200, "{:?}", answer.body);
+    shares(&live, 10, &[("GTT-1", 10)], "GTT-2");
+
+    let upstox = news_from(&live.upstox).await;
+    let (woken, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let listening = tokio::spawn(news::run(
+        OrderListener::new(Arc::clone(&live.reads)),
+        Arc::clone(&kept),
+        move || {
+            let _ = woken.send(());
+        },
+    ));
+    let mut socket = listened_to(&upstox).await;
+    // Something may have changed while nobody listened.
+    within(wakes.recv()).await.expect("woken");
+
+    let looks = || live.upstox.sent(HOLDINGS_PATH).len();
+    hold(&kept, &[0]).await;
+    let before = looks();
+    hold(&kept, &[3]).await;
+    assert_eq!(looks(), before, "not its turn");
+    for _ in 0..3 {
+        let said = Message::text(r#"{"update_type":"order","status":"complete"}"#);
+        socket.send(said).await.expect("said");
+    }
+    within(wakes.recv()).await.expect("woken");
+    hold(&kept, &[6]).await;
+    assert_eq!(looks(), before + 1);
+    tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+    assert!(wakes.try_recv().is_err(), "once for the three");
+    listening.abort();
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_ended_is_listened_to_no_longer_and_the_next_one_is() {
+    let live = writing().await;
+    let upstox = news_from(&live.upstox).await;
+    let listener = Arc::new(OrderListener::new(Arc::clone(&live.reads)));
+    let follow = || {
+        let listener = Arc::clone(&listener);
+        async { tokio::task::spawn_blocking(move || listener.follow()).await }
+    };
+    follow().await.expect("followed");
+    let mut socket = listened_to(&upstox).await;
+    let rang = within(listener.heard()).await;
+    assert_eq!(rang, [AccountRef::parse("upstox/main").expect("account")]);
+    follow().await.expect("followed");
+    assert_eq!(live.upstox.sent(NEWS_PATH).len(), 1, "one is enough");
+
+    let (account, session) = live.desk.accounts.signed_in().remove(0);
+    live.desk.accounts.ended(&account, &session);
+    follow().await.expect("followed");
+    within(async { while let Some(Ok(_)) = socket.next().await {} }).await;
+
+    live.desk.sign_in().await;
+    follow().await.expect("followed");
+    let _socket = listened_to(&upstox).await;
+    assert_eq!(live.upstox.sent(NEWS_PATH).len(), 2);
     live.desk.stop().await;
 }

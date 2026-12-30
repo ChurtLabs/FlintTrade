@@ -22,6 +22,7 @@ use crate::account::{
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::kept::{self, Kept, KeptReads};
+use crate::news::{Bell, OrderNews, hear, socket_of};
 use crate::number::json_number;
 use crate::row;
 use crate::secret::AccessToken;
@@ -30,6 +31,8 @@ use crate::transport::encode;
 
 const API: &str = "https://api.dhan.co";
 const SIGN_IN: &str = "https://auth.dhan.co";
+/// Where Dhan says that an order changed.
+const NEWS: &str = "wss://api-order-update.dhan.co";
 
 const PROFILE_PATH: &str = "/v2/profile";
 const FUNDS_PATH: &str = "/v2/fundlimit";
@@ -97,6 +100,7 @@ pub struct DhanAccount {
     client: Client,
     api: String,
     sign_in: String,
+    news: String,
 }
 
 /// The moment `text` names on the clock in India.
@@ -126,7 +130,7 @@ impl DhanAccount {
     ///
     /// When the HTTP client cannot be made.
     pub fn new(base: &str) -> Result<Self, reqwest::Error> {
-        Self::over(base, base)
+        Self::over(base, base, &socket_of(base))
     }
 
     /// Over Dhan's own addresses.
@@ -135,14 +139,15 @@ impl DhanAccount {
     ///
     /// When the HTTP client cannot be made.
     pub fn live() -> Result<Self, reqwest::Error> {
-        Self::over(API, SIGN_IN)
+        Self::over(API, SIGN_IN, NEWS)
     }
 
-    fn over(api: &str, sign_in: &str) -> Result<Self, reqwest::Error> {
+    fn over(api: &str, sign_in: &str, news: &str) -> Result<Self, reqwest::Error> {
         Ok(Self {
             client: Client::new(CALL_LIMIT)?,
             api: api.to_owned(),
             sign_in: sign_in.to_owned(),
+            news: news.to_owned(),
         })
     }
 
@@ -496,6 +501,30 @@ impl SellApproval for DhanAccount {
             Ok(ApprovalPage::Html(form))
         })
     }
+}
+
+impl OrderNews for DhanAccount {
+    fn listen<'a>(&'a self, session: &'a BrokerSession, bell: Bell) -> Call<'a, (), ReadError> {
+        let hello = json!({
+            "LoginReq": {
+                "MsgCode": 42,
+                "ClientId": session.user_id,
+                "Token": session.token.expose_secret(),
+            },
+            "UserType": "SELF",
+        });
+        Box::pin(hear(
+            self.news.as_str(),
+            hello.to_string(),
+            about_an_order,
+            bell,
+        ))
+    }
+}
+
+/// Dhan puts the order under `Data`.
+fn about_an_order(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|said| said.get("Data").is_some())
 }
 
 impl OrderReads for DhanAccount {

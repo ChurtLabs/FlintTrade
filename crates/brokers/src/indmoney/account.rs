@@ -6,10 +6,12 @@ use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, 
 use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::Broker;
 use flinttrade_core::brokers::indmoney::{to_indmoney_product, to_indmoney_side};
+use reqwest::header::{AUTHORIZATION, HeaderValue};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use time::macros::time;
 use time::{Date, Duration, OffsetDateTime, Time};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
 use super::client::{CALL_LIMIT, Client, Failed, IndMoneyWire};
 use super::reads;
@@ -17,6 +19,7 @@ use crate::account::{
     AccountReads, Call, IndexContracts, MarginFor, MarketReads, OrderReads, ReadError,
 };
 use crate::approval::{self, Approvals, SellApproval};
+use crate::news::{Bell, OrderNews, hear, socket_of};
 use crate::number::json_number;
 use crate::row;
 use crate::secret::AccessToken;
@@ -27,6 +30,9 @@ use crate::signin::{
 const API: &str = "https://api.indstocks.com";
 /// Where tokens are made.
 const TOKENS: &str = "https://api.indmoney.com";
+/// Where INDmoney says that an order changed.
+const NEWS: &str = "wss://ws-order-updates.indstocks.com";
+const NEWS_PATH: &str = "/api/v1/ws/trades";
 
 const TOKEN_PATH: &str = "/generate/token";
 const USER_PATH: &str = "/user/profile";
@@ -91,6 +97,7 @@ pub struct IndMoneyAccount {
     client: Client,
     base: String,
     tokens: String,
+    news: String,
 }
 
 fn refused(failed: Failed) -> SignInError {
@@ -126,6 +133,7 @@ impl IndMoneyAccount {
             client: Client::new(CALL_LIMIT)?,
             base: base.to_owned(),
             tokens: tokens.to_owned(),
+            news: socket_of(base),
         })
     }
 
@@ -158,7 +166,10 @@ impl IndMoneyAccount {
     ///
     /// When the HTTP client cannot be made.
     pub fn live() -> Result<Self, reqwest::Error> {
-        Self::new(API, TOKENS)
+        Ok(Self {
+            news: NEWS.to_owned(),
+            ..Self::new(API, TOKENS)?
+        })
     }
 
     async fn read(
@@ -392,6 +403,29 @@ impl SellApproval for IndMoneyAccount {
             })
         })
     }
+}
+
+impl OrderNews for IndMoneyAccount {
+    fn listen<'a>(&'a self, session: &'a BrokerSession, bell: Bell) -> Call<'a, (), ReadError> {
+        Box::pin(async move {
+            let mut request = format!("{}{NEWS_PATH}", self.news)
+                .into_client_request()
+                .map_err(|_| ReadError::NoAnswer)?;
+            // The token alone, with no word before it.
+            let mut token = HeaderValue::from_str(session.token.expose_secret())
+                .map_err(|_| ReadError::SignInNeeded)?;
+            token.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, token);
+            let hello = json!({"action": "subscribe", "mode": "order_update"});
+            hear(request, hello.to_string(), about_an_order, bell).await
+        })
+    }
+}
+
+/// INDmoney names what each message is; the order is written into it as a
+/// JSON text within the JSON.
+fn about_an_order(text: &str) -> bool {
+    text.contains("order_update")
 }
 
 impl OrderReads for IndMoneyAccount {

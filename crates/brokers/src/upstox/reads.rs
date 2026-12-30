@@ -120,9 +120,17 @@ pub(super) fn order(row: Row<'_>) -> Result<OrderRow, Stopped> {
 }
 
 /// A moment Upstox writes in milliseconds, in Indian time:
-/// `2026-12-30 09:15:00`. `None` when it is no moment.
-fn moment(millis: Decimal) -> Option<String> {
-    let at = IstDateTime::from_unix_millis(i64::try_from(millis).ok()?)?;
+/// `2026-12-30 09:15:00`. `None` when it is no moment. One sample of Upstox's
+/// has the same field in microseconds, which as milliseconds would be tens of
+/// thousands of years away.
+fn moment(written: Decimal) -> Option<String> {
+    let written = i64::try_from(written).ok()?;
+    let millis = if written >= 100_000_000_000_000 {
+        written / 1_000
+    } else {
+        written
+    };
+    let at = IstDateTime::from_unix_millis(millis)?;
     let as_written = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
     at.as_offset().format(as_written).ok()
 }

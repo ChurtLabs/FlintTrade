@@ -235,6 +235,19 @@ is by default on Linux and macOS:
   leaves these, as they protect positions, and says how many; closing the
   whole account cancels them first.
 
+  Upstox, Zerodha, Dhan, INDmoney and Kotak Neo say over a WebSocket when an
+  order changed (`flinttrade_brokers::news`, `host::brokers::news`), and the
+  brackets and kept exits are then looked at about a third of a second later
+  instead of at their next turn, at most once a second or so. The message is
+  only a bell: nothing it says is used, and the books are read as ever. The
+  looks on the clock go on beside it, so a connection that is lost, or one a
+  broker never sends anything on, costs only the head start. A lost connection
+  is opened again after 5 seconds, then later each time, up to 5 minutes.
+  TradeSmart, Groww and Delta Exchange are looked at on the clock alone:
+  TradeSmart's SDK can write its token to a log when it listens, and the other
+  two are not connected this way yet. None of it has been tried with a real
+  account.
+
   A broker lists shares bought on earlier days apart from its positions. An
   order that sells them is cut to the shares the account still owns, today's
   sales counted, less what other orders wait to sell.

@@ -13,6 +13,7 @@ mod account;
 mod contracts;
 mod flatten;
 pub mod mapping;
+mod news;
 mod order_reads;
 mod reads;
 mod sdk;

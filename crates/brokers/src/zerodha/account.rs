@@ -8,7 +8,8 @@ use flinttrade_core::accounts::book::{Book, Funds, Holding, OrderRow, Position, 
 use flinttrade_core::accounts::today::{Greek, Price};
 use flinttrade_core::brokers::Broker;
 use flinttrade_core::brokers::zerodha::{from_zerodha_key, zerodha_error_kind};
-use kiteconnect::{ApiSecret, Error, KiteConnect, Request};
+use kiteconnect::{ApiSecret, CloseReason, Error, KiteConnect, Request, TickerEvent};
+use reqwest::Url;
 use rust_decimal::Decimal;
 use serde_json::{Number, Value, json};
 use time::{Date, OffsetDateTime, Time};
@@ -20,6 +21,7 @@ use crate::account::{
 };
 use crate::approval::{ApprovalPage, ApprovalWay, Approvals, SellApproval, ToApprove};
 use crate::kept::{self, Kept, KeptReads};
+use crate::news::{Bell, OrderNews, socket_of};
 use crate::number::json_number;
 use crate::secret::AccessToken;
 use crate::signin::{
@@ -73,6 +75,8 @@ const WAYS: &[Way] = &[Way {
 #[derive(Debug, Clone)]
 pub struct ZerodhaAccount {
     base: String,
+    /// Where order news comes from, when not from Kite's own address.
+    news: Option<String>,
     limit: Duration,
     /// One client for each app's key, so its connections are used again.
     clients: Arc<Mutex<HashMap<String, KiteConnect>>>,
@@ -80,7 +84,9 @@ pub struct ZerodhaAccount {
 
 impl Default for ZerodhaAccount {
     fn default() -> Self {
-        Self::new(kiteconnect::DEFAULT_BASE_URL)
+        let mut live = Self::new(kiteconnect::DEFAULT_BASE_URL);
+        live.news = None;
+        live
     }
 }
 
@@ -123,6 +129,7 @@ impl ZerodhaAccount {
     pub fn new(base: &str) -> Self {
         Self {
             base: base.to_owned(),
+            news: Some(socket_of(base)),
             limit: CALL_LIMIT,
             clients: Arc::default(),
         }
@@ -382,6 +389,35 @@ impl MarketReads for ZerodhaAccount {
         _today: Date,
     ) -> Call<'a, IndexContracts, ReadError> {
         Box::pin(async { Err(ReadError::Unsupported) })
+    }
+}
+
+impl OrderNews for ZerodhaAccount {
+    fn listen<'a>(&'a self, session: &'a BrokerSession, bell: Bell) -> Call<'a, (), ReadError> {
+        Box::pin(async move {
+            let mut ticker = self
+                .wire(&session.token)
+                .map_err(|error| read_error(&error))?
+                .ticker();
+            if let Some(news) = &self.news {
+                ticker = ticker.url(Url::parse(news).map_err(|_| ReadError::NoAnswer)?);
+            }
+            // The SDK opens the connection again when it is lost, and closes
+            // it once both of these are gone.
+            let (_open, mut events) = ticker.spawn().map_err(|error| read_error(&error))?;
+            while let Some(event) = events.recv().await {
+                match event {
+                    TickerEvent::Connected
+                    | TickerEvent::OrderUpdate(_)
+                    | TickerEvent::InvalidOrderUpdate { .. } => bell.ring(),
+                    TickerEvent::Closed(CloseReason::AuthRejected(_)) => {
+                        return Err(ReadError::SignInNeeded);
+                    }
+                    _ => {}
+                }
+            }
+            Err(ReadError::NoAnswer)
+        })
     }
 }
 

@@ -386,13 +386,23 @@ impl LiveReads {
     /// Reads the account afresh from here on: something was written to it.
     /// `ended` when the broker no longer takes the session.
     pub(super) fn written(&self, desk: &Desk, ended: bool) {
-        self.kept
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&desk.account);
+        self.forget(&desk.account);
         if ended {
             self.accounts.ended(&desk.account, &desk.session);
         }
+    }
+
+    /// Reads the account afresh from here on.
+    pub(super) fn forget(&self, account: &AccountRef) {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(account);
+    }
+
+    /// The broker the account is at, when it is signed in to here.
+    pub(super) fn broker(&self, account: &AccountRef) -> Option<Arc<dyn BrokerAccount>> {
+        self.accounts.broker(&account.adapter).cloned()
     }
 
     /// `answer`'s value. A session the broker no longer takes is forgotten.
