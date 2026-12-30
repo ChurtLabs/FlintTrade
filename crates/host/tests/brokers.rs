@@ -14,10 +14,12 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use bytes::Bytes;
+use flinttrade_brokers::BrokerAccount;
 use flinttrade_brokers::delta::DeltaAccount;
 use flinttrade_brokers::dhan::DhanAccount;
 use flinttrade_brokers::groww::GrowwAccount;
 use flinttrade_brokers::indmoney::IndMoneyAccount;
+use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -39,7 +41,7 @@ use flinttrade_host::brokers::orders::{LIVE_ORDERS_OPEN, LiveWriter};
 use flinttrade_host::brokers::{self, Accounts, BrokerLink, Wiring};
 use flinttrade_host::engine::audit::AuditedOrders;
 use flinttrade_host::link::{
-    AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret,
+    AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret, NoFlask,
 };
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::proxy::full;
@@ -66,6 +68,8 @@ use upstox_client::apis::configuration::Configuration;
 const REDIRECT: &str = "http://127.0.0.1:5100/api/v1/native/oauth/callback";
 const START: &str = "/api/v1/native/oauth/start";
 const ACCOUNTS: &str = "/api/v1/native/accounts";
+const BROKERS: &str = "/api/v1/native/brokers";
+const STATUS: &str = "/api/v1/accounts/status";
 const MAIN: &str = "/api/v1/native/accounts/upstox/main";
 const TOKEN_PATH: &str = "/v2/login/authorization/token";
 const FUNDS_PATH: &str = "/v3/user/get-funds-and-margin";
@@ -237,6 +241,17 @@ fn hands() -> Hands {
 async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
     let seen: Seen = Arc::default();
     let flask = flask(Arc::clone(&seen)).await;
+    desk_over(dir, upstox, clock, seen, Some(flask)).await
+}
+
+/// The host in front of `flask`, or with no Python at all.
+async fn desk_over(
+    dir: &Path,
+    upstox: &Upstox,
+    clock: &Hands,
+    seen: Seen,
+    flask: Option<SocketAddr>,
+) -> Desk {
     let listener = bind_loopback("127.0.0.1:0".parse().expect("addr"))
         .await
         .expect("listen");
@@ -249,29 +264,38 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
         .no_proxy()
         .build()
         .expect("client");
+    let mut signed_in_here: Vec<Arc<dyn BrokerAccount>> = vec![
+        Arc::new(ZerodhaAccount::new(&upstox.base)),
+        Arc::new(TradeSmartAccount::new(&upstox.base)),
+        Arc::new(UpstoxAccount::new(configuration)),
+        Arc::new(
+            DeltaAccount::new(&upstox.base, || datetime!(2026-12-29 10:00 +5:30)).expect("client"),
+        ),
+        Arc::new(DhanAccount::new(&upstox.base).expect("client")),
+        Arc::new(GrowwAccount::new(&upstox.base).expect("client")),
+        Arc::new(IndMoneyAccount::new(&upstox.base, &upstox.base).expect("client")),
+    ];
+    if flask.is_none() {
+        signed_in_here.push(Arc::new(
+            KotakNeoAccount::new(&upstox.base).expect("client"),
+        ));
+    }
     let (routes, link) = brokers::start(Wiring {
         lease: Arc::new(lease),
-        brokers: vec![
-            Arc::new(ZerodhaAccount::new(&upstox.base)),
-            Arc::new(TradeSmartAccount::new(&upstox.base)),
-            Arc::new(UpstoxAccount::new(configuration)),
-            Arc::new(
-                DeltaAccount::new(&upstox.base, || datetime!(2026-12-29 10:00 +5:30))
-                    .expect("client"),
-            ),
-            Arc::new(DhanAccount::new(&upstox.base).expect("client")),
-            Arc::new(GrowwAccount::new(&upstox.base).expect("client")),
-            Arc::new(IndMoneyAccount::new(&upstox.base, &upstox.base).expect("client")),
-        ],
+        brokers: signed_in_here,
         redirect: brokers::redirect(None, 5100),
         clock: Arc::new(clock.clone()),
-        flask: Arc::new(FlaskLink::new(
-            flask,
-            LinkSecret::generate().expect("secret"),
-        )),
+        flask: match flask {
+            Some(flask) => Arc::new(FlaskLink::new(
+                flask,
+                LinkSecret::generate().expect("secret"),
+            )),
+            None => Arc::new(NoFlask),
+        },
     });
     let accounts = Arc::clone(routes.accounts());
-    let host = Host::new(None, flask)
+    let host = flask
+        .map_or_else(|| Host::alone(None), |flask| Host::new(None, flask))
         .with_sign_in(SignInRoutes::open(dir).expect("sign-in"))
         .with_brokers(routes);
     let (shutdown, receiver) = watch::channel(false);
@@ -291,17 +315,22 @@ async fn desk(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
 async fn owned(dir: &Path, upstox: &Upstox, clock: &Hands) -> Desk {
     std::fs::write(dir.join("master_password"), random_secret()).expect("password");
     let mut desk = desk(dir, upstox, clock).await;
-    let owner = json!({
-        "username": "owner", "email": "owner@example.invalid",
-        "password": random_secret(), "pin": "",
-    });
-    let (status, made) = desk.send("POST", "/v1/auth/setup", &[], &owner).await;
-    assert_eq!(status, 201, "{made}");
-    desk.session = made["data"]["token"].as_str().expect("token").to_owned();
+    desk.set_up().await;
     desk
 }
 
 impl Desk {
+    /// Makes the owner, and signs in as them.
+    async fn set_up(&mut self) {
+        let owner = json!({
+            "username": "owner", "email": "owner@example.invalid",
+            "password": random_secret(), "pin": "",
+        });
+        let (status, made) = self.send("POST", "/v1/auth/setup", &[], &owner).await;
+        assert_eq!(status, 201, "{made}");
+        self.session = made["data"]["token"].as_str().expect("token").to_owned();
+    }
+
     async fn send(
         &self,
         method: &str,
@@ -579,6 +608,69 @@ async fn the_broker_list_offers_every_broker_this_app_can_sign_in_to() {
     assert_eq!(row_of("groww")["native_connect_blockers"], json!([]));
     assert_eq!(row_of("else")["connectable"], false);
     assert_eq!(tools["brokers"].as_array().expect("rows").len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_python_the_lists_come_from_here() {
+    const LISTS: [&str; 3] = [BROKERS, ACCOUNTS, STATUS];
+    let (dir, upstox, clock) = (workspace(), Upstox::new().await, hands());
+    let mut desk = desk_over(dir.path(), &upstox, &clock, Arc::default(), None).await;
+    for list in LISTS {
+        assert_eq!(desk.get(list).await.0, 401, "{list}");
+    }
+    desk.set_up().await;
+
+    // Before there is a vault: the brokers, and no made-up empty list.
+    let (status, list) = desk.get(BROKERS).await;
+    assert_eq!(status, 200, "{list}");
+    for broker in desk.accounts.brokers() {
+        let row = row(&list["data"]["brokers"], broker.broker().code());
+        assert_eq!(row["connectable"], true, "{row}");
+        assert_eq!(
+            asked(row).len(),
+            row["auth_methods"].as_array().expect("ways").len()
+        );
+    }
+    for list in [ACCOUNTS, STATUS] {
+        let (status, body) = desk.get(list).await;
+        assert_eq!(status, 503, "{list}");
+        assert_eq!(body["error"], "account_setup_vault_closed");
+    }
+
+    // Setup's vault step, with no restart.
+    std::fs::write(dir.path().join("master_password"), random_secret()).expect("password");
+    let (status, list) = desk.get(ACCOUNTS).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list, json!({"status": "success", "data": {"accounts": []}}));
+    let (_, list) = desk.get(STATUS).await;
+    assert_eq!(list["data"]["accounts"], json!([]));
+    let summary = |total: u32, connected: u32| {
+        json!({"total": total, "connected": connected, "authenticated": connected,
+               "needs_reauth": total - connected})
+    };
+    assert_eq!(list["data"]["summary"], summary(0, 0));
+
+    desk.sign_in().await;
+    let (_, list) = desk.get(ACCOUNTS).await;
+    let account = &list["data"]["accounts"][0];
+    assert_eq!(account["account_id"], "main");
+    assert_eq!(account["label"], "Mine");
+    assert_eq!(account["has_session"], true);
+    assert!(!list.to_string().contains("tok-one"));
+    let (_, list) = desk.get(STATUS).await;
+    let account = &list["data"]["accounts"][0];
+    assert_eq!(account["broker_display"], "Upstox");
+    assert_eq!(account["connected"], true);
+    assert_eq!(account["error"], "");
+    assert_eq!(list["data"]["summary"], summary(1, 1));
+
+    // The session ends in the night; the account stays.
+    *clock.0.lock().expect("clock") += Duration::hours(18);
+    let (_, list) = desk.get(STATUS).await;
+    assert_eq!(list["data"]["accounts"][0]["needs_reauth"], true);
+    assert_eq!(list["data"]["summary"], summary(1, 0));
+    // What only Python has is still said to be missing.
+    assert_eq!(desk.get("/api/v1/broker/mcp").await.0, 503);
 }
 
 #[tokio::test(flavor = "multi_thread")]

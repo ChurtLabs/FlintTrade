@@ -3,7 +3,12 @@ name: Desk Installers
 # Builds the native desk's (apps/desk) unsigned installers: Windows x64
 # (NSIS setup .exe), Linux x64 (AppImage and .deb) and macOS (one .dmg each
 # for Apple Silicon and Intel), with one SHA256SUMS.txt over all of them.
-# Nothing is signed or notarised and no secret is read.
+# Nothing is signed or notarised and no secret is read. On a release tag,
+# GitHub also signs a proof of where the files were built, with its own
+# short-lived certificate, and all of them go on that tag's release page.
+# FlintTrade's updater installs nothing without that proof
+# (crates/update/src/proof.rs), which names this file: renaming it stops every
+# installed FlintTrade from updating.
 #
 # Runs only for a release tag or by hand, never on pull requests, merge
 # queues or pushes: macOS and Windows runners are scarce
@@ -11,8 +16,7 @@ name: Desk Installers
 # GITHUB_TOKEN, which starts no `release` workflow, so release-please.yml
 # dispatches this workflow on the new tag with its commit. A release
 # published by hand starts it through the `release` event. The installers
-# are uploaded as this run's artifacts; attaching them to the GitHub release
-# is a separate step.
+# are uploaded as this run's artifacts.
 #
 # The version comes from VERSION, the repository's version source. When a
 # tag is given it must be v<VERSION>, the run must be on that tag and the tag
@@ -260,3 +264,43 @@ jobs:
           name: flinttrade-desk-installers-${{ needs.validate.outputs.version }}
           path: dist-desk/*
           if-no-files-found: error
+
+  release:
+    name: Prove and attach to the release
+    needs: [validate, checksums]
+    # A release tag only: a branch's build has no release and is never proved.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Download the installers with SHA256SUMS.txt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flinttrade-desk-installers-${{ needs.validate.outputs.version }}
+          path: dist-desk
+
+      - name: Prove where the installers were built
+        id: proof
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist-desk/*
+
+      # Without --clobber: a file that is already there stays, and this fails.
+      - name: Attach the installers and their proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PROOF: ${{ steps.proof.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" != "v$VERSION" ]]; then
+            echo "This run is on $TAG, not v$VERSION." >&2
+            exit 1
+          fi
+          cp "$PROOF" "dist-desk/FlintTrade-Desk-${VERSION}.sigstore.json"
+          gh release upload "$TAG" dist-desk/* --repo "$GITHUB_REPOSITORY"

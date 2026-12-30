@@ -30,6 +30,8 @@ flinttrade-report = { path = "../report" }
 flinttrade-script = { path = "../script", default-features = false }
 # DuckDB keeps the downloaded candles.
 flinttrade-store = { workspace = true, features = ["backup", "duckdb"] }
+# New versions, and the way back.
+flinttrade-update = { workspace = true }
 flinttrade-strategy = { workspace = true }
 flinttrade-strategy-import = { path = "../strategy-import" }
 # The decision model's routes, address rules and order key.

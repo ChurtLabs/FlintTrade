@@ -16,11 +16,13 @@ authors = ["FlintTrade"]
 publisher = "FlintTrade"
 copyright = "Copyright FlintTrade contributors. Licensed under AGPL-3.0-only."
 category = "Finance"
-# The desk, and the engine it starts from beside it
-# (apps/desk/core/src/engine/launch.rs). No Python.
+# The desk, the engine it starts from beside it
+# (apps/desk/core/src/engine/launch.rs), and the program the engine tests a
+# Python strategy in, apart from the broker keys (crates/script). No Python.
 binaries = [
   { path = "flinttrade-desk", main = true },
   { path = "flinttrade-host", main = false },
+  { path = "flinttrade-script", main = false },
 ]
 # Paths below are relative to the repository root; the build script makes
 # them absolute. The AGPL is shipped as a file below, not shown as a

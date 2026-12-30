@@ -8,9 +8,9 @@
 //! made here is good in the Python and the other way round, so the two can
 //! serve different routes of one workspace.
 //!
-//! The Python keeps the routes that need what only it has: opening the vault
-//! (`setup/vault`, which unlocks the Python process itself) and the password
-//! reset by email. An account with an authenticator can't reset its password
+//! Where the Python runs, `setup/vault` belongs to it, because it unlocks the
+//! Python process itself ([`SETUP_VAULT_PATH`]). The password reset by email
+//! is always the Python's. An account with an authenticator can't reset its password
 //! there after signing in here, because the Python never saw the
 //! authenticator's secret: it refuses.
 //!
@@ -30,7 +30,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use flinttrade_store::account::{NewAccount, Standing, vault_open};
+use flinttrade_store::account::{
+    NewAccount, Standing, VaultPassword, keep_vault_password, vault_open,
+};
 use flinttrade_store::{AccountError, AccountStore, AuthState, AuthStateError};
 use http::{Method, StatusCode};
 use serde_json::{Map, Value, json};
@@ -53,11 +55,14 @@ struct Route {
     act: fn(&SignIn, &Request, f64) -> Answer,
 }
 
+/// The route that keeps the vault's password during setup.
+pub const SETUP_VAULT_PATH: &str = "/v1/auth/setup/vault";
+
 const MINUTE: u32 = 60;
 const HOUR: u32 = 3600;
 
 macro_rules! routes {
-    ($($method:ident $path:literal $budget:literal $most:literal per $window:ident => $act:ident;)*) => {
+    ($($method:ident $path:tt $budget:literal $most:literal per $window:ident => $act:ident;)*) => {
         const ROUTES: &[Route] = &[$(Route {
             method: Method::$method,
             path: $path,
@@ -73,6 +78,7 @@ routes! {
     GET "/v1/auth/status" "auth_status" 30 per MINUTE => status;
     POST "/v1/auth/setup" "auth_setup" 3 per MINUTE => setup;
     POST "/v1/auth/setup/resume" "auth_setup_resume" 5 per MINUTE => resume_setup;
+    POST SETUP_VAULT_PATH "auth_setup_vault" 5 per MINUTE => keep_vault;
     POST "/v1/auth/setup/complete" "auth_setup_complete" 10 per MINUTE => complete_setup;
     POST "/v1/auth/setup/reset" "auth_setup_reset" 3 per HOUR => reset;
     POST "/v1/auth/setup/regenerate-2fa" "auth_setup_regenerate_2fa" 3 per HOUR => replace_authenticator;
@@ -351,6 +357,36 @@ impl SignIn {
                 "username": username,
                 "expires_at": iso(expiry),
             }),
+        ))
+    }
+
+    /// Keeps the vault's password for a setup that is not finished. One that
+    /// is already there stays, and the answer never carries either.
+    fn keep_vault(&self, request: &Request, _now: f64) -> Answer {
+        let Some(token) = request.token() else {
+            return refuse(StatusCode::UNAUTHORIZED, "A setup session is required.");
+        };
+        self.check_setup_session(&token)?;
+        let password = text(&request.json_object(), "master_password");
+        let already = match keep_vault_password(&self.root, &password) {
+            Ok(VaultPassword::Kept) => false,
+            Ok(VaultPassword::AlreadyThere) => true,
+            Ok(VaultPassword::Unfit) => {
+                return refuse(
+                    StatusCode::BAD_REQUEST,
+                    "Enter a master password of at least 8 characters.",
+                );
+            }
+            Err(_) => {
+                return refuse(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The vault could not be opened.",
+                );
+            }
+        };
+        Ok(success(
+            StatusCode::OK,
+            json!({"opened": true, "already_present": already}),
         ))
     }
 

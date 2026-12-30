@@ -14,9 +14,12 @@ use anyhow::Result;
 use clap::Parser;
 use std::sync::Arc;
 
+use flinttrade_brokers::BrokerAccount;
 use flinttrade_brokers::delta::DeltaAccount;
+use flinttrade_brokers::dhan::DhanAccount;
 use flinttrade_brokers::groww::GrowwAccount;
 use flinttrade_brokers::indmoney::IndMoneyAccount;
+use flinttrade_brokers::kotakneo::KotakNeoAccount;
 use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
@@ -41,6 +44,7 @@ use flinttrade_host::results::ResultsRoutes;
 use flinttrade_host::signin::SignInRoutes;
 use flinttrade_host::strategy_tests::{Python, StrategyTests, script_program};
 use flinttrade_host::terminal::Terminal;
+use flinttrade_host::updates::{self, UpdateRoutes};
 use flinttrade_host::{Host, bind_loopback};
 use flinttrade_remote::{Gateway, GatewayConfig, PeerRule, RemoteAccess, RemoteDir};
 use flinttrade_report::{App, Reports};
@@ -107,6 +111,9 @@ impl Args {
 }
 
 fn main() -> ExitCode {
+    if let Some(done) = updates::helper_mode() {
+        return done;
+    }
     let args = Args::parse();
     if let Some(folder) = reports::folder() {
         flinttrade_report::crash::record_crashes(App::Engine, folder);
@@ -155,6 +162,7 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     // on Windows, where it can't, it takes them itself.
     if cfg!(unix) || args.command.is_empty() {
         let held = lease.insert(Arc::new(WorkspaceLease::acquire_to_run(&workspace)?));
+        updates::recover(&workspace, held)?;
         backups::finish_restore(&workspace, held);
     }
     let daily_backup = DailyBackup::of(&workspace);
@@ -204,16 +212,22 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     // Where Flask holds the workspace, it keeps the broker accounts too.
     let mut accounts = None;
     if let Some(lease) = lease.as_ref() {
+        let mut signed_in_here: Vec<Arc<dyn BrokerAccount>> = vec![
+            Arc::new(UpstoxAccount::live()?),
+            Arc::new(ZerodhaAccount::default()),
+            Arc::new(TradeSmartAccount::default()),
+            Arc::new(DeltaAccount::live()?),
+            Arc::new(GrowwAccount::live()?),
+            Arc::new(IndMoneyAccount::live()?),
+        ];
+        if alone {
+            // Flask signs in to these where it runs.
+            signed_in_here.push(Arc::new(DhanAccount::live()?));
+            signed_in_here.push(Arc::new(KotakNeoAccount::live()?));
+        }
         let (routes, over) = brokers::start(brokers::Wiring {
             lease: Arc::clone(lease),
-            brokers: vec![
-                Arc::new(UpstoxAccount::live()?),
-                Arc::new(ZerodhaAccount::default()),
-                Arc::new(TradeSmartAccount::default()),
-                Arc::new(DeltaAccount::live()?),
-                Arc::new(GrowwAccount::live()?),
-                Arc::new(IndMoneyAccount::live()?),
-            ],
+            brokers: signed_in_here,
             redirect: brokers::redirect(
                 std::env::var("FLINTTRADE_OAUTH_REDIRECT_URI").ok(),
                 public_port,
@@ -302,7 +316,11 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     )?);
     tokio::spawn(Arc::clone(&holidays).keep_loaded(Arc::clone(&prices)));
     if rust_sign_in {
-        host = host.with_sign_in(SignInRoutes::open(workspace.root())?);
+        let mut routes = SignInRoutes::open(workspace.root())?;
+        if alone {
+            routes = routes.without_flask();
+        }
+        host = host.with_sign_in(routes);
         println!("FLINTTRADE_HOST_RUST_SIGN_IN on");
     }
     if let (true, Some(flask)) = (rust_order_routes, flask) {
@@ -327,6 +345,9 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
         reports::folder().map(|folder| Sender::new(Reports::at(folder), reports::RECEIVER));
     if let Some(sender) = &sender {
         host = host.with_reports(ReportRoutes::new(&workspace, sender.clone()));
+    }
+    if alone {
+        host = host.with_updates(UpdateRoutes::new(&workspace));
     }
     host = host.with_address(AddressRoutes::new(&workspace, address::SERVICE));
     let server = tokio::spawn(host.serve(listener, receiver.clone()));
@@ -353,6 +374,8 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     println!("FLINTTRADE_HOST_READY listen={host_addr}");
     let backing_up = tokio::spawn(daily_backup.keep());
     let reporting = sender.map(|sender| tokio::spawn(sender.keep_sending()));
+    let started = tokio::spawn(updates::say_started(workspace.clone()));
+    let looking = alone.then(|| tokio::spawn(updates::keep_looking(workspace)));
 
     let code = if let Some(backend) = &mut backend {
         let status = tokio::select! {
@@ -371,6 +394,10 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     backing_up.abort();
     if let Some(reporting) = reporting {
         reporting.abort();
+    }
+    started.abort();
+    if let Some(looking) = looking {
+        looking.abort();
     }
     let _ = shutdown.send(true);
     let _ = server.await;

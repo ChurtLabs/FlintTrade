@@ -28,6 +28,7 @@ flinttrade-strategy = { path = "crates/strategy" }
 flinttrade-models = { path = "crates/models", default-features = false }
 # The Python extension needs only the SQLite stores: no DuckDB by default.
 flinttrade-store = { path = "crates/store", default-features = false }
+flinttrade-update = { path = "crates/update" }
 # flinttrade-core builds for wasm32-unknown-unknown, so these stay free of the
 # clock, threads, files and OS randomness: no default features where that
 # would pull any of them in.

@@ -71,6 +71,13 @@ impl Workspace {
         self.root.join(relative)
     }
 
+    /// The directory installers and the state of an update are kept in,
+    /// `<workspace>/updates`.
+    #[must_use]
+    pub fn updates_dir(&self) -> PathBuf {
+        self.root.join(UPDATES_DIR)
+    }
+
     /// The directory snapshots are kept in, `<workspace>/snapshots`.
     #[must_use]
     pub fn snapshots_dir(&self) -> PathBuf {
@@ -78,10 +85,17 @@ impl Workspace {
     }
 }
 
+/// The layout of the workspace's files. Raise it when a version writes a file
+/// the version before cannot read: going back a version then brings the older
+/// files back too.
+pub const DATA_FORMAT: u32 = 1;
+
 /// The snapshots directory's name inside the workspace.
 pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";
 /// The backups directory's name inside the workspace.
 pub(crate) const BACKUPS_DIR: &str = "backups";
+/// The updates directory's name inside the workspace.
+pub(crate) const UPDATES_DIR: &str = "updates";
 /// The folder of the optional Python download for scripts. It can be
 /// downloaded again, so neither a snapshot nor a backup copies it.
 pub const PYTHON_BOX_DIR: &str = "python-box";

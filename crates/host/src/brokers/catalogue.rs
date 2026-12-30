@@ -156,6 +156,17 @@ const BROKERS: &[Words] = &[
             ),
         ],
     },
+    Words {
+        code: "kotakneo",
+        name: "Kotak Neo",
+        exchanges: &["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"],
+        fixed_address: true,
+        ways: &[way(
+            "totp",
+            "PIN and one-time code",
+            "Enter the access token from Trade API in the Neo app, your mobile number and client code, your PIN and the code your authenticator app shows now. FlintTrade does not keep the PIN.",
+        )],
+    },
 ];
 
 fn words(code: &str) -> Option<&'static Words> {
@@ -179,6 +190,8 @@ fn field_words(name: &str) -> (&str, &'static str) {
         "api_secret" => ("API secret", ""),
         "access_token" => ("Access token", ""),
         "client_id" => ("Client ID", ""),
+        "mobile_number" => ("Mobile number", ""),
+        "ucc" => ("Client code", "Your UCC, in your profile in the Neo app."),
         "totp" => ("6-digit one-time code", ""),
         "mpin" => ("PIN", "Asked for at each sign-in, and never kept."),
         "environment" => (

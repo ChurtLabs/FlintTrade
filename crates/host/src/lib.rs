@@ -43,6 +43,7 @@ pub mod results;
 pub mod signin;
 pub mod strategy_tests;
 pub mod terminal;
+pub mod updates;
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -73,6 +74,7 @@ use crate::results::ResultsRoutes;
 use crate::signin::SignInRoutes;
 use crate::strategy_tests::StrategyTests;
 use crate::terminal::{Route, Terminal};
+use crate::updates::UpdateRoutes;
 
 /// What the host answers with.
 #[derive(Clone)]
@@ -87,6 +89,7 @@ pub struct Host {
     sign_in: Option<Arc<SignInRoutes>>,
     recorder: Option<RecorderRoutes>,
     brokers: Option<Arc<BrokerRoutes>>,
+    updates: Option<Arc<UpdateRoutes>>,
     listed: Option<ListedRoutes>,
     history: Option<HistoryRoutes>,
     daily: Option<DailyRoutes>,
@@ -118,6 +121,7 @@ impl Host {
             sign_in: None,
             recorder: None,
             brokers: None,
+            updates: None,
             listed: None,
             history: None,
             daily: None,
@@ -172,6 +176,13 @@ impl Host {
     #[must_use]
     pub fn upstream(&self) -> Upstream {
         self.upstream.clone()
+    }
+
+    /// Serves the update routes too.
+    #[must_use]
+    pub fn with_updates(mut self, routes: UpdateRoutes) -> Self {
+        self.updates = Some(Arc::new(routes));
+        self
     }
 
     /// Serves the live price routes from `prices` too.
@@ -254,7 +265,7 @@ impl Host {
         request.headers_mut().remove(LINK_HEADER);
         // Before the engine, which would hand a mode change on to Flask.
         if let Some(sign_in) = &self.sign_in
-            && SignInRoutes::serves(request.method(), request.uri().path())
+            && sign_in.serves(request.method(), request.uri().path())
         {
             return sign_in.handle(request, peer).await;
         }
@@ -272,6 +283,11 @@ impl Host {
             && ReportRoutes::serves(request.uri().path())
         {
             return reports.handle(request, peer).await;
+        }
+        if let Some(updates) = &self.updates
+            && UpdateRoutes::serves(request.uri().path())
+        {
+            return updates.handle(request, peer).await;
         }
         if let Some(address) = &self.address
             && AddressRoutes::serves(request.uri().path())

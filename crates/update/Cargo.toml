@@ -1,0 +1,36 @@
+[package]
+name = "flinttrade-update"
+description = "Finds a new FlintTrade on GitHub, proves GitHub's release workflow built it, installs it, and goes back to the version before"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flinttrade-core = { workspace = true }
+flinttrade-store = { workspace = true, features = ["backup"] }
+# Already in the lock, with the same rustls and system certificates.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+semver = "1.0.28"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "=0.11.3"
+# The Sigstore project's own Rust code. It checks the proof GitHub attaches to
+# each installer; `tuf` keeps the keys it trusts current.
+sigstore-trust-root = { version = "=0.18.0", default-features = false, features = ["tuf", "rustls", "aws-lc-rs"] }
+sigstore-types = "=0.18.0"
+sigstore-verify = { version = "=0.18.0", default-features = false, features = ["rustls", "aws-lc-rs"] }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { version = "1.54.2", features = ["time"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt"] }

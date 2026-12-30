@@ -17,8 +17,8 @@
 //! Both need a [`WorkspaceLease`], so neither can run while a backend has the
 //! workspace open.
 //!
-//! Left out of a snapshot: the `snapshots` and `backups` directories, `logs`, lock
-//! files, and SQLite's `-wal`, `-shm` and `-journal` files, whose contents
+//! Left out of a snapshot: the `snapshots`, `backups` and `updates`
+//! directories, `logs`, lock files, and SQLite's `-wal`, `-shm` and `-journal` files, whose contents
 //! the online backup already folds into each database.
 
 use std::collections::BTreeSet;
@@ -34,18 +34,24 @@ use time::macros::format_description;
 use crate::lease::WorkspaceLease;
 use crate::sqlite;
 use crate::swap::{self, Change};
-use crate::workspace::{BACKUPS_DIR, PYTHON_BOX_DIR, SNAPSHOTS_DIR};
+use crate::workspace::{BACKUPS_DIR, PYTHON_BOX_DIR, SNAPSHOTS_DIR, UPDATES_DIR};
 
 /// The manifest's file name inside a snapshot.
 const MANIFEST: &str = "manifest.json";
 /// The manifest format this code writes and reads.
 const FORMAT: u32 = 1;
-/// Top-level workspace entries neither a snapshot nor a backup copies.
-const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, BACKUPS_DIR, "logs", PYTHON_BOX_DIR];
 /// The recorded prices and the downloaded ones. They can be many gigabytes,
 /// and no migration changes them, so a snapshot leaves them out. A backup
 /// takes them when asked for prices.
 const PRICES: [&str; 2] = ["recordings", "candles"];
+/// Top-level workspace entries neither a snapshot nor a backup copies.
+const SKIPPED_TOP: &[&str] = &[
+    SNAPSHOTS_DIR,
+    BACKUPS_DIR,
+    UPDATES_DIR,
+    "logs",
+    PYTHON_BOX_DIR,
+];
 /// File-name endings a snapshot leaves out: locks and SQLite sidecars.
 const SKIPPED_SUFFIXES: &[&str] = &[".lock", "-wal", "-shm", "-journal"];
 
@@ -132,6 +138,9 @@ struct Manifest {
     tag: String,
     created_utc: String,
     files: Vec<SnapshotFile>,
+    /// Files that were there and are not in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left_out: Vec<String>,
 }
 
 /// A complete snapshot of a workspace.
@@ -142,6 +151,7 @@ pub struct Snapshot {
     tag: String,
     created_utc: String,
     files: Vec<SnapshotFile>,
+    left_out: Vec<String>,
 }
 
 /// What a restore did.
@@ -165,6 +175,20 @@ impl Snapshot {
     /// special file, or a copy fails. A failed snapshot leaves only a hidden
     /// partial directory behind, which [`Snapshot::list`] ignores.
     pub fn take(lease: &WorkspaceLease, tag: &str) -> Result<Self, SnapshotError> {
+        Self::take_without(lease, tag, &|_| false)
+    }
+
+    /// [`Snapshot::take`], leaving out the files `skip` names by their path in
+    /// the workspace. A restore leaves those as it finds them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Snapshot::take`].
+    pub fn take_without(
+        lease: &WorkspaceLease,
+        tag: &str,
+        skip: &dyn Fn(&str) -> bool,
+    ) -> Result<Self, SnapshotError> {
         check_tag(tag)?;
         let workspace = lease.workspace();
         let dir = workspace.snapshots_dir();
@@ -186,9 +210,19 @@ impl Snapshot {
         create_private_dir(&staging)?;
 
         let mut files = Vec::new();
+        let mut left_out = Vec::new();
+        let mut links = Vec::new();
         for relative in snapshot_files(workspace.root(), &mut |path| {
+            if skip(&slash_path(path)) {
+                links.push(slash_path(path));
+                return Ok(());
+            }
             Err(SnapshotError::Unsupported(workspace.root().join(path)))
         })? {
+            if skip(&slash_path(&relative)) {
+                left_out.push(slash_path(&relative));
+                continue;
+            }
             let source = workspace.root().join(&relative);
             let target = staging.join(&relative);
             if let Some(parent) = target.parent() {
@@ -215,11 +249,13 @@ impl Snapshot {
             });
         }
 
+        left_out.append(&mut links);
         let manifest = Manifest {
             format: FORMAT,
             tag: tag.to_owned(),
             created_utc: created_utc.clone(),
             files,
+            left_out,
         };
         let manifest_path = staging.join(MANIFEST);
         write_private(
@@ -236,6 +272,7 @@ impl Snapshot {
             tag: manifest.tag,
             created_utc,
             files: manifest.files,
+            left_out: manifest.left_out,
         })
     }
 
@@ -303,6 +340,7 @@ impl Snapshot {
             tag: manifest.tag,
             created_utc: manifest.created_utc,
             files: manifest.files,
+            left_out: manifest.left_out,
         })
     }
 
@@ -387,11 +425,16 @@ impl Snapshot {
         self.verify()?;
         let root = lease.workspace().root();
         let listed: BTreeSet<&str> = self.files.iter().map(|file| file.path.as_str()).collect();
+        let stays: BTreeSet<&str> = self.left_out.iter().map(String::as_str).collect();
         let mut to_replace: BTreeSet<PathBuf> = BTreeSet::new();
         for relative in snapshot_files(root, &mut |path| {
+            if stays.contains(slash_path(path).as_str()) {
+                return Ok(());
+            }
             Err(SnapshotError::Unsupported(root.join(path)))
         })? {
-            if !listed.contains(slash_path(&relative).as_str()) {
+            let path = slash_path(&relative);
+            if !listed.contains(path.as_str()) && !stays.contains(path.as_str()) {
                 to_replace.insert(relative);
             }
         }
