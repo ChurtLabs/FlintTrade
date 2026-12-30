@@ -686,6 +686,10 @@ pub mod desk {
     pub const WIDGET_SCANNER: &str = "Scanner";
     /// The heatmap widget.
     pub const WIDGET_HEATMAP: &str = "Heatmap";
+    /// The overnight risk widget.
+    pub const WIDGET_OVERNIGHT: &str = "Overnight risk";
+    /// The covered calls widget.
+    pub const WIDGET_COVERED: &str = "Covered calls";
     /// The assistant widget.
     pub const WIDGET_ASSISTANT: &str = "Assistant";
     /// The pomodoro timer widget.
@@ -6870,8 +6874,8 @@ pub mod company {
     /// An index is chosen.
     pub const PICK: &str = "Pick a share";
     /// How to.
-    pub const PICK_DETAIL: &str = "Choose a share in a watchlist, a chart or the option chain on \
-        this widget's colour. An index has no company to show.";
+    pub const PICK_DETAIL: &str = "Type its code above, or choose one in a watchlist or a chart on \
+        this widget's link colour. An index has no company to show.";
     /// While the first answer is on its way.
     pub const READING: &str = "Reading…";
     /// While NSE's files are on their way.
@@ -7471,6 +7475,224 @@ pub mod scanner {
     pub const NOTHING_DETAIL: &str = "None fits it at the moment.";
     /// Why, with a filter on.
     pub const NOTHING_FILTERED_DETAIL: &str = "None fits it and your filter at the moment.";
+}
+
+/// Words for the overnight risk widget.
+pub mod overnight_gap {
+    /// Bought, and held overnight.
+    pub const BOUGHT: &str = "Holding";
+    /// Sold, and held overnight.
+    pub const SOLD: &str = "Short";
+    /// The box for what the person can lose.
+    pub const BEAR: &str = "Most you can lose, ₹";
+    /// It holds no amount.
+    pub const BAD_AMOUNT: &str = "Type an amount above zero.";
+    /// Sized by the night one in twenty passed.
+    pub const BY_BAD: &str = "One night in 20";
+    /// Sized by the worst night read.
+    pub const BY_WORST: &str = "The worst night";
+
+    /// Beside the number of shares.
+    #[must_use]
+    pub fn at_most(loss: &str, percent: &str, falls: bool) -> String {
+        let way = if falls { "lower" } else { "higher" };
+        format!("shares lose about {loss} if it opens {percent} {way}")
+    }
+    /// The amount covers no share.
+    pub const NOT_ONE: &str = "Not one share fits that amount.";
+    /// No night went against the position that often.
+    #[must_use]
+    pub fn never_that_bad(nights: &str) -> String {
+        format!(
+            "In {nights} nights it seldom opened against you, so the usual bad night gives no \
+             size. Choose the worst night."
+        )
+    }
+    /// How many lots of its future that is.
+    #[must_use]
+    pub fn lots(lots: &str, lot: &str) -> String {
+        format!("That covers {lots} lots of its future, at {lot} shares a lot.")
+    }
+    /// One lot is more than that.
+    #[must_use]
+    pub fn under_a_lot(lot: &str) -> String {
+        format!("That is less than one lot of its future, which is {lot} shares.")
+    }
+
+    /// The price the figures are worked out at.
+    pub const PRICE: &str = "Price";
+    /// It is live.
+    pub const PRICE_NOW: &str = "now";
+    /// It is the last close read.
+    #[must_use]
+    pub fn price_of(day: &str) -> String {
+        format!("close of {day}")
+    }
+    /// The middle night.
+    pub const USUAL: &str = "Usual night";
+    /// Which way.
+    pub const EITHER_WAY: &str = "up or down";
+    /// The bad one.
+    pub const BAD: &str = "One night in 20";
+    /// What it means.
+    pub const OR_WORSE: &str = "or worse";
+    /// The worst one.
+    pub const WORST: &str = "Worst night";
+    /// What its options are priced for.
+    pub const EXPECTED: &str = "Options expect";
+    /// By when, and how sure.
+    pub const EXPECTED_MEANS: &str = "in a day, two days in three";
+
+    /// How many nights were read.
+    #[must_use]
+    pub fn counted(nights: &str) -> String {
+        format!("From the opening prices of the last {nights} trading days.")
+    }
+    /// Nights left out.
+    #[must_use]
+    pub fn odd(days: &str) -> String {
+        format!(
+            "Left out as they look like a split, a bonus or a demerger, not a loss: {days}. If \
+             one was a real fall, the worst night is worse than shown."
+        )
+    }
+    /// A stop does not help.
+    pub const STOP_NOTE: &str = "A stop doesn't protect you here: after a jump it sells at the \
+        opening price, not at its own. A worse night than any of these can come.";
+    /// Shares can't be sold short overnight.
+    pub const SOLD_NOTE: &str = "Shares can't be sold short overnight. This is for its future, \
+        which trades in whole lots.";
+
+    /// Without the engine.
+    pub const NEEDS_ENGINE: &str = "Not signed in to the engine";
+    /// How to.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to read past prices.";
+    /// No share is chosen.
+    pub const PICK: &str = "Choose a share";
+    /// How to.
+    pub const PICK_DETAIL: &str = "Type its code above to see how far it can jump overnight. On a \
+        link colour, a click in a watchlist or the scanner of that colour works too.";
+    /// While they are read.
+    pub const READING: &str = "Reading its past prices…";
+    /// Too few.
+    pub const TOO_NEW: &str = "Too few days to say";
+    /// Why.
+    pub const TOO_NEW_DETAIL: &str = "It has traded for less than about three months, which is too \
+        short to know a bad night.";
+    /// They could not be read now.
+    pub const LATER: &str = "Couldn't read its past prices now";
+    /// What happens.
+    pub const LATER_DETAIL: &str = "Their source is busy or not answering. This tries again by \
+        itself.";
+    /// They can't be read.
+    pub const NEVER: &str = "No past prices for this share";
+    /// Why.
+    pub const NEVER_DETAIL: &str =
+        "Their source doesn't know it, or your sign-in doesn't allow it.";
+}
+
+/// Words for the box a widget about one share asks for its code in.
+pub mod share_box {
+    /// In the empty box.
+    pub const HINT: &str = "Type a share's code, such as TCS, and press Enter";
+    /// It can't be one.
+    pub const NOT_A_CODE: &str = "That is not a share's code.";
+}
+
+/// Words for the covered calls widget.
+pub mod covered {
+    /// The held shares' heading.
+    pub const HOLDINGS: &str = "Your shares";
+    /// The share.
+    pub const SHARE: &str = "Share";
+    /// How many are held.
+    pub const HELD: &str = "Held";
+    /// How many are free.
+    pub const FREE: &str = "Free";
+    /// The option's strike.
+    pub const STRIKE: &str = "Strike";
+    /// Its price.
+    pub const PRICE: &str = "Bid";
+    /// Nobody bids now.
+    pub const LAST_TRADE: &str = "last trade";
+    /// What it pays.
+    pub const YOU_GET: &str = "You get";
+    /// The gain when the shares go.
+    pub const IF_SOLD: &str = "Gain if sold";
+    /// How likely that is, under the gain.
+    #[must_use]
+    pub fn likely(percent: &str) -> String {
+        format!("{percent} likely")
+    }
+    /// A figure is not known.
+    pub const NOT_KNOWN: &str = "chance not known";
+    /// Puts the call in the basket.
+    pub const ADD: &str = "Add";
+    /// Its column.
+    pub const BASKET: &str = "Basket";
+
+    /// The calls' heading.
+    #[must_use]
+    pub fn against(lots: &str, lot: &str) -> String {
+        let word = if lots == "1" { "lot" } else { "lots" };
+        format!("Covers {lots} {word} of {lot}")
+    }
+    /// Too few free shares.
+    #[must_use]
+    pub fn too_few(lot: &str, short: &str) -> String {
+        format!(
+            "One lot is {lot} shares: you need {short} more free ones to cover a call. The figures \
+             below are for one lot."
+        )
+    }
+    /// Every free share already covers a call.
+    pub const ALL_COVERED: &str = "Calls already sold or in the basket take all the lots your free \
+        shares cover, so another would not be covered. The figures below are for one lot.";
+    /// Some of them do.
+    #[must_use]
+    pub fn already(shares: &str) -> String {
+        format!("Another {shares} shares cover calls already sold or in the basket.")
+    }
+    /// The account's positions can't be read.
+    pub const NO_POSITIONS: &str = "Your positions can't be read now, so calls you already sold are \
+        not counted.";
+    /// The share isn't held.
+    #[must_use]
+    pub fn not_held(share: &str, lot: &str) -> String {
+        format!(
+            "This account holds no {share}, so a sold call would not be covered. The figures below \
+             are for one lot of {lot}."
+        )
+    }
+    /// What the columns mean.
+    pub const MEANS: &str = "You get: what the call pays, also as a part of the shares' value. Gain \
+        if sold: with that, if the shares go at the strike, and about how likely the price ends \
+        above it. Before charges.";
+    /// What it costs.
+    pub const RISK: &str = "Above the strike the gain is no longer yours, and stock options settle \
+        in shares: they must be free in your account at expiry. Below it you keep the shares and \
+        their loss.";
+    /// The broker's margin.
+    pub const MARGIN: &str = "The broker still blocks margin for a sold call. Holding the shares \
+        doesn't lower it unless they are pledged, and pledged shares can't be delivered.";
+
+    /// Without the engine.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in under Settings, System to read your shares.";
+    /// The account holds none.
+    pub const NO_SHARES: &str = "No shares to write calls against";
+    /// Why.
+    pub const NO_SHARES_DETAIL: &str = "This account holds no NSE or BSE shares.";
+    /// None is chosen.
+    pub const PICK: &str = "Click a share to see the calls you could sell against it.";
+    /// Its options are on their way, or there are none.
+    pub const NO_OPTIONS: &str = "No option prices for this share yet";
+    /// Why.
+    pub const NO_OPTIONS_DETAIL: &str = "They are being read, or it has no options. Prices come \
+        from Upstox, so an account must be signed in.";
+    /// Nothing has come for any strike.
+    pub const NO_PRICES: &str = "Waiting for the calls' prices…";
+    /// No strike above the price has one.
+    pub const NO_CALLS: &str = "No call above the price has a buyer or a trade today.";
 }
 
 /// Words for testing a strategy on past prices.
@@ -11781,6 +12003,8 @@ mod tests {
             desk::WIDGET_SCANNER,
             desk::WIDGET_BRIEF,
             desk::WIDGET_HEATMAP,
+            desk::WIDGET_OVERNIGHT,
+            desk::WIDGET_COVERED,
             desk::WIDGET_ASSISTANT,
             desk::WIDGET_POMODORO,
             desk::WIDGET_CALCULATOR,

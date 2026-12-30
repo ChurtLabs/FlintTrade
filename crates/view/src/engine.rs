@@ -1265,7 +1265,8 @@ pub struct PriceQuote {
 /// IV and an option's Greeks, as the broker sends them; not money.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PriceGreeks {
-    /// Implied volatility.
+    /// Implied volatility as a fraction, 0.134 for 13.4 %: what Upstox
+    /// streams (its option chain request answers in percent).
     pub iv: f64,
     /// Delta.
     pub delta: f64,

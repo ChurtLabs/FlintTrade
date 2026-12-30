@@ -57,6 +57,9 @@ use source::{Control, Ended, Event, Pilot, Stage, Wake};
 /// while the prices run.
 const SWEEP: Duration = Duration::from_secs(5);
 
+/// The least time between two batches of prices: one frame at 60 a second.
+const FRAME: Duration = Duration::from_millis(16);
+
 /// The live prices, one per desk.
 pub struct LiveFeed {
     practice: Entity<PracticeDesk>,
@@ -220,11 +223,24 @@ impl LiveFeed {
         logbook::note("prices: started");
         let market = self.market.clone();
         let events_task = cx.spawn(async move |this, cx| {
-            while let Ok(event) = arrivals.recv().await {
-                let applied = this.update(cx, |this, cx| this.take(event, &market, cx));
+            let mut held = None;
+            while let Some(first) = match held.take() {
+                Some(event) => Some(event),
+                None => arrivals.recv().await.ok(),
+            } {
+                let (batch, rest) = source::together(first, || arrivals.try_recv().ok());
+                held = rest;
+                // One update, so the widgets draw once for all of it.
+                let applied = this.update(cx, |this, cx| {
+                    for event in batch {
+                        this.take(event, &market, cx);
+                    }
+                });
                 if applied.is_err() {
                     break;
                 }
+                // What comes meanwhile goes together.
+                cx.background_executor().timer(FRAME).await;
             }
             let _ = this.update(cx, |this, cx| {
                 // The thread ended by itself: a fresh start needs Practice

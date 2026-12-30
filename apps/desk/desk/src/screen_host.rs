@@ -174,114 +174,56 @@ impl<P: ScreenPanel> Feed for Entity<P> {
     }
 }
 
-/// The feed of `panel`, when an NSH screen draws it.
+/// The feed of `panel`, when an NSH screen draws it. A widget left out here
+/// would still draw, on a surface of its own with a window's ground.
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
-        agent, assistant, automation, basket, calculator, chain, chart, coming, depth, heatmap,
-        news, open_interest, orders, payoff, pnl, pomodoro, portfolio, positions, safety, scalper,
-        straddle, strategy, ticket, video, watchlists,
+        agent, assistant, automation, basket, brief, calculator, chain, chart, coming, company,
+        covered_calls, depth, heatmap, news, open_interest, orders, overnight_risk, payoff, pnl,
+        pomodoro, portfolio, positions, safety, scalper, scanner, straddle, strategy, ticket,
+        video, watchlists,
     };
-    let view = panel.view();
-    let view = match view.downcast::<positions::PositionsPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<portfolio::PortfolioPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<orders::OrdersPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<pnl::PnlPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<safety::SafetyPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<news::NewsPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<calculator::CalculatorPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<pomodoro::PomodoroPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<watchlists::WatchlistsPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<heatmap::HeatmapPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<payoff::PayoffPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<strategy::StrategyPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<depth::DepthPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<open_interest::OpenInterestPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<basket::BasketPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<straddle::StraddlePanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<chart::ChartPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<scalper::ScalperPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<chain::ChainPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<assistant::AssistantPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<ticket::TicketPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<automation::AutomationPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<agent::AgentPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    let view = match view.downcast::<video::VideoPanel>() {
-        Ok(e) => return Some(Rc::new(e)),
-        Err(view) => view,
-    };
-    match view.downcast::<coming::ComingPanel>() {
-        Ok(e) => Some(Rc::new(e)),
-        Err(_) => None,
+    macro_rules! first_of {
+        ($view:expr; $($panel:ty),+ $(,)?) => {{
+            let view = $view;
+            $(let view = match view.downcast::<$panel>() {
+                Ok(e) => return Some(Rc::new(e)),
+                Err(view) => view,
+            };)+
+            let _ = view;
+            None
+        }};
     }
+    first_of!(panel.view(); agent::AgentPanel,
+        assistant::AssistantPanel,
+        automation::AutomationPanel,
+        basket::BasketPanel,
+        brief::BriefPanel,
+        calculator::CalculatorPanel,
+        chain::ChainPanel,
+        chart::ChartPanel,
+        coming::ComingPanel,
+        company::CompanyPanel,
+        covered_calls::CoveredCallsPanel,
+        depth::DepthPanel,
+        heatmap::HeatmapPanel,
+        news::NewsPanel,
+        open_interest::OpenInterestPanel,
+        orders::OrdersPanel,
+        overnight_risk::OvernightRiskPanel,
+        payoff::PayoffPanel,
+        pnl::PnlPanel,
+        pomodoro::PomodoroPanel,
+        portfolio::PortfolioPanel,
+        positions::PositionsPanel,
+        safety::SafetyPanel,
+        scalper::ScalperPanel,
+        scanner::ScannerPanel,
+        straddle::StraddlePanel,
+        strategy::StrategyPanel,
+        ticket::TicketPanel,
+        video::VideoPanel,
+        watchlists::WatchlistsPanel,)
 }
 
 /// The theme token of link colour `colour` ([`theme::link_token`]), none
@@ -381,6 +323,28 @@ mod tests {
                 text: w::NOT_READ.to_owned()
             }
         );
+    }
+
+    /// Every widget an NSH screen draws is fed by the desk's own surface.
+    #[::core::prelude::v1::test]
+    fn every_widget_with_a_screen_has_its_feed() {
+        let here = include_str!("screen_host.rs");
+        let fed = here
+            .split_once("first_of!(panel.view();")
+            .and_then(|(_, rest)| rest.split_once(")\n}"))
+            .expect("the list")
+            .0;
+        let panels = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/panels");
+        let mut seen = 0;
+        for file in std::fs::read_dir(panels).expect("the panels") {
+            let source = std::fs::read_to_string(file.expect("a file").path()).expect("source");
+            for rest in source.split("impl ScreenPanel for ").skip(1) {
+                let name = rest.split_whitespace().next().expect("a name");
+                assert!(fed.contains(&format!("::{name},")), "{name} has no feed");
+                seen += 1;
+            }
+        }
+        assert!(seen > 20, "{seen}");
     }
 
     #[::core::prelude::v1::test]

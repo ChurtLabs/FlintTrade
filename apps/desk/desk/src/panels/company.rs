@@ -23,7 +23,7 @@ use flinttrade_core::Decimal;
 use flinttrade_screens::tracking::{
     Action, Screen, Tone,
     board::{Cell, Column, Table},
-    page::{BarRow, Look, Page, Part as Block, Tile},
+    page::{BarRow, Look, NotedField, Page, Part as Block, Tile},
 };
 use flinttrade_view::company::{
     CompanyEvent, CompanyEvents, CompanyResults, DeliveryDays, Every, crore, day, grown,
@@ -42,6 +42,7 @@ use serde_json::Value;
 use time::Date;
 
 use super::WidgetHandles;
+use super::share_box::{ShareBox, share_on_link};
 use crate::{
     engine::{
         EngineLink, Reader,
@@ -163,6 +164,7 @@ pub struct CompanyPanel {
     every: Every,
     /// What it shows; kept when it is unlinked.
     share: Option<Share>,
+    share_box: ShareBox,
     /// The link generation and the share `known` was read for.
     read_for: Option<(u64, Share)>,
     known: Known,
@@ -197,7 +199,8 @@ fn read(reader: &Reader, share: Share, ask: Ask) -> Result<Answer, LinkError> {
 
 /// The share an instrument shows the company of: itself, or the one its
 /// contract is written on.
-fn share_of(instrument: Instrument) -> Option<Share> {
+#[must_use]
+pub fn share_of(instrument: Instrument) -> Option<Share> {
     instrument
         .as_share()
         .or_else(|| instrument.written_on()?.share())
@@ -223,6 +226,7 @@ impl CompanyPanel {
             tab: saved_as(saved, "tab").unwrap_or_default(),
             every: Every::default(),
             share: saved_as(saved, "share"),
+            share_box: ShareBox::default(),
             read_for: None,
             known: Known::default(),
             asked: HashMap::new(),
@@ -386,6 +390,14 @@ impl CompanyPanel {
         }
     }
 
+    /// Shows the share typed, here and on the widget's colour.
+    fn show_share(&mut self, share: Share, cx: &mut Context<'_, Self>) {
+        self.share = Some(share);
+        share_on_link(&self.h, self.link, share, cx);
+        self.h.save.update(cx, |_, cx| cx.notify());
+        self.follow(cx);
+    }
+
     fn sight(&self, cx: &App) -> Sight {
         if self.engine.read(cx).reader().is_none() {
             return Sight::NoEngine;
@@ -412,10 +424,19 @@ fn sign(value: Option<Decimal>) -> Tone {
     }
 }
 
-/// The widget's page on `today`.
+/// The widget's page on `today`, with the box that asks for a share, if any.
 #[must_use]
-pub fn page(sight: &Sight, shown: Tab, every: Every, today: Date) -> Page {
+pub fn page(
+    sight: &Sight,
+    shown: Tab,
+    every: Every,
+    today: Date,
+    asked: Option<NotedField>,
+) -> Page {
     let mut b = Builder::widget();
+    if let Some(asked) = asked.filter(|_| *sight != Sight::NoEngine) {
+        b.pair("share", vec![asked]);
+    }
     let (share, known) = match sight {
         Sight::NoEngine => {
             b.empty("nothing", w::NEEDS_ENGINE, w::NEEDS_ENGINE_DETAIL);
@@ -780,10 +801,15 @@ impl ScreenPanel for CompanyPanel {
             self.tab,
             self.every,
             now_ist().date(),
+            self.share_box.needed(self.link, self.share),
         )))
     }
 
     fn act(&mut self, action: Action, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(share) = self.share_box.act(&action) {
+            self.show_share(share, cx);
+        }
+        cx.notify();
         let Action::Press { id } = action else {
             return;
         };
@@ -860,6 +886,10 @@ mod tests {
     use crate::underlying::Underlying;
     use flinttrade_view::company::{DeliveryDay, PeriodResult, PriceBand, Surveillance};
     use time::Month;
+
+    fn page(sight: &Sight, shown: Tab, every: Every, today: Date) -> Page {
+        super::page(sight, shown, every, today, None)
+    }
 
     fn today() -> Date {
         Date::from_calendar_date(2026, Month::December, 30).expect("day")

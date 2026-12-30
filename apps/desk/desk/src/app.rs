@@ -1258,6 +1258,8 @@ fn register_panels(desk: &Entity<Desk>, cx: &mut App) {
         WidgetKind::Brief,
         WidgetKind::Scanner,
         WidgetKind::Heatmap,
+        WidgetKind::OvernightRisk,
+        WidgetKind::CoveredCalls,
         WidgetKind::Assistant,
         WidgetKind::Pomodoro,
         WidgetKind::Calculator,

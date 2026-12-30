@@ -997,6 +997,8 @@ same model whichever broker the engine's feed comes from. Only Upstox is
 read for now; with another broker connected and no Upstox account a notice
 says "Live prices come from Upstox for now. Connect Upstox in Brokers."
 
+- **How often it is drawn.** Prices that arrive together are drawn together, at
+  most once a frame. None is skipped: each one still reaches the candles.
 - **What is read.** The NIFTY 50 index, the nearest NIFTY future (the
   desk's future), the spot and nearest future of any other index or share
   whose options the desk shows and, on the nearest option expiry, the calls
@@ -1270,10 +1272,10 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
-  Morning brief, Scanner, Heatmap
+  Morning brief, Scanner, Heatmap, Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Automation, Agent
-- **Tools:** Basket, Payoff, Strategy builder, P&L dashboard
+- **Tools:** Basket, Payoff, Strategy builder, Covered calls, P&L dashboard
 
 Every widget is built. A layout saved with a placeholder for a widget that
 was not built then (the calculator, open interest, positions and the like,
@@ -1451,6 +1453,21 @@ its link colour and its own settings in the saved layout.
   minutes while the market is closed. It says how many shares were not ranked
   and why, a price at its day's limit, and what could not be read. This is
   not the watchlists' scan view, which looks for a candle pattern in a list.
+- **Overnight risk.** How far the share on the widget's link colour opened
+  from the close before, over about the last 400 days, and how many shares
+  keep a bad night within the amount typed: the night one in 20 passed, or the
+  worst. It works for shares held and for a future sold, says the lots that
+  is, and shows the one-day move the share's options are priced for. Jumps
+  over 20% are most likely a split or a bonus, so they are left out and named.
+  It says that a stop does not help against a jump. It places no order. With
+  no share on the link colour, a box takes a share's code; Company has the
+  same one.
+- **Covered calls.** The calls that could be sold against the shares an
+  account holds, in whole lots and only for free shares (pledged ones and
+  those on their way can't be delivered). Each strike above the price shows
+  the bid, what all the lots pay, the gain if the shares go at the strike and
+  about how likely that is. **Add** puts the call in the basket; it is placed
+  from there, through the same checks as every order.
 - **Heatmap.** One tile per symbol, coloured by the change from the previous
   close in seven steps of the theme's colours, of NIFTY's future
   and every share on the watchlists, or of one watchlist (a scan view's matches included). In Practice with
