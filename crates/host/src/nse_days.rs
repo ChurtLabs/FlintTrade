@@ -13,16 +13,19 @@
 //! never downloaded, one file for the whole market. A day whose file could
 //! not be had is named in the answer as missing, never given as zero.
 
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use flinttrade_core::Decimal;
 use flinttrade_core::codes::Exchange;
-use flinttrade_core::data::nse_delivery::{self, Delivery};
+use flinttrade_core::data::nse_delivery::{self, Delivery, ShareCloses};
 use flinttrade_core::data::nse_events::{self, Event, EventKind, Term, Terms};
 use flinttrade_core::data::nse_settlement::{self, Settlement};
+use flinttrade_core::instrument::symbol::normalise_symbol;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::nse_daily::DailyFileError;
 use flinttrade_engine::Response as Answer;
@@ -66,6 +69,8 @@ const MADE_FROM: Time = time!(18:00);
 const LATE: i64 = 2;
 /// The most days before an expiry its last trading day is looked for.
 const LOOK_BACK: u8 = 10;
+/// How many days before a corporate action NSE has told of it.
+const TOLD_BEFORE: time::Duration = time::Duration::days(7);
 /// The wait after each file.
 const PACE: Duration = Duration::from_millis(250);
 
@@ -387,6 +392,24 @@ impl<T: Daily> Figures<T> {
 }
 
 impl<const BSE: bool> Figures<Settling<BSE>> {
+    /// The settlement prices of `contracts` on `day`, of those that have one.
+    async fn settled(&self, contracts: Vec<String>, day: Date) -> BTreeMap<String, Decimal> {
+        if contracts.is_empty() || self.fill((day, day)).await.is_none() {
+            return BTreeMap::new();
+        }
+        let as_of = self.clock.now();
+        let read = move |store: &mut Settling<BSE>| {
+            let mut found = BTreeMap::new();
+            for contract in contracts {
+                if let Some(settled) = store.0.read(&contract, (day, day), as_of)?.pop() {
+                    found.insert(contract, settled.price);
+                }
+            }
+            Ok(found)
+        };
+        self.with_store(read).await.unwrap_or_default()
+    }
+
     /// The final level of the contracts on `underlying` (`NFO:NIFTY`) on their
     /// last trading day up to `expiry`. A day without trading moves it back,
     /// but only once that day is certain to have no file.
@@ -493,6 +516,68 @@ impl DailyRoutes {
             "BFO" => self.bse_settlement.final_level(&name, expiry).await,
             _ => FinalLevel::Unavailable,
         }
+    }
+
+    /// Whether NSE's futures and options traded on `day`, by its file; `None`
+    /// when that is not to be had.
+    pub(crate) async fn traded(&self, day: Date) -> Option<bool> {
+        self.settlement.fill((day, day)).await?;
+        let read = move |store: &mut Settling<false>| store.0.last_day("NFO", day);
+        match self.settlement.with_store(read).await? {
+            LastDay::Traded(_) => Some(true),
+            LastDay::Closed => Some(false),
+            LastDay::NoFile => None,
+        }
+    }
+
+    /// The settlement prices of `contracts` (`NFO:NIFTY:2026-12-29:26000:CE`)
+    /// on `day`, of those that have one.
+    pub(crate) async fn settled(
+        &self,
+        contracts: Vec<String>,
+        day: Date,
+    ) -> BTreeMap<String, Decimal> {
+        let (bse, nse) = contracts
+            .into_iter()
+            .partition(|contract| Settling::<true>::covers(contract));
+        let mut found = self.settlement.settled(nse, day).await;
+        found.extend(self.bse_settlement.settled(bse, day).await);
+        found
+    }
+
+    /// What each NSE share closed at on `day`; `None` when that day's file is
+    /// not to be had.
+    pub(crate) async fn share_closes(&self, day: Date) -> Option<ShareCloses> {
+        let path = Deliveries::path(day);
+        let file = self.delivery.archive.download(&path).await;
+        let file = file.map_err(|why| eprintln!("flinttrade-host: {path}: {why}"));
+        let text = file.ok()??;
+        let read = ShareCloses::from_nse(&String::from_utf8_lossy(&text));
+        let read = read.map_err(|error| eprintln!("flinttrade-host: {path}: {}", unread(error)));
+        let (made, closes) = read.ok()?;
+        (made == day).then_some(closes)
+    }
+
+    /// The companies whose shares split, gave a bonus or otherwise changed
+    /// on `day`, as NSE told up to `session`, the last one before it. `None`
+    /// unless that session's own file is there; the days before it are read
+    /// too, as an action can go from the list a few days early.
+    pub(crate) async fn changed(&self, day: Date, session: Date) -> Option<HashSet<String>> {
+        let told = (day - TOLD_BEFORE, day.previous_day()?);
+        self.events.fill((session, told.1)).await?;
+        self.events.fill(told).await?;
+        let read = move |store: &mut Events| {
+            if store.missing((session, session))?.is_empty() {
+                store.actions((day, day), told)
+            } else {
+                Ok(None)
+            }
+        };
+        let actions = self.events.with_store(read).await??;
+        let changing = |(symbol, purpose): (String, String)| {
+            changes_shares(&purpose).then(|| normalise_symbol(&symbol))
+        };
+        Some(actions.into_iter().filter_map(changing).collect())
     }
 
     /// How many shares of each company are traded in a usual day: the average

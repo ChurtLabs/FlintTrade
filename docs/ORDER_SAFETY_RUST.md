@@ -281,8 +281,8 @@ is by default on Linux and macOS:
   fill; what the parts of a split order answer, so FlintTrade splits an exit
   itself; what answers a sale of shares that still needs the holder's CDSL
   approval; and which day the `close` of its prices is of. That last one is
-  not used, so an account holding shares or a position from an earlier day
-  has no daily loss figure, and a new order there is refused. Its prices need
+  not used: the previous close comes from the exchanges' own files (below).
+  Its prices need
   Dhan's paid data plan, without which a new order is refused too. Dhan's
   sign-in in Rust is not switched on, so no account reaches the sender yet.
 - **What Groww's documents leave open.** Not tried with a real account:
@@ -294,12 +294,26 @@ is by default on Linux and macOS:
   whether a fill's time without an offset is Indian time, as it is read; that
   the clear cash is what the day began with, which the daily loss limit
   counts from; and when its contract file is new for the day. Its prices name
-  no day for their close either, so an account holding shares or a position
-  from an earlier day has no daily loss figure, and a new order there is
-  refused.
+  no day for their close either, so the previous close comes from the
+  exchanges' own files too.
+- **The previous close where a broker gives none.** `previous_close.rs` in the
+  host takes it from the files the exchanges publish after each session: the
+  settlement price of a future or option (NSE's and BSE's), which is what the
+  exchange settles the day from, and the closing price of an NSE share. The
+  session is the last one before today by NSE's files and calendar; when a
+  day that may have been one has no file, nothing is given, never an older
+  price. An account has no daily loss figure, and a new order there is
+  refused, while it holds from an earlier day a share listed on BSE alone, a
+  share that did not trade on the last session, or a share or a contract on a
+  company that splits, gives a bonus or otherwise changes its shares today.
+  The same goes until the files are in, which the first look downloads. A
+  future whose price the exchange lowers for a large dividend counts from the
+  price before it. Closing works through all of this.
 - **What INDmoney's documents leave open.** Not tried with a real account.
-  Its funds do not say what margin is in use, so an account there has no daily
-  loss figure and a new order is refused; closing works. It does not say
+  Its funds do not say what margin is in use, so it is worked out: what the
+  day began with, what was added less what was withdrawn, and the day's
+  profit, less what is free. A loss counts as margin in use, so the figure is
+  too high rather than too low. It does not say
   whether a short position's net is below zero or whether the totals bought
   and sold count what was carried in, so both are worked out from the parts,
   and a position whose parts disagree is left open and said. Its order book is
@@ -314,10 +328,11 @@ is by default on Linux and macOS:
   next look at the account sees it.
 - **What Kotak Neo's documents leave open.** Not tried with a real account;
   Kotak's own Python SDK, version 3.0.13, was read in place of documents.
-  Kotak does not say what the day began with, so the daily loss limit has
-  nothing to count from and a new order there is refused; closing works. An
-  account with shares or a position in shares from an earlier day has no
-  daily loss figure either, as Kotak values those at the previous close.
+  Kotak does not say what the day began with, so the daily loss limit counts
+  from what is free and in use now, less the day's profit. A loss is not
+  added back, so the limit can come sooner for it; money added during the day
+  and pledged margin count as there from the start, so it can come later for
+  those.
   Also open: what a tag may hold; whether a change's quantity counts what is
   already filled; what becomes of an order over the freeze, so FlintTrade
   splits an exit itself; which codes mean trouble inside Kotak, so its words

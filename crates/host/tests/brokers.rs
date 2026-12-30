@@ -60,6 +60,8 @@ use flinttrade_host::engine::emergency::{EveryAccount, FlaskEmergency};
 use flinttrade_host::link::{
     AccessToken, AccountRef, DeskSession, EngineLink, FlaskLink, LinkRefusal, LinkSecret, NoFlask,
 };
+use flinttrade_host::nse_days::DailyRoutes;
+use flinttrade_host::previous_close::PreviousCloses;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::proxy::full;
 use flinttrade_host::signin::SignInRoutes;
@@ -3084,6 +3086,176 @@ async fn smart_writing() -> Writing {
     written_to("tradesmart:main", dir, smart, desk, reads)
 }
 
+/// The exchange's files of Monday 28 December: RELIANCE closed at 1,250 and
+/// the call settled at 100, and what NSE told companies do on the 29th.
+fn yesterday(nse: &Upstox, actions: &str) {
+    const SHARES: &str = "/products/content/sec_bhavdata_full_28122026.csv";
+    const CONTRACTS: &str = "/content/fo/BhavCopy_NSE_FO_0_0_0_20261228_F_0000.csv.zip";
+    const EVENTS: &str = "/archives/equities/bhavcopy/pr/PR281226.zip";
+    let shares = "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, \
+        LAST_PRICE, CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, \
+        DELIV_QTY, DELIV_PER\n\
+        RELIANCE, EQ, 28-Dec-2026, 1, 1, 1, 1, 1249, 1250, 1, 100, 1, 1, 1, 1\n";
+    nse.will(SHARES, 200, shares);
+    let contracts = "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,\
+        UndrlygPric,SttlmPric,NewBrdLotQty\n\
+        NSE,2026-12-28,IDO,NIFTY,2026-12-29,24500.00,CE,24500,100,65\n";
+    nse.will_send(CONTRACTS, 200, packed(&[("fo.csv", contracts)]));
+    let actions = format!(
+        "SERIES,SYMBOL,SECURITY,RECORD_DT,BC_STRT_DT,BC_END_DT,EX_DT,ND_STRT_DT,ND_END_DT,PURPOSE\n\
+         EQ,ITC,Share,2026-12-29,,,2026-12-29,,,FVSPLT FRM RS 10 TO RS 2\n{actions}"
+    );
+    let events = packed(&[
+        ("bc28122026.csv", &actions),
+        (
+            "bm28122026.txt",
+            "COMPANY NAME    SYMBOL     : BM DATE    : BM PURPOSE\n",
+        ),
+        ("an28122026.txt", ""),
+    ]);
+    nse.will_send(EVENTS, 200, events);
+}
+
+/// The reads of [`reads`], with the closes of the files `nse` serves.
+fn reads_with_closes(live: &Writing, clock: &Hands) -> Arc<LiveReads> {
+    let clock: Arc<dyn Clock> = Arc::new(clock.clone());
+    let base = &live.upstox.base;
+    let daily = DailyRoutes::new(base, base, Arc::clone(&clock), live.dir.path()).expect("daily");
+    let reads = LiveReads::new(
+        Arc::clone(&live.desk.accounts),
+        names(),
+        market(),
+        Arc::clone(&clock),
+        tokio::runtime::Handle::current(),
+    );
+    Arc::new(reads.with_closes(Arc::new(PreviousCloses::new(daily, market(), clock))))
+}
+
+/// The day's result at `selector`, asked until the files have come in.
+async fn result(reads: &Arc<LiveReads>, selector: &'static str) -> Option<Decimal> {
+    for _ in 0..5 {
+        let entry = call(Side::Sell, 65);
+        let inputs = ask(reads, move |r| r.safety_inputs(selector, &entry)).await;
+        if let Some(made) = inputs.expect("inputs").daily_pnl {
+            return Some(made);
+        }
+    }
+    None
+}
+
+/// Ten shares and a short call, both of an earlier day, at Dhan.
+fn dhan_carries(dhan: &Upstox) {
+    let will = |path, answer: Value| dhan.will(path, 200, &answer.to_string());
+    will("/v2/trades", json!([]));
+    will(
+        "/v2/holdings",
+        json!([{"exchange": "ALL", "tradingSymbol": "RELIANCE", "securityId": "2885",
+            "isin": "INE002A01018", "totalQty": 10, "dpQty": 10, "t1Qty": 0,
+            "availableQty": 10, "collateralQty": 0, "avgCostPrice": 1200}]),
+    );
+    will(
+        "/v2/positions",
+        json!([{"dhanClientId": "1000000001", "tradingSymbol": "NIFTY-Dec2026-24500-CE",
+            "securityId": "43210", "exchangeSegment": "NSE_FNO", "productType": "MARGIN",
+            "positionType": "SHORT", "costPrice": 120, "netQty": -65, "multiplier": 1,
+            "carryForwardBuyQty": 0, "carryForwardSellQty": 65, "crossCurrency": false}]),
+    );
+    will(
+        "/v2/marketfeed/ltp",
+        json!({"status": "success", "data": {"NSE_FNO": {"43210": {"last_price": 90}},
+            "NSE_EQ": {"2885": {"last_price": 1260}},
+            "IDX_I": {"13": {"last_price": 24500}}}}),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_dhan_carried_in_counts_from_the_exchanges_own_close() {
+    let live = dhan_writing().await;
+    dhan_carries(&live.upstox);
+    let without = result(&live.reads, "dhan:main").await;
+    assert_eq!(without, None, "Dhan does not say of which day its close is");
+
+    // 65 calls from 100 to 90, and 10 shares from 1,250 to 1,260.
+    yesterday(&live.upstox, "");
+    let reads = reads_with_closes(&live, &hands());
+    assert_eq!(result(&reads, "dhan:main").await, Some(number("750")));
+    let files = "/content/fo/BhavCopy_NSE_FO_0_0_0_20261228_F_0000.csv.zip";
+    assert_eq!(live.upstox.sent(files).len(), 1, "downloaded once");
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_that_splits_today_has_no_close_from_before_it() {
+    let live = dhan_writing().await;
+    dhan_carries(&live.upstox);
+    yesterday(
+        &live.upstox,
+        "EQ,RELIANCE,Share,2026-12-29,,,2026-12-29,,,BONUS 1:1\n",
+    );
+    let reads = reads_with_closes(&live, &hands());
+    assert_eq!(result(&reads, "dhan:main").await, None);
+    // The contract alone is known.
+    live.upstox.will("/v2/holdings", 200, "[]");
+    let reads = reads_with_closes(&live, &hands());
+    assert_eq!(result(&reads, "dhan:main").await, Some(number("650")));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_groww_carried_in_counts_from_the_exchanges_own_close() {
+    let live = groww_writing().await;
+    let will = |path, answer: Value| live.upstox.will(path, 200, &groww_says(&answer));
+    will(
+        "/v1/holdings/user",
+        json!({"holdings": [{"isin": "INE002A01018", "trading_symbol": "RELIANCE",
+            "quantity": 10, "average_price": 1200}]}),
+    );
+    will(
+        "/v1/live-data/ltp segment=CASH",
+        json!({"NSE_NIFTY": 24500, "NSE_RELIANCE": 1260}),
+    );
+    assert_eq!(result(&live.reads, "groww:main").await, None);
+    yesterday(&live.upstox, "");
+    let reads = reads_with_closes(&live, &hands());
+    // The call was sold today, 650 up, and the shares are 100 up.
+    assert_eq!(result(&reads, "groww:main").await, Some(number("750")));
+    live.desk.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kotaks_shares_of_an_earlier_day_count_from_its_own_previous_close() {
+    let live = kotak_writing().await;
+    let will = |path, answer: Value| live.upstox.will(path, 200, &answer.to_string());
+    will(
+        "/portfolio/v1/holdings",
+        json!({"data": [{"displaySymbol": "RELIANCE", "exchangeSegment": "nse_cm",
+            "exchangeIdentifier": "2885", "quantity": 10, "sellableQuantity": 10,
+            "averagePrice": 1200, "closingPrice": 1250}]}),
+    );
+    will(
+        "/script-details/1.0/quotes/neosymbol/nse_cm%7C2885,nse_fo%7C43210/all",
+        json!([
+            {"exchange_token": "2885", "exchange": "nse_cm", "ltp": "1260", "change": "10"},
+            {"exchange_token": "43210", "exchange": "nse_fo", "ltp": "90", "change": "0"},
+        ]),
+    );
+    let made = result(&live.reads, "kotakneo:main").await;
+    assert_eq!(made, Some(number("750")));
+    live.desk.stop().await;
+}
+
+/// `files` in a zip.
+fn packed(files: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, text) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).expect("start");
+        zip.write_all(text.as_bytes()).expect("write");
+    }
+    zip.finish().expect("finish").into_inner()
+}
+
 /// `text` as the only file of a zip.
 fn zipped(text: &str) -> Vec<u8> {
     let mut sum = flate2::Crc::new();
@@ -4598,7 +4770,8 @@ fn ind_trading(ind: &Upstox) {
     will("/user/profile", json!({"user_id": "1234567"}));
     will(
         "/funds",
-        json!({"sod_balance": 120_000, "detailed_avl_balance": {"future": 90000}}),
+        json!({"sod_balance": 120_000, "funds_added": 5000, "funds_withdrawn": 1000,
+            "detailed_avl_balance": {"future": 90000}}),
     );
     will("/portfolio/holdings", json!([]));
     will(
@@ -4734,9 +4907,11 @@ async fn an_indmoney_orders_checks_read_the_account_in_flinttrades_names() {
     assert_eq!(held, [(CALL, "MIS", "-65")]);
     assert_eq!(inputs.ltp, Some(number("90")));
     assert_eq!(inputs.starting_capital, Some(number("120000")));
-    // INDmoney does not say what margin is in use, so no order that adds
-    // risk may go.
-    assert_eq!(inputs.daily_pnl, None);
+    assert_eq!(inputs.daily_pnl, Some(number("650")));
+    // INDmoney does not say what margin is in use: it is what of the day's
+    // money is not free, the profit counted in.
+    assert_eq!(inputs.used_margin, number("34650"));
+    assert_eq!(inputs.total_balance, number("124650"));
     assert_eq!(
         inputs.fills[0].at.as_offset(),
         datetime!(2026-12-29 09:31:03 +5:30)
@@ -5042,8 +5217,9 @@ async fn a_kotak_orders_checks_read_the_account_in_flinttrades_names() {
     assert_eq!(inputs.ltp, Some(number("90")));
     assert_eq!(inputs.total_balance, number("120000"));
     assert_eq!(inputs.daily_pnl, Some(number("650")));
-    // Kotak does not say what the day began with.
-    assert_eq!(inputs.starting_capital, None);
+    // Kotak does not say what the day began with: it is what is there now
+    // without the day's profit.
+    assert_eq!(inputs.starting_capital, Some(number("119350")));
     assert_eq!(
         inputs.fills[0].at.as_offset(),
         datetime!(2026-12-29 09:31:03 +5:30)

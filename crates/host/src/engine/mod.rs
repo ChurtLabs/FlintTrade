@@ -137,6 +137,7 @@ use crate::brokers::seen::{self, Seen};
 use crate::brokers::trades::{self, TradeKeeper};
 use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
+use crate::previous_close::PreviousCloses;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
 use crate::proxy::{self, Body, Upstream};
@@ -512,13 +513,18 @@ pub fn services(
         services.emergency = Box::new(flask.clone());
     }
     if let Some(accounts) = &wiring.accounts {
-        let reads = Arc::new(LiveReads::new(
+        let mut reads = LiveReads::new(
             Arc::clone(accounts),
             names.clone(),
             Arc::clone(&market),
             Arc::new(HostClock),
             runtime.clone(),
-        ));
+        );
+        if let Some(daily) = wiring.daily.clone() {
+            let closes = PreviousCloses::new(daily, Arc::clone(&market), Arc::new(HostClock));
+            reads = reads.with_closes(Arc::new(closes));
+        }
+        let reads = Arc::new(reads);
         if flask.is_none() {
             // Flask keeps a journal of its own.
             runtime.spawn(keep_trades(TradeKeeper::new(Arc::clone(&reads), root)));

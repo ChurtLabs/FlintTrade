@@ -41,12 +41,16 @@ use super::loss_watch::AccountDay;
 use super::names::{Called, Names};
 use super::seen::{Comparisons, Row};
 use crate::link::AccountRef;
+use crate::previous_close::{Named, PreviousCloses};
 use crate::prices::hub::Clock;
 
 /// How long the books of an account are used again.
 const FRESH: Duration = Duration::from_secs(1);
 /// How long one set of reads may take.
 const READ_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long a price waits for the exchanges' files, which go on loading.
+const CLOSES_LIMIT: Duration = Duration::from_secs(2);
 
 /// An account's books, read together. `None` marks one that could not be
 /// read, or not whole.
@@ -88,6 +92,7 @@ pub struct LiveReads {
     market: Arc<LoadedMarket>,
     clock: Arc<dyn Clock>,
     runtime: Handle,
+    closes: Option<Arc<PreviousCloses>>,
     kept: Mutex<HashMap<AccountRef, Kept>>,
 }
 
@@ -140,6 +145,32 @@ const RUPEES: &str = "INR";
 /// The currency of a figure: a row names one only where it is not the rupee.
 fn money(named: Option<&String>) -> &str {
     named.map_or(RUPEES, String::as_str)
+}
+
+/// The money the account's day began with. Kotak Neo does not say, so there
+/// it is what is free and in use now, less the day's profit `made` so far. A
+/// loss is not added back, so the daily loss limit comes sooner for it. Money
+/// added today and pledged margin count as there from the start.
+fn opening(at: Broker, funds: &Funds, made: Option<Decimal>) -> Option<Decimal> {
+    if at != Broker::KotakNeo {
+        return funds.opening;
+    }
+    let now = funds.available.checked_add(funds.used?)?;
+    now.checked_sub(made?.max(Decimal::ZERO))
+}
+
+/// The margin in use. INDmoney does not say, so there it is what the day's
+/// money, with the profit `made` in it, does not leave free. A loss counts as
+/// in use too, which is never too little.
+fn used(at: Broker, funds: &Funds, made: Option<Decimal>) -> Option<Decimal> {
+    if at != Broker::IndMoney {
+        return funds.used;
+    }
+    let all = (funds.opening?)
+        .checked_add(funds.added?)?
+        .checked_sub(funds.withdrawn?)?
+        .checked_add(made?.max(Decimal::ZERO))?;
+    Some(all.checked_sub(funds.available)?.max(Decimal::ZERO))
 }
 
 /// Whether a contract symbol, FlintTrade's or the broker's, is an option's.
@@ -229,8 +260,60 @@ impl LiveReads {
             market,
             clock,
             runtime,
+            closes: None,
             kept: Mutex::default(),
         }
+    }
+
+    /// Takes the previous close a broker does not give from `closes`.
+    #[must_use]
+    pub fn with_closes(mut self, closes: Arc<PreviousCloses>) -> Self {
+        self.closes = Some(closes);
+        self
+    }
+
+    /// The broker's prices of `asked`, those of what `nets` began the day
+    /// with given the exchange's previous close where it gives none.
+    fn prices(
+        &self,
+        desk: &Desk,
+        nets: &[Net],
+        asked: &[String],
+    ) -> Option<BTreeMap<String, Price>> {
+        let prices = self.wait(desk.broker.prices(&desk.session, asked))?;
+        let mut prices = self.heard(desk, prices)?;
+        let Some(closes) = self.closes.as_ref() else {
+            return Some(prices);
+        };
+        let now = self.clock.now();
+        let without: Vec<(&str, Named)> = nets
+            .iter()
+            .filter(|net| !net.opening.is_zero())
+            .filter(|net| {
+                let price = prices.get(&net.instrument);
+                price.is_some_and(|price| price.previous_close.is_none())
+            })
+            .filter_map(|net| {
+                let key = net.instrument.as_str();
+                let symbol = desk.names.symbol(net.exchange.code(), key, now)?;
+                Some((key, (net.exchange, symbol)))
+            })
+            .collect();
+        if without.is_empty() {
+            return Some(prices);
+        }
+        let named = without.iter().map(|(_, named)| named.clone()).collect();
+        let found = Arc::clone(closes).of(named);
+        let found = self
+            .runtime
+            .block_on(async { tokio::time::timeout(CLOSES_LIMIT, found).await })
+            .unwrap_or_default();
+        for (key, named) in without {
+            if let Some(price) = prices.get_mut(key) {
+                price.previous_close = found.get(&named).copied();
+            }
+        }
+        Some(prices)
     }
 
     fn wait<T>(&self, read: impl Future<Output = T>) -> Option<T> {
@@ -619,14 +702,14 @@ impl LiveReads {
         let prices = if asked.is_empty() {
             BTreeMap::new()
         } else {
-            let prices = self.wait(desk.broker.prices(&desk.session, &asked))?;
-            self.heard(&desk, prices)?
+            self.prices(&desk, &added.nets, &asked)?
         };
         let funds = books.funds.as_ref()?;
+        let pnl = today::profit(&added.nets, &prices).ok()?;
         let rupees = |currency: &Option<String>| money(currency.as_ref()) == RUPEES;
         Some(AccountDay {
-            pnl: today::profit(&added.nets, &prices).ok()?,
-            opening: funds.opening,
+            pnl,
+            opening: opening(desk.at, funds, Some(pnl)),
             rupees: rupees(&funds.currency)
                 && books.positions.iter().all(|row| rupees(&row.currency)),
             held: Self::held(&desk.names, &added, self.clock.now())
@@ -839,10 +922,7 @@ impl LiveAccounts for LiveReads {
         let mut asked = today::priced(&added.nets);
         asked.insert(&key);
         let asked: Vec<String> = asked.into_iter().map(ToOwned::to_owned).collect();
-        let prices = self
-            .wait(desk.broker.prices(&desk.session, &asked))
-            .and_then(|prices| self.heard(&desk, prices))
-            .unwrap_or_default();
+        let prices = self.prices(&desk, &added.nets, &asked).unwrap_or_default();
 
         // An order that only closes a position is not held back for want of
         // its Greeks.
@@ -861,7 +941,8 @@ impl LiveAccounts for LiveReads {
 
         let carried = Self::carried(names, &added.nets, &prices, now);
         let fills = Self::fills(names, &books, now);
-        let used = books.funds.as_ref().and_then(|funds| funds.used);
+        let made = today::profit(&added.nets, &prices).ok();
+        let used = (books.funds.as_ref()).and_then(|funds| used(desk.at, funds, made));
         let currency = (books.funds.as_ref()).map(|funds| money(funds.currency.as_ref()));
         let one_money = books
             .positions
@@ -873,7 +954,7 @@ impl LiveAccounts for LiveReads {
             && fills.is_some()
             && used.is_some()
             && one_money;
-        let daily_pnl = today::profit(&added.nets, &prices).ok().filter(|_| sound);
+        let daily_pnl = made.filter(|_| sound);
         let used = used.unwrap_or_default();
         Ok(LiveInputs {
             rupees: currency.is_none_or(|own| own == RUPEES),
@@ -889,7 +970,8 @@ impl LiveAccounts for LiveReads {
             net_delta,
             net_vega,
             daily_pnl,
-            starting_capital: books.funds.as_ref().and_then(|funds| funds.opening),
+            starting_capital: (books.funds.as_ref())
+                .and_then(|funds| opening(desk.at, funds, made)),
             carried: carried.unwrap_or_default(),
             fills: fills.unwrap_or_default(),
             calendar,
