@@ -13,7 +13,7 @@ use nsh_base::{
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Tone, code, ink, numbers, post};
+use super::{Action, CODE_FEATURES, Tone, code, ink, numbers, post};
 use crate::chrome::token;
 use crate::look::LOOK_TOKENS;
 
@@ -226,6 +226,7 @@ fn source(script: Memo<Script>) -> AnyElement {
                             .number_of_lines(1)
                             .text_xs()
                             .font_family(code)
+                            .font_feature_settings(CODE_FEATURES)
                             .text_color(move || {
                                 if quiet {
                                     theme().muted_foreground
@@ -386,6 +387,7 @@ fn finding(key: &str, item: Finding) -> AnyElement {
                         .number_of_lines(1)
                         .text_xs()
                         .font_family(code)
+                        .font_feature_settings(CODE_FEATURES)
                         .text_color(move || theme().foreground),
                 ),
         )

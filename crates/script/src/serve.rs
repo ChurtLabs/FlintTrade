@@ -13,7 +13,8 @@ use flinttrade_sandbox::{Limits, Sandbox};
 
 use crate::{Setup, Tested, apart::Job, test};
 
-/// Runs one test, read from the input, and writes its result to the output.
+/// Runs one test, read from the input, and writes its result to the output:
+/// JSON, after a space for each percent of the candles as it gets there.
 pub fn serve() -> ExitCode {
     let mut text = Vec::new();
     let job = io::stdin()
@@ -52,7 +53,14 @@ fn work(job: &Job) -> Result<Tested, String> {
         time: Duration::from_millis(job.candle_ms),
         ..Limits::default()
     };
-    Ok(test(&python, &job.script, &setup, limits))
+    let mut before = 0;
+    Ok(test(&python, &job.script, &setup, limits, &mut |percent| {
+        let mut output = io::stdout().lock();
+        // The app is gone when it can't be told.
+        let _ = output.write_all(&vec![b' '; percent.saturating_sub(before)]);
+        let _ = output.flush();
+        before = percent;
+    }))
 }
 
 /// Loads Python. The first time takes most of a minute, because it is

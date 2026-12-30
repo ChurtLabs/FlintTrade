@@ -132,6 +132,19 @@ fn a_long_wait_passes_several_candles_and_the_end_is_said() {
 }
 
 #[test]
+fn it_tells_how_much_of_the_candles_is_behind_it() {
+    let candles = candles();
+    let mut setup = setup(&candles);
+    setup.from = 1;
+    let mut market = Market::new("", &setup);
+    assert_eq!(market.percent(), 0);
+    for _ in 1..=candles.len() {
+        market.answer(br#"{"ask":"next","until":0}"#);
+    }
+    assert_eq!(market.percent(), 100);
+}
+
+#[test]
 fn a_market_order_fills_at_the_price_the_script_sees() {
     let trades = traded(|talk| {
         assert_eq!(talk.place("BUY", "MARKET", "10", "0"), json!({"order": 1}));

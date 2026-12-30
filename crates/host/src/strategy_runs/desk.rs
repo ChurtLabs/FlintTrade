@@ -35,6 +35,21 @@ pub struct Contract {
     pub product: Product,
 }
 
+/// The units the Practice account holds in `contract`: below zero when sold
+/// short.
+pub fn net(engine: &Engine, contract: &Contract) -> i64 {
+    let Contract {
+        symbol,
+        exchange,
+        product,
+        ..
+    } = contract;
+    engine.with_state(|state| {
+        let held = state.practice.book.position(symbol, exchange, *product);
+        held.map_or(0, |held| held.net_qty)
+    })
+}
+
 /// The Practice account, for one strategy.
 pub struct PracticeAccount {
     pub engine: Arc<Engine>,
@@ -53,16 +68,7 @@ pub struct PracticeAccount {
 impl PracticeAccount {
     /// The units held in the contract: below zero when sold short.
     pub fn net(&self) -> i64 {
-        let Contract {
-            symbol,
-            exchange,
-            product,
-            ..
-        } = &self.contract;
-        self.engine.with_state(|state| {
-            let held = state.practice.book.position(symbol, exchange, *product);
-            held.map_or(0, |held| held.net_qty)
-        })
+        net(&self.engine, &self.contract)
     }
 
     /// The limit that stands in for a market order, which no option takes: as

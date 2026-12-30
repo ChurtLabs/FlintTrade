@@ -76,7 +76,7 @@ fn test_from(script: &str, candles: &[Candle], from: usize) -> Tested {
         time: Duration::from_secs(120),
         ..Limits::default()
     };
-    flinttrade_script::test(&PYTHON, script, &setup, limits)
+    flinttrade_script::test(&PYTHON, script, &setup, limits, &mut |_| ())
 }
 
 fn test(script: &str, candles: &[Candle]) -> Tested {
@@ -427,7 +427,10 @@ while client.orderstatus(order_id=stop["orderid"])["data"]["order_status"] != "c
 #[test]
 #[ignore = "needs Python for WebAssembly"]
 fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
-    use std::{process::Command, sync::atomic::AtomicBool};
+    use std::{
+        process::Command,
+        sync::atomic::{AtomicBool, AtomicUsize},
+    };
     let Some(wheel) = std::env::var_os("FLINTTRADE_SANDBOX_WHEEL") else {
         eprintln!("skipped: FLINTTRADE_SANDBOX_WHEEL is not set");
         return;
@@ -443,6 +446,7 @@ fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
         candles: &candles,
         from: 20,
     };
+    let done = AtomicUsize::new(0);
     let apart = flinttrade_script::test_apart(
         Command::new(env!("CARGO_BIN_EXE_flinttrade-script")),
         &python,
@@ -450,6 +454,8 @@ fn the_same_test_in_a_process_of_its_own_gives_the_same_result() {
         &setup,
         flinttrade_script::Times::default(),
         &AtomicBool::new(false),
+        &done,
     );
+    assert_eq!(done.into_inner(), 100);
     assert_eq!(apart.expect("a result"), test(CROSSOVER, &candles));
 }

@@ -622,6 +622,12 @@ impl Engine {
         self.services.contracts.price_step(exchange, symbol, now)
     }
 
+    /// Whether the decision model would refuse every AI order now: none is
+    /// connected, or the one that is can't answer.
+    pub fn decision_model_is_down(&self) -> bool {
+        self.services.decision.is_down()
+    }
+
     /// Asks the feed again for the prices of every open Practice position and
     /// resting order whose instrument is in the day's file or was kept. A restart ends every
     /// subscription, and a broker sign-in may come later, so the host calls

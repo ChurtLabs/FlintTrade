@@ -173,6 +173,15 @@ impl<'a> Market<'a> {
         }
     }
 
+    /// How much of the candles it has gone through, in percent.
+    #[must_use]
+    pub fn percent(&self) -> usize {
+        let from = self.setup.from.min(self.setup.candles.len());
+        let all = self.setup.candles.len() - from;
+        let gone = self.now.saturating_sub(from).min(all);
+        (gone * 100).checked_div(all).unwrap_or(100)
+    }
+
     /// Why the test could not go on, if it could not.
     #[must_use]
     pub fn stopped(&self) -> Option<&str> {

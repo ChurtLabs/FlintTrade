@@ -234,6 +234,7 @@ impl Draft {
                 notes,
                 is_strategy: strategy.is_some(),
                 is_draft: true,
+                runs_as_is: false,
             },
             strategy,
             start_money: None,

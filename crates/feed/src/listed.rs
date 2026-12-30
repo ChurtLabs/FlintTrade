@@ -305,6 +305,24 @@ impl Listed {
         self.underlyings.get(&symbol.trim().to_uppercase())
     }
 
+    /// The step in rupees that prices of `instrument`, a share, a future or
+    /// an option, move in; `None` when the file does not say.
+    #[must_use]
+    pub fn price_step(&self, instrument: &InstrumentId) -> Option<Decimal> {
+        if let Some(share) = self.shares().find(|share| share.instrument == *instrument) {
+            return share.price_step;
+        }
+        self.underlyings.values().find_map(|underlying| {
+            let futures = underlying.futures.iter();
+            let options = underlying.options.values().flat_map(|e| &e.contracts);
+            futures
+                .map(|future| (&future.instrument, future.price_step))
+                .chain(options.map(|option| (&option.instrument, option.price_step)))
+                .find(|(listed, _)| *listed == instrument)?
+                .1
+        })
+    }
+
     /// A name for the future or option `instrument` that never comes to mean
     /// another contract, as its token does after its expiry:
     /// `NFO:NIFTY:2026-12-29:26000:CE`.

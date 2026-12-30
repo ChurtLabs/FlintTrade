@@ -155,17 +155,25 @@ impl TickFeed for Feed {
 }
 
 /// Admits everything until it is told to deny, and keeps what it was asked.
-struct Model(Arc<Mutex<Vec<Proposal>>>, Arc<AtomicBool>);
+struct Model {
+    asked: Arc<Mutex<Vec<Proposal>>>,
+    deny: Arc<AtomicBool>,
+    down: Arc<AtomicBool>,
+}
 
 impl DecisionModel for Model {
     fn admit(&self, proposal: &Proposal) -> Verdict {
-        self.0.lock().expect("model").push(proposal.clone());
+        self.asked.lock().expect("model").push(proposal.clone());
         Verdict {
-            allow: !self.1.load(Ordering::Relaxed),
+            allow: !self.deny.load(Ordering::Relaxed),
             reason: "Not today.".to_owned(),
             applied_quantity: proposal.quantity,
             max_quantity: None,
         }
+    }
+
+    fn is_down(&self) -> bool {
+        self.down.load(Ordering::Relaxed)
     }
 }
 
@@ -223,6 +231,7 @@ struct Rig {
     feed: Arc<Mutex<bool>>,
     asked: Arc<Mutex<Vec<Proposal>>>,
     deny: Arc<AtomicBool>,
+    down: Arc<AtomicBool>,
     strategy: i64,
     trades: (&'static str, &'static str),
     _shutdown: watch::Sender<bool>,
@@ -241,11 +250,16 @@ async fn host_for(workspace: &Path, rules: &str, trades: (&'static str, &'static
     let feed = Arc::new(Mutex::new(true));
     let asked = Arc::default();
     let deny = Arc::default();
+    let down = Arc::default();
     let mut services = Services::new(Box::new(now.clone()));
     services.market = Box::new(Open);
     services.contracts = Box::new(Listing);
     services.feed = Box::new(Feed(Arc::clone(&feed)));
-    services.decision = Box::new(Model(Arc::clone(&asked), Arc::clone(&deny)));
+    services.decision = Box::new(Model {
+        asked: Arc::clone(&asked),
+        deny: Arc::clone(&deny),
+        down: Arc::clone(&down),
+    });
     let engine = Arc::new(Engine::new(services, PracticeConfig::default()).expect("engine"));
     let rows: Rows = Arc::default();
     let server = upstox(Arc::clone(&rows)).await;
@@ -277,6 +291,7 @@ async fn host_for(workspace: &Path, rules: &str, trades: (&'static str, &'static
         feed,
         asked,
         deny,
+        down,
         strategy,
         trades,
         _shutdown: shutdown,
@@ -724,4 +739,92 @@ async fn a_limit_from_the_rules_goes_out_on_the_contracts_price_step() {
         .engine
         .with_state(|state| state.practice.book.orders[0].price);
     assert_eq!(sent, Decimal::new(10610, 2));
+}
+
+/// Sells first when a candle closes below its opening.
+const SHORT: &str = r#"strategy("Down", candle="5m", holding="overnight")
+
+def on_candle():
+    if close > open:
+        buy(units=1)
+    elif close < open:
+        sell(units=1)
+"#;
+
+/// The codes of a start's warnings, and the answer without `understood`.
+fn warned((status, answer): (u16, Value)) -> Vec<String> {
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["error"], "start_warnings", "{answer}");
+    let warnings = answer["warnings"].as_array().expect("warnings");
+    warnings
+        .iter()
+        .map(|warning| warning["code"].as_str().expect("a code").to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_without_a_decision_model_is_warned_about_first() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path(), RULES).await;
+    rig.down.store(true, Ordering::Relaxed);
+    let answer = rig.ask("POST", "", &rig.body(&json!({}))).await;
+    assert_eq!(warned(answer), ["decision_model_down"]);
+    let (_, all) = rig.ask("GET", "", &json!({})).await;
+    assert_eq!(all["data"]["runs"], json!([]), "nothing started");
+
+    let understood = json!({"understood": ["decision_model_down"]});
+    let (status, answer) = rig.ask("POST", "", &rig.body(&understood)).await;
+    assert_eq!(status, 202, "{answer}");
+    let run = answer["data"]["id"].as_u64().expect("id");
+    rig.until(run, "running", |s| s["state"] == "running").await;
+    let (_, all) = rig.ask("GET", "", &json!({})).await;
+    let listed = &all["data"]["runs"][0];
+    assert_eq!(listed["problem"], "decision_model_down", "{all}");
+    rig.down.store(false, Ordering::Relaxed);
+    assert_eq!(rig.shown(run).await["problem"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_on_a_share_already_held_is_warned_about_first() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path(), RULES).await;
+    let run = rig.bought().await;
+    rig.ask("POST", &format!("/{run}/stop"), &json!({})).await;
+    let (status, answer) = rig.ask("POST", "", &rig.body(&json!({}))).await;
+    let warning = json!({"code": "position_held", "side": "buy", "units": "1"});
+    assert_eq!(answer["warnings"], json!([warning]), "{answer}");
+    assert_eq!(warned((status, answer)), ["position_held"]);
+    // Intraday, it is another position.
+    let (status, answer) = rig
+        .ask("POST", "", &rig.body(&json!({"product": "MIS"})))
+        .await;
+    assert_eq!(status, 202, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_seller_is_told_that_delivery_cannot_be_sold_first() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path(), SHORT).await;
+    let answer = rig.ask("POST", "", &rig.body(&json!({}))).await;
+    assert_eq!(warned(answer), ["no_short_in_delivery"]);
+    let (status, answer) = rig
+        .ask("POST", "", &rig.body(&json!({"product": "MIS"})))
+        .await;
+    assert_eq!(status, 202, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_shows_what_each_did_last() {
+    let dir = signed_in_workspace();
+    let rig = host(dir.path(), RULES).await;
+    let run = rig.start().await;
+    rig.deny.store(true, Ordering::Relaxed);
+    rig.candle(20, true);
+    rig.now.set(25, 3);
+    rig.tick(106);
+    rig.until(run, "refused", |s| s["orders"][0]["state"] == "refused")
+        .await;
+    let (_, all) = rig.ask("GET", "", &json!({})).await;
+    assert_eq!(all["data"]["runs"][0]["last_order"]["state"], "refused");
+    assert_eq!(all["data"]["runs"][0]["orders"], Value::Null);
 }

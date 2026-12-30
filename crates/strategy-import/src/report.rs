@@ -43,6 +43,10 @@ pub struct Report {
     /// Whether an AI wrote it, so that its marks are only what the AI says.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_draft: bool,
+    /// Whether it is a script that places its own orders, and can be tested
+    /// as it is. Its lines have no marks then.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub runs_as_is: bool,
 }
 
 impl Report {
@@ -126,6 +130,7 @@ impl Marks {
             notes,
             is_strategy,
             is_draft: false,
+            runs_as_is: false,
         }
     }
 }

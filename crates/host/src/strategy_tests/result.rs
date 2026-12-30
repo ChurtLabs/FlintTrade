@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use flinttrade_core::Decimal;
+use flinttrade_core::ist::IstDateTime;
 use flinttrade_strategy::file::FillTime;
 use flinttrade_strategy::orders::{Candle, FillReason, OrderState, OrderUpdate};
 use flinttrade_strategy::plain::trades;
@@ -50,6 +51,22 @@ pub fn of(updates: &[OrderUpdate], candles: &[Candle], fill: FillTime, ask: &Ask
             compared(&found, list.still_open)
         }),
     })
+}
+
+/// Marks the trades of `result` that were opened or closed in one of the
+/// candles that opened at `quiet`, in which nothing was traded: a real order
+/// may not have been filled there. How many there were.
+pub fn mark_without_trading(result: &mut Value, quiet: &[IstDateTime]) -> usize {
+    let quiet: Vec<Value> = quiet.iter().map(|at| json!(at)).collect();
+    let trades = result["trades"].as_array_mut().into_iter().flatten();
+    trades
+        .filter_map(|trade| {
+            let is_quiet = [&trade["entry_time"], &trade["exit_time"]]
+                .iter()
+                .any(|&at| quiet.contains(at));
+            is_quiet.then(|| trade["without_trading"] = json!(true))
+        })
+        .count()
 }
 
 /// How often each reason came up.

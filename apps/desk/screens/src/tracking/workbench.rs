@@ -22,7 +22,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::page::{Control, Field, Part, control, field};
-use super::{Action, Tone, code, ink, post};
+use super::{Action, CODE_FEATURES, Tone, code, ink, post};
 use crate::chrome::token;
 use crate::icons::{Glyph, icon_in};
 use crate::look::LOOK_TOKENS;
@@ -379,7 +379,9 @@ fn block_row(key: &str, row: BlockRow) -> AnyElement {
                     .min_w_0()
                     .pt(px(if heading { 2.0 } else { 3.0 }))
                     .text_xs()
-                    .when(!heading, |t| t.font_family(code))
+                    .when(!heading, |t| {
+                        t.font_family(code).font_feature_settings(CODE_FEATURES)
+                    })
                     .text_color(move || {
                         if heading {
                             theme().muted_foreground
@@ -590,7 +592,11 @@ fn slot(key: String, own: Memo<Option<Slot>>) -> AnyElement {
                         .child(
                             text(words)
                                 .text_sm()
-                                .when(is_code, |t| t.text_xs().font_family(code))
+                                .when(is_code, |t| {
+                                    t.text_xs()
+                                        .font_family(code)
+                                        .font_feature_settings(CODE_FEATURES)
+                                })
                                 .text_color(move || theme().foreground),
                         )
                         .into_element()
@@ -731,6 +737,7 @@ fn word_list(key: &str, title: String, words: Vec<Word>) -> AnyElement {
                         .number_of_lines(1)
                         .text_xs()
                         .font_family(code)
+                        .font_feature_settings(CODE_FEATURES)
                         .text_color(move || theme().foreground),
                 )
                 .child(
@@ -822,6 +829,7 @@ fn code_side(key: String, shown: Memo<CodeBox>) -> AnyElement {
                 .language(SharedString::from(LANGUAGE))
                 .value(move || SharedString::from(draft.get()))
                 .font_family(code)
+                .font_feature_settings(CODE_FEATURES)
                 .font_size(px(12.5))
                 .completion(true)
                 .classes(classes)

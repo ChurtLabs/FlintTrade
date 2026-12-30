@@ -121,6 +121,12 @@ pub struct Verdict {
 pub trait DecisionModel: Send + Sync {
     /// The verdict on `proposal`.
     fn admit(&self, proposal: &Proposal) -> Verdict;
+
+    /// Whether it would refuse every AI order now, as none is connected or
+    /// the one that is can't answer.
+    fn is_down(&self) -> bool {
+        false
+    }
 }
 
 /// No model bound: down, so every place it is asked about is refused.
@@ -135,6 +141,10 @@ impl DecisionModel for DecisionModelDown {
             max_quantity: None,
             applied_quantity: 0,
         }
+    }
+
+    fn is_down(&self) -> bool {
+        true
     }
 }
 

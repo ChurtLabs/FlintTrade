@@ -18,7 +18,8 @@
 //! - **The closing auction.** Since August 2026 a share's day can end with a
 //!   minute that holds the auction's one price, after minutes of nothing. No
 //!   trade at the market or stop could have been filled there, and older days
-//!   have no such minute, so candles shorter than a day leave it out.
+//!   have no such minute, so candles shorter than a day leave it out. An
+//!   index's figure stands still in those minutes, so it leaves them out too.
 
 mod rescale;
 
@@ -284,7 +285,7 @@ pub fn history(candles: &Candles, ask: Ask<'_>) -> Result<History, LabError> {
         IstDateTime::new(end, Time::MIDNIGHT),
     );
     let mut versions = candles.versions(series, range, ask.as_of)?;
-    if kept == MINUTE && is_share(ask.contract) {
+    if kept == MINUTE && closes_early(ask.contract) {
         versions.retain(|minute| !AFTER_CLOSE.contains(&minute.open_at.time()));
     }
     let mut history = rescale::on_one_scale(&versions);
@@ -294,9 +295,17 @@ pub fn history(candles: &Candles, ask: Ask<'_>) -> Result<History, LabError> {
     Ok(history)
 }
 
-/// Whether a contract, by its lasting name, trades in the cash market.
-fn is_share(contract: &str) -> bool {
-    [Exchange::Nse, Exchange::Bse].iter().any(|exchange| {
+/// Whether a contract, by its lasting name, is a share, or an index, whose
+/// figure stands still once its shares have closed.
+fn closes_early(contract: &str) -> bool {
+    [
+        Exchange::Nse,
+        Exchange::Bse,
+        Exchange::NseIndex,
+        Exchange::BseIndex,
+    ]
+    .iter()
+    .any(|exchange| {
         contract
             .strip_prefix(exchange.code())
             .is_some_and(|rest| rest.starts_with(':'))

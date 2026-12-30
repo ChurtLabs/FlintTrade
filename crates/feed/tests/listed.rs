@@ -235,6 +235,12 @@ fn reads_each_price_step_in_rupees_from_the_files_paise() {
         contract("PE", 3, itc, day, 262.5),
     ])
     .unwrap();
+    let of = |id: &str| listed.price_step(&id.parse().unwrap());
+    let rupees = |text: &str| text.parse::<flinttrade_core::Decimal>().unwrap();
+    assert_eq!(of("NSE:INE883A01011").unwrap(), rupees("5"));
+    assert_eq!(of("NFO:1").unwrap(), rupees("0.1"));
+    assert_eq!(of("NFO:2").unwrap(), rupees("0.05"));
+    assert_eq!((of("NFO:3"), of("NSE:INE999A01011")), (None, None));
     let text = |step: Option<flinttrade_core::Decimal>| step.map(|step| step.to_string());
     for (symbol, step) in [
         ("ITC", Some("0.05")),

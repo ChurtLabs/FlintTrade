@@ -4,7 +4,7 @@ use std::{
     fs,
     io::Write as _,
     process::Command,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -78,7 +78,35 @@ fn run(python: &Python, times: Times, stop: &AtomicBool) -> Result<Tested, Apart
         from: 0,
     };
     let program = Command::new(env!("CARGO_BIN_EXE_flinttrade-script"));
-    test_apart(program, python, "", &setup, times, stop)
+    let done = AtomicUsize::new(0);
+    test_apart(program, python, "", &setup, times, stop, &done)
+}
+
+#[cfg(unix)]
+#[test]
+fn it_says_how_far_it_is_before_the_result() {
+    let (_folder, python) = installed(ALWAYS);
+    let mut program = Command::new("/bin/sh");
+    let answer =
+        r#"{"Ok":{"how":"finished","orders":[],"updates":[],"notes":[],"said":"","errors":""}}"#;
+    program.args(["-c", &format!("printf '   '; sleep 1; printf '  {answer}'")]);
+    let setup = Setup {
+        symbol: "SBIN",
+        exchange: "NSE",
+        minutes: 5,
+        candles: &[],
+        from: 0,
+    };
+    let (stop, done) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let tested = thread::scope(|scope| {
+        let test = scope
+            .spawn(|| test_apart(program, &python, "", &setup, Times::default(), &stop, &done));
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(done.load(Ordering::Relaxed), 3);
+        test.join().expect("the test")
+    });
+    assert_eq!(tested.expect("a result").how, How::Finished);
+    assert_eq!(done.load(Ordering::Relaxed), 5);
 }
 
 #[test]

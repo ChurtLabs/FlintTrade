@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -65,7 +65,8 @@ pub(crate) struct Job {
 
 /// Runs a test in another process and waits for it. `program` is the command
 /// that ends up in [`serve`]. The process gets no environment, so no keys
-/// that may be in it, and it is ended when `stop` becomes true.
+/// that may be in it, and it is ended when `stop` becomes true. `done` is set
+/// to how much of the candles it has gone through, in percent.
 ///
 /// # Errors
 ///
@@ -77,6 +78,7 @@ pub fn test_apart(
     setup: &Setup<'_>,
     times: Times,
     stop: &AtomicBool,
+    done: &AtomicUsize,
 ) -> Result<Tested, ApartError> {
     if !python.is_installed() {
         return Err(ApartError::NotInstalled);
@@ -111,18 +113,36 @@ pub fn test_apart(
     };
     // A process that ends early closes its input; its answer tells more.
     thread::spawn(move || input.write_all(&job));
-    let (send, result) = mpsc::channel();
+    let (send, told) = mpsc::channel();
+    // Nobody listens any more once the test was stopped.
     thread::spawn(move || {
         let mut bytes = Vec::new();
-        let read = output.read_to_end(&mut bytes).map(|_| bytes);
-        // Nobody listens any more once the test was stopped.
-        let _ = send.send(read);
+        let mut part = [0; 4096];
+        loop {
+            let news = match output.read(&mut part) {
+                Ok(0) => Told::All(Ok(std::mem::take(&mut bytes))),
+                Ok(read) => {
+                    bytes.extend_from_slice(&part[..read]);
+                    Told::Percent(bytes.iter().take_while(|byte| **byte == b' ').count())
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => Told::All(Err(error)),
+            };
+            let is_all = matches!(news, Told::All(_));
+            if send.send(news).is_err() || is_all {
+                return;
+            }
+        }
     });
     loop {
-        if let Ok(read) = result.recv_timeout(Duration::from_millis(50)) {
-            let answer: Result<Tested, String> = serde_json::from_slice(&read?)
-                .map_err(|_| ApartError::NoResult("its process ended by itself".to_owned()))?;
-            return answer.map_err(ApartError::NoResult);
+        match told.recv_timeout(Duration::from_millis(50)) {
+            Ok(Told::Percent(percent)) => done.store(percent.min(100), Ordering::Relaxed),
+            Ok(Told::All(bytes)) => {
+                let answer: Result<Tested, String> = serde_json::from_slice(&bytes?)
+                    .map_err(|_| ApartError::NoResult("its process ended by itself".to_owned()))?;
+                return answer.map_err(ApartError::NoResult);
+            }
+            Err(_) => {}
         }
         if stop.load(Ordering::Relaxed) {
             return Err(ApartError::Stopped);
@@ -131,6 +151,14 @@ pub fn test_apart(
             return Err(ApartError::TooSlow);
         }
     }
+}
+
+/// What the other process has said.
+enum Told {
+    /// How far it is.
+    Percent(usize),
+    /// All of it: it has ended.
+    All(io::Result<Vec<u8>>),
 }
 
 /// Ends the process whichever way the wait for it ends.

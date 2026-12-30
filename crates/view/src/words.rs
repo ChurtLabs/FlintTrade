@@ -5065,6 +5065,12 @@ pub mod strategies {
     /// Under it.
     pub const NONE_DETAIL: &str = "Check that it is the whole script, and that the platform is \
         right.";
+    /// A script that places its own orders.
+    pub const AS_IT_IS: &str = "FlintTrade can test this script as it is";
+    /// Under it.
+    pub const AS_IT_IS_DETAIL: &str = "It places its own OpenAlgo orders, so it was not turned \
+        into rules. Test it on past prices without changing a line. To edit it as blocks or run it \
+        in Practice, press Change the script and choose Another platform: an AI can then draft it.";
     /// Lines that affect orders are missing.
     #[must_use]
     pub fn blocked(n: usize) -> String {
@@ -6259,6 +6265,47 @@ pub mod strategy_run {
     /// Back from the form.
     pub const CANCEL: &str = "Don't start";
 
+    /// Over the products.
+    pub const PRODUCT: &str = "How it holds";
+    /// By the strategy's own holding.
+    pub const PRODUCT_OWN: &str = "As the strategy says";
+    /// Closed the same day.
+    pub const INTRADAY: &str = "Intraday";
+    /// A share kept for days.
+    pub const DELIVERY: &str = "Delivery";
+    /// A future or an option kept for days.
+    pub const CARRY: &str = "Carry forward";
+    /// Under them, for a share.
+    pub const PRODUCT_SHARE: &str = "Intraday can sell first and is closed at the end of the day. \
+        Delivery is kept for as long as the strategy holds it, and can't sell first.";
+    /// Under them, for a future or an option.
+    pub const PRODUCT_CONTRACT: &str = "Intraday is closed at the end of the day. Carry forward \
+        is kept until the strategy closes it or the contract expires.";
+    /// Over what the engine warns of.
+    pub const BEFORE: &str = "Before you start it";
+    /// Starts it all the same.
+    pub const START_ANYWAY: &str = "Start anyway";
+    /// What to know first, by the engine's code. `held` is what is held
+    /// already, as [`holds`] says it.
+    #[must_use]
+    pub fn warning(code: &str, held: &str) -> String {
+        match code {
+            "decision_model_down" => "No AI decision model is connected. FlintTrade asks one \
+                about every position a strategy wants to open, so each will be refused until you \
+                connect one in the Unsloth Studio window."
+                .to_owned(),
+            "no_short_in_delivery" => "This strategy sells first at times, and shares held as \
+                delivery can't be sold first. Those orders will be refused. Choose Intraday to \
+                let it."
+                .to_owned(),
+            "position_held" => format!(
+                "Your Practice account already holds this: {held}. The strategy does not take \
+                 it over. It won't close it, and can't trade the other way while it is there."
+            ),
+            _ => "The engine asks you to look at this start again.".to_owned(),
+        }
+    }
+
     // The list.
     /// None was started.
     pub const NONE: &str = "No strategy is running";
@@ -6287,12 +6334,23 @@ pub mod strategy_run {
     /// The engine did not answer.
     pub const LOST: &str = "The engine did not answer, so this may be out of date.";
 
+    /// Whether the last thing it wanted was not done.
+    #[must_use]
+    pub fn last_refused(run: &StrategyRun) -> bool {
+        let last = run.last_order.as_ref().map(|order| order.state.as_str());
+        matches!(last, Some("refused" | "not_done"))
+    }
+
     /// Where one is.
     #[must_use]
     pub fn state(run: &StrategyRun) -> &'static str {
         match (run.state, run.reason.as_deref()) {
             (AtWork::Preparing, _) => "Getting ready",
+            (AtWork::Running, _) if run.problem.as_deref() == Some("decision_model_down") => {
+                "Can't open positions"
+            }
             (AtWork::Running, _) if run.problem.is_some() => "Has a problem",
+            (AtWork::Running, _) if last_refused(run) => "Running, last order refused",
             (AtWork::Running, _) => "Running",
             (AtWork::Stopped, Some("kill_switch")) => "Stopped by the kill switch",
             (AtWork::Stopped, _) => "Stopped",
@@ -6366,6 +6424,10 @@ pub mod strategy_run {
             "prices_unavailable" => {
                 "There are no live prices now, so its stops and targets can't work. Sign in to \
                  Upstox."
+            }
+            "decision_model_down" => {
+                "No AI decision model is connected, so each position it wants to open is refused. \
+                 Connect one in the Unsloth Studio window. What it holds can still be closed."
             }
             "history_sign_in_needed" => {
                 "Its candles come from Upstox. Sign in to Upstox, or it can't act."
@@ -7509,6 +7571,9 @@ pub mod strategy_test {
     pub const RUNNING: &str = "Running the strategy";
     /// Ends it.
     pub const STOP: &str = "Stop";
+    /// Under the bar, before the first candle.
+    pub const STARTING_DETAIL: &str = "It is getting ready. A script's first test can take a \
+        minute or two to begin.";
     /// Under the bar, the first time.
     pub const PRICES_DETAIL: &str = "The first test of a share takes longest. Its prices are \
         then kept.";
@@ -7588,6 +7653,22 @@ pub mod strategy_test {
             )
         }
     }
+    /// Trades that filled when nothing was traded.
+    #[must_use]
+    pub fn without_trading(trades: u64) -> String {
+        let (who, one) = if trades == 1 {
+            ("1 trade was".to_owned(), "it")
+        } else {
+            (format!("{} trades were", count(trades)), "them")
+        };
+        format!(
+            "{who} opened or closed at a time when nobody traded, such as just before a closing \
+             auction. The test took the last price for {one}, but a real order may not have been \
+             filled. The list marks {one}."
+        )
+    }
+    /// Beside such a trade.
+    pub const NOBODY_TRADED: &str = "nobody traded then";
     /// Always with the result.
     pub const NO_CHARGES: &str = "These trades have no charges and no slippage. They are for \
         comparing the rules, not a forecast of profit.";

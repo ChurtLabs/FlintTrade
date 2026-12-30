@@ -539,6 +539,9 @@ pub(crate) fn code() -> SharedString {
     flinttrade_view::theme::type_faces::GEIST_MONO.into()
 }
 
+/// Code is drawn as it is typed: joined up, `>=` hides the space before it.
+pub(crate) const CODE_FEATURES: &str = "'liga' off, 'calt' off";
+
 /// What the host sent last; one per surface.
 #[derive(Clone, Default, PartialEq)]
 struct Last(Option<Screen>);

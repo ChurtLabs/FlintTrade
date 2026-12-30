@@ -2668,6 +2668,10 @@ pub struct TestPrices {
     /// Moves that were nobody's profit or loss, for a share.
     #[serde(default)]
     pub breaks: Option<TestBreaks>,
+    /// How many trades were opened or closed in a candle in which nothing
+    /// was traded.
+    #[serde(default)]
+    pub without_trading: u64,
 }
 
 /// Large moves over a night the test held the share through.
@@ -2709,6 +2713,9 @@ pub struct TestTrade {
     /// What closed it: `close`, `reverse`, `stop`, `target` or `trail`.
     #[serde(default)]
     pub exit_reason: Option<String>,
+    /// Nothing was traded in the candle it was opened or closed in.
+    #[serde(default)]
+    pub without_trading: bool,
 }
 
 /// Which way a trade went.
@@ -2828,6 +2835,23 @@ pub struct TestRefusal {
     /// A strategy's mistakes.
     #[serde(default)]
     pub problems: Vec<TestProblem>,
+    /// What to know before a strategy is started, when the code is
+    /// `start_warnings`.
+    #[serde(default)]
+    pub warnings: Vec<StartWarning>,
+}
+
+/// One thing to know before a strategy is started.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StartWarning {
+    /// A stable code; a start that names it has read it.
+    pub code: String,
+    /// What is held already, for `position_held`.
+    #[serde(default)]
+    pub side: Option<TestSide>,
+    /// How much of it.
+    #[serde(default)]
+    pub units: Option<Decimal>,
 }
 
 /// One mistake in a strategy.
@@ -2887,6 +2911,9 @@ pub struct StrategyRun {
     /// What it made or lost since its start, in rupees.
     #[serde(default)]
     pub profit: Option<Decimal>,
+    /// The last thing it did, or could not do.
+    #[serde(default)]
+    pub last_order: Option<RunOrder>,
     /// What it did, the newest first; none in the list of runs.
     #[serde(default)]
     pub orders: Vec<RunOrder>,

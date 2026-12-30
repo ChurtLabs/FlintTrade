@@ -67,13 +67,28 @@ pub struct Tested {
 }
 
 /// Runs `script` over the candles of `setup`. `python` holds Python for
-/// WebAssembly and its library.
+/// WebAssembly and its library. `told` is called with each new percent of the
+/// candles it has gone through.
 #[cfg(feature = "box")]
 #[must_use]
-pub fn test(python: &Sandbox, script: &str, setup: &Setup<'_>, limits: Limits) -> Tested {
+pub fn test(
+    python: &Sandbox,
+    script: &str,
+    setup: &Setup<'_>,
+    limits: Limits,
+    told: &mut dyn FnMut(usize),
+) -> Tested {
     let mut market = Market::new(script, setup);
     let args = ["/usr/local/bin/python.wasm", "-I", "-c", GUEST];
-    let outcome = python.converse(&args, b"", limits, |question| market.answer(question));
+    let mut percent = 0;
+    let outcome = python.converse(&args, b"", limits, |question| {
+        let answer = market.answer(question);
+        if market.percent() > percent {
+            percent = market.percent();
+            told(percent);
+        }
+        answer
+    });
     let how = match (market.stopped(), outcome.ended) {
         (Some(why), _) => How::NotPossible(why.to_owned()),
         (None, Ended::Finished(0)) => How::Finished,

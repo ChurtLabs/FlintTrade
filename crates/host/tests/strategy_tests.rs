@@ -176,7 +176,8 @@ async fn host(workspace: &Path, program: PathBuf, expected: &[u8]) -> Running {
     let files = DailyRoutes::new(&base, &base, Arc::clone(&clock), workspace).expect("files");
     let book = Arc::new(ListedBook::default());
     let listed = json!([{"segment": "NSE_EQ", "name": "ITC", "isin": "INE154A01025",
-        "instrument_key": "NSE_EQ|INE154A01025", "trading_symbol": "ITC", "instrument_type": "EQ"}]);
+        "instrument_key": "NSE_EQ|INE154A01025", "trading_symbol": "ITC", "instrument_type": "EQ",
+        "tick_size": 10}]);
     let listed = Listed::from_upstox(listed.to_string().as_bytes()).expect("a list");
     book.load(
         flinttrade_engine::market::Exchange::Nse,
@@ -302,6 +303,78 @@ async fn a_corrected_candle_is_used_as_first_known() {
         json!({"as_of": "2026-12-18T10:30:00+05:30", "rescaled": 0, "corrected": 11, "stretched": 0,
             "breaks": {"found": [], "not_checked": []}})
     );
+}
+
+/// A platform's script rarely says the price step of what it ran on. The
+/// day's list does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_fills_on_the_price_step_of_the_share() {
+    let dir = signed_in_workspace();
+    let host = host(dir.path(), PathBuf::from("none"), b"").await;
+    let rules = RULES.replace("buy(units=units)", "buy(units=units, stop=3.37)");
+    let rules = json!(code::read(&rules).expect("the strategy"));
+    let result = host.test(&body(&json!({"strategy": rules}))).await["result"].clone();
+    // 3.37 below 105 is 101.63, in steps of 0.10.
+    assert_eq!(result["trades"][0]["exit_price"], "101.6", "{result}");
+    assert_eq!(result["trades"][0]["exit_reason"], "stop");
+}
+
+/// From August to December 2026 the last quarter of an hour before the closing
+/// auction had candles in which nothing was traded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fill_when_nothing_was_traded_is_named() {
+    let day = date!(2026 - 12 - 16);
+    // Up and down in turn, as [`minutes`], the second five of them empty.
+    let row = |n: u8, volume: u8| {
+        let (open, close) = if n / 5 % 2 == 0 {
+            (100, 101)
+        } else {
+            (101, 100)
+        };
+        Downloaded {
+            open_at: IstDateTime::new(day, Time::from_hms(9, 15 + n, 0).expect("time")),
+            end_at: IstDateTime::new(day, Time::from_hms(9, 16 + n, 0).expect("time")),
+            bar: Bar {
+                open: open.into(),
+                high: 101.into(),
+                low: 100.into(),
+                close: close.into(),
+                volume: Some(volume.into()),
+                oi: None,
+            },
+        }
+    };
+    let test = async |contract: &str| {
+        let dir = signed_in_workspace();
+        let rows: Vec<_> = (0..20)
+            .map(|n| row(n, if n / 5 == 1 { 0 } else { 10 }))
+            .collect();
+        let at = IstDateTime::new(
+            date!(2026 - 12 - 18),
+            Time::from_hms(8, 0, 0).expect("time"),
+        );
+        let series = Series {
+            contract,
+            interval: BarInterval::from_code("1m").expect("a minute"),
+            source: "upstox",
+        };
+        Candles::open(dir.path())
+            .expect("store")
+            .save(series, (day, day), at, &rows)
+            .expect("saved");
+        let host = host(dir.path(), PathBuf::from("none"), b"").await;
+        let ask = json!({"strategy": rules(), "instrument": contract, "from": "2026-12-16",
+            "to": "2026-12-16"});
+        host.test(&body(&ask)).await["result"].clone()
+    };
+    // Bought at 09:20, when nothing was traded, and sold at 09:25.
+    let result = test("NSE:INE154A01025").await;
+    assert_eq!(result["prices"]["without_trading"], 1, "{result}");
+    assert_eq!(result["trades"][0]["without_trading"], true, "{result}");
+    // An index is never traded itself.
+    let result = test("NSE_INDEX:Nifty 50").await;
+    assert_eq!(result["prices"]["without_trading"], Value::Null, "{result}");
+    assert_eq!(result["trades"][0]["without_trading"], Value::Null);
 }
 
 /// A share held into its demerger shows a loss no holder had, so the day is

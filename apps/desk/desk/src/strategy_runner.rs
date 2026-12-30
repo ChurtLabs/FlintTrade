@@ -22,7 +22,7 @@ use flinttrade_screens::tracking::{
     page::{Field, Look, NotedField},
 };
 use flinttrade_view::en_in;
-use flinttrade_view::engine::{PriceShare, RunPosition, StrategyRun, StrategyRuns};
+use flinttrade_view::engine::{PriceShare, RunPosition, StartWarning, StrategyRun, StrategyRuns};
 use flinttrade_view::system::{Line, Tone as Mark};
 use flinttrade_view::words::{strategies as sw, strategy_run as w, strategy_test as tw};
 use gpui_kit::*;
@@ -52,8 +52,10 @@ mod press {
     pub const ON_SCREEN: &str = "screen:";
     pub const SHARE: &str = "share:";
     pub const FIND: &str = "find";
+    pub const PRODUCT: &str = "product:";
     pub const MONEY: &str = "money";
     pub const START: &str = "start";
+    pub const ANYWAY: &str = "start-anyway";
     pub const CANCEL: &str = "cancel";
     pub const SHOW: &str = "show:";
     pub const BACK: &str = "back";
@@ -70,6 +72,8 @@ struct Form {
     on_screen: Vec<Traded>,
     found: Vec<PriceShare>,
     asked: Asked,
+    /// What the engine says to know first.
+    warned: Vec<StartWarning>,
 }
 
 /// What the page knows of the engine's list.
@@ -357,7 +361,12 @@ impl StrategyRunner {
                 }
             }
             Action::Press { id } => match id.as_str() {
-                press::START => self.start(cx),
+                press::START | press::ANYWAY => {
+                    if let Some(form) = &mut self.page.form {
+                        form.read(id == press::ANYWAY);
+                    }
+                    self.start(cx);
+                }
                 press::STOP => self.stop(false, cx),
                 press::STOP_CLOSE => self.stop(true, cx),
                 id => {
@@ -428,7 +437,15 @@ impl Shown {
                 self.detail = Some(run);
                 return;
             }
-            Ok(Tested::Refused(refusal)) => why(&refusal),
+            Ok(Tested::Refused(refusal)) => {
+                if let Some(form) = &mut self.form
+                    && !refusal.warnings.is_empty()
+                {
+                    form.warned = refusal.warnings;
+                    return;
+                }
+                why(&refusal)
+            }
             Ok(Tested::NotThere) => vec![w::NOT_THERE.to_owned()],
             Err(LinkError::NotRunning | LinkError::SessionEnded) => vec![tw::LOST.to_owned()],
             Err(_) => {
@@ -443,17 +460,26 @@ impl Shown {
     fn press(&mut self, id: &str) -> bool {
         self.fault.clear();
         if let Some(code) = id.strip_prefix(press::ON_SCREEN) {
-            if let Some(form) = &mut self.form {
-                form.asked.traded = form.on_screen.iter().find(|t| t.symbol == code).cloned();
+            if let Some(form) = &mut self.form
+                && let Some(traded) = form.on_screen.iter().find(|t| t.symbol == code)
+            {
+                form.asked.trade(traded.clone());
+                form.warned.clear();
             }
         } else if let Some(at) = id.strip_prefix(press::SHARE) {
             if let Some(form) = &mut self.form
                 && let Some(share) = at.parse::<usize>().ok().and_then(|at| form.found.get(at))
             {
-                form.asked.traded = Some(Traded {
+                form.asked.trade(Traded {
                     exchange: share.exchange.clone(),
                     symbol: share.symbol.clone(),
                 });
+                form.warned.clear();
+            }
+        } else if let Some(code) = id.strip_prefix(press::PRODUCT) {
+            if let Some(form) = &mut self.form {
+                form.asked.hold(code);
+                form.warned.clear();
             }
         } else if let Some(run) = id.strip_prefix(press::SHOW) {
             self.open = run.parse().ok();
@@ -558,6 +584,47 @@ impl Shown {
 }
 
 impl Form {
+    /// Takes what is warned of as read, or asks for it again.
+    fn read(&mut self, is_read: bool) {
+        if is_read {
+            let codes = self.warned.iter().map(|warning| warning.code.clone());
+            self.asked.understood.extend(codes);
+        } else {
+            self.asked.understood.clear();
+        }
+        self.warned.clear();
+    }
+
+    fn products(&self, b: &mut Builder, traded: &Traded) {
+        let chosen = self.asked.product;
+        let offered = traded
+            .products()
+            .map(|(code, words)| (code, words, chosen == Some(code)));
+        let choices = std::iter::once(("", w::PRODUCT_OWN, chosen.is_none())).chain(offered);
+        b.heading("product", w::PRODUCT, None)
+            .controls(
+                "products",
+                choices
+                    .map(|(code, words, on)| {
+                        tab(&id(&format!("{}{code}", press::PRODUCT)), words, on)
+                    })
+                    .collect(),
+            )
+            .quiet("product-detail", traded.products_detail());
+    }
+
+    fn warnings(&self, b: &mut Builder) {
+        b.heading("before", w::BEFORE, None);
+        for (i, warning) in self.warned.iter().enumerate() {
+            let held = warning
+                .side
+                .zip(warning.units)
+                .map(|(side, held)| w::holds(side, &units(held)))
+                .unwrap_or_default();
+            b.warning(&format!("before-{i}"), w::warning(&warning.code, &held));
+        }
+    }
+
     fn draw(&self, b: &mut Builder, fault: &[String], busy: bool) {
         let chosen = self.asked.traded.as_ref();
         b.place("start-one")
@@ -600,33 +667,44 @@ impl Form {
             });
             b.controls("found", shares.collect());
         }
-        b.quiet("contract-detail", w::CONTRACT_DETAIL)
-            .pair(
-                "money-row",
-                vec![NotedField {
-                    id: id(press::MONEY),
-                    field: Field {
-                        label: Some(w::MONEY.to_owned()),
-                        numeric: true,
-                        width: Some(260.0),
-                        ..Field::default()
-                    },
-                    note: Some(w::MONEY_DETAIL.to_owned()),
-                }],
-            )
-            .warning("while-open", w::WHILE_OPEN)
-            .quiet("checked", w::CHECKED);
+        b.quiet("contract-detail", w::CONTRACT_DETAIL);
+        if let Some(traded) = chosen {
+            self.products(b, traded);
+        }
+        b.pair(
+            "money-row",
+            vec![NotedField {
+                id: id(press::MONEY),
+                field: Field {
+                    label: Some(w::MONEY.to_owned()),
+                    numeric: true,
+                    width: Some(260.0),
+                    ..Field::default()
+                },
+                note: Some(w::MONEY_DETAIL.to_owned()),
+            }],
+        )
+        .warning("while-open", w::WHILE_OPEN)
+        .quiet("checked", w::CHECKED);
         faults(b, fault);
+        let start = button(
+            &id(press::START),
+            if busy { w::STARTING } else { w::START },
+            Look::Primary,
+            busy,
+        );
+        if self.warned.is_empty() {
+            let cancel = button(&id(press::CANCEL), w::CANCEL, Look::Ghost, busy);
+            b.controls("go", vec![start, cancel]);
+            return;
+        }
+        self.warnings(b);
+        // Not where Start was: a second press there must not start it.
         b.controls(
-            "go",
+            "go-anyway",
             vec![
-                button(
-                    &id(press::START),
-                    if busy { w::STARTING } else { w::START },
-                    Look::Primary,
-                    busy,
-                ),
-                button(&id(press::CANCEL), w::CANCEL, Look::Ghost, busy),
+                button(&id(press::CANCEL), w::CANCEL, Look::Outline, false),
+                button(&id(press::ANYWAY), w::START_ANYWAY, Look::Outline, false),
             ],
         );
     }
@@ -665,7 +743,7 @@ fn state_tone(run: &StrategyRun) -> Tone {
     use flinttrade_view::engine::AtWork;
     match run.state {
         AtWork::Preparing => Tone::Muted,
-        AtWork::Running if run.problem.is_some() => Tone::Warn,
+        AtWork::Running if run.problem.is_some() || w::last_refused(run) => Tone::Warn,
         AtWork::Running => Tone::Good,
         AtWork::Stopped => Tone::Plain,
         AtWork::Failed => Tone::Bad,
@@ -924,6 +1002,72 @@ mod tests {
         shown.answered(Ok(Tested::Refused(refusal)), true);
         assert!(shown.form.is_some() && !shown.busy);
         assert!(drawn(&shown).1.contains(w::refused("kill_switch_active")));
+    }
+
+    #[::core::prelude::v1::test]
+    fn what_to_know_first_is_shown_and_started_only_when_read() {
+        let mut shown = form();
+        shown.press("screen:NIFTY29DEC26FUT");
+        let refusal = || -> TestRefusal {
+            serde_json::from_str(
+                r#"{"error":"start_warnings","warnings":[{"code":"decision_model_down"},{"code":"position_held","side":"sell","units":"75"}]}"#,
+            )
+            .expect("reads")
+        };
+        shown.answered(Ok(Tested::Refused(refusal())), true);
+        let (page, text) = drawn(&shown);
+        assert!(text.contains("Unsloth Studio") && text.contains("75 sold"));
+        let ids = buttons(&page);
+        assert_eq!(ids, ["run:cancel", "run:start-anyway"]);
+        // Another choice asks again.
+        shown.press("product:MIS");
+        assert_eq!(buttons(&drawn(&shown).0), ["run:start", "run:cancel"]);
+        shown.answered(Ok(Tested::Refused(refusal())), true);
+        let form = shown.form.as_mut().expect("the form");
+        assert!(form.asked.understood.is_empty());
+        form.read(true);
+        assert_eq!(
+            form.asked.understood,
+            ["decision_model_down", "position_held"]
+        );
+        form.read(false);
+        assert!(form.asked.understood.is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn how_it_holds_is_offered_for_what_it_trades() {
+        let mut shown = form();
+        assert!(!drawn(&shown).1.contains(w::PRODUCT));
+        shown.press("screen:NIFTY29DEC26FUT");
+        let text = drawn(&shown).1;
+        assert!(text.contains(w::CARRY) && !text.contains(w::DELIVERY));
+        shown.press("product:NRML");
+        let asked = |shown: &Shown| shown.form.as_ref().and_then(|f| f.asked.product);
+        assert_eq!(asked(&shown), Some("NRML"));
+        shown.press("product:");
+        assert_eq!(asked(&shown), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_list_says_when_orders_are_refused() {
+        let mut refused = run(1, "running", "");
+        refused.last_order = serde_json::from_str(
+            r#"{"at":"2026-12-30T10:05:00+05:30","state":"refused","code":"cooldown"}"#,
+        )
+        .expect("reads");
+        assert_eq!(w::state(&refused), "Running, last order refused");
+        assert_eq!(state_tone(&refused), Tone::Warn);
+        refused.problem = Some("decision_model_down".into());
+        assert_eq!(w::state(&refused), "Can't open positions");
+        assert!(
+            drawn(&Shown {
+                open: Some(1),
+                detail: Some(refused),
+                ..Shown::default()
+            })
+            .1
+            .contains(w::problem("decision_model_down"))
+        );
     }
 
     #[::core::prelude::v1::test]

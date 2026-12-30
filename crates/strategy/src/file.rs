@@ -91,6 +91,29 @@ impl StrategyFile {
         }
     }
 
+    /// Whether one of its rules can sell what it does not hold.
+    #[must_use]
+    pub fn can_sell_first(&self) -> bool {
+        fn any(steps: &[Step]) -> bool {
+            steps.iter().any(|step| match &step.action {
+                Action::Enter(entry) => entry.side == Side::Sell,
+                Action::If {
+                    then,
+                    otherwise_if,
+                    otherwise,
+                    ..
+                } => {
+                    any(then)
+                        || otherwise_if.iter().any(|branch| any(&branch.then))
+                        || any(otherwise)
+                }
+                Action::Repeat { body, .. } => any(body),
+                _ => false,
+            })
+        }
+        any(&self.rules)
+    }
+
     /// Reads a saved strategy and checks it.
     ///
     /// # Errors

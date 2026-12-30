@@ -255,6 +255,26 @@ fn a_model_that_is_down_refuses_every_ai_order_unasked() {
 }
 
 #[test]
+fn a_model_says_whether_it_is_down_without_an_order() {
+    let is_down = |standing| {
+        let studio = Studio::new();
+        studio.set(|f| f.standing = standing);
+        NoteModel::new(studio).is_down()
+    };
+    assert!(is_down(None));
+    assert!(is_down(Some(Standing {
+        state: ModelState::StillLoading,
+        ..qualified()
+    })));
+    assert!(is_down(Some(Standing {
+        digest: DigestCheck::Mismatch,
+        ..ready()
+    })));
+    // Practice needs no qualification for Live.
+    assert!(!is_down(Some(ready())));
+}
+
+#[test]
 fn a_failed_decision_refuses_the_order_it_was_asked_for() {
     let (engine, world, studio) = setup();
     for (failure, words) in [

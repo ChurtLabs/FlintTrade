@@ -73,6 +73,9 @@ const ASK_AGAIN: [Duration; 3] = [
 const QUIET: Duration = Duration::minutes(5);
 const ASK_WHEN_QUIET: Duration = Duration::minutes(15);
 
+/// No decision model answers, so each entry is refused.
+const NO_MODEL: &str = "decision_model_down";
+
 /// Where a strategy is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
@@ -88,6 +91,7 @@ struct Run {
     /// What does not change: the strategy, the contract and its start.
     about: Value,
     contract: Contract,
+    engine: Arc<Engine>,
     size: CandleSize,
     instrument: InstrumentId,
     /// Nothing is sent once this is set.
@@ -165,13 +169,18 @@ impl Run {
         shown["state"] = json!(state);
         shown["reason"] = json!(reason);
         shown["message"] = json!(message);
-        shown["problem"] = json!(*lock(&self.problem));
+        let mut problem = *lock(&self.problem);
+        if problem.is_none() && state == "running" && self.engine.decision_model_is_down() {
+            problem = Some(NO_MODEL);
+        }
+        shown["problem"] = json!(problem);
         let work = lock(&self.shown);
         shown["position"] = work.position.clone();
         shown["waiting_entries"] = json!(work.waiting);
         shown["last_candle"] = json!(work.last_candle);
         shown["price"] = json!(work.price);
         shown["profit"] = json!(work.profit);
+        shown["last_order"] = json!(work.lines.front());
         if whole {
             shown["orders"] = json!(work.lines);
         }
@@ -195,6 +204,9 @@ struct Asked {
     /// The money its sizes are a part of; the Practice account's when not
     /// given.
     money: Option<Decimal>,
+    /// The codes of the warnings the user has read and starts it with.
+    #[serde(default)]
+    understood: Vec<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -391,6 +403,16 @@ impl StrategyRuns {
         if at_work().count() >= MOST_RUNNING {
             return Err(conflict("too_many_running"));
         }
+        let mut warnings = warnings(engine, &file, &contract);
+        warnings.retain(|warning| {
+            let code = warning["code"].as_str().unwrap_or_default();
+            !asked.understood.iter().any(|read| read == code)
+        });
+        if !warnings.is_empty() {
+            let mut answer = conflict("start_warnings");
+            answer.body["warnings"] = json!(warnings);
+            return Err(answer);
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let work = self.work(&file, &id, &contract, (lot, asked.money), &stop)?;
         runs.last_id += 1;
@@ -407,6 +429,7 @@ impl StrategyRuns {
                 "started": text(now),
             }),
             contract,
+            engine: Arc::clone(engine),
             size: file.prices.candle,
             instrument: id,
             stop,
@@ -455,10 +478,11 @@ impl StrategyRuns {
         let money = money
             .or_else(|| Some(engine.with_state(|state| state.practice.book.capital.current)))
             .filter(|money| *money > Decimal::ZERO);
-        let rules = PlainRules {
-            fill: FillTime::NextOpen,
-            ..PlainRules::of(file, Decimal::from(lot), money)
-        };
+        let mut rules = PlainRules::of(file, Decimal::from(lot), money);
+        rules.fill = FillTime::NextOpen;
+        rules.tick = engine
+            .price_step(&contract.exchange, &contract.symbol)
+            .or(rules.tick);
         let account = PracticeAccount {
             engine: Arc::clone(engine),
             contract: contract.clone(),
@@ -471,6 +495,27 @@ impl StrategyRuns {
         let filler = PlainFiller::through(rules, account);
         Ok(Work::new(runner, filler, file.prices.candle, money))
     }
+}
+
+/// What the user should know before `file` starts on `contract`: it would
+/// work, but not as they may expect.
+fn warnings(engine: &Engine, file: &StrategyFile, contract: &Contract) -> Vec<Value> {
+    let mut found = Vec::new();
+    if engine.decision_model_is_down() {
+        found.push(json!({ "code": NO_MODEL }));
+    }
+    if contract.product == Product::Cnc && file.can_sell_first() {
+        found.push(json!({ "code": "no_short_in_delivery" }));
+    }
+    let held = desk::net(engine, contract);
+    if held != 0 {
+        found.push(json!({
+            "code": "position_held",
+            "side": if held > 0 { "buy" } else { "sell" },
+            "units": held.unsigned_abs().to_string(),
+        }));
+    }
+    found
 }
 
 /// What a strategy at work uses of the host.
