@@ -34,14 +34,14 @@ use time::macros::format_description;
 use crate::lease::WorkspaceLease;
 use crate::sqlite;
 use crate::swap::{self, Change};
-use crate::workspace::{BACKUPS_DIR, SNAPSHOTS_DIR};
+use crate::workspace::{BACKUPS_DIR, PYTHON_BOX_DIR, SNAPSHOTS_DIR};
 
 /// The manifest's file name inside a snapshot.
 const MANIFEST: &str = "manifest.json";
 /// The manifest format this code writes and reads.
 const FORMAT: u32 = 1;
 /// Top-level workspace entries neither a snapshot nor a backup copies.
-const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, BACKUPS_DIR, "logs"];
+const SKIPPED_TOP: &[&str] = &[SNAPSHOTS_DIR, BACKUPS_DIR, "logs", PYTHON_BOX_DIR];
 /// The recorded prices and the downloaded ones. They can be many gigabytes,
 /// and no migration changes them, so a snapshot leaves them out. A backup
 /// takes them when asked for prices.

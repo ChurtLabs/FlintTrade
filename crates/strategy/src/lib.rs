@@ -25,4 +25,5 @@ mod series;
 pub mod words;
 
 pub use file::{Problem, StrategyFile};
+pub use larger::candles_of;
 pub use runner::Runner;

@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 flinttrade-core = { workspace = true }
-flinttrade-sandbox = { path = "../sandbox" }
+flinttrade-sandbox = { path = "../sandbox", optional = true }
 flinttrade-strategy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -17,6 +17,24 @@ sha2 = "=0.11.3"
 tempfile = "3.27.0"
 thiserror = { workspace = true }
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[features]
+default = ["box"]
+# The sealed box itself. The app is built without it: it only starts the
+# program that has it.
+box = ["dep:flinttrade-sandbox"]
+
+[[bin]]
+name = "flinttrade-script"
+required-features = ["box"]
+
+[[test]]
+name = "apart"
+required-features = ["box"]
+
+[[test]]
+name = "python"
+required-features = ["box"]
 
 [dev-dependencies]
 wat = { workspace = true }

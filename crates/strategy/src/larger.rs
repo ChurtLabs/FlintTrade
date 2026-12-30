@@ -17,6 +17,22 @@ struct Span {
     end: Option<IstDateTime>,
 }
 
+/// The finished candles of `size` that `candles` make up on `exchange`,
+/// counted from the day's opening as [`Runner`](crate::Runner) counts its
+/// larger ones.
+///
+/// Anything after the close is left out, and so is a last candle that may
+/// not be finished. `candles` are in order, and shorter than `size`, or as
+/// long.
+#[must_use]
+pub fn candles_of(size: CandleSize, exchange: Exchange, candles: &[Candle]) -> Vec<Candle> {
+    let mut builder = Builder::new(size, exchange);
+    candles
+        .iter()
+        .flat_map(|candle| builder.add(candle).into_iter().flatten())
+        .collect()
+}
+
 /// Builds candles of one size.
 #[derive(Debug, Clone)]
 pub struct Builder {

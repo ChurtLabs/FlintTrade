@@ -37,6 +37,7 @@ _PRIVATE_ROOTS = frozenset(
         "recordings",
         "candles",
         "calendars",
+        "python-box",
     }
 )
 _DATABASES = frozenset(
@@ -64,6 +65,7 @@ _DATABASES = frozenset(
         "historify_queue.db",
         "ditto_accounts.sqlite",
         "shortcuts.duckdb",
+        "strategies.db",
     }
 )
 _SECURITY_MEMBERS = frozenset(
