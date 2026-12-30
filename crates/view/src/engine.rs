@@ -3741,8 +3741,20 @@ pub struct PracticeOrder {
         with = "flinttrade_core::journal::money::wire::option"
     )]
     pub avg_fill_px: Option<Decimal>,
+    /// The strategy it came from, or the engine's own label for why.
+    #[serde(default)]
+    pub strategy: String,
     /// When it was placed (RFC 3339, UTC).
     pub created_at: String,
+}
+
+impl PracticeOrder {
+    /// Whether the engine ended a crypto position with it, because the
+    /// position's margin was gone.
+    #[must_use]
+    pub fn liquidated(&self) -> bool {
+        self.strategy == flinttrade_core::practice::crypto::LIQUIDATION_STRATEGY
+    }
 }
 
 /// [`route::PING`]'s answer: a bare document, not an [`Answer`]. The

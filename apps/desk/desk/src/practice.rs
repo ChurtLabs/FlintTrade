@@ -37,18 +37,19 @@ use std::time::Duration;
 use flinttrade_core::codes::Mode;
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_store::notices::Category;
+use flinttrade_view::en_in;
 use flinttrade_view::engine::{KillSwitchPage, OrderLimitsPage, PracticePositions};
 use flinttrade_view::group_stops::GroupState;
 use flinttrade_view::practice::{self, Blocked, ModeReading};
 use flinttrade_view::words::settings;
 use flinttrade_view::words::top_bar::NO_MODE;
-use flinttrade_view::words::{desk, go_live, practice as w};
+use flinttrade_view::words::{crypto as crypto_words, desk, go_live, practice as w};
 use gpui_kit::{App, ClickEvent, Context, Entity, Subscription, Task};
 
 use flinttrade_desk_core::{
     LIVE_OPEN,
     cancel_order::Cancel,
-    group_stops,
+    crypto, group_stops,
     live_account::{self, LiveAccount},
     live_sheet,
     pnl_view::DayLine,
@@ -809,6 +810,34 @@ impl PracticeDesk {
         }
     }
 
+    /// Says which crypto positions were liquidated since the last read.
+    fn tell_liquidations(&self, now: &PracticeSnapshot, cx: &mut Context<'_, Self>) {
+        let before = self.book.as_ref().and_then(|book| book.orders.read());
+        let (Some(before), Some(now)) = (before, now.orders.read()) else {
+            return;
+        };
+        for order in crypto::liquidations(before, now) {
+            logbook::note("safety: a crypto position was liquidated in Practice");
+            // The order that ended it is on the other side.
+            let bought = order.action.trim().eq_ignore_ascii_case("SELL");
+            let text = crypto_words::was_liquidated(
+                &en_in::quantity(order.quantity),
+                &order.symbol,
+                bought,
+            );
+            say(
+                Event::new(
+                    Category::Safety,
+                    Tone::Error,
+                    crypto_words::LIQUIDATED_NOTICE,
+                    text,
+                )
+                .link(WidgetKind::Orders),
+                cx,
+            );
+        }
+    }
+
     /// Reads the session's mode and the broker sessions, and in Practice
     /// the account. One read at a time; then checks that Practice still
     /// holds.
@@ -867,6 +896,7 @@ impl PracticeDesk {
                             if let Some(book) = &book {
                                 this.line.add(book);
                                 this.tell_groups(book, cx);
+                                this.tell_liquidations(book, cx);
                             }
                             this.book = book;
                         }

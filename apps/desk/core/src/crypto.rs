@@ -9,7 +9,7 @@
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::{Product, Side};
 use flinttrade_core::practice::crypto::EXCHANGE;
-use flinttrade_view::engine::PracticePositions;
+use flinttrade_view::engine::{PracticeOrder, PracticeOrders, PracticePositions};
 use serde_json::json;
 
 /// Contracts of one future held in Practice.
@@ -58,6 +58,20 @@ pub fn held(positions: Option<&PracticePositions>) -> Vec<Held> {
         .collect();
     held.sort_by(|one, other| one.symbol.cmp(&other.symbol));
     held
+}
+
+/// The orders in `now` that ended a liquidated position and were not there
+/// `before`, oldest first.
+#[must_use]
+pub fn liquidations<'a>(
+    before: &PracticeOrders,
+    now: &'a PracticeOrders,
+) -> Vec<&'a PracticeOrder> {
+    let known = |order: &PracticeOrder| before.orders.iter().any(|b| b.order_id == order.order_id);
+    let fresh = now.orders.iter().rev();
+    fresh
+        .filter(|order| order.liquidated() && !known(order))
+        .collect()
 }
 
 /// The contracts typed in the box; `None` for anything but a whole number
@@ -162,6 +176,38 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&order.body()).expect("json");
         assert_eq!(body["exit_only"], true);
         assert!(body.get("leverage").is_none());
+    }
+
+    #[test]
+    fn a_liquidation_is_told_once() {
+        let row = |id: &str, strategy: &str| {
+            json!({
+                "order_id": id, "symbol": "ETHUSD", "exchange": "CRYPTO", "action": "SELL",
+                "quantity": 50, "price": 0, "order_type": "MARKET", "product": "NRML",
+                "status": "COMPLETE", "filled_qty": 50, "avg_fill_px": 2482.88,
+                "strategy": strategy, "created_at": "2026-12-30T09:17:13Z",
+            })
+        };
+        let read = |rows: Vec<serde_json::Value>| -> PracticeOrders {
+            serde_json::from_value(json!({ "orders": rows })).expect("orders")
+        };
+        let before = read(vec![row("b", "LIQUIDATED"), row("a", "manual")]);
+        let now = read(vec![
+            row("e", "LIQUIDATED"),
+            row("d", "manual"),
+            row("c", "LIQUIDATED"),
+            row("b", "LIQUIDATED"),
+            row("a", "manual"),
+        ]);
+        let ids: Vec<_> = liquidations(&before, &now)
+            .iter()
+            .map(|order| order.order_id.as_str())
+            .collect();
+        assert_eq!(ids, ["c", "e"]);
+        assert!(liquidations(&now, &now).is_empty());
+        // The day's list says it too, for whoever looks later.
+        let rows = flinttrade_view::practice::order_rows(&now);
+        assert_eq!((rows[0].status, rows[1].status), ("Liquidated", "Complete"));
     }
 
     #[test]

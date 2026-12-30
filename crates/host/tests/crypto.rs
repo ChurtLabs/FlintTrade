@@ -171,7 +171,7 @@ async fn the_contracts_that_trade_are_listed_most_traded_first() {
     assert_eq!(bitcoin["name"], "BTC coin");
     assert_eq!(bitcoin["coins"], "0.001");
     assert_eq!(bitcoin["mark"], "91750.25");
-    assert_eq!(bitcoin["change_percent"], "2");
+    assert_eq!(bitcoin["change_percent"], "2.00");
     assert_eq!(bitcoin["funding_pct"], Value::Null, "read when looked at");
     assert_eq!(contracts[1]["funding_pct"], "0.02");
     let next = bitcoin["next_funding"].as_str().expect("next");
@@ -207,7 +207,7 @@ async fn it_says_when_the_exchange_is_away() {
     *host.outside.away.lock().expect("away") = true;
     let (status, answer) = host.get("").await;
     assert_eq!(
-        (status, &answer["code"]),
+        (status, &answer["error"]),
         (502, &json!("crypto_unavailable"))
     );
     let (status, _) = host.get("?symbol=BTCUSD").await;

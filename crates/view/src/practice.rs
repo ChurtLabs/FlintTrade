@@ -340,6 +340,7 @@ pub struct OrderRow {
 fn order_row(o: &PracticeOrder) -> OrderRow {
     let status = OrderStatus::from_broker(&o.status, o.quantity, o.filled_qty);
     let tone = match status {
+        OrderStatus::Complete if o.liquidated() => Tone::Bad,
         OrderStatus::Complete => Tone::Good,
         OrderStatus::Rejected => Tone::Bad,
         OrderStatus::Cancelled | OrderStatus::Expired | OrderStatus::Unknown => Tone::Warn,
@@ -374,7 +375,11 @@ fn order_row(o: &PracticeOrder) -> OrderRow {
         quantity: en_in::quantity(o.quantity),
         order_type,
         price,
-        status: words::order_status(status),
+        status: if o.liquidated() {
+            words::crypto::LIQUIDATED
+        } else {
+            words::order_status(status)
+        },
         tone,
         open,
         filled_at,

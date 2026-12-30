@@ -83,6 +83,9 @@ struct Now {
     funding_pct: Option<Decimal>,
 }
 
+/// The terms of every contract, by its symbol.
+type Contracts = Arc<HashMap<String, Terms>>;
+
 struct Taken {
     read: Instant,
     at: IstDateTime,
@@ -94,7 +97,7 @@ struct Shared {
     http: reqwest::Client,
     clock: Arc<dyn Clock>,
     runtime: Handle,
-    terms: tokio::sync::Mutex<Option<(Instant, Arc<HashMap<String, Terms>>)>>,
+    terms: tokio::sync::Mutex<Option<(Instant, Contracts)>>,
     taken: tokio::sync::Mutex<Option<Arc<Taken>>>,
     funding: tokio::sync::Mutex<HashMap<String, (Instant, Option<Decimal>)>>,
 }
@@ -234,7 +237,7 @@ impl Perpetuals {
     }
 
     /// Every contract's terms; the ones read before while they cannot be.
-    async fn terms(&self) -> Option<Arc<HashMap<String, Terms>>> {
+    async fn terms(&self) -> Option<Contracts> {
         let mut held = self.0.terms.lock().await;
         if let Some((read, terms)) = held.as_ref()
             && read.elapsed() < TERMS_FRESH

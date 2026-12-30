@@ -7282,10 +7282,24 @@ pub mod crypto {
     /// The gate's word on a count of none.
     pub const REFUSED_COUNT: &str = "The number of contracts must be 1 or more.";
 
+    /// The state of the order that ended a position whose margin was gone.
+    pub const LIQUIDATED: &str = "Liquidated";
+    /// The notice of it.
+    pub const LIQUIDATED_NOTICE: &str = "Practice position liquidated";
+
     /// When the prices were read.
     #[must_use]
     pub fn read_at(at: &str) -> String {
         format!("Delta Exchange, at {at}.")
+    }
+    /// What the notice says of the position that is gone.
+    #[must_use]
+    pub fn was_liquidated(count: &str, symbol: &str, bought: bool) -> String {
+        format!(
+            "{} of {symbol}: the price reached the liquidation price, so Practice closed them. \
+             The margin on them is gone.",
+            holding(count, bought)
+        )
     }
     /// Under the big price.
     #[must_use]
