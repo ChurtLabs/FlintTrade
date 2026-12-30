@@ -11,14 +11,27 @@
 //! exit cap and the rates. One router serves every account and takes one
 //! write at a time; the switch is read once the write has the router.
 //!
+//! [`LiveWriter::close_for_loss`] is the daily loss limit's close of one
+//! account. It has the router from its first read to its last, so no other
+//! order goes out in between. What it began is kept in the emergency
+//! journal: a close that did not finish is there after a restart too.
+//!
+//! [`LiveWriter::close_for_stop`] is the kill switch's second button on one
+//! account, by the same way.
+//!
 //! An answer never holds the broker's own words, which may name the account.
 
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use flinttrade_brokers::delta::{DeltaAccount, DeltaAdapter};
+use flinttrade_brokers::emergency::{
+    EmergencyDispatcher, EmergencyEnv, EmergencyTarget, MtmCheck, Readiness, activate_kill_switch,
+    trip_mtm_breaker,
+};
 use flinttrade_brokers::live::LiveBand;
 use flinttrade_brokers::router::{
     AccountAcls, RouterRefusal, WriteCall, WriteLatches, WriteRouter,
@@ -28,31 +41,40 @@ use flinttrade_brokers::upstox::{SdkTransport, UpstoxAdapter, UpstoxSession};
 use flinttrade_brokers::zerodha::{ZerodhaAccount, ZerodhaAdapter};
 use flinttrade_brokers::{AccessToken, Broker as Adapter, WriteError};
 use flinttrade_core::Decimal;
+use flinttrade_core::accounts::book::OrderRow;
 use flinttrade_core::ai_orders::{AiSource, is_bound};
 use flinttrade_core::brokers::{Broker, BrokerErrorKind};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::rules::{RuleResult, blocking};
 use flinttrade_core::safety::algo_tag::{AlgoTagConfig, AlgoTagGuard};
-use flinttrade_core::safety::emergency::EMERGENCY_POLICY_VERBS;
+use flinttrade_core::safety::emergency::{
+    DispatchResult, EMERGENCY_POLICY_VERBS, L5_EMERGENCY_POLICY, MTM_EMERGENCY_POLICY,
+};
 use flinttrade_core::safety::gate::{
     ActorType, Boundary, GATE_ID_BYTES, GateOptions, GateOrder, GateSecret, MIN_SECRET_LEN,
-    Minting, Payload, SafetyContext, Value as Field, gate_order,
+    Minting, Mode, Payload, RequestIdentity, SafetyContext, Value as Field, gate_order,
 };
-use flinttrade_core::safety::lifecycle::{LifecycleError, LifecycleLedger};
+use flinttrade_core::safety::kill::KillSwitch;
+use flinttrade_core::safety::lifecycle::{
+    DispatchAttempt, DispatchState, LifecycleError, LifecycleLedger, ObservedOrder, SETTLE_AFTER,
+};
 use flinttrade_core::safety::mtm::MtmLatches;
 use flinttrade_core::safety::rate::OrderRateLimiter;
 use flinttrade_engine::live::{LiveAccounts as _, OpenOrder, OrderBody};
-use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_engine::practice::rate_refusal;
 use flinttrade_engine::{Response, words};
 use flinttrade_store::LiveAttemptsDb;
-use flinttrade_store::emergency_journal::{EmergencyJournal, EmergencySource, IntentState};
+use flinttrade_store::emergency_journal::{
+    EmergencyJournal, EmergencyJournalError, EmergencySource, IntentState, NewIntent, reason_hash,
+};
 use http::StatusCode;
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use upstox_client::apis::configuration::Configuration;
 
 use super::catalogue;
-use super::live::LiveReads;
+use super::live::{Desk, LiveReads};
 use super::names::{KiteKeys, TradeSmartKeys, UpstoxKeys};
 
 /// Whether the app sends Live orders. Opening it is the owner's decision,
@@ -65,6 +87,9 @@ pub const WRITE_LIMIT: Duration = Duration::from_secs(7);
 
 /// How long the price an order was checked at is good for.
 const PRICE_FRESH: Duration = Duration::from_secs(2);
+
+/// How often a write looks whether the one before it is done.
+const ROUTER_PAUSE: Duration = Duration::from_millis(10);
 
 /// How long a cancel waits when the exchange's orders a second are used up.
 const RATE_PAUSE: Duration = Duration::from_millis(250);
@@ -80,6 +105,55 @@ pub struct Doors {
     pub tradesmart: TradeSmartAccount,
     /// Delta Exchange's.
     pub delta: DeltaAccount,
+}
+
+/// The verb a whole close of an account is kept in the journal under.
+const CLOSE_VERB: &str = "exit_all_positions";
+/// Who the daily loss limit's own orders are signed by.
+const LOSS_LIMIT: &str = "daily-loss-limit";
+
+/// Runs `$run` with the account's own broker as `$adapter`; `$gone` when
+/// orders cannot be sent there. Each broker is a type of its own.
+macro_rules! at_the_broker {
+    ($writer:expr, $desk:expr, $now:expr, $gone:expr, |$adapter:ident| $run:expr) => {{
+        let (session, at) = (&$desk.session, $now);
+        let names = $writer.reads.names();
+        match $desk.at {
+            Broker::Upstox => {
+                let token = AccessToken::new(session.token.expose_secret().to_owned());
+                let $adapter = UpstoxAdapter::new(
+                    $writer.upstox.clone(),
+                    UpstoxKeys { names, at },
+                    UpstoxSession::new(token, session.read_only),
+                );
+                $run
+            }
+            Broker::Zerodha => match $writer.zerodha.wire(&session.token) {
+                Ok(wire) => {
+                    let keys = KiteKeys { names, at };
+                    let $adapter = ZerodhaAdapter::new(wire, keys, session.read_only);
+                    $run
+                }
+                Err(_) => $gone,
+            },
+            Broker::TradeSmart => match $writer.tradesmart.wire(session) {
+                Ok(wire) => {
+                    let keys = TradeSmartKeys { names, at };
+                    let $adapter = TradeSmartAdapter::new(wire, keys, session.read_only);
+                    $run
+                }
+                Err(_) => $gone,
+            },
+            Broker::Delta => match $writer.delta.wire(session) {
+                Ok(wire) => {
+                    let $adapter = DeltaAdapter::new(wire, session.read_only);
+                    $run
+                }
+                Err(_) => $gone,
+            },
+            _ => $gone,
+        }
+    }};
 }
 
 /// One write, before it is signed.
@@ -120,6 +194,8 @@ enum Failed {
     JournalUnavailable,
     /// The daily loss exit is sending its own orders on the account.
     Closing,
+    /// A whole account is being closed, or was since the order was checked.
+    Busy,
     /// The gate did not sign it, by its code.
     Unsigned(&'static str),
     /// The router or the broker.
@@ -138,6 +214,11 @@ pub struct LiveWriter {
     incarnation: String,
     started: Instant,
     router: Mutex<WriteRouter>,
+    /// How many times closing a whole account has ended. A write that waited
+    /// for one was checked against the account as it was before.
+    closes: AtomicU64,
+    /// Taken only with the router.
+    dispatcher: Mutex<EmergencyDispatcher>,
 }
 
 impl fmt::Debug for LiveWriter {
@@ -348,6 +429,106 @@ fn router_answer(refusal: &RouterRefusal, action: &str, broker: &str) -> Respons
     not_sent(StatusCode::FORBIDDEN, refusal.code(), words)
 }
 
+/// An order of the account's book, named as an attempt names its own. A
+/// contract FlintTrade has no name for may be any.
+fn observed((symbol, order): &(Option<String>, OrderRow)) -> ObservedOrder {
+    ObservedOrder {
+        broker_order_id: order.order_id.clone(),
+        symbol: symbol.clone(),
+        exchange: Some(order.exchange.code().to_owned()),
+        action: Some(order.side.code().to_owned()),
+        quantity: Some(order.quantity),
+        price: order.price,
+        trigger_price: order.trigger_price,
+        status: order.broker_status.clone(),
+        ..ObservedOrder::default()
+    }
+}
+
+/// An order with no clear answer, for the person who settles it, with the
+/// orders of `book` that may be it.
+fn unclear_order(
+    ledger: &LifecycleLedger,
+    attempt: &DispatchAttempt,
+    book: &[(Option<String>, OrderRow)],
+    now: IstDateTime,
+) -> Value {
+    let intent = &attempt.intent;
+    let sent = attempt.invoked_at.unwrap_or(attempt.prepared_at);
+    let seen: Vec<ObservedOrder> = book.iter().map(observed).collect();
+    let may_be: Vec<&str> = ledger
+        .may_be(attempt, &seen)
+        .into_iter()
+        .map(|order| order.broker_order_id.as_str())
+        .collect();
+    let rows = (book.iter())
+        .filter(|(_, order)| may_be.contains(&order.order_id.as_str()))
+        .map(|(symbol, order)| {
+            json!({
+                "order_id": order.order_id,
+                "symbol": symbol.as_ref().unwrap_or(&order.symbol),
+                "exchange": order.exchange.code(),
+                "action": order.side.code(),
+                "product": order.product.code(),
+                "quantity": order.quantity,
+                "filled": order.filled,
+                "price": order.price,
+                "trigger_price": order.trigger_price,
+                "average_price": order.average_price,
+                "status": order.broker_status,
+                "message": order.message,
+                "placed_at": order.placed_at,
+            })
+        });
+    let asked = intent.items.iter().map(|item| {
+        json!({
+            "symbol": item.symbol,
+            "exchange": item.exchange,
+            "action": item.action,
+            "product": item.product,
+            "pricetype": item.price_type,
+            "quantity": item.quantity,
+            "price": item.price,
+            "trigger_price": item.trigger_price,
+        })
+    });
+    json!({
+        "id": attempt.attempt_id,
+        "operation": intent.operation,
+        "sent_at": sent.as_offset().format(&Rfc3339).unwrap_or_default(),
+        "orders": asked.collect::<Vec<_>>(),
+        "order_id": intent.target_order_id,
+        "may_be": rows.collect::<Vec<_>>(),
+        // A broker's book has only today's: one that ended before it is in
+        // the positions, not here.
+        "sent_before_today": attempt.business_date < now.date(),
+        "can_settle": now.as_offset() - sent.as_offset() >= SETTLE_AFTER,
+    })
+}
+
+/// Why an order was not settled. Nothing changed.
+fn not_settled(refused: &LifecycleError) -> Response {
+    let (status, words) = match refused {
+        LifecycleError::TooSoon => (
+            StatusCode::CONFLICT,
+            "Too soon to tell. The order may still be on its way. Look again in half a minute.",
+        ),
+        LifecycleError::OrdersChanged => (
+            StatusCode::CONFLICT,
+            "The orders at the broker have changed since you looked. Look again.",
+        ),
+        LifecycleError::DecisionInvalid(_) => (
+            StatusCode::BAD_REQUEST,
+            "That order is not one of those shown.",
+        ),
+        _ => (
+            StatusCode::NOT_FOUND,
+            "This order is not waiting for an answer any more.",
+        ),
+    };
+    Response::coded(status, refused.code(), words)
+}
+
 /// The name of the broker an account's selector (`upstox:main`) is at.
 fn broker_name(selector: &str) -> &str {
     catalogue::name(selector.split(':').next().unwrap_or(selector))
@@ -370,6 +551,11 @@ fn answer(failed: &Failed, action: &str, selector: &str) -> Response {
             "daily_loss_closing",
             "Not sent. This account reached its daily loss limit and FlintTrade is closing it now. Check Orders and Positions when it has finished.",
         ),
+        Failed::Busy => not_sent(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "live_account_busy",
+            "Not sent. FlintTrade is closing a whole account. Check Orders and Positions, then try again in a moment.",
+        ),
         Failed::Unsigned(code) => not_sent(
             StatusCode::FORBIDDEN,
             code,
@@ -381,6 +567,74 @@ fn answer(failed: &Failed, action: &str, selector: &str) -> Response {
 
 /// One write through the router's checks to `adapter`, and the broker's
 /// order numbers.
+/// Why a whole account is closed.
+#[derive(Clone, Copy)]
+enum Why {
+    /// The daily loss limit.
+    Loss {
+        pnl: Decimal,
+        limit: Decimal,
+        reason: &'static str,
+    },
+    /// The kill switch's second button.
+    Stop,
+}
+
+/// Closes a whole account, at one broker.
+async fn run(
+    dispatcher: &mut EmergencyDispatcher,
+    router: &mut WriteRouter,
+    adapter: &impl Adapter,
+    why: Why,
+    target: &EmergencyTarget,
+    env: &mut EmergencyEnv<'_>,
+) -> Option<DispatchResult> {
+    // The latch is kept already, and holding the router every write is in.
+    let ready = Readiness {
+        journal_ready: true,
+        writes_drained: true,
+    };
+    let (mut switch, mut latches) = (KillSwitch::new(), MtmLatches::new());
+    match why {
+        Why::Loss { pnl, limit, reason } => {
+            let check = MtmCheck {
+                pnl,
+                limit,
+                session: Some((env.clock)().0.date()),
+                reason,
+            };
+            trip_mtm_breaker(
+                &switch,
+                &mut latches,
+                check,
+                ready,
+                Some(dispatcher),
+                router,
+                target,
+                adapter,
+                env,
+            )
+            .await
+        }
+        Why::Stop => {
+            let targets = [(target.clone(), adapter)];
+            let reason = "The kill switch was pressed";
+            let (_, result) = activate_kill_switch(
+                &mut switch,
+                &latches,
+                reason,
+                ready,
+                Some(dispatcher),
+                router,
+                &targets,
+                env,
+            )
+            .await;
+            Some(result)
+        }
+    }
+}
+
 async fn through(
     router: &mut WriteRouter,
     adapter: &impl Adapter,
@@ -452,6 +706,8 @@ impl LiveWriter {
             incarnation,
             started: Instant::now(),
             router: Mutex::new(router),
+            closes: AtomicU64::new(0),
+            dispatcher: Mutex::default(),
         })
     }
 
@@ -516,6 +772,216 @@ impl LiveWriter {
         Ok(())
     }
 
+    /// Whether the account reached its daily loss limit today. An earlier
+    /// day's latch is let go: its orders ended with that day.
+    ///
+    /// # Errors
+    ///
+    /// When the journal cannot be read or changed; the account must then be
+    /// taken as latched.
+    pub fn loss_latched(&self, selector: &str) -> Result<bool, EmergencyJournalError> {
+        let source = EmergencySource::Mtm;
+        let Some(latch) = self.journal.active(source, selector)? else {
+            return Ok(false);
+        };
+        if latch.session_key >= self.reads.now().date().to_string() {
+            return Ok(true);
+        }
+        let open = self
+            .journal
+            .unresolved(selector, &EMERGENCY_POLICY_VERBS, Some(source))?;
+        let open: Vec<i64> = open.iter().map(|intent| intent.id).collect();
+        if !open.is_empty() {
+            self.journal
+                .settle(selector, &EMERGENCY_POLICY_VERBS, source, &open)?;
+        }
+        self.journal.deactivate(&latch)?;
+        Ok(false)
+    }
+
+    /// Whether a close for the daily loss limit began on the account and did
+    /// not finish.
+    #[must_use]
+    pub fn loss_close_unfinished(&self, selector: &str) -> bool {
+        self.loss_latched(selector).unwrap_or(false)
+            && self
+                .journal
+                .unresolved(
+                    selector,
+                    &EMERGENCY_POLICY_VERBS,
+                    Some(EmergencySource::Mtm),
+                )
+                .is_ok_and(|open| !open.is_empty())
+    }
+
+    /// Keeps that the account is being closed, in place of an earlier close
+    /// that did not finish.
+    fn begin_close(&self, selector: &str, reason: &str) -> Result<i64, EmergencyJournalError> {
+        let source = EmergencySource::Mtm;
+        let today = self.reads.now().date().to_string();
+        self.journal.activate(source, selector, &today, reason)?;
+        let open = self
+            .journal
+            .unresolved(selector, &EMERGENCY_POLICY_VERBS, Some(source))?;
+        let open: Vec<i64> = open.iter().map(|intent| intent.id).collect();
+        if !open.is_empty() {
+            self.journal
+                .settle(selector, &EMERGENCY_POLICY_VERBS, source, &open)?;
+        }
+        let (kept, _) = self.journal.reserve(&NewIntent {
+            source,
+            selector: selector.to_owned(),
+            parent_verb: CLOSE_VERB.to_owned(),
+            verb: CLOSE_VERB.to_owned(),
+            payload_hash: reason_hash(reason),
+            scope: "account".to_owned(),
+            target_order_id: String::new(),
+            exit_tag: String::new(),
+        })?;
+        Ok(kept.id)
+    }
+
+    /// The daily loss limit was reached: latches the account, cancels its
+    /// waiting orders and closes its positions, and answers what came of it.
+    ///
+    /// While an order it sent has no answer, the journal's record of the
+    /// close holds back the person's own; otherwise they can close what is
+    /// left themselves. When the journal cannot be written nothing is sent.
+    pub fn close_for_loss(&self, selector: &str, pnl: Decimal, limit: Decimal) -> DispatchResult {
+        let failed = |code| DispatchResult::failed(MTM_EMERGENCY_POLICY, selector, code, false);
+        // The router first, so that an order on its way is closed too.
+        let mut router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
+        let reason = "The account reached its daily loss limit";
+        let Ok(close) = self.begin_close(selector, reason) else {
+            return failed("journal_unavailable");
+        };
+        let Some(desk) = self.reads.desk(selector) else {
+            // Nothing was sent, so a person's own close need not wait.
+            let _ = self.journal.acknowledge(close, &[]);
+            return failed("target_unavailable");
+        };
+        let mut dispatcher = (self.dispatcher.lock()).unwrap_or_else(PoisonError::into_inner);
+        let why = Why::Loss {
+            // A close begun earlier is finished though the loss got smaller.
+            pnl: pnl.min(limit),
+            limit,
+            reason,
+        };
+        let result = self.reduce(&desk, (&mut router, &mut dispatcher), LOSS_LIMIT, why);
+        let result = result.unwrap_or_else(|| failed("target_unavailable"));
+        // Left as it is when it cannot be written: it is then begun again.
+        let _ = if result.complete() {
+            self.journal
+                .settle(
+                    selector,
+                    &EMERGENCY_POLICY_VERBS,
+                    EmergencySource::Mtm,
+                    &[close],
+                )
+                .map(|_| ())
+        } else if dispatcher.unanswered(selector) {
+            Ok(())
+        } else {
+            self.journal.acknowledge(close, &[])
+        };
+        drop(dispatcher);
+        drop(router);
+        self.reads.written(&desk, false);
+        result
+    }
+
+    /// The kill switch's second button, on one account, pressed by `actor`:
+    /// cancels its waiting orders and closes its positions, and answers what
+    /// came of it. The switch is latched before this is called.
+    ///
+    /// An order with no clear answer holds back new orders on its account as
+    /// any other does, after a restart too, so the journal keeps nothing
+    /// that turning the switch off would have to wait for.
+    pub fn close_for_stop(&self, selector: &str, actor: &str) -> DispatchResult {
+        let gone =
+            || DispatchResult::failed(L5_EMERGENCY_POLICY, selector, "target_unavailable", false);
+        let mut router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(desk) = self.reads.desk(selector) else {
+            return gone();
+        };
+        let mut dispatcher = (self.dispatcher.lock()).unwrap_or_else(PoisonError::into_inner);
+        let result = self.reduce(&desk, (&mut router, &mut dispatcher), actor, Why::Stop);
+        drop(dispatcher);
+        drop(router);
+        self.reads.written(&desk, false);
+        result.unwrap_or_else(gone)
+    }
+
+    /// Cancels and closes everything on the account, signed by `actor`;
+    /// `None` when orders cannot be sent there.
+    fn reduce(
+        &self,
+        desk: &Desk,
+        (router, dispatcher): (&mut WriteRouter, &mut EmergencyDispatcher),
+        actor: &str,
+        why: Why,
+    ) -> Option<DispatchResult> {
+        let now = self.reads.now();
+        router.end_past_days(now.date());
+        let account = desk.account.account.as_str();
+        let target = EmergencyTarget {
+            request: RequestIdentity {
+                jti: self.incarnation.clone(),
+                actor_type: ActorType::Human,
+                actor_id: actor.to_owned(),
+                mode: Mode::Live,
+                intent_source: None,
+                external_nonce_hash: None,
+            },
+            adapter_id: desk.at.code().to_owned(),
+            account_id: account.to_owned(),
+        };
+        let mut acls = AccountAcls::new();
+        acls.set(desk.at.code(), account, [actor]);
+        let clock = || (self.reads.now(), self.monotonic());
+        // One that repeats is refused by the gate.
+        let mut gate_bytes = || random::<GATE_ID_BYTES>().unwrap_or([0; GATE_ID_BYTES]);
+        let mut env = EmergencyEnv {
+            secret: &self.secret,
+            backend_incarnation: Some(&self.incarnation),
+            clock: &clock,
+            pause: &|wait| Box::pin(tokio::time::sleep(wait)),
+            acls: &acls,
+            gate_bytes: &mut gate_bytes,
+        };
+        let result = self.reads.runtime().block_on(async {
+            at_the_broker!(self, desk, now, None, |adapter| {
+                run(dispatcher, router, &adapter, why, &target, &mut env).await
+            })
+        });
+        self.closes.fetch_add(1, Ordering::SeqCst);
+        result
+    }
+
+    /// The router, waited for no longer than one write may take: the kill
+    /// switch waits for the writes on their way, and closing a whole account
+    /// can take longer than it does.
+    fn router_soon(&self) -> Result<MutexGuard<'_, WriteRouter>, Failed> {
+        let started = Instant::now();
+        loop {
+            match self.router.try_lock() {
+                Ok(router) => return Ok(router),
+                Err(TryLockError::Poisoned(router)) => return Ok(router.into_inner()),
+                Err(TryLockError::WouldBlock) if started.elapsed() < WRITE_LIMIT => {
+                    std::thread::sleep(ROUTER_PAUSE);
+                }
+                Err(TryLockError::WouldBlock) => return Err(Failed::Busy),
+            }
+        }
+    }
+
+    fn monotonic(&self) -> Decimal {
+        Decimal::new(
+            i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX),
+            3,
+        )
+    }
+
     /// Sends one write and answers the broker's order numbers.
     fn send(
         &self,
@@ -528,7 +994,12 @@ impl LiveWriter {
             .desk(write.selector)
             .ok_or(Failed::NotConnected)?;
         let given = Instant::now();
-        let mut router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
+        let closes = self.closes.load(Ordering::SeqCst);
+        let mut router = self.router_soon()?;
+        // Checked against an account that has been closed since.
+        if !write.reduces && self.closes.load(Ordering::SeqCst) != closes {
+            return Err(Failed::Busy);
+        }
         let last_price = priced.and_then(|priced| {
             priced
                 .last
@@ -541,7 +1012,7 @@ impl LiveWriter {
         router.end_past_days(now.date());
         let context = self.sign(order, write, (desk.at, account), now)?;
         let mut mtm = MtmLatches::new();
-        match self.journal.blocks(EmergencySource::Mtm, write.selector) {
+        match self.loss_latched(write.selector) {
             Ok(true) if write.reduces => self.not_closing(write.selector)?,
             Ok(true) => mtm.latch(write.selector, None),
             Ok(false) => {}
@@ -563,47 +1034,14 @@ impl LiveWriter {
                 backend_incarnation: Some(&self.incarnation),
                 now,
             },
-            monotonic: Decimal::new(
-                i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX),
-                3,
-            ),
+            monotonic: self.monotonic(),
             today: now.date(),
             last_price,
         };
-        let token = &desk.session.token;
-        let read_only = desk.session.read_only;
-        let names = self.reads.names();
         let sent = self.reads.runtime().block_on(async {
-            match desk.at {
-                Broker::Upstox => {
-                    let token = AccessToken::new(token.expose_secret().to_owned());
-                    let adapter = UpstoxAdapter::new(
-                        self.upstox.clone(),
-                        UpstoxKeys { names, at: now },
-                        UpstoxSession::new(token, read_only),
-                    );
-                    through(&mut router, &adapter, context, order, &call).await
-                }
-                Broker::Zerodha => {
-                    let wire = self.zerodha.wire(token).map_err(|_| Failed::NotConnected)?;
-                    let adapter = ZerodhaAdapter::new(wire, KiteKeys { names, at: now }, read_only);
-                    through(&mut router, &adapter, context, order, &call).await
-                }
-                Broker::TradeSmart => {
-                    let wire = self.tradesmart.wire(&desk.session);
-                    let wire = wire.map_err(|_| Failed::NotConnected)?;
-                    let keys = TradeSmartKeys { names, at: now };
-                    let adapter = TradeSmartAdapter::new(wire, keys, read_only);
-                    through(&mut router, &adapter, context, order, &call).await
-                }
-                Broker::Delta => {
-                    let wire = self.delta.wire(&desk.session);
-                    let wire = wire.map_err(|_| Failed::NotConnected)?;
-                    let adapter = DeltaAdapter::new(wire, read_only);
-                    through(&mut router, &adapter, context, order, &call).await
-                }
-                _ => Err(Failed::NotConnected),
-            }
+            at_the_broker!(self, desk, now, Err(Failed::NotConnected), |adapter| {
+                through(&mut router, &adapter, context, order, &call).await
+            })
         });
         drop(router);
         self.reads.written(
@@ -766,4 +1204,130 @@ impl LiveOrders for LiveWriter {
         answer.body["retry_safe"] = json!(false);
         answer
     }
+
+    fn exit_all(&self, write: &LiveWrite<'_>) -> Response {
+        let refused = |failed| answer(&failed, "exit_all", write.selector);
+        if self.reads.desk(write.selector).is_none() {
+            return refused(Failed::NotConnected);
+        }
+        match self.loss_latched(write.selector) {
+            Ok(true) => {
+                if let Err(closing) = self.not_closing(write.selector) {
+                    return refused(closing);
+                }
+            }
+            Ok(false) => {}
+            Err(_) => return refused(Failed::JournalUnavailable),
+        }
+        let result = self.close_for_stop(write.selector, &write.by.actor_id);
+        let outcomes: Vec<Value> = (result.outcomes.iter())
+            .map(|one| {
+                json!({
+                    "verb": one.verb,
+                    "attempted": one.attempted,
+                    "succeeded": one.succeeded,
+                    "failure_code": Some(one.failure_code).filter(|code| !code.is_empty()),
+                })
+            })
+            .collect();
+        let mut told = if result.complete() {
+            Response::new(
+                StatusCode::OK,
+                json!({
+                    "status": "success",
+                    "message": "Every waiting order is cancelled and every position is closed.",
+                }),
+            )
+        } else {
+            Response::coded(
+                StatusCode::BAD_GATEWAY,
+                "exit_all_incomplete",
+                "Not everything is closed yet. Check Orders and Positions, then try again if anything is left.",
+            )
+        };
+        told.body["complete"] = json!(result.complete());
+        told.body["outcomes"] = Value::Array(outcomes);
+        told
+    }
+
+    fn unclear(&self, write: &LiveWrite<'_>) -> Response {
+        let Some(desk) = self.reads.desk(write.selector) else {
+            return answer(&Failed::NotConnected, "settle", write.selector);
+        };
+        let none = {
+            let mut router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
+            router.end_past_days(self.reads.now().date());
+            waiting(router.lifecycle(), write.selector).next().is_none()
+        };
+        if none {
+            return Response::new(StatusCode::OK, json!({"status": "success", "unclear": []}));
+        }
+        // Read with the router free, so that a cancel never waits for it.
+        let now = self.reads.now();
+        let Some(book) = self.reads.order_book(&desk) else {
+            return orders_unread();
+        };
+        let router = self.router.lock().unwrap_or_else(PoisonError::into_inner);
+        let ledger = router.lifecycle();
+        let unclear: Vec<Value> = waiting(ledger, write.selector)
+            .map(|attempt| unclear_order(ledger, attempt, &book, now))
+            .collect();
+        Response::new(
+            StatusCode::OK,
+            json!({"status": "success", "unclear": unclear}),
+        )
+    }
+
+    fn settle(&self, write: &LiveWrite<'_>, said: &Settle) -> Response {
+        let Some(desk) = self.reads.desk(write.selector) else {
+            return answer(&Failed::NotConnected, "settle", write.selector);
+        };
+        // From before the read, so the book is never older than it says.
+        let read_at = self.reads.now();
+        let Some(book) = self.reads.order_book(&desk) else {
+            return orders_unread();
+        };
+        let book: Vec<ObservedOrder> = book.iter().map(observed).collect();
+        let mut router = match self.router_soon() {
+            Ok(router) => router,
+            Err(busy) => return answer(&busy, "settle", write.selector),
+        };
+        let settled = router.settle(
+            &said.id,
+            write.selector,
+            (&said.seen, said.found.as_deref()),
+            (&book, read_at),
+        );
+        if let Err(refused) = settled {
+            return not_settled(&refused);
+        }
+        let left = waiting(router.lifecycle(), write.selector).count();
+        let words = if left == 0 {
+            "Settled. New orders can go on this account again."
+        } else {
+            "Settled. Another order on this account still has no clear answer."
+        };
+        Response::new(
+            StatusCode::OK,
+            json!({"status": "success", "message": words, "still_unclear": left}),
+        )
+    }
+}
+
+/// The account's orders nobody knows the outcome of.
+fn waiting<'l>(
+    ledger: &'l LifecycleLedger,
+    selector: &'l str,
+) -> impl Iterator<Item = &'l DispatchAttempt> {
+    ledger.attempts().filter(move |attempt| {
+        attempt.state == DispatchState::OutcomeUnknown && attempt.selector() == selector
+    })
+}
+
+fn orders_unread() -> Response {
+    Response::coded(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "orders_unavailable",
+        "The orders at the broker could not be read. Try again in a moment.",
+    )
 }

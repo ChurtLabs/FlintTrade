@@ -23,7 +23,8 @@
 //! - the Practice account's reads (`GET /v1/sandbox/` `config`, `capital`,
 //!   `funds`, `status`, `positions`, `orders`, `trades`, `pnl` and
 //!   `pnl/history`) for a signed-in session; a request with anything else
-//!   (an API key, no sign-in) goes to Flask, which decides on it.
+//!   (an API key, no sign-in) goes to Flask, which decides on it. With no
+//!   Flask it is refused here.
 //!
 //! - the order limits (`GET` and `PUT /api/v1/safety/limits`), kept in the
 //!   workspace's `order_limits.sqlite` and changed only with the PIN. The
@@ -82,9 +83,9 @@ pub mod ticks;
 mod zip;
 
 use std::net::SocketAddr;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use flinttrade_brokers::delta::DeltaAccount;
@@ -96,6 +97,7 @@ use flinttrade_core::practice::PracticeConfig;
 use flinttrade_engine::decision::NoteModel;
 use flinttrade_engine::jwt::{JwtVerifier, WorkspaceSecret};
 use flinttrade_engine::ledger::WorkspaceLedger;
+use flinttrade_engine::live_orders::LiveOrders;
 use flinttrade_engine::market::{Exchange, LoadedMarket, SystemClock};
 use flinttrade_engine::mode_switch::{LIVE_PATH, MODE_PATH, screen_switch_refusal};
 use flinttrade_engine::pin::WorkspacePin;
@@ -104,7 +106,7 @@ use flinttrade_engine::strategies;
 use flinttrade_engine::{Engine, Services};
 use flinttrade_store::live_attempts;
 use flinttrade_store::order_limits;
-use flinttrade_store::practice::practice_path;
+use flinttrade_store::practice::{self, practice_path};
 use flinttrade_store::strategies::DB_NAME as STRATEGIES_DB;
 use flinttrade_store::{AuditChain, EmergencyJournal};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
@@ -112,18 +114,21 @@ use http_body_util::{BodyExt as _, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use tokio::runtime::Handle;
 
-use self::audit::{AuditedOrders, ChainAudit};
+use self::audit::{AuditedOrders, ChainAudit, keep_one, loss_close};
 use self::closes::UpstoxCloses;
 use self::contracts::ContractFiles;
 use self::day_limits::HostDayLimits;
-use self::emergency::FlaskEmergency;
+use self::emergency::{EveryAccount, FlaskEmergency};
 use self::margins::UpstoxMargins;
 use self::studio::StudioModel;
 use self::ticks::HubTicks;
 use crate::brokers::Accounts;
+use crate::brokers::brackets::{self, Brackets};
 use crate::brokers::live::LiveReads;
+use crate::brokers::loss_watch::{self, LiveDesk, LossWatch};
 use crate::brokers::names::Names;
 use crate::brokers::orders::{Doors, LIVE_ORDERS_OPEN, LiveWriter, WRITE_LIMIT};
+use crate::nse_days::DailyRoutes;
 use crate::nse_lists::NseLists;
 use crate::prices::PriceService;
 use crate::prices::hub::{Clock, SystemClock as HostClock};
@@ -219,6 +224,7 @@ impl EngineRoutes {
         }
         if method == Method::GET
             && read_of(&path).is_some()
+            && self.upstream.addr().is_some()
             && !self.signed_in(&request, &path, &peer).await
         {
             return self.upstream.forward(request).await;
@@ -327,8 +333,8 @@ pub struct Wiring {
     /// The workspace the session secret, the account files, the emergency
     /// journal and the audit log are in.
     pub workspace: std::path::PathBuf,
-    /// Flask's private loopback address.
-    pub flask: SocketAddr,
+    /// Flask's private loopback address; `None` when there is no Flask.
+    pub flask: Option<SocketAddr>,
     /// The host's price service, for ticks.
     pub prices: Arc<PriceService>,
     /// The exchanges' holidays, which the host keeps loaded.
@@ -352,6 +358,8 @@ pub struct Wiring {
     pub nse_lists: Arc<NseLists>,
     /// The broker's daily candles ([`closes::UPSTOX_CANDLES`]).
     pub candles: String,
+    /// The exchanges' daily files, whose final level comes before that close.
+    pub daily: Option<DailyRoutes>,
     /// How often Practice contracts past their expiry day are looked for
     /// ([`SETTLE_EVERY`]).
     pub settle_every: Duration,
@@ -378,6 +386,39 @@ pub type Wired = (
     Names,
 );
 
+/// Holds every Live account to its daily loss limit, every
+/// [`loss_watch::EVERY`], for as long as the app runs.
+async fn watch_losses(desk: LiveDesk) {
+    let desk = Arc::new(desk);
+    let watch = Arc::new(Mutex::new(LossWatch::default()));
+    let started = Instant::now();
+    let mut every = tokio::time::interval(loss_watch::EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let (desk, watch) = (Arc::clone(&desk), Arc::clone(&watch));
+        let round = move || {
+            let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
+            watch.round(&*desk, started.elapsed())
+        };
+        // A round that panicked must not end the watch.
+        let _ = tokio::task::spawn_blocking(round).await;
+    }
+}
+
+/// Sends the brackets' exits as their entries fill.
+async fn watch_brackets<T: LiveOrders + 'static>(brackets: Arc<Brackets<T>>) {
+    let started = Instant::now();
+    let mut every = tokio::time::interval(brackets::EVERY);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let brackets = Arc::clone(&brackets);
+        // A round that panicked must not end the watch.
+        let _ = tokio::task::spawn_blocking(move || brackets.round(started.elapsed())).await;
+    }
+}
+
 /// The engine's services on `wiring`, with `studio` as the decision model,
 /// and the tick feed, market and contract listings they share with the
 /// host's tasks.
@@ -400,6 +441,12 @@ pub fn services(
     services.market = Box::new(Arc::clone(&market));
     services.feed = Box::new(Arc::clone(&ticks));
     services.contracts = Box::new(Arc::clone(&names.upstox));
+    let flask = wiring
+        .flask
+        .map(|flask| FlaskEmergency::new(flask, runtime.clone()));
+    if let Some(flask) = &flask {
+        services.emergency = Box::new(flask.clone());
+    }
     if let Some(accounts) = &wiring.accounts {
         let reads = Arc::new(LiveReads::new(
             Arc::clone(accounts),
@@ -408,6 +455,9 @@ pub fn services(
             Arc::new(HostClock),
             runtime.clone(),
         ));
+        if flask.is_none() {
+            services.emergency = Box::new(EveryAccount::new(None, Arc::clone(&reads), None));
+        }
         if LIVE_ORDERS_OPEN {
             let writer = LiveWriter::new(
                 Arc::clone(&reads),
@@ -420,10 +470,31 @@ pub fn services(
                 EmergencyJournal::new(root),
                 &root.join(live_attempts::DB_NAME),
             )?;
-            let workspace = root.to_path_buf();
-            services.live_orders = Box::new(AuditedOrders::new(writer, move || {
-                AuditChain::for_workspace(&workspace)
-            }));
+            let writer = Arc::new(writer);
+            let chain = |workspace: PathBuf| move || AuditChain::for_workspace(&workspace);
+            let orders = AuditedOrders::new(Arc::clone(&writer), chain(root.to_path_buf()));
+            let brackets = Arc::new(Brackets::new(
+                orders,
+                Arc::clone(&reads),
+                EmergencyJournal::new(root),
+                root.join(live_attempts::DB_NAME),
+            ));
+            runtime.spawn(watch_brackets(Arc::clone(&brackets)));
+            services.live_orders = Box::new(brackets);
+            services.emergency = Box::new(EveryAccount::new(
+                flask,
+                Arc::clone(&reads),
+                Some(Arc::clone(&writer)),
+            ));
+            let log = chain(root.to_path_buf());
+            runtime.spawn(watch_losses(LiveDesk::new(
+                Arc::clone(&reads),
+                writer,
+                root,
+                Box::new(move |selector, pnl, limit, result| {
+                    keep_one(&log, loss_close(selector, pnl, limit, result));
+                }),
+            )));
         }
         services.live = Box::new(reads);
     }
@@ -439,14 +510,21 @@ pub fn services(
         runtime.clone(),
     )?);
     services.closes = Box::new(UpstoxCloses::new(
+        wiring.daily.clone(),
         Arc::clone(&wiring.prices),
         &wiring.candles,
         runtime.clone(),
     )?);
-    services.emergency = Box::new(FlaskEmergency::new(wiring.flask, runtime));
     services.audit = Box::new(ChainAudit::new(root));
     services.journal = Some(EmergencyJournal::new(root));
-    services.practice = Some(practice_path(root));
+    let account = practice_path(root);
+    if wiring.flask.is_none()
+        && let Err(error) = practice::make(&account, HostClock.now())
+    {
+        // Its routes then say that it is not available.
+        eprintln!("flinttrade-host: the Practice account could not be made: {error}");
+    }
+    services.practice = Some(account);
     services.limits = Some(root.join(order_limits::DB_NAME));
     services.strategies = Some(root.join(STRATEGIES_DB));
     services.pin = Box::new(WorkspacePin::new(root));

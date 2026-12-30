@@ -180,7 +180,7 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
     if rust_routes {
         let wiring = Wiring {
             workspace: dir.path().to_path_buf(),
-            flask: flask_addr,
+            flask: Some(flask_addr),
             prices,
             holidays: Arc::new(
                 Holidays::new(
@@ -201,6 +201,8 @@ async fn host_with(rust_routes: bool, link: Option<Arc<dyn EngineLink>>) -> Runn
                     .expect("lists"),
             ),
             candles: format!("http://{flask_addr}/candles"),
+
+            daily: None,
             settle_every: Duration::from_millis(100),
             accounts: None,
         };

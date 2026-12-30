@@ -372,6 +372,16 @@ impl EmergencyDispatcher {
             .count()
     }
 
+    /// Whether a write for `selector` was sent and nobody knows what became
+    /// of it.
+    #[must_use]
+    pub fn unanswered(&self, selector: &str) -> bool {
+        self.intents.iter().any(|intent| {
+            intent.selector == selector
+                && matches!(intent.state, IntentState::Reserved | IntentState::Unknown)
+        })
+    }
+
     fn protections(&self, selector: &str, source: &str) -> Protections {
         let mut protections = Protections::default();
         for intent in self.intents.iter().filter(|i| i.selector == selector) {

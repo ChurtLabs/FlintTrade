@@ -18,9 +18,10 @@
 //! `state.sqlite.lock` around the whole of each change (Python only while the
 //! Rust order routes are on).
 //!
-//! The file and its schema stay Python's to make and to upgrade. An account
-//! that is not there yet, or holds a row this version cannot read, is
-//! refused, never changed.
+//! Where there is a Python engine the file and its schema are its to make and
+//! to upgrade; without one [`make`] makes a new account. An account that is not
+//! there yet, or holds a row this version cannot read, is refused, never
+//! changed.
 //!
 //! Money in the file is SQLite `REAL`, as Python wrote it. A price read is
 //! the decimal Python would print for it.
@@ -46,6 +47,7 @@ use time::macros::format_description;
 use time::{Date, OffsetDateTime, Time, UtcOffset};
 
 use crate::audit_chain::iso;
+use crate::files;
 use crate::journal::uuid4;
 use crate::lease::{self, LeaseError};
 use crate::pyjson::{self, Style, float_repr};
@@ -54,6 +56,8 @@ use crate::workspace;
 
 /// The account's file in the workspace.
 pub const PRACTICE_FILE: &str = "sandbox/state.sqlite";
+/// The tables of a new account.
+const SCHEMA: &str = include_str!("practice.sql");
 /// How long a change waits for the other engine's.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The ids of the instruments behind open positions and resting orders.
@@ -350,11 +354,67 @@ impl PracticeStore {
     }
 
     fn lock(&self) -> Result<File> {
-        let mut name = self.path.file_name().unwrap_or_default().to_os_string();
-        name.push(".lock");
-        let path = self.path.with_file_name(name);
-        Ok(lease::lock_within(&path, LOCK_WAIT)?)
+        lock(&self.path)
     }
+}
+
+fn lock(account: &Path) -> Result<File> {
+    let mut name = account.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    Ok(lease::lock_within(
+        &account.with_file_name(name),
+        LOCK_WAIT,
+    )?)
+}
+
+/// Makes the account at `path` with its starting capital, where there is no
+/// Python engine to. One that is there is left as it is.
+///
+/// # Errors
+///
+/// When it could not be made. Nothing of it is then kept.
+pub fn make(path: &Path, now: IstDateTime) -> Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    files::create_private_folders(folder)?;
+    let _held = lock(path)?;
+    match files::private_new_file(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut connection = sqlite::open(path, OpenOptions::default())?;
+    let new = connection.transaction()?;
+    // Empty, too, when an earlier start ended before the commit below.
+    let tables: i64 = new.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))?;
+    if tables > 0 {
+        return Ok(());
+    }
+    new.execute_batch(SCHEMA)?;
+    let config = PracticeConfig::default();
+    let capital = real(config.starting_capital);
+    new.execute(
+        "INSERT INTO sandbox_config (starting_capital, equity_leverage, futures_leverage,
+             option_buy_leverage, option_sell_leverage, squareoff_time, fno_squareoff_time,
+             mcx_squareoff_time, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            capital,
+            config.equity_leverage,
+            config.futures_leverage,
+            config.option_buy_leverage,
+            config.option_sell_leverage,
+            clock_text(config.square_off),
+            clock_text(config.fno_square_off),
+            clock_text(config.mcx_square_off),
+            unix(now),
+        ],
+    )?;
+    new.execute(
+        "INSERT INTO capital (initial, current, updated_at) VALUES (?1, ?1, ?2)",
+        params![capital, unix(now)],
+    )?;
+    new.commit()?;
+    Ok(())
 }
 
 fn contract_key(exchange: &str, symbol: &str) -> String {

@@ -4,6 +4,7 @@ mod support;
 
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::practice::PracticeStatus;
+use flinttrade_engine::settlement::FinalLevel;
 use support::*;
 use time::macros::{date, time};
 
@@ -71,4 +72,22 @@ fn an_order_resting_past_the_expiry_is_cancelled() {
         let order = state.practice.book.order(1).expect("order");
         assert_eq!(order.status, PracticeStatus::Cancelled);
     });
+}
+
+#[test]
+fn the_exchanges_own_final_level_comes_before_the_close() {
+    let (engine, world) = holding_the_call();
+    world.with(|w| {
+        w.closes.insert(INDEX.to_owned(), d("24700"));
+        w.final_level = Some(FinalLevel::Later);
+        w.now = Some(IstDateTime::new(date!(2026 - 12 - 30), time!(0:05)));
+    });
+    // Not out yet: the close does not stand in for it.
+    assert!(engine.settle_practice_expiry().settled.is_empty());
+    assert_eq!(world.with(|w| w.close_asks.len()), 0);
+    assert_eq!(net(&engine), 65);
+    world.with(|w| w.final_level = Some(FinalLevel::Known(d("24650.5"))));
+    let done = engine.settle_practice_expiry();
+    assert_eq!(done.settled[0].value, d("150.5"));
+    assert_eq!(world.with(|w| w.close_asks.len()), 0);
 }

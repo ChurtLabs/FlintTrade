@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use feed::*;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_engine::settlement::FinalLevel;
 use flinttrade_host::nse_days::DailyRoutes;
 use flinttrade_host::prices::hub::Clock;
 use flinttrade_host::{Host, bind_loopback};
@@ -89,6 +90,7 @@ async fn serve(archive: Arc<Archive>) -> SocketAddr {
 
 struct Running {
     addr: SocketAddr,
+    routes: DailyRoutes,
     archive: Arc<Archive>,
     rig: Rig,
     _dir: tempfile::TempDir,
@@ -128,10 +130,11 @@ async fn host() -> Running {
         .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (shutdown, receiver) = watch::channel(false);
-    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_daily(routes);
+    let host = Host::new(None, SocketAddr::from(([127, 0, 0, 1], 9))).with_daily(routes.clone());
     tokio::spawn(host.serve(listener, receiver));
     Running {
         addr,
+        routes,
         archive,
         rig,
         _dir: dir,
@@ -412,4 +415,76 @@ async fn a_companys_events_say_what_they_do_and_when_nse_told() {
     );
     let (status, answer) = host.ask("events?symbol=ITC").await;
     assert_eq!((status, &answer["error"]), (400, &json!("events_invalid")));
+}
+
+fn ended(src: &str, day: &str, underlying: &str, expiry: &str, level: &str) -> String {
+    let head = "Src,TradDt,FinInstrmTp,TckrSymb,FininstrmActlXpryDt,StrkPric,OptnTp,UndrlygPric,SttlmPric,NewBrdLotQty";
+    let row = format!("{src},{day},IDO,{underlying},{expiry},26000.00,CE,25390.65,{level},65");
+    format!("{head}\n{row}\n")
+}
+
+fn name(day: &str) -> String {
+    format!("BhavCopy_NSE_FO_0_0_0_{day}_F_0000.csv.zip")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expired_contracts_settle_at_nses_final_level_on_the_last_day_it_traded() {
+    let host = host().await;
+    let friday = date!(2026 - 12 - 25);
+    let clock = |on, at| host.rig.clock.set(IstDateTime::new(on, at));
+    clock(friday, time!(21:00));
+    // Christmas. Its file is not there, but may only be late.
+    host.archive.put(
+        &name("20261224"),
+        200,
+        zipped(&[(
+            "day.csv",
+            &ended("NSE", "2026-12-24", "NIFTY", "2026-12-24", "25919.50"),
+        )]),
+    );
+    let level = || host.routes.final_level("NFO", "NIFTY", friday);
+    assert_eq!(level().await, FinalLevel::Later);
+    clock(date!(2026 - 12 - 27), time!(9:00));
+    let known = FinalLevel::Known("25919.5".parse().expect("level"));
+    assert_eq!(level().await, known);
+    host.archive.asked();
+    assert_eq!(level().await, known);
+    assert!(host.archive.asked().is_empty(), "both days are kept");
+    // Nothing on it ended that day.
+    let other = host.routes.final_level("NFO", "BANKNIFTY", friday).await;
+    assert_eq!(other, FinalLevel::Unavailable);
+
+    // A file that cannot be read is waited for, but not for ever.
+    let monday = date!(2026 - 12 - 28);
+    host.archive.put(&name("20261228"), 503, "");
+    clock(monday, time!(21:00));
+    let level = || host.routes.final_level("NFO", "NIFTY", monday);
+    assert_eq!(level().await, FinalLevel::Later);
+    clock(date!(2026 - 12 - 31), time!(9:00));
+    assert_eq!(level().await, FinalLevel::Unavailable);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sensex_contract_settles_at_bses_final_level() {
+    let host = host().await;
+    let expiry = date!(2026 - 12 - 24);
+    let file = "BhavCopy_BSE_FO_0_0_0_20261224_F_0000.CSV";
+    let level = || host.routes.final_level("BFO", "SENSEX", expiry);
+    let clock = |on, at| host.rig.clock.set(IstDateTime::new(on, at));
+    clock(expiry, time!(21:00));
+    // BSE answers with a page while the file is not there.
+    host.archive.put(file, 200, "<!DOCTYPE html>");
+    assert_eq!(level().await, FinalLevel::Later);
+    // Such a page never tells a holiday, so in the end the close stands in.
+    clock(date!(2026 - 12 - 27), time!(9:00));
+    assert_eq!(level().await, FinalLevel::Unavailable);
+    let day = ended("BSE", "2026-12-24", "SENSEX", "2026-12-24", "85229.35");
+    host.archive.put(file, 200, day);
+    let known = FinalLevel::Known("85229.35".parse().expect("level"));
+    assert_eq!(level().await, known);
+    // NSE's file is not asked for it, nor any for a commodity.
+    assert_eq!(host.archive.asked(), [file; 3]);
+    let gold = host.routes.final_level("MCX", "GOLD", expiry).await;
+    assert_eq!(gold, FinalLevel::Unavailable);
+    assert!(host.archive.asked().is_empty());
 }

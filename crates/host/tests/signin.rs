@@ -47,7 +47,7 @@ async fn desk(sign_in: bool) -> Desk {
     );
     let wiring = Wiring {
         workspace: dir.path().to_path_buf(),
-        flask,
+        flask: Some(flask),
         prices,
         holidays: Arc::new(
             Holidays::new(
@@ -67,6 +67,8 @@ async fn desk(sign_in: bool) -> Desk {
             NseLists::new(&format!("http://{flask}"), Arc::new(SystemClock)).expect("lists"),
         ),
         candles: format!("http://{flask}/candles"),
+
+        daily: None,
         settle_every: engine::SETTLE_EVERY,
         accounts: None,
     };

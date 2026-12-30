@@ -5,6 +5,13 @@
 //! order that may be at the broker without FlintTrade knowing, and it must
 //! hold back new orders on its account after a restart too.
 //!
+//! The accounts that were ever sent an order are kept too, for good: the
+//! daily loss limit watches those and no others.
+//!
+//! So are the brackets not done yet, each as its owner wrote it: an entry
+//! whose stop or target still has to be sent must not be forgotten over a
+//! restart.
+//!
 //! Anything unreadable is an error, never an empty list. Rust owns the schema
 //! from the start (`user_version` 1), and a commit waits for the disk.
 
@@ -27,11 +34,19 @@ pub const USER_VERSION: i64 = 1;
 /// How long a statement waits for a lock. An order waits with it.
 const BUSY: Duration = Duration::from_millis(200);
 
-/// The table: one row for each attempt, whole, as JSON.
+/// The tables: one row for each attempt, whole, as JSON, and one for each
+/// account (`adapter:account`) that was sent an order and each bracket.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS live_attempts (
     attempt_id TEXT PRIMARY KEY,
     attempt    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_accounts (
+    selector TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS live_brackets (
+    bracket_id TEXT PRIMARY KEY,
+    bracket    TEXT NOT NULL
 );
 ";
 
@@ -122,19 +137,74 @@ impl LiveAttemptsDb {
         })
         .collect()
     }
+
+    /// The accounts a person or an AI has sent an order to, in order.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn accounts(&self) -> Result<Vec<String>, LiveAttemptsError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT selector FROM live_accounts ORDER BY selector")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every bracket not done yet, as it was kept, by its id.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails.
+    pub fn brackets(&self) -> Result<Vec<(String, String)>, LiveAttemptsError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT bracket_id, bracket FROM live_brackets ORDER BY bracket_id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Keeps the bracket `id` as `text`, or forgets it.
+    ///
+    /// # Errors
+    ///
+    /// When SQLite fails; it is then as it was.
+    pub fn keep_bracket(&self, id: &str, text: Option<&str>) -> Result<(), LiveAttemptsError> {
+        match text {
+            Some(text) => self.connection.execute(
+                "INSERT INTO live_brackets (bracket_id, bracket) VALUES (?1, ?2)
+                 ON CONFLICT (bracket_id) DO UPDATE SET bracket = excluded.bracket",
+                [id, text],
+            )?,
+            None => self
+                .connection
+                .execute("DELETE FROM live_brackets WHERE bracket_id = ?1", [id])?,
+        };
+        Ok(())
+    }
+
+    fn write(&mut self, attempt: &DispatchAttempt, text: &str) -> rusqlite::Result<()> {
+        let write = self.connection.transaction()?;
+        write.execute(
+            "INSERT INTO live_attempts (attempt_id, attempt) VALUES (?1, ?2)
+             ON CONFLICT (attempt_id) DO UPDATE SET attempt = excluded.attempt",
+            params![attempt.attempt_id, text],
+        )?;
+        // One only ever closed by the kill switch was not traded from here.
+        if !attempt.emergency {
+            write.execute(
+                "INSERT OR IGNORE INTO live_accounts (selector) VALUES (?1)",
+                [attempt.selector()],
+            )?;
+        }
+        write.commit()
+    }
 }
 
 impl AttemptRecord for LiveAttemptsDb {
     fn keep(&mut self, attempt: &DispatchAttempt) -> Result<(), AttemptNotKept> {
         let text = serde_json::to_string(attempt).map_err(|_| AttemptNotKept)?;
-        self.connection
-            .execute(
-                "INSERT INTO live_attempts (attempt_id, attempt) VALUES (?1, ?2)
-                 ON CONFLICT (attempt_id) DO UPDATE SET attempt = excluded.attempt",
-                params![attempt.attempt_id, text],
-            )
-            .map(|_| ())
-            .map_err(|_| AttemptNotKept)
+        self.write(attempt, &text).map_err(|_| AttemptNotKept)
     }
 
     fn forget(&mut self, attempt_id: &str) -> Result<(), AttemptNotKept> {

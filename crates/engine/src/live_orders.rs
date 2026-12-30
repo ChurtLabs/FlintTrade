@@ -92,6 +92,40 @@ pub trait LiveOrders: Send + Sync {
     fn cancel(&self, write: &LiveWrite<'_>, order_id: &str) -> Response;
     /// Cancels every resting order.
     fn cancel_all(&self, write: &LiveWrite<'_>) -> Response;
+    /// Cancels every resting order and closes every position.
+    fn exit_all(&self, write: &LiveWrite<'_>) -> Response;
+    /// The account's orders with no clear answer, each with the orders at the
+    /// broker now that may be it. Sends nothing.
+    fn unclear(&self, write: &LiveWrite<'_>) -> Response;
+    /// Ends one of them on what a person says became of it. Sends nothing.
+    fn settle(&self, write: &LiveWrite<'_>, said: &Settle) -> Response;
+    /// Places `entry` and keeps `exit`, its stop or target, to be sent as the
+    /// entry fills. `last` is the price the entry was checked at.
+    fn bracket(
+        &self,
+        _write: &LiveWrite<'_>,
+        _entry: &OrderBody,
+        _last: Option<Decimal>,
+        _exit: &OrderBody,
+    ) -> Response {
+        live_path_locked()
+    }
+    /// The account's brackets not done yet, and what each still waits for.
+    /// Sends nothing.
+    fn brackets(&self, _write: &LiveWrite<'_>) -> Response {
+        live_path_locked()
+    }
+}
+
+/// What a person says became of an order that got no clear answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settle {
+    /// Which one, as [`LiveOrders::unclear`] names it.
+    pub id: String,
+    /// The orders at the broker they were shown for it.
+    pub seen: Vec<String>,
+    /// Which of those it was; `None` when it was none of them.
+    pub found: Option<String>,
 }
 
 impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
@@ -115,6 +149,32 @@ impl<T: LiveOrders + ?Sized> LiveOrders for Arc<T> {
 
     fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
         (**self).cancel_all(write)
+    }
+
+    fn exit_all(&self, write: &LiveWrite<'_>) -> Response {
+        (**self).exit_all(write)
+    }
+
+    fn unclear(&self, write: &LiveWrite<'_>) -> Response {
+        (**self).unclear(write)
+    }
+
+    fn settle(&self, write: &LiveWrite<'_>, said: &Settle) -> Response {
+        (**self).settle(write, said)
+    }
+
+    fn bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        exit: &OrderBody,
+    ) -> Response {
+        (**self).bracket(write, entry, last, exit)
+    }
+
+    fn brackets(&self, write: &LiveWrite<'_>) -> Response {
+        (**self).brackets(write)
     }
 }
 
@@ -142,6 +202,18 @@ impl LiveOrders for LiveLocked {
     }
 
     fn cancel_all(&self, _: &LiveWrite<'_>) -> Response {
+        live_path_locked()
+    }
+
+    fn exit_all(&self, _: &LiveWrite<'_>) -> Response {
+        live_path_locked()
+    }
+
+    fn unclear(&self, _: &LiveWrite<'_>) -> Response {
+        live_path_locked()
+    }
+
+    fn settle(&self, _: &LiveWrite<'_>, _: &Settle) -> Response {
         live_path_locked()
     }
 }

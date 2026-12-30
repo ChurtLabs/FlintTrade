@@ -147,9 +147,8 @@ is by default on Linux and macOS:
   that what it opens is closed too. Each write that may have reached the
   broker is in the audit log with its outcome (accepted, refused or
   unknown), who sent it and the order; a write that never left is not. The
-  record is written after the answer, so a crash in between loses it. A
-  bracket and exit-all are never handed over. Tried only against a stand-in
-  for each broker.
+  record is written after the answer, so a crash in between loses it. Tried
+  only against a stand-in for each broker.
 
   An order is saved in `live_attempts.sqlite` before it is sent and removed
   once the broker has answered. One with no clear answer, or in flight at a crash,
@@ -159,9 +158,46 @@ is by default on Linux and macOS:
   holds until it is settled. Cancels still go. When the record cannot be saved
   nothing but a cancel is sent.
 
-  Before `LIVE_ORDERS_OPEN` may be true: a screen that settles an order whose
-  outcome is unknown on the same day;
-  the daily-loss breaker's caller (row 62); brackets and exit-all; and the owner's yes.
+  A person can also settle one themselves, on any day and with the kill
+  switch on. `POST /api/v1/orders/unclear` reads the account's orders from
+  the broker and lists, for each order with no clear answer, those of the same
+  contract and side that may be it. `POST /api/v1/orders/settle` takes which
+  one it was, or that it was none of them, together with the numbers of the
+  orders the person was shown. It holds only while a fresh read shows exactly
+  those orders, and no sooner than 30 seconds after the order was sent. An
+  API key, an AI or a strategy cannot do either. The audit log keeps it as
+  `ORDER_OUTCOME_SETTLED`. A broker lists only the orders still working and
+  those of today, so for an order from an earlier day the answer says so
+  (`sent_before_today`), and the positions must be looked at too.
+
+  Exit-all on one account closes it as the kill switch's second button does,
+  without turning the switch on: it cancels every waiting order, closes every
+  position at the broker's own figures and reads the account back. Only a
+  person can ask for it, and it goes on after a stop. It answers success only
+  when the account was read back closed (`exit_all_incomplete` otherwise), and
+  waits while the daily loss limit has a close with no answer on its way.
+
+  A bracket sends its entry, and its stop or target only as the entry fills
+  (`flinttrade_host::brokers::brackets::Brackets`). The Python sends both at
+  once, so an exit could fill first and open a position the other way. While a
+  bracket waits, the account's orders are read every 3 seconds; what has
+  filled gets an exit of its own, never for more than the position still open
+  less what other exits wait to close. A stop's limit lies past its trigger,
+  and one whose trigger the price has already passed goes as that limit order.
+  An exit that is refused, by the broker or later by the exchange, is tried
+  again after a longer wait each time, up to a minute. Each bracket is saved in
+  `live_attempts.sqlite` before its entry and before each exit, so it goes on
+  after a restart; an entry that fills while FlintTrade is closed has no stop
+  until the next start. An order with no clear answer is never sent again: the
+  bracket waits until the person settles it. `POST /api/v1/orders/brackets`
+  lists a Live account's brackets not done yet and how many units are
+  unprotected.
+
+  Before `LIVE_ORDERS_OPEN` may be true: the desk's screens for the two routes
+  that settle an order and for a bracket whose units are unprotected; the
+  desk's own way into Live (the switch with the PIN and authenticator, and its
+  ticket, scalper and basket sending Live orders), which `LIVE_OPEN` in
+  `apps/desk/core` keeps shut too; and the owner's yes.
 - **What TradeSmart's documents leave open.** Not tried with a real account:
   how a market order's price protection is counted, so none is sent; how
   long an order's tag may be; how the used part of a margin-funded holding
@@ -193,7 +229,9 @@ is by default on Linux and macOS:
   is the account Flask keeps on disk, changed under one lock by whichever
   engine is working on it, and an order is refused when it cannot be read
   or saved; the kill switch
-  hands its emergency writes to the Python engine and is audited. The
+  hands its emergency writes to the Python engine and is audited. Started
+  with no Python, the host always answers these routes, makes the Practice
+  account itself and has no other engine to hand anything to. The
   decision model is asked through Unsloth Studio (row 36); until one is
   connected, a new AI entry is refused.
 - **AI's Live permission.** `engine::ai_permission` keeps which AI may trade
@@ -229,7 +267,7 @@ is by default on Linux and macOS:
 
 | # | Rule | Rust | Test | Status |
 |---|---|---|---|---|
-| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | `engine::orders` (added): place, routed place, a bracket and exit-all each run admission (order rules, quantity, account reads, the decision model, the five layers and the overtrading guard; exit-all its confirmation, Layer 5 and a readable position book) and then stop at the Live lock (`live_path_locked`): the crate has no broker write. A place goes to `engine::live_orders::LiveOrders`, which in the app is that lock. An exit the open position proves skips the decision model. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `a_live_entry_runs_the_overtrading_guard_after_the_five_layers`, `a_live_order_the_layers_refuse_is_403_with_its_layer` (`engine/tests/admission.rs`) | deliberate difference (`engine-routes-stricter`) |
+| 8 | Every submit route (place, routed place, exit-all, a one-leg bracket) goes through admission when it is placed. | `engine::orders` (added): place, routed place, a bracket and exit-all each run admission (order rules, quantity, account reads, the decision model, the five layers and the overtrading guard; exit-all its confirmation, Layer 5 and a readable position book); a place, a bracket and exit-all then go to `engine::live_orders::LiveOrders`, which in the app is that lock. An exit the open position proves skips the decision model. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `a_live_entry_runs_the_overtrading_guard_after_the_five_layers`, `a_live_order_the_layers_refuse_is_403_with_its_layer` (`engine/tests/admission.rs`) | deliberate difference (`engine-routes-stricter`) |
 | 9 | The mode guard runs first; an `X-FlintTrade-Mode` header that disagrees with the claim is 403. | `engine::session::header_mismatch` (added), checked before the claim on every order route, and also on the routed writes, exit-all, the kill switch and the bracket guard. | `a_mode_header_that_disagrees_with_the_signed_claim_is_403` (`engine/tests/modes.rs`) | matches |
 | 10 | The decision model admits or refuses before SafetySystem (Live) or the sandbox (Practice). | `engine::live::decision_check` (added) runs before `safety_refusal` on Live and before the Practice book; the model itself is a trait (`DecisionModel`) whose default is down. Differs: it stops AI orders only. The user's own order goes on with a warning, and one with no note is not asked about. | `every_submit_route_goes_through_admission_and_live_stays_locked`, `the_decision_model_admits_ai_practice_entries_and_exits_skip_it`, `the_model_only_warns_on_the_users_own_order`, `a_model_that_is_down_never_stops_the_users_order`, `a_live_exit_skips_the_model` (`engine/tests`) | deliberate difference (`decision-model-warns-user`) |
 | 11 | An allowed Live place runs `check_order` L5, L4, L1, L2, L3, then the overtrading guard for a new entry that is not a strict reduction. | `core::safety::check_order`, `core::safety::check_entry` (added) | `check_order_vectors` (`safety_vectors.rs`), `layers_run_l5_l4_l1_l2_l3_and_stop_at_the_first_refusal`, `overtrading_runs_after_the_five_layers_on_new_entries_only` | matches |
@@ -249,7 +287,7 @@ is by default on Linux and macOS:
 | 25 | BSE caps (SENSEX options 1,000 and futures 500, BANKEX 900 and 600, SENSEX50 1,800) when the broker sends no `freeze_qty`. | The same, BSE tables | `freeze_limits_and_placeable_caps_match`, `nifty_places_at_most_whole_lots_under_the_freeze` | matches |
 | 26 | A GTT body is 422 `gtt_unsupported` on every submit route, before the decision model. | The Upstox adapter refuses a `gtt` variety and a GTT order id (`variety_not_ported`); `engine::gtt::variety_refusal` (added) refuses any spelling of GTT with 422 `gtt_unsupported` first on place, routed place, exit-all, a bracket and the smart-route start. Stricter: a `variety` that is not text is 400. | `a_gtt_body_is_422_on_every_submit_route_before_anything_else` (`engine/tests/modes.rs`), `every_spelling_of_gtt_is_refused` (`engine/src/gtt.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
 | 27 | No submit route reaches a broker's forever or super-order endpoint. | The `Broker` trait writes only place, modify and cancel. | none needed: no such write exists | matches |
-| 28 | A bracket: one stop-loss or one target, each leg admitted; Practice is 403 `practice_unsupported`; GTT, a broker-held variety, both legs and a trailing stop are refused. | `engine::bracket::place`, `advanced_guard` (added): Practice 403 `practice_unsupported`, Live without the PIN 403 `live_locked`; a trailing stop and both legs 422, neither 400, GTT and `super`/`forever` 422; the entry is admitted as an entry and the exit leg through the five layers. Stricter: the prices must be positive numbers and a disagreeing mode header is 403. Upstox refuses the bracket and cover varieties. | `a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest` (`engine/tests/admission.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
+| 28 | A bracket: one stop-loss or one target, each leg admitted; Practice is 403 `practice_unsupported`; GTT, a broker-held variety, both legs and a trailing stop are refused. | `engine::bracket::place`, `advanced_guard` (added): Practice 403 `practice_unsupported`, Live without the PIN 403 `live_locked`; a trailing stop and both legs 422, neither 400, GTT and `super`/`forever` 422; the exit leg is admitted through the five layers, then the entry as an entry, and both go to `LiveOrders::bracket`, which sends the exit only as the entry fills (`host::brokers::brackets`). Stricter: the prices must be positive numbers, a stop or target on the wrong side of the entry is 400 `exit_wrong_side`, and a disagreeing mode header is 403. Upstox refuses the bracket and cover varieties. | `a_bracket_takes_one_stop_loss_or_one_target_and_refuses_the_rest` (`engine/tests/admission.rs`), `a_bracket_hands_its_entry_and_its_one_exit_over_together` (`engine/tests/live_orders.rs`), `a_brackets_stop_is_sent_as_its_entry_fills_and_never_for_more`, `a_bracket_never_opens_a_position_the_other_way` (`host/tests/brokers.rs`), `upstox_write_vectors` | deliberate difference (`engine-routes-stricter`) |
 | 29 | Ordinary modify and cancel are blocked while Layer 5 is latched; a cancel is not exempt. | After a stop a person's cancel, exit, or change to an order that only closes a position goes on, once the account proves it. An AI's does not, and nobody's does while the Live accounts are being closed (`kill_switch_closing`). `engine::orders::kill_block`, `KillState::for_a_write`; `WriteRouter` keeps its latches for whatever the engine does not vouch for. | `while_stopped_a_person_can_cancel_and_close_but_not_open`, `while_stopped_an_ai_can_neither_cancel_nor_close`, `nothing_of_ones_own_is_sent_while_everything_is_being_closed` (`engine/tests/live_orders.rs`), `a_latched_kill_switch_refuses_every_write_before_the_gate` | deliberate difference (`stop-lets-exits-go`) |
 | 30 | A risk-increasing modify runs `check_order`; a proven no-increase modify and a cancel skip it. | `engine::orders` (`live_modify`, added): blocked while Layer 5 is latched, save as row 29 says; the resting order is read and the replacement classified: the same contract, side and product, no more units and no more margin skip the layers; anything else runs `check_order` on the proposed order. An unreadable order or margin sends nothing. Upstox can't change a contract, side or product, so its writer refuses that (`unsupported_change`). | `a_risk_increasing_modify_runs_the_layers_and_a_proven_reduction_skips_them`, `while_layer_5_is_latched_a_cancel_goes_on_and_a_change_to_an_entry_does_not` (`engine/tests/admission.rs`) | matches |
 | 31 | Modify and cancel are minted over the canonical fingerprint with `_op`, and the router re-verifies. | `core::safety::gate` canonical JSON; `brokers::gated::GatedModify`, `GatedCancel` | `canonical_vectors`, `verify_vectors`, `a_place_payload_cannot_modify` | matches |
@@ -266,7 +304,7 @@ is by default on Linux and macOS:
 | 37 | The model's weights and manifest are hashed against the pins before launch, and rechecked on Ready and each watch tick. | None. | none | missing |
 | 38 | A reduce-only close qualifies only when it reduces the same contract without changing its sign, within the open quantity minus pending exits; unreadable books establish nothing. | None (in review in #648). | none | missing |
 | 39 | A second exit while one is pending is 409 `exit_pending`; unreadable broker orders with a retained exit are 409 `exit_orders_unreadable`. | None (in review in #648). | none | missing |
-| 40 | Exit-all needs a server-side reducing proof: unavailable evidence is 503, ambiguous 409, and neither sends a square-off. | None. | none | missing |
+| 40 | Exit-all needs a server-side reducing proof: unavailable evidence is 503, ambiguous 409, and neither sends a square-off. | `engine::orders::exit_all` answers 503 when the positions cannot be read; the sender then closes only what the broker's own positions show, and answers `exit_all_incomplete` when it cannot prove the account closed. No 409 for ambiguous evidence yet. | `a_person_closes_a_whole_account_after_a_stop_too` (`engine/tests/live_orders.rs`), `a_person_closes_the_whole_account_and_again_when_more_is_opened` (`host/tests/brokers.rs`) | missing |
 | 41 | Cancel-all only requests cancellation; an acknowledgement is not a closed position. | None. | none | missing |
 | 42 | The desk opens incident class `decision_model` when the model is Down, which closes a new Live place. | None. | none | missing |
 
@@ -298,7 +336,7 @@ is by default on Linux and macOS:
 | 59 | L3: net delta within ±500 and net vega within ±10,000; a strict reduction passes. | `core::safety::greeks::check` | `portfolio_vectors`, `l3_holds_net_delta_within_500_and_net_vega_within_10000` | matches |
 | 60 | The MTM circuit breaker (₹50,000 by default) latches for the trading day and admits only emergency reductions. | `core::safety::mtm` (`breached`, `MtmLatches`) | `mtm_breach_and_selectors`, `mtm_sequences` (`safety_guards_vectors.rs`), `the_mtm_breaker_latches_at_a_50000_loss_and_admits_only_emergency_writes` | matches |
 | 61 | An MTM latch also stops ordinary writes at the broker router. A person's own cancel, and an order of theirs proven to only close a position, still go, cut to what is open; not while the breaker's own closing order may be on its way (HTTP 409 `daily_loss_closing`). The Python refuses them. | `WriteRouter` write latches, `LiveWrite::reduces`, `flinttrade_host::brokers::orders` (added) | `an_mtm_latch_refuses_every_write_for_its_account_only`, `a_person_can_still_cancel_and_close_after_the_daily_loss_limit` | deliberate difference |
-| 62 | The MTM breaker flattens through the gated emergency path. In the Python, `live_loss_watch` measures each Live account and trips it; nothing calls the Rust function yet, and it needs such a caller before Live orders use the Rust path. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. On Upstox the steps come from `brokers::upstox::flatten`. | `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`), `the_kill_switch_waits_for_an_exit_the_loss_limit_sent` (`brokers/tests/upstox_close_all.rs`) | deliberate difference (`emergency-intents-in-memory`) |
+| 62 | The MTM breaker flattens through the gated emergency path. In the Python, `live_loss_watch` measures each Live account and trips it; `host::brokers::loss_watch` does so here, every 30 seconds, for the accounts FlintTrade sent a Live order to. | `brokers::emergency::trip_mtm_breaker`, `EmergencyDispatcher`, `MTM_EMERGENCY_POLICY`, `host::brokers::orders::LiveWriter::close_for_loss` (added): at the limit the account is latched, then its orders are cancelled and its positions flattened through `WriteRouter::execute_gated` with the intent source `emergency_reduction`, on that account alone; a journal, drain or dispatcher failure leaves the latch set and sends nothing. That the account is being closed is kept in the emergency journal, so an unfinished close goes on after a restart, and an earlier day's latch is let go on the next day. On Upstox the steps come from `brokers::upstox::flatten`. | `the_daily_loss_limit_cancels_and_closes_the_account_once`, `a_close_with_no_answer_holds_the_persons_own_until_it_is_finished` (`host/tests/brokers.rs`), `the_mtm_breaker_flattens_the_breached_account_through_the_emergency_path` (`brokers/tests/emergency.rs`), `the_kill_switch_waits_for_an_exit_the_loss_limit_sent` (`brokers/tests/upstox_close_all.rs`) | deliberate difference (`emergency-intents-in-memory`) |
 | 63 | The intraday (MIS) block list is empty by default and no order route calls it. | `core::safety::intraday::IntradayBlockList` (not wired, as in the Python; the engine's routes use Upstox's daily list instead) | `intraday` (`safety_guards_vectors.rs`), `the_intraday_block_list_is_empty_by_default_and_refuses_only_mis` | matches |
 
 ## Overtrading guard
@@ -328,7 +366,7 @@ is by default on Linux and macOS:
 | 79 | While latched, only emergency reductions are admitted; a durable Layer 5 episode in the journal latches the switch; an unreadable journal refuses. | `KillSwitch::admit_write`; the engine's order routes read the journal through `engine::kill::KillState::admit` | `kill_switch_vectors`, `the_latch_outlives_a_restart_and_a_reset_ends_it`, `the_kill_switch_admits_only_emergency_reductions_while_latched` | matches |
 | 80 | The kill switch applies to every order, AI orders included. | `check_order` and the router's write latches refuse whatever the actor. | `a_latched_kill_switch_refuses_every_order_first`, `a_latched_kill_switch_refuses_every_write_before_the_gate` | matches |
 | 81 | A reset waits for running work, complete emergency writes, the journal and authorisation, in that order. | `KillSwitch::check_reset` | `kill_switch_vectors` | matches |
-| 82 | Activation cancels open orders and requests position flattening. | `brokers::emergency::activate_kill_switch`, `EmergencyDispatcher`, `L5_EMERGENCY_POLICY` (added): the switch latches first, then every account's resting orders are cancelled and positions flattened through the router's emergency path; a lost answer is never sent again. On Upstox (`brokers::upstox::flatten`) sold positions are closed first, an exit over the freeze is split by Upstox and nothing is closed twice. | `kill_switch_activation_cancels_open_orders_and_requests_flattening`, `the_kill_switch_latches_even_when_its_dispatch_cannot_run`, `a_broker_without_an_authoritative_read_back_fails_closed`, `a_lost_emergency_answer_is_never_replayed`, `an_emergency_write_still_needs_the_account_acl`, `it_cancels_what_rests_then_buys_back_shorts_then_sells_longs` | deliberate difference (`emergency-intents-in-memory`) |
+| 82 | Activation cancels open orders and requests position flattening. | `brokers::emergency::activate_kill_switch`, `EmergencyDispatcher`, `L5_EMERGENCY_POLICY` (added): the switch latches first, then every account's resting orders are cancelled and positions flattened through the router's emergency path; a lost answer is never sent again. On Upstox (`brokers::upstox::flatten`) sold positions are closed first, an exit over the freeze is split by Upstox and nothing is closed twice. The host closes the accounts at the brokers signed in to here itself (`host::engine::emergency::EveryAccount`) while the Python closes the rest; the press is complete only when every account FlintTrade holds was read back closed. | `the_kill_switch_closes_an_account_signed_in_only_here` (`host/tests/brokers.rs`), `a_press_is_complete_only_when_every_account_was_closed_by_one_of_them`, `kill_switch_activation_cancels_open_orders_and_requests_flattening`, `the_kill_switch_latches_even_when_its_dispatch_cannot_run`, `a_broker_without_an_authoritative_read_back_fails_closed`, `a_lost_emergency_answer_is_never_replayed`, `an_emergency_write_still_needs_the_account_acl`, `it_cancels_what_rests_then_buys_back_shorts_then_sells_longs` | deliberate difference (`emergency-intents-in-memory`) |
 
 ## AI orders
 

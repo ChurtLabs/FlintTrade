@@ -609,3 +609,74 @@ fn finalising_checks_the_evidence_again() {
             .is_ok()
     );
 }
+
+#[test]
+fn a_person_ends_an_unknown_order_only_on_the_orders_they_saw() {
+    let intent = item("NIFTY29DEC2624500CE");
+    let (mut ledger, attempt) = unknown(placement(vec![intent.clone()], "place_order"));
+    let selector = ledger.attempt(&attempt).expect("kept").selector();
+    let mut piece = observed("71", &intent, "OPEN");
+    piece.quantity = Some(intent.quantity / d("2"));
+    piece.product = Some("NRML".to_owned());
+    let mut other_side = observed("72", &intent, "OPEN");
+    other_side.action = Some("SELL".to_owned());
+    let mut unnamed = observed("73", &intent, "REJECTED");
+    unnamed.symbol = None;
+    let book = [piece, other_side, unnamed];
+    let shown: Vec<&str> = ledger
+        .may_be(ledger.attempt(&attempt).expect("kept"), &book)
+        .iter()
+        .map(|order| order.broker_order_id.as_str())
+        .collect();
+    assert_eq!(shown, ["71", "73"], "a contract not named may be it");
+
+    let saw = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    let both = saw(&["73", "71"]);
+    let later = at(1_000);
+    let mut settle = |seen: &[String], found, when| {
+        ledger.settle(&attempt, &selector, (seen, found), (&book, when))
+    };
+    assert_eq!(settle(&both, None, at(1)), Err(LifecycleError::TooSoon));
+    let changed = Err(LifecycleError::OrdersChanged);
+    assert_eq!(settle(&saw(&["71"]), None, later), changed);
+    assert_eq!(settle(&[], None, later), changed);
+    assert!(matches!(
+        settle(&both, Some("72"), later),
+        Err(LifecycleError::DecisionInvalid(_))
+    ));
+    let ended = settle(&both, Some("71"), later).expect("settled");
+    assert_eq!(ended.intent.items, [intent]);
+    assert!(ledger.assert_write_ready(&selector).is_ok());
+    assert!(ledger.attempt(&attempt).is_none());
+}
+
+#[test]
+fn a_person_is_shown_the_order_a_cancel_was_for_and_no_known_one() {
+    let intent = item("NIFTY29DEC2624500CE");
+    let (mut ledger, attempt) = unknown(target_intent("cancel_order"));
+    let target = ledger.attempt(&attempt).expect("kept");
+    let id = target.intent.target_order_id.clone().expect("target");
+    let book = [
+        observed(&id, &intent, "OPEN"),
+        observed("other", &intent, "OPEN"),
+    ];
+    assert_eq!(ledger.may_be(target, &book), [&book[0]]);
+
+    // One whose write was answered is not taken for one that was not.
+    let answered = ledger
+        .prepare_dispatch(
+            placement(vec![intent.clone()], "place_order"),
+            false,
+            at(20),
+        )
+        .expect("prepared");
+    ledger.mark_invoked(&answered, at(20)).expect("invoked");
+    ledger
+        .acknowledge(&answered, &["other".to_owned()], at(21))
+        .expect("answered");
+    let lost = ledger
+        .prepare_dispatch(placement(vec![intent], "place_order"), false, at(22))
+        .expect("prepared");
+    let lost = ledger.attempt(&lost).expect("kept");
+    assert_eq!(ledger.may_be(lost, &book), [&book[0]]);
+}

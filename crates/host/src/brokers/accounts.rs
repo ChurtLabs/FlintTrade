@@ -437,6 +437,22 @@ impl Accounts {
         .await
     }
 
+    /// Every account the vault holds, at any broker; `None` when it cannot be
+    /// read.
+    pub async fn everywhere(self: &Arc<Self>) -> Option<Vec<AccountRef>> {
+        let this = Arc::clone(self);
+        let read = blocking(move || {
+            let accounts = this.open_vault()?.accounts();
+            let accounts = accounts.map_err(|_| Refused::VaultClosed)?;
+            let place = accounts.into_iter().map(|account| AccountRef {
+                adapter: account.selector.adapter_id().to_owned(),
+                account: account.selector.account_id().to_owned(),
+            });
+            Ok(place.collect())
+        });
+        read.await.ok()
+    }
+
     /// Whether an account at `broker` is held.
     pub async fn any_at(self: &Arc<Self>, broker: Broker) -> bool {
         let held = self.held().await;

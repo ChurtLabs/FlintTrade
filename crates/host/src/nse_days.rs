@@ -28,10 +28,11 @@ use flinttrade_core::orders::nse_daily::DailyFileError;
 use flinttrade_engine::Response as Answer;
 use flinttrade_engine::jwt::JwtVerifier;
 use flinttrade_engine::session::{Session, session};
+use flinttrade_engine::settlement::FinalLevel;
 use flinttrade_store::candles::CandlesError;
 use flinttrade_store::delivery::{Delivered, Deliveries};
 use flinttrade_store::events::{Events, Told};
-use flinttrade_store::settlement::{Settled, Settlements};
+use flinttrade_store::settlement::{LastDay, Settled, Settlements};
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{Value, json};
@@ -63,6 +64,8 @@ const DAYS: i64 = 31;
 const MADE_FROM: Time = time!(18:00);
 /// How old a day with no file is before it counts as one NSE did not trade.
 const LATE: i64 = 2;
+/// The most days before an expiry its last trading day is looked for.
+const LOOK_BACK: u8 = 10;
 /// The wait after each file.
 const PACE: Duration = Duration::from_millis(250);
 
@@ -383,6 +386,40 @@ impl<T: Daily> Figures<T> {
     }
 }
 
+impl<const BSE: bool> Figures<Settling<BSE>> {
+    /// The final level of the contracts on `underlying` (`NFO:NIFTY`) on their
+    /// last trading day up to `expiry`. A day without trading moves it back,
+    /// but only once that day is certain to have no file.
+    async fn final_level(&self, underlying: &str, expiry: Date) -> FinalLevel {
+        let late = (self.clock.now().date() - expiry).whole_days() > LATE;
+        let wait = if late {
+            FinalLevel::Unavailable
+        } else {
+            FinalLevel::Later
+        };
+        let mut day = expiry;
+        for _ in 0..LOOK_BACK {
+            if self.fill((day, day)).await.is_none() {
+                return wait;
+            }
+            let name = underlying.to_owned();
+            let read = move |store: &mut Settling<BSE>| store.0.last_day(&name, day);
+            match self.with_store(read).await {
+                Some(LastDay::Traded(level)) => {
+                    return level.map_or(FinalLevel::Unavailable, FinalLevel::Known);
+                }
+                Some(LastDay::Closed) => {}
+                Some(LastDay::NoFile) | None => return wait,
+            }
+            let Some(before) = day.previous_day() else {
+                break;
+            };
+            day = before;
+        }
+        FinalLevel::Unavailable
+    }
+}
+
 /// What an ask names under `key`, in capitals, and its days; `None` when it
 /// does not read.
 fn parse(text: Option<&str>, key: &str, today: Date) -> Option<(String, (Date, Date))> {
@@ -444,6 +481,18 @@ impl DailyRoutes {
             events: Arc::new(Figures::new(base, clock, root)?),
             verifier: Arc::new(engine::verifier(root)),
         })
+    }
+
+    /// The level `exchange` (`NFO` or `BFO`) finally settled the contracts on
+    /// `underlying` at on their last trading day up to `expiry`. No other
+    /// exchange's daily file is read.
+    pub async fn final_level(&self, exchange: &str, underlying: &str, expiry: Date) -> FinalLevel {
+        let name = format!("{exchange}:{underlying}");
+        match exchange {
+            "NFO" => self.settlement.final_level(&name, expiry).await,
+            "BFO" => self.bse_settlement.final_level(&name, expiry).await,
+            _ => FinalLevel::Unavailable,
+        }
     }
 
     /// How many shares of each company are traded in a usual day: the average

@@ -41,6 +41,12 @@
 //! day only has ended by the next one, so [`LifecycleLedger::end_past_days`]
 //! then lets its attempt go.
 //!
+//! - **A person's own word.** The evidence above needs fields some brokers
+//!   never give, and none is left after a restart. So a person may also end an
+//!   attempt themselves ([`LifecycleLedger::settle`]): they are shown every
+//!   order of a fresh book that may be it, and what they say holds only for
+//!   exactly those orders.
+//!
 //! The storage itself, the audit chain and the operator's session and PIN stay
 //! with the caller, which passes their answers in.
 
@@ -48,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use time::Date;
+use time::{Date, Duration};
 
 use super::gate::sha256_hex;
 use crate::ist::IstDateTime;
@@ -73,6 +79,10 @@ pub const MODIFY_RECOVERY_FIELDS: [&str; 10] = [
 
 /// What an attempt's id begins with, before its number.
 const ATTEMPT_ID: &str = "attempt-";
+
+/// How long after a write its outcome may be settled by looking: an order
+/// still on its way would not be in the book yet.
+pub const SETTLE_AFTER: Duration = Duration::seconds(30);
 
 /// The longest operator note.
 pub const MAX_NOTE_CHARS: usize = 500;
@@ -357,6 +367,19 @@ fn matches_core(order: &ObservedOrder, intent: &OrderIntent) -> bool {
             .is_none_or(|quantity| quantity == intent.quantity)
 }
 
+/// Whether `order` may be `intent` or a part of it: the same contract and side.
+/// What the broker does not say counts as the same. An order over the freeze
+/// goes in pieces and a broker may name the product its own way, so neither
+/// hides an order: the person sees them and tells.
+fn may_be(order: &ObservedOrder, intent: &OrderIntent) -> bool {
+    let contract = ObservedOrder {
+        quantity: None,
+        product: None,
+        ..order.clone()
+    };
+    matches_core(&contract, intent)
+}
+
 /// How a modify stands on a fresh order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChangeState {
@@ -471,6 +494,10 @@ pub enum LifecycleError {
     AuditReceiptInvalid,
     /// The router-clear receipt did not verify or does not match.
     RouterClearInvalid,
+    /// It is too soon after the write to say what became of it.
+    TooSoon,
+    /// The orders that may be the attempt are not the ones the person saw.
+    OrdersChanged,
 }
 
 impl LifecycleError {
@@ -497,6 +524,8 @@ impl LifecycleError {
             Self::ResolutionState => "decision_state",
             Self::AuditReceiptInvalid => "audit_receipt_invalid",
             Self::RouterClearInvalid => "router_clear_invalid",
+            Self::TooSoon => "settle_too_soon",
+            Self::OrdersChanged => "settle_orders_changed",
         }
     }
 }
@@ -955,6 +984,93 @@ impl LifecycleLedger {
             }
         }
         unknown
+    }
+
+    // ------------------------------------------------------------------
+    // A person's own word
+    // ------------------------------------------------------------------
+
+    /// The orders of `book`, an account's whole order book, that may be what
+    /// `attempt` did, by id: for a change or cancel the order it was for, for
+    /// a placement those like it. Orders this process knows the write of are
+    /// left out; where the write names no order, every other one may be its.
+    #[must_use]
+    pub fn may_be<'b>(
+        &self,
+        attempt: &DispatchAttempt,
+        book: &'b [ObservedOrder],
+    ) -> Vec<&'b ObservedOrder> {
+        let selector = attempt.selector();
+        let known: BTreeSet<&str> = self
+            .attempts
+            .values()
+            .filter(|other| other.selector() == selector)
+            .flat_map(|other| other.broker_order_ids.iter().map(String::as_str))
+            .collect();
+        let intent = &attempt.intent;
+        let mut found: Vec<&ObservedOrder> = book
+            .iter()
+            .filter(|order| match &intent.target_order_id {
+                Some(target) => order.broker_order_id == *target,
+                None => {
+                    !known.contains(order.broker_order_id.as_str())
+                        && (intent.items.is_empty()
+                            || intent.items.iter().any(|item| may_be(order, item)))
+                }
+            })
+            .collect();
+        found.sort_by(|left, right| left.broker_order_id.cmp(&right.broker_order_id));
+        found
+    }
+
+    /// Ends an attempt of `selector` whose outcome is unknown on a person's
+    /// word, and answers it. They saw the orders `seen`; it was `found`, one of
+    /// them, or none. `book` was read at `read_at`, and those of it that may
+    /// be the attempt must still be exactly the ones they saw.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError`]; the attempt then stays as it was.
+    pub fn settle(
+        &mut self,
+        attempt_id: &str,
+        selector: &str,
+        (seen, found): (&[String], Option<&str>),
+        (book, read_at): (&[ObservedOrder], IstDateTime),
+    ) -> Result<DispatchAttempt, LifecycleError> {
+        let attempt = self
+            .attempts
+            .get(attempt_id)
+            .ok_or_else(|| LifecycleError::UnknownAttempt(attempt_id.to_owned()))?;
+        if attempt.selector() != selector {
+            return Err(LifecycleError::SelectorMismatch);
+        }
+        if attempt.state != DispatchState::OutcomeUnknown {
+            return Err(LifecycleError::NotAwaitingDecision);
+        }
+        let sent = attempt.invoked_at.unwrap_or(attempt.prepared_at);
+        if read_at.as_offset() - sent.as_offset() < SETTLE_AFTER {
+            return Err(LifecycleError::TooSoon);
+        }
+        let there: BTreeSet<&str> = self
+            .may_be(attempt, book)
+            .into_iter()
+            .map(|order| order.broker_order_id.as_str())
+            .collect();
+        if there != seen.iter().map(String::as_str).collect() {
+            return Err(LifecycleError::OrdersChanged);
+        }
+        if found.is_some_and(|found| !there.contains(found)) {
+            return Err(LifecycleError::DecisionInvalid(
+                "the order is not one of those shown",
+            ));
+        }
+        if let Some(resolution) = self.by_attempt.remove(attempt_id) {
+            self.resolutions.remove(&resolution);
+        }
+        self.attempts
+            .remove(attempt_id)
+            .ok_or_else(|| LifecycleError::UnknownAttempt(attempt_id.to_owned()))
     }
 
     // ------------------------------------------------------------------

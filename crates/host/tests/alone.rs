@@ -5,6 +5,8 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use serde_json::{Value, json};
+
 fn start(home: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_flinttrade-host"))
         .args(["--listen", "127.0.0.1:0", "--stop-with-stdin"])
@@ -37,6 +39,15 @@ fn ready(host: &mut Child) -> String {
 
 fn ask(address: &str, line: &str, body: &str) -> (u16, String) {
     ask_as(address, line, "", body)
+}
+
+/// The same with a session, and the answer's JSON.
+fn told(address: &str, session: &str, line: &str, body: &Value) -> (u16, Value) {
+    let (status, answer) = ask_as(address, line, session, &body.to_string());
+    let text = answer.split_once("\r\n\r\n").expect("a body").1;
+    let json = text.find('{').zip(text.rfind('}'));
+    let json = json.map_or("null", |(from, to)| &text[from..=to]);
+    (status, serde_json::from_str(json).expect("JSON"))
 }
 
 fn ask_as(address: &str, line: &str, session: &str, body: &str) -> (u16, String) {
@@ -75,9 +86,11 @@ fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
     let upstox = r#"{"adapter_id":"upstox","account_id":"main"}"#;
     let (status, answer) = ask(&address, "POST /api/v1/native/oauth/start", upstox);
     assert_eq!(status, 401, "{answer}");
-    // The host's own link to Flask stays shut too.
-    let (status, _) = ask(&address, "POST /api/v1/orders/place", "{}");
-    assert_eq!(status, 503);
+    // So are the orders.
+    let (status, answer) = ask(&address, "POST /api/v1/orders/place", "{}");
+    assert_eq!(status, 401, "{answer}");
+    let (status, answer) = ask(&address, "GET /v1/sandbox/funds", "");
+    assert_eq!(status, 401, "{answer}");
 
     // One FlintTrade to a workspace.
     let second = start(home.path()).wait_with_output().expect("second");
@@ -95,6 +108,43 @@ fn it_starts_on_a_new_computer_and_says_what_is_not_there_yet() {
     // The desk is gone: so is the host, in order.
     drop(again.stdin.take());
     assert!(again.wait().expect("ended").success());
+}
+
+#[test]
+fn practice_limits_and_the_kill_switch_work_with_no_python() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let mut host = start(home.path());
+    let address = ready(&mut host);
+    let password = format!("{:x}-Aa!{}", std::process::id(), address);
+    let owner = json!({"username": "owner", "email": "owner@example.invalid",
+        "password": password, "pin": "483920"});
+    let (status, made) = told(&address, "", "POST /v1/auth/setup", &owner);
+    assert_eq!(status, 201, "{made}");
+    let session = made["data"]["token"].as_str().expect("a token").to_owned();
+    let as_owner = |line: &str, body: &Value| told(&address, &session, line, body);
+
+    let (status, limits) = as_owner("GET /api/v1/safety/limits", &Value::Null);
+    assert_eq!(status, 200, "{limits}");
+    let (status, funds) = as_owner("GET /v1/sandbox/funds", &Value::Null);
+    assert_eq!(status, 200, "{funds}");
+    // Checked here: no broker is connected, so there is no price for it.
+    let order = json!({"symbol": "RELIANCE", "exchange": "NSE", "action": "BUY",
+        "quantity": 1, "product": "MIS", "order_type": "MARKET"});
+    let (_, answer) = as_owner("POST /api/v1/orders/place", &order);
+    let words = answer["message"].as_str().expect("words");
+    assert!(!words.contains("not in this version yet"), "{answer}");
+
+    let (status, pressed) = as_owner(
+        "POST /api/v1/safety/kill-switch",
+        &json!({"action": "close"}),
+    );
+    assert_eq!(status, 200, "{pressed}");
+    let pin = json!({"pin": "483920"});
+    let (status, off) = as_owner("DELETE /api/v1/safety/kill-switch", &pin);
+    assert_eq!(status, 200, "{off}");
+
+    host.kill().expect("stop");
+    host.wait().expect("ended");
 }
 
 #[test]

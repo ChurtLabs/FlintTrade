@@ -15,7 +15,7 @@ use flinttrade_core::practice::{
     ModifyRequest, PlaceRequest, PracticeBook, PracticeConfig, PracticeStatus, PriceSource, Refusal,
 };
 use flinttrade_store::practice::{
-    Mark, PracticeRead, PracticeStore, PracticeStoreError, journal_fills, read,
+    Mark, PracticeRead, PracticeStore, PracticeStoreError, journal_fills, make, read,
 };
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
@@ -483,6 +483,50 @@ fn an_account_changed_here_is_kept_for_python() {
         .sync(&mut book, at(15, 30, 0))
         .expect("sync");
     assert_eq!(book.trades.len(), 15);
+}
+
+#[test]
+fn an_account_made_here_is_the_one_python_makes() {
+    let tables = |path: &Path| -> Vec<(String, String)> {
+        let db = rusqlite::Connection::open(path).expect("open");
+        let mut all = db
+            .prepare("SELECT name, sql FROM sqlite_master WHERE sql NOT NULL ORDER BY name")
+            .expect("query");
+        let rows = all.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        rows.expect("rows").collect::<Result<_, _>>().expect("row")
+    };
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("sandbox").join("state.sqlite");
+    make(&path, at(9, 0, 0)).expect("made");
+    let python = tempfile::tempdir().expect("dir");
+    let recorded = python.path().join("state.sqlite");
+    fs::copy(fixture("state.sqlite"), &recorded).expect("copy");
+    assert_eq!(tables(&path), tables(&recorded));
+
+    let mut mine = Account {
+        store: PracticeStore::at(&path),
+        path: path.clone(),
+        _dir: dir,
+        book: new_book(),
+    };
+    mine.store
+        .sync(&mut mine.book, at(9, 0, 1))
+        .expect("readable");
+    assert_eq!(mine.book, new_book());
+    for what in PracticeRead::ALL {
+        assert!(read(&path, what, at(9, 0, 2)).is_ok(), "{}", what.name());
+    }
+
+    // One already there is left as it is, and one cut short is finished.
+    let fills = |path: &Path| read(path, PracticeRead::Trades, at(9, 0, 1)).expect("read");
+    let before = fills(&recorded);
+    make(&recorded, at(9, 0, 0)).expect("left");
+    assert_eq!(fills(&recorded), before);
+    assert_ne!(before, fills(&path));
+    let cut = python.path().join("cut.sqlite");
+    fs::write(&cut, "").expect("empty");
+    make(&cut, at(9, 0, 0)).expect("finished");
+    assert!(read(&cut, PracticeRead::Funds, at(9, 0, 1)).is_ok());
 }
 
 /// One share's fills, a minute apart from the end of 9 October in IST, and the quantity

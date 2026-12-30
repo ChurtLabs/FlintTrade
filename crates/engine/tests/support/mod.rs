@@ -13,6 +13,7 @@ use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::listing::ContractTerms;
 use flinttrade_core::orders::nse_daily::Measures;
+use flinttrade_core::practice::Expired;
 use flinttrade_core::practice::PracticeConfig;
 use flinttrade_core::safety::closed::Fill;
 use flinttrade_core::safety::gate::{ActorType, Mode, RequestIdentity};
@@ -25,14 +26,15 @@ use flinttrade_engine::kill::{
     AuditEntry, EmergencyReport, EmergencyRunner, KillAudit, Principal, ResetAnswer,
 };
 use flinttrade_engine::live::{
-    DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Verdict,
+    DecisionModel, LiveAccounts, LiveInputs, LivePosition, OpenOrder, OrderBody, Proposal, Unread,
+    Verdict,
 };
-use flinttrade_engine::live_orders::{LiveOrders, LiveWrite};
+use flinttrade_engine::live_orders::{LiveOrders, LiveWrite, Settle};
 use flinttrade_engine::margins::{BrokerMargins, Opening};
 use flinttrade_engine::mode_switch::ScreenModeSwitch;
 use flinttrade_engine::pin::{PinAnswer, PinCheck};
 use flinttrade_engine::session::TokenVerifier;
-use flinttrade_engine::settlement::ClosingPrices;
+use flinttrade_engine::settlement::{ClosingPrices, FinalLevel};
 use flinttrade_engine::{Clock, Engine, Market, Services, TickFeed};
 use flinttrade_store::EmergencyJournal;
 use flinttrade_store::emergency_journal::EmergencySource;
@@ -96,6 +98,8 @@ pub struct World {
     pub price_steps: BTreeMap<String, Decimal>,
     /// The closing prices by broker key, and what was asked for.
     pub closes: BTreeMap<String, Decimal>,
+    /// The exchange's own level; none unless set.
+    pub final_level: Option<FinalLevel>,
     pub close_asks: Vec<(String, Date)>,
     /// Today's price ranges, by broker key.
     pub ranges: BTreeMap<String, (Decimal, Decimal)>,
@@ -130,6 +134,7 @@ pub struct Sent {
     pub selector: String,
     pub by: RequestIdentity,
     pub order: Option<OrderBody>,
+    pub exit: Option<OrderBody>,
     pub current: Option<OpenOrder>,
     pub order_id: String,
     pub last: Option<Decimal>,
@@ -187,14 +192,17 @@ impl DecisionModel for Shared {
 }
 
 impl LiveAccounts for Shared {
-    fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Option<LiveInputs> {
+    fn safety_inputs(&self, _selector: &str, _order: &OrderBody) -> Result<LiveInputs, Unread> {
         if let Some(meanwhile) = self.with(|w| w.while_read.take()) {
             meanwhile();
         }
         self.with(|w| {
             w.live_reads += 1;
             w.order_of.push("read");
-            (!w.inputs_unavailable).then(|| LiveInputs {
+            if w.inputs_unavailable {
+                return Err(Unread::Positions);
+            }
+            Ok(LiveInputs {
                 ltp: Some(w.ltp.unwrap_or_else(|| d("2500"))),
                 positions: w.positions.clone(),
                 waiting: 0,
@@ -266,6 +274,7 @@ fn nothing_sent() -> Sent {
             external_nonce_hash: None,
         },
         order: None,
+        exit: None,
         current: None,
         order_id: String::new(),
         last: None,
@@ -310,6 +319,43 @@ impl LiveOrders for Shared {
 
     fn cancel_all(&self, write: &LiveWrite<'_>) -> Response {
         self.send(write, "cancel_all", nothing_sent())
+    }
+
+    fn exit_all(&self, write: &LiveWrite<'_>) -> Response {
+        self.send(write, "exit_all", nothing_sent())
+    }
+
+    fn unclear(&self, write: &LiveWrite<'_>) -> Response {
+        self.send(write, "unclear", nothing_sent())
+    }
+
+    fn settle(&self, write: &LiveWrite<'_>, said: &Settle) -> Response {
+        let order_id = format!("{} {:?} {:?}", said.id, said.seen, said.found);
+        let sent = Sent {
+            order_id,
+            ..nothing_sent()
+        };
+        self.send(write, "settle", sent)
+    }
+
+    fn bracket(
+        &self,
+        write: &LiveWrite<'_>,
+        entry: &OrderBody,
+        last: Option<Decimal>,
+        exit: &OrderBody,
+    ) -> Response {
+        let sent = Sent {
+            order: Some(entry.clone()),
+            exit: Some(exit.clone()),
+            last,
+            ..nothing_sent()
+        };
+        self.send(write, "bracket", sent)
+    }
+
+    fn brackets(&self, write: &LiveWrite<'_>) -> Response {
+        self.send(write, "brackets", nothing_sent())
     }
 }
 
@@ -366,6 +412,10 @@ impl DayLimits for Shared {
 }
 
 impl ClosingPrices for Shared {
+    fn final_level(&self, _expired: &Expired, _today: Date) -> FinalLevel {
+        self.with(|w| w.final_level.unwrap_or(FinalLevel::Unavailable))
+    }
+
     fn close_on(&self, key: &str, expiry: Date, _today: Date) -> Option<Decimal> {
         self.with(|w| {
             w.close_asks.push((key.to_owned(), expiry));
