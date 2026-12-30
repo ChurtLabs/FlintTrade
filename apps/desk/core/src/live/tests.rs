@@ -21,7 +21,7 @@ use time::{Date, Month, Time};
 
 use super::book::{
     IdBook, Shown,
-    testing::{answer_for, engine_answer, later_answer},
+    testing::{answer_for, crude_answer, engine_answer, later_answer},
 };
 use super::pick_account;
 use super::prices::{CLOSE_GRACE, LivePrices, PriceRefusal, STALE_AFTER, feed_word};
@@ -33,6 +33,47 @@ use super::source::{
 use crate::instrument::Instrument;
 use crate::share::Share;
 use crate::underlying::{Strike, Underlying};
+
+/// A commodity's options are read against the future they turn into, not
+/// against its nearest.
+#[test]
+fn a_commoditys_options_follow_the_future_they_turn_into() {
+    let crude = Underlying::new("CRUDEOIL").expect("crude oil");
+    let mut live = LivePrices::default();
+    live.set_book(IdBook::from_engine(&crude_answer()));
+    let near = "MCX:70";
+    live.apply(
+        &quote(near, "5900", at(10, 0, 0), "5850", true),
+        at(10, 0, 0),
+    );
+    let last = |live: &LivePrices| live.options_follow(crude).map(|q| q.last);
+    assert_eq!(last(&live), Some(d("5900")));
+    live.apply(
+        &quote("MCX:71", "6010", at(10, 0, 0), "5990", true),
+        at(10, 0, 0),
+    );
+    assert_eq!(last(&live), Some(d("6010")));
+    let future = live.live_quote(Instrument::future(crude)).map(|q| q.last);
+    assert_eq!(future, Some(d("5900")));
+}
+
+/// NSE's close is not MCX's: a feed that carries a commodity goes on into
+/// the night.
+#[test]
+fn the_evening_is_open_while_a_commodity_is_followed() {
+    let word = |answer: &PriceInstruments, now| {
+        let mut live = LivePrices::default();
+        live.set_book(IdBook::from_engine(answer));
+        live.set_stage(Stage::Streaming);
+        let id = answer.future.instrument.as_str();
+        live.apply(&quote(id, "5900", now, "5850", true), now);
+        live.feed_word(now, false)
+    };
+    assert_eq!(word(&crude_answer(), at(20, 0, 0)), FeedWord::Live);
+    assert_eq!(word(&engine_answer(), at(20, 0, 0)), FeedWord::Closed);
+    // Sunday night is shut for both.
+    assert_eq!(word(&crude_answer(), on(13, 20, 0, 0)), FeedWord::Closed);
+}
 
 const INDEX: &str = "NSE_INDEX:Nifty 50";
 const FUTURE: &str = "NFO:49229";

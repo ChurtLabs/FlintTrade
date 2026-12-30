@@ -49,6 +49,7 @@ pub mod charges;
 pub mod chart_view;
 pub mod clock;
 pub mod close_position;
+pub mod commodities;
 pub mod contrast;
 pub mod covered_call;
 pub mod dates;

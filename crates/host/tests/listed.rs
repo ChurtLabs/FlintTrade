@@ -479,10 +479,11 @@ async fn lists_commodities_with_what_a_lot_holds_and_the_last_day_in_them() {
     );
     assert_eq!(rows[1]["options"], Value::Null);
 
-    // The options are on the future after the nearest one.
+    // The nearest future is in its delivery days, so the next one stands
+    // for it.
     let gold = host.loaded(&format!("{INSTRUMENTS}?underlying=GOLD")).await;
     assert_eq!(gold["index"]["instrument"], "MCX:82");
-    assert_eq!(gold["future"]["instrument"], "MCX:81");
+    assert_eq!(gold["future"]["instrument"], "MCX:82");
     assert_eq!(gold["future"]["lot_size"], 100);
     assert_eq!(gold["options"]["contracts"][0]["instrument"], "MCX:83");
     let zinc = host.loaded(&format!("{INSTRUMENTS}?underlying=ZINC")).await;

@@ -658,10 +658,12 @@ pub const LIVE_PARITY_RATE: f64 = 0.0;
 /// keeps every shown strike streamed and does not open the stream again.
 pub const STREAM_MARGIN: usize = 2;
 
-/// The expiry's cut-off on `day`: the close, 15:30 IST.
+/// The expiry's cut-off for what is written on `on`, on `day`: the close,
+/// 15:30 IST, or 23:30 for a commodity.
 #[must_use]
-pub fn expiry_cutoff(day: Date) -> IstDateTime {
-    IstDateTime::new(day, Time::from_hms(15, 30, 0).unwrap_or(Time::MIDNIGHT))
+pub fn expiry_cutoff(on: Underlying, day: Date) -> IstDateTime {
+    let hour = if on.commodity().is_some() { 23 } else { 15 };
+    IstDateTime::new(day, Time::from_hms(hour, 30, 0).unwrap_or(Time::MIDNIGHT))
 }
 
 /// The `each_side` strikes of `listed` either side of the one nearest
@@ -773,7 +775,7 @@ pub fn build_live(
 ) -> Option<ChainView> {
     let book = live.book()?.chain(underlying)?;
     let named = expiry;
-    let expiry = expiry_cutoff(named.or(book.option_expiry)?);
+    let expiry = expiry_cutoff(underlying, named.or(book.option_expiry)?);
     let centre = live.atm_strike(underlying)?;
     let each_side = each_side.clamp(MIN_EACH_SIDE, MAX_EACH_SIDE);
     let strikes = window(&book.strikes_on(named), centre, each_side);
@@ -1478,7 +1480,10 @@ mod tests {
             assert!(view.tradable);
             assert_eq!(
                 view.expiry,
-                expiry_cutoff(Date::from_calendar_date(2026, Month::December, 22).expect("day"))
+                expiry_cutoff(
+                    Underlying::NIFTY,
+                    Date::from_calendar_date(2026, Month::December, 22).expect("day")
+                )
             );
         }
 

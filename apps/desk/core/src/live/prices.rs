@@ -18,6 +18,7 @@ use std::time::Duration;
 use flinttrade_core::Decimal;
 use flinttrade_core::codes::Side;
 use flinttrade_core::ist::IstDateTime;
+use flinttrade_core::session::{self, Calendar, Venue, is_market_open};
 use flinttrade_feed::candle::{Candle as FeedCandle, CandleBuilder};
 use flinttrade_feed::model::{DepthLevel, Detail, Greeks, InstrumentId, Quote as FeedQuote};
 use flinttrade_view::engine::{MarketState, PriceGreeks, PriceLevel, PriceQuote};
@@ -451,15 +452,24 @@ impl LivePrices {
         .filter(|price| *price > Decimal::ZERO)
     }
 
-    /// The prices of the index or the share `underlying` names.
+    /// The prices of the index or the share `underlying` names. A commodity
+    /// has no price of its own: it is the future its options turn into.
     #[must_use]
     pub fn spot(&self, underlying: Underlying) -> Option<LiveQuote> {
-        let target = underlying
-            .share()
-            .map_or(Target::Index(underlying), |share| {
-                Target::Instrument(Instrument::Share(share))
-            });
-        self.quotes.get(&target).copied()
+        self.quotes.get(&self.spot_target(underlying)).copied()
+    }
+
+    /// What `underlying`'s spot is kept as.
+    fn spot_target(&self, underlying: Underlying) -> Target {
+        let index = Target::Index(underlying);
+        if let Some(share) = underlying.share() {
+            return Target::Instrument(Instrument::Share(share));
+        }
+        // A commodity's can be its nearest future, which has one id.
+        self.book
+            .as_ref()
+            .and_then(|book| book.target(book.id_of(index)?))
+            .unwrap_or(index)
     }
 
     /// `instrument`'s last price and previous close, as the watchlists
@@ -472,12 +482,22 @@ impl LivePrices {
         })
     }
 
+    /// The prices of the future `underlying`'s options follow: its nearest,
+    /// or the one a commodity's options turn into.
+    #[must_use]
+    pub fn options_follow(&self, underlying: Underlying) -> Option<LiveQuote> {
+        underlying
+            .commodity()
+            .and_then(|_| self.spot(underlying))
+            .or_else(|| self.live_quote(Instrument::future(underlying)))
+    }
+
     /// The listed strike nearest `underlying`'s future (or its spot, before
     /// the future has traded); the higher of two as near.
     #[must_use]
     pub fn atm_strike(&self, underlying: Underlying) -> Option<Strike> {
         let spot = self
-            .live_quote(Instrument::future(underlying))
+            .options_follow(underlying)
             .or_else(|| self.spot(underlying))?
             .last;
         nearest(&self.book.as_ref()?.chain(underlying)?.strikes(), spot)
@@ -529,7 +549,7 @@ impl LivePrices {
     /// gives an instrument's.
     #[must_use]
     pub fn index_series(&self, underlying: Underlying) -> Option<Series> {
-        self.series_of(Target::Index(underlying))
+        self.series_of(self.spot_target(underlying))
     }
 
     fn series_of(&self, target: Target) -> Option<Series> {
@@ -579,15 +599,25 @@ impl LivePrices {
     /// The top bar's feed word at `now`, with the market `open` or not.
     ///
     /// The broker's own word that NFO has closed (a holiday the desk's
-    /// calendar does not know, say) counts as closed too.
+    /// calendar does not know, say) counts as closed too. While the desk
+    /// follows a commodity, MCX's evening counts as open.
     #[must_use]
     pub fn feed_word(&self, now: IstDateTime, open: bool) -> Feed {
+        let evening = || {
+            self.book.as_ref().is_some_and(IdBook::has_commodity)
+                && is_market_open(
+                    &Calendar::default(),
+                    Venue::Mcx,
+                    now,
+                    &session::Instrument::SEGMENT,
+                )
+        };
         feed_word(
             self.stage,
             self.last_price_at,
             self.has_prices(),
             now,
-            open && !self.nfo_closed,
+            (open && !self.nfo_closed) || evening(),
         )
     }
 }

@@ -38,7 +38,8 @@ pub fn owned(list: &AccountList<AccountHolding>) -> Vec<Owned> {
         };
         let held = whole(row.quantity);
         let free = whole(row.quantity - row.pledged - row.awaiting_delivery);
-        if on.is_index() || held == 0 {
+        // An NSE fund coded like a commodity has no calls to sell.
+        if on.is_index() || on.commodity().is_some() || held == 0 {
             continue;
         }
         match all.iter_mut().find(|one| one.on == on) {

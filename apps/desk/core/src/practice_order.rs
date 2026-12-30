@@ -293,14 +293,15 @@ impl Ticket {
 
     /// The ticket at the market: a limit just past `best`, the best price on
     /// the other side of the book, in place of one at the live price. With no
-    /// price step known it is at `best` itself and [`Self::unpriced`].
+    /// price step known it is at `best` itself and [`Self::unpriced`]; a
+    /// commodity's option goes at `best`, as MCX's file names no step for it.
     #[must_use]
     pub fn at_market(mut self, best: Decimal) -> Self {
         if self.pricing == Pricing::Limit {
             let limit = self
                 .price_step
                 .and_then(|step| market_limit(self.side, best, step));
-            self.unpriced = limit.is_none();
+            self.unpriced = limit.is_none() && self.exchange != "MCX";
             self.price = limit.unwrap_or(best);
         }
         self

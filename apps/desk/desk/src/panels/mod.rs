@@ -10,6 +10,7 @@ pub mod calculator;
 pub mod chain;
 pub mod chart;
 pub mod coming;
+pub mod commodities;
 pub mod company;
 pub mod covered_calls;
 pub mod dates;
@@ -148,6 +149,9 @@ pub fn built_widget(
         WidgetKind::Heatmap => {
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
         }
+        WidgetKind::Commodities => {
+            panel_handle(cx.new(|cx| commodities::CommoditiesPanel::new(&h, saved, link, cx)))
+        }
         WidgetKind::Dates => panel_handle(cx.new(|cx| dates::DatesPanel::new(&h, saved, link, cx))),
         WidgetKind::OvernightRisk => {
             panel_handle(cx.new(|cx| overnight_risk::OvernightRiskPanel::new(&h, saved, link, cx)))
@@ -277,6 +281,7 @@ mod tests {
         let sources = [
             include_str!("basket.rs"),
             include_str!("brief.rs"),
+            include_str!("commodities.rs"),
             include_str!("covered_calls.rs"),
             include_str!("dates.rs"),
             include_str!("overnight_risk.rs"),

@@ -84,7 +84,7 @@ impl Held {
         if let Some(on) = Listed::from_code(&self.exchange) {
             return Share::new(on, &self.symbol).map(Instrument::Share);
         }
-        if !matches!(self.exchange.as_str(), "NFO" | "BFO") {
+        if !matches!(self.exchange.as_str(), "NFO" | "BFO" | "MCX") {
             return None;
         }
         if let Some(option) = parse_option_symbol(&self.symbol) {
@@ -188,7 +188,7 @@ impl Closer<'_> {
 mod tests {
     use super::*;
     use crate::{
-        live::book::testing::{answer_for, engine_answer, later_book},
+        live::book::testing::{answer_for, crude_answer, engine_answer, later_book},
         order_gate::{Decision, Outcome, order_gate},
         practice_order::Ticket,
     };
@@ -268,6 +268,16 @@ mod tests {
         let order = held("itc", "nse", "CNC", 7).order(&book).expect("an order");
         let Intent::Trade { side, lots, .. } = order.intent;
         assert_eq!((side, lots, order.product), (Side::Sell, 7, Product::Cnc));
+    }
+
+    #[test]
+    fn a_commodity_is_closed_in_its_lots() {
+        let mut book = book();
+        book.take_contracts(&crude_answer());
+        let position = held("CRUDEOIL18DEC26FUT", "MCX", "NRML", -200);
+        let order = position.order(&book).expect("an order");
+        let Intent::Trade { side, lots, .. } = order.intent;
+        assert_eq!((side, lots, order.product), (Side::Buy, 2, Product::Nrml));
     }
 
     #[test]

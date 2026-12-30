@@ -135,7 +135,7 @@ impl Inputs {
         now: IstDateTime,
     ) -> Option<Self> {
         let book = live.book()?.chain(underlying)?;
-        let expiry = expiry_cutoff(book.option_expiry?);
+        let expiry = expiry_cutoff(underlying, book.option_expiry?);
         let centre = live.atm_strike(underlying)?;
         let lot = book.option_lot.filter(|&lot| lot > 0)?;
         let rate = RiskFreeRate::new(LIVE_PARITY_RATE, now.date()).ok()?;

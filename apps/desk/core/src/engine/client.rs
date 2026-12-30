@@ -26,11 +26,11 @@ use flinttrade_view::engine::{
     DecisionLink, Experiment, ExperimentPage, Health, JobList, JournalPage, KillSwitchPage,
     Latency, LiveQualification, ModelFilePage, MtfLoans, NOT_IN_THIS_VERSION, OperatorStatus,
     OrderLimitsPage, Overnight, OvernightReports, OvernightSettings, Ping, PracticeFundsAnswer,
-    PracticeOrders, PracticePositions, PriceHistory, PriceInstruments, PriceShares, RateLimits,
-    ReadingRefused, Recorder, Refusal, RetrainingPage, RunnerList, ScanAlertList, ScriptDownload,
-    SignedIn, StoreSummary, StrategyFiles, StrategyList, StrategyLog, StrategyRun, StrategyRuns,
-    StrategySaved, StrategyTest, StrategyVersions, TestRefusal, TickStatus, Traded, Trial,
-    VaultAccount, VaultAccounts, route,
+    PracticeOrders, PracticePositions, PriceCommodities, PriceHistory, PriceInstruments,
+    PriceShares, RateLimits, ReadingRefused, Recorder, Refusal, RetrainingPage, RunnerList,
+    ScanAlertList, ScriptDownload, SignedIn, StoreSummary, StrategyFiles, StrategyList,
+    StrategyLog, StrategyRun, StrategyRuns, StrategySaved, StrategyTest, StrategyVersions,
+    TestRefusal, TickStatus, Traded, Trial, VaultAccount, VaultAccounts, route,
 };
 use flinttrade_view::evaluation;
 use flinttrade_view::group_stops::GroupStops;
@@ -2406,6 +2406,15 @@ impl Client {
     ) -> Result<CompanyRead<Calendar>, LinkError> {
         let answer = self.files_get(&route::price_calendar(from, to), session)?;
         company_read_of(&answer, "calendar")
+    }
+
+    /// The contracts MCX lists that FlintTrade knows the size of.
+    pub fn price_commodities(
+        &self,
+        session: &Session,
+    ) -> Result<CompanyRead<PriceCommodities>, LinkError> {
+        let answer = self.files_get(route::PRICE_COMMODITIES, session)?;
+        company_read_of(&answer, "commodities")
     }
 
     /// The IPOs at `stage`.

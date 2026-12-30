@@ -220,8 +220,8 @@ impl<P: ScreenPanel> Feed for Entity<P> {
 /// would still draw, on a surface of its own with a window's ground.
 pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
     use crate::panels::{
-        agent, assistant, automation, basket, brief, calculator, chain, chart, coming, company,
-        covered_calls, dates, depth, group_stop, heatmap, news, open_interest, orders,
+        agent, assistant, automation, basket, brief, calculator, chain, chart, coming, commodities,
+        company, covered_calls, dates, depth, group_stop, heatmap, news, open_interest, orders,
         overnight_risk, payoff, pnl, pomodoro, portfolio, positions, rebalance, safety, scalper,
         scanner, straddle, strategy, ticket, video, watchlists,
     };
@@ -245,6 +245,7 @@ pub fn feed(panel: &Arc<dyn BasePanelView>) -> Option<Rc<dyn Feed>> {
         chain::ChainPanel,
         chart::ChartPanel,
         coming::ComingPanel,
+        commodities::CommoditiesPanel,
         company::CompanyPanel,
         covered_calls::CoveredCallsPanel,
         rebalance::RebalancePanel,
