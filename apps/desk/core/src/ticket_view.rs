@@ -753,6 +753,7 @@ pub const fn ready_words(refusal: Refusal) -> &'static str {
         Refusal::NoMode => w::NOT_READY_NO_MODE,
         Refusal::NoAccount => live_words::NO_ACCOUNT,
         Refusal::BasketInLive => live_words::NO_BASKET,
+        Refusal::PairInLive => live_words::NO_PAIR,
         Refusal::Lots(_) => desk::REFUSED_LOTS,
         Refusal::Shares(_) => desk::REFUSED_SHARES,
         Refusal::Halted(Halt::KillSwitch) => desk::REFUSED_KILL_SWITCH,

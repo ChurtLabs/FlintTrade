@@ -542,6 +542,44 @@ pub fn read_answer(mode: Mode, status: u16, body: &[u8]) -> Option<Answer> {
     })
 }
 
+/// The body [`route::ORDER_PAIR`] reads: both orders.
+#[must_use]
+pub fn pair_body(tickets: &[Ticket; 2]) -> Vec<u8> {
+    let read = |ticket: &Ticket| serde_json::from_slice(&ticket.body()).unwrap_or_default();
+    let legs: [serde_json::Value; 2] = [read(&tickets[0]), read(&tickets[1])];
+    serde_json::to_vec(&serde_json::json!({ "legs": legs })).unwrap_or_default()
+}
+
+/// What an answer from [`route::ORDER_PAIR`] means for each of the two.
+/// `None` when it says the session has ended: nothing was placed.
+#[must_use]
+pub fn read_pair(status: u16, body: &[u8]) -> Option<[Answer; 2]> {
+    if status == 200 {
+        let orders = serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .and_then(|answer| answer.get("orders")?.as_array().cloned())
+            .unwrap_or_default();
+        let read = |leg: usize| {
+            let order = serde_json::to_vec(orders.get(leg)?).ok()?;
+            read_answer(Mode::Practice, 200, &order)
+        };
+        return Some([0, 1].map(|leg| read(leg).unwrap_or(Answer::Unknown)));
+    }
+    let answer = read_answer(Mode::Practice, status, body)?;
+    let leg = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|answer| answer.get("leg")?.as_u64());
+    let Some(leg) = leg.filter(|_| matches!(answer, Answer::Refused(_))) else {
+        return Some([answer.clone(), answer]);
+    };
+    let other = Answer::Refused(flinttrade_view::words::arbitrage::OTHER_REFUSED.to_owned());
+    Some(if leg == 0 {
+        [answer, other]
+    } else {
+        [other, answer]
+    })
+}
+
 /// The route the desk sends every order to that carries no stop or target.
 pub const ROUTE: &str = route::ORDER_PLACE;
 
@@ -623,6 +661,54 @@ mod tests {
         assert_eq!(body["action"], "SELL");
         assert_eq!(body["price"], "0.05");
         assert_eq!(ROUTE, "/api/v1/orders/place");
+    }
+
+    #[test]
+    fn a_pair_goes_and_is_answered_as_one() {
+        let pair = [
+            Ticket::new(&future(), Side::Sell, 1, d("24012.50")),
+            Ticket::new(&call(), Side::Buy, 1, d("112.35")),
+        ];
+        let body: serde_json::Value = serde_json::from_slice(&pair_body(&pair)).expect("json");
+        assert_eq!(
+            body,
+            serde_json::json!({"legs": [json(&pair[0]), json(&pair[1])]})
+        );
+        let filled = |id: &str| {
+            serde_json::json!({
+                "status": "success", "mode": "practice", "order_id": id,
+                "order_status": "COMPLETE", "average_price": "100",
+            })
+        };
+        let answer =
+            |status, body: serde_json::Value| read_pair(status, body.to_string().as_bytes());
+        let both = answer(
+            200,
+            serde_json::json!({"status": "success", "orders": [filled("1"), filled("2")]}),
+        )
+        .expect("answers");
+        assert!(
+            both.iter()
+                .all(|one| matches!(one, Answer::Placed { resting: false, .. })),
+            "{both:?}"
+        );
+        // An answer that misses one says nothing about it.
+        let half = answer(
+            200,
+            serde_json::json!({"status": "success", "orders": [filled("1")]}),
+        );
+        assert_eq!(half.expect("answers")[1], Answer::Unknown);
+        // The reason belongs to the order the engine names.
+        let refused = answer(
+            400,
+            serde_json::json!({"status": "error", "message": "Too little money", "leg": 1}),
+        )
+        .expect("answers");
+        let other = flinttrade_view::words::arbitrage::OTHER_REFUSED;
+        assert_eq!(refused[0], Answer::Refused(other.to_owned()));
+        assert_eq!(refused[1], Answer::Refused("Too little money".to_owned()));
+        let lost = answer(502, serde_json::json!({})).expect("answers");
+        assert_eq!(lost, [Answer::Unknown, Answer::Unknown]);
     }
 
     #[test]

@@ -1281,7 +1281,7 @@ The **Widgets** menu adds a widget to the layout shown, in five groups:
 - **Trading:** Chart, Option chain, Scalper, Open interest, Straddle, Depth,
   Order ticket
 - **Tracking:** Positions, Portfolio, Orders, Watchlists, News, Company,
-  Morning brief, Scanner, Heatmap, Commodities, Currency, Dates,
+  Morning brief, Scanner, Heatmap, Commodities, Currency, Arbitrage, Dates,
   Overnight risk
 - **Utilities:** Assistant, Pomodoro, Calculator, Video
 - **Control:** Safety, Group stop, Automation, Agent
@@ -1483,6 +1483,15 @@ its link colour and its own settings in the saved layout.
   prices have four decimals. It says that they stop trading at 12:30 on their
   last day, that Practice closes a position at 12:15, and that the Reserve
   Bank of India allows them only to cover a real currency risk.
+- **Arbitrage.** Each share with a future, and what buying the share and
+  selling the future leaves once charges, taxes and the interest on the money
+  are paid, best first. The gap closes by the last trading day, so this suits
+  slow spreads, not fast ones. A press on a share shows how the figure is
+  made, the ex-days before the future ends, and, in Practice, a button that
+  places both or neither for one lot. A pair that is held is listed on top and
+  closes the same way. Only the nearest future can be traded; the later ones
+  are to look at. In Live there is no button: a broker could fill one of the
+  two and not the other. It needs an account signed in.
 - **Dates.** What is coming: ex-days of dividends, splits, bonuses and
   rights with the last day to buy the share for them, results days, and IPOs.
   The first two are from NSE's daily files, for the shares held and watched or

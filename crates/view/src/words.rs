@@ -690,6 +690,8 @@ pub mod desk {
     pub const WIDGET_COMMODITIES: &str = "Commodities";
     /// The currency widget.
     pub const WIDGET_CURRENCY: &str = "Currency";
+    /// The arbitrage widget.
+    pub const WIDGET_ARBITRAGE: &str = "Arbitrage";
     /// The dates widget.
     pub const WIDGET_DATES: &str = "Dates";
     /// The overnight risk widget.
@@ -1094,6 +1096,8 @@ pub mod desk {
     pub const FROM_HOTKEY: &str = "Hotkey";
     /// Where an order came from: a basket.
     pub const FROM_BASKET: &str = "Basket";
+    /// Where an order came from: a share and its future at once.
+    pub const FROM_PAIR: &str = "Pair";
     /// A symbol's name, as a column heading.
     pub const NAME: &str = "Name";
     /// The change from the previous close.
@@ -7162,6 +7166,175 @@ pub mod commodities {
     }
 }
 
+/// Words for the Arbitrage widget: a share bought and its future sold.
+pub mod arbitrage {
+    /// The desk is not signed in.
+    pub const NEEDS_ENGINE: &str = "Sign in to see the gaps";
+    /// Where.
+    pub const NEEDS_ENGINE_DETAIL: &str = "Sign in to the engine in Settings, System.";
+    /// The table is being read.
+    pub const READING: &str = "Reading shares and their futures";
+    /// The prices need a broker account.
+    pub const SIGN_IN: &str = "Sign in to Upstox to see the gaps";
+    /// Where.
+    pub const SIGN_IN_DETAIL: &str = "The prices come from your Upstox account. Sign in to it in \
+        Settings, Brokers.";
+    /// Not now.
+    pub const LATER: &str = "The prices can't be read just now";
+    /// What to do.
+    pub const LATER_DETAIL: &str = "Check the internet connection, then try again.";
+    /// Not by this engine.
+    pub const NEVER: &str = "This engine can't tell";
+    /// What to do.
+    pub const NEVER_DETAIL: &str = "It may be older than this desk. Update FlintTrade, then try \
+        again.";
+    /// Asks again.
+    pub const AGAIN: &str = "Try again";
+    /// No futures of that expiry trade.
+    pub const NONE: &str = "No gaps to show";
+    /// Why.
+    pub const NONE_DETAIL: &str = "No share and its future of this expiry traded on that day.";
+    /// Back to the table.
+    pub const BACK: &str = "All shares";
+    /// The rest of a long table.
+    pub const ALL: &str = "Show all";
+    /// The column of shares.
+    pub const SHARE: &str = "Share";
+    /// The column of gaps, for one lot.
+    pub const GAP: &str = "Gap a lot";
+    /// The column of what is left, for one lot.
+    pub const LEFT: &str = "Left";
+    /// What the widget is for, at the table's foot.
+    pub const LIST_NOTE: &str = "Buy the share, sell its future, and hold both until it expires: \
+        the two prices meet that day, wherever they go before. Left is the gap less charges and \
+        the interest your money would have earned. The % a year is before that interest.";
+    /// The held pairs.
+    pub const HELD: &str = "You hold in Practice";
+    /// How many of them.
+    pub const UNITS: &str = "Shares";
+    /// The share's price.
+    pub const BUY_AT: &str = "Buy the share at";
+    /// The future's.
+    pub const SELL_AT: &str = "Sell the future at";
+    /// The units of both.
+    pub const LOT: &str = "One lot";
+    /// What the shares cost.
+    pub const MONEY: &str = "The shares cost";
+    /// The gap.
+    pub const GAP_LINE: &str = "Gap between them";
+    /// The charges.
+    pub const CHARGES: &str = "Charges, all four trades";
+    /// The interest given up.
+    pub const INTEREST: &str = "Interest given up";
+    /// The day both end.
+    pub const UNTIL: &str = "Hold until";
+    /// The figures' heading.
+    pub const FIGURES: &str = "For one lot";
+    /// The prices are the last ones traded at.
+    pub const LAST_PRICES: &str = "Nobody stands to buy the future or sell the share right now, \
+        so these are the last prices. They can be from different times.";
+    /// The broker's part is not known.
+    pub const NO_BROKERAGE: &str = "Your broker's own charges are not all published, so some are \
+        not counted here.";
+    /// The heading of what happens to the share before the end.
+    pub const EX_DAYS: &str = "Before then";
+    /// What an ex-day does to the gap.
+    pub const EX_NOTE: &str = "You get what is paid if you hold the shares before that day. A \
+        future is usually priced lower for it, so the gap can look smaller than it is.";
+    /// Places both.
+    pub const OPEN: &str = "Buy the shares, sell the future";
+    /// Closes both.
+    pub const CLOSE: &str = "Close both";
+    /// Both orders are on their way.
+    pub const SENDING: &str = "Placing both";
+    /// The engine has not named the contracts yet.
+    pub const PREPARING: &str = "Getting both prices ready.";
+    /// The desk trades the nearest future only.
+    pub const OTHER_MONTH: &str = "The desk trades the nearest future only. This one is for \
+        looking.";
+    /// The held future is not the nearest one.
+    pub const CLOSE_ELSEWHERE: &str = "This future is not the nearest one. Close it in Positions.";
+    /// What Practice does with the press.
+    pub const PRACTICE_NOTE: &str = "Practice places both or neither. It needs the shares' cost and \
+        the future's margin.";
+    /// Why Live has no button.
+    pub const LIVE_NOTE: &str = "FlintTrade places both at once in Practice only. A broker can \
+        fill one and not the other, and then you hold one side alone.";
+    /// No mode yet.
+    pub const NO_MODE_NOTE: &str = "Choose Practice at the top to try it.";
+    /// What it takes, and what can go wrong.
+    pub const RISK_NOTE: &str = "Selling the future blocks margin on top of the shares' cost. If \
+        the price rises, the future's loss is taken from your cash every day, though the shares \
+        gain as much. At the end the future is settled in shares: you hand over the ones you hold.";
+    /// Both filled.
+    pub const OPENED: &str = "Both placed in Practice";
+    /// Both closed.
+    pub const CLOSED: &str = "Both closed in Practice";
+    /// Neither placed.
+    pub const NOT_PLACED: &str = "Neither order placed";
+    /// No answer.
+    pub const UNKNOWN: &str = "Both orders not confirmed";
+    /// Under [`UNKNOWN`].
+    pub const UNKNOWN_DETAIL: &str = "No clear answer came. Check Practice positions before you \
+        try again.";
+    /// The journal's word for the leg that was not refused itself.
+    pub const OTHER_REFUSED: &str = "Not placed, because the other of the two was refused.";
+
+    /// When the prices were read, and the interest counted.
+    #[must_use]
+    pub fn read_at(at: &str, percent: &str, from: &str) -> String {
+        format!("Prices at {at}. Interest at {percent}% a year, a government bill's on {from}.")
+    }
+    /// The prices are of an earlier day.
+    #[must_use]
+    pub fn read_on(day: &str, percent: &str, from: &str) -> String {
+        format!("Prices of {day}. Interest at {percent}% a year, a government bill's on {from}.")
+    }
+    /// `12.4% a year`.
+    #[must_use]
+    pub fn a_year(percent: &str) -> String {
+        format!("{percent}% a year")
+    }
+    /// Under the big figure.
+    #[must_use]
+    pub fn left_words(percent: &str) -> String {
+        format!("left for one lot. Before the interest, {percent}% a year.")
+    }
+    /// `500 shares`.
+    #[must_use]
+    pub fn shares(count: &str) -> String {
+        format!("{count} shares")
+    }
+    /// The day, and how far off it is.
+    #[must_use]
+    pub fn until(day: &str, days: u32) -> String {
+        if days == 1 {
+            format!("{day}, tomorrow")
+        } else {
+            format!("{day}, {days} days")
+        }
+    }
+    /// The shares not shown.
+    #[must_use]
+    pub fn left_out(count: u64) -> String {
+        match count {
+            1 => "1 share is not shown: it or its future did not trade that day.".to_owned(),
+            count => format!(
+                "{count} shares are not shown: they or their futures did not trade that day."
+            ),
+        }
+    }
+    /// What became of both orders for `symbol`.
+    #[must_use]
+    pub fn placed(symbol: &str, shares: &str, open: bool) -> String {
+        if open {
+            format!("{symbol}: {shares} shares bought and its future sold.")
+        } else {
+            format!("{symbol}: {shares} shares sold and its future bought back.")
+        }
+    }
+}
+
 /// Words for the Dates widget: ex-days, results days and IPOs.
 pub mod dates {
     use flinttrade_core::Decimal;
@@ -9681,6 +9854,9 @@ pub mod live_order {
         in Brokers, or go Live again and pick one. Nothing was sent.";
     /// Refused: a basket in Live.
     pub const NO_BASKET: &str = "Baskets work in Practice only for now. Nothing was sent.";
+    /// Refused: a share and its future at once in Live.
+    pub const NO_PAIR: &str = "Both orders at once work in Practice only. A broker can fill one \
+        and not the other. Nothing was sent.";
     /// Where the ticket's orders go: `account`.
     #[must_use]
     pub fn real_money(account: &str) -> String {
@@ -13089,6 +13265,7 @@ mod tests {
             desk::WIDGET_DATES,
             desk::WIDGET_COMMODITIES,
             desk::WIDGET_CURRENCY,
+            desk::WIDGET_ARBITRAGE,
             desk::WIDGET_COVERED,
             desk::WIDGET_REBALANCE,
             desk::WIDGET_ASSISTANT,

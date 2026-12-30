@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use flinttrade_core::Decimal;
 use flinttrade_core::ai_orders::{AI_ACTOR_ID, AiSource};
-use flinttrade_core::codes::{OrderType, Side};
+use flinttrade_core::codes::{OrderType, Product, Side};
 use flinttrade_core::instrument::commodity::{Dated, in_tables};
 use flinttrade_core::ist::IstDateTime;
 use flinttrade_core::orders::freeze::{ContractUnderlying, contract_underlying, underlying_name};
@@ -28,7 +28,7 @@ use flinttrade_core::safety::kill::WriteRefusal;
 use flinttrade_core::safety::shock::Leg;
 use flinttrade_core::session::Calendar;
 use http::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::contracts::priced_by;
 use crate::day_limits::{commodity_refusal, delivery_warning, range_warning, surveillance_warning};
@@ -103,6 +103,9 @@ pub fn route(state: &mut Held<'_>, services: &Services, request: &Request) -> Re
     match rest {
         "place" => limited(state, services, request, |state| {
             place(state, services, request)
+        }),
+        "pair" => limited(state, services, request, |state| {
+            pair(state, services, request)
         }),
         "modify" | "cancel" | "cancel-all" => limited(state, services, request, |state| {
             dispatch(state, services, request, rest)
@@ -433,22 +436,192 @@ fn place(state: &mut Held<'_>, services: &Services, request: &Request) -> Respon
     }
 }
 
-/// A Practice place: order rules, Practice's own order budget, the
-/// quantity admission, the decision model (an exit the book proves skips
-/// it), then the book. The state is let go while the model is asked.
+/// A Practice place: the checks ([`practice_admit`]), then the book.
 pub fn practice_place(
     state: &mut Held<'_>,
     services: &Services,
     body: &Body,
     trader: Trader,
 ) -> Response {
-    let now = services.clock.now();
-    let mut order = match OrderBody::read(body) {
-        Ok(order) => order,
+    let ready = OrderBody::read(body)
+        .and_then(|order| practice_admit(state, services, order, trader, Decimal::ZERO));
+    let mut ready = match ready {
+        Ok(ready) => ready,
         Err(refused) => return refused,
     };
+    let answer = state.practice.place(
+        &ready,
+        trader,
+        services.market.as_ref(),
+        services.feed.as_ref(),
+        services.clock.now(),
+    );
+    practice_done(state, services, &mut ready, answer)
+}
+
+/// What follows a Practice order the book answered: the guard is kept, and
+/// an entry is told what the exchange limits today.
+fn practice_done(
+    state: &mut Held<'_>,
+    services: &Services,
+    ready: &mut Ready,
+    answer: Response,
+) -> Response {
+    // Not saved now, it is tried again before the next entry.
+    let _ = state.keep_practice_guard(services.clock.now());
+    let mut warnings = std::mem::take(&mut ready.warnings);
+    if !answer.status.is_success() {
+        warnings.one_percent = None;
+    } else if !ready.exit {
+        add_day_limits(state, services, &ready.order, &mut warnings);
+    }
+    with_warnings(answer, warnings)
+}
+
+/// `POST /api/v1/orders/pair`: a share bought and its future sold, or both
+/// closed again, as one Practice order. Each leg passes every check of an
+/// order of its own; then the book takes both or neither. No broker offers
+/// that, so there is none in Live.
+fn pair(state: &mut Held<'_>, services: &Services, request: &Request) -> Response {
+    match order_mode(services.verifier.as_ref(), request) {
+        Ok((Mode::Practice, _)) => {}
+        Ok((Mode::Live, _)) => {
+            return Response::coded(
+                StatusCode::FORBIDDEN,
+                "pair_practice_only",
+                "Not placed. Both orders at once is for Practice only. A broker can fill one and not the other.",
+            );
+        }
+        Err(refused) => return refused,
+    }
+    let body = request.json_object();
+    let legs: Option<[OrderBody; 2]> = body
+        .get("legs")
+        .and_then(Value::as_array)
+        .and_then(|legs| {
+            let read = |leg: &Value| OrderBody::read(leg.as_object()?).ok();
+            let legs: Option<Vec<OrderBody>> = legs.iter().take(3).map(read).collect();
+            legs?.try_into().ok()
+        })
+        .filter(is_pair);
+    let Some([first, second]) = legs else {
+        return Response::coded(
+            StatusCode::BAD_REQUEST,
+            "pair_invalid",
+            "Not placed. A pair is a share for delivery and its own future carried forward, as many units of each at MARKET, one bought and one sold.",
+        );
+    };
+    let trader = trader(request);
+    let of_leg = |leg: usize, mut refused: Response| {
+        refused.body["leg"] = Value::from(leg);
+        refused
+    };
+    let first = match practice_admit(state, services, first, trader, Decimal::ZERO) {
+        Ok(first) => first,
+        Err(refused) => return of_leg(0, refused),
+    };
+    let second = match practice_admit(state, services, second, trader, first.blocks) {
+        Ok(second) => second,
+        Err(refused) => return of_leg(1, refused),
+    };
+    let mut legs = [first, second];
+    let answers = state.practice.place_pair(
+        &legs,
+        trader,
+        services.market.as_ref(),
+        services.clock.now(),
+    );
+    match answers {
+        Ok(answers) => {
+            let mut orders = Vec::new();
+            for (ready, answer) in legs.iter_mut().zip(answers) {
+                // One side covers the other's move.
+                ready.warnings.one_percent = None;
+                orders.push(practice_done(state, services, ready, answer).body);
+            }
+            Response::new(
+                StatusCode::OK,
+                json!({"status": "success", "orders": orders}),
+            )
+        }
+        Err((leg, refused)) => {
+            let _ = state.keep_practice_guard(services.clock.now());
+            of_leg(leg, refused)
+        }
+    }
+}
+
+/// Whether `legs` are a share for delivery and its own future carried
+/// forward, the same units of each at MARKET, on opposite sides.
+fn is_pair(legs: &[OrderBody; 2]) -> bool {
+    let share = |leg: &OrderBody| {
+        matches!(leg.exchange.as_str(), "NSE" | "BSE") && leg.product == Product::Cnc
+    };
+    let future_of = |leg: &OrderBody| {
+        let future = matches!(leg.exchange.as_str(), "NFO" | "BFO")
+            && leg.product == Product::Nrml
+            && parse_option_symbol(&leg.symbol).is_none()
+            && contract_underlying(&leg.symbol) == Ok(ContractUnderlying::Stock);
+        future.then(|| underlying_name(&leg.symbol)).flatten()
+    };
+    let [first, second] = legs;
+    let (held, future) = if share(first) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    share(held)
+        && future_of(future).is_some_and(|name| name == held.symbol)
+        && first.side != second.side
+        && first.quantity == second.quantity
+        && legs.iter().all(|leg| leg.order_type == OrderType::Market)
+}
+
+/// A Practice order that passed its checks, for the book.
+pub struct Ready {
+    /// The order.
+    pub order: OrderBody,
+    /// Whether the book proves it an exit.
+    pub exit: bool,
+    /// Whether the decision model let it in as an entry.
+    pub admitted: bool,
+    /// The broker's margin for each unit it opens, for a contract sold first
+    /// or a future.
+    pub unit_margin: Option<Decimal>,
+    /// The margin it blocks once placed.
+    blocks: Decimal,
+    warnings: Warnings,
+}
+
+impl Ready {
+    /// An order that passed its checks with nothing to warn about.
+    #[must_use]
+    pub fn new(order: OrderBody, exit: bool, admitted: bool, unit_margin: Option<Decimal>) -> Self {
+        Self {
+            order,
+            exit,
+            admitted,
+            unit_margin,
+            blocks: Decimal::ZERO,
+            warnings: Warnings::default(),
+        }
+    }
+}
+
+/// The checks on a Practice order: order rules, Practice's own order budget,
+/// the quantity admission, the decision model (an exit the book proves skips
+/// it), then the layers, with `beside` margin blocked for an order placed
+/// with it. The state is let go while the model is asked.
+fn practice_admit(
+    state: &mut Held<'_>,
+    services: &Services,
+    mut order: OrderBody,
+    trader: Trader,
+    beside: Decimal,
+) -> Result<Ready, Response> {
+    let now = services.clock.now();
     if let Some(refused) = rule_refusal(&order, "practice", now.date(), minutes_of(now)) {
-        return refused;
+        return Err(refused);
     }
     order.instrument = priced_by(
         services.contracts.as_ref(),
@@ -458,12 +631,9 @@ pub fn practice_place(
         now,
     );
     let exchange = (!order.exchange.is_empty()).then_some(order.exchange.as_str());
-    if let Err(refused) = state
+    state
         .practice
-        .spend_rate(exchange, "place", services.clock.monotonic())
-    {
-        return refused;
-    }
+        .spend_rate(exchange, "place", services.clock.monotonic())?;
     let mut request = PlaceRequest {
         symbol: order.symbol.clone(),
         exchange: order.exchange.clone(),
@@ -480,9 +650,7 @@ pub fn practice_place(
         unit_margin: None,
         trader,
     };
-    if let Err(refused) = state.practice.sync(now) {
-        return refused;
-    }
+    state.practice.sync(now)?;
     // No larger than what is open, it is an exit, whatever else rests to
     // close it: it is cut to what is left when it fills, and never opens.
     if state.practice.book.reduces(&request) {
@@ -493,16 +661,16 @@ pub fn practice_place(
     if let Some(refused) =
         quantity_refusal(&order, sizing, || state.practice.book.is_exit(&request))
     {
-        return refused;
+        return Err(refused);
     }
     if let Some(refused) = price_step_refusal(&order, step(services, &order), || order.exit_only) {
-        return refused;
+        return Err(refused);
     }
     let closes = state.practice.book.config.square_off_time(&order.exchange);
     if !state.practice.book.is_exit(&request)
         && let Some(refused) = commodity_refusal(&order, services.market.as_ref(), now, closes)
     {
-        return refused;
+        return Err(refused);
     }
     // Asked for first, so the price is waited for while the rest goes on.
     let waited = first_price(state, services, &order);
@@ -531,27 +699,25 @@ pub fn practice_place(
         && order.side == Side::Sell
         && parse_option_symbol(&order.symbol).is_some()
     {
-        return Response::coded(
+        return Err(Response::coded(
             StatusCode::BAD_REQUEST,
             "practice_commodity_option_sale",
             "Not placed. FlintTrade can't work out the margin for selling a commodity or currency option first. You can buy one, or trade the future.",
-        );
+        ));
     }
     if units > 0 && unit_margin.is_none() && order.side == Side::Sell && !commodity {
-        return Response::coded(
+        return Err(Response::coded(
             StatusCode::SERVICE_UNAVAILABLE,
             "practice_margin_unavailable",
             "Not placed. Upstox's margin for selling this first could not be read. Check that Upstox is signed in, then try again.",
-        );
+        ));
     }
     let mut warnings = Warnings::default();
     let admitted = !state.practice.book.is_exit(&request);
     if admitted {
         let proposal = order.proposal(Mode::Practice, trader);
-        match state.unlocked(|| decision_check(services.decision.as_ref(), &proposal)) {
-            Ok(warned) => warnings.model = warned,
-            Err(refused) => return refused,
-        }
+        warnings.model =
+            state.unlocked(|| decision_check(services.decision.as_ref(), &proposal))?;
     }
     if let Some(until) = waited {
         while !state
@@ -564,15 +730,14 @@ pub fn practice_place(
     }
     // The book and the time may have moved while the model was asked.
     let now = services.clock.now();
-    if let Err(refused) = state.practice.sync(now) {
-        return refused;
-    }
+    state.practice.sync(now)?;
     let exit = state.practice.book.is_exit(&request);
     let unit_margin = if commodity && units > 0 {
         commodity_margin(state, &order)
     } else {
         unit_margin
     };
+    let mut blocks = Decimal::ZERO;
     if admitted && !exit {
         let mut request = PlaceRequest {
             unit_margin,
@@ -585,31 +750,21 @@ pub fn practice_place(
                 .last(&order.exchange, &order.symbol)
                 .unwrap_or_default();
         }
-        let blocks = state.practice.book.margin_for(&request).unwrap_or_default();
-        let used = state.practice.book.capital.used_margin + blocks;
+        blocks = state.practice.book.margin_for(&request).unwrap_or_default();
+        let used = state.practice.book.capital.used_margin + beside + blocks;
         if let Some(refused) = practice_limits(state, services, &order, trader, used, now) {
-            return refused;
+            return Err(refused);
         }
         warnings.one_percent = practice_move_warning(state, &order, now);
     }
-    let answer = state.practice.place(
-        &order,
+    Ok(Ready {
+        order,
         exit,
         admitted,
         unit_margin,
-        trader,
-        services.market.as_ref(),
-        services.feed.as_ref(),
-        now,
-    );
-    // Not saved now, it is tried again before the next entry.
-    let _ = state.keep_practice_guard(now);
-    if !answer.status.is_success() {
-        warnings.one_percent = None;
-    } else if !exit {
-        add_day_limits(state, services, &order, &mut warnings);
-    }
-    with_warnings(answer, warnings)
+        blocks,
+        warnings,
+    })
 }
 
 /// What each price unit of a commodity or currency future blocks: FlintTrade's estimate
@@ -816,11 +971,11 @@ fn sizing(
             && underlying_name(&order.symbol)
                 .is_some_and(|name| services.contracts.banned(&name, now)),
         no_intraday: upstox
-            && order.product == flinttrade_core::codes::Product::Mis
+            && order.product == Product::Mis
             && services
                 .contracts
                 .no_intraday(&order.exchange, &order.symbol, now),
-        delivery_only: order.product == flinttrade_core::codes::Product::Mis
+        delivery_only: order.product == Product::Mis
             && measures(services, order).is_some_and(|share| share.delivery_only),
     }
 }
@@ -1618,14 +1773,12 @@ fn proposed(current: &crate::live::OpenOrder, body: &Body) -> Result<OrderBody, 
     };
     let side = flinttrade_core::codes::Side::from_code(&text("action", current.side.code()))
         .map_err(|_| Response::error(StatusCode::BAD_REQUEST, "action must be BUY or SELL"))?;
-    let product =
-        flinttrade_core::codes::Product::from_code(&text("product", current.product.code()))
-            .map_err(|_| {
-                Response::error(
-                    StatusCode::BAD_REQUEST,
-                    "product must be MIS, NRML, CNC or MTF",
-                )
-            })?;
+    let product = Product::from_code(&text("product", current.product.code())).map_err(|_| {
+        Response::error(
+            StatusCode::BAD_REQUEST,
+            "product must be MIS, NRML, CNC or MTF",
+        )
+    })?;
     let named = ["order_type", "pricetype"]
         .iter()
         .any(|key| body.get(*key).is_some_and(|value| !value.is_null()));

@@ -526,6 +526,36 @@ impl PracticeBook {
         self.place(request, now).map_err(EntryRefusal::Book)
     }
 
+    /// Places both of `legs`, or neither. Together they are one entry for the
+    /// overtrading guard, which keeps it even when the book then refuses.
+    ///
+    /// # Errors
+    ///
+    /// The leg refused, 0 or 1, and why; the book is as it was.
+    pub fn place_pair(
+        &mut self,
+        legs: [&PlaceRequest; 2],
+        now: IstDateTime,
+    ) -> Result<[Placed; 2], (usize, EntryRefusal)> {
+        if let Some(leg) = legs.iter().position(|leg| !self.is_exit(leg)) {
+            self.admit_entry(legs[leg], now)
+                .map_err(|refusal| (leg, EntryRefusal::Overtrading(refusal)))?;
+        }
+        let before = self.clone();
+        let both = self
+            .place(legs[0], now)
+            .map_err(|refusal| (0, EntryRefusal::Book(refusal)))
+            .and_then(|first| {
+                let second = self.place(legs[1], now);
+                let second = second.map_err(|refusal| (1, EntryRefusal::Book(refusal)))?;
+                Ok([first, second])
+            });
+        if both.is_err() {
+            *self = before;
+        }
+        both
+    }
+
     /// Accepts an order and fills it at once or leaves it resting.
     ///
     /// # Errors

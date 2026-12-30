@@ -1,16 +1,25 @@
 //! Reads of Upstox's REST API with the token of an account that is signed
 //! in ([`PriceService`] holds it). They change nothing at the broker.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use flinttrade_core::Decimal;
+use flinttrade_core::ist::IstDateTime;
 use http::StatusCode;
+use serde_json::Value;
+use time::Date;
 
 use crate::link::AccessToken;
 use crate::prices::PriceService;
 
 /// How long one ask may take.
 const CALL_LIMIT: Duration = Duration::from_secs(15);
+/// The most contracts Upstox takes in one ask for quotes.
+const QUOTES_MOST: usize = 500;
+/// The most bytes read of one answer of quotes.
+const QUOTES_LIMIT: usize = 8 << 20;
 
 /// Why there is nothing to give.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,16 +95,64 @@ impl Upstox {
         }
         Ok(answer)
     }
+
+    /// The full quote of each of `keys`, as `read` reads it; one it can't
+    /// read is left out.
+    pub(crate) async fn quotes<T>(
+        &self,
+        keys: &[String],
+        token: &AccessToken,
+        read: fn(&Value) -> Option<T>,
+    ) -> Result<HashMap<String, T>, Fault> {
+        let mut found = HashMap::new();
+        for keys in keys.chunks(QUOTES_MOST) {
+            let keys = keys.join(",").replace('|', "%7C");
+            let path = format!("/v3/market-quote/quotes?instrument_key={keys}");
+            let answer = self.get(&path, token, QUOTES_LIMIT).await?;
+            found.extend(quotes(&answer, read).ok_or(Fault::Unavailable)?);
+        }
+        Ok(found)
+    }
+}
+
+/// A price above zero, on the paisa: Upstox sends `76.58999633789062`.
+pub(crate) fn price(value: Option<&Value>) -> Option<Decimal> {
+    number(value?)
+        .map(|price| price.round_dp(2))
+        .filter(|price| *price > Decimal::ZERO)
+}
+
+/// The day a quote's contract last traded on.
+pub(crate) fn traded(quote: &Value) -> Option<Date> {
+    let at = match quote.get("last_trade_time")? {
+        Value::String(text) => text.parse().ok()?,
+        other => other.as_i64()?,
+    };
+    Some(IstDateTime::from_unix_millis(at)?.date())
+}
+
+/// The quotes in one answer that `read` can read, by Upstox's key.
+fn quotes<T>(answer: &[u8], read: fn(&Value) -> Option<T>) -> Option<HashMap<String, T>> {
+    let answer: Value = serde_json::from_slice(answer).ok()?;
+    if !["success", "partial_success"].contains(&answer.get("status")?.as_str()?) {
+        return None;
+    }
+    let quotes = answer.get("data")?.as_object()?.values();
+    let named = |quote: &Value| {
+        let key = quote.get("instrument_token")?.as_str()?;
+        Some((key.to_owned(), read(quote)?))
+    };
+    Some(quotes.filter_map(named).collect())
 }
 
 /// A JSON number as it was written; a float Upstox gives is never read
 /// through a binary one.
-pub(crate) fn number(value: &serde_json::Value) -> Option<flinttrade_core::Decimal> {
-    let serde_json::Value::Number(number) = value else {
+pub(crate) fn number(value: &Value) -> Option<Decimal> {
+    let Value::Number(number) = value else {
         return None;
     };
     let text = number.to_string();
     text.parse()
         .ok()
-        .or_else(|| flinttrade_core::Decimal::from_scientific(&text).ok())
+        .or_else(|| Decimal::from_scientific(&text).ok())
 }

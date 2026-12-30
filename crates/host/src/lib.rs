@@ -23,6 +23,7 @@
 //! the PIN and sign-out ([`signin`]).
 
 pub mod address;
+pub mod arbitrage;
 pub mod backups;
 pub mod brief;
 pub mod brokers;
@@ -69,6 +70,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::address::AddressRoutes;
+use crate::arbitrage::ArbitrageRoutes;
 use crate::backups::BackupRoutes;
 use crate::brief::BriefRoutes;
 use crate::brokers::BrokerRoutes;
@@ -115,6 +117,7 @@ pub struct Host {
     results: Option<ResultsRoutes>,
     coming: Option<ComingRoutes>,
     scan: Option<ScanRoutes>,
+    arbitrage: Option<ArbitrageRoutes>,
     brief: Option<BriefRoutes>,
     strategy_tests: Option<StrategyTests>,
     strategy_runs: Option<StrategyRuns>,
@@ -155,6 +158,7 @@ impl Host {
             results: None,
             coming: None,
             scan: None,
+            arbitrage: None,
             brief: None,
             strategy_tests: None,
             strategy_runs: None,
@@ -287,6 +291,13 @@ impl Host {
     #[must_use]
     pub fn with_scan(mut self, routes: ScanRoutes) -> Self {
         self.scan = Some(routes);
+        self
+    }
+
+    /// Gives the gap between each share and its future.
+    #[must_use]
+    pub fn with_arbitrage(mut self, routes: ArbitrageRoutes) -> Self {
+        self.arbitrage = Some(routes);
         self
     }
 
@@ -439,6 +450,11 @@ impl Host {
             && ScanRoutes::serves(request.method(), request.uri().path())
         {
             return scan.handle(request, peer).await;
+        }
+        if let Some(arbitrage) = &self.arbitrage
+            && ArbitrageRoutes::serves(request.method(), request.uri().path())
+        {
+            return arbitrage.handle(request, peer).await;
         }
         if let Some(tests) = &self.strategy_tests
             && StrategyTests::serves(request.uri().path())

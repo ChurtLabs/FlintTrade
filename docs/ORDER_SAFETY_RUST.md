@@ -127,6 +127,12 @@ is by default on Linux and macOS:
   last day before delivery (`commodity_ending`): the book closes what is still
   open that evening. A currency contract trades until 12:30 on its last day, so
   its positions close at 12:15. Neither exchange's freeze is looked up.
+- **A share and its future go together in Practice only.** `orders/pair` passes
+  each of the two through every check of an order of its own, the second with
+  the first one's money already taken, and then places both or neither; the
+  overtrading guard counts them as one entry. A pair that closes goes on as any
+  exit does. No broker takes two orders as one, so in Live it is refused
+  (`pair_practice_only`).
 
 - **Write latches in the broker router.** `WriteRouter` refuses an ordinary
   place, modify or cancel while the kill switch is latched

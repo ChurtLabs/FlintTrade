@@ -626,10 +626,7 @@ fn an_exit_whose_position_closed_meanwhile_is_not_placed_as_an_entry() {
                 .expect("order");
         let (_, world) = engine_trading(&path);
         let answer = state.practice.place(
-            &order,
-            true,
-            false,
-            None,
+            &flinttrade_engine::orders::Ready::new(order, true, false, None),
             flinttrade_core::orders::lots::Trader::User,
             &world,
             &world,

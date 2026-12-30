@@ -63,6 +63,7 @@
 //! WebAssembly, because the web client runs it in the browser.
 
 pub mod agent;
+pub mod arbitrage;
 pub mod assistant;
 pub mod automation;
 pub mod basket_margin;

@@ -24,6 +24,7 @@ use flinttrade_brokers::tradesmart::TradeSmartAccount;
 use flinttrade_brokers::upstox::UpstoxAccount;
 use flinttrade_brokers::zerodha::ZerodhaAccount;
 use flinttrade_host::address::{self, AddressRoutes};
+use flinttrade_host::arbitrage::ArbitrageRoutes;
 use flinttrade_host::backups::{self, BackupRoutes};
 use flinttrade_host::brief::BriefRoutes;
 use flinttrade_host::brokers;
@@ -322,6 +323,13 @@ async fn run(args: Args, lease: &mut Option<Arc<WorkspaceLease>>) -> Result<u8> 
     host = host.with_scan(ScanRoutes::new(
         (UPSTOX_API, NSE_ARCHIVES),
         (Arc::clone(&listed), Arc::clone(&prices), daily.clone()),
+        Arc::new(SystemClock),
+        workspace.root(),
+    )?);
+    host = host.with_arbitrage(ArbitrageRoutes::new(
+        UPSTOX_API,
+        (Arc::clone(&listed), Arc::clone(&prices)),
+        ChargeRoutes::new(&workspace),
         Arc::new(SystemClock),
         workspace.root(),
     )?);

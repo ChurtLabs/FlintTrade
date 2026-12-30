@@ -18,7 +18,8 @@
 //!   conditions combines into a match and a score;
 //! - [`rank`]: how matched symbols are rounded and ordered.
 //!
-//! [`list`] is new in Rust: the live scanner's ranked lists.
+//! [`list`] is new in Rust: the live scanner's ranked lists. So is [`carry`]:
+//! what a share bought and its future sold together would leave.
 //!
 //! The arithmetic of the others is Python's and NumPy's to the last bit, including Python's
 //! slicing and indexing with negative or zero periods. Where Python raised,
@@ -28,6 +29,7 @@
 //! Python did. Fetching bars, the symbol universes, the clock and every word
 //! of text (condition labels, error messages) stay with the caller.
 
+pub mod carry;
 pub mod condition;
 pub mod evaluate;
 pub mod figures;

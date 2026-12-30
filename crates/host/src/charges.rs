@@ -37,7 +37,7 @@ use crate::proxy::Body;
 /// The file with the user's own prices, in the workspace.
 const FILE: &str = "own-brokerage.json";
 /// The account that stands for Practice.
-const PRACTICE: &str = "practice";
+pub(crate) const PRACTICE: &str = "practice";
 /// The most orders one question holds.
 const MOST_LEGS: usize = 50;
 /// The most rupees an order or a lot that is taken for a brokerage.
@@ -168,6 +168,19 @@ impl ChargeRoutes {
         Ok(json!({"legs": rows, "total": total}))
     }
 
+    /// What orders cost at `account`, one of the user's or [`PRACTICE`], on
+    /// `on`.
+    pub(crate) fn costs(&self, account: &str, on: Date) -> Result<Costs, Refusal> {
+        let (broker, rates) = if account == PRACTICE {
+            (None, None)
+        } else {
+            let account = known(account)?;
+            let rates = self.read()?.remove(account);
+            (Some(broker_of(account).to_owned()), rates)
+        };
+        Ok(Costs { broker, rates, on })
+    }
+
     fn change(
         &self,
         account: &str,
@@ -209,6 +222,30 @@ impl ChargeRoutes {
         file.sync_all()?;
         drop(file);
         fs::rename(&new, &self.file)
+    }
+}
+
+/// What orders cost at one account.
+pub(crate) struct Costs {
+    /// `None` for Practice.
+    broker: Option<String>,
+    rates: Option<BTreeMap<BrokerSegment, Own>>,
+    on: Date,
+}
+
+impl Costs {
+    /// What `leg`, whose lot size is known, costs; `None` when the charges
+    /// for it are not known.
+    pub(crate) fn of(&self, leg: &Leg<'_>) -> Option<Cost> {
+        let asked = Asked {
+            leg: *leg,
+            lot_known: true,
+        };
+        let found = match &self.broker {
+            None => asked.practice(self.on),
+            Some(broker) => asked.live(broker, self.rates.as_ref(), self.on),
+        };
+        Some(found.ok()?.1)
     }
 }
 

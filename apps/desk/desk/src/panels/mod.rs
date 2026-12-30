@@ -2,6 +2,7 @@
 //! rebuild by name.
 
 pub mod agent;
+pub mod arbitrage;
 pub mod assistant;
 pub mod automation;
 pub mod basket;
@@ -148,6 +149,9 @@ pub fn built_widget(
         }
         WidgetKind::Heatmap => {
             panel_handle(cx.new(|cx| heatmap::HeatmapPanel::new(&h, saved, link, cx)))
+        }
+        WidgetKind::Arbitrage => {
+            panel_handle(cx.new(|cx| arbitrage::ArbitragePanel::new(&h, saved, link, cx)))
         }
         WidgetKind::Commodities => {
             use commodities::{CommoditiesPanel, Kind};
@@ -324,6 +328,7 @@ mod tests {
             ("agent", include_str!("agent.rs")),
             ("rebalance", include_str!("rebalance.rs")),
             ("group stop", include_str!("group_stop.rs")),
+            ("arbitrage", include_str!("arbitrage.rs")),
         ];
         for (name, source) in sources {
             // No widget fills a book, writes the account or names a mode
@@ -374,6 +379,12 @@ mod tests {
                 assert_eq!(source.matches("order_gate::send(").count(), 1);
                 assert!(source.contains("order_gate::would_take(order, cx)"));
                 assert!(source.contains("buys_wait("));
+                continue;
+            }
+            // A share and its future go to the gate as one, from one place.
+            if *name == "arbitrage" {
+                assert_eq!(source.matches("order_gate").count(), 1);
+                assert!(source.contains("crate::order_gate::submit_pair("));
                 continue;
             }
             // The orders widget asks the gate to cancel one, and no more.

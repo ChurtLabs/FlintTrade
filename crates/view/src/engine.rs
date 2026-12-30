@@ -200,6 +200,11 @@ pub mod route {
     /// old, so asking more often gives the same ones. Answers with
     /// [`ScanList`](crate::scanner::ScanList).
     pub const PRICE_SCAN: &str = "/api/v1/prices/scan";
+    /// What each share's future stands above the share
+    /// ([`price_arbitrage`]), from an Upstox account that is signed in, as
+    /// fresh as [`PRICE_SCAN`]. Answers with
+    /// [`ArbitrageTable`](crate::arbitrage::ArbitrageTable).
+    pub const PRICE_ARBITRAGE: &str = "/api/v1/prices/arbitrage";
     /// Today's morning brief, or null: a full session. Answers with
     /// [`KeptBrief`](crate::brief::KeptBrief).
     pub const BRIEF: &str = "/api/v1/brief";
@@ -338,6 +343,9 @@ pub mod route {
     /// broker takes them in one order, both. Needs an unlocked Live session:
     /// Practice takes none.
     pub const ORDER_BRACKET: &str = "/api/v1/orders/bracket";
+    /// Places a share and its own future, one bought and one sold, both or
+    /// neither. Practice only: no broker takes two orders as one.
+    pub const ORDER_PAIR: &str = "/api/v1/orders/pair";
     /// Cancels one order that has not filled, in Practice or at the broker,
     /// by the session's mode as [`ORDER_PLACE`] does. Needs a session.
     pub const ORDER_CANCEL: &str = "/api/v1/orders/cancel";
@@ -725,6 +733,17 @@ pub mod route {
             if let Some(limit) = limit {
                 path.push_str(&format!("&{name}={limit}"));
             }
+        }
+        path
+    }
+
+    /// [`PRICE_ARBITRAGE`] at what `account` pays, for the futures that
+    /// expire on `expiry` or the nearest ones.
+    #[must_use]
+    pub fn price_arbitrage(account: &str, expiry: Option<time::Date>) -> String {
+        let mut path = format!("{PRICE_ARBITRAGE}?account={}", query_text(account));
+        if let Some(day) = expiry {
+            path.push_str(&format!("&expiry={day}"));
         }
         path
     }
